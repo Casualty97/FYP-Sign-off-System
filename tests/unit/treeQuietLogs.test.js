@@ -1,4 +1,4 @@
-// Owner: Role 3, Jun Kai (a change in Role 2's tree routes, asked for by the user).
+// Owner: Role 3, Jun Kai (a change in Role 2's tree routes).
 // The tree routes print nothing when they work, and a problem at most 3 short lines in 10 minutes.
 // Run: npm run test:unit
 // <Jun Kai start>

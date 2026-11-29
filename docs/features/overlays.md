@@ -25,7 +25,7 @@ Admins upload desktop and mobile frame images per theme; the kiosk draws the cho
 
 - RP photo props.
 
-**Pop-ups in the kit look** (26 Nov 2026, Jun Kai; the user asked for every pop-up to match the app)
+**Popups in the kit look** (26 Nov 2026, Jun Kai: every popup now matches the app)
 
 - Add overlay opens in the page's side panel, where the details of an overlay show too. Name, theme ID (filled in from the name until it is changed) and a desktop and a mobile picture with a preview each. The server rules are checked in the panel first, each under its own field: a name, a theme ID of lowercase letters and numbers that no other overlay uses, PNG or GIF pictures of at most 10 MB. The old Display order field is gone: the server always puts a new overlay at the end of the list, so the panel says which number it gets. After adding, its details open.
 - Escape or Cancel on a form with something typed in it asks "Drop this overlay?" first.
