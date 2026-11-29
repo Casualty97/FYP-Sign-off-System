@@ -23,7 +23,7 @@ that asks for it), `-SkipNpm`, `-ConfirmDatabase <name>` (uninstall `-RemoveData
 
 Not here on purpose: hibernate and wake timers. They are Role 4's (Ryan) task-sheet line "Set up server hibernation
 scheduling at the system level", so neither script touches the power plan. Once that part is on main, the installer
-gets the matching step (the user's rule of 12 Nov 2026: keep the installer in step with main).
+gets the matching step (the rule since 12 Nov 2026: keep the installer in step with main).
 
 ## Files
 

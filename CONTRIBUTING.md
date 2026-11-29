@@ -13,7 +13,8 @@ npm run hooks:install  # runs the checks below before every push (optional but r
 |---|---|
 | `npm run lint` | ESLint. Errors fail CI, warnings are listed in the job summary. |
 | `npm run contracts` | Codebase contracts: every `/api/...` the pages call exists, every `onclick` names a real function, every element id a script uses exists, no function declared twice, `.env.example` matches the code, SQL table names exist, CDN scripts are pinned, no key or password is printed, and the route table matches `tests/contracts/routes.snapshot.txt`. |
-| `npm run check` | Both of the above. This is what the pre-push hook runs. |
+| `npm run test:unit` | The unit tests in `tests/unit` (`node --test`). |
+| `npm run check` | All three of the above. This is what the pre-push hook runs. |
 | `npm run smoke` | Boots both servers against your local MySQL, hits the public endpoints and the admin login, stops them. Needs MySQL running. |
 | `npm run smoke:full` | Same plus one feedback submission. Only run this where `backend/config/emailConfig.json` has no real credentials, or a real email will be sent. |
 | `node tests/smoke.js --archive` | What CI runs: `smoke:full` plus the Visitor Data Archive step, which seeds its own records, archives and deletes them and checks the zip. Only against a throwaway database, with blank email settings. |

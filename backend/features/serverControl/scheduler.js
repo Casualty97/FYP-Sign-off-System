@@ -2,7 +2,7 @@
 // Runs the saved policies. Started by backend/server.js only. Once a minute, in AUTO mode:
 //  - the policies have just switched the kiosk off (an Active policy ended or a Stop policy began) -> the switch-off
 //    is recorded in the automation log (once per switch) and the kiosk page shows its closed screen (openState.js,
-//    19 Nov 2026); the kiosk server keeps running (the user's choice B, 12 Nov 2026). Putting the PC itself to sleep
+//    19 Nov 2026); the kiosk server keeps running (option B, chosen 12 Nov 2026). Putting the PC itself to sleep
 //    and waking it again is the system-level hibernation scheduling of Role 4 (Ryan); policies.status and
 //    policies.wakeTimes give that part the stop and start times
 //  - the policies say the kiosk runs and the kiosk server is not reachable -> start it

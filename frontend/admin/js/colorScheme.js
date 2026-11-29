@@ -19,7 +19,7 @@ const ADMIN_NAMED_COLORS = {
 };
 const ADMIN_VAR_SHORTHANDS = [['background', 'bg'], ['border', 'border'], ['border-color', 'border'], ['border-top', 'border'], ['border-right', 'border'], ['border-bottom', 'border'], ['border-left', 'border'], ['outline', 'border']];
 // <Jun Kai/> Previews of screens that have no dark mode (the kiosk screens, the emails) keep their light look in dark mode,
-// like the real screens (user, 26 Nov 2026: "if it does not have a dark mode like gmail, leave it"). They are left out of
+// like the real screens, the same as an email app without a dark mode (26 Nov 2026). They are left out of
 // the dark twins, get the light theme variables back and their inline colours stay. A new preview of such a screen
 // only needs the class ui-light-only.
 const ADMIN_LIGHT_ONLY = ['.ui-light-only', '.pa-device', '.pa-landing-preview', '.feedback-style-preview', '#questions-preview-screen',

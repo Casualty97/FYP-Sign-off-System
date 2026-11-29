@@ -20,7 +20,7 @@ git switch main && git pull --ff-only                 # 1. start from the latest
 npm ci && npm run db:migrate                          # 2. new packages / database changes from others
 git switch -c feat/archive-export                     # 3. type/short-description: feat, fix, docs, chore, refactor, test, ci
 # ... work in your own feature folder ...
-npm run check                                         # 4. lint + contract checks (what CI runs)
+npm run check                                         # 4. lint, contract checks and unit tests (what CI runs)
 npm run smoke                                         # 5. boots both servers against your MySQL and checks them
 git add backend/features/archive tests/smoke.js       # 6. add files by name, never `git add .`
 git commit -m "feat(archive): export archived photos as a zip"
