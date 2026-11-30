@@ -410,7 +410,64 @@ function treeAdjBuildFolds() {
     Object.entries(TREEADJ_LABELS).forEach(([id, text]) => { const label = document.querySelector(`#tree-adjustment-page label[for="${id}"]`); if (label) label.textContent = text; });
     treeAdjReword(page);
     new MutationObserver((changes) => changes.forEach((change) => treeAdjReword(change.target))).observe(page, { subtree: true, childList: true, characterData: true });
+    treeAdjBuildUnits();
+    treeAdjBuildHelp(page);
     treeAdjFoldsReady = true;
+}
+
+// A number's unit shows inside its field ("850 px", "500 ms"), so its label no longer repeats it in brackets. The unit
+// is a small tag right after his field (the field itself stays as it is).
+const TREEADJ_UNITS = {
+    px: ['param-ovalWidth', 'param-ovalHeight', 'param-ovalTopOffset'],
+    ms: ['param-leafRefreshInterval', 'param-leafAnimationDuration', 'param-leafFallDuration', 'tree3d-leafRefreshMs', 'tree3d-leafAppearMs', 'tree3d-leafFloatMs', 'tree3d-leafFallMs'],
+    s: ['param-leafShowcaseSeconds', 'tree3d-leafShowcaseSeconds']
+};
+function treeAdjBuildUnits() {
+    Object.entries(TREEADJ_UNITS).forEach(([unit, ids]) => ids.forEach((id) => {
+        const field = treeAdjEl(id);
+        if (!field || treeAdjEl(`${id}-unit`)) return;
+        const tag = document.createElement('span');
+        tag.className = 'treeadj-unit';
+        tag.id = `${id}-unit`;
+        tag.textContent = unit;
+        field.classList.add('treeadj-has-unit');
+        field.setAttribute('aria-describedby', [field.getAttribute('aria-describedby'), tag.id].filter(Boolean).join(' '));
+        field.after(tag);
+        const label = document.querySelector(`#tree-adjustment-page label[for="${id}"]`);
+        if (label) label.textContent = label.textContent.replace(/\s*\((?:pixels|milliseconds|seconds|px)\)\s*$/i, '');
+    }));
+}
+
+// A long explanation shows its first two lines with "More about this" under it; a short one stays as it is. Status
+// lines (they have an id) and notes are left alone.
+function treeAdjBuildHelp(root) {
+    root.querySelectorAll('.treeadj-fold .section-body p, .treeadj-fold .section-body small').forEach((help) => {
+        if (help.id || help.classList.contains('treeadj-help-long') || help.closest('button, label, .ui-note, .treeadj-pick-help, .treeadj-pick, [role="status"]')) return;
+        if (help.querySelector('button, input, select, textarea, a')) return; // a line with a control in it stays whole
+        if (help.textContent.trim().length < 170) return;
+        help.classList.add('treeadj-help-long');
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'treeadj-more';
+        more.textContent = 'More about this';
+        more.setAttribute('aria-expanded', 'false');
+        more.addEventListener('click', () => {
+            const open = help.classList.toggle('is-open');
+            more.textContent = open ? 'Show less' : 'More about this';
+            more.setAttribute('aria-expanded', String(open));
+        });
+        help.after(more);
+        if (treeAdjHelpWatch) treeAdjHelpWatch.observe(help);
+    });
+}
+
+// "More about this" only shows where two lines really cut the explanation short. That depends on the width of the
+// column, so each folded explanation is measured again whenever its own size changes: its tab shows, the window or
+// the column changes width, or it is folded again. A browser without ResizeObserver keeps the link on every one.
+const treeAdjHelpWatch = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => entries.forEach((entry) => treeAdjFitHelp(entry.target))) : null;
+function treeAdjFitHelp(help) {
+    if (help.classList.contains('is-open') || !help.getClientRects().length) return;
+    help.classList.toggle('treeadj-help-fits', help.scrollHeight <= help.clientHeight + 1);
 }
 
 // His help lines and messages name his own Save and Apply buttons, which the one Save bar replaces. The names are
