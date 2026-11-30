@@ -11,7 +11,6 @@
 // and --port=<n> checks a server on another port than the one in backend/.env.
 const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const tls = require('tls');
 const { spawnSync } = require('child_process');
@@ -38,16 +37,18 @@ function saved() {
     }
 }
 
-// the certificate the running server hands out on localhost, or null when nothing answers
-function served(port) {
+// does the running server hand out the saved certificate? The connection trusts only that certificate, so it works
+// when the server hands it out ('same'), fails its certificate check when the server still has another one ('other'),
+// and cannot connect at all when nothing runs there ('none')
+const NOTHING_THERE = ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'];
+function served(port, pem) {
     return new Promise((done) => {
-        const socket = tls.connect({ host: '127.0.0.1', port, servername: 'localhost', rejectUnauthorized: false }, () => {
-            const raw = socket.getPeerCertificate(true).raw;
+        const socket = tls.connect({ host: '127.0.0.1', port, servername: 'localhost', ca: pem }, () => {
             socket.end();
-            done(raw ? new crypto.X509Certificate(raw) : null);
+            done('same');
         });
-        socket.setTimeout(4000, () => { socket.destroy(); done(null); });
-        socket.on('error', () => done(null));
+        socket.setTimeout(4000, () => { socket.destroy(); done('none'); });
+        socket.on('error', (error) => done(NOTHING_THERE.includes(error.code) ? 'none' : 'other'));
     });
 }
 
@@ -85,7 +86,12 @@ function planUntrust(items, leaked = LEAKED_KEYS) {
 
 // only real thumbprints (40 hex characters) reach PowerShell
 const removeCommand = (prints) => `Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object { @(${prints.filter((p) => /^[0-9A-F]{40}$/i.test(p)).map((p) => `'${p.toUpperCase()}'`).join(',')}) -contains $_.Thumbprint } | Remove-Item`;
-const addCommand = (file) => `Import-Certificate -FilePath '${file.replace(/'/g, "''")}' -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null`;
+// the certificate goes to Windows as data (base64 of its DER form), so no file is written for it
+function addCommand(base64) {
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw new Error('not a certificate in base64');
+    return "$c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String('" + base64 + "')); " +
+        "$s = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', 'CurrentUser'); $s.Open('ReadWrite'); try { $s.Add($c) } finally { $s.Close() }";
+}
 
 function trusted(current) {
     const items = storeList();
@@ -96,9 +102,9 @@ async function ready(port) {
     const own = saved();
     if (!own) return fail('There is no certificate yet. Start the server once (it makes one), then run this again.');
     if (own.problem) return fail(`This certificate cannot be trusted: ${own.problem}. Run npm run cert:renew, restart the server, then run this again.`);
-    const live = await served(port);
-    if (!live) return fail(`Nothing answers on https://localhost:${port}. Start the server, then run this again.`);
-    if (live.fingerprint256 !== own.cert.fingerprint256) return fail('The server still hands out its previous certificate. Restart the server, then run this again.');
+    const live = await served(port, own.pem);
+    if (live === 'none') return fail(`Nothing answers on https://localhost:${port}. Start the server, then run this again.`);
+    if (live === 'other') return fail('The server still hands out its previous certificate. Restart the server, then run this again.');
     return own;
 }
 
@@ -141,8 +147,8 @@ async function main() {
         console.log(`Certificate for ${httpsCert.describe(own.pem)}`);
         console.log(`SHA-256 ${own.cert.fingerprint256}`);
         if (own.problem) console.log(`It cannot be trusted: ${own.problem}. Run npm run cert:renew and restart the server.`);
-        const live = await served(port);
-        console.log(!live ? `Nothing answers on https://localhost:${port}.` : live.fingerprint256 === own.cert.fingerprint256 ? `The server on port ${port} hands out this certificate.` : `The server on port ${port} still hands out its previous certificate (restart it).`);
+        const live = await served(port, own.pem);
+        console.log({ none: `Nothing answers on https://localhost:${port}.`, same: `The server on port ${port} hands out this certificate.`, other: `The server on port ${port} still hands out its previous certificate (restart it).` }[live]);
         if (process.platform === 'win32') {
             const now = trusted(own.cert);
             console.log(now.mine ? 'This PC trusts it.' : 'This PC does not trust it yet (npm run cert:trust).');
@@ -156,14 +162,8 @@ async function main() {
         if (!own) return;
         const plan = planTrust(storeList(), own.cert);
         if (!plan.remove.length && !plan.add) { console.log('This PC already trusts its certificate. Nothing to change.'); return; }
-        const file = path.join(os.tmpdir(), `kiosk-cert-${process.pid}.cer`);
-        fs.writeFileSync(file, own.pem);
-        try {
-            run([...plan.remove.map((r) => `take away ${r.thumbprint}: ${r.why}`), ...(plan.add ? [`trust this PC's certificate ${thumbprint(own.cert)}`] : [])], dryRun,
-                [...(plan.remove.length ? [removeCommand(plan.remove.map((r) => r.thumbprint))] : []), ...(plan.add ? [addCommand(file)] : [])]);
-        } finally {
-            fs.rmSync(file, { force: true });
-        }
+        run([...plan.remove.map((r) => `take away ${r.thumbprint}: ${r.why}`), ...(plan.add ? [`trust this PC's certificate ${thumbprint(own.cert)}`] : [])], dryRun,
+            [...(plan.remove.length ? [removeCommand(plan.remove.map((r) => r.thumbprint))] : []), ...(plan.add ? [addCommand(own.cert.raw.toString('base64'))] : [])]);
         if (dryRun) return;
         const now = trusted(own.cert); // read again: a No in the Windows prompt leaves the list as it was
         console.log(now.mine ? 'Done: this PC trusts its certificate.' : 'This PC does NOT trust its certificate (the Windows prompt was refused or failed).');

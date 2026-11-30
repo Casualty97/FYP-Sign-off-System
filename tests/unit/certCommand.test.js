@@ -59,6 +59,9 @@ test('the Windows commands only name thumbprints and the given file', () => {
     const good = 'ab'.repeat(20);
     assert.equal(certCommand.removeCommand([good, "CD34'; Remove-Item C:\\ -Recurse #"]),
         `Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object { @('${good.toUpperCase()}') -contains $_.Thumbprint } | Remove-Item`);
-    assert.equal(certCommand.addCommand("C:\\Temp\\it's.cer"), "Import-Certificate -FilePath 'C:\\Temp\\it''s.cer' -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null");
+    const der = new crypto.X509Certificate(httpsCert.makeCert({ addresses: [] }).cert).raw.toString('base64');
+    assert.ok(certCommand.addCommand(der).includes(`FromBase64String('${der}')`));
+    assert.match(certCommand.addCommand(der), /X509Store\]::new\('Root', 'CurrentUser'\)/);
+    assert.throws(() => certCommand.addCommand("AAAA'); Remove-Item C:\\ -Recurse #"), /not a certificate/);
 });
 // <Jun Kai end>
