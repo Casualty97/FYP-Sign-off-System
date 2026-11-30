@@ -1062,8 +1062,10 @@ async function loadTreePreview() {
     if (label) label.textContent = mode === '3d' ? 'A small copy of the 3D tree screen' : 'A small copy of the tree screen';
     if (!document.getElementById('digital-tree-page')?.classList.contains('active')) return;
     if (mode === '3d' && typeof treeKeepOnly === 'function') treeKeepOnly(frame); // one kept 3D scene at a time
-    // already loaded this session (the 3D tree is kept while away): it carries on at once
-    if (frame.getAttribute('src') === shown) {
+    // already loaded this session (the 3D tree is kept while away): it carries on at once. A frame that shows the
+    // browser's error page instead (the server was restarting, for example) loads again (treeFrameShowsPage, treeAdjustment.js)
+    const showsPage = typeof treeFrameShowsPage !== 'function' || treeFrameShowsPage(frame);
+    if (frame.getAttribute('src') === shown && showsPage) {
         if (typeof treeFramePause === 'function') treeFramePause(frame, false);
         screen.dataset.state = 'ready';
         fitTreeFrame();
@@ -1074,6 +1076,12 @@ async function loadTreePreview() {
     if (note) note.textContent = 'Loading the tree';
     frame.onload = () => {
         if (frame.getAttribute('src') === 'about:blank') return;
+        if (typeof treeFrameShowsPage === 'function' && !treeFrameShowsPage(frame)) {
+            screen.dataset.state = 'loading';
+            if (note) note.textContent = 'The tree did not load. Trying again';
+            treeFrameRetry(frame, shown, () => !!document.getElementById('digital-tree-page')?.classList.contains('active'));
+            return;
+        }
         screen.dataset.state = 'ready';
         fitTreeFrame();
     };
