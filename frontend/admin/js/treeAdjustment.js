@@ -13,8 +13,6 @@ const TREEADJ_SAVED_CHECK_MS = 15000;
 const TREEADJ_FRAME_SRC = { '2d': '/tree-preview/2d?draft=1', '3d': '/tree-preview/3d?viewEditor=1&draft=1' };
 const TREEADJ_OPEN_TREE = { '2d': '/tree', '3d': '/3dtree' };
 const TREEADJ_STYLE_NAMES = { painted: 'Painted', natural: 'Natural', digital: 'Digital' };
-const TREEADJ_FIRST_FOLD = { '2d': 'tree-display', '3d': 'stage3d' };
-const TREEADJ_CHEVRON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
 
 let treeAdjSaved = null;     // /api/parameters as the server last answered it
 let treeAdjLeafCount = null; // this year's leaves, for the stage in Auto
@@ -36,7 +34,12 @@ function treeAdjNumber(id) {
     const number = Number(field.value);
     return Number.isFinite(number) ? number : undefined;
 }
-const treeAdjMode = () => (treeAdjValue('param-treeDisplayMode') === '3d' ? '3d' : '2d');
+// <Jun Kai start> Tree Settings with tabs: the tree the admin edits is its own choice. The wall's tree (his
+// param-treeDisplayMode, which both his 2D saves send) only changes through "Show ... on the wall", with a question.
+let treeAdjEditing = null; // '2d' or '3d'; the wall's tree when the page first opens
+const treeAdjWallMode = () => (treeAdjValue('param-treeDisplayMode') === '3d' ? '3d' : '2d');
+const treeAdjMode = () => treeAdjEditing || treeAdjWallMode();
+// <Jun Kai end>
 const treeAdjChosenText = (id) => {
     const select = treeAdjEl(id);
     return select && select.selectedIndex >= 0 ? select.options[select.selectedIndex].text.trim() : '';
@@ -155,8 +158,8 @@ function treeAdjCanopyValues() {
 const TREEADJ_FOLDS = {
     display: {
         kinds: ['2d', '3d'],
-        values: () => ({ 'treeParameters.treeDisplayMode': treeAdjMode() }),
-        summary: () => (treeAdjMode() === '3d' ? '3D tree' : '2D tree')
+        values: () => ({ 'treeParameters.treeDisplayMode': treeAdjWallMode() }), // <Jun Kai/> the wall's tree, saved at once
+        summary: () => (treeAdjWallMode() === '3d' ? '3D tree' : '2D tree')
     },
     'tree-display': {
         kinds: ['2d'],
@@ -322,15 +325,6 @@ function treeAdjChanges(key) {
 const treeAdjFoldTitle = (section) => section.querySelector('.treeadj-fold-title')?.textContent.trim()
     || section.querySelector(':scope > .section-header h3')?.textContent.trim() || '';
 
-function treeAdjRememberedOpen() {
-    try { return JSON.parse(localStorage.getItem('treeAdjOpenFolds') || 'null'); } catch { return null; }
-}
-
-function treeAdjRememberOpen() {
-    const open = [...document.querySelectorAll('#tree-adjustment-page [data-treeadj-fold].is-open')].map((section) => section.dataset.treeadjFold);
-    try { localStorage.setItem('treeAdjOpenFolds', JSON.stringify(open)); } catch { /* no storage: the folds just open as at first */ }
-}
-
 function treeAdjSetOpen(section, open) {
     section.classList.toggle('is-open', open);
     section.querySelector('.treeadj-fold-toggle')?.setAttribute('aria-expanded', String(open));
@@ -360,45 +354,425 @@ function treeAdjKitButtons(section) {
         header.appendChild(row);
     }
     section.querySelectorAll('button.btn-primary, button.btn-secondary, button.btn-danger').forEach(treeAdjKitButton);
+    // with tabs, his Save and Apply buttons give way to the one Save bar (they stay in the page for his code and view
+    // only), and his Reset becomes a small link at the end of the section, which asks first (it saves at once)
+    section.querySelectorAll('button[onclick]').forEach((button) => {
+        const action = (button.getAttribute('onclick') || '').trim().split('(')[0];
+        if (TREEADJ_REPLACED.test(action)) button.classList.add('treeadj-replaced');
+        if (/^reset/.test(action)) {
+            button.className = 'treeadj-reset-link';
+            button.textContent = 'Reset this section to the defaults...';
+            section.querySelector(':scope > .section-body')?.appendChild(button);
+        }
+    });
 }
+const TREEADJ_REPLACED = /^(saveTreeParameters|saveTreeTitleSettings|saveParameters|saveTree3dStage|saveTree3dVisualization|saveTree3dSettings|selectTreeBackground|selectParameterLeaf|selectParameterVipLeaf|loadParameters)$/;
 // <Jun Kai end>
 
-// turns each section heading into a button that folds the section; his heading text, buttons and fields stay
+// <Jun Kai start> his sections become tab panels (Tree Settings like Kiosk Settings). His heading text, buttons and
+// fields stay; the section headings become plain titles, every section is open, and the tab bar shows one tab's
+// sections at a time. The 2D/3D choice on top becomes "The wall shows" with the tree being edited beside it.
+const TREEADJ_TABS = {
+    '2d': [['tree', 'Tree', ['tree-display']], ['background', 'Background', ['background']], ['leaves', 'Leaves', ['leaf', 'vip-leaf']],
+        ['title', 'Title box', ['title-box']], ['motion', 'Leaf motion', ['canopy']]],
+    '3d': [['growth', 'Growth', ['stage3d']], ['area', 'Leaf area', ['visual3d']], ['scene', 'Scene', ['scene3d']], ['view', 'View & zoom', ['view3d']],
+        ['leaves3d', 'Leaves', ['leaf3d']], ['vip3d', 'VIP leaves', ['vip3d']], ['title3d', 'Title box', ['title3d']]]
+};
+const TREEADJ_TITLES = { 'tree-display': 'Tree', background: 'Background', leaf: 'Visitor leaf', 'vip-leaf': 'VIP leaf', 'title-box': 'Title box', canopy: 'Leaf motion and badge colours',
+    stage3d: 'Growth stage', visual3d: 'Leaf area and motion', scene3d: 'Scene', view3d: 'View and zoom', leaf3d: 'Leaves', vip3d: 'VIP leaves', title3d: 'Title box' };
+let treeAdjTab = { '2d': null, '3d': null };
+try { treeAdjTab = { ...treeAdjTab, ...(JSON.parse(localStorage.getItem('treeAdjTab') || '{}') || {}) }; } catch { /* the first tab then */ }
+
 function treeAdjBuildFolds() {
     if (treeAdjFoldsReady) return;
-    const remembered = treeAdjRememberedOpen();
+    const page = treeAdjEl('tree-adjustment-page');
+    page.classList.add('treeadj-tabbed');
     document.querySelectorAll('#tree-adjustment-page [data-treeadj-fold]').forEach((section) => {
         const key = section.dataset.treeadjFold;
         const heading = section.querySelector(':scope > .section-header h3');
         if (!heading) return;
         section.classList.add('treeadj-fold');
-        const title = heading.textContent.trim();
+        const title = TREEADJ_TITLES[key] || heading.textContent.trim();
         heading.textContent = '';
-        const toggle = document.createElement(key === 'display' ? 'span' : 'button');
+        const toggle = document.createElement('span');
         toggle.className = 'treeadj-fold-toggle';
-        if (key !== 'display') {
-            toggle.type = 'button';
-            toggle.setAttribute('aria-controls', `treeadj-body-${key}`);
-            toggle.addEventListener('click', () => {
-                treeAdjSetOpen(section, !section.classList.contains('is-open'));
-                treeAdjRememberOpen();
-            });
-        }
-        toggle.innerHTML = '<span class="treeadj-fold-title"></span><span class="ui-tag is-amber treeadj-unsaved" hidden>Not saved</span>'
-            + '<span class="treeadj-fold-sum"></span>' + (key === 'display' ? '' : `<span class="treeadj-fold-chevron" aria-hidden="true">${TREEADJ_CHEVRON}</span>`);
+        toggle.innerHTML = '<span class="treeadj-fold-title"></span><span class="ui-tag is-amber treeadj-unsaved" hidden>Not saved</span><span class="treeadj-fold-sum"></span>';
         toggle.querySelector('.treeadj-fold-title').textContent = title;
         heading.appendChild(toggle);
-        treeAdjKitButtons(section); // <Jun Kai/>
-        const open = key === 'display' || (Array.isArray(remembered) ? remembered.includes(key) : Object.values(TREEADJ_FIRST_FOLD).includes(key));
-        treeAdjSetOpen(section, open);
+        treeAdjKitButtons(section);
+        treeAdjSetOpen(section, true);
     });
+    treeAdjBuildBars();
+    treeAdjBuildPick('param-treeBackgroundList', 'param-treeBackgroundUpload', 'uploadTreeBackground', 'background');
+    treeAdjBuildPick('param-existingLeafList', 'param-leafUpload', 'uploadParameterLeaf', 'leaf');
+    treeAdjBuildPick('param-existingVipLeafList', 'param-vipLeafUpload', 'uploadParameterVipLeaf', 'VIP leaf');
+    // his labels that no longer fit the new layout, reworded here (his lines stay as they are)
+    Object.entries(TREEADJ_LABELS).forEach(([id, text]) => { const label = document.querySelector(`#tree-adjustment-page label[for="${id}"]`); if (label) label.textContent = text; });
+    treeAdjReword(page);
+    new MutationObserver((changes) => changes.forEach((change) => treeAdjReword(change.target))).observe(page, { subtree: true, childList: true, characterData: true });
     treeAdjFoldsReady = true;
 }
 
-// the closed folds' values, the "Not saved" tags and the line under the preview
+// His help lines and messages name his own Save and Apply buttons, which the one Save bar replaces. The names are
+// reworded on the page as it shows them (his lines in the files stay as they are); what his scripts write later too.
+const TREEADJ_REWORD = [
+    [/\bclick Apply (?:Selected|Background)(?: to save(?: it)?)?/gi, (found) => `${found[0] === 'C' ? 'Press' : 'press'} Save changes`],
+    [/\bSave (?:Display|Changes|All Changes|Stage|Visualization|3D Settings|3D Leaves|VIP Leaves|3D Title Box|Tree Title Box)\b/g, () => 'Save changes'],
+    [/\bPress Save;/g, () => 'Press Save changes;'],
+    [/\(then Save\)/g, () => '(then Save changes)'],
+    [/\bSave to apply it\b/g, () => 'Save changes to apply it']
+];
+function treeAdjReword(root) {
+    const start = root && root.nodeType === 3 ? root.parentNode : root;
+    if (!start || start.nodeType !== 1) return;
+    const walker = document.createTreeWalker(start, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (!parent || parent.closest('button, option, script, style') || !parent.closest('.section-body')) continue;
+        let text = node.nodeValue;
+        if (!/Save|Apply/.test(text)) continue;
+        TREEADJ_REWORD.forEach(([find, put]) => { text = text.replace(find, put); });
+        if (text !== node.nodeValue) node.nodeValue = text;
+    }
+}
+const TREEADJ_LABELS = { 'param-treeBackgroundList': 'Background picture', 'param-existingLeafList': 'Leaf picture', 'param-existingVipLeafList': 'VIP leaf picture',
+    'param-leafDisplayScale': 'Leaf size', 'param-vipLeafDisplayScale': 'VIP leaf size' };
+
+// the bar on top (the wall's tree and the tree being edited), the tab bar and the Save bar at the bottom
+function treeAdjBuildBars() {
+    const settings = treeAdjEl('treeadj-settings');
+    if (!settings || treeAdjEl('treeadj-tabs')) return;
+    const wall = document.createElement('div');
+    wall.className = 'ui-card treeadj-wall';
+    wall.id = 'treeadj-wall';
+    wall.innerHTML = `<div class="treeadj-wall-text"><strong id="treeadj-wall-now"></strong><span class="ui-help" id="treeadj-wall-help"></span></div>
+        <div class="treeadj-seg" role="group" aria-label="The tree you are editing"><button type="button" data-treeadj-edit="2d">2D tree</button><button type="button" data-treeadj-edit="3d">3D tree</button></div>
+        <button type="button" class="ui-btn ui-btn-primary" id="treeadj-wall-switch" data-tree-change hidden></button>`;
+    const tabs = document.createElement('nav');
+    tabs.className = 'pa-steps treeadj-tabs';
+    tabs.id = 'treeadj-tabs';
+    tabs.setAttribute('aria-label', 'Tree Settings sections');
+    const bar = document.createElement('div');
+    bar.className = 'pa-savebar treeadj-savebar';
+    bar.id = 'treeadj-savebar';
+    bar.dataset.treeChange = '';
+    bar.innerHTML = `<span class="pa-changes" id="treeadj-bar-changes"><span class="ui-tag is-amber" id="treeadj-bar-tag" hidden>Not saved</span><span id="treeadj-bar-names"></span></span>
+        <span class="treeadj-bar-status" id="treeadj-bar-status" role="status" aria-live="polite"></span>
+        <span class="pa-savebar-spacer"></span>
+        <button type="button" class="ui-btn ui-btn-secondary" id="treeadj-discard">Discard</button>
+        <button type="button" class="ui-btn ui-btn-primary" id="treeadj-save">Save changes</button>`;
+    // the wall bar and the tabs go across the whole page above the settings and the preview (as on Kiosk Settings)
+    (treeAdjEl('treeadj-layout') || settings).before(wall, tabs);
+    settings.appendChild(bar);
+    wall.addEventListener('click', (event) => {
+        const edit = event.target.closest('[data-treeadj-edit]');
+        if (edit) treeAdjEdit(edit.dataset.treeadjEdit);
+        if (event.target.closest('#treeadj-wall-switch')) treeAdjShowOnWall();
+    });
+    tabs.addEventListener('click', (event) => {
+        const tab = event.target.closest('[data-treeadj-tab]');
+        if (tab) treeAdjShowTab(tab.dataset.treeadjTab);
+    });
+    treeAdjEl('treeadj-save').addEventListener('click', treeAdjSaveAll);
+    treeAdjEl('treeadj-discard').addEventListener('click', treeAdjDiscard);
+}
+
+// his picture list with an "Upload new" tile: the tile opens his file field and runs his upload at once (an upload is
+// used on the wall straight away, as before); picking a tile is a change the Save bar saves (as his Apply did)
+function treeAdjBuildPick(listId, inputId, upload, what) {
+    const list = treeAdjEl(listId);
+    const input = treeAdjEl(inputId);
+    if (!list || !input || list.parentElement.classList.contains('treeadj-pick')) return;
+    const pick = document.createElement('div');
+    pick.className = 'treeadj-pick';
+    list.before(pick);
+    pick.appendChild(list);
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'treeadj-upload-tile';
+    tile.dataset.treeChange = '';
+    tile.title = `Upload a new ${what} picture. It is used on the wall straight away.`;
+    tile.innerHTML = '<span class="treeadj-upload-plus" aria-hidden="true">+</span><span>Upload new</span>';
+    pick.appendChild(tile);
+    const note = document.createElement('p');
+    note.className = 'ui-help treeadj-pick-help';
+    note.textContent = `Pick a ${what} to see it in the preview, then Save changes. Upload new puts a new picture on the wall straight away.`;
+    pick.after(note);
+    tile.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+        if (input.files && input.files.length && typeof window[upload] === 'function') window[upload]();
+    });
+}
+
+function treeAdjRememberTab() {
+    try { localStorage.setItem('treeAdjTab', JSON.stringify(treeAdjTab)); } catch { /* no storage: the first tab next time */ }
+}
+
+// the tab bar for the tree being edited, with each tab's sections' values and a dot when one has changes
+function treeAdjRenderTabs() {
+    const nav = treeAdjEl('treeadj-tabs');
+    if (!nav) return;
+    const mode = treeAdjMode();
+    const tabs = TREEADJ_TABS[mode];
+    if (nav.dataset.mode !== mode) {
+        nav.dataset.mode = mode;
+        nav.style.gridTemplateColumns = `repeat(${tabs.length}, minmax(0, 1fr))`;
+        nav.innerHTML = tabs.map(([key, title], i) => `<button type="button" class="pa-step" data-treeadj-tab="${key}"><span class="pa-step-num">${i + 1}</span>`
+            + `<span class="pa-step-text"><strong>${title}<span class="treeadj-tab-dot" title="Not saved" hidden></span></strong><small></small></span>`
+            + '<span class="ui-sr-only treeadj-tab-flag" hidden>, not saved yet</span></button>').join('');
+    }
+    tabs.forEach(([key, , folds]) => {
+        const button = nav.querySelector(`[data-treeadj-tab="${key}"]`);
+        if (!button) return;
+        const summary = folds.map((fold) => { try { return TREEADJ_FOLDS[fold].summary(); } catch { return ''; } }).filter(Boolean).join(' · ');
+        const small = button.querySelector('small');
+        if (small.textContent !== summary) small.textContent = summary;
+        const changed = folds.some((fold) => treeAdjChangesNow[fold]);
+        button.querySelector('.treeadj-tab-dot').hidden = !changed;
+        button.querySelector('.treeadj-tab-flag').hidden = !changed;
+    });
+}
+
+function treeAdjShowTab(key) {
+    const mode = treeAdjMode();
+    const tabs = TREEADJ_TABS[mode];
+    const tab = tabs.find(([k]) => k === key) || tabs.find(([k]) => k === treeAdjTab[mode]) || tabs[0];
+    treeAdjTab[mode] = tab[0];
+    treeAdjRememberTab();
+    treeAdjRenderTabs();
+    treeAdjEl('treeadj-tabs')?.querySelectorAll('[data-treeadj-tab]').forEach((button) => {
+        const on = button.dataset.treeadjTab === tab[0];
+        button.classList.toggle('is-active', on);
+        if (on) button.setAttribute('aria-current', 'step'); else button.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('#tree-adjustment-page [data-treeadj-fold]').forEach((section) => {
+        section.classList.toggle('treeadj-off', section.dataset.treeadjFold === 'display' || !tab[2].includes(section.dataset.treeadjFold));
+    });
+}
+
+// the bar on top: which tree the wall shows, which one is being edited, and the way to put the edited one on the wall
+function treeAdjRenderWall() {
+    const wall = treeAdjWallMode();
+    const editing = treeAdjMode();
+    const name = (mode) => (mode === '3d' ? '3D tree' : '2D tree');
+    const now = treeAdjEl('treeadj-wall-now');
+    if (now) now.textContent = `The wall shows the ${name(wall)}`;
+    const help = treeAdjEl('treeadj-wall-help');
+    if (help) help.textContent = editing === wall ? `You are editing the ${name(editing)}.` : `You are editing the ${name(editing)}. The wall keeps the ${name(wall)} until you switch it.`;
+    document.querySelectorAll('#treeadj-wall [data-treeadj-edit]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.treeadjEdit === editing)));
+    const switcher = treeAdjEl('treeadj-wall-switch');
+    if (switcher) {
+        switcher.hidden = editing === wall;
+        switcher.textContent = `Show the ${name(editing)} on the wall`;
+    }
+}
+
+// editing the other tree: its tabs, its preview; the wall stays as it is
+function treeAdjEdit(mode) {
+    treeAdjEditing = mode === '3d' ? '3d' : '2d';
+    treeAdjEl('tree-adjustment-page')?.classList.toggle('tree-mode-3d', treeAdjEditing === '3d'); // his class that shows the 2D or the 3D sections
+    treeAdjShowTab(treeAdjTab[treeAdjEditing]);
+    treeAdjRenderWall();
+    treeAdjShowPreview();
+    treeAdjShowState();
+}
+
+async function treeAdjShowOnWall() {
+    const mode = treeAdjMode();
+    const name = mode === '3d' ? '3D tree' : '2D tree';
+    const yes = await uiConfirm({ title: `Show the ${name} on the wall?`, message: `The tree screens switch to the ${name} within a few seconds. Changes you have not saved stay unsaved.`, confirmText: `Show the ${name}` });
+    if (!yes) return;
+    try {
+        const response = await fetch('/api/admin/parameters/treeParameters', { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ treeDisplayMode: mode }) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) throw new Error(data.error || 'The wall could not be switched.');
+        treeAdjEl('param-treeDisplayMode').value = mode;
+        showNotification(`The wall now shows the ${name}.`, 'success');
+    } catch (error) {
+        showNotification(error.message || 'The wall could not be switched.', 'error');
+    }
+    await treeAdjReadSaved();
+    treeAdjRenderWall();
+}
+
+// ---------- one Save for every change ----------
+// His saves each cover a group of sections. A change goes to the save of its group; pictures picked in a list go to
+// his Apply. Their order matters: his Apply and two of his saves fill the form again from the server.
+const TREEADJ_GROUPS = [
+    { id: 'background', run: () => selectTreeBackground(), owns: (fold, path) => fold === 'background' },
+    { id: 'leafPic', run: () => selectParameterLeaf(), owns: (fold, path) => path === 'visualAssets.leafImage' },
+    { id: 'vipPic', run: () => selectParameterVipLeaf(), owns: (fold, path) => path === 'visualAssets.vipLeafImage' },
+    { id: 'tree2d', run: () => saveTreeParameters(), owns: (fold, path) => ['tree-display', 'leaf', 'vip-leaf', 'title-box'].includes(fold) && path.startsWith('treeParameters.') },
+    { id: 'canopy', run: () => saveParameters(), owns: (fold) => fold === 'canopy' },
+    { id: 'stage3d', run: () => saveTree3dStage(), owns: (fold) => fold === 'stage3d' },
+    { id: 'visual3d', run: () => saveTree3dVisualization(), owns: (fold) => fold === 'visual3d' },
+    { id: 'settings3d', run: () => saveTree3dSettings(), owns: (fold) => ['scene3d', 'leaf3d', 'vip3d', 'title3d'].includes(fold) }
+];
+const treeAdjFoldName = (fold) => {
+    const kind = TREEADJ_FOLDS[fold]?.kinds?.[0] === '3d' ? '3D' : '2D';
+    return `${TREEADJ_TITLES[fold] || fold} (${kind})`;
+};
+
+// A setting both trees share (the stage, Maximum Visible Leaves) shows as changed in both forms. It is named once,
+// under the tree being edited: a section of the other tree is left out when all its changes are shared ones.
+function treeAdjNamed(folds, changes) {
+    const mode = treeAdjMode();
+    const isMine = (fold) => TREEADJ_FOLDS[fold].kinds.includes(mode);
+    const mine = new Set(folds.filter(isMine).flatMap((fold) => changes[fold] || []));
+    return folds.filter((fold) => isMine(fold) || !(changes[fold] || []).every((path) => mine.has(path)));
+}
+
+// the groups with changes, and the sections they come from
+function treeAdjPending() {
+    const groups = new Set();
+    const folds = [];
+    Object.keys(TREEADJ_FOLDS).forEach((fold) => {
+        if (fold === 'display' || fold === 'view3d') return;
+        const paths = treeAdjChanges(fold);
+        if (!paths.length) return;
+        folds.push(fold);
+        paths.forEach((path) => TREEADJ_GROUPS.forEach((group) => { if (group.owns(fold, path)) groups.add(group.id); }));
+    });
+    return { groups: TREEADJ_GROUPS.filter((group) => groups.has(group.id)), folds };
+}
+
+// every field of the page as it is now, to put back between his saves (they fill the form from the server)
+function treeAdjSnapshot() {
+    return [...document.querySelectorAll('#tree-adjustment-page input, #tree-adjustment-page select, #tree-adjustment-page textarea')]
+        .filter((field) => field.type !== 'file' && field.type !== 'button')
+        .map((field) => [field, field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value]);
+}
+function treeAdjRestore(snapshot) {
+    snapshot.forEach(([field, value]) => {
+        if (field.type === 'checkbox' || field.type === 'radio') {
+            if (field.checked !== value) field.checked = value;
+        } else if (field.value !== value) {
+            field.value = value;
+            if (field.type === 'range') field.dispatchEvent(new Event('input', { bubbles: true })); // his value labels
+        }
+    });
+}
+
+let treeAdjSaving = false;
+async function treeAdjSaveAll() {
+    if (treeAdjSaving) return;
+    const { groups, folds } = treeAdjPending();
+    if (!groups.length) return;
+    treeAdjSaving = true;
+    treeAdjShowBar('Saving...');
+    const snapshot = treeAdjSnapshot();
+    try {
+        for (const group of groups) {
+            treeAdjRestore(snapshot);
+            try { await group.run(); } catch (error) { console.warn(`Tree Settings: the ${group.id} save failed.`, error); }
+        }
+        treeAdjRestore(snapshot);
+    } finally {
+        treeAdjSaving = false;
+    }
+    // his saves show their own messages and catch their own errors: what the server now has decides what is saved
+    await treeAdjReadSaved();
+    const map = treeAdjChangeMap(folds);
+    const left = treeAdjNamed(folds.filter((fold) => map[fold].length > 0), map);
+    treeAdjShowBar(left.length ? `Not saved: ${left.map(treeAdjFoldName).join(', ')}. See the message above.` : 'All changes saved.');
+}
+const treeAdjChangeMap = (folds) => Object.fromEntries(folds.map((fold) => [fold, treeAdjChanges(fold)]));
+
+async function treeAdjDiscard() {
+    const { folds } = treeAdjPending();
+    if (!folds.length) return;
+    const named = treeAdjNamed(folds, treeAdjChangeMap(folds));
+    const yes = await uiConfirm({ title: 'Discard your changes?', message: `These go back to the saved settings: ${named.map(treeAdjFoldName).join(', ')}.`, confirmText: 'Discard', danger: true });
+    if (!yes) return;
+    // his loaders, as when the page opens (navigation.js)
+    ['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']
+        .forEach((name) => { try { if (typeof window[name] === 'function') window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } });
+    treeAdjShowBar('Your changes were discarded.');
+    window.setTimeout(treeAdjReadSaved, 1500);
+}
+
+// the Save bar's line: what is not saved, or the last result
+let treeAdjBarNote = '';
+function treeAdjShowBar(note) {
+    if (note !== undefined) treeAdjBarNote = note;
+    const folds = treeAdjNamed(Object.keys(treeAdjChangesNow).filter((fold) => fold !== 'display' && fold !== 'view3d'), treeAdjChangesNow);
+    const tag = treeAdjEl('treeadj-bar-tag');
+    const names = treeAdjEl('treeadj-bar-names');
+    const status = treeAdjEl('treeadj-bar-status');
+    if (!tag || !names || !status) return;
+    tag.hidden = !folds.length;
+    names.textContent = folds.length ? folds.map(treeAdjFoldName).join(', ') : (treeAdjSaved ? 'No unsaved changes' : 'Reading the saved settings');
+    status.textContent = treeAdjSaving ? 'Saving...' : (folds.length && treeAdjBarNote === 'All changes saved.' ? '' : treeAdjBarNote);
+    treeAdjEl('treeadj-save').disabled = treeAdjSaving || !folds.length;
+    treeAdjEl('treeadj-discard').disabled = treeAdjSaving || !folds.length;
+}
+
+// his Reset saves its whole group at once (with whatever is in the form): it asks first, and waits while that group
+// has other changes that are not saved
+const TREEADJ_RESET_GROUP = { resetTreeTitleSettings: 'tree2d', resetTree3dVisualization: 'visual3d', resetTree3dSettings: 'settings3d',
+    resetTree3dLeafSettings: 'settings3d', resetTree3dVipSettings: 'settings3d', resetTree3dTitleSettings: 'settings3d' };
+async function treeAdjResetClick(event) {
+    const button = event.target.closest('button.treeadj-reset-link[onclick]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation(); // his onclick runs below, after the question
+    const action = button.getAttribute('onclick').trim().split('(')[0];
+    const group = TREEADJ_RESET_GROUP[action];
+    const { groups, folds } = treeAdjPending();
+    if (group && groups.some((g) => g.id === group)) {
+        const owner = TREEADJ_GROUPS.find((g) => g.id === group);
+        const names = folds.filter((fold) => treeAdjChanges(fold).some((path) => owner.owns(fold, path))).map(treeAdjFoldName);
+        await uiAlert({ title: 'Save or discard first', message: `Reset saves straight away, together with the other changes in its group (${names.join(', ') || 'this tree'}). Save or discard those first.` });
+        return;
+    }
+    const yes = await uiConfirm({ title: 'Reset this section to the defaults?', message: 'Its settings go back to the defaults and are saved straight away.', confirmText: 'Reset', danger: true });
+    if (yes && typeof window[action] === 'function') {
+        await window[action]();
+        window.setTimeout(treeAdjReadSaved, 800);
+    }
+}
+
+// His calls that show the 2D or 3D settings follow the tree being edited, not the wall's. His own function also read
+// the stage from the server again when the 3D sections showed, which wiped a stage or threshold that was not saved
+// yet: the two forms now stay in step by themselves (treeAdjTwin below), so only the sections are switched.
+if (typeof showTreeSettingsForMode === 'function') {
+    window.showTreeSettingsForMode = (mode) => {
+        treeAdjEl('tree-adjustment-page')?.classList.toggle('tree-mode-3d', (treeAdjEditing || mode) === '3d');
+    };
+}
+
+// The tree's stage, its thresholds, Maximum Visible Leaves and the time at the bottom middle are one setting each,
+// shown in both trees' forms. A change in one form shows in the other at once, so both of his saves send the same
+// value (before, the form saved last put its old value back over the new one).
+const TREEADJ_TWINS = [['param-treeStage', 'tree3d-treeStage'], ['param-leafFallThreshold', 'tree3d-maxVisibleLeaves'], ['param-leafShowcaseSeconds', 'tree3d-leafShowcaseSeconds'],
+    ...[1, 2, 3, 4].map((n) => [`threshold-stage${n}`, `tree3d-thresholdStage${n}`])];
+let treeAdjTwinning = false;
+function treeAdjTwin(event) {
+    const field = event.target;
+    if (treeAdjTwinning || !field) return;
+    if (field.type === 'radio' && (field.name === 'stageMode' || field.name === 'tree3dStageMode')) {
+        if (!field.checked) return;
+        const twin = document.querySelector(`input[name="${field.name === 'stageMode' ? 'tree3dStageMode' : 'stageMode'}"][value="${field.value}"]`);
+        if (!twin || twin.checked) return;
+        treeAdjTwinning = true;
+        try { twin.checked = true; twin.dispatchEvent(new Event('change', { bubbles: true })); } finally { treeAdjTwinning = false; } // his handlers grey out the stage list
+        return;
+    }
+    const pair = TREEADJ_TWINS.find((ids) => ids.includes(field.id));
+    if (!pair || field.value === '') return;
+    const twin = treeAdjEl(pair[0] === field.id ? pair[1] : pair[0]);
+    if (!twin || twin.value === field.value) return;
+    treeAdjTwinning = true;
+    try { twin.value = field.value; twin.dispatchEvent(new Event(event.type, { bubbles: true })); } finally { treeAdjTwinning = false; } // his previews follow
+}
+// <Jun Kai end>
+
+// the sections' values, the "Not saved" marks, the tab dots, the Save bar and the line under the preview
+let treeAdjChangesNow = {}; // the sections with changes, worked out once per check
 function treeAdjShowState() {
     const mode = treeAdjMode();
     const unsaved = [];
+    treeAdjChangesNow = {};
     document.querySelectorAll('#tree-adjustment-page [data-treeadj-fold]').forEach((section) => {
         const key = section.dataset.treeadjFold;
         const fold = TREEADJ_FOLDS[key];
@@ -407,16 +781,21 @@ function treeAdjShowState() {
         try { summary = fold.summary(); } catch { summary = ''; }
         const sum = section.querySelector('.treeadj-fold-sum');
         if (sum && sum.textContent !== summary) sum.textContent = summary;
-        const changed = treeAdjChanges(key).length > 0;
+        const paths = treeAdjChanges(key);
+        const changed = paths.length > 0;
+        if (changed) treeAdjChangesNow[key] = paths;
         const tag = section.querySelector('.treeadj-unsaved');
         if (tag) tag.hidden = !changed;
         section.classList.toggle('has-unsaved', changed);
         if (changed && fold.kinds.includes(mode)) unsaved.push(treeAdjFoldTitle(section));
     });
+    treeAdjRenderTabs();
+    treeAdjRenderWall();
+    treeAdjShowBar();
     const note = treeAdjEl('treeadj-changes');
     if (note) {
         const text = !treeAdjSaved ? 'Reading the saved settings.'
-            : unsaved.length ? `Not saved yet: ${unsaved.join(', ')}. The preview shows these changes; each section saves with its own button.`
+            : unsaved.length ? `Not saved yet: ${unsaved.join(', ')}. The preview shows these changes; Save changes at the bottom saves them.`
                 : 'No unsaved changes. The preview shows the saved settings.';
         if (note.textContent !== text) note.textContent = text;
         note.classList.toggle('ui-note-warn', unsaved.length > 0);
@@ -541,6 +920,8 @@ async function treeAdjReadSaved() {
     } catch (error) {
         console.warn('Tree Settings: the saved settings could not be read.', error);
     }
+    // <Jun Kai/> the first time: edit the tree the wall shows
+    if (treeAdjEditing === null && treeAdjSaved?.treeParameters) { treeAdjEdit(treeAdjSaved.treeParameters.treeDisplayMode === '3d' ? '3d' : '2d'); return; }
     treeAdjShowState();
 }
 
@@ -558,6 +939,8 @@ function treeAdjOpen() {
     treeAdjOpenedAt = Date.now();
     treeAdjLoaded = {};
     treeAdjBuildFolds();
+    treeAdjShowTab(treeAdjTab[treeAdjMode()]); // <Jun Kai/>
+    treeAdjRenderWall(); // <Jun Kai/>
     treeAdjShowPreview();
     treeAdjReadSaved();
     treeAdjReadLeafCount();
@@ -629,6 +1012,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const page = treeAdjEl('tree-adjustment-page');
     if (!page || !treeAdjEl('treeadj-layout')) return;
     treeAdjWatchTiles();
+    page.addEventListener('click', treeAdjResetClick, true); // <Jun Kai/> before his own onclick
+    page.addEventListener('input', treeAdjTwin); // <Jun Kai/>
+    page.addEventListener('change', treeAdjTwin); // <Jun Kai/>
     page.addEventListener('input', treeAdjChangedSoon);
     page.addEventListener('change', treeAdjChangedSoon);
     page.addEventListener('click', (event) => {
