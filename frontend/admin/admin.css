@@ -10097,3 +10097,24 @@ button.treeadj-fold-toggle:focus-visible { outline: 2px solid var(--l3-focus, #2
     #tree-adjustment-page .treeadj-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
 }
 /* <Jun Kai end> */
+
+/* <Jun Kai start> Tree Settings tabs, the fields inside (treeAdjBuildUnits, treeAdjBuildHelp in treeAdjustment.js):
+   a number's unit inside its field, a long explanation folded to two lines with "More about this", and the Leaf
+   motion fields in two columns. */
+#tree-adjustment-page .treeadj-fold input.treeadj-has-unit { display: inline-block; padding-right: 46px !important; vertical-align: middle; }
+.treeadj-unit { display: inline-block; width: 40px; margin-left: -46px; padding-right: 6px; box-sizing: border-box; color: var(--color-dark-gray); font-size: 13px; text-align: right; vertical-align: middle; pointer-events: none; }
+#tree-adjustment-page .treeadj-help-long:not(.is-open) { display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.treeadj-more { display: block; width: max-content; margin: 2px 0 10px; padding: 0; border: 0; background: none; color: var(--l3-link, var(--theme-btn-primary-bg)); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+#tree-adjustment-page .treeadj-help-long:not(.treeadj-help-fits) { margin-bottom: 0 !important; }
+.treeadj-help-fits + .treeadj-more { display: none; }
+.treeadj-more:hover { text-decoration: underline; }
+.treeadj-more:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
+/* Leaf motion: his fields two by two; the lines between the groups, the badge colours and Reset go across */
+#tree-adjustment-page.treeadj-tabbed .treeadj-fold.is-open > #treeadj-body-canopy { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; align-items: start; }
+#tree-adjustment-page.treeadj-tabbed #treeadj-body-canopy > :not(.form-group) { grid-column: 1 / -1; }
+#tree-adjustment-page.treeadj-tabbed #treeadj-body-canopy > .form-group { margin: 0; min-width: 0; }
+#tree-adjustment-page.treeadj-tabbed #treeadj-body-canopy > .parameter-field-heading p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--color-muted); }
+@media (max-width: 760px) {
+    #tree-adjustment-page.treeadj-tabbed .treeadj-fold.is-open > #treeadj-body-canopy { grid-template-columns: minmax(0, 1fr); }
+}
+/* <Jun Kai end> */
