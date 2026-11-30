@@ -654,7 +654,8 @@ async function treeAdjShowOnWall() {
 
 // ---------- one Save for every change ----------
 // His saves each cover a group of sections. A change goes to the save of its group; pictures picked in a list go to
-// his Apply. Their order matters: his Apply and two of his saves fill the form again from the server.
+// his Apply. Their order matters: his two leaf picture Applies and three of his saves (leaf motion, 3D leaf area and
+// 3D settings) fill the form again from the server.
 const TREEADJ_GROUPS = [
     { id: 'background', run: () => selectTreeBackground(), owns: (fold, path) => fold === 'background' },
     { id: 'leafPic', run: () => selectParameterLeaf(), owns: (fold, path) => path === 'visualAssets.leafImage' },
@@ -896,7 +897,25 @@ function treeFramePause(frame, paused) {
     doc.dispatchEvent(new Event('visibilitychange'));
 }
 
-const treeFrameLoaded = (frame, src) => !!frame && frame.getAttribute('src') === src;
+// <Jun Kai start> a frame whose page did not load, for example while the server was restarting, shows the browser's own
+// error page. That page is not ours, so contentDocument is null there, and the frame must load again instead of being kept.
+function treeFrameShowsPage(frame) {
+    let doc = null;
+    try { doc = frame.contentDocument; } catch { return false; }
+    return !!doc && doc.location.href !== 'about:blank';
+}
+
+// tries the address again after a few seconds while the frame is still the one shown (the server may be back by then)
+function treeFrameRetry(frame, src, stillShown) {
+    clearTimeout(frame.treeRetry);
+    frame.treeRetry = setTimeout(() => {
+        if (!stillShown() || frame.getAttribute('src') !== src || treeFrameShowsPage(frame)) return;
+        frame.setAttribute('src', src);
+    }, 5000);
+}
+// <Jun Kai end>
+
+const treeFrameLoaded = (frame, src) => !!frame && frame.getAttribute('src') === src && treeFrameShowsPage(frame); // <Jun Kai/>
 
 // only one 3D scene is kept at a time (one takes well over a gigabyte in the test browser): opening the 3D preview on
 // Tree Settings empties the kept one on the Tree Leaves card, and the other way round
@@ -934,7 +953,16 @@ function treeAdjShowPreview() {
         const note = treeAdjEl('treeadj-screen-note');
         if (note) note.textContent = 'Loading the tree';
         frame.onload = () => {
-            if (frame.getAttribute('src') === TREEADJ_FRAME_SRC[kind]) screen.dataset.state = 'ready';
+            if (frame.getAttribute('src') !== TREEADJ_FRAME_SRC[kind]) return;
+            // <Jun Kai start> the browser's error page instead of the tree: say so and try again
+            if (!treeFrameShowsPage(frame)) {
+                screen.dataset.state = 'loading';
+                if (note) note.textContent = 'The tree did not load. Trying again';
+                treeFrameRetry(frame, TREEADJ_FRAME_SRC[kind], () => !frame.hidden && !!treeAdjEl('tree-adjustment-page')?.classList.contains('active'));
+                return;
+            }
+            // <Jun Kai end>
+            screen.dataset.state = 'ready';
         };
         treeAdjLastDraft = '';
         frame.setAttribute('src', TREEADJ_FRAME_SRC[kind]);

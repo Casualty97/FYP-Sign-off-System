@@ -35,8 +35,18 @@ UNINSTALL
   To delete the visitor data too (asks you to type DELETE):
       uninstall.cmd -RemoveData
 
+HTTPS CERTIFICATE (stops the browser warning on this PC)
+  At its first start the kiosk makes its own certificate on this PC, for localhost and the PC's addresses. A browser
+  warns about it until the PC trusts it:
+      C:\RPXperienceKiosk\app\kiosk-cert.cmd trust     Windows asks once; then close every Chrome window
+      C:\RPXperienceKiosk\app\kiosk-cert.cmd show      what it names, until when, and whether this PC trusts it
+      C:\RPXperienceKiosk\app\kiosk-cert.cmd untrust   takes the trust away again (do this before uninstalling)
+      C:\RPXperienceKiosk\app\kiosk-cert.cmd renew     makes a new one; restart the kiosk, then run trust again
+  Trust only counts for the Windows user who runs it, so run it as the user the kiosk browser runs as. Its messages
+  say npm run cert:<command>; on this PC that is kiosk-cert.cmd <command>. Tablets still warn once each.
+
 MOVE TO A NEW PC
-  Old PC:  export-data.cmd                (an older copy of the project folder: export-data.cmd -Source <folder>)
+  Old PC:  export-data.cmd               (an older copy of the project folder: export-data.cmd -Source <folder>)
   New PC:  install.cmd -ImportData <file>
   The file is locked with a passphrase you choose. It holds the database, the encryption key, settings, archives,
   visitor photos and uploaded pictures, so keep it private and delete it when the new PC works.
@@ -61,7 +71,7 @@ OPTIONS OF install.cmd
 
 WHAT IS INSTALLED
   C:\RPXperienceKiosk\app          the kiosk with its own Node.js, plus start-kiosk.cmd, kiosk-status.cmd,
-                                   update.cmd, uninstall.cmd and export-data.cmd
+                                   kiosk-cert.cmd, update.cmd, uninstall.cmd and export-data.cmd
   C:\RPXperienceKiosk\mysql        MySQL program files (only administrators can change them)
   C:\RPXperienceKiosk\mysql-data   the database (only the MySQL service and administrators can open it)
   C:\RPXperienceKiosk\data         the install record, logs and backups

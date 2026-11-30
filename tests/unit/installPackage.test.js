@@ -62,13 +62,13 @@ test('the build packs the app folders and the files the servers run, never priva
         'backend/server.js', 'backend/.env', 'backend/.env.example', 'backend/.env.local', 'backend/certs/selfsigned.pem',
         'backend/data/emailConfig.json', 'backend/config/defaults/emailConfig.json', 'backend/config/defaults/form-ui.json',
         'uploads/photos/a.jpg', 'frontend/admin/index.html', 'assets/static/logo.png', 'database/schema.sql',
-        'scripts/install/setup.js', 'scripts/setup/Purge_Actuator.js', 'scripts/aiops-replay.js', 'tests/smoke.js',
+        'scripts/install/setup.js', 'scripts/setup/Purge_Actuator.js', 'scripts/aiops-replay.js', 'scripts/cert.js', 'tests/smoke.js',
         'docs/features/install.md', 'legacy/old.js', 'install.cmd', 'package.json', 'startAll.js', 'restart-app.bat',
         'hibernate.bat', '.github/workflows/ci.yml', 'backend/features/x/debug.log',
     ];
     assert.deepEqual(build.selectFiles(tracked), [
         'backend/server.js', 'backend/.env.example', 'backend/config/defaults/form-ui.json', 'frontend/admin/index.html',
-        'assets/static/logo.png', 'database/schema.sql', 'scripts/install/setup.js', 'package.json', 'startAll.js',
+        'assets/static/logo.png', 'database/schema.sql', 'scripts/install/setup.js', 'scripts/cert.js', 'package.json', 'startAll.js',
         'restart-app.bat', 'hibernate.bat',
     ]);
 });
@@ -169,7 +169,7 @@ test('the first admin account: 8 characters at least, never the public default p
 
 test('the package files the build adds exist and the install command files keep Windows line endings', () => {
     const pkg = path.join(__dirname, '..', '..', 'scripts', 'install', 'package');
-    for (const f of ['root/install.cmd', 'root/update.cmd', 'root/uninstall.cmd', 'root/export-data.cmd', 'root/README.txt', 'app/start-kiosk.cmd', 'app/uninstall.cmd', 'app/update.cmd', 'app/kiosk-status.cmd', 'app/export-data.cmd', 'Install-Kiosk.ps1', 'Uninstall-Kiosk.ps1', 'KioskCommon.ps1', 'KioskMachine.ps1', 'KioskData.ps1']) {
+    for (const f of ['root/install.cmd', 'root/update.cmd', 'root/uninstall.cmd', 'root/export-data.cmd', 'root/README.txt', 'app/start-kiosk.cmd', 'app/uninstall.cmd', 'app/update.cmd', 'app/kiosk-status.cmd', 'app/kiosk-cert.cmd', 'app/export-data.cmd', 'Install-Kiosk.ps1', 'Uninstall-Kiosk.ps1', 'KioskCommon.ps1', 'KioskMachine.ps1', 'KioskData.ps1']) {
         assert.ok(fs.existsSync(path.join(pkg, f)), f);
     }
     const attributes = fs.readFileSync(path.join(__dirname, '..', '..', '.gitattributes'), 'utf8');

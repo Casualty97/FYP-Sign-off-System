@@ -68,9 +68,7 @@
 //
 // 3. SSL CERTIFICATE CONFIGURATION
 //    const certsDir                   - SSL certificates directory path (DONE BY PRETI)
-//    const certPath                   - SSL certificate file path (DONE BY PRETI)
-//    const keyPath                    - SSL private key file path (DONE BY PRETI)
-//    let sslOptions                   - SSL configuration options (DONE BY PRETI)
+//    const sslOptions                 - SSL configuration options (DONE BY PRETI), made and checked by core/httpsCert.js (Jun Kai)
 //
 // 4. MIDDLEWARE CONFIGURATION
 //    app.use(express.json())          - JSON body parser middleware (DONE BY PRETI)
@@ -124,6 +122,8 @@ const session = require('express-session');
 const db = require('./core/db');
 const feedbackRoutes = require('./features/feedback/routes');
 const adminRoutes = require('./features/admin/routes');
+const assetRoutes = require('./features/assets/routes');
+const bluetoothAssets = require('./features/assets/bluetooth');
 const dataExportRoutes = require('./features/archive/exportRoutes');
 const pledgeboardRoutes = require('./features/pledgeboard/routes');
 const pulseRoutes = require('./features/pulse/routes');
@@ -325,53 +325,11 @@ const bindHost = getBindHost();
 
 // ==================== 3. SSL CERTIFICATE CONFIGURATION ====================
 
-// Check for existing SSL certificate or generate new one
-// Updated paths to use certs/ folder
+// <Jun Kai start> the certificate is made on this PC and checked at every start (core/httpsCert.js). The previous one
+// was kept in the repo with its key, and it named no address, so no browser could trust it.
 const certsDir = paths.CERTS;
-const certPath = path.join(certsDir, 'selfsigned.pem');
-const keyPath = path.join(certsDir, 'selfsigned.key');
-
-let sslOptions = null;
-
-// Try to load existing certificates
-if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
-    console.log('🔒 Using existing SSL certificates from certs/ folder');
-    sslOptions = {
-        key: fs.readFileSync(keyPath),
-        cert: fs.readFileSync(certPath)
-    };
-} else {
-    // Auto-generate if missing
-    console.log('🔒 Generating new SSL certificates...');
-    try {
-        const selfsigned = require('selfsigned');
-        const attrs = [{ name: 'commonName', value: 'localhost' }];
-        const pems = selfsigned.generate(attrs, { 
-            days: 365,  // Valid for 1 year
-            keySize: 2048 
-        });
-        
-        // Create certs directory if it doesn't exist
-        if (!fs.existsSync(certsDir)) {
-            fs.mkdirSync(certsDir, { recursive: true });
-            console.log('✅ Created certs/ directory');
-        }
-        
-        fs.writeFileSync(certPath, pems.cert);
-        fs.writeFileSync(keyPath, pems.private);
-        
-        sslOptions = {
-            key: pems.private,
-            cert: pems.cert
-        };
-        
-        console.log('✅ SSL certificates generated in certs/ folder');
-    } catch (error) {
-        console.warn('⚠️  Could not generate SSL certificates');
-        console.log('   Install: npm install selfsigned');
-        console.log('   Running in HTTP mode instead');
-    }
-}
+const sslOptions = require('./core/httpsCert').loadOrMake(certsDir);
+// <Jun Kai end>
 
 // ==================== 4. MIDDLEWARE CONFIGURATION ====================
 
@@ -482,6 +440,7 @@ configurePasswordReset({ linkBase: () => `${sslOptions ? 'https' : 'http'}://${a
 app.use('/api/admin/password-reset', passwordResetRouter);
 if (process.env.PASSWORD_RESET_TEST_OUTBOX) console.warn('⚠️  PASSWORD_RESET_TEST_OUTBOX is set: reset emails are written to that file instead of being sent (tests only)');
 // <Jun Kai end>
+app.use('/api/admin', assetRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/admin/data-export', dataExportRoutes);
 app.use('/api/pledgeboard', pledgeboardRoutes);
@@ -661,39 +620,6 @@ app.get('/', (req, res) => {
 
 // ==================== 7. CERTIFICATE & SERVER FUNCTIONS ====================
 
-// Function to generate self-signed certificate if needed
-function generateSelfSignedCertificate() {
-    try {
-        const selfsigned = require('selfsigned');
-        console.log('🔐 Generating self-signed SSL certificate...');
-        
-        const attrs = [{ name: 'commonName', value: localIP }];
-        const pems = selfsigned.generate(attrs, { 
-            days: 365,
-            keySize: 2048
-        });
-        
-        // Create certs directory if it doesn't exist
-        if (!fs.existsSync(certsDir)) {
-            fs.mkdirSync(certsDir, { recursive: true });
-        }
-        
-        // Update paths to write to certs folder
-        fs.writeFileSync(certPath, pems.cert);
-        fs.writeFileSync(keyPath, pems.private);
-        
-        console.log('✅ Self-signed certificate generated in certs/ folder');
-        return {
-            key: pems.private,
-            cert: pems.cert
-        };
-    } catch (error) {
-        console.error('❌ Failed to generate SSL certificate:', error.message);
-        console.log('💡 Install selfsigned package: npm install selfsigned');
-        return null;
-    }
-}
-
 // Start server
 function startServer() {
     // DB schema is provided in database/schema.sql; run manually or via migration (Done By Yu Kang)
@@ -711,6 +637,7 @@ function startServer() {
     });
     server.listen(PORT, bindHost, () => {
         printServerInfo(!!sslOptions);
+        bluetoothAssets.startBluetoothScanner();
     });
 }
 
@@ -788,19 +715,6 @@ function printServerInfo(isHttps) {
     // <Jun Kai end>
 }
 
-// Try to enable HTTPS if selfsigned package is available
-try {
-    require.resolve('selfsigned');
-    
-    if (!sslOptions) {
-        // Generate certificate if selfsigned is available
-        sslOptions = generateSelfSignedCertificate();
-    }
-} catch (error) {
-    console.log('⚠️  "selfsigned" package not installed. Running in HTTP mode.');
-    console.log('💡 For HTTPS, run: npm install selfsigned');
-}
-
 // ==================== 8. SERVER STARTUP & INITIALIZATION ====================
 
 // Email test endpoint
@@ -860,6 +774,7 @@ if (args.includes('--help') || args.includes('-h')) {
 }
 
 // Start the server
+process.once('exit', () => bluetoothAssets.stopBluetoothScanner());
 startServer();
 
 // ==================== PLATFORM-SPECIFIC NOTES ====================

@@ -456,6 +456,7 @@ async function archiveStep(cookie) {
     await expect('GET /api/test-db answers a request made on the PC itself', `${BASE}/api/test-db`, (r) => r.status === 200 && r.body && Array.isArray(r.body.tables) || 'db test failed');
     await expect('PUT /api/admin/sign-in-settings without a session is refused', `${BASE}/api/admin/sign-in-settings`, (r) => r.status === 401 || r.status === 403, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     // <Jun Kai end>
+    await expect('GET /api/admin/assets without a session is refused', `${BASE}/api/admin/assets`, (r) => r.status === 403 && r.body?.error === 'Admin access required');
     let cookie = '';
     try {
       const r = await fetch(`${BASE}/api/admin/login`, json({ username: ADMIN_USER, password: ADMIN_PASS }));
@@ -502,6 +503,7 @@ async function archiveStep(cookie) {
     } catch (e) { fail(`keep me signed in: ${e.message}`); }
     // <Jun Kai end>
     if (cookie) {
+      await expect('GET /api/admin/assets includes scanner health and live readings', `${BASE}/api/admin/assets`, (r) => r.status === 200 && r.body?.success === true && Array.isArray(r.body.assets) && typeof r.body.scanner?.status === 'string' && r.headers.get('cache-control') === 'no-store', { headers: { cookie } });
       await expect('GET /api/admin/server-schedules with the session', `${BASE}/api/admin/server-schedules`, (r) => r.body && r.body.success === true, { headers: { cookie } });
       await expect('GET /api/admin/dashboard with the session', `${BASE}/api/admin/dashboard`, (r) => r.body && r.body.success === true, { headers: { cookie } });
       // <Jun Kai start> signed in, the Tree Settings preview addresses send the 2D and the 3D tree page
