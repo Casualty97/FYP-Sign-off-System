@@ -122,6 +122,8 @@ const session = require('express-session');
 const db = require('./core/db');
 const feedbackRoutes = require('./features/feedback/routes');
 const adminRoutes = require('./features/admin/routes');
+const assetRoutes = require('./features/assets/routes');
+const bluetoothAssets = require('./features/assets/bluetooth');
 const dataExportRoutes = require('./features/archive/exportRoutes');
 const pledgeboardRoutes = require('./features/pledgeboard/routes');
 const pulseRoutes = require('./features/pulse/routes');
@@ -438,6 +440,7 @@ configurePasswordReset({ linkBase: () => `${sslOptions ? 'https' : 'http'}://${a
 app.use('/api/admin/password-reset', passwordResetRouter);
 if (process.env.PASSWORD_RESET_TEST_OUTBOX) console.warn('⚠️  PASSWORD_RESET_TEST_OUTBOX is set: reset emails are written to that file instead of being sent (tests only)');
 // <Jun Kai end>
+app.use('/api/admin', assetRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/admin/data-export', dataExportRoutes);
 app.use('/api/pledgeboard', pledgeboardRoutes);
@@ -634,6 +637,7 @@ function startServer() {
     });
     server.listen(PORT, bindHost, () => {
         printServerInfo(!!sslOptions);
+        bluetoothAssets.startBluetoothScanner();
     });
 }
 
@@ -770,6 +774,7 @@ if (args.includes('--help') || args.includes('-h')) {
 }
 
 // Start the server
+process.once('exit', () => bluetoothAssets.stopBluetoothScanner());
 startServer();
 
 // ==================== PLATFORM-SPECIFIC NOTES ====================
