@@ -2156,8 +2156,8 @@ function updateSavedThemesUI() {
     renderStarterThemes(); // <Jun Kai/> a starter card says whether it is already one of the saved themes
 }
 
-// <Jun Kai start> Starter themes (26 Nov 2026): the user asked for a better looking green than the dark green header and
-// strong light green of the mock-ups. Emerald keeps the header and sidebar white, the page a very light mint and the
+// <Jun Kai start> Starter themes (26 Nov 2026): a better looking green than the dark green header and strong light
+// green of the mock-ups. Emerald keeps the header and sidebar white, the page a very light mint and the
 // buttons a deep emerald that white text reads on (5.5:1). Taking one saves it as one of the admin's own themes and uses it.
 const THEME_STARTERS = [
     {
