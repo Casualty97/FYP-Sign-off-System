@@ -80,6 +80,16 @@ additively and you tell Jun Kai. Your own folders are yours.
   already have the copy, delete that file in `backend/data/` and start again to get the new defaults.
 - `backend/.env` is yours and never committed. Copy it from `backend/.env.example`.
 - Visitor photos (`uploads/`), logs and the analysis cache are never committed either. `.gitignore` and CI block them.
+- The HTTPS certificate in `backend/certs/` is made on each PC at the first start (`backend/core/httpsCert.js`) and
+  is never committed, so its key stays on that PC. It names `localhost`, `127.0.0.1` and the PC's network addresses,
+  and the server replaces it by itself when it is about to run out. A browser warns about it until the PC trusts it.
+  To trust it on your own Windows PC, start the server and run `npm run cert:trust` (Windows asks before each change).
+  It also takes away the certificate that was in the repo until Dec 2026, whose key is public, so never trust that one
+  by hand. Then close every Chrome window and open https://localhost:3000/admin again: the warning is gone and Chrome
+  keeps the 3D tree files between visits. `npm run cert:show` says what the certificate names and whether this PC
+  trusts it, and `npm run cert:untrust` takes the trust away. `npm run cert:renew` makes a new certificate, for example
+  after the PC moved to another network; restart the server and run `npm run cert:trust` again after it. Tablets and
+  other PCs still show the warning once, and it is clicked through as before.
 
 ## 6. The database
 
@@ -131,7 +141,8 @@ additively and you tell Jun Kai. Your own folders are yours.
    npm run db:migrate
    node startAll.js
    ```
-   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed), log in with
+   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed, section 5 says how
+   to trust it on your own PC), log in with
    `systemadmin` / `SystemAdmin123!`. The tablet page is https://localhost:3000/feedback. Ctrl+C stops both servers.
 6. Check that everything passes on your machine before you change anything:
    ```powershell
