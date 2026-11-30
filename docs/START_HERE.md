@@ -164,7 +164,7 @@ git switch -c feat/short-name        # or fix/short-name
 Work in your own feature folder. Then:
 
 ```powershell
-npm run check               # lint + contracts, fix every error (never hide one)
+npm run check               # lint, contracts and unit tests, fix every error (never hide one)
 npm run smoke               # boots both servers and checks the routes (MySQL must be running)
 git add .
 git commit -m "feat(feedback): rating resets between visitors"
@@ -194,8 +194,12 @@ Two labels exist for special cases: `big-change` for a PR over 1500 changed line
 |---|---|---|
 | pr-rules | PR title format, forbidden files (photos, `.env`, logs), size label | fix the title or remove the file |
 | secret-scan | gitleaks on the new commits | remove the secret, rotate it if it was real |
-| static | `node --check`, ESLint errors, the contract checks (below) | run `npm run check` locally and fix |
+| static | `node --check`, ESLint errors, the contract checks (below) and the unit tests | run `npm run check` locally and fix |
 | smoke (Ubuntu and Windows) | fresh MySQL 8.4, migrations, boots both servers, hits the routes, submits one feedback, then archives and deletes the records it seeded (`--archive`) | run `npm run smoke` locally; read the server log in the job artifacts |
+| dependency-audit | `npm audit`: a high or critical problem in a package fails it | update the package, or say in the PR why it cannot be updated yet |
+| code-scan | CodeQL on the JavaScript and the workflow files | open the finding on the Security tab and fix the code |
+| app-scan | starts both servers and scans the pages that need no sign in for web security problems | fix what it lists, then run it again |
+| package | builds the offline install package on Windows and installs, updates and uninstalls it | read the step that failed in the job log; `docs/features/command-line-install.md` explains each step |
 | ci-summary | the one required check | green when all of the above are |
 
 The contract checks catch the mistakes that are easy to make in a page with shared scope: every `fetch('/api/...')`

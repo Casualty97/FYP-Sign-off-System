@@ -1,6 +1,6 @@
 # Review status (October 2026 code review)
 
-Every problem the 30–31 Oct 2026 review found, grouped by the role that owns the code, with whether it is fixed.
+Every problem the 30 and 31 Oct 2026 review found, grouped by the role that owns the code, with whether it is fixed.
 Line numbers marked "old" refer to the one-file layout before the restructure (adminRoutes.js, admin.js, feedback.js);
 the others refer to the current files. When you fix something, change its status to `fixed` and add the commit.
 

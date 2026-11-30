@@ -7,7 +7,7 @@
 // checksums, the Visual C++ runtime next to the programs that need it, a check that every DLL is there, then
 // payload\app.zip + payload\mysql.zip, the install scripts, version.json and checksums.sha256, zipped as
 // dist\rp-xperience-kiosk-windows-x64.zip (+ .sha256). The zip carries the sentiment model too, so the local AI check
-// works on a PC without internet from the first start (the user's choice, 26 Nov 2026); --no-ai-model leaves it out
+// works on a PC without internet from the first start (chosen 26 Nov 2026); --no-ai-model leaves it out
 // for a quicker test build only.
 // <Jun Kai start>
 const fs = require('fs');

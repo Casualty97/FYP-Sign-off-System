@@ -36,7 +36,7 @@ Colour themes for the admin page itself, saved per admin user.
 
 **Starter themes** (26 Nov 2026, Jun Kai)
 
-- Style & Theme has a Starter themes row under the saved themes. For now it holds Emerald: a very light mint page (#ECFDF5), a white header and sidebar, dark green texts and emerald buttons (#047857, white text reads 5.5:1 on it). The user asked for a better looking green than the dark green header and strong light green of the mock-ups; Emerald was my pick of three (Sage, Emerald, Teal) and was built after two hours without an answer.
+- Style & Theme has a Starter themes row under the saved themes. For now it holds Emerald: a very light mint page (#ECFDF5), a white header and sidebar, dark green texts and emerald buttons (#047857, white text reads 5.5:1 on it). It is a better looking green than the dark green header and strong light green of the mockups; Emerald was chosen from three options (Sage, Emerald, Teal).
 - Use this theme saves it as one of the admin's own themes (POST /api/admin/saved-themes, one of the 6 places) and uses it at once. If the admin already has a theme called Emerald, the button says Apply and uses that one, so no second copy is made. With all 6 places used the button is off and the card says to delete a saved theme first.
 - It changes nothing for an admin who does not pick it. In dark mode only its accent shows, like every theme (option A above).
 - The list is THEME_STARTERS in themes.js; another starter is one more entry there.
@@ -80,8 +80,8 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31. Update 
   `#dynamic-theme-styles` element gets `media="not all"`). The Style & Theme preview is a small admin page, so since
   26 Nov 2026 it turns dark with the page (dark admin colours with only the theme accent, as themeKitDark) and follows a
   switch at once (updatePreview listens to `admin-color-scheme`).
-- Previews of screens that have no dark mode keep their light look in dark mode, like the real screens (user, 26 Nov
-  2026: "if it does not have a dark mode like gmail, leave it"). None of the kiosk screens and no email has a dark mode.
+- Previews of screens that have no dark mode keep their light look in dark mode, like the real screens, the same as an email app without a dark mode (26 Nov
+  2026). None of the kiosk screens and no email has a dark mode.
   `ADMIN_LIGHT_ONLY` in colorScheme.js lists their roots (the Kiosk Settings screens, Questions, Start Screen Text,
   Photo Timer, Feedback QR Code, the Live Pulse card, Badge Emails, the Mail Account email, the Tree Leaves live tree);
   every dark twin carries `:not(:where(those, those *))` (no extra specificity), the roots get the light values of the
