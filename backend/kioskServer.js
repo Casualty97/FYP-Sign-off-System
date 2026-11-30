@@ -56,9 +56,7 @@
 //
 // 3. SSL CERTIFICATE CONFIGURATION
 //    const certsDir                   - SSL certificates directory path (DONE BY PRETI)
-//    const certPath                   - SSL certificate file path (DONE BY PRETI)
-//    const keyPath                    - SSL private key file path (DONE BY PRETI)
-//    let sslOptions                   - SSL configuration options (DONE BY PRETI)
+//    const sslOptions                 - SSL configuration options (DONE BY PRETI), read by core/httpsCert.js (Jun Kai)
 //
 // 4. MIDDLEWARE CONFIGURATION
 //    app.use(express.json())          - JSON body parser middleware (DONE BY PRETI)
@@ -101,7 +99,6 @@ require('./core/log').captureEvents('kiosk'); // warnings and errors also go to 
 // <Jun Kai end>
 const express = require('express');
 const http = require('http');
-const fs = require('fs');
 const path = require('path');
 const paths = require('./core/paths');
 const session = require('express-session');
@@ -213,38 +210,12 @@ const interfaceName = getInterfaceForIP(localIP);
 
 // NOTE: SSL is handled by gateway server, but we keep this for direct access if needed
 const certsDir = paths.CERTS;
-const certPath = path.join(certsDir, 'selfsigned.pem');
-const keyPath = path.join(certsDir, 'selfsigned.key');
-
-let sslOptions = null;
-
-if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
-  console.log('🔒 Using existing SSL certificates from certs/ folder');
-  sslOptions = {
-    key: fs.readFileSync(keyPath),
-    cert: fs.readFileSync(certPath),
-  };
-} else {
-  console.log('🔒 Generating new SSL certificates...');
-  try {
-    const selfsigned = require('selfsigned');
-    const attrs = [{ name: 'commonName', value: 'localhost' }];
-    const pems = selfsigned.generate(attrs, { days: 365, keySize: 2048 });
-
-    if (!fs.existsSync(certsDir)) {
-      fs.mkdirSync(certsDir, { recursive: true });
-      console.log('✅ Created certs/ directory');
-    }
-
-    fs.writeFileSync(certPath, pems.cert);
-    fs.writeFileSync(keyPath, pems.private);
-
-    sslOptions = { key: pems.private, cert: pems.cert };
-    console.log('✅ SSL certificates generated in certs/ folder');
-  } catch (error) {
-    console.warn('⚠️ Could not generate SSL certificates. Running in HTTP mode.');
-  }
-}
+// <Jun Kai start> only read: the main server (server.js) makes the certificate and replaces it when needed
+// (core/httpsCert.js). Both servers start together, and two writers could leave one server's key next to the
+// other's certificate.
+const sslOptions = require('./core/httpsCert').loadOnly(certsDir);
+console.log(sslOptions ? '🔒 Using existing SSL certificates from certs/ folder' : '🔒 No SSL certificate in certs/ yet (the main server makes it)');
+// <Jun Kai end>
 
 // ==================== MIDDLEWARE CONFIGURATION ====================
 

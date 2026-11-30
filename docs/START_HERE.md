@@ -80,6 +80,14 @@ additively and you tell Jun Kai. Your own folders are yours.
   already have the copy, delete that file in `backend/data/` and start again to get the new defaults.
 - `backend/.env` is yours and never committed. Copy it from `backend/.env.example`.
 - Visitor photos (`uploads/`), logs and the analysis cache are never committed either. `.gitignore` and CI block them.
+- The HTTPS certificate in `backend/certs/` is made on each PC at the first start (`backend/core/httpsCert.js`) and
+  is never committed, so its key stays on that PC. It names `localhost`, `127.0.0.1` and the PC's network addresses,
+  and the server replaces it by itself when it is about to run out. A browser warns about it until the PC trusts it.
+  To trust it on your own Windows PC: open https://localhost:3000/admin in Chrome, click Not secure, Certificate
+  details, Details, Export. Double click the saved file, click Install Certificate, pick Current User, then Place all
+  certificates in the following store, Browse, Trusted Root Certification Authorities. Close Chrome fully and open it
+  again. The warning is gone and Chrome keeps the 3D tree files between visits. A new certificate (on another PC, or
+  after the server replaced it) needs the same steps again.
 
 ## 6. The database
 
@@ -131,7 +139,8 @@ additively and you tell Jun Kai. Your own folders are yours.
    npm run db:migrate
    node startAll.js
    ```
-   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed), log in with
+   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed, section 5 says how
+   to trust it on your own PC), log in with
    `systemadmin` / `SystemAdmin123!`. The tablet page is https://localhost:3000/feedback. Ctrl+C stops both servers.
 6. Check that everything passes on your machine before you change anything:
    ```powershell
