@@ -457,16 +457,17 @@ function treeAdjBuildHelp(root) {
             more.setAttribute('aria-expanded', String(open));
         });
         help.after(more);
+        if (treeAdjHelpWatch) treeAdjHelpWatch.observe(help);
     });
 }
 
-// "More about this" only shows where two lines really cut the explanation short. That depends on the width, so it is
-// measured again each time a tab shows and when the window changes size.
-function treeAdjFitHelp() {
-    document.querySelectorAll('#tree-adjustment-page .treeadj-help-long:not(.is-open)').forEach((help) => {
-        if (!help.getClientRects().length) return;
-        help.classList.toggle('treeadj-help-fits', help.scrollHeight <= help.clientHeight + 1);
-    });
+// "More about this" only shows where two lines really cut the explanation short. That depends on the width of the
+// column, so each folded explanation is measured again whenever its own size changes: its tab shows, the window or
+// the column changes width, or it is folded again. A browser without ResizeObserver keeps the link on every one.
+const treeAdjHelpWatch = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => entries.forEach((entry) => treeAdjFitHelp(entry.target))) : null;
+function treeAdjFitHelp(help) {
+    if (help.classList.contains('is-open') || !help.getClientRects().length) return;
+    help.classList.toggle('treeadj-help-fits', help.scrollHeight <= help.clientHeight + 1);
 }
 
 // His help lines and messages name his own Save and Apply buttons, which the one Save bar replaces. The names are
@@ -604,7 +605,6 @@ function treeAdjShowTab(key) {
     document.querySelectorAll('#tree-adjustment-page [data-treeadj-fold]').forEach((section) => {
         section.classList.toggle('treeadj-off', section.dataset.treeadjFold === 'display' || !tab[2].includes(section.dataset.treeadjFold));
     });
-    treeAdjFitHelp();
 }
 
 // the bar on top: which tree the wall shows, which one is being edited, and the way to put the edited one on the wall
@@ -1085,7 +1085,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     if (typeof ResizeObserver === 'function') new ResizeObserver(treeAdjFit).observe(treeAdjEl('treeadj-screen'));
     window.addEventListener('resize', treeAdjFit);
-    window.addEventListener('resize', treeAdjFitHelp); // <Jun Kai/>
     // the page opens and closes through its "active" class (navigation.js showPage)
     const follow = () => (page.classList.contains('active') ? treeAdjOpen() : treeAdjClose());
     new MutationObserver(follow).observe(page, { attributes: true, attributeFilter: ['class'] });
