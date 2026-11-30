@@ -678,7 +678,8 @@ function Show-Done($Info, [bool]$Started) {
     if ($Started) { Write-Info 'Running now   the kiosk window is minimised on the taskbar' }
     if ($Info.role -eq 'WallPC') { Write-Info 'Starts        by itself at Windows sign-in' } else { Write-Info "Start         $app\start-kiosk.cmd" }
     Write-Info "Status        $app\kiosk-status.cmd"
-    Write-Info "Update        $app\update.cmd (downloads the newest package), or install.cmd of a newer package"
+    Write-Info "Certificate   $app\kiosk-cert.cmd trust  (this PC's browser stops warning about the kiosk's certificate)"
+    Write-Info "Update       $app\update.cmd (downloads the newest package), or install.cmd of a newer package"
     Write-Info "Uninstall     $app\uninstall.cmd  (visitor data is kept unless -RemoveData is added)"
     Write-Info "Move to a PC  $app\export-data.cmd, then install.cmd -ImportData <file> on the new PC"
     Write-Info "Log file      $script:LogFile"

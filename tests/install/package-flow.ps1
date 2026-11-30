@@ -97,6 +97,7 @@ try {
     $private = @($appList | Where-Object { $_ -match '^(backend/\.env$|backend/(certs|data|cache)/.|uploads/.|backend/config/defaults/emailConfig\.json$|\.git/)' -or $_ -match '\.(pem|key|log)$' })
     Test-That 'app.zip holds no .env, certificates, runtime data, photos, email settings or git history' ($private.Count -eq 0) ($private | Select-Object -First 10)
     Test-That 'app.zip holds no tests or docs' (@($appList | Where-Object { $_ -match '^(tests|docs|legacy|Team_Documentation)/' }).Count -eq 0) 'tests or docs packed'
+    Test-That 'app.zip has the certificate commands (kiosk-cert.cmd and scripts/cert.js)' (($appList -contains 'kiosk-cert.cmd') -and ($appList -contains 'scripts/cert.js')) 'missing'
     Test-That 'app.zip brings its own Node.js and the Windows packages (bcrypt, sharp)' (($appList -contains 'runtime/node/node.exe') -and @($appList | Where-Object { $_ -like 'node_modules/bcrypt/*' }).Count -and @($appList | Where-Object { $_ -like 'node_modules/@img/sharp-win32-x64/*' }).Count) 'missing'
     $pkgInfo = Get-PackageInfo $pkg
     $build = [int]$pkgInfo.build
@@ -201,6 +202,8 @@ try {
     Write-Part 'Status and export'
     $code = Invoke-Ps (Join-Path $Root 'app\scripts\install\package\Show-KioskStatus.ps1') @()
     Test-That 'kiosk-status runs' ($code -eq 0) "exit $code"
+    & (Join-Path $Root 'app\kiosk-cert.cmd') show 2>&1 | ForEach-Object { Write-Host "     | $_" }
+    Test-That 'kiosk-cert.cmd show reads the certificate the kiosk made on this PC' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
     $export = Join-Path $work 'moved.rpxkdata'
     # PowerShell runs a .cmd through cmd.exe and quotes it right (cmd /c "..." with several quoted paths loses quotes)
     & (Join-Path $Root 'app\export-data.cmd') -OutFile $export -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_" }
