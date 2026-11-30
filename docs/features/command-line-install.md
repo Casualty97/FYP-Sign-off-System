@@ -65,7 +65,7 @@ local AI check works on a PC without internet from the first start. There is one
 
 | Path | What | Who may change it |
 |---|---|---|
-| `C:\RPXperienceKiosk\app` | the kiosk with its own Node.js, `start-kiosk.cmd`, `kiosk-status.cmd`, `update.cmd`, `uninstall.cmd`, `export-data.cmd` | the installing user |
+| `C:\RPXperienceKiosk\app` | the kiosk with its own Node.js, `start-kiosk.cmd`, `kiosk-status.cmd`, `kiosk-cert.cmd`, `update.cmd`, `uninstall.cmd`, `export-data.cmd` | the installing user |
 | `C:\RPXperienceKiosk\mysql` | MySQL program files and `my.ini` (port 3307, 127.0.0.1 only, X protocol off) | administrators |
 | `C:\RPXperienceKiosk\mysql-data` | the database files | the MySQL service and administrators |
 | `C:\RPXperienceKiosk\data` | `install.json` (the record), `logs`, `backups`, and after an uninstall `kept` | the installing user |
@@ -169,6 +169,7 @@ tables, the old encryption key instead of a new one, and the admin accounts of t
 | unattended use | every question has an option; exit codes 0 done, 1 failed and undone, 2 an administrator step is missing, 3 refused |
 | health check | waits until the admin page answers |
 | status | `app\kiosk-status.cmd` |
+| HTTPS certificate | `app\kiosk-cert.cmd show`, `trust`, `untrust` or `renew` (runs `scripts\cert.js` with the kiosk's own Node.js, because an installed PC has no npm); trust counts for the Windows user who runs it |
 
 ## Building the package
 

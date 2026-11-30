@@ -31,6 +31,8 @@ const TAR = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.
 // what goes into the app folder: the folders the servers use and the files at the top they run or read
 const ALLOW_TOP = ['package.json', 'package-lock.json', '.nvmrc', 'startAll.js', 'restart-app.bat', 'startup-monitor.bat', 'hibernate.bat'];
 const ALLOW_DIRS = ['assets/', 'backend/', 'database/', 'frontend/', 'scripts/install/'];
+// single scripts someone runs by hand on the kiosk PC (kiosk-cert.cmd starts scripts/cert.js)
+const ALLOW_FILES = ['scripts/cert.js'];
 // never in the package, even inside an allowed folder (git tracks some of them from the previous team)
 const DENY = [
     [/^backend\/\.env$/, 'the real .env'],
@@ -68,7 +70,7 @@ const git = (args) => execFileSync('git', ['-C', REPO, ...args], { encoding: 'ut
 function selectFiles(tracked) {
     const keep = [];
     for (const file of tracked) {
-        const allowed = ALLOW_TOP.includes(file) || ALLOW_DIRS.some((d) => file.startsWith(d));
+        const allowed = ALLOW_TOP.includes(file) || ALLOW_FILES.includes(file) || ALLOW_DIRS.some((d) => file.startsWith(d));
         if (!allowed) continue;
         if (DENY.some(([re]) => re.test(file))) continue;
         keep.push(file);
@@ -332,5 +334,5 @@ async function main() {
 if (require.main === module) {
     main().catch((e) => { console.error(`\nerror: ${e.message}`); process.exit(1); });
 }
-module.exports = { selectFiles, leakCheck, ALLOW_TOP, ALLOW_DIRS, DENY };
+module.exports = { selectFiles, leakCheck, ALLOW_TOP, ALLOW_DIRS, ALLOW_FILES, DENY };
 // <Jun Kai end>
