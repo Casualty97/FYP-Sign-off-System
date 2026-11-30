@@ -4,20 +4,41 @@ const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
 const paths = require('../../core/paths');
-const { readBluetoothAssets } = require('./store');
+const { readBluetoothAssets, BluetoothSettingsStore, validateSettings } = require('./store');
 const { BluetoothTracker } = require('./tracker');
 
 function numericSetting(raw, fallback, min, max) {
     const value = Number(raw);
     return raw !== undefined && raw !== '' && Number.isFinite(value) && value >= min && value <= max ? value : fallback;
 }
-const tracker = new BluetoothTracker({
-    threshold: numericSetting(process.env.BLUETOOTH_RSSI_THRESHOLD, -75, -127, 0),
-    timeoutMs: numericSetting(process.env.BLUETOOTH_TIMEOUT_MS, 20000, 3000, 600000)
+const settingsStore = new BluetoothSettingsStore({
+    file: paths.dataFile('bluetoothSettings.json'),
+    defaults: {
+        threshold: numericSetting(process.env.BLUETOOTH_RSSI_THRESHOLD, -75, -127, 0),
+        timeoutMs: numericSetting(process.env.BLUETOOTH_TIMEOUT_MS, 20000, 1000, 600000)
+    }
 });
+const tracker = new BluetoothTracker(settingsStore.get());
 let worker = null;
 let assets = [];
 let assetsReadAt = -Infinity;
+
+function getBluetoothSettings() {
+    const current = settingsStore.get();
+    return {
+        threshold: current.threshold, timeoutSeconds: current.timeoutMs / 1000,
+        alertEnabled: current.alertEnabled === true, warning: settingsStore.warning
+    };
+}
+
+function updateBluetoothSettings(body) {
+    // Validate separately so API errors can distinguish bad input from a storage failure.
+    try { validateSettings(body); }
+    catch (error) { error.statusCode = 400; throw error; }
+    const current = settingsStore.save(body);
+    tracker.configure(current.threshold, current.timeoutMs);
+    return getBluetoothSettings();
+}
 
 function registeredAssets() {
     if (Date.now() - assetsReadAt >= 1000) {
@@ -89,9 +110,10 @@ function isDeviceNearby(identifier) {
 }
 module.exports = {
     startBluetoothScanner, stopBluetoothScanner, isDeviceNearby,
+    getBluetoothSettings, updateBluetoothSettings,
     getScannerStatus: () => tracker.scannerInfo(),
     enrichBluetoothAssets: list => list.map(asset => tracker.assetStatus(asset)),
     getDeviceRSSI: identifier => tracker.devices.get(String(identifier || '').toUpperCase())?.rssi ?? null,
     getNearbyDevicesList: () => [...tracker.devices.values()].filter(device => isDeviceNearby(device.id)),
-    nearbyDevices: tracker.devices, RSSI_THRESHOLD: tracker.threshold
+    nearbyDevices: tracker.devices, get RSSI_THRESHOLD() { return tracker.threshold; }
 };

@@ -277,6 +277,7 @@ GET    /api/admin/visitor-archive/runs/:id/photo  (backend/features/archive/visi
 POST   /api/admin/visitor-archive/runs/:id/decrypt  (backend/features/archive/visitorRoutes.js)
 DELETE /api/admin/visitor-archive/runs/:id/file  (backend/features/archive/visitorRoutes.js)
 GET    /api/admin/assets  (backend/features/assets/routes.js)
+PUT    /api/admin/assets/settings  (backend/features/assets/routes.js)
 POST   /api/admin/assets  (backend/features/assets/routes.js)
 DELETE /api/admin/assets/:bluetoothId  (backend/features/assets/routes.js)
 GET    /api/feedback/questions  (backend/features/feedback/routes.js)

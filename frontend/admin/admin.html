@@ -115,7 +115,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ESG Centre Sign-Off · Administration</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310b981'/%3E%3Cpath d='M22.5 9.5c-6.5 0-11 3.6-11 9.2 0 .8.1 1.5.3 2.2 1.6-3.1 4.4-5.4 8.2-6.6-3.3 2-5.6 4.8-6.9 8.4 1.1.5 2.4.8 3.7.8 5.6 0 8.2-5.2 8.2-11.6 0-.8-.1-1.6-.2-2.4h-2.3z' fill='%23fff'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="/admin/admin.css">
+    <link rel="stylesheet" href="/admin/admin.css?v=asset-range-alarm-2">
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
@@ -1461,6 +1461,49 @@
                             </div>
                         </div>
 
+                        <details class="ui-card asset-settings">
+                            <summary>Detection settings <span class="ui-help" id="asset-settings-summary">Loading settings...</span></summary>
+                            <div class="ui-card-body">
+                                <p class="ui-help">Changes apply to all registered assets when saved and remain active after a restart.</p>
+                                <form id="asset-settings-form" onsubmit="saveAssetSettings(event)" oninput="markAssetSettingsDirty(event)">
+                                    <div class="ui-form-grid">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="asset-settings-preset">Example preset</label>
+                                            <select class="ui-select" id="asset-settings-preset" onchange="applyAssetSettingsPreset()" disabled>
+                                                <option value="custom">Custom settings</option>
+                                                <option value="strict">Stronger signal required (-60 dBm / 3s)</option>
+                                                <option value="balanced">Balanced example (-75 dBm / 5s)</option>
+                                                <option value="tolerant">Weaker signals allowed (-85 dBm / 10s)</option>
+                                            </select>
+                                            <span class="ui-help">Presets fill the fields below. Calibrate them at the venue, then click Save settings.</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="asset-settings-threshold">Signal threshold (dBm)</label>
+                                            <input class="ui-input" id="asset-settings-threshold" type="number" min="-127" max="0" step="1" required disabled aria-describedby="asset-threshold-help">
+                                            <span class="ui-help" id="asset-threshold-help">Less negative values require a stronger signal: -60 is stricter than -75. This is not a distance in metres.</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="asset-settings-timeout">Detection timeout (seconds)</label>
+                                            <input class="ui-input" id="asset-settings-timeout" type="number" min="1" max="600" step="any" required disabled aria-describedby="asset-timeout-help">
+                                            <span class="ui-help" id="asset-timeout-help">Wait 1 to 600 seconds after the last signal. Shorter timeouts react faster but can trigger between advertisements.</span>
+                                        </div>
+                                    </div>
+                                    <label class="ui-label">
+                                        <input type="checkbox" id="asset-alert-enabled" disabled>
+                                        Enable out-of-range alerts
+                                    </label>
+                                    <p class="ui-help">Keep Assets open to hear weak-signal alerts. When advertisements stop, the device goes quiet after the detection timeout.</p>
+                                    <div class="asset-settings-actions">
+                                        <button class="ui-btn ui-btn-primary" id="asset-settings-save" type="submit" disabled>Save settings</button>
+                                        <button class="ui-btn ui-btn-secondary" id="asset-settings-undo" type="button" onclick="resetAssetSettingsForm()" disabled>Undo edits</button>
+                                        <button class="ui-btn ui-btn-secondary" type="button" onclick="testAssetAlertSound()">Test beep</button>
+                                    </div>
+                                    <p class="ui-help asset-settings-message" id="asset-settings-message" role="status" aria-live="polite"></p>
+                                    <p class="ui-help" id="asset-alert-sound-status" role="status"></p>
+                                </form>
+                            </div>
+                        </details>
+
                         <div class="asset-summary" id="asset-summary">
                             <div class="asset-summary-card">
                                 <span>Total Assets</span>
@@ -1477,6 +1520,13 @@
                         </div>
 
                         <p id="asset-scanner-status" role="status">Loading scanner status...</p>
+                        <p id="asset-monitoring-status"></p>
+                        <dialog id="asset-range-alert" role="alertdialog" aria-labelledby="asset-range-heading" aria-describedby="asset-range-devices">
+                            <h2 id="asset-range-heading">Tablet out of range</h2>
+                            <p id="asset-range-devices" aria-live="polite"></p>
+                            <p>The alarm clears when each listed tablet has a stable signal or its advertisements time out.</p>
+                            <button id="asset-alarm-unlock" type="button" class="ui-btn ui-btn-primary" onclick="enableAssetAlertSound()">Enable alarm sound</button>
+                        </dialog>
                         <div class="asset-grid" id="asset-grid">
                             <div class="asset-empty-state">Loading assets...</div>
                         </div>
@@ -4417,7 +4467,7 @@
     <script src="/admin/js/questions.js"></script>
     <script src="/admin/js/dataExport.js"></script>
     <script src="/admin/js/feedbackDeletion.js"></script>
-    <script src="/admin/js/navigation.js"></script>
+    <script src="/admin/js/navigation.js?v=asset-alarm-5"></script>
     <script src="/admin/js/tree.js"></script>
     <script src="/admin/js/init.js"></script>
     <script src="/admin/js/themes.js"></script>
