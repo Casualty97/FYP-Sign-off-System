@@ -52,8 +52,12 @@ function served(port, pem) {
     });
 }
 
+// Windows PowerShell started from a PowerShell 7 window (or from a tool started there) inherits PowerShell 7's
+// PSModulePath, loads the wrong certificate module and has no Cert: drive. Without the variable it uses its own folders.
 function powershell(command, inherit) {
-    return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe', windowsHide: !inherit });
+    const env = { ...process.env };
+    delete env.PSModulePath;
+    return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', env, stdio: inherit ? 'inherit' : 'pipe', windowsHide: !inherit });
 }
 
 // every certificate in the current user's Trusted Root list, as { thumbprint, cert }
