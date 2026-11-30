@@ -1028,7 +1028,7 @@ async function loadTreeTitleSettings() {
     const displayModeSelect = document.getElementById('param-treeDisplayMode');
     if (displayModeSelect) displayModeSelect.value = (tree.treeDisplayMode || settings?.treeDisplayMode) === '3d' ? '3d' : '2d';
     if (settings) {
-        document.getElementById('param-showTitleBox').checked = settings.showTitleBox ?? true;
+        document.getElementById('param-showTitleBox').checked = tree.showTitleBox ?? settings.showTitleBox ?? true;
         document.getElementById('param-titleText').value = settings.titleText || '🌳 ESG Digital Tree';
         document.getElementById('param-subtitleText').value = settings.subtitleText || 'Growing with every visitor\'s contribution this year';
         document.getElementById('param-titleOpacity').value = settings.opacity ?? 0.25;
@@ -1044,4 +1044,3 @@ async function loadTreeTitleSettings() {
 }
 // Call when DOM is ready
 document.addEventListener('DOMContentLoaded', loadTreeTitleSettings);
-

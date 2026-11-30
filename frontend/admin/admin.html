@@ -116,6 +116,7 @@
     <title>ESG Centre Sign-Off · Administration</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310b981'/%3E%3Cpath d='M22.5 9.5c-6.5 0-11 3.6-11 9.2 0 .8.1 1.5.3 2.2 1.6-3.1 4.4-5.4 8.2-6.6-3.3 2-5.6 4.8-6.9 8.4 1.1.5 2.4.8 3.7.8 5.6 0 8.2-5.2 8.2-11.6 0-.8-.1-1.6-.2-2.4h-2.3z' fill='%23fff'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/admin/admin.css">
+    <link rel="stylesheet" href="/tree/position-demo.css?v=wall-composer">
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
@@ -910,6 +911,31 @@
 
                     <div id="tree-elements-tab" class="tree-tab-content active">
                         <div class="tree-adjustment-section">
+                            <h3>Wall canvas</h3>
+                            <p>Drag an item to move it. Drag its lower-right corner to resize. Use arrow keys to move, or Shift and arrow keys to resize.</p>
+                            <div class="wall-layout-editor">
+                                <div id="wall-preview" class="wall-stage editing" aria-label="Editable wall"></div>
+                                <aside class="wall-element-picker">
+                                    <label for="wall-kind">Add an item</label>
+                                    <select id="wall-kind">
+                                        <option value="tree">Digital Tree</option><option value="pulse">Live School Pulse</option>
+                                        <option value="video">Movie</option><option value="audio">Song</option>
+                                        <option value="image">Image</option><option value="game">Game (Tic-tac-toe)</option>
+                                    </select>
+                                    <label id="wall-source-label" hidden>Media address <input id="wall-source" placeholder="https://example.org/movie.mp4 or /assets/..."></label>
+                                    <button type="button" class="ui-btn" id="wall-add" disabled>Add to canvas</button>
+                                    <label for="wall-selection">Selected item</label><select id="wall-selection"></select>
+                                    <button type="button" class="ui-btn" id="wall-remove" disabled>Remove selected item</button>
+                                </aside>
+                            </div>
+                            <div class="tree-position-actions">
+                                <button type="button" class="ui-btn ui-btn-secondary" id="save-tree-position" disabled>Save layout</button>
+                                <a class="ui-btn ui-btn-secondary" href="/tree" target="_blank" rel="noopener">Open wall display</a>
+                            </div>
+                            <p id="tree-position-status" role="status"></p>
+                        </div>
+
+                        <div class="tree-adjustment-section">
                             <div class="section-header">
                                 <h3>Tree Display</h3>
                                 <div style="display:flex; gap:10px; align-items:center;">
@@ -1170,6 +1196,7 @@
                                             <option value="bottom-left">Bottom Left</option>
                                             <option value="bottom-center">Bottom Center</option>
                                             <option value="bottom-right">Bottom Right</option>
+                                            <option value="custom">Canvas Position</option>
                                         </select>
                                     </div>
 
@@ -4418,7 +4445,9 @@
     <script src="/admin/js/dataExport.js"></script>
     <script src="/admin/js/feedbackDeletion.js"></script>
     <script src="/admin/js/navigation.js"></script>
-    <script src="/admin/js/tree.js"></script>
+    <script src="/admin/js/tree.js?v=wall-composer"></script>
+    <script src="/tree/composition.js"></script>
+    <script src="/admin/js/wall-editor.js"></script>
     <script src="/admin/js/init.js"></script>
     <script src="/admin/js/themes.js"></script>
     <script src="/admin/js/archiveDeletion.js"></script>

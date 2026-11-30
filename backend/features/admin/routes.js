@@ -6734,11 +6734,18 @@ router.post('/parameters/tree-background/upload', auth.requireAdmin, uploadTreeB
     }
 });
 
+function isWallDisplayPosition(position) {
+    return [position?.x, position?.y].every(value => Number.isFinite(value) && value >= 8 && value <= 92);
+}
+
 // PUT /api/admin/parameters/treeParameters - Save tree parameters (including title box) - Done by Yu Kang
 router.put('/parameters/treeParameters', auth.requireAdmin, (req, res) => {
     try {
         console.debug('🌳 Saving tree parameters');
         const { treeStage, showTitleBox, leafDisplayScale, vipLeafDisplayScale, leafThresholds, treeTitleBox, treeDisplayMode } = req.body;
+        if (treeTitleBox?.customPosition !== undefined && !isWallDisplayPosition(treeTitleBox.customPosition)) {
+            return res.status(400).json({ success: false, error: 'Title coordinates must be percentages between 8 and 92.' });
+        }
         const normalizedDisplayMode = treeDisplayMode === undefined
             ? undefined
             : normalizeTreeDisplayMode({ treeDisplayMode }).treeDisplayMode;
@@ -6819,6 +6826,15 @@ router.put('/parameters', auth.requireAdmin, (req, res) => {
   try {
     // Feature flags and validation rules are saved alongside other parameter categories (DONE BY CAEDEN)
     const { feedbackMessages, contentSettings, campaignSettings, emailContent, featureFlags, validationRules, treeParameters, feedbackPageStyle, badgeLeafStyles, photoSettings, overlaySettings, visualAssets, archiveSettings, layoutSettings } = req.body;
+    const { wallDisplayPositions } = req.body;
+    const { treeTitle, pulseTitle } = wallDisplayPositions ?? {};
+    if (wallDisplayPositions !== undefined && (
+        (treeTitle === undefined && pulseTitle === undefined) ||
+        (treeTitle !== undefined && !isWallDisplayPosition(treeTitle)) ||
+        (pulseTitle !== undefined && pulseTitle !== null && !isWallDisplayPosition(pulseTitle))
+    )) {
+      return res.status(400).json({ success: false, error: 'Title coordinates must be percentages between 8 and 92.' });
+    }
     
     // Validate inputs
     if (feedbackMessages && typeof feedbackMessages !== 'object') {
@@ -6884,6 +6900,16 @@ router.put('/parameters', auth.requireAdmin, (req, res) => {
     if (featureFlags) config.featureFlags = { ...config.featureFlags, ...featureFlags };
     if (validationRules) config.validationRules = { ...config.validationRules, ...validationRules };
     if (normalizedTreeParameters) config.treeParameters = { ...config.treeParameters, ...normalizedTreeParameters };
+    if (treeTitle) {
+      config.treeParameters.treeTitleBox = {
+        ...config.treeParameters.treeTitleBox,
+        position: 'custom',
+        customPosition: { x: treeTitle.x, y: treeTitle.y }
+      };
+    }
+    if (pulseTitle !== undefined) {
+      config.pulseTitlePosition = pulseTitle && { x: pulseTitle.x, y: pulseTitle.y };
+    }
     if (normalizedFeedbackPageStyle) config.feedbackPageStyle = { ...config.feedbackPageStyle, ...normalizedFeedbackPageStyle };
     if (normalizedBadgeLeafStyles) {
       config.badgeLeafStyles = {

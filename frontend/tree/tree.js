@@ -283,12 +283,7 @@ class TreeManager {
 
         const settings = this.visualAssets?.treeTitleBox;
         // Respect the admin visibility toggle before applying any styling.
-        if (!this.showTitleBox) {
-            this.treeTitleBox.style.display = 'none';
-            return;
-        }
-
-        this.treeTitleBox.style.display = 'block';
+        this.treeTitleBox.style.display = this.showTitleBox ? 'block' : 'none';
 
         // Update text content
         const titleEl = document.getElementById('treeTitle');
@@ -321,6 +316,22 @@ class TreeManager {
         const MARGIN = 20; // consistent gap from edges
 
         switch (position) {
+            case 'custom': {
+                const { x, y } = settings.customPosition || {};
+                if (Number.isFinite(x) && Number.isFinite(y)) {
+                    this.treeTitleBox.style.left = `${x}%`;
+                    this.treeTitleBox.style.top = `${y}%`;
+                    this.treeTitleBox.style.transform = `translate(
+                        clamp(-${x}vw, -50%, calc(${100 - x}vw - 100%)),
+                        clamp(-${y}vh, -50%, calc(${100 - y}vh - 100%))
+                    )`;
+                    break;
+                }
+                this.treeTitleBox.style.top = MARGIN + 'px';
+                this.treeTitleBox.style.left = '50%';
+                this.treeTitleBox.style.transform = 'translateX(-50%)';
+                break;
+            }
             case 'top-left':
                 this.treeTitleBox.style.top = MARGIN + 'px';
                 this.treeTitleBox.style.left = MARGIN + 'px';
@@ -355,8 +366,8 @@ class TreeManager {
         }
 
         // Apply other styles
-        this.treeTitleBox.style.padding = `${padY}px ${padX}px`;
-        this.treeTitleBox.style.borderRadius = `${radius}px`;
+        this.treeTitleBox.style.padding = `min(${padY}px, calc(${padY / 16} * var(--wall-unit))) min(${padX}px, calc(${padX / 16} * var(--wall-unit)))`;
+        this.treeTitleBox.style.borderRadius = `min(${radius}px, calc(${radius / 16} * var(--wall-unit)))`;
         this.treeTitleBox.style.background = `rgba(255,255,255,${opacity})`;
         this.treeTitleBox.style.backdropFilter = `blur(${blur}px)`;
         this.treeTitleBox.style.webkitBackdropFilter = `blur(${blur}px)`;
@@ -400,11 +411,19 @@ class TreeManager {
 
     async fetchParameterConfig() {
         try {
-            const response = await fetch('/api/parameters');
+            const response = await fetch('/api/parameters', { cache: 'no-store' });
             const data = await response.json();
             if (!response.ok || !data.success) return;
 
             const tree = data.parameters?.treeParameters || {};
+            if (!this.isDemoPage && !treeTile) window.applyWallCards(data.parameters?.layoutSettings || {});
+            const pulseTitle = document.getElementById('tree-pulse-title');
+            const pulsePosition = data.parameters?.pulseTitlePosition;
+            pulseTitle.hidden = treeTile || this.isDemoPage || !Number.isFinite(pulsePosition?.x) || !Number.isFinite(pulsePosition?.y);
+            if (!pulseTitle.hidden) {
+                pulseTitle.style.setProperty('--pulse-title-x', `${pulsePosition.x}vw`);
+                pulseTitle.style.setProperty('--pulse-title-y', `${pulsePosition.y}vh`);
+            }
             const assets = data.parameters?.visualAssets || {};
             const campaign = data.parameters?.campaignSettings || {};
             const badgeLeafStyles = data.parameters?.badgeLeafStyles || {};
@@ -497,6 +516,9 @@ class TreeManager {
     applyTreeStageAssets(stageNumber) {
         const stage = this.normalizeTreeStage(stageNumber);
         this.treeStage = stage;
+        // Fit the trunk and leaf mask to the same width, even when their PNG resolutions differ.
+        // Stages 1–3 need a little vertical space for their upward leaf offset.
+        document.documentElement.style.setProperty('--tree-fit-width', stage === 4 ? '175vh' : '144vh');
 
         if (this.treeImage) {
             this.treeImage.src = `/assets/Tree/stage${stage}.png`;
@@ -1995,11 +2017,40 @@ class TreeManager {
 
 // ==================== GLOBAL ====================
 
+// Admin can reproduce the wall window at its CSS viewport size, including browser zoom.
+if (window === window.top && /^\/tree\/?$/i.test(location.pathname)) {
+    const reportDisplaySize = () => {
+        try {
+            localStorage.setItem('tree-display-viewport', JSON.stringify([innerWidth, innerHeight]));
+        } catch {
+            // Admin also supports entering the viewport size manually.
+        }
+    };
+    reportDisplaySize();
+    window.addEventListener('resize', reportDisplaySize);
+}
+
 let treeManager;
 
 // ==================== EVENT LISTENERS ====================
 
-window.addEventListener('load', () => {
+const treeTile = new URLSearchParams(location.search).get('tile') === 'tree';
+window.addEventListener('load', async () => {
+    if (!treeTile && location.pathname.replace(/\/$/, '') === '/tree' && !location.search) {
+        try {
+            const response = await fetch('/api/parameters', { cache: 'no-store' });
+            const data = await response.json();
+            const items = data.parameters?.layoutSettings?.wallItems;
+            if (response.ok && Array.isArray(items)) {
+                const stage = document.createElement('main');
+                stage.className = 'wall-stage published';
+                document.body.replaceChildren(stage);
+                items.forEach(item => window.WallComposition.mount(stage, item));
+                return;
+            }
+        } catch (error) { console.warn('Could not load wall layout', error); }
+    }
+    scheduleTreeRefresh();
     treeManager = new TreeManager();
 });
 
@@ -2053,7 +2104,6 @@ function scheduleTreeRefresh() {
     treeRefreshTimer = window.setTimeout(refreshTreeFromServer, interval);
 }
 
-scheduleTreeRefresh();
 
 window.addEventListener('tree-vip-refresh', triggerTreeVipRefresh);
 window.addEventListener('storage', (event) => {
