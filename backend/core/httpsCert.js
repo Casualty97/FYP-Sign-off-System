@@ -106,5 +106,5 @@ function loadOnly(certsDir) {
     }
 }
 
-module.exports = { loadOrMake, loadOnly, problemWith, makeCert, CERT_FILE, KEY_FILE, DAYS, RENEW_DAYS };
+module.exports = { loadOrMake, loadOnly, problemWith, makeCert, save, describe, CERT_FILE, KEY_FILE, DAYS, RENEW_DAYS };
 // <Jun Kai end>
