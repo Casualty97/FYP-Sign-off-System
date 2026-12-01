@@ -11,6 +11,7 @@
 const control = require('./control');
 // <Jun Kai start>
 const policies = require('./policies');
+const openState = require('./openState');
 
 const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null };
 // startAll.js starts the kiosk server at the same moment as this server, and a cold start can take half a minute. A
@@ -82,6 +83,14 @@ function getStatus(callback, { limit = 10 } = {}) {
     const current = policies.status(list, now);
     const automation = control.readAutomation();
     const until = current.until ? current.until.toISOString() : null;
+    // the kiosk page's own answer (openState.js), so the admin page and the kiosk page never disagree
+    let kiosk;
+    try { kiosk = openState.work({ now, readPolicies: () => list }); } catch { kiosk = { open: true }; }
+    // enabled one date policies whose day is over never apply again; the Server Schedule summary names them
+    const today = policies.localYmd(now);
+    const dateOf = (p) => String(p.specific_date || '').slice(0, 10);
+    const pastDates = enabledList.filter((p) => p.schedule_type === 'specific_date' && /^\d{4}-\d{2}-\d{2}$/.test(dateOf(p)) && dateOf(p) < today)
+        .map((p) => ({ schedule: p.schedule_name, date: dateOf(p) }));
     callback({
         enabled: state.enabled,
         dryRun: state.dryRun,
@@ -94,6 +103,8 @@ function getStatus(callback, { limit = 10 } = {}) {
         stoppedBy: !current.on && current.policy ? { schedule: current.policy.schedule_name, until } : null,
         nextStart: current.nextStart ? current.nextStart.toISOString() : null,
         nextStop: current.nextStop ? current.nextStop.toISOString() : null,
+        kiosk,
+        pastDates,
         events: control.byTime(automation.events).slice(-limit).reverse(),
         eventsTotal: automation.events.length
     });
