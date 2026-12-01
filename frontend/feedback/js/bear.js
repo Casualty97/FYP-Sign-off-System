@@ -72,6 +72,57 @@ async function createRpBearPlayer(companion, fallback) {
         mesh.material = Array.isArray(mesh.material) ? restored : restored[0];
     }
 
+    function getThinkingPose(model) {
+        let arm;
+        let head;
+        model.traverse(node => {
+            const name = node.name.replace(/[^a-z]/gi, '').toLowerCase();
+            if (!node.isMesh && /^(rightarm(controller|ctrl|pivot)?|armright(controller|ctrl|pivot)?)$/.test(name)) arm ??= node;
+            if (node.isMesh && /^(bear)?head$/.test(name)) head ??= node;
+        });
+        if (!arm || !head) return null;
+
+        let paw;
+        const shoulder = arm.getWorldPosition(new THREE.Vector3());
+        let furthest = 0;
+        arm.traverse(node => {
+            if (!node.isMesh || !node.visible) return;
+            const center = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3());
+            const distance = center.distanceToSquared(shoulder);
+            if (distance > furthest) {
+                furthest = distance;
+                paw = arm.worldToLocal(center);
+            }
+        });
+        if (!paw || furthest < 0.000001) return null;
+        return { arm, head, paw };
+    }
+
+    function drawBear() {
+        const pose = current.thinkingPose;
+        if (!pose) {
+            renderer.render(scene, camera);
+            return;
+        }
+
+        // Aim the shoulder at the chin without discarding the exported head movement.
+        const { arm, head, paw } = pose;
+        const original = arm.quaternion.clone();
+        scene.updateMatrixWorld(true);
+        const shoulder = arm.getWorldPosition(new THREE.Vector3());
+        const from = arm.localToWorld(paw.clone()).sub(shoulder).normalize();
+        const headBounds = new THREE.Box3().setFromObject(head);
+        const chin = headBounds.getCenter(new THREE.Vector3());
+        chin.y = headBounds.min.y + (headBounds.max.y - headBounds.min.y) * 0.12;
+        chin.z = headBounds.max.z;
+        const toward = chin.sub(shoulder).normalize();
+        const parentRotation = arm.parent.getWorldQuaternion(new THREE.Quaternion());
+        const turn = new THREE.Quaternion().setFromUnitVectors(from, toward);
+        arm.quaternion.premultiply(parentRotation.clone().invert().multiply(turn).multiply(parentRotation));
+        renderer.render(scene, camera);
+        arm.quaternion.copy(original);
+    }
+
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const models = new Map();
     let current;
@@ -84,7 +135,7 @@ async function createRpBearPlayer(companion, fallback) {
         if (companion.hidden) return;
         current.mixer.update(Math.max(0, Math.min((time - previousTime) / 1000, 0.1)));
         previousTime = time;
-        renderer.render(scene, camera);
+        drawBear();
         if (current.actions.some(action => action.isRunning())) frame = requestAnimationFrame(render);
     }
 
@@ -166,7 +217,8 @@ async function createRpBearPlayer(companion, fallback) {
                 action.clampWhenFinished = true;
                 actions.push(action);
             }
-            return { model, bounds, mixer, actions, firstMotion };
+            const thinkingPose = name === 'think' ? getThinkingPose(model) : null;
+            return { model, bounds, mixer, actions, firstMotion, thinkingPose };
         }).catch(error => {
             models.delete(name);
             throw error;
@@ -188,7 +240,7 @@ async function createRpBearPlayer(companion, fallback) {
 
     return {
         stop,
-        async play(name, request, automatic) {
+        async play(name, request) {
             const next = await loadModel(name);
             if (request !== rpBearAnimationRequest || companion.hidden) return;
 
@@ -208,15 +260,12 @@ async function createRpBearPlayer(companion, fallback) {
             camera.lookAt(center);
             camera.updateProjectionMatrix();
 
-            const reduceMotion = automatic && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            if (!reduceMotion) {
-                next.actions.forEach(action => {
-                    action.reset().play();
-                    action.time = next.firstMotion;
-                });
-            }
+            next.actions.forEach(action => {
+                action.reset().play();
+                action.time = next.firstMotion;
+            });
             next.mixer.update(0);
-            renderer.render(scene, camera);
+            drawBear();
             canvas.style.display = 'block';
             fallback.style.display = 'none';
             previousTime = performance.now();
@@ -224,7 +273,6 @@ async function createRpBearPlayer(companion, fallback) {
                 warming = true;
                 void warmModels();
             }
-            if (reduceMotion) return;
             if (next.actions.length) {
                 frame = requestAnimationFrame(render);
             } else {
@@ -244,14 +292,14 @@ async function createRpBearPlayer(companion, fallback) {
     };
 }
 
-async function playRpBearAnimation(companion, name, automatic = false) {
+async function playRpBearAnimation(companion, name) {
     const fallback = companion.querySelector('.rp-bear');
     if (!fallback) return;
     const request = ++rpBearAnimationRequest;
     try {
         rpBearPlayer ??= createRpBearPlayer(companion, fallback);
         const player = await rpBearPlayer;
-        if (request === rpBearAnimationRequest && !companion.hidden) await player.play(name, request, automatic);
+        if (request === rpBearAnimationRequest && !companion.hidden) await player.play(name, request);
     } catch (error) {
         console.warn('Could not play the bear animation:', error);
     }
@@ -570,7 +618,7 @@ function updateRpBearCompanion(pageId) { // changes made by nick
     setRpBearMood(pageId === 'confirmation-page' ? 'thinking' : null);
     const pageChanged = pageId !== rpBearLastPageId;
     setRpBearSpeech(getRpBearPageMessage(pageId), pageChanged);
-    if (pageChanged) playRpBearAnimation(companion, 'jump', true);
+    if (pageChanged) playRpBearAnimation(companion, 'jump');
     rpBearLastPageId = pageId;
 }
 
