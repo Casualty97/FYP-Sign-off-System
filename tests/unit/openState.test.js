@@ -11,7 +11,7 @@ const policy = (over = {}) => ({
     id: 1, schedule_name: 'Every day', action: 'active', is_active: true, schedule_type: 'daily',
     start_time: '09:00', end_time: '18:00', ...over
 });
-const ask = (over = {}) => openState.work({ now: NOW, env: {}, readMode: () => 'auto', readPolicies: () => [policy()], ...over });
+const ask = (over = {}) => openState.work({ now: NOW, env: {}, readMode: () => 'auto', readPolicies: () => [policy()], readClosed: () => null, ...over });
 
 test('open while a policy says the kiosk runs', () => {
     assert.deepEqual(ask(), { open: true });
@@ -38,6 +38,23 @@ test('manual mode keeps the kiosk open, and so does a machine where the automati
     assert.deepEqual(ask({ now: evening, env: { KIOSK_AUTOMATION: 'off' } }), { open: true });
     assert.deepEqual(ask({ now: evening, env: { KIOSK_AUTOMATION: 'dry-run' } }), { open: true });
     assert.equal(ask({ now: evening, env: { KIOSK_AUTOMATION: 'on' } }).open, false);
+});
+
+test('Close kiosk in manual mode closes the kiosk with no opening time, says it was an admin, and never names them', () => {
+    const closed = { by: 'systemadmin', at: '2026-12-01T11:00:00.000Z' };
+    const state = ask({ readMode: () => 'manual', readClosed: () => closed });
+    assert.deepEqual(state, { open: false, opensAt: null, closedBy: null, byAdmin: true });
+    assert.ok(!JSON.stringify(state).includes('systemadmin'), 'GET /api/status is public, so no admin name');
+    // it holds whatever the automation setting is: it is an admin's choice, not the automation's
+    assert.equal(ask({ readMode: () => 'manual', readClosed: () => closed, env: { KIOSK_AUTOMATION: 'off' } }).open, false);
+    // without the mark, manual mode stays open as before
+    assert.deepEqual(ask({ readMode: () => 'manual', readClosed: () => null }), { open: true });
+});
+
+test('a Close kiosk mark left in the file does nothing in automatic mode, where the policies decide', () => {
+    const closed = { by: 'systemadmin', at: '2026-12-01T11:00:00.000Z' };
+    assert.deepEqual(ask({ readClosed: () => closed }), { open: true }, 'a policy keeps it open at 14:00');
+    assert.equal(ask({ readClosed: () => closed, now: new Date(2026, 10, 19, 20, 0, 0) }).byAdmin, undefined, 'off hours: closed by the policies, not by an admin');
 });
 
 test('the answer is kept for a few seconds, so many kiosk pages do not make the files be read again and again', () => {

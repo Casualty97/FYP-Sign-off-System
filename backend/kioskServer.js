@@ -45,7 +45,7 @@
 //    const dataRetentionCleanup       - Data retention cleanup module (DONE BY PRETI)
 //    const QRCode                     - QR code generation library (DONE BY PRETI)
 //    const app                        - Express application instance (DONE BY PRETI)
-//    const PORT                       - Server port number (3003, behind gateway on 3001) (DONE BY PRETI)
+//    const PORT                       - Server port number (3003, this PC only, plain http) (DONE BY PRETI)
 //
 // 2. NETWORK INTERFACE FUNCTIONS
 //    function getAllNetworkIPs()      - Get all available network IP addresses (DONE BY PRETI)
@@ -85,12 +85,12 @@
 //    app.get('/'                      - Redirect root to /feedback (DONE BY PRETI)
 //
 // 7. SERVER STARTUP FUNCTIONS
-//    function printServerInfo()       - Display server information on startup (DONE BY PRETI)
+//    function printServerInfo()       - Display server information on startup (DONE BY PRETI), what it really is (Jun Kai)
 //    function startServer()           - Start HTTP server on localhost:3003 (DONE BY PRETI)
 //    const emailInitialized           - Email service initialization status (DONE BY PRETI)
 
 // DONE BY PRETI
-// Modified: Now runs on port 3003 (behind gateway on 3001)
+// Runs on port 3003 on this PC only (127.0.0.1 and ::1). There is no gateway on 3001: visitors use server.js on 3000. <Jun Kai/>
 
 require('dotenv').config({ path: require('path').join(__dirname, '.env'), quiet: true }); // backend/.env regardless of the working directory
 // <Jun Kai start>
@@ -129,7 +129,7 @@ require('./core/securityHeaders').apply(app); // <Jun Kai/> security headers on 
 const { rateLimit } = require('express-rate-limit');
 app.use(rateLimit(require('./core/requestLimit').EVERY_REQUEST));
 // <Jun Kai end>
-const PORT = 3003; // CHANGED: Now runs on 3003 (behind gateway on 3001)
+const PORT = 3003; // <Jun Kai/> this PC only (127.0.0.1 and ::1); visitors use server.js on port 3000
 
 // ==================== NETWORK INTERFACE FUNCTIONS ====================
 
@@ -203,7 +203,15 @@ function getInterfaceForIP(ipAddress) {
   return 'Unknown';
 }
 
-const localIP = getSelectedIP();
+// <Jun Kai start> picked without a line in the terminal: this server listens on this PC only, so its address is only
+// used by the info routes and the QR code, and the first adapter it found (often a virtual one) is not worth printing
+function pickAddressQuietly(fallback = 'localhost') {
+  const say = console.log;
+  console.log = () => {}; // getSelectedIP prints what it picks
+  try { return getSelectedIP(); } catch { return fallback; } finally { console.log = say; }
+}
+const localIP = pickAddressQuietly();
+// <Jun Kai end>
 const interfaceName = getInterfaceForIP(localIP);
 
 // ==================== SSL CERTIFICATE CONFIGURATION ====================
@@ -213,8 +221,8 @@ const certsDir = paths.CERTS;
 // <Jun Kai start> only read: the main server (server.js) makes the certificate and replaces it when needed
 // (core/httpsCert.js). Both servers start together, and two writers could leave one server's key next to the
 // other's certificate.
+// This server listens on plain http, so the certificate is only named by /api/server-info and nothing is printed for it.
 const sslOptions = require('./core/httpsCert').loadOnly(certsDir);
-console.log(sslOptions ? '🔒 Using existing SSL certificates from certs/ folder' : '🔒 No SSL certificate in certs/ yet (the main server makes it)');
 // <Jun Kai end>
 
 // ==================== MIDDLEWARE CONFIGURATION ====================
@@ -299,10 +307,7 @@ app.get('/api/generate-qr', async (req, res) => {
     // Phones must use the HTTPS server on port 3000 (the 3001 gateway is not started on Windows)
     // <Jun Kai start> the address is picked again for each code: right after a power cut the network can come up after
     // this server, and the address picked at the start is then localhost or a virtual adapter's
-    const say = console.log;
-    console.log = () => {}; // getSelectedIP prints what it picks
-    let addressNow = localIP;
-    try { addressNow = getSelectedIP(); } finally { console.log = say; }
+    const addressNow = pickAddressQuietly(localIP);
     const url = `https://${addressNow}:3000/feedback`;
     // <Jun Kai end>
 
@@ -401,18 +406,18 @@ app.get('/', (req, res) => {
 
 // ==================== START SERVER ====================
 
-function printServerInfo(isHttps) {
+function printServerInfo() {
+  // <Jun Kai start> what this server really is: a helper on this PC only, over plain http. There is no gateway on 3001;
+  // visitors, tablets and phones use the main server (server.js) on port 3000, which prints its own addresses
   console.log('\n🌐 ============================================');
-  console.log('   KIOSK SERVER (Schedule-Controlled)');
+  console.log('   KIOSK SERVER (this PC only)');
   console.log('============================================');
-  console.log(`📡 Interface: ${interfaceName}`);
-  console.log(`📡 IP: ${localIP}`);
-  console.log(`🔌 Internal Port: ${PORT} (proxied through gateway on 3001)`);
-  console.log(`📊 Direct Access: http://localhost:${PORT}/feedback`);
+  console.log(`🔌 Port: ${PORT} on 127.0.0.1 and ::1, plain http`);
+  console.log(`📊 On this PC: http://localhost:${PORT}/feedback`);
   console.log(`📅 Started: ${new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })}`);
-  console.log('============================================');
-  console.log('💡 Users access via gateway: https://${localIP}:3001');
+  console.log('💡 Visitors, tablets and phones use the main server on port 3000 (see FEEDBACK KIOSK SERVER)');
   console.log('============================================\n');
+  // <Jun Kai end>
 
   dataRetentionCleanup.initializeCleanup();
 }
@@ -428,7 +433,7 @@ function startServer() {
       process.exit(1);
     });
     server.listen(PORT, host, () => {
-      if (!printed) { printed = true; printServerInfo(false); }
+      if (!printed) { printed = true; printServerInfo(); } // <Jun Kai/> no https flag: this server is plain http
     });
   });
 }

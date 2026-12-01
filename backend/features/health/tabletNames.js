@@ -45,22 +45,23 @@ function setName(deviceId, input, knownDeviceIds) {
     if (!isDeviceId(deviceId)) return { error: 'Not a device id', status: 400 };
     const result = clean(input);
     if (result.error) return { error: result.error, status: 400 };
-    const names = all();
+    // a Map while the names change, so a device id is never written as a property name
+    const names = new Map(Object.entries(all()));
     if (result.name) {
         // Reclaim names left by devices removed before deletion also cleared their names.
         if (knownDeviceIds) {
-            for (const id of Object.keys(names)) {
-                if (!knownDeviceIds.has(id) && collator.compare(names[id], result.name) === 0) delete names[id];
+            for (const [id, name] of names) {
+                if (!knownDeviceIds.has(id) && collator.compare(name, result.name) === 0) names.delete(id);
             }
         }
-        const conflict = takenBy(names, deviceId, result.name);
-        if (conflict) return { error: `Another tablet is already called "${names[conflict]}"`, status: 409 };
-        names[deviceId] = result.name;
+        const conflict = takenBy(Object.fromEntries(names), deviceId, result.name);
+        if (conflict) return { error: `Another tablet is already called "${names.get(conflict)}"`, status: 409 };
+        names.set(deviceId, result.name);
     } else {
-        if (!Object.hasOwn(names, deviceId)) return { name: null };
-        delete names[deviceId];
+        if (!names.has(deviceId)) return { name: null };
+        names.delete(deviceId);
     }
-    writeJsonAtomic(file(), { names });
+    writeJsonAtomic(file(), { names: Object.fromEntries(names) });
     return { name: result.name };
 }
 

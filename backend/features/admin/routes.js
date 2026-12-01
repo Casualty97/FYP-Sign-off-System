@@ -222,7 +222,8 @@
 //
 // 22. SERVER CONTROL ROUTES (DONE BY BERNISSA)
 //     router.post('/server/start'     - Start kiosk server 
-//     router.post('/server/stop'      - Stop kiosk server 
+//     router.post('/server/close'     - Close kiosk: the closed screen until Start kiosk (Jun Kai)
+//     router.post('/server/stop'      - Stop kiosk server
 //     router.get('/server/mode'       - Get server control mode (auto/manual) 
 //     router.post('/server/mode'      - Set server control mode 
 //     router.get('/server/status'     - Get current server status 
@@ -7784,6 +7785,7 @@ const { readSchedulesConfig, writeSchedulesConfig, readModeConfig, writeModeConf
 // Schedules are "policies" since supervisor meeting 03 (4 Nov 2026): Active or Stop, list order = priority.
 // The rules live in features/serverControl/policies.js.
 const schedulePolicies = require('../serverControl/policies');
+const kioskOpenState = require('../serverControl/openState'); // whether the kiosk page is open now (Close kiosk, policies)
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -8354,9 +8356,17 @@ router.post('/server/start', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sy
     // <Jun Kai start> a start by hand goes into the History list too, with who pressed it
     const username = (req.session.user && req.session.user.username) || 'unknown';
     serverControl.recordEvent('start', `Start kiosk was pressed on the admin page by ${username}`);
+    // a kiosk closed with Close kiosk opens again: the kiosk pages take their closed screen away by themselves
+    const opened = Boolean(serverControl.readModeConfig().kioskClosed);
+    if (opened) {
+        serverControl.setKioskClosed(null);
+        kioskOpenState.reset();
+        serverControl.recordEvent('opened', `The kiosk page was opened again by ${username}`);
+        console.log(`✅ Kiosk page opened again by ${username}`);
+    }
     serverControl.startKiosk((result) => {
         serverControl.recordEvent(result.success ? 'start-ok' : 'start-failed', result.message || result.error);
-        res.status(result.success ? 200 : 500).json(result);
+        res.status(result.success ? 200 : 500).json({ ...result, opened });
     });
     // <Jun Kai end>
 });
@@ -8411,6 +8421,24 @@ router.post('/server/restart', auth.requireAdmin, (req, res) => { // <Jun Kai/> 
         });
     }
 });
+
+// <Jun Kai start>
+// POST /api/admin/server/close
+// Close kiosk: the kiosk pages show their closed screen until Start kiosk is pressed. Nothing is stopped, so the
+// admin page keeps working; the hibernate below is the button that puts the whole server PC to sleep.
+router.post('/server/close', auth.requireAdmin, (req, res) => {
+    const username = (req.session.user && req.session.user.username) || 'unknown';
+    if (serverControl.readModeConfig().mode === 'auto') {
+        return res.status(409).json({ success: false, error: 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open' });
+    }
+    if (serverControl.readModeConfig().kioskClosed) return res.json({ success: true, message: 'The kiosk is already closed' });
+    if (!serverControl.setKioskClosed(username)) return res.status(500).json({ success: false, error: 'The kiosk could not be closed (the mode file could not be saved)' });
+    kioskOpenState.reset();
+    serverControl.recordEvent('closed', `Close kiosk was pressed on the admin page by ${username}: the kiosk page shows the closed screen until Start kiosk is pressed`);
+    console.log(`⏸️  Kiosk page closed by ${username}`);
+    res.json({ success: true, message: 'The kiosk is closed. The kiosk screens show the closed screen until you press Start kiosk.' });
+});
+// <Jun Kai end>
 
 // POST /api/admin/server/stop (Done by Yu Kang)
 // Manually stop the kiosk service
@@ -8497,7 +8525,13 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
             status: result.status,
             source: result.source,
             platform: process.platform,
-            health
+            health,
+            // <Jun Kai start> whether the kiosk page is open now (the kiosk pages' own answer), who closed it by
+            // hand, and the server PC's name for the hibernate warning
+            kiosk: kioskOpenState.current(),
+            closed_by_admin: serverControl.readModeConfig().kioskClosed || null,
+            server_name: require('os').hostname()
+            // <Jun Kai end>
     });
   });
 });

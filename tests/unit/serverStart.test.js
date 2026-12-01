@@ -211,6 +211,48 @@ test('startAll.js: a server that ends by itself is named in the note, and the ot
     assert.equal(both.note.reason, 'child-exit');
 });
 
+test('startAll.js: Ctrl+C prints plain lines and exits cleanly, even when the kiosk server ends first', () => {
+    // the kiosk server has no Ctrl+C handler, so Windows ends it with 0xC000013A, sometimes before startAll.js sees
+    // its own Ctrl+C
+    const early = runStartAll((servers) => {
+        servers[1].emit('exit', 3221225786, null);
+        process.emit('SIGINT');
+        servers[0].emit('exit', 0, null);
+        console.log('EXITCODE ' + process.exitCode);
+    });
+    assert.equal(early.result.killed[0], true, `server.js is stopped too: ${early.text.slice(-400)}`);
+    assert.equal(early.note.reason, 'ctrl-c', 'the History list says Ctrl+C, not that a server ended by itself');
+    assert.match(early.text, /Stopping both servers\.\.\.\r?\nStopped backend[\\/]kioskServer\.js\r?\nStopped backend[\\/]server\.js/);
+    assert.doesNotMatch(early.text, /Process ended|3221225786/);
+    assert.match(early.text, /EXITCODE 0/);
+    // a closed window ends the kiosk server with the same exit code: the note says the window was closed
+    const closed = runStartAll((servers) => {
+        servers[1].emit('exit', 3221225786, null);
+        process.emit('SIGHUP');
+        servers[0].emit('exit', 0, null);
+    });
+    assert.equal(closed.note.reason, 'window-closed', closed.text.slice(-400));
+    assert.doesNotMatch(closed.text, /Process ended/);
+    // the usual order: startAll.js sees Ctrl+C first and stops both servers
+    const usual = runStartAll((servers) => {
+        process.emit('SIGINT');
+        servers[0].emit('exit', null, 'SIGTERM');
+        servers[1].emit('exit', null, 'SIGTERM');
+        console.log('EXITCODE ' + process.exitCode);
+    });
+    assert.match(usual.text, /Stopped backend[\\/]server\.js\r?\nStopped backend[\\/]kioskServer\.js/);
+    assert.doesNotMatch(usual.text, /Process ended|SIGTERM/);
+    assert.match(usual.text, /EXITCODE 0/);
+    // a server that ends by itself still shows its exit code and gives a failing exit code
+    const crash = runStartAll((servers) => {
+        servers[0].emit('exit', 1, null);
+        servers[1].emit('exit', null, 'SIGTERM');
+        console.log('EXITCODE ' + process.exitCode);
+    });
+    assert.match(crash.text, /Process ended: backend[\\/]server\.js \(code 1\)/);
+    assert.match(crash.text, /EXITCODE 1/);
+});
+
 test('startAll.js --logon tells the servers that Windows sign-in started them', () => {
     assert.deepEqual(runStartAll(() => {}, ['--logon']).result.args, [['--logon'], ['--logon']], 'both servers get --logon');
     const shortcut = fs.readFileSync(path.join(ROOT, 'scripts', 'install', 'install.ps1'), 'utf8');

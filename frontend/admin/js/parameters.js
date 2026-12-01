@@ -146,6 +146,14 @@ function updateParameterPreview() {
     preview.hidden = !block;
     page.querySelector('.pa-work')?.classList.toggle('has-preview', Boolean(block));
     if (!block) return;
+    // <Jun Kai start> step 1 shows the real kiosk page (kioskPreview.js), the other steps a sketch
+    const about = document.getElementById('pa-preview-about');
+    if (about) {
+        about.textContent = block.dataset.paPreview === 'start'
+            ? 'The real start screen, small, with the sizes and positions of this step before you save.'
+            : 'A sketch of this screen with your unsaved changes.';
+    }
+    // <Jun Kai end>
 
     // the look every feedback screen shares
     preview.style.setProperty('--pa-accent', normalizeHexColor(getInputValue('param-feedbackAccentColor'), '#4a7c59'));
@@ -215,19 +223,11 @@ function updateParameterPreview() {
     preview.querySelector('[data-pa-preview="email"] .pa-device')?.classList.toggle('is-off', !mailOn);
 }
 
-// The start screen preview is drawn 600 px wide (its sizes are the kiosk's at 0.45) and shrunk to fit the card
-function fitLandingPreview() {
-    const box = document.querySelector('#pa-preview .landing-layout-preview');
-    if (box && box.clientWidth) box.style.setProperty('--pa-landing-scale', String(Math.min(1, box.clientWidth / 600)));
-}
-
 function bindParameterPreview() {
     const page = document.getElementById('parameter-adjustment-page');
     if (!page || page.dataset.previewBound) return;
     page.addEventListener('input', updateParameterPreview);
     page.addEventListener('change', updateParameterPreview);
-    const box = document.querySelector('#pa-preview .landing-layout-preview');
-    if (box && 'ResizeObserver' in window) new ResizeObserver(fitLandingPreview).observe(box);
     page.dataset.previewBound = 'true';
 }
 // <Jun Kai end>
@@ -464,33 +464,13 @@ function withLandingLayoutDefaults(config = {}) {
 function updateLandingLayoutPreview() {
     const layout = getLandingLayoutValues();
     const scaleOutput = document.getElementById('layout-landingTextScaleValue');
-    const previewStage = document.querySelector('.landing-preview-stage');
 
     if (scaleOutput) {
         scaleOutput.textContent = `${layout.landingTextScale.toFixed(2)}x`;
     }
 
-    if (previewStage) {
-        previewStage.style.setProperty('--preview-text-scale', layout.landingTextScale);
-        previewStage.style.setProperty('--preview-brand-size', `${Math.round(14 * layout.landingTextScale)}px`);
-        previewStage.style.setProperty('--preview-language-size', `${Math.round(11 * layout.landingTextScale)}px`);
-        previewStage.style.setProperty('--preview-title-size', `${Math.round(30 * layout.landingTextScale)}px`);
-        previewStage.style.setProperty('--preview-subtitle-size', `${Math.round(14 * layout.landingTextScale)}px`);
-        previewStage.style.setProperty('--preview-button-size', `${Math.round(13 * layout.landingTextScale)}px`);
-        previewStage.style.setProperty('--preview-panel-x', `${Math.round(layout.landingPanelOffsetX * 0.45)}px`);
-        previewStage.style.setProperty('--preview-panel-y', `${Math.round(layout.landingPanelOffsetY * 0.45)}px`);
-        previewStage.style.setProperty('--preview-button-x', `${Math.round(layout.startButtonOffsetX * 0.45)}px`);
-        previewStage.style.setProperty('--preview-button-y', `${Math.round(layout.startButtonOffsetY * 0.45)}px`);
-        previewStage.style.setProperty('--preview-button-width', `${Math.round(layout.startButtonWidth * 0.45)}px`);
-        previewStage.style.setProperty('--preview-button-height', `${Math.round(layout.startButtonHeight * 0.45)}px`);
-        previewStage.style.setProperty('--preview-panel-width', `${Math.round(layout.landingPanelWidth * 0.45)}px`);
-        previewStage.style.setProperty('--preview-panel-min-height', `${Math.round(layout.landingPanelMinHeight * 0.45)}px`);
-        previewStage.style.setProperty('--preview-panel-padding', `${Math.round(layout.landingPanelPadding * 0.45)}px`);
-        previewStage.style.setProperty('--preview-pledge-button-x', `${Math.round(layout.pledgeboardButtonOffsetX * 0.45)}px`);
-        previewStage.style.setProperty('--preview-pledge-button-y', `${Math.round(layout.pledgeboardButtonOffsetY * 0.45)}px`);
-        previewStage.style.setProperty('--preview-pledge-button-width', `${Math.round(layout.pledgeboardButtonWidth * 0.45)}px`);
-        previewStage.style.setProperty('--preview-pledge-button-height', `${Math.round(layout.pledgeboardButtonHeight * 0.45)}px`);
-    }
+    // <Jun Kai/> the preview is the real kiosk page, small: it lays itself out with these numbers (kioskPreview.js)
+    kioskPreviewDraft('pa-start-preview', { layout });
 }
 
 function resetLandingLayoutPreview() {

@@ -424,7 +424,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Cache the Node.js and MySQL downloads
+      - name: Cache the Node.js, MySQL and Python downloads
         uses: actions/cache@v6
         with:
           path: C:\rpkb\cache

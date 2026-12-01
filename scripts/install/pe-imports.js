@@ -75,7 +75,7 @@ function walk(dir, out = []) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(full, out);
-        else if (/\.(exe|dll|node)$/i.test(entry.name)) out.push(full);
+        else if (/\.(exe|dll|node|pyd)$/i.test(entry.name)) out.push(full); // .pyd: a library of Python
     }
     return out;
 }
