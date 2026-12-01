@@ -52,6 +52,8 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
+const { contentSettings: defaultContentSettings } = require('../../config/defaults/parametersConfig.json');
+const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d');
 
 const CONFIG_FILE = paths.dataFile('parametersConfig.json');
 
@@ -69,6 +71,9 @@ const DEFAULT_CONFIG = {
   },
   contentSettings: {
     temporaryRetentionDays: 7,
+    allowMultiplePledges: false,
+    pledgePresets: defaultContentSettings.pledgePresets,
+
     pledgeExamples: [
       "Carry a reusable bottle and cutlery every day",
       "Sort waste properly and recycle whenever possible",
@@ -90,18 +95,18 @@ const DEFAULT_CONFIG = {
     ]
   },
   emailContent: {
-    thankYouSubject: "Thank you for visiting RP ESG Centre, {name}!",
-    thankYouIntro: "Thank you for taking the time to visit our ESG Experience Centre and sharing your feedback. Attached below is your commemorative photo from your visit.",
+    thankYouSubject: "Thank you for visiting RP Xperience Centre, {name}!",
+    thankYouIntro: "Thank you for taking the time to visit our RP Xperience Centre and sharing your feedback. Attached below is your commemorative photo from your visit.",
     thankYouClosing: "We hope your experience has inspired you to take meaningful steps towards sustainability. Your feedback helps us improve and create better experiences for future visitors.",
-    senderName: "ESG Centre Team",
-    footerNote: "This is an automated email sent from the RP ESG kiosk system. Please do not reply to this message.",
+    senderName: "RP Xperience Centre Team",
+    footerNote: "This is an automated email sent from the RP Xperience Centre kiosk system. Please do not reply to this message.",
     visitSummaryTitle: "Your Visit Summary",
     visitSummaryDateLabel: "Visit date",
     visitSummaryTopicLabel: "Pledge topic",
     visitSummaryBadgeLabel: "Badge earned",
     visitSummaryRetentionLabel: "Data retention",
     visitSummaryTreeLabel: "Digital tree",
-    visitSummaryTreeMessage: "Your virtual leaf has been added to the RP ESG digital tree."
+    visitSummaryTreeMessage: "Your virtual leaf has been added to the RP Xperience Centre digital tree."
   },
   // Feature toggles configurable from the admin panel (DONE BY CAEDEN)
   featureFlags: {
@@ -134,6 +139,8 @@ const DEFAULT_CONFIG = {
   treeParameters: {
     treeStage: 0,
     treeDisplayMode: "2d",
+    treeStyle: "painted", // the 2D tree's pictures: painted, natural or digital (features/parameters/tree2dStyle.js)
+    screenSize: { preset: "auto", width: null, height: null }, // the 2D tree's screen shape (features/parameters/screenSize.js)
     ovalWidth: 850,
     ovalHeight: 300,
     ovalTopOffset: -100,
@@ -146,6 +153,8 @@ const DEFAULT_CONFIG = {
     vipLeafDisplayScale: 1,
     showTitleBox: true
   },
+  // 3D ESG Tree page settings (Admin > Digital Tree Adjustment > 3D Tree Settings); see ./tree3d.js
+  tree3dParameters: DEFAULT_TREE3D_PARAMETERS,
   feedbackPageStyle: {
     backgroundCss: "",
     cardOpacity: 0.9,
@@ -160,7 +169,8 @@ const DEFAULT_CONFIG = {
       "sustainable-living-advocate": "#16a34a",
       "ocean-guardian": "#0284c7",
       "governance-guardian": "#7c3aed",
-      "social-champion": "#d97706"
+      "social-champion": "#d97706",
+      "multi-pledge": "#8b5a2b" // a visitor who chose several pledge topics (Owner: Role 2, Wei Jie)
     }
   },
   photoSettings: {
@@ -209,17 +219,53 @@ const DEFAULT_CONFIG = {
   }
 };
 
+// <Jun Kai start>
+// The centre was renamed from RP ESG Centre to RP Xperience Centre (18 Nov 2026). The texts below are saved on each
+// PC, so an installed PC would keep the old name. A saved text that is still exactly the old default becomes the new
+// default; a text an admin wrote is never changed. [settings group, setting, the old default, the new default]
+const OLD_CENTRE_NAME_DEFAULTS = [
+  ['emailContent', 'thankYouSubject', 'Thank you for visiting RP ESG Centre, {name}!', 'Thank you for visiting RP Xperience Centre, {name}!'],
+  ['emailContent', 'thankYouIntro', 'Thank you for taking the time to visit our ESG Experience Centre and sharing your feedback. Attached below is your commemorative photo from your visit.', 'Thank you for taking the time to visit our RP Xperience Centre and sharing your feedback. Attached below is your commemorative photo from your visit.'],
+  ['emailContent', 'senderName', 'ESG Centre Team', 'RP Xperience Centre Team'],
+  ['emailContent', 'footerNote', 'This is an automated email sent from the RP ' + 'ESG kiosk system. Please do not reply to this message.', 'This is an automated email sent from the RP Xperience Centre kiosk system. Please do not reply to this message.'],
+  ['emailContent', 'visitSummaryTreeMessage', 'Your virtual leaf has been added to the RP ' + 'ESG digital tree.', 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'],
+  ['campaignSettings', 'title', 'ESG ' + 'Campaign', 'RP Xperience Centre Campaign'],
+  ['treeParameters', 'treeTitleBox.titleText', '\u{1F333} ESG ' + 'Digital Tree', '\u{1F333} RP Xperience Centre Digital Tree']
+];
+function withNewCentreName(merged) {
+  for (const [group, setting, oldText, newText] of OLD_CENTRE_NAME_DEFAULTS) {
+    const parts = setting.split('.');
+    const last = parts.pop();
+    let holder = merged[group];
+    for (const part of parts) holder = holder && holder[part];
+    if (holder && holder[last] === oldText) holder[last] = newText;
+  }
+  return merged;
+}
+// <Jun Kai end>
+
 function mergeWithDefaults(config) {
-  return {
+  const contentSettings = { ...DEFAULT_CONFIG.contentSettings, ...config.contentSettings };
+  if (Array.isArray(contentSettings.pledgePresets) && contentSettings.pledgePresets.length > 0) {
+    // Backfill new built-in pledges into previously saved kiosk settings by ID.
+    const presets = new Map(defaultContentSettings.pledgePresets.map(preset => [preset.id, preset]));
+    for (const preset of contentSettings.pledgePresets) {
+      if (preset?.id) presets.set(preset.id, preset);
+    }
+    contentSettings.pledgePresets = [...presets.values()];
+  }
+
+  return withNewCentreName({ // <Jun Kai/> withNewCentreName
     ...DEFAULT_CONFIG,
     ...config,
     feedbackMessages: { ...DEFAULT_CONFIG.feedbackMessages, ...(config.feedbackMessages || {}) },
-    contentSettings: { ...DEFAULT_CONFIG.contentSettings, ...(config.contentSettings || {}) },
+    contentSettings,
     campaignSettings: { ...DEFAULT_CONFIG.campaignSettings, ...(config.campaignSettings || {}) },
     emailContent: { ...DEFAULT_CONFIG.emailContent, ...(config.emailContent || {}) },
     featureFlags: { ...DEFAULT_CONFIG.featureFlags, ...(config.featureFlags || {}) },
     validationRules: { ...DEFAULT_CONFIG.validationRules, ...(config.validationRules || {}) },
     treeParameters: { ...DEFAULT_CONFIG.treeParameters, ...(config.treeParameters || {}) },
+    tree3dParameters: mergeTree3dParameters(config.tree3dParameters, {}),
     feedbackPageStyle: { ...DEFAULT_CONFIG.feedbackPageStyle, ...(config.feedbackPageStyle || {}) },
     badgeLeafStyles: {
       ...DEFAULT_CONFIG.badgeLeafStyles,
@@ -233,7 +279,7 @@ function mergeWithDefaults(config) {
     overlaySettings: { ...DEFAULT_CONFIG.overlaySettings, ...(config.overlaySettings || {}) },
     visualAssets: { ...DEFAULT_CONFIG.visualAssets, ...(config.visualAssets || {}) },
     layoutSettings: { ...DEFAULT_CONFIG.layoutSettings, ...(config.layoutSettings || {}) }
-  };
+  });
 }
 
 /**
@@ -334,6 +380,7 @@ function getCategory(category) {
  */
 function updateCategory(category, updates) {
   try {
+    if (['__proto__', 'constructor', 'prototype'].includes(String(category))) return false; // <Jun Kai/> never a settings group
     const config = readParametersConfig();
     config[category] = { ...config[category], ...updates };
     return writeParametersConfig(config);

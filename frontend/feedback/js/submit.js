@@ -52,21 +52,15 @@ function submitFeedback(event) {
         return;
     }
 
-    if (getFeatureFlags().pledgeEnabled === false) {
-        cheerRpBear('Feedback captured. Pledge is skipped by settings, so we can move ahead.');
-        skipPledge();
-        return;
-    }
+    //pledge enabled feature flags removed (zihan)
 
     cheerRpBear('Feedback done. Let us turn that into a small action.');
     showFlowPage('pledge-page');
     resetInactivityTimer();
 }
 
-// Let the visitor skip the feedback questions and go straight to the pledge (zihan)
+// The pledge is always required, so skipping feedback still leaves a pledge (zihan)
 function skipFeedback() {
-    if (getFeatureFlags().pledgeEnabled === false) return;
-
     clearValidationMessages();
     userData.feedbackSkipped = true;
     userData.answers = {};
@@ -122,9 +116,8 @@ function submitDetails(event) {
 
 // Show the photo choice step after pledge instead of forcing photo capture - changes made by nick
 function continueAfterPledgeChoice() {
-    cheerRpBear(userData.pledgeSkipped ? 'No worries, pledge skipped. Your feedback still matters.' : 'Pledge saved. Now choose your keepsake moment.');
-    showFlowPage('photo-choice-page');
-    resetInactivityTimer();
+    cheerRpBear('Pledge saved. Now choose your keepsake moment.');
+    startPhotoFlow();
 }
 
 // Clear optional photo state when the visitor skips photo - changes made by nick
@@ -150,7 +143,7 @@ function startPhotoFlow() {
 
     if (flags.cameraCaptureEnabled === false && flags.photoUploadEnabled === false) {
         if (rules.photoRequired !== false) {
-            showVisitorNotice('photo-choice-form-alert', 'Photo capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable capture.', 'Photo is required, but capture is disabled. A staff member can help.');
+            showVisitorNotice('pledge-form-alert', 'Photo capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable capture.', 'Photo is required, but capture is disabled. A staff member can help.');
             return;
         }
         showFlowPage('confirmation-page');
@@ -163,7 +156,7 @@ function startPhotoFlow() {
     if (currentDevice === 'mobile') {
         if (flags.photoUploadEnabled === false) {
             if (rules.photoRequired !== false) {
-                showVisitorNotice('photo-choice-form-alert', 'Mobile photo upload is currently disabled. Please ask an administrator to disable the photo requirement or re-enable uploads.', 'Upload is disabled right now. Please ask a staff member for help.');
+                showVisitorNotice('pledge-form-alert', 'Mobile photo upload is currently disabled. Please ask an administrator to disable the photo requirement or re-enable uploads.', 'Upload is disabled right now. Please ask a staff member for help.');
                 return;
             }
             showFlowPage('confirmation-page');
@@ -175,7 +168,7 @@ function startPhotoFlow() {
         // DESKTOP: Use camera as before
         if (flags.cameraCaptureEnabled === false) {
             if (rules.photoRequired !== false) {
-                showVisitorNotice('photo-choice-form-alert', 'Desktop camera capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable camera capture.', 'Camera capture is disabled right now. Please ask a staff member for help.');
+                showVisitorNotice('pledge-form-alert', 'Desktop camera capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable camera capture.', 'Camera capture is disabled right now. Please ask a staff member for help.');
                 return;
             }
             showFlowPage('confirmation-page');
@@ -203,62 +196,36 @@ function skipPhoto() {
 
 // Submit pledge and redirect to appropriate photo method
 // Added explicit pledge topic selection support and validation - done by XY
-function submitPledge(event) {
-    event.preventDefault();
+function submitPledge(event, skipPhotoAfter = false) {
+    if (event) event.preventDefault();
     clearValidationMessages();
-    const rules = getValidationRules();
-    userData.pledge = document.getElementById('pledge-text').value.trim();
-    userData.pledgeTopics = syncPledgeTopicField();
+
+    const presets = getSelectedPledgePresets();
+    userData.pledgePresetIds = presets.map(preset => preset.id);
+    userData.pledge = presets.map(preset => preset.text).join('\n');
+    userData.pledgeTopics = [...new Set(presets.map(preset => preset.topic))];
     userData.pledgeTopic = userData.pledgeTopics[0] || '';
     userData.pledgeSkipped = false;
 
-    if (rules.pledgeRequired !== false && !userData.pledge) {
-        //ask user to write a pledge if they haven't done so (zihan)
-        showFieldError('pledge-text', 'Write one short action you will try before continuing.');
-        nudgeRpBear('Write one short action to continue. A small pledge is perfect.');
+    if (!presets.length) {
+        showFieldError('pledge-esg-list', 'Please choose at least one pledge to continue.');
+        nudgeRpBear('Pick one pledge from the list. There is something for everyone!');
         return;
     }
 
-    if (userData.pledge && userData.pledge.length < Number(rules.pledgeMinLength || 0)) {
-        showFieldError('pledge-text', `Please write at least ${rules.pledgeMinLength} characters.`);
-        nudgeRpBear('Your pledge is nearly there. Add a few more words.');
+    // Pledge is valid. Either go to the photo page, or skip the photo and go straight to confirmation.
+    if (skipPhotoAfter) {
+        skipPhoto();
         return;
     }
-
-    if (userData.pledge && userData.pledge.length > Number(rules.pledgeMaxLength || 9999)) {
-        showFieldError('pledge-text', `Please keep your pledge within ${rules.pledgeMaxLength} characters.`);
-        nudgeRpBear('That pledge is too long. Keep it short and actionable.');
-        return;
-    }
-
-    if (rules.pledgeTopicRequired !== false && userData.pledgeTopics.length === 0) {
-        showFieldError('pledge-topic-options', 'Choose at least one sustainability focus before continuing.');
-        nudgeRpBear('Choose one focus area so I know what your pledge supports.');
-        return;
-    }
-
     continueAfterPledgeChoice();
 }
 
-function skipPledge() {
-    if (getFeatureFlags().pledgeEnabled !== false) return;
-    userData.pledge = '';
-    userData.pledgeTopic = '';
-    userData.pledgeTopics = [];
-    userData.pledgeSkipped = true;
-
-    const pledgeText = document.getElementById('pledge-text');
-    const pledgeTopic = document.getElementById('pledge-topic');
-    const charCount = document.getElementById('char-count');
-    if (pledgeText) pledgeText.value = '';
-    if (pledgeTopic) pledgeTopic.value = '';
-    document.querySelectorAll('input[name="pledge-topics"]').forEach(input => {
-        input.checked = false;
-    });
-    if (charCount) charCount.textContent = '0';
-    updatePledgeCoach();
-
-    continueAfterPledgeChoice();
+// "Skip Photo" button on the pledge page: run the same pledge checks, then skip the photo step. (zihan)
+function submitPledgeAndSkipPhoto() {
+    submitPledge(null, true);
 }
+
+//whole skip pledge function removed (zihan)
 
 

@@ -1,24 +1,36 @@
 // Owner: Role 3, Jun Kai.
-// System health page: GET /api/admin/health, one card per check, the tablets table and the server details.
+// System health page: GET /api/admin/health, a status line, the open incidents in short under it (incidents.js; the
+// full list is the Incidents page), one card per check (the ones that need a look first, each with its last 24 hours
+// from GET /api/admin/health/history) and the tablets table.
 // <Jun Kai start>
 // Since supervisor meeting 03 (4 Nov 2026) each admin chooses which checks the page shows and runs
 // (GET/PUT /api/admin/health/layout). Placeholder cards hold the layout while the checks run, so nothing jumps.
 let healthRefreshTimer = null;
+let tabletRefreshTimer = null;
+let tabletRefreshInFlight = false;
+let liveTabletCheck = null;
 let healthLoading = false;
 let healthReloadQueued = false;
 let healthLayout = null;   // { options: [{ key, label, description }], hidden: [keys] }
 let healthLast = null;     // the last answer from GET /api/admin/health
 let healthError = null;    // the message of the last failed check run, cleared by the next good one
 let healthCardMarkup = []; // the HTML of each card as last drawn, in page order
+let healthHistory = null;  // GET /api/admin/health/history: { from, slotMs, slots, checks: { key: 'oow-...' } }
+let healthHistoryAt = 0;
+let healthHistoryNote = '';
 
-const HEALTH_STATUS_LABEL = { ok: 'Healthy', warn: 'Attention', down: 'Down', unknown: 'Unknown' };
-const HEALTH_STATUS_TONE = { ok: 'ok', warn: 'warn', down: 'down', unknown: 'muted' };
-const HEALTH_ICON_NAME = { database: 'database', kiosk: 'monitor', disk: 'disk', server: 'server', ollama: 'brain', email: 'mail', tablets: 'tablet', automation: 'clock' };
-const HEALTH_ORDER = ['database', 'kiosk', 'ollama', 'email', 'disk', 'server', 'automation', 'tablets'];
+// off: switched off on purpose (Ollama while Local AI models is off), never counted as a problem
+const HEALTH_STATUS_LABEL = { ok: 'Healthy', warn: 'Attention', down: 'Down', unknown: 'Unknown', off: 'Off' };
+const HEALTH_STATUS_TONE = { ok: 'ok', warn: 'warn', down: 'down', unknown: 'muted', off: 'muted' };
+const HEALTH_ICON_NAME = { database: 'database', kiosk: 'monitor', disk: 'disk', server: 'server', ollama: 'brain', email: 'mail', tablets: 'tablet', automation: 'clock', incidents: 'alert' };
+const HEALTH_ORDER = ['database', 'kiosk', 'ollama', 'email', 'disk', 'server', 'automation', 'tablets', 'incidents'];
 const HEALTH_LABEL = {
     database: 'MySQL database', kiosk: 'Kiosk server (:3003)', ollama: 'Ollama (local LLM)', email: 'Email (SMTP)',
-    disk: 'Disk space', server: 'Server PC', automation: 'Schedules & hibernation', tablets: 'Tablets'
+    disk: 'Disk space', server: 'Server PC', automation: 'Schedules', tablets: 'Tablets', incidents: 'Incidents summary'
 };
+// 'incidents' is the incidents summary under the status line (incidents.js), never a card
+const HEALTH_PANEL_KEYS = ['incidents'];
+const HEALTH_BLOCK_WORD = { o: 'Healthy', w: 'Attention', d: 'Down', u: 'Unknown', '-': 'Not checked' };
 // <Jun Kai end>
 
 function healthRelativeTime(secondsAgo) {
@@ -48,7 +60,7 @@ function healthDetailLines(check) {
         ];
         // <Jun Kai end>
         case 'tablets': return [d.devices && d.devices.length ? `Online means a report in the last ${Math.round((d.onlineWindowSeconds || 180) / 60)} minutes` : 'Tablets report from the feedback page once a minute'];
-        case 'automation': return [d.nextStop ? `Next stop ${formatPlannedTime(d.nextStop)}` : null, d.nextStart ? `Next start ${formatPlannedTime(d.nextStart)}` : null, d.wakeTask ? `Wake timer: ${d.wakeTask}` : null];
+        case 'automation': return [d.nextStop ? `Next stop ${formatPlannedTime(d.nextStop)}` : null, d.nextStart ? `Next start ${formatPlannedTime(d.nextStart)}` : null];
         default: return [];
     }
 }
@@ -79,6 +91,23 @@ function healthRememberHidden(hidden) {
 
 const healthHidden = () => (healthLayout ? healthLayout.hidden : healthCachedHidden());
 const healthVisibleKeys = () => HEALTH_ORDER.filter((key) => !healthHidden().includes(key));
+const healthCardKeys = () => healthVisibleKeys().filter((key) => !HEALTH_PANEL_KEYS.includes(key));
+
+// <Jun Kai start>
+// The note behind the "i" on each card: how that check decides between healthy, attention and down. Fixed text; the
+// numbers are the ones in backend/features/health/checks.js.
+const HEALTH_NOTES = {
+    database: ['MySQL database', '<div>Sends the database one small question and times the answer. Slower than 1 second is amber. No answer within 5 seconds is red.</div>'],
+    kiosk: ['Kiosk server', '<div>Asks for the kiosk\'s feedback page on port 3003. Any answer except a server error counts as running.</div><div>The kiosk server is the second program that npm start runs, beside the admin server.</div>'],
+    ollama: ['Ollama (local AI)', '<div>Asks Ollama on this PC which AI models are installed. No model is amber, no answer within 4 seconds is red. When Local AI models is switched off in the incident settings, this card is grey and Ollama is not asked.</div><div>It has no 24 hour strip, because it is checked only while this page is open.</div>'],
+    email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once.</div>'],
+    disk: ['Disk space', '<div>The used share of the drive the project is on. It turns amber and red at the alert lines set on the Hardware page (85 % and 95 % unless changed).</div>'],
+    server: ['Server PC', '<div>CPU use measured over 0.4 seconds and the memory in use. Amber and red follow the alert lines of the Hardware page, where the graphs and the forecast are.</div>'],
+    tablets: ['Tablets', '<div>Counts the kiosk screens that reported in time. Amber when none of the known tablets reported within Offline after, grey when no tablet has reported yet.</div><div>The table under the cards lists each tablet, with its name and when it last reported.</div>'],
+    automation: ['Schedules', '<div>Grey when automation is switched off on this machine. Amber in manual mode, or when automatic mode has no policy that is enabled and Active. Green otherwise, with the next stop and start.</div>']
+};
+const healthNote = (key) => (HEALTH_NOTES[key] ? uiInfo(HEALTH_NOTES[key][0], HEALTH_NOTES[key][1]) : '');
+// <Jun Kai end>
 
 function renderHealthCard(check) {
     const tone = HEALTH_STATUS_TONE[check.status] || 'muted';
@@ -93,13 +122,60 @@ function renderHealthCard(check) {
             <div class="health-card-top">
                 <div class="health-card-icon">${uiIcon(HEALTH_ICON_NAME[check.key] || 'server', 18)}</div>
                 <div class="health-card-heading">
-                    <div class="health-card-title">${label}</div>
+                    <div class="health-card-title">${label}${healthNote(check.key)}</div>
                     <div class="health-card-side">${uiPill(tone, HEALTH_STATUS_LABEL[check.status] || check.status)}</div>
                 </div>
             </div>
             <div class="health-card-summary">${escapeHtmlSafe(check.summary || '')}${check.cached ? '<span class="health-cached">cached</span>' : ''}</div>
             ${lines ? `<div class="health-card-detail">${lines}</div>` : ''}
+            ${healthHistoryStrip(check.key)}
         </div>`;
+}
+
+// The last 24 hours of one check: a block per half hour, the worst result in it (empty until the history has loaded)
+function healthHistoryStrip(key) {
+    if (!healthHistory || !Object.keys(healthHistory.checks).length) return '';
+    const blocks = healthHistory.checks[key];
+    if (!blocks) return `<div class="health-hist-none">${key === 'ollama' ? 'No 24-hour history: Ollama is checked only while this page is open.' : 'No result recorded in the last 24 hours.'}</div>`;
+    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const counts = {};
+    const spans = [...blocks].map((letter, i) => {
+        counts[letter] = (counts[letter] || 0) + 1;
+        const start = healthHistory.from + i * healthHistory.slotMs;
+        return `<span class="health-h-${letter === '-' ? 'n' : letter}" title="${time(start)} to ${time(start + healthHistory.slotMs)}: ${HEALTH_BLOCK_WORD[letter]}"></span>`;
+    }).join('');
+    const others = ['d', 'w', 'u', '-'].filter((letter) => counts[letter]).map((letter) => `${counts[letter]} ${HEALTH_BLOCK_WORD[letter].toLowerCase()}`);
+    const label = `Last 24 hours, in half hours: ${counts.o || 0} healthy${others.length ? `, ${others.join(', ')}` : ''}`;
+    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>`;
+}
+
+// Refreshed at most once a minute: the background checks run every few minutes
+async function loadHealthHistory() {
+    if (Date.now() - healthHistoryAt < 60000) return;
+    healthHistoryAt = Date.now();
+    try {
+        const response = await fetch('/api/admin/health/history', { cache: 'no-store' });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'History failed');
+        healthHistory = data.history;
+        healthHistoryNote = data.missing || '';
+    } catch (error) {
+        healthHistory = null;
+        healthHistoryNote = '';
+        console.error('❌ Could not load the health history:', error);
+    }
+    renderHealthCards();
+    renderHealthLegend();
+}
+
+function renderHealthLegend() {
+    const legend = document.getElementById('health-history-legend');
+    const note = document.getElementById('health-history-note');
+    if (!legend) return;
+    const hasData = !!healthHistory && Object.keys(healthHistory.checks).length > 0;
+    legend.hidden = !hasData && !healthHistoryNote && !healthHistory;
+    legend.querySelectorAll('.health-legend-key').forEach((key) => { key.hidden = !hasData; });
+    if (note) note.textContent = healthHistoryNote || (hasData ? 'One block is half an hour of the background checks. Point at a block to see its time.' : 'The 24-hour history fills in while the server runs: the background checks run every few minutes.');
 }
 
 function renderHealthPlaceholder(key) {
@@ -123,14 +199,32 @@ function renderHealthCards() {
     const cards = document.getElementById('health-cards');
     if (!cards) return;
     bindHealthControls();
-    const visible = healthVisibleKeys();
+    const visible = healthCardKeys();
     if (!visible.length) {
-        cards.innerHTML = '<div class="health-empty">Nothing is monitored on this page.<br><button type="button" class="ui-btn ui-btn-secondary" onclick="showAllHealthOptions()">Show all</button></div>';
+        const text = healthVisibleKeys().length ? 'No checks are shown on this page. The incidents summary above still runs.' : 'Nothing is monitored on this page.';
+        cards.innerHTML = `<div class="health-empty">${text}<br><button type="button" class="ui-btn ui-btn-secondary" onclick="showAllHealthOptions()">Show all</button></div>`;
+        healthCardMarkup = [];
     } else {
         const byKey = new Map(((healthLast && healthLast.checks) || []).map((check) => [check.key, check]));
-        const markup = visible.map((key) => (byKey.has(key) ? renderHealthCard(byKey.get(key)) : renderHealthPlaceholder(key)).trim());
+        // the checks that need a look come first, under their own heading (12 Nov 2026 design); the ones switched off
+        // on purpose go last, under theirs
+        const statusOf = (key) => (byKey.has(key) ? byKey.get(key).status : null);
+        const look = visible.filter((key) => byKey.has(key) && !['ok', 'off'].includes(statusOf(key)));
+        const off = visible.filter((key) => statusOf(key) === 'off');
+        const rest = visible.filter((key) => !look.includes(key) && !off.includes(key));
+        const items = [];
+        const heading = (key, title) => items.push({ key, html: `<div class="health-group" data-key="${key}">${title}</div>` });
+        const cardsOf = (keys) => keys.forEach((key) => items.push({ key, html: (byKey.has(key) ? renderHealthCard(byKey.get(key)) : renderHealthPlaceholder(key)).trim() }));
+        if (look.length) heading('#look', 'Needs a look');
+        cardsOf(look);
+        if (look.length && rest.length) heading('#fine', 'Healthy');
+        cardsOf(rest);
+        if (off.length && (look.length || rest.length)) heading('#off', 'Switched off');
+        cardsOf(off);
+        const keys = items.map((item) => item.key);
+        const markup = items.map((item) => item.html);
         // the 30-second refresh swaps only the cards whose text changed, so hover and the rest of the grid stay still
-        const sameCards = [...cards.children].map((el) => el.dataset.key).join(',') === visible.join(',');
+        const sameCards = [...cards.children].map((el) => el.dataset.key).join(',') === keys.join(',');
         if (sameCards) {
             markup.forEach((html, i) => { if (healthCardMarkup[i] !== html) cards.children[i].outerHTML = html; });
         } else {
@@ -145,28 +239,41 @@ function renderHealthPanels() {
     const showTablets = healthVisibleKeys().includes('tablets');
     const tablets = document.getElementById('health-tablets-card');
     if (tablets) tablets.hidden = !showTablets;
-    const tabletCheck = ((healthLast && healthLast.checks) || []).find((c) => c.key === 'tablets');
+    const tabletCheck = healthTabletCheck();
     if (showTablets && tabletCheck) renderHealthTablets(tabletCheck);
+    // the incidents summary (incidents.js) follows the Incidents summary option and refreshes with every health cycle
+    const incidents = document.getElementById('health-incidents-summary');
+    const showIncidents = healthVisibleKeys().includes('incidents');
+    if (incidents) incidents.hidden = !showIncidents;
+    if (showIncidents && typeof loadIncidentsSummary === 'function') loadIncidentsSummary();
 }
 
-// The top pill counts only the checks on the page
+// The status line at the top: one sentence, the counts, and a tint for the worst state. It counts only the checks
+// on the page.
+function setHealthStatus(tone, line, sub, counts) {
+    const card = document.getElementById('health-status');
+    if (!card) return;
+    card.className = `ui-card health-status health-status-${tone}`;
+    const mark = document.getElementById('health-status-mark');
+    if (mark) mark.innerHTML = uiIcon({ ok: 'check', warn: 'alert', down: 'cross', muted: 'clock' }[tone] || 'info', 22);
+    const lineEl = document.getElementById('health-status-line');
+    if (lineEl) lineEl.textContent = line;
+    const subEl = document.getElementById('health-summary-text');
+    if (subEl) subEl.textContent = sub;
+    const countsEl = document.getElementById('health-status-counts');
+    if (countsEl) countsEl.innerHTML = (counts || []).map(([n, word]) => `<span><b>${n}</b>${escapeHtmlSafe(word)}</span>`).join('');
+}
+
 function renderHealthSummary() {
-    const overall = document.getElementById('health-overall');
-    const text = document.getElementById('health-summary-text');
     const at = document.getElementById('health-checked-at');
-    if (!overall) return;
-    const visible = healthVisibleKeys();
+    const visible = healthCardKeys();
     if (!visible.length) {
-        overall.className = 'ui-pill ui-pill-muted';
-        overall.innerHTML = '<span class="ui-dot"></span>Nothing selected';
-        if (text) text.textContent = 'Open Customise to choose what this page monitors.';
+        setHealthStatus('muted', 'Nothing selected', 'Open Customise to choose what this page monitors.');
         if (at) at.textContent = '';
         return;
     }
     if (healthError) {
-        overall.className = 'ui-pill ui-pill-down';
-        overall.innerHTML = '<span class="ui-dot"></span>Checks unavailable';
-        if (text) text.textContent = `Could not run the checks: ${healthError}`;
+        setHealthStatus('down', 'Checks unavailable', `Could not run the checks: ${healthError}`);
         return;
     }
     if (!healthLast) return;
@@ -174,13 +281,22 @@ function renderHealthSummary() {
     const counts = { ok: 0, warn: 0, down: 0, unknown: 0 };
     for (const check of checks) counts[check.status] = (counts[check.status] || 0) + 1;
     const state = counts.down ? 'down' : counts.warn ? 'warn' : 'ok';
-    overall.className = `ui-pill ui-pill-${HEALTH_STATUS_TONE[state]}`;
-    overall.innerHTML = `<span class="ui-dot"></span>${state === 'ok' ? 'All systems operational' : state === 'warn' ? 'Needs attention' : 'Something is down'}`;
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const line = state === 'down' ? `${plural(counts.down, 'check is', 'checks are')} down`
+        : state === 'warn' ? `${plural(counts.warn, 'check needs', 'checks need')} attention` : 'All checks healthy';
     const parts = [];
     if (counts.down) parts.push(`${counts.down} down`);
     if (counts.warn) parts.push(`${counts.warn} need${counts.warn === 1 ? 's' : ''} attention`);
     if (counts.unknown) parts.push(`${counts.unknown} unknown`);
-    if (text) text.textContent = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.` : `All ${counts.ok} checks healthy.`;
+    if (counts.off) parts.push(`${counts.off} switched off`);
+    const lookAt = counts.down || counts.warn || counts.unknown;
+    const sub = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.${lookAt ? ' The ones to look at are listed first.' : ''}` : `All ${counts.ok} checks on this page are healthy.`;
+    const shown = [[counts.ok, 'healthy']];
+    if (counts.warn) shown.push([counts.warn, 'attention']);
+    if (counts.down) shown.push([counts.down, 'down']);
+    if (counts.unknown) shown.push([counts.unknown, 'unknown']);
+    if (counts.off) shown.push([counts.off, 'off']);
+    setHealthStatus(state, line, sub, shown);
     if (at) at.textContent = `Checked at ${new Date(healthLast.checkedAt).toLocaleTimeString('en-SG', { hour12: false })}`;
 }
 // <Jun Kai end>
@@ -188,10 +304,11 @@ function renderHealthSummary() {
 // <Jun Kai start>
 let healthRenaming = null; // the tablet whose name is being typed
 let healthRenameError = '';
+let healthSwipedTablet = null;
 const HEALTH_NAME_ORDER = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 function healthTabletCheck() {
-    return ((healthLast && healthLast.checks) || []).find((c) => c.key === 'tablets') || null;
+    return liveTabletCheck || ((healthLast && healthLast.checks) || []).find((c) => c.key === 'tablets') || null;
 }
 
 // same order as the server: named tablets first in number order, the rest as they came
@@ -225,32 +342,134 @@ function healthDeviceCell(d) {
             </div>`;
 }
 
+function healthBatteryCell(device) {
+    const level = device.battery_level;
+    if (!Number.isInteger(level) || level < 0 || level > 100) {
+        return '<span class="ui-muted">No battery reading</span>';
+    }
+
+    if (!device.online) {
+        return `<span class="ui-muted">Last reported <strong>${level}%</strong> · ${escapeHtmlSafe(healthRelativeTime(device.seconds_ago))}</span>`;
+    }
+
+    const state = device.charging === 1 || device.charging === true
+        ? 'Charging'
+        : device.charging === 0 || device.charging === false ? 'On battery' : '';
+    return `<div class="health-battery">
+                <div class="health-battery-label"><strong>${level}%</strong>${state ? `<span class="ui-muted">${state}</span>` : ''}</div>
+                <meter class="health-battery-meter" min="0" max="100" low="20" high="60" optimum="100" value="${level}" aria-label="Battery level"></meter>
+            </div>`;
+}
+
+function healthTabletStatus(device) {
+    return device.online ? uiPill('ok', 'Online')
+        : `${uiPill('muted', 'Offline')}<div class="ui-muted health-ago">${escapeHtmlSafe(healthRelativeTime(device.seconds_ago))}</div>`;
+}
+
+// <Jun Kai start>
+// ---- Offline after: when a quiet tablet counts as offline, for every admin (a System Admin changes it) ----
+let healthOfflineBusy = false;
+const healthIsSystemAdmin = () => { try { return sessionStorage.getItem('userRole') === 'system_admin'; } catch { return false; } };
+
+// The list shows the minutes the server used for this answer; not while it is being changed
+function renderHealthOfflineAfter(check) {
+    const select = document.getElementById('health-offline-after');
+    if (!select) return;
+    const admin = healthIsSystemAdmin();
+    select.disabled = !admin || healthOfflineBusy;
+    select.title = admin ? '' : 'Only a System Admin can change this';
+    const seconds = check && check.detail && check.detail.onlineWindowSeconds;
+    if (!seconds || healthOfflineBusy || document.activeElement === select) return;
+    const minutes = String(Math.round(seconds / 60));
+    if (![...select.options].some((option) => option.value === minutes)) select.add(new Option(`${minutes} min`, minutes));
+    select.value = minutes;
+    select.dataset.saved = minutes;
+}
+
+async function saveHealthOfflineAfter() {
+    const select = document.getElementById('health-offline-after');
+    if (!select || healthOfflineBusy || !healthIsSystemAdmin()) return;
+    const minutes = Number(select.value);
+    healthOfflineBusy = true;
+    select.disabled = true;
+    try {
+        const response = await fetch('/api/admin/health/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tabletOfflineMinutes: minutes }) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) throw new Error(data.error || 'Save failed');
+        select.dataset.saved = String(minutes);
+        showNotification(`A tablet now counts as offline after ${minutes} minutes without a report`, 'success');
+    } catch (error) {
+        if (select.dataset.saved) select.value = select.dataset.saved;
+        showNotification(`Could not save: ${error.message}`, 'error');
+    } finally {
+        healthOfflineBusy = false;
+        select.disabled = !healthIsSystemAdmin();
+    }
+    loadHealth();
+}
+// <Jun Kai end>
+
 function renderHealthTablets(check, force) {
     const body = document.getElementById('health-tablets');
     if (!body) return;
     bindHealthTablets();
+    renderHealthOfflineAfter(check);
     // the 30-second refresh must not wipe a name that is being typed; the table catches up when it closes
     if (!force && healthRenaming && body.querySelector('.health-rename')) return;
     const devices = (check && check.detail && check.detail.devices) || [];
     if (!devices.length) {
-        body.innerHTML = `<tr><td colspan="4" class="ui-empty">${escapeHtmlSafe(check && check.summary ? check.summary : 'No tablet has reported yet')}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="5" class="ui-empty">${escapeHtmlSafe(check && check.summary ? check.summary : 'No tablet has reported yet')}</td></tr>`;
         return;
     }
-    body.innerHTML = devices.map((d) => `<tr class="${d.online ? '' : 'health-row-offline'}">
+    const canRemove = sessionStorage.getItem('userRole') === 'system_admin';
+    body.innerHTML = devices.map((d) => {
+        const id = escapeHtmlSafe(d.device_id);
+        const revealed = canRemove && healthSwipedTablet === d.device_id;
+        return `<tr class="${d.online ? '' : 'health-row-offline'}${revealed ? ' health-device-swiped' : ''}"${canRemove ? ` data-tablet-swipe="${id}" tabindex="0"` : ''}>
                     <td>${healthDeviceCell(d)}</td>
                     <td>${escapeHtmlSafe(d.page || '–')}</td>
-                    <td>${d.online ? uiPill('ok', 'Online') : `${uiPill('muted', 'Offline')}<div class="ui-muted health-ago">${escapeHtmlSafe(healthRelativeTime(d.seconds_ago))}</div>`}</td>
-                    <td class="ui-muted">${escapeHtmlSafe(d.ip || '–')}</td>
-                </tr>`).join('');
+                    <td data-tablet-status>${healthTabletStatus(d)}</td>
+                    <td data-battery-device="${id}">${healthBatteryCell(d)}</td>
+                    <td class="ui-muted">${escapeHtmlSafe(d.ip || '–')}${canRemove ? `<button type="button" class="health-row-remove" data-remove-tablet="${id}" aria-label="Remove ${escapeHtmlSafe(d.name || d.label || d.device_id)}">${uiIcon('trash', 15)} Remove</button>` : ''}</td>
+                </tr>`;
+    }).join('');
 }
 
 function bindHealthTablets() {
     const body = document.getElementById('health-tablets');
     if (!body || body.dataset.bound) return;
     body.dataset.bound = '1';
+    let swipe = null;
+    function revealDevice(id) {
+        healthSwipedTablet = id;
+        for (const row of body.querySelectorAll('[data-tablet-swipe]')) {
+            row.classList.toggle('health-device-swiped', row.dataset.tabletSwipe === id);
+        }
+    }
+    body.addEventListener('pointerdown', (event) => {
+        const cell = event.target.closest('[data-tablet-swipe]');
+        if (!cell || !event.isPrimary || event.button !== 0 || event.target.closest('button, input, form')) return;
+        swipe = { id: cell.dataset.tabletSwipe, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        body.setPointerCapture(event.pointerId);
+        if (event.pointerType === 'mouse') event.preventDefault();
+    });
+    body.addEventListener('lostpointercapture', (event) => {
+        if (swipe?.pointerId === event.pointerId) swipe = null;
+    });
+    body.addEventListener('pointerup', (event) => {
+        if (swipe?.pointerId !== event.pointerId) return;
+        const start = swipe;
+        swipe = null;
+        const dx = event.clientX - start.x;
+        const dy = event.clientY - start.y;
+        if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        revealDevice(dx < 0 ? start.id : null);
+    });
     body.addEventListener('click', (event) => {
         const open = event.target.closest('[data-rename]');
-        if (open) startHealthRename(open.dataset.rename);
+        const remove = event.target.closest('[data-remove-tablet]');
+        if (remove) void removeHealthTablet(remove.dataset.removeTablet);
+        else if (open) startHealthRename(open.dataset.rename);
         else if (event.target.closest('[data-rename-cancel]')) stopHealthRename();
     });
     body.addEventListener('submit', (event) => {
@@ -260,11 +479,49 @@ function bindHealthTablets() {
         saveHealthRename(form);
     });
     body.addEventListener('keydown', (event) => {
+        if (event.target.matches('[data-tablet-swipe]') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+            event.preventDefault();
+            revealDevice(event.key === 'ArrowLeft' ? event.target.dataset.tabletSwipe : null);
+            return;
+        }
         if (event.key === 'Escape' && event.target.closest('.health-rename')) {
             event.preventDefault();
             stopHealthRename();
         }
     });
+}
+
+async function removeHealthTablet(deviceId) {
+    const check = healthTabletCheck();
+    const device = check?.detail?.devices.find(item => item.device_id === deviceId);
+    if (!device) return;
+    const name = device.name || device.label || deviceId;
+    const dialog = document.getElementById('health-remove-dialog');
+    if (!dialog || dialog.open) return;
+    document.getElementById('health-remove-name').textContent = name;
+    dialog.returnValue = '';
+    const confirmed = await new Promise(resolve => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'remove'), { once: true });
+        dialog.showModal();
+    });
+    if (!confirmed) return;
+
+    try {
+        const response = await fetch(`/api/admin/health/tablets/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'Could not remove the device entry');
+        const currentCheck = healthTabletCheck();
+        if (currentCheck?.detail?.devices) {
+            currentCheck.detail.devices = currentCheck.detail.devices.filter(item => item.device_id !== deviceId);
+            if (!currentCheck.detail.devices.length) currentCheck.summary = 'No tablet has reported yet';
+            renderHealthTablets(currentCheck);
+        }
+        if (healthSwipedTablet === deviceId) healthSwipedTablet = null;
+        showNotification('Device removed', 'success');
+        void loadHealth();
+    } catch (error) {
+        showNotification(error.message, 'error');
+    }
 }
 
 function startHealthRename(deviceId) {
@@ -372,7 +629,9 @@ async function loadHealth(refresh) {
                 renderHealthPanels();
             }
         }
-        if (!healthVisibleKeys().length) {
+        // the incidents summary answers at once, so it is asked before the slow checks
+        if (healthVisibleKeys().includes('incidents') && typeof loadIncidentsSummary === 'function') loadIncidentsSummary();
+        if (!healthCardKeys().length) {
             renderHealthSummary();
             return;
         }
@@ -380,13 +639,11 @@ async function loadHealth(refresh) {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error || 'Health checks failed');
         renderHealth(data.health);
+        loadHealthHistory();
     } catch (error) {
         console.error('❌ Error loading health:', error);
         healthError = error.message;
-        const text = document.getElementById('health-summary-text');
-        if (text) text.textContent = `Could not run the checks: ${error.message}`;
-        const overall = document.getElementById('health-overall');
-        if (overall) { overall.className = 'ui-pill ui-pill-down'; overall.innerHTML = '<span class="ui-dot"></span>Checks unavailable'; }
+        setHealthStatus('down', 'Checks unavailable', `Could not run the checks: ${error.message}`);
         const at = document.getElementById('health-checked-at');
         if (at && at.textContent.startsWith('Checked at')) at.textContent = at.textContent.replace('Checked at', 'Cards show the last good check at');
     } finally {
@@ -511,8 +768,58 @@ async function saveHealthHidden(hidden) {
 }
 // <Jun Kai end>
 
+function tabletHealthVisible() {
+    const page = document.getElementById('health-page');
+    return !document.hidden && page?.classList.contains('active') &&
+        sessionStorage.getItem('loggedUser') && healthVisibleKeys().includes('tablets');
+}
+
+async function refreshTabletBattery() {
+    if (tabletRefreshInFlight || !tabletHealthVisible()) return;
+    tabletRefreshInFlight = true;
+    try {
+        const response = await fetch('/api/admin/health?only=tablets', { cache: 'no-store' });
+        if (!response.ok || !tabletHealthVisible()) return;
+        const { tablets } = await response.json();
+        if (!tablets || tablets.status === 'unknown' || !tabletHealthVisible()) return;
+        liveTabletCheck = tablets;
+        renderHealthOfflineAfter(tablets);
+
+        // Updating just the battery cells preserves the rename form and its focus.
+        const devices = new Map(tablets.detail.devices.map(device => [device.device_id, device]));
+        const cells = document.querySelectorAll('#health-tablets [data-battery-device]');
+        if (cells.length !== devices.size || [...cells].some(cell => !devices.has(cell.dataset.batteryDevice))) {
+            renderHealthTablets(tablets);
+            return;
+        }
+        for (const cell of cells) {
+            const device = devices.get(cell.dataset.batteryDevice);
+            const row = cell.closest('tr');
+            const status = row.querySelector('[data-tablet-status]');
+            const statusMarkup = healthTabletStatus(device);
+            if (status.tabletMarkup !== statusMarkup) {
+                status.innerHTML = statusMarkup;
+                status.tabletMarkup = statusMarkup;
+                row.classList.toggle('health-row-offline', !device.online);
+            }
+            const markup = healthBatteryCell(device);
+            if (cell.batteryMarkup !== markup) {
+                cell.innerHTML = markup;
+                cell.batteryMarkup = markup;
+            }
+        }
+    } catch {
+        // Keep the last reading during a brief disconnect.
+    } finally {
+        tabletRefreshInFlight = false;
+    }
+}
+
 function startHealthPolling() {
+    liveTabletCheck = null;
     if (healthRefreshTimer) clearInterval(healthRefreshTimer);
+    if (tabletRefreshTimer) clearInterval(tabletRefreshTimer);
+    tabletRefreshTimer = setInterval(refreshTabletBattery, 1000);
     healthRefreshTimer = setInterval(() => {
         const page = document.getElementById('health-page');
         if (page && page.classList.contains('active') && sessionStorage.getItem('loggedUser')) loadHealth();
