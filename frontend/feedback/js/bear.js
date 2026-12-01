@@ -21,10 +21,30 @@ async function createRpBearPlayer(companion, fallback) {
 
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera();
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xb29b88, 2));
-    const key = new THREE.DirectionalLight(0xffffff, 2);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb29b88, 1.35));
+    const key = new THREE.DirectionalLight(0xffffff, 1.25);
     key.position.set(3, 5, 5);
     scene.add(key);
+
+    function restoreBearColors(mesh) {
+        function restore(material) {
+            if (!material.color || Math.min(material.color.r, material.color.g, material.color.b) < 0.8) return material;
+            const name = (mesh.name + ' ' + material.name).toLowerCase();
+            // The Blender toon shader can export as white. Restore the visible parts
+            // by name while keeping textures and colours that survived export.
+            if (material.map || /eye.*(shine|glint|white)|highlight|outline/.test(name)) return material;
+            let color = 0xc48c5d;
+            if (/bow|ribbon|trim|scarf|hood|green/.test(name)) color = 0x23824f;
+            else if (/gown|sleeve|cap|mortarboard/.test(name)) color = 0x22282d;
+            else if (/muzzle|foot.?pad|inner.?ear|ear.?inner|light.?fur/.test(name)) color = 0xe8b98b;
+            else if (/nose|mouth|brow|eye/.test(name)) color = 0x422b24;
+            const restored = material.clone();
+            restored.color.setHex(color);
+            return restored;
+        }
+
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(restore) : restore(mesh.material);
+    }
 
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const models = new Map();
@@ -81,6 +101,7 @@ async function createRpBearPlayer(companion, fallback) {
                             node.visible = false;
                             return;
                         }
+                        restoreBearColors(node);
                         node.geometry.computeBoundingBox();
                         meshBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
                         bounds.union(meshBounds);
