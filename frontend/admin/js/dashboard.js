@@ -163,9 +163,17 @@ async function updateSystemStatus(activity) {
         const kioskData = await kioskResponse.json();
         const running = Boolean(kioskData.success && kioskData.kiosk_running);
         setDashboardPill(document.getElementById('kiosk-server-status'), running ? 'ok' : 'down', running ? 'Online' : 'Offline');
-        if (kioskValue) kioskValue.textContent = running ? 'Running' : 'Stopped';
-        if (kioskNote) kioskNote.textContent = running ? 'the kiosk page is open' : 'the kiosk page is closed';
-        if (kioskTile) kioskTile.dataset.state = running ? 'on' : 'off';
+        // the tile says what the kiosk screens show: the kiosk server keeps running in off hours and after Close
+        // kiosk, while the kiosk page shows its closed screen (kioskData.kiosk, the kiosk pages' own answer)
+        const kiosk = kioskData.kiosk || { open: running };
+        const open = running && kiosk.open;
+        const closedNote = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
+            : kiosk.opensAt ? `closed in off hours, opens ${new Date(kiosk.opensAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
+            : kiosk.closedBy ? `closed by the Stop policy "${kiosk.closedBy}"`
+            : 'closed, and no policy opens it again';
+        if (kioskValue) kioskValue.textContent = !running ? 'Stopped' : open ? 'Open' : 'Closed';
+        if (kioskNote) kioskNote.textContent = !running ? 'the kiosk server is not answering' : open ? 'the kiosk page is open' : closedNote;
+        if (kioskTile) kioskTile.dataset.state = open ? 'on' : 'off';
         statusMessages.push(`Kiosk Server: ${running ? 'Online' : 'Offline'}`);
         if (!running) { allSystemsOk = false; issues++; }
     } catch (error) {
