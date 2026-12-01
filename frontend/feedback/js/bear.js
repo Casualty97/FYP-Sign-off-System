@@ -4,6 +4,123 @@
 let rpBearSpeechTimer = null;
 let rpBearInteractionCount = 0;
 let rpBearLastPageId = null; // Guided companion page memory - changes made by nick
+const RP_BEAR_ANIMATIONS = ['wave', 'dance', 'think', 'jump'];
+let rpBearAnimationRequest = 0;
+let rpBearPlayer;
+
+async function createRpBearPlayer(companion, fallback) {
+    const { THREE, GLTFLoader, MeshoptDecoder } = await import('/3dTree/vendor/three-runtime.js');
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(128, 152);
+    const canvas = renderer.domElement;
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.pointerEvents = 'none';
+    canvas.style.display = 'none';
+    fallback.after(canvas);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb29b88, 2));
+    const key = new THREE.DirectionalLight(0xffffff, 2);
+    key.position.set(3, 5, 5);
+    scene.add(key);
+
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const models = new Map();
+    let current;
+    let frame;
+    let previousTime;
+
+    function render(time) {
+        if (companion.hidden) return;
+        current.mixer.update(Math.min((time - previousTime) / 1000, 0.05));
+        previousTime = time;
+        renderer.render(scene, camera);
+        if (current.actions.some(action => action.isRunning())) frame = requestAnimationFrame(render);
+    }
+
+    function stop() {
+        cancelAnimationFrame(frame);
+        current?.mixer.stopAllAction();
+    }
+
+    function showFallback() {
+        canvas.style.display = 'none';
+        fallback.style.display = '';
+    }
+
+    canvas.addEventListener('webglcontextlost', event => {
+        event.preventDefault();
+        stop();
+        showFallback();
+    });
+
+    return {
+        stop,
+        async play(name, request) {
+            if (!models.has(name)) {
+                const pending = loader.loadAsync('/bearAnimation/' + name + '.glb').then(({ scene: model, animations }) => {
+                    const bear = model.getObjectByName('BearRoot') || model.getObjectByName('Bear Root') || model;
+                    const bounds = new THREE.Box3().setFromObject(bear);
+                    if (bounds.isEmpty() || !animations.length) throw new Error('Bear animation is missing geometry or keyframes.');
+                    const mixer = new THREE.AnimationMixer(model);
+                    const actions = animations.map(clip => {
+                        const action = mixer.clipAction(clip);
+                        action.setLoop(THREE.LoopOnce, 1);
+                        action.clampWhenFinished = true;
+                        return action;
+                    });
+                    return { model, bounds, mixer, actions };
+                }).catch(error => {
+                    models.delete(name);
+                    throw error;
+                });
+                models.set(name, pending);
+            }
+            const next = await models.get(name);
+            if (request !== rpBearAnimationRequest || companion.hidden) return;
+
+            stop();
+            if (current) scene.remove(current.model);
+            current = next;
+            scene.add(next.model);
+            const center = next.bounds.getCenter(new THREE.Vector3());
+            const size = next.bounds.getSize(new THREE.Vector3());
+            const halfHeight = Math.max(size.y, size.x * 152 / 128, size.z) * 0.72;
+            const halfWidth = halfHeight * 128 / 152;
+            camera.left = -halfWidth;
+            camera.right = halfWidth;
+            camera.top = halfHeight;
+            camera.bottom = -halfHeight;
+            camera.position.copy(center).add(new THREE.Vector3(halfHeight * 0.3, halfHeight * 0.18, halfHeight * 3));
+            camera.lookAt(center);
+            camera.updateProjectionMatrix();
+
+            next.actions.forEach(action => action.reset().play());
+            next.mixer.update(0);
+            renderer.render(scene, camera);
+            canvas.style.display = 'block';
+            fallback.style.display = 'none';
+            previousTime = performance.now();
+            frame = requestAnimationFrame(render);
+        }
+    };
+}
+
+async function playRpBearAnimation(companion, name) {
+    const fallback = companion.querySelector('.rp-bear');
+    if (!fallback || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const request = ++rpBearAnimationRequest;
+    try {
+        rpBearPlayer ??= createRpBearPlayer(companion, fallback);
+        const player = await rpBearPlayer;
+        if (request === rpBearAnimationRequest && !companion.hidden) await player.play(name, request);
+    } catch (error) {
+        console.warn('Could not play the bear animation:', error);
+    }
+}
+
 const RP_BEAR_PAGE_MESSAGES = {
     'details-page': 'Hi, I am Beary from RP. Add your name and email, then I will guide you onward.',
     'feedback-page': 'Time for feedback. Answer the cards honestly; quick answers are okay.',
@@ -306,13 +423,18 @@ function updateRpBearCompanion(pageId) { // changes made by nick
     if (!shouldShow) {
         companion.classList.remove('is-speaking', 'is-excited', 'is-waving', 'mood-thinking', 'mood-success', 'mood-alert');
         rpBearLastPageId = null;
+        rpBearInteractionCount = 0;
+        rpBearAnimationRequest += 1;
+        rpBearPlayer?.then(player => player.stop()).catch(() => {});
         return;
     }
 
     if (progress) progress.textContent = getRpBearStepText(pageId);
     renderRpBearActions(pageId);
     setRpBearMood(pageId === 'confirmation-page' ? 'thinking' : null);
-    setRpBearSpeech(getRpBearPageMessage(pageId), pageId !== rpBearLastPageId);
+    const pageChanged = pageId !== rpBearLastPageId;
+    setRpBearSpeech(getRpBearPageMessage(pageId), pageChanged);
+    if (pageChanged) playRpBearAnimation(companion, 'jump');
     rpBearLastPageId = pageId;
 }
 
@@ -340,7 +462,9 @@ function setupRpBearCompanion() { // changes made by nick
         }
 
         const message = getRpBearTip(pageId);
+        const animation = RP_BEAR_ANIMATIONS[rpBearInteractionCount % RP_BEAR_ANIMATIONS.length];
         rpBearInteractionCount += 1;
+        playRpBearAnimation(companion, animation);
         setRpBearSpeech(message, true);
         resetInactivityTimer();
     });
