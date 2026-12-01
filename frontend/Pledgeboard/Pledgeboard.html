@@ -6,7 +6,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RP Xperience Centre Pledgeboard</title>
-    <link rel="stylesheet" href="/Pledgeboard/Pledgeboard.css">
+    <link rel="stylesheet" href="/Pledgeboard/Pledgeboard.css?v=experience-1">
 </head>
 <body>
     <!-- Pledgeboard Page (DONE BY PRETI)-->
@@ -17,26 +17,28 @@
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path d="M19 12H5M5 12L12 19M5 12L12 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                Back
+                Back to feedback
             </button>
             <div class="header-content">
-                <h1>📜 The Pledgeboard</h1>
-                <p>See what pledges our community has made this month</p>
+                <div class="pledgeboard-brand"><img src="/assets/static/rp-logo.png" width="32" height="32" alt="">RP Xperience Centre</div>
+                <h1>The Pledgeboard</h1>
+                <p>Explore this month’s sustainability pledges and like the ones that inspire you.</p>
             </div>
         </header>
 
         <!-- Search Bar (DONE BY PRETI)-->
         <section class="search-section">
+            <label class="search-label" for="pledge-search">Find a pledge</label>
             <div class="search-container">
-                <input type="text" id="pledge-search" class="search-input" placeholder="🔍 Search for a friend or yourself by name..." oninput="searchPledges()">
+                <input type="text" id="pledge-search" class="search-input" placeholder="Search by visitor name" oninput="searchPledges()">
                 <button class="clear-search-btn" onclick="clearSearch()" style="display: none;">✕ Clear</button>
             </div>
-            <p class="search-hint">Search only looks through this month's pledges - older pledges won't appear</p>
+            <p class="search-hint">Search includes pledges from this month.</p>
         </section>
 
         <!-- Top 3 Section (DONE BY PRETI)-->
         <section class="top-three-section">
-            <h2 class="section-title">🌟 Top 3 Most Liked Pledges</h2>
+            <h2 class="section-title">Most liked pledges</h2>
             <div class="top-three-grid" id="top-three-grid">
                 <!-- Top 3 pledges will be dynamically inserted here (DONE BY PRETI)-->
                 <div class="loading-state">
@@ -48,7 +50,7 @@
 
         <!-- All Pledges Section (DONE BY PRETI)-->
         <section class="all-pledges-section">
-            <h2 class="section-title">📜 All Pledges This Month</h2>
+            <h2 class="section-title">More pledges this month</h2>
             <div class="pledges-list" id="pledges-list">
                 <!-- All other pledges will be dynamically inserted here (DONE BY PRETI)-->
                 <div class="loading-state">
@@ -79,6 +81,6 @@
         </div>
     </div>
 
-    <script src="/Pledgeboard/Pledgeboard.js"></script>
+    <script src="/Pledgeboard/Pledgeboard.js?v=experience-1"></script>
 </body>
 </html>

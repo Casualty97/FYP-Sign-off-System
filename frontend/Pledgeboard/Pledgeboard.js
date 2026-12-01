@@ -181,6 +181,9 @@ function renderPledgeboard() {
     const noResultsState = document.getElementById('no-results-state');
     const allPledgesTitle = document.querySelector('.all-pledges-section .section-title');
     
+    topThreeGrid.style.display = '';
+    pledgesList.style.display = '';
+
     // Hide empty and no results states
     emptyState.style.display = 'none';
     noResultsState.style.display = 'none';
@@ -210,11 +213,11 @@ function renderPledgeboard() {
         pledgesToShow = filteredPledges.filter(p => !top3Ids.includes(p.id));
         
         // Update section title to show it's filtered
-        allPledgesTitle.textContent = `📜 Search Results (${pledgesToShow.length} found)`;
+        allPledgesTitle.textContent = `Search results (${pledgesToShow.length} found)`;
     } else {
         // Show all pledges except top 3
         pledgesToShow = allPledges.slice(3);
-        allPledgesTitle.textContent = '📜 All Pledges This Month';
+        allPledgesTitle.textContent = 'More pledges this month';
     }
     
     // Render the pledges list
@@ -239,18 +242,17 @@ function renderPledgeboard() {
 // ==================== 7. CREATE PLEDGE CARDS ====================
 // top 3 pledge card
 function createTopPledgeCard(pledge, rank) {
-    const medals = ['🥇', '🥈', '🥉'];
     const date = new Date(pledge.created_at).toLocaleDateString();
     
     return `
         <div class="top-pledge-card rank-${rank}">
-            <div class="medal-badge">${medals[rank - 1]}</div>
             <div class="pledge-rank">#${rank}</div>
             <div class="pledge-author">${escapeHtml(pledge.name)}</div>
             <div class="pledge-text">${escapeHtml(pledge.pledge)}</div>
             <div class="pledge-footer">
                 <button class="like-button" data-feedback-id="${pledge.id}" onclick="toggleLike(${pledge.id})">
-                    <span class="like-icon">❤️</span>
+                    <span class="like-icon" aria-hidden="true">♥</span>
+                    <span class="visually-hidden">Like pledge. Likes:</span>
                     <span class="like-count">${pledge.like_count}</span>
                 </button>
                 <div class="pledge-date">${date}</div>
@@ -271,7 +273,8 @@ function createPledgeCard(pledge) {
             <div class="pledge-text">${escapeHtml(pledge.pledge)}</div>
             <div class="pledge-footer">
                 <button class="like-button" data-feedback-id="${pledge.id}" onclick="toggleLike(${pledge.id})">
-                    <span class="like-icon">❤️</span>
+                    <span class="like-icon" aria-hidden="true">♥</span>
+                    <span class="visually-hidden">Like pledge. Likes:</span>
                     <span class="like-count">${pledge.like_count}</span>
                 </button>
                 <div class="pledge-date">${date}</div>

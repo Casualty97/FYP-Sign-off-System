@@ -655,7 +655,7 @@ async function capturePhotoIfFaceDetected() {
         const faceDetection = await detectFaceInCurrentFrame(); // reuse face box for slimming filter done by nick
         if (!faceDetection) {
             updateFaceDetectionStatus('No face detected. Position your face in frame and try again.', 'error');
-            showVisitorNotice('photo-form-alert', 'No face detected. Please position your face clearly in the camera frame and capture again.', 'I could not see a face clearly. Move into the frame and try again.');
+            showFormAlert('photo-form-alert', 'No face detected. Please position your face clearly in the camera frame and capture again.');
             return false;
         }
 
@@ -666,7 +666,7 @@ async function capturePhotoIfFaceDetected() {
     } catch (error) {
         console.error('Face detection check failed:', error);
         updateFaceDetectionStatus('Face detection failed. Please try again.', 'error');
-        showVisitorNotice('photo-form-alert', `Face detection failed: ${error.message}`, 'The face check had trouble. Try again with brighter lighting.');
+        showFormAlert('photo-form-alert', `Face detection failed: ${error.message}`);
         return false;
     }
 }
