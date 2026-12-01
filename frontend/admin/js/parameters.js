@@ -254,6 +254,26 @@ function setInputValue(id, value) {
     if (input) input.value = value ?? '';
 }
 
+const BEAR_VOICE_PREVIEWS = {
+    chutki: 'voice_preview_chutki - cute kids cartoon character.mp3',
+    lutz: 'voice_preview_lutz - chuckling, giggly and cheerful.mp3'
+};
+let bearVoicePreview;
+
+async function playBearVoicePreview() {
+    const status = document.getElementById('param-bearVoiceStatus');
+    const voice = getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki';
+    bearVoicePreview?.pause();
+    const audio = new Audio('/feedback/audio/' + encodeURIComponent(BEAR_VOICE_PREVIEWS[voice]));
+    bearVoicePreview = audio;
+    status.textContent = '';
+    try {
+        await audio.play();
+    } catch {
+        if (bearVoicePreview === audio) status.textContent = 'Could not play the voice preview.';
+    }
+}
+
 function getInputValue(id) {
     return document.getElementById(id)?.value.trim() || '';
 }
@@ -546,6 +566,7 @@ function populateParameterForm(config) {
     setInputValue('param-feedbackPrompt', feedback.feedbackPrompt);
     setInputValue('param-pledgePrompt', feedback.pledgePrompt);
 
+    setInputValue('param-bearVoice', content.bearVoice === 'lutz' ? 'lutz' : 'chutki');
     setInputValue('param-allowMultiplePledges', String(content.allowMultiplePledges === true));
     const pledgeExamples = Array.isArray(content.pledgeExamples) ? content.pledgeExamples : [];
     setInputValue('param-temporaryRetentionDays', content.temporaryRetentionDays || 7);
@@ -765,6 +786,7 @@ function collectParameterForm() {
             pledgePrompt: getInputValue('param-pledgePrompt')
         },
         contentSettings: {
+            bearVoice: getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki',
             allowMultiplePledges: getInputValue('param-allowMultiplePledges') === 'true',
             temporaryRetentionDays: Math.min(365, Math.max(1, Number(getInputValue('param-temporaryRetentionDays')) || 7)),
             pledgeExamples: [
