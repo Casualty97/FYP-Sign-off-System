@@ -174,7 +174,7 @@ function updateParameterPreview() {
     // <Jun Kai end>
     setPreviewText(preview, 'pledge', getInputValue('param-pledgePrompt'));
     setPreviewText(preview, 'coach', getCheckedValue('campaign-enabled') && campaignTitle ? `${campaignTitle}: Smart Pledge Coach` : 'Smart Pledge Coach');
-    setPreviewText(preview, 'pledge-need', getCheckedValue('rule-pledgeRequired') ? '(required)' : '(optional)');
+    setPreviewText(preview, 'pledge-need', '(required)'); // <Jun Kai/> a pledge is always required with Zihan's work
     setPreviewText(preview, 'pledge-rule', `${getInputValue('rule-pledgeMinLength') || '0'} to ${getInputValue('rule-pledgeMaxLength') || '500'} characters`);
     showPreviewPart(preview, 'pledge-topic', getCheckedValue('rule-pledgeTopicRequired'));
     showPreviewPart(preview, 'pledge-off', !pledgeOn);

@@ -113,7 +113,10 @@ body.tree-fixed-shape {
 }
 
 #treeImageLeaves.stage-leaves-upward {
-    transform: translate(-50%, calc(-50% - 28px * var(--tree-screen-scale, 1)));
+    transform: translate(-50%, -51.9%);
+    /* main uses this line instead, so the leaves move with the screen size:
+       transform: translate(-50%, calc(-50% - 28px * var(--tree-screen-scale, 1)));
+       keep one of the two before this branch merges into main */
 }
 
 /* The tree's size on this screen: tree.js layoutTreePictures sets both pictures' width so the designed view fits
