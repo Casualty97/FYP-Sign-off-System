@@ -1016,6 +1016,11 @@ function fitTreeFrame() {
     if (screen && frame) frame.style.transform = `scale(${screen.clientWidth / TREE_FRAME_WIDTH})`;
 }
 
+// the frame's address changes without a step in the browser's Back button (treeFrameSrc / treeFrameGo in
+// treeAdjustment.js, which loads after this file; the plain src until then)
+const dtFrameSrc = (frame) => (typeof treeFrameSrc === 'function' ? treeFrameSrc(frame) : frame.getAttribute('src') || '');
+const dtFrameGo = (frame, src) => (typeof treeFrameGo === 'function' ? treeFrameGo(frame, src) : frame.setAttribute('src', src));
+
 function watchTreeFrame() {
     if (treeFrameWatch) return;
     const page = document.getElementById('digital-tree-page');
@@ -1026,11 +1031,11 @@ function watchTreeFrame() {
         const frame = document.getElementById('dt-tree-frame');
         // the 3D tree stays loaded for the session, paused while away (treeFramePause, treeAdjustment.js); the 2D one
         // is light and is emptied as before
-        if (frame && /^\/3dTree/i.test(frame.getAttribute('src') || '') && typeof treeFramePause === 'function') {
+        if (frame && /^\/3dTree/i.test(dtFrameSrc(frame)) && typeof treeFramePause === 'function') {
             treeFramePause(frame, true);
             return;
         }
-        if (frame && frame.getAttribute('src') !== 'about:blank') frame.setAttribute('src', 'about:blank');
+        if (frame && dtFrameSrc(frame) && dtFrameSrc(frame) !== 'about:blank') dtFrameGo(frame, 'about:blank');
         screen.dataset.state = 'idle';
     });
     treeFrameWatch.observe(page, { attributes: true, attributeFilter: ['class'] });
@@ -1065,7 +1070,7 @@ async function loadTreePreview() {
     // already loaded this session (the 3D tree is kept while away): it carries on at once. A frame that shows the
     // browser's error page instead (the server was restarting, for example) loads again (treeFrameShowsPage, treeAdjustment.js)
     const showsPage = typeof treeFrameShowsPage !== 'function' || treeFrameShowsPage(frame);
-    if (frame.getAttribute('src') === shown && showsPage) {
+    if (dtFrameSrc(frame) === shown && showsPage) {
         if (typeof treeFramePause === 'function') treeFramePause(frame, false);
         screen.dataset.state = 'ready';
         fitTreeFrame();
@@ -1075,7 +1080,7 @@ async function loadTreePreview() {
     screen.dataset.state = 'loading';
     if (note) note.textContent = 'Loading the tree';
     frame.onload = () => {
-        if (frame.getAttribute('src') === 'about:blank') return;
+        if (dtFrameSrc(frame) === 'about:blank') return;
         if (typeof treeFrameShowsPage === 'function' && !treeFrameShowsPage(frame)) {
             screen.dataset.state = 'loading';
             if (note) note.textContent = 'The tree did not load. Trying again';
@@ -1085,7 +1090,7 @@ async function loadTreePreview() {
         screen.dataset.state = 'ready';
         fitTreeFrame();
     };
-    frame.setAttribute('src', shown);
+    dtFrameGo(frame, shown);
     fitTreeFrame();
 }
 // <Jun Kai end>
