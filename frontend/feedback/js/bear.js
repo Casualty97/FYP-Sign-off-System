@@ -74,10 +74,11 @@ async function createRpBearPlayer(companion, fallback) {
     let frame;
     let previousTime;
     let fallbackMotion;
+    let warming = false;
 
     function render(time) {
         if (companion.hidden) return;
-        current.mixer.update(Math.min((time - previousTime) / 1000, 0.05));
+        current.mixer.update(Math.max(0, Math.min((time - previousTime) / 1000, 0.1)));
         previousTime = time;
         renderer.render(scene, camera);
         if (current.actions.some(action => action.isRunning())) frame = requestAnimationFrame(render);
@@ -100,67 +101,84 @@ async function createRpBearPlayer(companion, fallback) {
         showFallback();
     });
 
+    function loadModel(name) {
+    if (!models.has(name)) {
+        const pending = loader.loadAsync('/bearAnimation/' + name + '.glb').then(({ scene: model, animations }) => {
+            let bearRoot;
+            model.traverse(node => {
+                // Blender's glTF exporter can strip spaces or add a numeric suffix.
+                if (/^bear[\s_.-]*root(?:[\s_.-]*\d+)?$/i.test(node.name)) bearRoot ??= node;
+            });
+
+            model.updateMatrixWorld(true);
+            const bounds = new THREE.Box3();
+            const meshBounds = new THREE.Box3();
+            model.traverse(node => {
+                if (!node.isMesh) return;
+                let ancestor = node;
+                while (ancestor && ancestor !== bearRoot) ancestor = ancestor.parent;
+                const isSceneProp = /floor|ground|stage|backdrop|pedestal|platform|shadow|cyclorama/i.test(
+                    node.name + ' ' + (node.geometry?.name || '')
+                );
+                if ((bearRoot && !ancestor) || isSceneProp) {
+                    node.visible = false;
+                    return;
+                }
+                restoreBearColors(node);
+                if (!node.visible) return;
+                node.geometry.computeBoundingBox();
+                meshBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
+                bounds.union(meshBounds);
+            });
+            if (bounds.isEmpty()) throw new Error(name + '.glb has no visible geometry.');
+            const tracks = new Map();
+            let firstMotion = Infinity;
+            for (const clip of animations) {
+                for (const track of clip.tracks) {
+                    const stride = track.getValueSize();
+                    const firstChange = track.values.findIndex((value, index) =>
+                            index >= stride && Math.abs(value - track.values[index % stride]) > 0.00001
+                        );
+                        if (firstChange === -1) continue;
+                        const start = track.times[Math.floor(firstChange / stride) - 1];
+                        firstMotion = Math.min(firstMotion, start);
+                    const previous = tracks.get(track.name);
+                    if (!previous || previous.times.length < track.times.length) tracks.set(track.name, track);
+                }
+            }
+            const mixer = new THREE.AnimationMixer(model);
+            const actions = [];
+            if (tracks.size) {
+                const clip = new THREE.AnimationClip(name, -1, [...tracks.values()]);
+                const action = mixer.clipAction(clip);
+                action.setLoop(THREE.LoopOnce, 1);
+                action.clampWhenFinished = true;
+                actions.push(action);
+            }
+            return { model, bounds, mixer, actions, firstMotion };
+        }).catch(error => {
+            models.delete(name);
+            throw error;
+        });
+        models.set(name, pending);
+    }
+        return models.get(name);
+    }
+
+    async function warmModels() {
+        for (const name of RP_BEAR_ANIMATIONS) {
+            try {
+                await loadModel(name);
+            } catch (error) {
+                console.warn('Could not preload ' + name + ' bear:', error);
+            }
+        }
+    }
+
     return {
         stop,
         async play(name, request, automatic) {
-            if (!models.has(name)) {
-                const pending = loader.loadAsync('/bearAnimation/' + name + '.glb').then(({ scene: model, animations }) => {
-                    let bearRoot;
-                    model.traverse(node => {
-                        // Blender's glTF exporter can strip spaces or add a numeric suffix.
-                        if (/^bear[\s_.-]*root(?:[\s_.-]*\d+)?$/i.test(node.name)) bearRoot ??= node;
-                    });
-
-                    model.updateMatrixWorld(true);
-                    const bounds = new THREE.Box3();
-                    const meshBounds = new THREE.Box3();
-                    model.traverse(node => {
-                        if (!node.isMesh) return;
-                        let ancestor = node;
-                        while (ancestor && ancestor !== bearRoot) ancestor = ancestor.parent;
-                        const isSceneProp = /floor|ground|stage|backdrop|pedestal|platform|shadow|cyclorama/i.test(
-                            node.name + ' ' + (node.geometry?.name || '')
-                        );
-                        if ((bearRoot && !ancestor) || isSceneProp) {
-                            node.visible = false;
-                            return;
-                        }
-                        restoreBearColors(node);
-                        if (!node.visible) return;
-                        node.geometry.computeBoundingBox();
-                        meshBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
-                        bounds.union(meshBounds);
-                    });
-                    if (bounds.isEmpty()) throw new Error(name + '.glb has no visible geometry.');
-                    const tracks = new Map();
-                    for (const clip of animations) {
-                        for (const track of clip.tracks) {
-                            const stride = track.getValueSize();
-                            const moving = track.values.some((value, index) =>
-                                index >= stride && Math.abs(value - track.values[index % stride]) > 0.00001
-                            );
-                            if (!moving) continue;
-                            const previous = tracks.get(track.name);
-                            if (!previous || previous.times.length < track.times.length) tracks.set(track.name, track);
-                        }
-                    }
-                    const mixer = new THREE.AnimationMixer(model);
-                    const actions = [];
-                    if (tracks.size) {
-                        const clip = new THREE.AnimationClip(name, -1, [...tracks.values()]);
-                        const action = mixer.clipAction(clip);
-                        action.setLoop(THREE.LoopOnce, 1);
-                        action.clampWhenFinished = true;
-                        actions.push(action);
-                    }
-                    return { model, bounds, mixer, actions };
-                }).catch(error => {
-                    models.delete(name);
-                    throw error;
-                });
-                models.set(name, pending);
-            }
-            const next = await models.get(name);
+            const next = await loadModel(name);
             if (request !== rpBearAnimationRequest || companion.hidden) return;
 
             stop();
@@ -180,12 +198,21 @@ async function createRpBearPlayer(companion, fallback) {
             camera.updateProjectionMatrix();
 
             const reduceMotion = automatic && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            if (!reduceMotion) next.actions.forEach(action => action.reset().play());
+            if (!reduceMotion) {
+                next.actions.forEach(action => {
+                    action.reset().play();
+                    action.time = next.firstMotion;
+                });
+            }
             next.mixer.update(0);
             renderer.render(scene, camera);
             canvas.style.display = 'block';
             fallback.style.display = 'none';
             previousTime = performance.now();
+            if (!warming) {
+                warming = true;
+                void warmModels();
+            }
             if (reduceMotion) return;
             if (next.actions.length) {
                 frame = requestAnimationFrame(render);
