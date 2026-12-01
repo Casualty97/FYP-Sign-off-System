@@ -63,7 +63,7 @@ The kiosk should be "off" when the policies say so, also after a power cut. Noth
 
 - `backend/features/serverControl/openState.js` answers "is the kiosk open now?". Closed means all of these: the automation is on on this machine (`KIOSK_AUTOMATION`), the mode is Automatic, at least one policy is enabled, and the policies say the kiosk is off now. Manual mode, automation off or dry-run, or no enabled policy: open. So Manual mode reopens the kiosk at once, and a PC that does not use the policies never closes.
 - Both servers put the answer into `GET /api/status` (`open`, `opensAt`, `closedBy`), next to `startedAt`, the time that server started.
-- The kiosk page asks every 10 seconds (`frontend/feedback/js/heartbeat.js`) and covers itself with "The kiosk is closed. It opens again at 9:00 am." It is loaded again when the kiosk opens. A visitor in the middle of the form is not cut off: the closed screen waits until nobody has used the screen for 75 seconds (every event the page's own idle timer counts, and a visit that is being sent).
+- The kiosk page asks every 10 seconds (`frontend/feedback/js/heartbeat.js`) and covers itself with "The kiosk is closed. It opens again at 9:00 am." It is loaded again when the kiosk opens. On the start page nobody has begun a visit, so the closed screen comes at once, and the start page stays hidden until the first answer, so it never shows for a moment before the closed screen. A visitor in the middle of the form (or in the Lost & Found form) is not cut off: there the closed screen waits until nobody has used the screen for 75 seconds (every event the page's own idle timer counts, and a visit that is being sent).
 - No program is stopped and nothing is refused on the server: the closed screen is the kiosk page covering itself. The tree, pledgeboard and pulse pages are not covered.
 - After the PC was off, nothing extra is needed: the state comes from the policies, so a kiosk page that is opened in off hours closes by itself.
 
@@ -73,7 +73,7 @@ When the server PC lost power, the kiosk pages on the tablets stayed on a page w
 
 - No answer for 30 seconds: the page covers itself with "The kiosk is offline. This screen comes back by itself when the kiosk is on again." One slow answer is not enough, so a busy moment of the server does not cover a visitor's form.
 - The server answers again, twice in a row: the page is loaded again when `startedAt` changed (the server was started in between), and only uncovered when it did not (just the network was away), so a visitor's answers stay.
-- A restart that the page did not see (shorter than the 30 seconds): the page is loaded again once nobody has touched the screen for 75 seconds.
+- A restart that the page did not see (shorter than the 30 seconds): the page is loaded again at once on the start page, and during a visit once nobody has touched the screen for 75 seconds.
 - Limits: a tablet whose browser itself shows an error page (it was reloaded or switched on while the server was off) has no script running, so it cannot come back by itself; a kiosk browser app with "reload on error" covers that. Each tablet has to load the page once after this change to get the new script.
 
 **The page that opens: the History without a sign-in, to read only (18 Nov 2026)**
