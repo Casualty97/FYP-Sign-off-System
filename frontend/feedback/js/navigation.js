@@ -64,7 +64,6 @@ function confirmStyle() {
         // Update confirmation page details
         updateConfirmationDetails();
         setRpBearMood(null);
-        cheerRpBear('Style saved. One final check and you are done.');
     }).catch((error) => {
         console.error('Could not prepare final keepsake:', error);
         setRpBearMood(null);
@@ -138,7 +137,6 @@ function goBackToStyle() {
     } else {
         showFlowPage('style-page');
     }
-    setRpBearSpeech('No problem. Let us adjust that before submitting.', true);
     resetInactivityTimer();
 }
 
@@ -157,7 +155,6 @@ function finalSubmit() {
     `;
     submitBtn.disabled = true;
     setRpBearMood('thinking');
-    setRpBearSpeech('Submitting now. I am saving your visit and preparing the email.', true);
     
     // Clear inactivity timer since submission is in progress
     if (inactivityTimer) {
@@ -197,7 +194,6 @@ function finalSubmit() {
         
         // Show thank you page
         showFlowPage('thankyou-page');
-        cheerRpBear('All done. Your visit has been saved.');
         
         // Show the visitor which badge/leaf reward they unlocked.
         setupBadgeReward(submissionData);
@@ -218,7 +214,7 @@ function finalSubmit() {
     })
     .catch(error => {
         console.error('Error submitting feedback:', error);
-        showVisitorNotice('confirmation-form-alert', error.message || 'Error submitting feedback. Please try again.', 'Submission did not go through. Check the message, then try again.');
+        showFormAlert('confirmation-form-alert', error.message || 'Error submitting feedback. Please try again.');
         
         // Reset button on error
         submitBtn.innerHTML = originalText;

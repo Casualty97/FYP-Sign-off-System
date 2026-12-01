@@ -143,7 +143,7 @@ function startPhotoFlow() {
 
     if (flags.cameraCaptureEnabled === false && flags.photoUploadEnabled === false) {
         if (rules.photoRequired !== false) {
-            showVisitorNotice('pledge-form-alert', 'Photo capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable capture.', 'Photo is required, but capture is disabled. A staff member can help.');
+            showFormAlert('pledge-form-alert', 'Photo capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable capture.');
             return;
         }
         showFlowPage('confirmation-page');
@@ -156,7 +156,7 @@ function startPhotoFlow() {
     if (currentDevice === 'mobile') {
         if (flags.photoUploadEnabled === false) {
             if (rules.photoRequired !== false) {
-                showVisitorNotice('pledge-form-alert', 'Mobile photo upload is currently disabled. Please ask an administrator to disable the photo requirement or re-enable uploads.', 'Upload is disabled right now. Please ask a staff member for help.');
+                showFormAlert('pledge-form-alert', 'Mobile photo upload is currently disabled. Please ask an administrator to disable the photo requirement or re-enable uploads.');
                 return;
             }
             showFlowPage('confirmation-page');
@@ -168,7 +168,7 @@ function startPhotoFlow() {
         // DESKTOP: Use camera as before
         if (flags.cameraCaptureEnabled === false) {
             if (rules.photoRequired !== false) {
-                showVisitorNotice('pledge-form-alert', 'Desktop camera capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable camera capture.', 'Camera capture is disabled right now. Please ask a staff member for help.');
+                showFormAlert('pledge-form-alert', 'Desktop camera capture is currently disabled. Please ask an administrator to disable the photo requirement or re-enable camera capture.');
                 return;
             }
             showFlowPage('confirmation-page');
