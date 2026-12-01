@@ -413,7 +413,7 @@ function renderHealthTablets(check, force) {
     const body = document.getElementById('health-tablets');
     if (!body) return;
     bindHealthTablets();
-    renderHealthOfflineAfter(check);
+    renderHealthOfflineAfter(check); // <Jun Kai/>
     // the 30-second refresh must not wipe a name that is being typed; the table catches up when it closes
     if (!force && healthRenaming && body.querySelector('.health-rename')) return;
     const devices = (check && check.detail && check.detail.devices) || [];
