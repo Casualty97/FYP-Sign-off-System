@@ -68,9 +68,10 @@ kiosk PC has no Python, so the package brings its own in `runtime\python`:
   pip and no Python. `python313._pth` lists that folder, which also makes this Python ignore every other Python on
   the PC.
 - **Pinned:** `scripts/install/runtime.js` holds the Python version and the sha256 of every download. The build
-  stops when a download does not match, and when `backend/features/assets/requirements.txt` asks for another bleak
-  than the pinned one. The winrt packages stay on 3.2.1, the ones bleak 2.1.1 was made for.
-- **Checked:** the build runs the packed Python once and loads bleak with its Windows Bluetooth parts.
+  stops when a download does not match, and when `backend/features/assets/requirements.txt` asks for a package or
+  a version that is not pinned. The winrt packages stay on 3.2.1, the ones bleak 2.1.1 was made for.
+- **Checked:** the build runs the packed Python once. It loads every module `scanner.py` imports, and the Windows
+  Bluetooth parts that bleak only loads when a scan starts.
 - **Installed:** `install.cmd` writes `BLUETOOTH_PYTHON` (the packed `python.exe`) into `backend\.env`, and
   `BLUETOOTH_SCANNER=on` on a Wall PC. A laptop stays off. `-Bluetooth on|off` decides it by hand.
 - **Later runs:** an update or repair keeps the admin's `BLUETOOTH_SCANNER`. It follows the role again only when

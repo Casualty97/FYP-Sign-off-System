@@ -65,15 +65,27 @@ function checkRuntime() {
     const problem = pythonProblem();
     if (problem) throw new Error(problem);
 }
-// The bleak version Ryan's scanner asks for (backend/features/assets/requirements.txt), or null
+// What Ryan's scanner asks for (backend/features/assets/requirements.txt): one entry per line that is not a comment,
+// { name, version } for "name==version" and { line } for anything else
+const scannerRequirements = () => fs.readFileSync(path.join(REPO, 'backend', 'features', 'assets', 'requirements.txt'), 'utf8');
+function readRequirements(text = scannerRequirements()) {
+    const out = [];
+    for (const raw of String(text).split(/\r?\n/)) {
+        const line = raw.replace(/#.*$/, '').trim();
+        if (!line) continue;
+        const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.]*)$/);
+        out.push(m ? { name: m[1], version: m[2] } : { line });
+    }
+    return out;
+}
+// The bleak version the scanner asks for, or null
 function wantedBleak(text) {
-    const source = text === undefined ? fs.readFileSync(path.join(REPO, 'backend', 'features', 'assets', 'requirements.txt'), 'utf8') : text;
-    const m = String(source).match(/^\s*bleak==([0-9][0-9A-Za-z.]*)\s*$/m);
-    return m ? m[1] : null;
+    const bleak = readRequirements(text).find((r) => r.name && r.name.toLowerCase() === 'bleak');
+    return bleak ? bleak.version : null;
 }
 // What is wrong with the Python part of runtime.js, or null: a pinned Python, pinned wheels made for that Python on
-// 64 bit Windows (or for every Python), and the bleak the scanner asks for
-function pythonProblem(py = RUNTIME.python, wanted = wantedBleak()) {
+// 64 bit Windows (or for every Python), and a pinned wheel for every package the scanner asks for
+function pythonProblem(py = RUNTIME.python, requirements = scannerRequirements()) {
     if (!py || !/^3\.\d+\.\d+$/.test(py.version) || !/^[0-9a-f]{64}$/.test(py.sha256 || '')) return 'runtime.js needs python: { version: 3.x.y, sha256 } (the sha256 python.org lists for the embeddable zip)';
     const tag = 'cp3' + py.version.split('.')[1];
     const shape = new RegExp(`^[A-Za-z0-9_.]+-[0-9][0-9A-Za-z.]*-(py3-none-any|${tag}-${tag}-win_amd64)\\.whl$`);
@@ -81,10 +93,16 @@ function pythonProblem(py = RUNTIME.python, wanted = wantedBleak()) {
         if (!shape.test(w.file || '')) return 'runtime.js: ' + w.file + ' is not a wheel for Python ' + py.version + ' on 64 bit Windows';
         if (!/^[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{60}$/.test(w.at || '') || !/^[0-9a-f]{64}$/.test(w.sha256 || '')) return 'runtime.js: ' + w.file + ' needs its PyPI folder (at) and sha256';
     }
-    const bleak = (py.wheels || []).find((w) => /^bleak-/.test(w.file));
-    if (!bleak) return 'runtime.js pins no bleak wheel';
-    const pinned = bleak.file.split('-')[1];
-    if (pinned !== wanted) return 'backend/features/assets/requirements.txt asks for bleak ' + wanted + ', but runtime.js pins bleak ' + pinned + ': pin the new bleak wheel and what it needs on Windows in scripts/install/runtime.js';
+    // a wheel's file name starts with the package name (with _ for - and .) and its version
+    const same = (a, b) => a.toLowerCase().replace(/[-_.]+/g, '_') === b.toLowerCase().replace(/[-_.]+/g, '_');
+    const asked = readRequirements(requirements);
+    if (!asked.some((r) => r.name && same(r.name, 'bleak'))) return 'backend/features/assets/requirements.txt does not ask for bleak==<version>';
+    for (const r of asked) {
+        if (!r.name) return `backend/features/assets/requirements.txt: "${r.line}" is not name==version, and only an exact version can be packed`;
+        const wheel = (py.wheels || []).find((w) => same(w.file.split('-')[0], r.name));
+        const pinned = wheel ? wheel.file.split('-')[1] : null;
+        if (pinned !== r.version) return `backend/features/assets/requirements.txt asks for ${r.name} ${r.version}, but runtime.js pins ${pinned ? `${r.name} ${pinned}` : 'no wheel for it'}: pin that wheel and what it needs on Windows in scripts/install/runtime.js`;
+    }
     return null;
 }
 const say = (t) => console.log(`   ${t}`);
@@ -226,12 +244,22 @@ async function stagePython(cache, appDir) {
     fs.writeFileSync(path.join(dir, pth), pthText(fs.readFileSync(path.join(dir, pth), 'utf8')));
     return dir;
 }
-// The packed Python must load bleak and the Windows parts bleak only loads when a scan starts
-function pythonLoadsBleak(dir) {
-    const code = 'import sys, bleak.backends.winrt.scanner, bleak.backends.winrt.client; from bleak import BleakScanner; print(sys.version.split()[0])';
+// The packed Python must load every module the scanner imports (read from scanner.py itself, also the imports
+// inside its functions), and the Windows parts bleak only loads when a scan starts
+function pythonLoadsScanner(dir, scanner) {
+    const code = [
+        'import ast, importlib, sys',
+        'names = set()',
+        "for node in ast.walk(ast.parse(open(sys.argv[1], encoding='utf-8').read())):",
+        '    if isinstance(node, ast.Import): names.update(a.name for a in node.names)',
+        '    elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0: names.add(node.module)',
+        'for name in sorted(names): importlib.import_module(name)',
+        'import bleak.backends.winrt.scanner, bleak.backends.winrt.client',
+        'print(sys.version.split()[0])',
+    ].join('\n');
     // -B: no __pycache__ folders are left in what gets packed
-    const r = spawnSync(path.join(dir, 'python.exe'), ['-B', '-c', code], { encoding: 'utf8', windowsHide: true });
-    if (r.status !== 0) throw new Error(`the packed Python cannot load bleak:\n${(r.stderr || r.error || '').toString().trim()}`);
+    const r = spawnSync(path.join(dir, 'python.exe'), ['-B', '-c', code, scanner], { encoding: 'utf8', windowsHide: true });
+    if (r.status !== 0) throw new Error(`the packed Python cannot load what ${path.basename(scanner)} imports:\n${(r.stderr || r.error || '').toString().trim()}`);
     return r.stdout.trim();
 }
 
@@ -374,7 +402,7 @@ async function main() {
     for (const w of check.warnings) say(`note: ${w}`);
     if (check.problems.length) throw new Error(`missing DLLs:\n  ${check.problems.join('\n  ')}`);
     say(`${check.checked} x64 programs and libraries checked, nothing missing`);
-    say(`the packed Python ${pythonLoadsBleak(pythonDir)} loads bleak and its Windows Bluetooth parts`);
+    say(`the packed Python ${pythonLoadsScanner(pythonDir, path.join(stageApp, 'backend', 'features', 'assets', 'scanner.py'))} loads everything scanner.py imports, and bleak's Windows Bluetooth parts`);
 
     const withModel = !process.argv.includes('--no-ai-model');
     if (withModel) {
@@ -412,5 +440,5 @@ async function main() {
 if (require.main === module) {
     main().catch((e) => { console.error(`\nerror: ${e.message}`); process.exit(1); });
 }
-module.exports = { selectFiles, leakCheck, wantedBleak, pythonProblem, pthText, stagePython, pythonLoadsBleak, ALLOW_TOP, ALLOW_DIRS, ALLOW_FILES, DENY, PY_DIR };
+module.exports = { selectFiles, leakCheck, readRequirements, wantedBleak, pythonProblem, pthText, stagePython, pythonLoadsScanner, ALLOW_TOP, ALLOW_DIRS, ALLOW_FILES, DENY, PY_DIR };
 // <Jun Kai end>

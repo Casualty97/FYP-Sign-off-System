@@ -165,19 +165,24 @@ test("a Python library (.pyd) finds its DLLs next to python.exe, and one that br
     assert.deepEqual(pe.checkTree([python], { system32: sys, hosts }).problems, []);
 });
 
-test('the Python for the Bluetooth scanner is pinned, and its bleak is the one requirements.txt asks for', () => {
+test('the Python for the Bluetooth scanner is pinned, with a wheel for everything requirements.txt asks for', () => {
     const runtime = require('../../scripts/install/runtime');
     assert.equal(build.pythonProblem(), null, 'runtime.js and backend/features/assets/requirements.txt agree');
+    assert.deepEqual(build.readRequirements('# Owner\r\nbleak==2.1.1  # note\r\n\r\nother>=2\r\n'), [{ name: 'bleak', version: '2.1.1' }, { line: 'other>=2' }]);
     assert.equal(build.wantedBleak('# Owner\r\nbleak==2.1.1\r\n'), '2.1.1');
     assert.equal(build.wantedBleak('bleak>=2\n'), null, 'only an exact version can be packed');
     const wheels = runtime.python.wheels;
-    assert.match(build.pythonProblem(runtime.python, '9.9.9'), /asks for bleak 9\.9\.9/, 'a new bleak in requirements.txt stops the build');
+    assert.match(build.pythonProblem(runtime.python, 'bleak==9.9.9\n'), /asks for bleak 9\.9\.9, but runtime\.js pins bleak 2\.1\.1/, 'a new bleak in requirements.txt stops the build');
+    assert.match(build.pythonProblem(runtime.python, 'bleak==2.1.1\nnumpy==2.3.0\n'), /asks for numpy 2\.3\.0, but runtime\.js pins no wheel for it/, 'a new package in requirements.txt stops the build');
+    assert.match(build.pythonProblem(runtime.python, 'bleak>=2\n'), /does not ask for bleak==/);
+    assert.match(build.pythonProblem(runtime.python, 'bleak==2.1.1\nwinrt-runtime\n'), /"winrt-runtime" is not name==version/);
+    assert.equal(build.pythonProblem(runtime.python, 'bleak==2.1.1\nWinRT.Runtime==3.2.1\n'), null, 'a name is matched whatever its case, dashes or dots');
     assert.match(build.pythonProblem({ ...runtime.python, sha256: '' }), /sha256/);
     const other = { ...runtime.python, wheels: [...wheels, { file: 'x-1.0-cp312-cp312-win_amd64.whl', at: wheels[0].at, sha256: wheels[0].sha256 }] };
     assert.match(build.pythonProblem(other), /not a wheel for Python/, 'a wheel made for another Python is refused');
     const loose = { ...runtime.python, wheels: wheels.map((w, i) => (i === 1 ? { ...w, sha256: 'abc' } : w)) };
     assert.match(build.pythonProblem(loose), /needs its PyPI folder \(at\) and sha256/);
-    assert.match(build.pythonProblem({ ...runtime.python, wheels: wheels.filter((w) => !/^bleak-/.test(w.file)) }), /no bleak wheel/);
+    assert.match(build.pythonProblem({ ...runtime.python, wheels: wheels.filter((w) => !/^bleak-/.test(w.file)) }), /asks for bleak 2\.1\.1, but runtime\.js pins no wheel for it/);
 });
 
 test('the packed Python gets Lib\\site-packages on its module path, once', () => {
