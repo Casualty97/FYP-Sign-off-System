@@ -97,4 +97,13 @@ test('the kiosk server only reads: the saved pair, or null when there is none, a
     assert.equal(read.cert.toString(), made.cert);
     assert.equal(read.key.toString(), made.key);
 });
+
+test('namesAddress tells whether the certificate names an address, for the warning at the start', () => {
+    const made = httpsCert.makeCert({ addresses: ['192.168.11.1'] });
+    assert.equal(httpsCert.namesAddress(made.cert, '192.168.11.1'), true);
+    assert.equal(httpsCert.namesAddress(made.cert, '127.0.0.1'), true);
+    assert.equal(httpsCert.namesAddress(made.cert, 'localhost'), true);
+    assert.equal(httpsCert.namesAddress(made.cert, '192.168.0.7'), false, 'a network the PC joined after the certificate was made');
+    assert.equal(httpsCert.namesAddress('not a certificate', '192.168.0.7'), false);
+});
 // <Jun Kai end>
