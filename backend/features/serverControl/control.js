@@ -76,6 +76,17 @@ function writeModeConfig(config) {
     }
 }
 
+// <Jun Kai start>
+// Close kiosk (Server Schedule, manual mode) is a mark in the mode file: the kiosk page stays closed until Start kiosk
+// clears it (by = null) or the mode is saved again, which drops it, and it lasts through a restart (openState.js)
+function setKioskClosed(by) {
+    const config = readModeConfig();
+    if (by) config.kioskClosed = { by, at: new Date().toISOString() };
+    else delete config.kioskClosed;
+    return writeModeConfig(config);
+}
+// <Jun Kai end>
+
 // ---------------------------------------------------------------- automation log
 function readAutomation() {
     const data = readJson(AUTOMATION_FILE, null);
@@ -254,7 +265,7 @@ const lastStartAttempt = () => lastStartAttemptMs;
 
 module.exports = {
     SCHEDULE_CONFIG_PATH, MODE_FILE, AUTOMATION_FILE, kioskControlConfig,
-    readSchedulesConfig, writeSchedulesConfig, onSchedulesChanged, readModeConfig, writeModeConfig,
+    readSchedulesConfig, writeSchedulesConfig, onSchedulesChanged, readModeConfig, writeModeConfig, setKioskClosed, // <Jun Kai/> setKioskClosed
     readAutomation, recordEvent, byTime, MAX_EVENTS, setLastHibernateKey,
     resolveKioskStatus, logKioskStatusIfNeeded, startKiosk, hibernateNow, noteStartAttempt, lastStartAttempt, START_GAP_MS
 };

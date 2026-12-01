@@ -2,9 +2,14 @@
 // <Jun Kai start>
 // "Is the kiosk open now?" for the kiosk page. Both servers put the answer into GET /api/status, and the page shows a
 // closed screen while it is not (frontend/feedback/js/heartbeat.js). No program is stopped for this.
-// Closed means all of these: the automation is on on this machine (KIOSK_AUTOMATION), the mode is Automatic, at least
-// one policy is enabled, and the policies say the kiosk is off now. Manual mode, automation off or dry-run, or no
-// enabled policy at all: open, so a PC that does not use the policies never shows a closed kiosk.
+// Closed in two cases:
+//  - Manual mode and an admin pressed Close kiosk (Server Schedule): closed until Start kiosk or a switch of mode,
+//    also after a restart (the mark is kept in the mode file). byAdmin says so, without the admin's name, because
+//    GET /api/status is public.
+//  - Automatic mode, the automation is on on this machine (KIOSK_AUTOMATION), at least one policy is enabled, and the
+//    policies say the kiosk is off now.
+// Manual mode without Close kiosk, automation off or dry-run in Automatic mode, or no enabled policy at all: open, so
+// a PC that does not use the policies never shows a closed kiosk.
 const control = require('./control');
 const policies = require('./policies');
 
@@ -12,10 +17,10 @@ const CACHE_MS = 5000; // every kiosk page asks every 10 seconds: read the two f
 let cached = null;     // { at, state }
 
 function work({ now = new Date(), env = process.env, readMode = () => control.readModeConfig().mode,
-    readPolicies = () => control.readSchedulesConfig().schedules } = {}) {
+    readPolicies = () => control.readSchedulesConfig().schedules, readClosed = () => control.readModeConfig().kioskClosed } = {}) {
+    if (readMode() !== 'auto') return readClosed() ? { open: false, opensAt: null, closedBy: null, byAdmin: true } : { open: true };
     const automation = String(env.KIOSK_AUTOMATION || 'on').toLowerCase();
     if (automation === 'off' || automation === 'dry-run') return { open: true };
-    if (readMode() !== 'auto') return { open: true };
     const list = readPolicies() || [];
     if (!list.some(policies.isEnabled)) return { open: true };
     const status = policies.status(list, now);
