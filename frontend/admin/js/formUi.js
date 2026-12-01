@@ -15,34 +15,25 @@ function setFormStatus(message, type = 'info') {
   setFormPill('fm-status', message, type);
 }
 
-// the kiosk keeps its own text when the saved title or subtitle is empty (feedback.html, config.js)
-const START_SCREEN_DEFAULT_TITLE = "Let's turn your ideas into reality";
-const START_SCREEN_DEFAULT_SUBTITLE = 'Share your thoughts and help us improve our services. Your feedback matters.';
-
-function renderStartScreenPreview(prefix, title, subtitle) {
-  const heading = document.getElementById(prefix + '-preview-heading');
-  const sub = document.getElementById(prefix + '-preview-subtitle');
-  if (!heading || !sub) return;
-  heading.textContent = String(title || '').trim() || START_SCREEN_DEFAULT_TITLE;
-  sub.textContent = String(subtitle || '').trim() || START_SCREEN_DEFAULT_SUBTITLE;
-}
-
+// Both previews are the real kiosk page, small (kioskPreview.js). The page reads the saved settings itself; the values
+// in the fields that are not saved yet are handed to it here. An empty title or subtitle shows the kiosk's own text.
 function renderFormUiPreview() {
   const title = document.getElementById('fm-title');
   const subtitle = document.getElementById('fm-subtitle');
-  if (title && subtitle) renderStartScreenPreview('fm', title.value, subtitle.value);
+  const background = document.getElementById('fm-bg');
+  if (!title || !subtitle) return;
+  kioskPreviewDraft('fm-preview', { landingTitle: title.value, landingSubtitle: subtitle.value, background: background ? background.value : '' });
 }
 
 // the Feedback QR Code preview follows the switch before it is saved
 function renderLandingQrPreview() {
   const toggle = document.getElementById('qr-code-toggle');
-  const screen = document.getElementById('qr-preview');
   const caption = document.getElementById('qr-preview-caption');
-  if (!toggle || !screen) return;
-  screen.classList.toggle('has-qr', toggle.checked);
+  if (!toggle) return;
+  kioskPreviewDraft('qr-preview', { showLandingPageQRCode: toggle.checked });
   if (caption) {
     caption.textContent = toggle.checked
-      ? 'The QR code shows beside the text. A visitor scans it to fill in the form on their own phone.'
+      ? 'The QR code is on. A visitor scans it to fill in the form on their own phone.'
       : 'No QR code. Visitors fill in the form on the kiosk itself.';
   }
 }
@@ -109,16 +100,12 @@ async function loadLandingPageQR() {
     if (toggle) {
       toggle.checked = Boolean(cfg.showLandingPageQRCode);
     }
-    // <Jun Kai start> the preview, as setting .checked fires no change event
-    renderStartScreenPreview('qr', cfg.landingTitle, cfg.landingSubtitle);
-    renderLandingQrPreview();
-    // <Jun Kai end>
+    renderLandingQrPreview(); // <Jun Kai/> the preview, as setting .checked fires no change event
 
     setFormPill('landing-qr-status', 'QR setting loaded', 'success'); // <Jun Kai/> clears the pill
   } catch (error) {
     console.error('Failed to load landing page QR setting:', error);
     setFormPill('landing-qr-status', 'Failed to load the QR setting', 'error'); // <Jun Kai/>
-    renderStartScreenPreview('qr', '', ''); // <Jun Kai/>
     renderLandingQrPreview(); // <Jun Kai/>
   }
 }

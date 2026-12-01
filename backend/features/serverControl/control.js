@@ -76,6 +76,17 @@ function writeModeConfig(config) {
     }
 }
 
+// <Jun Kai start>
+// Close kiosk (Server Schedule, manual mode) is a mark in the mode file: the kiosk page stays closed until Start kiosk
+// clears it (by = null) or the mode is saved again, which drops it, and it lasts through a restart (openState.js)
+function setKioskClosed(by) {
+    const config = readModeConfig();
+    if (by) config.kioskClosed = { by, at: new Date().toISOString() };
+    else delete config.kioskClosed;
+    return writeModeConfig(config);
+}
+// <Jun Kai end>
+
 // ---------------------------------------------------------------- automation log
 function readAutomation() {
     const data = readJson(AUTOMATION_FILE, null);
@@ -158,13 +169,24 @@ function resolveKioskStatus(callback) {
 
 // <Jun Kai start>
 let lastKioskStatusLogKey = null;
+let lastKioskRunning = null;
 
-// The admin page asks every few seconds, so only a change is worth a line
+// The admin page asks every few seconds, so only a change is worth a line. The first answer after a start, and a
+// change that only names another address, are request chatter (shown with LOG_LEVEL=debug). The kiosk server
+// starting or stopping to answer is a real change and gets one line in plain words.
 function logKioskStatusIfNeeded(result) {
     const logKey = `${result.status}|${result.source}`;
     if (logKey === lastKioskStatusLogKey) return;
     lastKioskStatusLogKey = logKey;
-    console.log(`📊 Kiosk service status: ${result.status} (${result.source})`);
+    const running = Boolean(result.running);
+    const changed = lastKioskRunning !== null && running !== lastKioskRunning;
+    lastKioskRunning = running;
+    if (!changed) {
+        console.debug(`📊 Kiosk service status: ${result.status} (${result.source})`);
+        return;
+    }
+    const port = kioskControlConfig.kioskPort;
+    console.log(running ? `📊 The kiosk server (port ${port}) answers again` : `📊 The kiosk server (port ${port}) stopped answering`);
 }
 // <Jun Kai end>
 
@@ -243,7 +265,7 @@ const lastStartAttempt = () => lastStartAttemptMs;
 
 module.exports = {
     SCHEDULE_CONFIG_PATH, MODE_FILE, AUTOMATION_FILE, kioskControlConfig,
-    readSchedulesConfig, writeSchedulesConfig, onSchedulesChanged, readModeConfig, writeModeConfig,
+    readSchedulesConfig, writeSchedulesConfig, onSchedulesChanged, readModeConfig, writeModeConfig, setKioskClosed, // <Jun Kai/> setKioskClosed
     readAutomation, recordEvent, byTime, MAX_EVENTS, setLastHibernateKey,
     resolveKioskStatus, logKioskStatusIfNeeded, startKiosk, hibernateNow, noteStartAttempt, lastStartAttempt, START_GAP_MS
 };

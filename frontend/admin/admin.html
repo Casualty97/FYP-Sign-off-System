@@ -3161,7 +3161,7 @@
                             <div class="ui-card-body fm-fields">
                                 <div class="ui-field">
                                     <label class="ui-label" for="fm-bg">Background</label>
-                                    <select id="fm-bg" class="ui-select">
+                                    <select id="fm-bg" class="ui-select" onchange="renderFormUiPreview()">
                                         <option value="linear-gradient(135deg, #f0f4ff 0%, #f8f0ff 50%, #f0f9ff 100%)">Default gradient</option>
                                         <option value="#ffffff">White</option>
                                         <option value="#f1f5f9">Light gray</option>
@@ -3176,28 +3176,22 @@
                                 <div class="ui-field">
                                     <label class="ui-label" for="fm-subtitle">Landing subtitle</label>
                                     <input id="fm-subtitle" class="ui-input" type="text" maxlength="200" oninput="renderFormUiPreview()">
-                                    <span class="ui-help">An empty title or subtitle shows the kiosk's own text.</span>
+                                    <span class="ui-help">An empty title or subtitle shows the kiosk's own text. Your own text shows while the kiosk is in English; the other languages keep their translation.</span>
                                 </div>
                             </div>
                         </section>
 
-                        <!-- the kiosk's first screen with the text in the fields (formUi.js renderFormUiPreview) -->
+                        <!-- the real kiosk page, small, with the text in the fields (kioskPreview.js, formUi.js renderFormUiPreview) -->
                         <section class="ui-card" aria-labelledby="fm-preview-title">
                             <div class="ui-card-header">
                                 <div>
                                     <h3 id="fm-preview-title">How visitors see it</h3>
-                                    <p>The kiosk's first screen, with the text in the fields before you save.</p>
+                                    <p>The kiosk's first screen, with the text in the fields before you save. The QR code shows when it is switched on.</p>
                                 </div>
                             </div>
-                            <div class="ui-card-body ks-holder">
-                                <div class="ks-screen" id="fm-preview" aria-hidden="true">
-                                    <div class="ks-card">
-                                        <div class="ks-brand"><span class="ks-logo"></span>RP Xperience Centre Feedback Portal</div>
-                                        <div class="ks-title" id="fm-preview-heading"></div>
-                                        <div class="ks-subtitle" id="fm-preview-subtitle"></div>
-                                        <div class="ks-buttons"><span class="ks-btn">Start Feedback Form</span><span class="ks-btn ks-btn-wide">View Pledgeboards</span></div>
-                                    </div>
-                                </div>
+                            <div class="ui-card-body">
+                                <div class="kp-screen" id="fm-preview"></div>
+                                <p class="kp-caption" id="fm-preview-size"></p>
                             </div>
                         </section>
                     </div>
@@ -3756,31 +3750,14 @@
                                 </div>
                             </section>
                         </div>
-                        <!-- Live preview: a sketch of the chosen kiosk screen with the values on the page, saved or not -->
+                        <!-- Live preview: the chosen kiosk screen with the values on the page, saved or not. Step 1 shows the real
+                             kiosk page, small (kioskPreview.js); the other steps show a sketch. -->
                         <aside class="ui-card pa-preview" id="pa-preview" aria-labelledby="pa-preview-title">
-                            <div class="ui-card-header"><div><h3 id="pa-preview-title">How visitors see it</h3><p>A sketch of this screen with your unsaved changes.</p></div></div>
+                            <div class="ui-card-header"><div><h3 id="pa-preview-title">How visitors see it</h3><p id="pa-preview-about">A sketch of this screen with your unsaved changes.</p></div></div>
                             <div class="ui-card-body">
                                 <div class="pa-preview-block" data-pa-preview="start">
-                                    <div class="landing-layout-preview pa-landing-preview" aria-label="Start screen layout preview">
-                                        <div class="landing-preview-stage">
-                                            <div class="landing-preview-card" id="landing-preview-card">
-                                                <div class="landing-preview-brand">
-                                                    <span class="landing-preview-icon">+</span>
-                                                    <span>Community Feedback Portal</span>
-                                                </div>
-                                                <div class="landing-preview-languages">
-                                                    <span>English</span>
-                                                    <span>Bahasa Melayu</span>
-                                                    <span>Chinese</span>
-                                                </div>
-                                                <h4>Let's turn your ideas into reality</h4>
-                                                <p>Share your thoughts and help us improve our services. Your feedback matters.</p>
-                                                <button type="button" id="landing-preview-start" tabindex="-1">Start Feedback Form</button>
-                                                <button type="button" class="landing-preview-pledge" tabindex="-1">View Pledgeboards</button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <p class="pa-preview-note">Sizes and positions follow the numbers on the left. The texts are the sample ones.</p>
+                                    <div class="kp-screen" id="pa-start-preview"></div>
+                                    <p class="kp-caption" id="pa-start-preview-size"></p>
                                 </div>
 
                                 <div class="pa-preview-block" data-pa-preview="details" hidden>
@@ -5228,7 +5205,7 @@
                     <div class="ui-card">
                         <div class="ui-card-header">
                             <div>
-                                <h3>Controls<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: Automatic and manual mode" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="Automatic and manual mode"><ul><li><b>Automatic</b>: the policies decide. While they say the kiosk runs, the server starts the kiosk server whenever it does not answer, and each switch-off is recorded.</li><li><b>Manual</b>: the policies are paused and the Start kiosk, Restart application and Stop and hibernate buttons appear. Stop and hibernate puts the whole PC to sleep.</li></ul><div>In off hours the kiosk programs keep running. The kiosk screens show "The kiosk is closed" with the next opening time, and come back by themselves.</div><div>Putting the PC itself to sleep at night and waking it is set up separately, at the system level.</div></template></span></h3>
+                                <h3>Controls<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: Automatic and manual mode" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="Automatic and manual mode"><ul><li><b>Automatic</b>: the policies decide. While they say the kiosk runs, the server starts the kiosk server whenever it does not answer, and each switch-off is recorded.</li><li><b>Manual</b>: the policies are paused and the Start kiosk, Close kiosk, Restart application and Hibernate server PC buttons appear. Close kiosk shows the closed screen on the kiosk screens until Start kiosk, and nothing is shut down. Hibernate server PC puts the whole server PC to sleep, and someone has to press its power button to wake it.</li></ul><div>In off hours the kiosk programs keep running. The kiosk screens show "The kiosk is closed" with the next opening time, and come back by themselves.</div><div>Putting the PC itself to sleep at night and waking it is set up separately, at the system level.</div></template></span></h3>
                                 <!-- <Jun Kai start> -->
                                 <p>Automatic mode follows the policies. Manual mode pauses them and lets you start or stop the kiosk yourself.</p>
                                 <!-- <Jun Kai end> -->
@@ -5253,8 +5230,13 @@
                                 <div class="ui-row" id="manual-controls" hidden>
                                 <!-- <Jun Kai end> -->
                                     <button class="ui-btn ui-btn-secondary" onclick="startServer()" id="start-btn" disabled>Start kiosk</button>
+                                    <!-- <Jun Kai start> Close kiosk: the closed screen only; the hibernate button keeps its job under a name that says it -->
+                                    <button class="ui-btn ui-btn-secondary" onclick="closeKiosk()" id="close-btn" disabled title="The kiosk screens show the closed screen until Start kiosk. Nothing is shut down.">Close kiosk</button>
+                                    <!-- <Jun Kai end> -->
                                     <button class="ui-btn ui-btn-secondary" onclick="restartServer()" id="restart-btn" disabled>Restart application</button>
-                                    <button class="ui-btn ui-btn-danger" onclick="stopServer()" id="stop-btn" disabled>Stop and hibernate</button>
+                                    <!-- <Jun Kai start> -->
+                                    <button class="ui-btn ui-btn-danger" onclick="stopServer()" id="stop-btn" disabled title="Puts the whole server PC to sleep">Hibernate server PC</button>
+                                    <!-- <Jun Kai end> -->
                                 </div>
                             </div>
                             <p class="ui-note" id="mode-hint">Switch to manual mode to use the start and stop controls.</p>
@@ -5475,7 +5457,7 @@
                             </div>
                         </section>
 
-                        <!-- the kiosk's first screen with or without the QR code (formUi.js renderLandingQrPreview) -->
+                        <!-- the real kiosk page, small, with or without the QR code (kioskPreview.js, formUi.js renderLandingQrPreview) -->
                         <section class="ui-card" aria-labelledby="qr-preview-title">
                             <div class="ui-card-header">
                                 <div>
@@ -5483,21 +5465,10 @@
                                     <p>The kiosk's first screen with the switch as it is now, before you save. The title and subtitle come from Start Screen Text.</p>
                                 </div>
                             </div>
-                            <div class="ui-card-body ks-holder">
-                                <div class="ks-screen" id="qr-preview" aria-hidden="true">
-                                    <div class="ks-card">
-                                        <div class="ks-brand"><span class="ks-logo"></span>RP Xperience Centre Feedback Portal</div>
-                                        <div class="ks-title" id="qr-preview-heading"></div>
-                                        <div class="ks-subtitle" id="qr-preview-subtitle"></div>
-                                        <div class="ks-buttons"><span class="ks-btn">Start Feedback Form</span><span class="ks-btn ks-btn-wide">View Pledgeboards</span></div>
-                                    </div>
-                                    <div class="ks-qr">
-                                        <div class="ks-qr-head">Scan for Mobile Feedback</div>
-                                        <svg class="ks-qr-image" viewBox="0 0 29 29" shape-rendering="crispEdges"><rect width="29" height="29" fill="#ffffff"></rect><path fill="#111827" fill-rule="evenodd" d="M2 2h7v7H2zM3 3v5h5V3zM4 4h3v3H4zM20 2h7v7h-7zM21 3v5h5V3zM22 4h3v3h-3zM2 20h7v7H2zM3 21v5h5v-5zM4 22h3v3H4zM11 2h2v2h-2zM14 3h2v2h-2zM11 6h3v2h-3zM16 6h2v3h-2zM12 10h2v2h-2zM2 11h3v2H2zM7 11h3v2H7zM15 11h3v2h-3zM20 11h2v3h-2zM24 11h3v2h-3zM11 14h2v3h-2zM14 15h3v2h-3zM3 15h2v3H3zM6 15h3v2H6zM19 16h3v2h-3zM24 15h2v4h-2zM11 19h3v2h-3zM16 19h2v2h-2zM20 20h3v3h-3zM25 21h2v2h-2zM12 23h2v3h-2zM15 22h3v2h-3zM19 25h3v2h-3zM24 24h3v3h-3zM15 26h2v1h-2z"></path></svg>
-                                        <div class="ks-qr-text">Point your phone camera here</div>
-                                    </div>
-                                </div>
+                            <div class="ui-card-body">
+                                <div class="kp-screen" id="qr-preview"></div>
                                 <p class="qr-preview-caption" id="qr-preview-caption"></p>
+                                <p class="kp-caption" id="qr-preview-size"></p>
                             </div>
                         </section>
                     </div>
@@ -5557,6 +5528,7 @@
     <script src="/admin/js/themes.js"></script>
     <script src="/admin/js/archiveDeletion.js"></script>
     <script src="/admin/js/pledgeboard.js"></script>
+    <script src="/admin/js/kioskPreview.js"></script><!-- <Jun Kai/> the real kiosk start page, small: Kiosk Settings, Start Screen Text, Feedback QR Code -->
     <script src="/admin/js/formUi.js"></script>
     <script src="/admin/js/email.js"></script>
     <script src="/admin/js/parameters.js?v=esg-multiple-1"></script>

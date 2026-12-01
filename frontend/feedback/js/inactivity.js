@@ -4,6 +4,8 @@
 
 // Start 10-minute inactivity countdown
 function startInactivityTimer() {
+    // <Jun Kai/> the admin page's small preview (config.js isKioskPreview) has no visitor to time out
+    if (typeof isKioskPreview === 'function' && isKioskPreview()) return;
     if (inactivityTimer) {
         clearTimeout(inactivityTimer);
     }

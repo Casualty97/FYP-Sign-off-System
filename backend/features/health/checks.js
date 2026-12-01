@@ -231,9 +231,10 @@ function checkAutomation() {
             // <Jun Kai start>
             let summary = `${a.activeSchedules} enabled polic${a.activeSchedules === 1 ? 'y' : 'ies'}, AUTO mode`;
             if (!a.enabled) { status = 'unknown'; summary = 'Automation is off on this machine'; }
-            else if (a.mode !== 'auto') { status = 'warn'; summary = 'Manual mode: policies are paused'; }
+            else if (a.mode !== 'auto') { status = 'warn'; summary = a.kiosk && a.kiosk.byAdmin ? 'Manual mode: the kiosk page is closed by an admin until Start kiosk' : 'Manual mode: policies are paused'; }
             else if (!a.activeSchedules) { status = 'warn'; summary = 'AUTO mode but no enabled policy'; }
             else if (!a.activePolicies) { status = 'warn'; summary = 'AUTO mode but no Active policy, so the kiosk never runs'; }
+            else if (a.kiosk && a.kiosk.open === false && !a.kiosk.opensAt && !a.stoppedBy) { status = 'warn'; summary = 'AUTO mode but no enabled policy opens the kiosk again, so the kiosk page stays closed'; }
             // <Jun Kai end>
             resolve({
                 ...base,

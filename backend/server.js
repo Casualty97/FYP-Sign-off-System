@@ -100,7 +100,8 @@
 //    app.get('/'                      - Redirect root to /feedback (DONE BY PRETI)
 //
 // 7. SERVER STARTUP FUNCTIONS
-//    function printServerInfo()       - Display server information on startup (DONE BY PRETI)
+//    function printServerInfo()       - Display server information on startup (DONE BY PRETI), certificate warning (Jun Kai)
+//    function kioskPageLine()         - One start line: is the kiosk page open now, and why (Jun Kai)
 //    function startServer()           - Start HTTPS or HTTP server (DONE BY PRETI)
 //    const emailInitialized           - Email service initialization status (DONE BY PRETI)
 
@@ -328,7 +329,8 @@ const bindHost = getBindHost();
 // <Jun Kai start> the certificate is made on this PC and checked at every start (core/httpsCert.js). The previous one
 // was kept in the repo with its key, and it named no address, so no browser could trust it.
 const certsDir = paths.CERTS;
-const sslOptions = require('./core/httpsCert').loadOrMake(certsDir);
+const httpsCert = require('./core/httpsCert');
+const sslOptions = httpsCert.loadOrMake(certsDir);
 // <Jun Kai end>
 
 // ==================== 4. MIDDLEWARE CONFIGURATION ====================
@@ -669,9 +671,9 @@ function printServerInfo(isHttps) {
     console.log(`📅 Started: ${new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })}`);
     console.log('🌏 Timezone: Singapore (UTC+8)');
     console.log(`🗄️  Database: MySQL (${process.env.DB_NAME || 'dp_kiosk_db'})`);
-    console.log(`🔐 SSL Certificates: ${certsDir}/`);
+    console.log(`🔐 HTTPS certificate: ${isHttps ? path.join(certsDir, httpsCert.CERT_FILE) : 'none, so plain http'}`); // <Jun Kai/>
     console.log('============================================');
-    
+
     console.log('\n🌐 Available Network Interfaces:');
     if (availableIPs.length > 0) {
         availableIPs.forEach(ip => {
@@ -681,6 +683,13 @@ function printServerInfo(isHttps) {
     } else {
         console.log('   No network interfaces found');
     }
+    // <Jun Kai start> two things worth knowing at the start, so the terminal answers them without the admin page
+    console.log(`\n${kioskPageLine()}`);
+    // a browser warns at an address the certificate does not name, for example after the PC joined another network
+    if (isHttps && !httpsCert.namesAddress(sslOptions.cert, localIP)) {
+        console.log(`⚠️  The HTTPS certificate does not name ${localIP}, so a browser that opens https://${localIP}:${PORT} says "Not secure". To fix it: npm run cert:renew, restart, then npm run cert:trust.`);
+    }
+    // <Jun Kai end>
     
     console.debug('\n📱 Mobile Access (QR Code URLs):');
     console.debug(`   Feedback: ${isHttps ? 'https' : 'http'}://${localIP}:${PORT}/feedback`);
@@ -714,6 +723,32 @@ function printServerInfo(isHttps) {
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
     // <Jun Kai end>
 }
+
+// <Jun Kai start>
+// One line at the start: is the kiosk page open now, and why. It is the same answer the kiosk page gets (openState.js),
+// so a kiosk that always shows its closed screen is explained in the terminal too.
+function kioskPageLine() {
+    try {
+        const state = kioskOpenState.work();
+        if (state.open) {
+            const setting = String(process.env.KIOSK_AUTOMATION || 'on').toLowerCase();
+            const why = setting === 'off' ? 'automation is off on this machine'
+                : setting === 'dry-run' ? 'automation only logs on this machine'
+                : require('./features/serverControl/control').readModeConfig().mode !== 'auto' ? 'Manual mode' : 'Automatic mode';
+            return `🚪 Kiosk page: open now (${why})`;
+        }
+        if (state.byAdmin) return '🚪 Kiosk page: closed by an admin (Close kiosk, Manual mode). Start kiosk on the Operating Hours page opens it again.';
+        const by = state.closedBy ? ` by the Stop policy "${state.closedBy}"` : '';
+        if (state.opensAt) {
+            const opens = new Date(state.opensAt).toLocaleString('en-SG', { timeZone: 'Asia/Singapore', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+            return `🚪 Kiosk page: closed now${by || ' (off hours)'}, opens ${opens}`;
+        }
+        return `🚪 Kiosk page: closed${by}, and no enabled policy opens it again (Automatic mode). On the Operating Hours page, switch to Manual mode or switch on a policy.`;
+    } catch {
+        return '🚪 Kiosk page: could not tell whether it is open (the schedule files could not be read)';
+    }
+}
+// <Jun Kai end>
 
 // ==================== 8. SERVER STARTUP & INITIALIZATION ====================
 
