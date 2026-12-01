@@ -61,8 +61,30 @@ async function createRpBearPlayer(companion, fallback) {
         async play(name, request) {
             if (!models.has(name)) {
                 const pending = loader.loadAsync('/bearAnimation/' + name + '.glb').then(({ scene: model, animations }) => {
-                    const bear = model.getObjectByName('BearRoot') || model.getObjectByName('Bear Root') || model;
-                    const bounds = new THREE.Box3().setFromObject(bear);
+                    let bearRoot;
+                    model.traverse(node => {
+                        // Blender's glTF exporter can strip spaces or add a numeric suffix.
+                        if (/^bear[\s_.-]*root(?:[\s_.-]*\d+)?$/i.test(node.name)) bearRoot ??= node;
+                    });
+
+                    model.updateMatrixWorld(true);
+                    const bounds = new THREE.Box3();
+                    const meshBounds = new THREE.Box3();
+                    model.traverse(node => {
+                        if (!node.isMesh) return;
+                        let ancestor = node;
+                        while (ancestor && ancestor !== bearRoot) ancestor = ancestor.parent;
+                        const isSceneProp = /floor|ground|stage|backdrop|pedestal|platform|shadow|cyclorama/i.test(
+                            node.name + ' ' + (node.geometry?.name || '')
+                        );
+                        if ((bearRoot && !ancestor) || isSceneProp) {
+                            node.visible = false;
+                            return;
+                        }
+                        node.geometry.computeBoundingBox();
+                        meshBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
+                        bounds.union(meshBounds);
+                    });
                     if (bounds.isEmpty()) throw new Error(name + '.glb has no visible geometry.');
                     if (!animations.length) console.warn(name + '.glb has no exported animation keyframes.');
                     const mixer = new THREE.AnimationMixer(model);
