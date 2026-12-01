@@ -341,6 +341,8 @@
 //
 // 17. NAVIGATION & PAGE MANAGEMENT (DONE BY PRETI)
 //     function showPage()             - Show selected page and hide others (DONE BY PRETI)
+//     function rememberAdminPage()    - Keep the open page in the address for a refresh (Jun Kai, navigation.js)
+//     function reopenAdminPageFromAddress() - Open that page again after the sign in, if the role may (Jun Kai)
 //     function initializeArchivePage() - Initialize archive page (DONE BY PRETI)
 //
 // 18. DIGITAL TREE MANAGEMENT (DONE BY PRETI)
@@ -1031,9 +1033,13 @@ async function finishAdminSignIn(user, rememberUntil) {
 
 // A link to the admin page that ends with #schedule-history (the page that opens after the PC was off has one) goes
 // to the History of the Server Schedule page once the admin is signed in. The mark is taken off the address after.
+// Any other page named after "#" is the page that was open before a refresh, and opens again (navigation.js).
 const ADMIN_HISTORY_LINK = '#schedule-history';
 function openAdminLinkTarget() {
-    if (location.hash !== ADMIN_HISTORY_LINK) return;
+    if (location.hash !== ADMIN_HISTORY_LINK) {
+        if (typeof reopenAdminPageFromAddress === 'function') reopenAdminPageFromAddress(); // <Jun Kai/>
+        return;
+    }
     history.replaceState(null, '', location.pathname + location.search);
     if (typeof showPage !== 'function' || typeof openScheduleHistory !== 'function') return;
     showPage('server-schedule');
@@ -1126,6 +1132,12 @@ function handleLogout() {
     sessionStorage.clear();
     // <Jun Kai start> signing out also forgets "keep me signed in" here (the server deletes the token)
     clearAdminRememberHint();
+    // A sign out from the button forgets the open page, so the next sign in starts on the Dashboard. A sign out by
+    // itself (idle time or an ended session, which leave a note for the login page) keeps it, so signing in again
+    // comes back to the same page. A page the next role may not open is never reopened (navigation.js).
+    let signedOutByItself = false;
+    try { signedOutByItself = Boolean(localStorage.getItem(ADMIN_SIGNOUT_NOTE_KEY)); } catch { /* storage switched off */ }
+    if (!signedOutByItself && location.hash && !/^#reset=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     // <Jun Kai end>
 
     // Reload page to ensure clean state for next login
