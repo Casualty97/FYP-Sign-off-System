@@ -101,6 +101,10 @@ try {
     Test-That 'app.zip brings its own Node.js and the Windows packages (bcrypt, sharp)' (($appList -contains 'runtime/node/node.exe') -and @($appList | Where-Object { $_ -like 'node_modules/bcrypt/*' }).Count -and @($appList | Where-Object { $_ -like 'node_modules/@img/sharp-win32-x64/*' }).Count) 'missing'
     $pkgInfo = Get-PackageInfo $pkg
     $build = [int]$pkgInfo.build
+    # Python with bleak for the Bluetooth asset scanner (backend/features/assets/scanner.py)
+    $winrt = @($appList | Where-Object { $_ -like 'runtime/python/Lib/site-packages/winrt/*.pyd' })
+    Test-That 'app.zip brings Python with bleak and its Windows Bluetooth parts' (($appList -contains 'runtime/python/python.exe') -and ($appList -contains 'runtime/python/Lib/site-packages/bleak/__init__.py') -and $winrt.Count -ge 9) "$($winrt.Count) winrt libraries"
+    Test-That 'the package says which Python and bleak it carries' ("$($pkgInfo.python)" -match '^3\.\d+\.\d+$' -and "$($pkgInfo.bleak)" -match '^\d') "python $($pkgInfo.python), bleak $($pkgInfo.bleak)"
     # one package with the offline AI model inside (no separate -ai zip any more)
     $model = @($appList | Where-Object { $_ -match '^node_modules/@xenova/transformers/\.cache/Xenova/bert-base-multilingual-uncased-sentiment/.*\.onnx$' })
     Test-That 'the zip holds the offline sentiment model and says so' ($model.Count -ge 1 -and $pkgInfo.aiModel -eq $true) "$($model.Count) model file(s), aiModel $($pkgInfo.aiModel)"
@@ -141,9 +145,17 @@ try {
     $envValues = Read-EnvLines (Join-Path $Root 'app\backend\.env')
     Test-That 'backend\.env has new secrets, not the defaults' ((Get-EnvValue $envValues 'ENCRYPTION_KEY' '') -match '^[0-9a-f]{64}$' -and (Get-EnvValue $envValues 'ENCRYPTION_KEY' '') -notmatch '^0+$' -and (Get-EnvValue $envValues 'SESSION_SECRET' '') -and (Get-EnvValue $envValues 'DB_PASSWORD' 'kiosk123') -ne 'kiosk123' -and (Get-EnvValue $envValues 'DB_PORT' '') -eq '3307') 'a default value is left'
     Test-That 'the Wall PC runs the kiosk automation' ((Get-EnvValue $envValues 'KIOSK_AUTOMATION' 'on') -eq 'on') 'off'
+    # the Bluetooth asset scanner: on for a Wall PC, with the Python inside the install
+    $scannerPython = Get-EnvValue $envValues 'BLUETOOTH_PYTHON' ''
+    Test-That 'the Wall PC has the Bluetooth scanner on, with the Python inside the install' ((Get-EnvValue $envValues 'BLUETOOTH_SCANNER' 'off') -ceq 'on' -and $scannerPython -ieq (Join-Path $Root 'app\runtime\python\python.exe') -and (Test-Path -LiteralPath $scannerPython)) "BLUETOOTH_PYTHON=$scannerPython"
+    & $scannerPython -B -c 'import bleak.backends.winrt.scanner, bleak.backends.winrt.client; from bleak import BleakScanner' 2>&1 | ForEach-Object { Write-Host "     | $_" }
+    Test-That 'the installed Python loads bleak and its Windows Bluetooth parts' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
     $env:CI_WRONG = 'SystemAdmin123!'
     Test-That 'the public default password is refused' ((Get-Login $Root 3000 'systemadmin' 'CI_WRONG') -eq '401') (Get-Login $Root 3000 'systemadmin' 'CI_WRONG')
     Test-That 'the password chosen at install signs in' ((Get-Login $Root 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD') -eq '200') 'not 200'
+    # a runner has no Bluetooth, so the scan itself may fail: what counts is that the server found and started the Python
+    $scanner = ("$(& (Get-Node $Root) (Join-Path $PSScriptRoot 'kiosk-check.js') scanner 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD')").Trim()
+    Test-That 'the server starts the scanner with that Python (not disabled, not "Python was not found")' ($scanner -match '^(starting|running|error) ' -and $scanner -notmatch 'disabled|not found|Could not launch') $scanner
     New-Item -ItemType Directory -Path (Join-Path $Root 'app\uploads\photos') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $Root 'app\uploads\photos\ci-marker.txt') -Value 'visitor photo stand in'
     New-Item -ItemType Directory -Path (Join-Path $Root 'app\assets\backgrounds') -Force | Out-Null
@@ -183,9 +195,11 @@ try {
         $bad = Join-Path $work "bad-$point"
         New-PackageCopy $pkg $bad ($build + 2)
         $env:KIOSK_INSTALL_TEST_FAIL = $point
-        $code = Invoke-Ps (Join-Path $bad 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive')
+        # -Bluetooth off changes backend\.env before the update fails: that change must be undone too
+        $code = Invoke-Ps (Join-Path $bad 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive', '-Bluetooth', 'off')
         Remove-Item Env:\KIOSK_INSTALL_TEST_FAIL
         Test-That "the failed update says so (exit 1, $point)" ($code -eq 1) "exit $code"
+        Test-That 'the Bluetooth scanner is on again, as before the failed update' ((Get-EnvValue (Read-EnvLines (Join-Path $Root 'app\backend\.env')) 'BLUETOOTH_SCANNER' 'off') -ceq 'on') 'still off'
         Test-That 'the record still says the build before' ([int](Get-Info $Root).build -eq $build + 1) (Get-Info $Root).build
         Test-That 'no half made folders are left' (-not (Test-Path (Join-Path $Root 'app.new')) -and -not (Test-Path (Join-Path $Root 'app.old')) -and (Test-Path (Join-Path $Root 'app\runtime\node\node.exe'))) 'leftovers'
         Test-That 'the previous version runs again with all its data' ((Test-Path (Join-Path $Root 'app\uploads\photos\ci-marker.txt')) -and (Test-Path (Join-Path $Root 'app\assets\backgrounds\ci-uploaded.png')) -and (Test-Marker $Root) -and (Get-Login $Root 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD') -eq '200') 'not back'
@@ -198,6 +212,7 @@ try {
     Write-Part 'update.cmd of the installed copy, with another source'
     $code = Invoke-Cmd (Join-Path $Root 'app\update.cmd') @('-From', $newer, '-NonInteractive')
     Test-That 'app\update.cmd runs the package it is given (exit 0) and everything is kept' ($code -eq 0 -and (Test-Path (Join-Path $Root 'app\uploads\photos\ci-marker.txt')) -and (Test-Marker $Root)) "exit $code"
+    Test-That 'the Bluetooth scanner is still on after the updates' ((Get-EnvValue (Read-EnvLines (Join-Path $Root 'app\backend\.env')) 'BLUETOOTH_SCANNER' 'off') -ceq 'on') 'off'
 
     Write-Part 'Status and export'
     $code = Invoke-Ps (Join-Path $Root 'app\scripts\install\package\Show-KioskStatus.ps1') @()
@@ -223,8 +238,10 @@ try {
     Test-That 'the install was cut off right after moving the kept data (exit 9)' ($code -eq 9 -and (Test-Path (Join-Path $Root 'app.new\uploads\photos\ci-marker.txt'))) "exit $code"
 
     Write-Part 'Install again: the stopped install is finished and the kept data is used'
-    $code = Invoke-Ps (Join-Path $newer 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-Role', 'WallPC', '-NonInteractive')
+    $code = Invoke-Ps (Join-Path $newer 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-Role', 'WallPC', '-NonInteractive', '-Bluetooth', 'off')
     Test-That 'the install over kept data finishes (exit 0)' ($code -eq 0) "exit $code"
+    $keptEnv = Read-EnvLines (Join-Path $Root 'app\backend\.env')
+    Test-That '-Bluetooth off turns the scanner off and keeps the Python of the install' ((Get-EnvValue $keptEnv 'BLUETOOTH_SCANNER' 'on') -ceq 'off' -and (Get-EnvValue $keptEnv 'BLUETOOTH_PYTHON' '') -ieq (Join-Path $Root 'app\runtime\python\python.exe')) "BLUETOOTH_SCANNER=$(Get-EnvValue $keptEnv 'BLUETOOTH_SCANNER' '')"
     Test-That 'nothing half made is left' (-not (Test-Path (Join-Path $Root 'app.new')) -and -not (Test-Path (Join-Path $Root 'data\install-state.json')) -and -not (Test-Path (Join-Path $Root 'data\kept'))) 'leftovers'
     Test-That 'photo, uploaded picture, visitor row and the earlier password are back' ((Test-Path (Join-Path $Root 'app\uploads\photos\ci-marker.txt')) -and (Test-Path (Join-Path $Root 'app\assets\backgrounds\ci-uploaded.png')) -and (Test-Marker $Root) -and (Get-Login $Root 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD') -eq '200') 'not back'
 
@@ -244,6 +261,9 @@ try {
     Test-That 'a laptop gets no firewall rule and no shortcuts' (@(Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue).Count -eq 0 -and -not (Test-Path $StartupLink)) 'made'
     Test-That 'the moved data is there: photo, uploaded picture, visitor row, admin password' ((Test-Path (Join-Path $laptop 'app\uploads\photos\ci-marker.txt')) -and (Test-Path (Join-Path $laptop 'app\assets\backgrounds\ci-uploaded.png')) -and (Test-Marker $laptop) -and (Get-Login $laptop 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD') -eq '200') 'missing'
     Test-That 'the laptop runs with the kiosk automation off' ((Get-EnvValue (Read-EnvLines (Join-Path $laptop 'app\backend\.env')) 'KIOSK_AUTOMATION' 'on') -eq 'off') 'on'
+    # the Wall PC's data had the scanner on with a Python under its own folder: neither key moves with the data
+    $laptopEnv = Read-EnvLines (Join-Path $laptop 'app\backend\.env')
+    Test-That 'the laptop has the Bluetooth scanner off and its own Python filled in' ((Get-EnvValue $laptopEnv 'BLUETOOTH_SCANNER' 'off') -cne 'on' -and (Get-EnvValue $laptopEnv 'BLUETOOTH_PYTHON' '') -ieq (Join-Path $laptop 'app\runtime\python\python.exe')) "BLUETOOTH_SCANNER=$(Get-EnvValue $laptopEnv 'BLUETOOTH_SCANNER' ''), BLUETOOTH_PYTHON=$(Get-EnvValue $laptopEnv 'BLUETOOTH_PYTHON' '')"
     $code = Invoke-Ps (Join-Path $pkg 'installer\Uninstall-Kiosk.ps1') @('-InstallDir', $laptop, '-RemoveData', '-ConfirmDelete', 'DELETE', '-NonInteractive')
     Test-That 'the laptop uninstall finishes (exit 0)' ($code -eq 0) "exit $code"
     Test-NothingLeft $laptop 'after the laptop uninstall' $false
