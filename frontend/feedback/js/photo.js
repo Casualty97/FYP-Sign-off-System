@@ -16,12 +16,12 @@ async function handlePhotoUpload(event) {
     // Validate it's an image file
     const fileExtension = (file.name.split('.').pop() || '').toLowerCase();
     if (!file.type.match('image.*') || !allowedFormats.includes(fileExtension)) {
-        showVisitorNotice('upload-form-alert', `Please upload an allowed image file (${allowedFormats.join(', ')}).`, 'That file type is not accepted. Choose a photo file instead.');
+        showFormAlert('upload-form-alert', `Please upload an allowed image file (${allowedFormats.join(', ')}).`);
         return;
     }
 
     if (file.size > maxPhotoFileSizeMb * 1024 * 1024) {
-        showVisitorNotice('upload-form-alert', `File is too large. Please upload an image smaller than ${maxPhotoFileSizeMb}MB.`, 'That photo is too large. Try a smaller image.');
+        showFormAlert('upload-form-alert', `File is too large. Please upload an image smaller than ${maxPhotoFileSizeMb}MB.`);
         return;
     }
 
@@ -41,7 +41,7 @@ async function handlePhotoUpload(event) {
         reader.onerror = () => reject(new Error('Error reading the file. Please try again.'));
         reader.readAsDataURL(file);
     }).catch((error) => {
-        showVisitorNotice('upload-form-alert', error.message, 'I could not read that file. Try another photo.');
+        showFormAlert('upload-form-alert', error.message);
         updateFaceDetectionStatus('Could not read image. Please try again.', 'error', uploadFaceDetectionStatus);
         return null;
     });
@@ -55,7 +55,7 @@ async function handlePhotoUpload(event) {
         if (!faceDetection) {
             event.target.value = '';
             updateFaceDetectionStatus('No face detected. Please retake and upload a clearer face photo.', 'error', uploadFaceDetectionStatus);
-            showVisitorNotice('upload-form-alert', 'No face detected. Please retake the photo and make sure your face is clearly visible.', 'I could not spot a face in that upload. Try a brighter, clearer photo.');
+            showFormAlert('upload-form-alert', 'No face detected. Please retake the photo and make sure your face is clearly visible.');
             return;
         }
 
@@ -90,7 +90,7 @@ async function handlePhotoUpload(event) {
         previewContainer.style.display = 'none';
         continueBtn.disabled = true;
         updateFaceDetectionStatus('Face detection failed. Please try again.', 'error', uploadFaceDetectionStatus);
-        showVisitorNotice('upload-form-alert', `Face detection failed: ${error.message}`, 'The upload check had trouble. Try another clear photo.');
+        showFormAlert('upload-form-alert', `Face detection failed: ${error.message}`);
     }
 }
 
@@ -488,7 +488,7 @@ async function captureBoomerangIfFaceDetected() {
         const faceDetection = await detectFaceInCurrentFrame();
         if (!faceDetection) {
             updateFaceDetectionStatus('No face detected. Position your face in frame and try again.', 'error');
-            showVisitorNotice('photo-form-alert', 'No face detected. Please position your face clearly in the camera frame and capture again.', 'I could not see a face clearly. Move into the frame and try again.');
+            showFormAlert('photo-form-alert', 'No face detected. Please position your face clearly in the camera frame and capture again.');
             return false;
         }
 
@@ -537,7 +537,7 @@ async function captureBoomerangIfFaceDetected() {
             cameraContainer.classList.remove('boomerang-capturing');
         }
         updateFaceDetectionStatus('Boomerang capture failed. Please try again.', 'error');
-        showVisitorNotice('photo-form-alert', `Boomerang capture failed: ${error.message}`, 'Boomerang capture stumbled. Let us try one more time.');
+        showFormAlert('photo-form-alert', `Boomerang capture failed: ${error.message}`);
         return false;
     }
 }
@@ -639,7 +639,7 @@ async function initializeCamera() {
         console.error('Camera error:', error);
         nudgeRpBear('I could not open the camera. Check permission or ask a staff member.');
         if (error.name === 'NotAllowedError') {
-            showVisitorNotice('photo-form-alert', 'Camera access was denied. Please allow camera permissions to take a photo.', 'Camera permission is blocked. Please allow access or ask a staff member.');
+            showFormAlert('photo-form-alert', 'Camera access was denied. Please allow camera permissions to take a photo.');
         }
     }
 }
@@ -672,7 +672,7 @@ async function capturePhoto() {
         const countdownText = document.getElementById('countdown-text');
         
         if (!stream) {
-            showVisitorNotice('photo-form-alert', 'Camera not ready. Please wait for camera to initialize.', 'Camera is still warming up. Give it a moment, then try again.');
+            showFormAlert('photo-form-alert', 'Camera not ready. Please wait for camera to initialize.');
             return;
         }
 
@@ -730,7 +730,7 @@ async function capturePhoto() {
         }, 1000);
     } catch (error) {
         console.error('Error in capturePhoto:', error);
-        showVisitorNotice('photo-form-alert', 'Error capturing photo: ' + error.message, 'Photo capture had trouble. Please try again.');
+        showFormAlert('photo-form-alert', 'Error capturing photo: ' + error.message);
     }
 }
 

@@ -254,17 +254,13 @@ function setInputValue(id, value) {
     if (input) input.value = value ?? '';
 }
 
-const BEAR_VOICE_PREVIEWS = {
-    chutki: 'voice_preview_chutki - cute kids cartoon character.mp3',
-    lutz: 'voice_preview_lutz - chuckling, giggly and cheerful.mp3'
-};
 let bearVoicePreview;
 
 async function playBearVoicePreview() {
     const status = document.getElementById('param-bearVoiceStatus');
     const voice = getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki';
     bearVoicePreview?.pause();
-    const audio = new Audio('/feedback/audio/' + encodeURIComponent(BEAR_VOICE_PREVIEWS[voice]));
+    const audio = new Audio('/feedback/audio/' + voice + '/preview.mp3');
     bearVoicePreview = audio;
     status.textContent = '';
     try {

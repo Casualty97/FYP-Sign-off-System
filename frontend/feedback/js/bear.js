@@ -305,55 +305,19 @@ async function playRpBearAnimation(companion, name) {
     }
 }
 
-const RP_BEAR_PAGE_MESSAGES = {
-    'details-page': 'Hi, I am Beary from RP. Add your name and email, then I will guide you onward.',
-    'feedback-page': 'Time for feedback. Answer the cards honestly; quick answers are okay.',
-    'pledge-page': 'Choose a focus and make one small pledge. I can suggest one if you tap a tip.',
-    'photo-choice-page': 'Pick your keepsake moment. Photo, boomerang, upload, or skip all work.',
-    'photo-page': 'Try a filter, look at the camera, then capture when you are ready.',
-    'file-upload-page': 'Upload a clear photo and I will help you move to styling.',
-    'style-page': 'Choose a frame you like. This is the memory we will email to you.',
-    'confirmation-page': 'Final check. If everything looks good, submit and I will celebrate with you.',
-    'thankyou-page': 'You did it. Thanks for adding your voice to the RP community.'
+const RP_BEAR_PAGE_GUIDES = {
+    'details-page': ['details', 'Hi, I’m Beary! Let’s start with your name and email.'],
+    'feedback-page': ['feedback', 'Tell us what you think, or tap Skip Feedback.'],
+    'pledge-page': ['pledge', 'Pick a pledge you’d like to try!'],
+    'photo-choice-page': ['photo-choice', 'Choose how you’d like to take your photo, or skip it.'],
+    'photo-page': ['photo', 'Look at the camera and tap Capture when you’re ready!'],
+    'file-upload-page': ['fileupload', 'Choose a clear photo to upload.'],
+    'style-page': ['photoframe', 'Pick a frame for your photo.'],
+    'confirmation-page': ['confirmation', 'Check your details, then tap Submit.'],
+    'thankyou-page': ['thankyou', 'All done! Thanks for visiting!']
 };
-const RP_BEAR_TIPS = { // Step-by-step visitor guide tips - changes made by nick
-    'details-page': [
-        'Use the email you can check later so your keepsake reaches you.',
-        'Your name helps personalize the visit summary.'
-    ],
-    'feedback-page': [
-        'If a question has a star, answer it before continuing.',
-        'For ratings, tap the option that feels closest. No overthinking needed.'
-    ],
-    'pledge-page': [
-        'A strong pledge has an action, a number, and a timeframe.',
-        'Example: Bring a reusable bottle for 3 school days this week.'
-    ],
-    'photo-choice-page': [
-        'Boomerang creates a moving keepsake for your email.',
-        'Skipping photo is okay; your feedback still counts.'
-    ],
-    'photo-page': [
-        'Keep your face in the frame until the capture finishes.',
-        'Swipe the filter tray to try different animated cosmetics.'
-    ],
-    'file-upload-page': [
-        'Use a bright, clear image for the best frame result.',
-        'After upload, choose a style for the final keepsake.'
-    ],
-    'style-page': [
-        'The selected frame is applied before your email is sent.',
-        'Boomerangs are saved as animated GIFs for email.'
-    ],
-    'confirmation-page': [
-        'Check your email address before submitting.',
-        'You can go back if anything needs changing.'
-    ],
-    'thankyou-page': [
-        'Your email should arrive shortly if email sending is enabled.',
-        'Tap home when you are ready for the next visitor.'
-    ]
-};
+let rpBearGuideAudio;
+
 const RP_BEAR_LOCALIZED_MESSAGES = { // Multilingual RP guide messages (DONE BY NICK)
     zh: {
         'details-page': '你好，我是RP小熊。填好姓名和电邮，我会带你继续。',
@@ -389,47 +353,6 @@ const RP_BEAR_LOCALIZED_MESSAGES = { // Multilingual RP guide messages (DONE BY 
         'thankyou-page': 'முடிந்தது. RP சமூகத்திற்காக உங்கள் குரலை பகிர்ந்ததற்கு நன்றி.'
     }
 };
-const RP_BEAR_LOCALIZED_TIPS = { // Multilingual RP guide tips (DONE BY NICK)
-    zh: {
-        'details-page': ['使用你能查看的电邮，这样纪念照会发送给你。'],
-        'feedback-page': ['如果题目有星号，请先回答再继续。'],
-        'pledge-page': ['好的承诺包含行动、数量和时间。'],
-        'photo-page': ['拍摄结束前，请把脸保持在画面中。'],
-        'style-page': ['选中的相框会用于最后的电邮纪念照。']
-    },
-    ms: {
-        'details-page': ['Gunakan e-mel yang boleh anda semak supaya kenangan sampai kepada anda.'],
-        'feedback-page': ['Jika soalan bertanda bintang, jawab dahulu sebelum teruskan.'],
-        'pledge-page': ['Ikrar yang kuat ada tindakan, nombor dan tempoh masa.'],
-        'photo-page': ['Pastikan muka anda dalam bingkai sehingga tangkapan selesai.'],
-        'style-page': ['Bingkai yang dipilih akan digunakan dalam kenangan e-mel anda.']
-    },
-    ta: {
-        'details-page': ['நினைவுப் படம் சேர வேண்டிய மின்னஞ்சலை பயன்படுத்துங்கள்.'],
-        'feedback-page': ['நட்சத்திரம் உள்ள கேள்விக்கு தொடர்வதற்கு முன் பதிலளிக்கவும்.'],
-        'pledge-page': ['வலுவான உறுதியில் செயல், எண், காலக்கெடு இருக்கும்.'],
-        'photo-page': ['படம் எடுக்கும் வரை முகத்தை சட்டகத்துக்குள் வைத்திருக்கவும்.'],
-        'style-page': ['தேர்ந்த சட்டகம் மின்னஞ்சல் நினைவில் பயன்படுத்தப்படும்.']
-    }
-};
-const RP_BEAR_PAGE_ACTIONS = { // Interactive teddy guide quick actions - changes made by nick
-    'details-page': [{ label: 'What next?', message: 'Fill in your details, then tap Continue to Feedback.' }],
-    'feedback-page': [{ label: 'Help', message: 'Answer each visible question. I will point out anything missing.' }],
-    'pledge-page': [{ label: 'Pledge tip', message: 'Try: I will do one clear action at least 3 times this week.' }],
-    'photo-choice-page': [{ label: 'Boomerang?', message: 'Boomerang records a short moving keepsake and sends it as a GIF.' }],
-    'photo-page': [{ label: 'Photo tip', message: 'Face the camera, stay still for a moment, then tap Capture.' }],
-    'file-upload-page': [{ label: 'Upload tip', message: 'Choose a clear photo, then continue to style selection.' }],
-    'style-page': [{ label: 'Style tip', message: 'Pick the frame you like best. I will remember it for the email.' }],
-    'confirmation-page': [{ label: 'Check', message: 'Name, email, pledge, answers, and photo are ready for final submit.' }],
-    'thankyou-page': [{ label: 'Yay', message: 'Thank you for finishing the visit. That was a smooth run.' }]
-};
-const RP_BEAR_CELEBRATIONS = [
-    'Nice, that step is done.',
-    'Good progress. I am right here with you.',
-    'That was smooth. Next stop coming up.',
-    'Great, you are moving through the form nicely.'
-];
-
 function getStepForPage(pageId) {
     return FLOW_STEPS.find(step => step.pageIds.includes(pageId));
 }
@@ -477,50 +400,33 @@ function updateProgressIndicator(activePageId) {
     });
 }
 
-function getRpBearLanguageCode() { // Speech language mapping for RP guide (DONE BY NICK)
-    const language = typeof currentLanguage === 'string' ? currentLanguage : 'en';
-    return {
-        en: 'en-SG',
-        zh: 'zh-CN',
-        ms: 'ms-MY',
-        ta: 'ta-IN'
-    }[language] || 'en-SG';
-}
-
-function getRpBearPageMessage(pageId) { // Multilingual RP guide message resolver (DONE BY NICK)
-    const language = typeof currentLanguage === 'string' ? currentLanguage : 'en';
-    return RP_BEAR_LOCALIZED_MESSAGES[language]?.[pageId] ||
-        RP_BEAR_PAGE_MESSAGES[pageId] ||
+function getRpBearPageMessage(pageId) {
+    return RP_BEAR_LOCALIZED_MESSAGES[currentLanguage]?.[pageId] ||
+        RP_BEAR_PAGE_GUIDES[pageId]?.[1] ||
         'I am here if you need a nudge.';
 }
 
-function speakRpBearMessage(message) { // Optional RP guide voice prompt (DONE BY NICK)
-    if (!rpBearVoiceEnabled || !('speechSynthesis' in window) || !message) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(message);
-    utterance.lang = getRpBearLanguageCode();
-    utterance.rate = 1.04;
-    const language = utterance.lang.toLowerCase();
-    const family = language.split('-')[0];
-    // Voice names vary by device. Prefer a child voice, then a boyish character voice, in the guide's language.
-    const childNames = /\b(boy|child|kid|junior)\b/i;
-    const characterNames = /\b(albert|fred|guy|david|mark|ryan|yunjian|yunxi|yunyang|osman|valluvar)\b/i;
-    const matchingVoices = window.speechSynthesis.getVoices().filter(voice =>
-        voice.lang.toLowerCase().split('-')[0] === family
-    );
-    const exactLanguage = voice => voice.lang.toLowerCase() === language;
-    const childVoices = matchingVoices.filter(voice => childNames.test(voice.name));
-    const characterVoices = matchingVoices.filter(voice => characterNames.test(voice.name));
-    const child = childVoices.find(exactLanguage) || childVoices[0];
-    const voice = child || characterVoices.find(exactLanguage) || characterVoices[0];
-    if (voice) utterance.voice = voice;
-    utterance.pitch = child ? 1.12 : 1.55;
-    window.speechSynthesis.speak(utterance);
+function playRpBearGuide(pageId) {
+    rpBearGuideAudio?.pause();
+    const guide = RP_BEAR_PAGE_GUIDES[pageId];
+    if (!rpBearVoiceEnabled || currentLanguage !== 'en' || !guide) return;
+
+    const voice = kioskParameters.contentSettings?.bearVoice === 'lutz' ? 'lutz' : 'chutki';
+    rpBearGuideAudio ??= new Audio();
+    rpBearGuideAudio.src = '/feedback/audio/' + voice + '/' + guide[0] + '.mp3';
+    rpBearGuideAudio.play().catch(error => {
+        if (error.name !== 'AbortError' && error.name !== 'NotAllowedError') {
+            console.warn('Could not play Beary’s guide audio:', error);
+        }
+    });
 }
 
 function updateRpBearVoiceToggle() { // RP guide voice toggle UI (DONE BY NICK)
     const toggle = document.getElementById('rp-bear-voice-toggle');
     if (!toggle) return;
+    toggle.hidden = currentLanguage !== 'en';
+    toggle.style.display = toggle.hidden ? 'none' : '';
+    if (toggle.hidden) rpBearGuideAudio?.pause();
     toggle.setAttribute('aria-pressed', rpBearVoiceEnabled ? 'true' : 'false');
     toggle.classList.toggle('active', rpBearVoiceEnabled);
     toggle.innerHTML = `
@@ -530,10 +436,13 @@ function updateRpBearVoiceToggle() { // RP guide voice toggle UI (DONE BY NICK)
 }
 
 function toggleRpBearVoice() { // Visitor-controlled RP guide audio toggle (DONE BY NICK)
+    if (currentLanguage !== 'en') return;
     rpBearVoiceEnabled = !rpBearVoiceEnabled;
     localStorage.setItem(RP_BEAR_VOICE_KEY, String(rpBearVoiceEnabled));
     updateRpBearVoiceToggle();
-    setRpBearSpeech(rpBearVoiceEnabled ? 'Voice guide is on.' : 'Voice guide is off.', true);
+    const pageId = activeFlowPageId || getVisibleFlowPageId();
+    setRpBearSpeech(rpBearVoiceEnabled ? 'Voice guide is on.' : getRpBearPageMessage(pageId), true);
+    playRpBearGuide(pageId);
 }
 
 function setRpBearSpeech(message, shouldPop = false) { // changes made by nick
@@ -542,7 +451,6 @@ function setRpBearSpeech(message, shouldPop = false) { // changes made by nick
     if (!companion || !speech) return;
 
     speech.textContent = message;
-    speakRpBearMessage(message);
     companion.classList.add('is-speaking');
 
     if (shouldPop) {
@@ -571,26 +479,6 @@ function getRpBearStepText(pageId) { // changes made by nick
     return `Step ${stepIndex + 1} of ${FLOW_STEPS.length}: ${step.label}`;
 }
 
-function getRpBearTip(pageId) { // changes made by nick
-    const language = typeof currentLanguage === 'string' ? currentLanguage : 'en';
-    const tips = RP_BEAR_LOCALIZED_TIPS[language]?.[pageId] || RP_BEAR_TIPS[pageId] || ['Tap me any time for a small hint.'];
-    const tipIndex = rpBearInteractionCount % tips.length;
-    return tips[tipIndex];
-}
-
-function renderRpBearActions(pageId) { // changes made by nick
-    const actions = document.getElementById('rp-bear-actions');
-    if (!actions) return;
-
-    const pageActions = RP_BEAR_PAGE_ACTIONS[pageId] || [{ label: 'Tip', message: getRpBearTip(pageId) }];
-    actions.innerHTML = pageActions.map((action, index) => `
-        <span
-            class="rp-bear-action"
-            data-bear-action-index="${index}"
-        >${action.label}</span>
-    `).join('');
-}
-
 function setRpBearMood(mood) { // changes made by nick
     const companion = document.getElementById('rp-bear-companion');
     if (!companion) return;
@@ -617,8 +505,10 @@ function updateRpBearCompanion(pageId) { // changes made by nick
 
     const shouldShow = FLOW_PAGE_IDS.includes(pageId);
     companion.hidden = !shouldShow;
+    updateRpBearVoiceToggle();
 
     if (!shouldShow) {
+        rpBearGuideAudio?.pause();
         companion.classList.remove('is-speaking', 'is-excited', 'is-waving', 'mood-thinking', 'mood-success', 'mood-alert');
         rpBearLastPageId = null;
         rpBearInteractionCount = 0;
@@ -628,11 +518,13 @@ function updateRpBearCompanion(pageId) { // changes made by nick
     }
 
     if (progress) progress.textContent = getRpBearStepText(pageId);
-    renderRpBearActions(pageId);
     setRpBearMood(pageId === 'confirmation-page' ? 'thinking' : null);
     const pageChanged = pageId !== rpBearLastPageId;
     setRpBearSpeech(getRpBearPageMessage(pageId), pageChanged);
-    if (pageChanged) playRpBearAnimation(companion, 'jump');
+    if (pageChanged) {
+        playRpBearGuide(pageId);
+        playRpBearAnimation(companion, 'jump');
+    }
     rpBearLastPageId = pageId;
 }
 
@@ -649,28 +541,18 @@ function setupRpBearCompanion() { // changes made by nick
             return;
         }
 
-        const actionTarget = event.target.closest('.rp-bear-action');
         const pageId = activeFlowPageId || getVisibleFlowPageId();
-        if (actionTarget) {
-            const pageActions = RP_BEAR_PAGE_ACTIONS[pageId] || [];
-            const action = pageActions[Number(actionTarget.dataset.bearActionIndex)] || { message: getRpBearTip(pageId) };
-            setRpBearSpeech(action.message, true);
-            resetInactivityTimer();
-            return;
-        }
-
-        const message = getRpBearTip(pageId);
         const animation = RP_BEAR_ANIMATIONS[rpBearInteractionCount % RP_BEAR_ANIMATIONS.length];
         rpBearInteractionCount += 1;
         playRpBearAnimation(companion, animation);
-        setRpBearSpeech(message, true);
+        setRpBearSpeech(getRpBearPageMessage(pageId), true);
         resetInactivityTimer();
     });
 
     companion.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            companion.click();
+            (event.target.closest('#rp-bear-voice-toggle') || companion).click();
         }
     });
 
