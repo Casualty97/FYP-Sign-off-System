@@ -205,7 +205,7 @@ async function checkTablets() {
             ORDER BY last_seen DESC
             LIMIT 50`, []);
         const names = tabletNames.all();
-        const windowSeconds = tabletWindowSeconds();
+        const windowSeconds = tabletWindowSeconds(); // <Jun Kai/> Offline after, on the Tablets list (3 minutes by default)
         const devices = tabletNames.sortDevices(rows.map((r) => ({ ...r, name: names[r.device_id] || null, online: r.seconds_ago <= windowSeconds })));
         const online = devices.filter((d) => d.online);
         let status = 'ok';
