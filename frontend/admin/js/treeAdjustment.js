@@ -905,26 +905,53 @@ function treeFrameShowsPage(frame) {
     return !!doc && doc.location.href !== 'about:blank';
 }
 
+// A frame's address is changed without a step in the browser's Back button. Setting src on a frame that already shows
+// a page adds one, so each visit to Tree Settings added two (in and out). location.replace adds none. A frame's first
+// page still goes in through src: a first page adds no step, and Wei Jie's 3D View & Zoom (tree3d.js) only loads its
+// own page into an empty frame (if (!frame.src)). After that, what the frame shows is kept in data-tree-src
+// (treeFrameSrc), and a src set by any other script drops that record, because the frame shows that page then.
+function treeFrameSrc(frame) {
+    return frame ? frame.dataset.treeSrc || frame.getAttribute('src') || '' : '';
+}
+function treeFrameGo(frame, src) {
+    if (!frame) return;
+    if (!frame.treeSrcWatch) {
+        frame.treeSrcWatch = new MutationObserver(() => {
+            if (frame.treeOwnSrc) { frame.treeOwnSrc = false; return; }
+            delete frame.dataset.treeSrc;
+        });
+        frame.treeSrcWatch.observe(frame, { attributes: true, attributeFilter: ['src'] });
+    }
+    frame.dataset.treeSrc = src;
+    const setSrc = () => { frame.treeOwnSrc = true; frame.setAttribute('src', src); };
+    if (!frame.hasAttribute('src')) return setSrc();
+    try {
+        frame.contentWindow.location.replace(new URL(src, window.location.href).href);
+    } catch {
+        setSrc(); // a page from elsewhere in the frame (for example the browser's error page)
+    }
+}
+
 // tries the address again after a few seconds while the frame is still the one shown (the server may be back by then)
 function treeFrameRetry(frame, src, stillShown) {
     clearTimeout(frame.treeRetry);
     frame.treeRetry = setTimeout(() => {
-        if (!stillShown() || frame.getAttribute('src') !== src || treeFrameShowsPage(frame)) return;
-        frame.setAttribute('src', src);
+        if (!stillShown() || treeFrameSrc(frame) !== src || treeFrameShowsPage(frame)) return;
+        treeFrameGo(frame, src);
     }, 5000);
 }
 // <Jun Kai end>
 
-const treeFrameLoaded = (frame, src) => !!frame && frame.getAttribute('src') === src && treeFrameShowsPage(frame); // <Jun Kai/>
+const treeFrameLoaded = (frame, src) => !!frame && treeFrameSrc(frame) === src && treeFrameShowsPage(frame); // <Jun Kai/>
 
 // only one 3D scene is kept at a time (one takes well over a gigabyte in the test browser): opening the 3D preview on
 // Tree Settings empties the kept one on the Tree Leaves card, and the other way round
 function treeKeepOnly(frame) {
     ['tree3d-viewFrame', 'dt-tree-frame'].map((id) => document.getElementById(id)).forEach((other) => {
         if (!other || other === frame) return;
-        if (/3dTree|tree-preview\/3d/i.test(other.getAttribute('src') || '')) {
+        if (/3dTree|tree-preview\/3d/i.test(treeFrameSrc(other))) {
             other.dataset.treePaused = '';
-            other.setAttribute('src', 'about:blank');
+            treeFrameGo(other, 'about:blank');
         }
     });
 }
@@ -939,7 +966,7 @@ function treeAdjShowPreview() {
     const kind = treeAdjMode();
     const other = kind === '3d' ? '2d' : '3d';
     if (other === '3d') treeFramePause(frames['3d'], true); // <Jun Kai/> kept for the session
-    else if (frames['2d'].getAttribute('src') && frames['2d'].getAttribute('src') !== 'about:blank') frames['2d'].setAttribute('src', 'about:blank');
+    else if (treeFrameSrc(frames['2d']) && treeFrameSrc(frames['2d']) !== 'about:blank') treeFrameGo(frames['2d'], 'about:blank'); // <Jun Kai/> no Back step
     frames[other].hidden = true;
     screen.dataset.kind = kind;
     const sub = treeAdjEl('treeadj-preview-sub');
@@ -953,7 +980,7 @@ function treeAdjShowPreview() {
         const note = treeAdjEl('treeadj-screen-note');
         if (note) note.textContent = 'Loading the tree';
         frame.onload = () => {
-            if (frame.getAttribute('src') !== TREEADJ_FRAME_SRC[kind]) return;
+            if (treeFrameSrc(frame) !== TREEADJ_FRAME_SRC[kind]) return; // <Jun Kai/> treeFrameSrc
             // <Jun Kai start> the browser's error page instead of the tree: say so and try again
             if (!treeFrameShowsPage(frame)) {
                 screen.dataset.state = 'loading';
@@ -965,7 +992,7 @@ function treeAdjShowPreview() {
             screen.dataset.state = 'ready';
         };
         treeAdjLastDraft = '';
-        frame.setAttribute('src', TREEADJ_FRAME_SRC[kind]);
+        treeFrameGo(frame, TREEADJ_FRAME_SRC[kind]); // <Jun Kai/> no Back step
     } else {
         // <Jun Kai start> already loaded this session: it carries on where it was, with the latest unsaved changes
         screen.dataset.state = 'ready';
@@ -1043,7 +1070,7 @@ function treeAdjClose() {
     // <Jun Kai start> the 3D preview stays loaded but paused (no 0 to 18 again next time); the 2D one is emptied
     const frames = treeAdjFrames();
     treeFramePause(frames['3d'], true);
-    if (frames['2d'] && frames['2d'].getAttribute('src') && frames['2d'].getAttribute('src') !== 'about:blank') frames['2d'].setAttribute('src', 'about:blank');
+    if (frames['2d'] && treeFrameSrc(frames['2d']) && treeFrameSrc(frames['2d']) !== 'about:blank') treeFrameGo(frames['2d'], 'about:blank');
     if (typeof tree3dViewTimer !== 'undefined') window.clearInterval(tree3dViewTimer); // his zoom readout; it starts again with the preview
     // <Jun Kai end>
 }
