@@ -5625,3 +5625,51 @@ textarea::placeholder {
 }
 .feedback-skip-action:hover { background: #306c54; }
 .feedback-skip-action:focus-visible { outline: 3px solid #c4ee83; outline-offset: 3px; }
+
+/* <Jun Kai start> */
+/* The start page with the QR code has two columns: the text and the QR panel. White panel width (Kiosk Settings) is
+   the width of the text part there, so the card is wider by the gap and the QR column. Without this the card kept the
+   panel width and the text column was squeezed to a few words per line. Below 969px the two parts stack (the Tablet
+   rule for .card above) and the card keeps the panel width. */
+@media (min-width: 969px) {
+    #land-page-qrcode .card {
+        width: min(calc(var(--landing-panel-width, 600px) + 400px), calc(100vw - 40px)) !important;
+        max-width: none !important;
+        grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+    }
+}
+
+/* While the page loads. Both start pages used to show side by side until the settings picked one, and the open page
+   showed before the closed screen. Now the start page without the QR is the one shown when no settings arrive, and
+   neither start page shows until the settings have picked one (config.js) and the kiosk has said whether it is open
+   (heartbeat.js). If the scripts never get that far, the page shows after 4 seconds anyway. */
+#land-page-qrcode {
+    display: none;
+}
+html:not(.kiosk-settings-applied) :is(#land-page-no-qrcode, #land-page-qrcode),
+html:not(.kiosk-status-known) :is(#land-page-no-qrcode, #land-page-qrcode) {
+    visibility: hidden;
+    animation: kioskStartShowLate 0s linear 4s forwards;
+}
+@keyframes kioskStartShowLate {
+    to { visibility: visible; }
+}
+
+/* The live visitor box takes the width of the start buttons (Kiosk Settings), so it can be narrower than its three
+   columns need, and the number then ran into the text. Below 340px of its own width the number and the next visitor
+   go under the text, as in the phone layout. */
+.landing-visitor-count {
+    container-type: inline-size;
+}
+@container (max-width: 340px) {
+    .landing-visitor-number {
+        grid-column: 1 / -1;
+        justify-items: start;
+        padding-left: 56px;
+    }
+    .landing-next-visitor {
+        grid-column: 1 / -1;
+        margin-left: 56px;
+    }
+}
+/* <Jun Kai end> */

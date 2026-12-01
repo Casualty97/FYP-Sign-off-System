@@ -3,6 +3,30 @@
 // ==================== FORM UI CONFIGURATION ====================
 // Load and apply form UI settings from server config
 
+// <Jun Kai start>
+// The title and subtitle typed on the admin page's Start Screen Text. They are kept here because the language code
+// (language.js applyTranslations) writes the standard text of the language again 100 ms after the page loads and at
+// every language change, which used to wipe them: the admin's text never showed. applyParameterOverrides() now puts
+// them back each time. Like the other admin texts they show in English; the other languages keep their translation.
+const startScreenText = { title: '', subtitle: '' };
+let startScreenReadDone = null;
+const startScreenRead = new Promise((resolve) => { startScreenReadDone = resolve; });
+
+function applyStartScreenText() {
+  if (typeof currentLanguage === 'string' && currentLanguage !== 'en') return;
+  if (startScreenText.title) setText('form-landing-title', startScreenText.title);
+  if (startScreenText.subtitle) setText('form-landing-subtitle', startScreenText.subtitle);
+}
+
+// the start page with the QR code beside the text, or the one without it
+function showStartPage(qrEnabled) {
+  const qrPage = document.getElementById('land-page-qrcode');
+  const noQrPage = document.getElementById('land-page-no-qrcode');
+  if (qrPage) qrPage.style.display = qrEnabled ? 'block' : 'none';
+  if (noQrPage) noQrPage.style.display = qrEnabled ? 'none' : 'block';
+}
+// <Jun Kai end>
+
 async function applyFormUIConfig() {
   try {
     const response = await fetch('/api/feedback/form-ui');
@@ -13,31 +37,50 @@ async function applyFormUIConfig() {
       document.documentElement.style.setProperty('--form-bg', config.background);
     }
 
-    // Apply landing page title
-    if (config.landingTitle) {
-      setText('form-landing-title', config.landingTitle);
-    }
-
-    // Apply landing page subtitle
-    if (config.landingSubtitle) {
-      setText('form-landing-subtitle', config.landingSubtitle);
-    }
-
-    const qrEnabled = Boolean(config.showLandingPageQRCode);
-    const qrPage = document.getElementById('land-page-qrcode');
-    const noQrPage = document.getElementById('land-page-no-qrcode');
-
-    if (qrPage) {
-      qrPage.style.display = qrEnabled ? 'block' : 'none';
-    }
-
-    if (noQrPage) {
-      noQrPage.style.display = qrEnabled ? 'none' : 'block';
-    }
+    // <Jun Kai start> the landing title and subtitle (see startScreenText above), then the start page with or without the QR code
+    startScreenText.title = typeof config.landingTitle === 'string' ? config.landingTitle : '';
+    startScreenText.subtitle = typeof config.landingSubtitle === 'string' ? config.landingSubtitle : '';
+    applyStartScreenText();
+    showStartPage(Boolean(config.showLandingPageQRCode));
+    // <Jun Kai end>
   } catch (error) {
     console.error('Error applying form UI configuration:', error);
+  } finally {
+    // <Jun Kai/> a start page shows only once the settings picked it, or failed to (feedback.css, "While the page loads")
+    document.documentElement.classList.add('kiosk-settings-applied');
+    startScreenReadDone(); // <Jun Kai/> the admin page's preview may hand over its values now (showKioskPreviewDraft)
   }
 }
+
+// <Jun Kai start>
+// The admin page shows this page small, inside a frame, on Kiosk Settings, Start Screen Text and Feedback QR Code
+// (admin/js/kioskPreview.js). Only there, with ?preview=1 in the address AND inside a frame, the page is a preview:
+// it sends no heartbeat, does not ask whether the kiosk is open (heartbeat.js) and has no idle reset (inactivity.js).
+// A tablet that opens the address with ?preview=1 is not inside a frame, so it stays a normal kiosk.
+function isKioskPreview() {
+  return window.self !== window.top && new URLSearchParams(window.location.search).get('preview') === '1';
+}
+
+// The admin page hands over the values that are not saved yet. A part that is left out stays as saved:
+//   { landingTitle, landingSubtitle, background, showLandingPageQRCode, layout: { landingTextScale, ... } }
+// The page's own two reads (start screen text, parameters) are waited for, so they never write over these values.
+async function showKioskPreviewDraft(draft = {}) {
+  if (!isKioskPreview()) return false;
+  await startScreenRead;
+  await kioskParametersLoadPromise;
+  if ('landingTitle' in draft) startScreenText.title = String(draft.landingTitle || '');
+  if ('landingSubtitle' in draft) startScreenText.subtitle = String(draft.landingSubtitle || '');
+  if (draft.background) document.documentElement.style.setProperty('--form-bg', draft.background);
+  if ('showLandingPageQRCode' in draft) showStartPage(Boolean(draft.showLandingPageQRCode));
+  if (draft.layout) {
+    kioskParameters = { ...kioskParameters, layoutSettings: { ...(kioskParameters.layoutSettings || {}), ...draft.layout } };
+  }
+  // the standard text of the language first, then the settings on top (applyParameterOverrides): an emptied title
+  // goes back to the kiosk's own text
+  applyTranslations();
+  return true;
+}
+// <Jun Kai end>
 
 async function loadKioskParameters() {
   try {
@@ -205,6 +248,7 @@ function applyParameterOverrides() {
         setText('thankyou-message', messages.thankYouMessage || messages.thankYouSubtitle);
         setText('thankyou-footer-text', messages.thankYouFooter);
     }
+    applyStartScreenText(); // <Jun Kai/> the admin's start screen title and subtitle, after the language's own text
 }
 
 function getFeatureFlags() {

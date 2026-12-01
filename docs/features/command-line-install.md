@@ -43,9 +43,9 @@ reach the GitHub repo.
 |---|---|
 | `install.cmd`, `update.cmd`, `uninstall.cmd`, `export-data.cmd` | the commands; each runs a PowerShell script from `installer\` for that one run (`-ExecutionPolicy Bypass`) |
 | `README.txt` | short instructions and every option |
-| `version.json` | build number (number of commits on main), commit, Node.js and MySQL versions, the database changes it knows |
+| `version.json` | build number (number of commits on main), commit, Node.js, MySQL, Python and bleak versions, the database changes it knows |
 | `checksums.sha256` | the SHA256 of every file; `install.cmd` checks them before it changes anything |
-| `payload\app.zip` | the kiosk: `backend`, `frontend`, `database`, `assets`, `scripts\install`, `node_modules` (built with `npm ci --omit=dev` on Windows, so bcrypt and sharp are ready), and `runtime\node\node.exe` |
+| `payload\app.zip` | the kiosk: `backend`, `frontend`, `database`, `assets`, `scripts\install`, `node_modules` (built with `npm ci --omit=dev` on Windows, so bcrypt and sharp are ready), `runtime\node\node.exe`, and `runtime\python` (Python with bleak for the Bluetooth asset scanner) |
 | `payload\mysql.zip` | MySQL 8.4 from Oracle's zip that needs no installer (server, client tools, plugins, messages; no headers or docs) |
 | `installer\` | the PowerShell scripts (also inside `app.zip`, so the installed copy has them) |
 
@@ -55,8 +55,32 @@ The installer makes a fresh `backend\.env` with new random keys and passwords on
 
 The Visual C++ runtime DLLs sit next to `mysqld.exe` and next to the AI runtime (onnxruntime). A fresh PC does not
 have them, and without them MySQL and the local sentiment model would not start. The build reads the import table
-of every `.exe`, `.dll` and `.node` file (`scripts/install/pe-imports.js`) and stops if a DLL is neither in the
-package nor part of Windows.
+of every `.exe`, `.dll`, `.node` and `.pyd` file (`scripts/install/pe-imports.js`) and stops if a DLL is neither in
+the package nor part of Windows.
+
+## Python for the Bluetooth asset scanner
+
+Ryan's asset scanner (`backend/features/assets/scanner.py`) is a Python program that needs the bleak library. A
+kiosk PC has no Python, so the package brings its own in `runtime\python`:
+
+- **What:** the embeddable Python 3.13 for Windows from python.org (a zip that needs no installer), with bleak and
+  the ten packages bleak needs on Windows unpacked into `Lib\site-packages`. A wheel is a zip, so the build needs no
+  pip and no Python. `python313._pth` lists that folder, which also makes this Python ignore every other Python on
+  the PC.
+- **Pinned:** `scripts/install/runtime.js` holds the Python version and the sha256 of every download. The build
+  stops when a download does not match, and when `backend/features/assets/requirements.txt` asks for a package or
+  a version that is not pinned. The winrt packages stay on 3.2.1, the ones bleak 2.1.1 was made for.
+- **Checked:** the build runs the packed Python once. It loads every module `scanner.py` imports, and the Windows
+  Bluetooth parts that bleak only loads when a scan starts.
+- **Installed:** `install.cmd` writes `BLUETOOTH_PYTHON` (the packed `python.exe`) into `backend\.env`, and
+  `BLUETOOTH_SCANNER=on` on a Wall PC. A laptop stays off. `-Bluetooth on|off` decides it by hand.
+- **Later runs:** an update or repair keeps the admin's `BLUETOOTH_SCANNER`. It follows the role again only when
+  the role changes. A `BLUETOOTH_PYTHON` that names another Python is left alone. Data moved from another PC does
+  not bring these two keys, because they belong to the PC.
+- **Stopping:** the scanner ends by itself when the server stops. An update or uninstall also stops a `python.exe`
+  of the install folder, so the folder can be moved.
+- **Without Bluetooth:** the kiosk runs as before. The Assets page says the scan failed, and the server logs one
+  line.
 
 The zip also carries the sentiment model (`Xenova/bert-base-multilingual-uncased-sentiment`, about 110 MB), so the
 local AI check works on a PC without internet from the first start. There is one package only.
@@ -65,7 +89,7 @@ local AI check works on a PC without internet from the first start. There is one
 
 | Path | What | Who may change it |
 |---|---|---|
-| `C:\RPXperienceKiosk\app` | the kiosk with its own Node.js, `start-kiosk.cmd`, `kiosk-status.cmd`, `kiosk-cert.cmd`, `update.cmd`, `uninstall.cmd`, `export-data.cmd` | the installing user |
+| `C:\RPXperienceKiosk\app` | the kiosk with its own Node.js and Python, `start-kiosk.cmd`, `kiosk-status.cmd`, `kiosk-cert.cmd`, `update.cmd`, `uninstall.cmd`, `export-data.cmd` | the installing user |
 | `C:\RPXperienceKiosk\mysql` | MySQL program files and `my.ini` (port 3307, 127.0.0.1 only, X protocol off) | administrators |
 | `C:\RPXperienceKiosk\mysql-data` | the database files | the MySQL service and administrators |
 | `C:\RPXperienceKiosk\data` | `install.json` (the record), `logs`, `backups`, and after an uninstall `kept` | the installing user |

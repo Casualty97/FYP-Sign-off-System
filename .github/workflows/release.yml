@@ -54,7 +54,7 @@ jobs:
             echo "build $BUILD is the newest (newest release so far: ${NEWEST:-none})"
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
-      # no cache for the Node.js and MySQL downloads here: a job that may publish must not read files a pull request
+      # no cache for the Node.js, MySQL and Python downloads here: a job that may publish must not read files a pull request
       # could have cached (the npm cache of setup-node is kept per branch, so main's own)
       - name: Build the package (with the offline AI model)
         if: steps.order.outputs.skip != 'true'
@@ -72,7 +72,7 @@ jobs:
           cat > notes.md <<EOF
           Kiosk build $BUILD, from commit $(git rev-parse HEAD), built $(date -u +'%Y-%m-%d %H:%M UTC').
 
-          **Install on a Windows 10 or 11 PC with nothing installed** (Node.js and MySQL are inside the package):
+          **Install on a Windows 10 or 11 PC with nothing installed** (Node.js, MySQL and the Python of the Bluetooth asset scanner are inside the package):
           - Download rp-xperience-kiosk-windows-x64.zip, unzip it, run install.cmd (README.txt inside lists the options).
           - Or paste this one line into PowerShell; it downloads the same zip and runs the same install.cmd:
 
