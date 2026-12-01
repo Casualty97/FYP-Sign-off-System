@@ -324,16 +324,49 @@ async function deleteAsset(bluetoothId) {
     }
 }
 
+// Pages only a System Admin may open (showPage refuses them for the other roles)
+const ADMIN_ONLY_PAGES = ['overlay', 'users', 'audit', 'questions', 'archive', 'lost-found', 'data-export', 'badge-email-templates', 'parameter-adjustment', 'asset']; // changes made by nick
+// <Jun Kai start>
+ADMIN_ONLY_PAGES.push('visitor-archive');
+
+// The open page is kept in the address (#users, #server-schedule, ...), so a refresh opens the same page again
+// instead of the Dashboard. The Dashboard keeps a plain address. replaceState: the back button is not changed.
+function rememberAdminPage(pageName) {
+    const hash = pageName === 'dashboard' ? '' : `#${pageName}`;
+    if (location.hash === hash) return;
+    history.replaceState(history.state, '', location.pathname + location.search + hash);
+}
+
+// The page named in the address, when the signed in role may open it; otherwise null. A page only a System Admin
+// may open is shown in the sidebar with data-admin-only, and showPage refuses ADMIN_ONLY_PAGES.
+function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
+    const key = location.hash.slice(1);
+    if (!/^[A-Za-z0-9-]{1,60}$/.test(key) || key === 'dashboard') return null;
+    const page = document.getElementById(`${key}-page`);
+    if (!page || !page.classList.contains('page')) return null;
+    if (role !== 'system_admin') {
+        if (ADMIN_ONLY_PAGES.includes(key)) return null;
+        if (document.querySelector(`.nav-item[data-admin-only][onclick*="showPage('${key}')"]`)) return null;
+    }
+    return key;
+}
+
+// After the sign in: open the page that was open before the refresh, or leave the Dashboard (and a plain address)
+// when the address names no page this role may open. A password reset link (#reset=...) is left alone.
+function reopenAdminPageFromAddress() {
+    const key = adminPageFromAddress();
+    if (key) showPage(key);
+    else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');
+}
+// <Jun Kai end>
+
 // Show page with role-based access control
 function showPage(pageName) {
 
     const userRole = sessionStorage.getItem('userRole');
-    
+
     // Check if user is trying to access admin pages without system_admin role
-    const adminPages = ['overlay', 'users', 'audit', 'questions', 'archive', 'lost-found', 'data-export', 'badge-email-templates', 'parameter-adjustment', 'asset']; // changes made by nick
-    // <Jun Kai start>
-    adminPages.push('visitor-archive');
-    // <Jun Kai end>
+    const adminPages = ADMIN_ONLY_PAGES; // <Jun Kai/> one list, also read for the page kept over a refresh (above)
     if (adminPages.includes(pageName) && userRole !== 'system_admin') {
         showNotification('Access denied. System Administrator privileges required.', 'error'); // <Jun Kai/> a kit message instead of a browser box
         return;
@@ -360,6 +393,7 @@ function showPage(pageName) {
     
     // Show selected page
     document.getElementById(pageName + '-page').classList.add('active');
+    rememberAdminPage(pageName); // <Jun Kai/> a refresh comes back to this page
     
     // Highlight the sidebar item (dashboard quick actions are not inside a .nav-item)
     const clickedNav = event && event.target && event.target.closest ? event.target.closest('.nav-item') : null;
