@@ -2191,7 +2191,22 @@ html[data-theme="dark"] #form-management-page, html[data-theme="dark"] #Feedback
 /* The kiosk's first screen, small (kioskPreview.js): the real kiosk page in a frame as large as this browser window,
    shrunk to the width of its card. On Kiosk Settings (step 1), Start Screen Text and Feedback QR Code. The dark bezel
    and the page inside keep their own colours in dark mode (colorScheme.js ADMIN_LIGHT_ONLY). */
-.kp-screen { border: 8px solid #1e293b; border-radius: 18px; background: #0f1b17; overflow: hidden; }
+.kp-screen { position: relative; border: 8px solid #1e293b; border-radius: 18px; background: #0f1b17; overflow: hidden; }
+/* a small preview is a button: a click opens the whole page full size (the window below) */
+.kp-screen[role="button"] { cursor: zoom-in; }
+.kp-screen[role="button"]:focus-visible, .kp-big:focus-visible { outline: 3px solid var(--l3-focus); outline-offset: 3px; }
+.kp-hint { position: absolute; right: 10px; bottom: 10px; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.82); color: #ffffff; font-size: 12px; font-weight: 600; line-height: 1; opacity: 0; transform: translateY(4px); transition: opacity 0.15s ease, transform 0.15s ease; pointer-events: none; }
+.kp-screen[data-state="ready"]:is(:hover, :focus-visible) .kp-hint { opacity: 1; transform: none; }
+@media (hover: none) { .kp-screen[data-state="ready"] .kp-hint { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .kp-hint { transition: none; } }
+/* the full size window: almost the whole browser window, the X in its top corner (kit dialog) */
+.va-dialog.kp-dialog { width: calc(100vw - 32px); height: calc(100vh - 32px); max-height: none; }
+.kp-dialog .va-dialog-inner { height: 100%; max-height: none; }
+.kp-dialog .va-dialog-sub { max-width: none; }
+.kp-dialog .kp-dialog-body { display: grid; place-items: center; padding: 16px; overflow: hidden; background: var(--theme-bg-color); }
+.kp-big { touch-action: none; }
+.kp-big[data-scrolls] { cursor: grab; }
+.kp-big[data-scrolls]:active { cursor: grabbing; }
 .kp-view { position: relative; min-height: 120px; overflow: hidden; }
 .kp-frame { position: absolute; top: 0; left: 0; display: block; border: 0; background: #0f1b17; transform-origin: top left; pointer-events: none; }
 .kp-note { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; background: #0f1b17; color: #e2e8f0; font-size: 13px; line-height: 1.45; text-align: center; }

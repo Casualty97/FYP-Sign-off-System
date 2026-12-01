@@ -34,7 +34,9 @@ Landing title, subtitle, background and whether the landing QR shows.
   (`isKioskPreview()` in config.js): it sends no heartbeat, does not ask whether the kiosk is open and has no idle
   reset. A tablet that opens that address is not inside a frame, so it stays a normal kiosk. Values that are not
   saved yet (title, subtitle, the QR switch, the sizes and positions of Kiosk Settings step 1) are handed to the page
-  with `showKioskPreviewDraft()`. The frame is emptied when its admin page or step is left.
+  with `showKioskPreviewDraft()`. The frame is emptied when its admin page or step is left. A click on a preview
+  (or Enter) opens the whole page full size in a window with the same unsaved values; it scrolls with the mouse
+  wheel, by dragging or with the arrow keys, and the X, Esc or a click beside the window closes it.
   Tests: tests/unit/kioskStartScreen.test.js.
 
 **Task-sheet items for this feature**
