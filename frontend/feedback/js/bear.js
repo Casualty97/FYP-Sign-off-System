@@ -20,6 +20,8 @@ async function createRpBearPlayer(companion, fallback) {
     canvas.style.pointerEvents = 'none';
     canvas.style.maxWidth = '52vw';
     canvas.style.height = 'auto';
+    // Close the gap above the bear left by the camera framing.
+    canvas.style.marginTop = '-26px';
     canvas.style.display = 'none';
     fallback.after(canvas);
 
@@ -51,9 +53,9 @@ async function createRpBearPlayer(companion, fallback) {
             let color;
             if (/bow|ribbon|trim|scarf|hood|green/.test(name)) color = 0x23824f;
             else if (/gown|sleeve|cap|mortarboard/.test(name)) color = 0x22282d;
-            else if (/muzzle|foot.?pad|inner.?ear|ear.?inner|light.?fur/.test(name)) color = 0xe8b98b;
+            else if (/muzzle|foot.?pad|inner.?ear|ear.?inner|light.?fur/.test(name)) color = 0xf1c794;
             else if (/nose|mouth|brow|eye/.test(name)) color = 0x422b24;
-            else if (/fur|bear|head|body|paw|foot|ear|arm/.test(name)) color = 0xc48c5d;
+            else if (/fur|bear|head|body|paw|foot|ear|arm/.test(name)) color = 0xdba56b;
             else return material;
 
             // Explicit colours for these parts avoid exported toon textures or
