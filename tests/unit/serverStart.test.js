@@ -222,9 +222,17 @@ test('startAll.js: Ctrl+C prints plain lines and exits cleanly, even when the ki
     });
     assert.equal(early.result.killed[0], true, `server.js is stopped too: ${early.text.slice(-400)}`);
     assert.equal(early.note.reason, 'ctrl-c', 'the History list says Ctrl+C, not that a server ended by itself');
-    assert.match(early.text, /Ctrl\+C: stopping both servers\.\.\.\r?\nStopped backend[\\/]kioskServer\.js\r?\nStopped backend[\\/]server\.js/);
+    assert.match(early.text, /Stopping both servers\.\.\.\r?\nStopped backend[\\/]kioskServer\.js\r?\nStopped backend[\\/]server\.js/);
     assert.doesNotMatch(early.text, /Process ended|3221225786/);
     assert.match(early.text, /EXITCODE 0/);
+    // a closed window ends the kiosk server with the same exit code: the note says the window was closed
+    const closed = runStartAll((servers) => {
+        servers[1].emit('exit', 3221225786, null);
+        process.emit('SIGHUP');
+        servers[0].emit('exit', 0, null);
+    });
+    assert.equal(closed.note.reason, 'window-closed', closed.text.slice(-400));
+    assert.doesNotMatch(closed.text, /Process ended/);
     // the usual order: startAll.js sees Ctrl+C first and stops both servers
     const usual = runStartAll((servers) => {
         process.emit('SIGINT');
