@@ -3397,13 +3397,16 @@
                                             <textarea id="param-pledgePrompt" class="ui-input pa-textarea" placeholder="Pledge prompt..." maxlength="500" rows="3"></textarea>
                                             <span class="ui-help">Text under the title of the pledge screen</span>
                                         </div>
-                        <div class="form-group">
-                            <label for="param-allowMultiplePledges">Pledges per visitor</label>
-                            <select id="param-allowMultiplePledges">
-                                <option value="false">One pledge</option>
-                                <option value="true">Multiple pledges</option>
-                            </select>
-                        </div>
+                                        <!-- <Jun Kai start> Zihan's Pledges per visitor in the kit look, like the fields around it -->
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-allowMultiplePledges">Pledges per visitor</label>
+                                            <select id="param-allowMultiplePledges" class="ui-select">
+                                                <option value="false">One pledge</option>
+                                                <option value="true">Multiple pledges</option>
+                                            </select>
+                                            <span class="ui-help">How many listed pledges a visitor may choose</span>
+                                        </div>
+                                        <!-- <Jun Kai end> -->
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-pledgeMinLength">Pledge minimum length</label>
                                             <input type="number" id="rule-pledgeMinLength" class="ui-input" min="0" max="200" step="1">
