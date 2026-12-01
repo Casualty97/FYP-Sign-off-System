@@ -234,6 +234,7 @@ function checkAutomation() {
             else if (a.mode !== 'auto') { status = 'warn'; summary = 'Manual mode: policies are paused'; }
             else if (!a.activeSchedules) { status = 'warn'; summary = 'AUTO mode but no enabled policy'; }
             else if (!a.activePolicies) { status = 'warn'; summary = 'AUTO mode but no Active policy, so the kiosk never runs'; }
+            else if (a.kiosk && a.kiosk.open === false && !a.kiosk.opensAt && !a.stoppedBy) { status = 'warn'; summary = 'AUTO mode but no enabled policy opens the kiosk again, so the kiosk page stays closed'; }
             // <Jun Kai end>
             resolve({
                 ...base,

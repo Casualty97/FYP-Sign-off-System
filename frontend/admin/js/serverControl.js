@@ -1296,6 +1296,17 @@ function renderAutomationStatus(a) {
             summary = a.stoppedBy.until
                 ? `Off hours until ${formatPlannedTime(a.stoppedBy.until)} (Stop policy "${a.stoppedBy.schedule}"). The kiosk page shows the closed screen; the kiosk server keeps running.`
                 : `Off hours (Stop policy "${a.stoppedBy.schedule}"), and no policy starts the kiosk within a year. The kiosk page shows the closed screen; the kiosk server keeps running.`;
+        } else if (a.kiosk && a.kiosk.open === false) {
+            // no Active policy covers this moment, so the kiosk page shows its closed screen (openState.js)
+            if (a.kiosk.opensAt) {
+                summary = `Off hours until ${formatPlannedTime(a.kiosk.opensAt)}: no Active policy covers this moment. The kiosk page shows the closed screen; the kiosk server keeps running.`;
+            } else {
+                // nothing opens the kiosk again, for example when the only enabled policy was for a date that is over
+                const day = (ymd) => new Date(`${ymd}T00:00`).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+                const past = (a.pastDates || []).map((p) => `"${p.schedule}" was for ${day(p.date)} only`).join(', ');
+                setAutomationState('Closed', 'warn');
+                summary = `The kiosk stays closed: no enabled policy keeps it open now or opens it again${past ? ` (${past})` : ''}. The kiosk page shows the closed screen. Switch on or add an Active policy, or switch to Manual mode under Controls.`;
+            }
         }
         setAutomationText('automation-summary', summary);
     }
@@ -1312,7 +1323,9 @@ function renderAutomationStatus(a) {
     // a dry run is said here as well, since the History drawer that also says it is closed most of the time
     setAutomationText('policy-mode-hint', !a.enabled ? 'Automation is switched off on this machine, so nothing runs the policies.' : !isAuto ? 'Policies are paused. Switch back under Controls.' : a.dryRun ? 'Dry run: the policies are followed, but their actions are only logged.' : 'Policies are followed.');
     setAutomationText('policy-now-hint', !planned ? (!a.enabled ? 'Automation is off on this machine' : 'You start and stop it under Controls')
-        : a.currentWindow ? `By the policy "${a.currentWindow.schedule}"` : a.stoppedBy ? `Off hours: "${a.stoppedBy.schedule}"` : 'No policy covers this moment');
+        : a.currentWindow ? `By the policy "${a.currentWindow.schedule}"` : a.stoppedBy ? `Off hours: "${a.stoppedBy.schedule}"`
+            : a.kiosk && a.kiosk.open === false ? (a.kiosk.opensAt ? 'Off hours: the kiosk page shows the closed screen' : 'Closed screen: no policy opens the kiosk again')
+            : 'No policy covers this moment');
     // <Jun Kai end>
 
     setAutomationText('automation-last-tick', a.lastTick ? `Checked ${formatPlannedTime(a.lastTick)}` : (a.enabled ? 'Starting' : 'Off'));
