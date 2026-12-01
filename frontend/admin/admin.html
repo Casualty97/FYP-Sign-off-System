@@ -3420,6 +3420,16 @@
                                         </div>
                                         <!-- <Jun Kai start> Zihan's Pledges per visitor in the kit look, like the fields around it -->
                                         <div class="ui-field">
+                                            <label class="ui-label" for="param-bearVoice">Beary voice</label>
+                                            <select id="param-bearVoice" class="ui-select">
+                                                <option value="chutki">Chutki</option>
+                                                <option value="lutz">Lutz</option>
+                                            </select>
+                                            <button type="button" class="ui-btn ui-btn-primary" onclick="playBearVoicePreview()">Play preview</button>
+                                            <span class="ui-help">Choose the voice for Beary’s English page guides. Play preview to listen before saving.</span>
+                                            <span id="param-bearVoiceStatus" role="status"></span>
+                                        </div>
+                                        <div class="ui-field">
                                             <label class="ui-label" for="param-allowMultiplePledges">Pledges per visitor</label>
                                             <select id="param-allowMultiplePledges" class="ui-select">
                                                 <option value="false">One pledge</option>
@@ -5560,7 +5570,7 @@
     <script src="/admin/js/kioskPreview.js"></script><!-- <Jun Kai/> the real kiosk start page, small: Kiosk Settings, Start Screen Text, Feedback QR Code -->
     <script src="/admin/js/formUi.js"></script>
     <script src="/admin/js/email.js"></script>
-    <script src="/admin/js/parameters.js?v=esg-multiple-1"></script>
+    <script src="/admin/js/parameters.js?v=recorded-guide-1"></script>
     <script src="/admin/js/countdown.js"></script>
     <!-- <Jun Kai start> the names and rows of the History lines, shared with recovery.html -->
     <script src="/admin/js/historyLines.js"></script>

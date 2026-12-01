@@ -146,13 +146,6 @@ function showFormAlert(formId, message) {
     alert.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-function showVisitorNotice(formId, message, bearMessage = '') { // Replace disruptive browser alerts with inline notices - changes made by nick
-    showFormAlert(formId, message);
-    if (bearMessage) {
-        nudgeRpBear(bearMessage);
-    }
-}
-
 function initializeProgressIndicators() {
     FLOW_STEPS.forEach((step) => {
         step.pageIds.forEach(pageId => {
