@@ -960,7 +960,7 @@ function updateModeUI(isAuto) {
         // <Jun Kai end>
         modeHint.classList.toggle('ui-note-warn', !isAuto);
     }
-    [startBtn, restartBtn, stopBtn].forEach((btn) => { if (btn) btn.disabled = isAuto; });
+    [startBtn, restartBtn, stopBtn, document.getElementById('close-btn')].forEach((btn) => { if (btn) btn.disabled = isAuto; }); // <Jun Kai/> close-btn
     // <Jun Kai start>
     // the manual buttons only show in manual mode, where they work
     const manualControls = document.getElementById('manual-controls');
@@ -969,6 +969,20 @@ function updateModeUI(isAuto) {
     if (modeHint) modeHint.hidden = !isAuto;
     // <Jun Kai end>
 }
+
+// <Jun Kai start>
+// What the kiosk screens show now. The kiosk server answering on port 3003 is not enough: it keeps running in off
+// hours and after Close kiosk, while the kiosk page shows its closed screen (data.kiosk, the kiosk pages' own answer)
+let kioskServerName = '';
+function kioskStateOf(data) {
+    if (!data.kiosk_running) return { tone: 'down', label: 'Kiosk stopped', tile: 'Kiosk stopped', open: false };
+    const kiosk = data.kiosk || { open: true };
+    if (kiosk.open) return { tone: 'ok', label: 'Kiosk open', tile: 'Kiosk open', open: true };
+    if (kiosk.byAdmin) return { tone: 'warn', label: 'Kiosk closed by an admin', tile: 'Closed by an admin', open: false };
+    const why = kiosk.closedBy ? 'Stop policy' : 'off hours';
+    return { tone: 'warn', label: `Kiosk closed (${why})`, tile: `Closed (${why})`, open: false };
+}
+// <Jun Kai end>
 
 // Check current kiosk service status
 async function checkServerStatus() {
@@ -982,19 +996,19 @@ async function checkServerStatus() {
         if (!statusIndicator) return;
         
         if (data.success) {
-            if (data.kiosk_running) {
-                statusIndicator.innerHTML = uiPill('ok', 'Kiosk running');
-            } else {
-                statusIndicator.innerHTML = uiPill('down', 'Kiosk stopped');
-            }
-            // <Jun Kai start>
-            setAutomationText('policy-now', data.kiosk_running ? 'Kiosk running' : 'Kiosk stopped');
-            // <Jun Kai end>
-            // <Jun Kai start>
-            // in manual mode Start kiosk only works while the kiosk is stopped
+            // <Jun Kai start> open, closed (off hours, Stop policy, an admin) or stopped, not only "running"
+            const state = kioskStateOf(data);
+            statusIndicator.innerHTML = uiPill(state.tone, state.label);
+            setAutomationText('policy-now', state.tile);
+            if (data.server_name) kioskServerName = data.server_name;
+            // in manual mode: Start kiosk while the kiosk is stopped or closed, Close kiosk while it is open
             const toggle = document.getElementById('auto-mode-toggle');
             const startBtn = document.getElementById('start-btn');
-            if (startBtn && toggle && !toggle.checked) startBtn.disabled = !!data.kiosk_running;
+            const closeBtn = document.getElementById('close-btn');
+            if (toggle && !toggle.checked) {
+                if (startBtn) startBtn.disabled = state.open;
+                if (closeBtn) closeBtn.disabled = Boolean(data.kiosk && !data.kiosk.open);
+            }
             // <Jun Kai end>
         } else {
             statusIndicator.innerHTML = uiPill('warn', 'Status unknown');
@@ -1029,9 +1043,9 @@ function startServer() {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            showNotification('Server started successfully', 'success');
+            showNotification(data.opened ? 'The kiosk is open again. The kiosk screens take the closed screen away within about 10 seconds.' : 'Server started successfully', 'success'); // <Jun Kai/> after Close kiosk
             // Wait a moment then check status
-            setTimeout(() => checkServerStatus(), 2000);
+            setTimeout(() => { checkServerStatus(); loadAutomationStatus(); }, 2000); // <Jun Kai/> the Right now hint too
         } else {
             showNotification(data.error || 'Failed to start server', 'error');
         }
@@ -1073,6 +1087,36 @@ async function restartServer() {
     });
 }
 
+// <Jun Kai start>
+// Close kiosk (manual mode): the kiosk screens show the closed screen until Start kiosk. Nothing is shut down.
+async function closeKiosk() {
+    const toggle = document.getElementById('auto-mode-toggle');
+    if (!toggle || toggle.checked) {
+        showNotification('Switch to manual mode first to control the kiosk by hand', 'warning');
+        return;
+    }
+    if (!(await uiConfirm({
+        title: 'Close the kiosk?',
+        message: [
+            'The wall screen and the tablets will show "The kiosk is closed" until you press Start kiosk.',
+            'A visitor already filling in the form can finish first.',
+            'Nothing is shut down. This admin page keeps working.'
+        ].join('\n\n'),
+        confirmText: 'Close kiosk'
+    }))) return;
+    try {
+        const response = await fetch('/api/admin/server/close', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+        const data = await response.json();
+        showNotification(data.success ? data.message : (data.error || 'The kiosk could not be closed'), data.success ? 'success' : 'error');
+    } catch (error) {
+        console.error('❌ Error closing the kiosk:', error);
+        showNotification('The kiosk could not be closed', 'error');
+    }
+    checkServerStatus();
+    loadAutomationStatus();
+}
+// <Jun Kai end>
+
 async function stopServer() {
     // Check if in manual mode
     const toggle = document.getElementById('auto-mode-toggle');
@@ -1083,7 +1127,21 @@ async function stopServer() {
         return;
     }
     
-    if (!(await uiConfirm({ title: 'Stop the kiosk server?', message: 'This PC hibernates right after, so the wall and tablets go dark until it is woken up.', confirmText: 'Stop and hibernate', danger: true }))) return; // <Jun Kai/> a kit window instead of the browser's box
+    // <Jun Kai start> what hibernating really does, said before it happens; Close kiosk is the gentle way
+    const serverName = kioskServerName ? ` (${kioskServerName})` : '';
+    if (!(await uiConfirm({
+        title: 'Hibernate the server PC?',
+        message: [
+            `The server PC${serverName} will hibernate in 3 seconds.`,
+            'The wall screen, the tablets and this admin page will go offline.',
+            'It will not wake up by itself. Someone has to press its power button.',
+            'Save any open work on that PC first.',
+            'To stop visitors only, use Close kiosk instead.'
+        ].join('\n\n'),
+        confirmText: 'Hibernate server PC',
+        danger: true
+    }))) return;
+    // <Jun Kai end>
     
     console.log('⏹️ Stopping server manually...');
     
@@ -1322,7 +1380,7 @@ function renderAutomationStatus(a) {
     setAutomationText('policy-mode', isAuto ? 'Automatic' : 'Manual');
     // a dry run is said here as well, since the History drawer that also says it is closed most of the time
     setAutomationText('policy-mode-hint', !a.enabled ? 'Automation is switched off on this machine, so nothing runs the policies.' : !isAuto ? 'Policies are paused. Switch back under Controls.' : a.dryRun ? 'Dry run: the policies are followed, but their actions are only logged.' : 'Policies are followed.');
-    setAutomationText('policy-now-hint', !planned ? (!a.enabled ? 'Automation is off on this machine' : 'You start and stop it under Controls')
+    setAutomationText('policy-now-hint', !planned ? (a.kiosk && a.kiosk.byAdmin && !isAuto ? 'Closed with Close kiosk: Start kiosk opens it' : !a.enabled ? 'Automation is off on this machine' : 'You start and stop it under Controls')
         : a.currentWindow ? `By the policy "${a.currentWindow.schedule}"` : a.stoppedBy ? `Off hours: "${a.stoppedBy.schedule}"`
             : a.kiosk && a.kiosk.open === false ? (a.kiosk.opensAt ? 'Off hours: the kiosk page shows the closed screen' : 'Closed screen: no policy opens the kiosk again')
             : 'No policy covers this moment');

@@ -737,12 +737,13 @@ function kioskPageLine() {
                 : require('./features/serverControl/control').readModeConfig().mode !== 'auto' ? 'Manual mode' : 'Automatic mode';
             return `🚪 Kiosk page: open now (${why})`;
         }
+        if (state.byAdmin) return '🚪 Kiosk page: closed by an admin (Close kiosk, Manual mode). Start kiosk on the Operating Hours page opens it again.';
         const by = state.closedBy ? ` by the Stop policy "${state.closedBy}"` : '';
         if (state.opensAt) {
             const opens = new Date(state.opensAt).toLocaleString('en-SG', { timeZone: 'Asia/Singapore', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
             return `🚪 Kiosk page: closed now${by || ' (off hours)'}, opens ${opens}`;
         }
-        return `🚪 Kiosk page: closed${by}, and no enabled policy opens it again (Automatic mode). In Server Schedule, switch to Manual mode or switch on a policy.`;
+        return `🚪 Kiosk page: closed${by}, and no enabled policy opens it again (Automatic mode). On the Operating Hours page, switch to Manual mode or switch on a policy.`;
     } catch {
         return '🚪 Kiosk page: could not tell whether it is open (the schedule files could not be read)';
     }
