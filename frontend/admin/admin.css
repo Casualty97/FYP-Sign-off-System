@@ -2189,9 +2189,9 @@ html[data-theme="dark"] #form-management-page, html[data-theme="dark"] #Feedback
 .qr-toggle-text small { font-size: 13px; line-height: 1.45; color: var(--color-dark-gray); }
 
 /* The kiosk's first screen, small (kioskPreview.js): the real kiosk page in a frame as large as this browser window,
-   shrunk to the width of its card. On Kiosk Settings (step 1), Start Screen Text and Feedback QR Code. The dark bezel
-   and the page inside keep their own colours in dark mode (colorScheme.js ADMIN_LIGHT_ONLY). */
-.kp-screen { position: relative; border: 8px solid #1e293b; border-radius: 18px; background: #0f1b17; overflow: hidden; }
+   shrunk to the width of its card. On Kiosk Settings (step 1), Start Screen Text and Feedback QR Code. No device
+   frame around it, only rounded corners. The page inside keeps its own colours in dark mode (colorScheme.js ADMIN_LIGHT_ONLY). */
+.kp-screen { position: relative; border-radius: 10px; background: #0f1b17; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18); overflow: hidden; }
 /* a small preview is a button: a click opens the whole page full size (the window below) */
 .kp-screen[role="button"] { cursor: zoom-in; }
 .kp-screen[role="button"]:focus-visible, .kp-big:focus-visible { outline: 3px solid var(--l3-focus); outline-offset: 3px; }

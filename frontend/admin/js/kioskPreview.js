@@ -249,9 +249,11 @@ function kioskBigFit() {
     const big = kioskBig;
     if (!big || !big.open) return;
     const style = getComputedStyle(big.body);
-    const bezel = 16; // the 8 px border of .kp-screen, on both sides
-    const roomW = big.body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - bezel;
-    const roomH = big.body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - bezel;
+    const edge = getComputedStyle(big.screen); // a border of .kp-screen, if the stylesheet gives it one
+    const edgeW = parseFloat(edge.borderLeftWidth) + parseFloat(edge.borderRightWidth);
+    const edgeH = parseFloat(edge.borderTopWidth) + parseFloat(edge.borderBottomWidth);
+    const roomW = big.body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - edgeW;
+    const roomH = big.body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - edgeH;
     if (roomW <= 0 || roomH <= 0) return;
     const { width, height } = kioskPreviewSize();
     kioskPreviewScale(big, Math.min(1, roomW / width, roomH / height));
