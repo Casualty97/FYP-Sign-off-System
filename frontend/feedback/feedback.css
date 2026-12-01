@@ -1164,6 +1164,11 @@ textarea::placeholder {
     transform: translateY(-3px) scale(1.04);
 }
 
+.face-filter-art {
+    width: 64px;
+    height: 37px;
+}
+
 .face-filter-preview {
     position: relative;
     display: grid;
@@ -1585,6 +1590,37 @@ textarea::placeholder {
     margin: 0 auto 12px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
+
+/*zihan start*/
+/* Frame thumbnail in the theme picker (replaces the plain colour box) */
+.theme-thumb {
+    width: 100%;
+    margin: 0 auto 12px;
+    border-radius: 10px;
+    overflow: hidden;
+    position: relative;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    /* Soft backdrop so the see-through middle of a frame looks like a photo area */
+    background: linear-gradient(135deg, #cbd5e1, #e2e8f0);
+}
+
+.theme-thumb.is-landscape { aspect-ratio: 16 / 9; }
+.theme-thumb.is-portrait  { aspect-ratio: 4 / 5; max-width: 90px; }
+
+.theme-thumb img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+/* Image failed to load: fall back to the old coloured box */
+.theme-thumb.thumb-failed {
+    background: var(--thumb-color, #10b981);
+}
+
+/*zihan end*/
 
 .theme-name {
     font-size: 14px;
@@ -5042,3 +5078,550 @@ textarea::placeholder {
         padding: 16px;
     }
 }
+
+/* background picker css done by zihan */
+/* Virtual background picker (camera page). Looks like the frame picker on the style page. */
+.background-panel {
+    margin: 14px 0;
+}
+
+.background-selector {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 15px;
+    margin-bottom: 10px;
+}
+
+.background-card {
+    display: block;
+    width: 100%;
+    background: #f8fafc;
+    border: 2px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    text-align: center;
+    font: inherit;
+    color: inherit;
+}
+
+.background-card.active {
+    background: #ecfdf5;
+    border-color: #10b981;
+    box-shadow: 0 8px 25px rgba(16, 185, 129, 0.15);
+}
+
+.background-thumb {
+    display: block;
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    margin: 0 auto 10px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: linear-gradient(135deg, #cbd5e1, #e2e8f0);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.background-thumb.none {
+    display: grid;
+    place-items: center;
+    font-size: 28px;
+}
+
+.background-thumb img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.background-thumb.thumb-failed {
+    background: linear-gradient(135deg, #94a3b8, #64748b);
+}
+
+.background-name {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    color: #1e293b;
+}
+
+.background-hint {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: #64748b;
+    text-align: center;
+}
+
+.background-status {
+    min-height: 16px;
+    margin: 4px 0 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f766e;
+    text-align: center;
+}
+
+/* ESG pledge dropdown (pledge page) */
+.pledge-select {
+    width: 100%;
+    padding: 14px 16px;
+    font: inherit;
+    font-size: 16px;
+    border: 2px solid #e2e8f0;
+    border-radius: 12px;
+    background: #ffffff;
+    color: #1e293b;
+}
+
+.pledge-select:focus {
+    outline: none;
+    border-color: #667eea;
+    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.2);
+}
+
+.pledge-preview {
+    margin-top: 12px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: #f8fafc;
+    border: 2px solid #e2e8f0;
+}
+
+.pledge-preview-category {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    color: #ffffff;
+    background: #64748b;
+}
+
+.pledge-preview-category.environmental { background: #15803d; }
+.pledge-preview-category.social { background: #b45309; }
+.pledge-preview-category.governance { background: #2563eb; }
+
+.pledge-preview-text {
+    margin: 10px 0 6px;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.5;
+    color: #1e293b;
+}
+
+.pledge-preview-focus {
+    display: block;
+    color: #64748b;
+}
+
+/* ESG pledge picker: three dropdowns, one per ESG group, each with its colour on the side.
+   Choosing a pledge in one clears the other two, so only one can be chosen. */
+.pledge-pick-hint {
+    display: block;
+    margin: 2px 0 10px;
+    color: #64748b;
+}
+
+.pledge-esg-list {
+    display: grid;
+    gap: 12px;
+}
+
+.pledge-esg-row {
+    --esg-colour: #64748b;
+    --esg-tint: #f8fafc;
+    display: grid;
+    grid-template-columns: minmax(120px, 170px) 1fr;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 14px 12px 16px;
+    background: #ffffff;
+    border: 2px solid #e2e8f0;
+    border-left: 10px solid var(--esg-colour);
+    border-radius: 12px;
+    transition: opacity 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
+}
+
+.pledge-esg-row.environmental { --esg-colour: #15803d; --esg-tint: #f0fdf4; }
+.pledge-esg-row.social { --esg-colour: #b45309; --esg-tint: #fff7ed; }
+.pledge-esg-row.governance { --esg-colour: #2563eb; --esg-tint: #eff6ff; }
+
+.pledge-esg-label {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--esg-colour);
+}
+
+.pledge-category-select {
+    width: 100%;
+    padding: 12px 14px;
+    font: inherit;
+    font-size: 16px;
+    border: 2px solid #e2e8f0;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #1e293b;
+}
+
+.pledge-category-select:focus {
+    outline: none;
+    border-color: var(--esg-colour);
+    box-shadow: 0 0 0 3px var(--esg-tint);
+}
+
+/* The row that holds the choice is tinted, the other two fade back */
+.pledge-esg-row.chosen {
+    background: var(--esg-tint);
+    border-color: var(--esg-colour);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.08);
+}
+
+.pledge-esg-list.has-choice .pledge-esg-row:not(.chosen) {
+    opacity: 0.55;
+}
+
+.pledge-loading,
+.pledge-unavailable {
+    margin: 0;
+    color: #64748b;
+}
+
+@media (max-width: 560px) {
+    .pledge-esg-row {
+        grid-template-columns: 1fr;
+        gap: 8px;
+    }
+}
+
+
+.pledge-preview [hidden] { display: none; }
+.pledge-selected-list { margin: 0; padding: 0; list-style: none; }
+.pledge-selected-list li { display: flex; justify-content: space-between; align-items: start; gap: 12px; padding: 8px 0; }
+.pledge-selected-copy { min-width: 0; overflow-wrap: anywhere; }
+.pledge-selected-copy p { margin: 6px 0 0; line-height: 1.5; }
+.pledge-selected-list li + li { border-top: 1px solid #e2e8f0; }
+.pledge-selected-list button { flex-shrink: 0; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #334155; cursor: pointer; }
+
+
+/* Confirmation review */
+#confirmation-page .confirmation-card { text-align: left; }
+.confirmation-card .review-header { margin: 0 0 20px; }
+.confirmation-card .review-header .consent-title {
+    margin: 0 0 6px;
+    font-size: clamp(1.6rem, 4vw, 2.4rem);
+    line-height: 1.15;
+    text-align: left;
+}
+.confirmation-card .review-header .consent-description { margin: 0; text-align: left; }
+.confirmation-card .review-panel {
+    min-width: 0;
+    margin: 0;
+    padding: clamp(16px, 3vw, 24px);
+    border: 1px solid #d4e4d9;
+    border-radius: 16px;
+    background: #fff;
+    color: #17382b;
+}
+.confirmation-card .review-pledges { background: #f1f8f3; border-inline-start: 4px solid #43805a; }
+.review-pledges h3 { margin: 0 0 12px; font-size: 1.05rem; }
+.review-pledges ul { display: grid; gap: 8px; margin: 0; padding-inline-start: 1.25rem; }
+.review-pledges li { padding-inline-start: 4px; line-height: 1.55; overflow-wrap: anywhere; }
+.review-pledges li::marker { color: #388255; }
+.review-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr); gap: 14px; margin-top: 14px; align-items: start; }
+.review-field + .review-field { margin-top: 12px; }
+.review-field dt { color: #52685c; font-size: 0.86rem; }
+.review-field dd { margin: 3px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.review-photo-note { margin: 14px 0 0; color: #52685c; font-size: 0.85rem; }
+.confirmation-card [hidden] { display: none; }
+.review-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; margin-top: 20px; }
+#confirmation-page .review-actions button { min-width: 0; min-height: 48px; margin: 0; }
+@media (max-width: 540px) {
+    .review-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* RP Xperience Centre visitor flow */
+:root {
+    --experience-forest: #10392d;
+    --experience-moss: #224d3d;
+    --experience-lime: #c4ee83;
+    --experience-paper: #fffefa;
+}
+
+:is(#land-page-no-qrcode, #land-page-qrcode) .card {
+    background:
+        linear-gradient(112deg, rgba(9, 41, 32, .98) 8%, rgba(16, 57, 45, .93) 55%, rgba(17, 64, 49, .72)),
+        url('/assets/static/rpPicture.jpg') center / cover !important;
+    border-color: rgba(213, 245, 176, .32) !important;
+    border-radius: 28px !important;
+    box-shadow: 0 26px 75px rgba(9, 39, 30, .32) !important;
+}
+:is(#land-page-no-qrcode, #land-page-qrcode) .card::before {
+    height: 4px;
+    background: linear-gradient(90deg, #c4ee83, #4fb18c 60%, transparent) !important;
+}
+:is(#land-page-no-qrcode, #land-page-qrcode) h1 {
+    color: #fafff3 !important;
+    -webkit-text-fill-color: #fafff3 !important;
+    background: none !important;
+    letter-spacing: -.045em;
+    text-wrap: balance;
+}
+:is(#land-page-no-qrcode, #land-page-qrcode) :is(.brand-text, .subtitle) { color: #e1f1e6 !important; }
+:is(#land-page-no-qrcode, #land-page-qrcode) .cta-button {
+    background: var(--experience-lime) !important;
+    color: var(--experience-forest) !important;
+    box-shadow: 0 10px 30px rgba(10, 31, 21, .32) !important;
+}
+
+:is(.consent-card, .feedback-form-card, .photo-card, .style-card) {
+    border-radius: 26px !important;
+    background: var(--experience-paper) !important;
+}
+:is(.consent-card, .feedback-form-card, .photo-card, .style-card)::before {
+    background: linear-gradient(90deg, #125640, #66a86c 66%, #c4ee83) !important;
+}
+:is(.consent-card, .feedback-form-card, .photo-card, .style-card) .consent-title {
+    letter-spacing: -.035em;
+    text-wrap: balance;
+}
+.consent-icon { border-radius: 19px !important; }
+.step-progress {
+    background: #edf6ed;
+    border-radius: 16px;
+    margin-bottom: 20px;
+}
+.progress-step.active .progress-dot {
+    background: var(--experience-forest);
+    box-shadow: 0 0 0 4px #c4ee83;
+}
+:is(.consent-button, .secondary-button, .skip-pledge-button) { border-radius: 13px !important; }
+:is(.feedback-form, .details-form) :is(input, textarea, select):focus-visible,
+:is(.cta-button, .consent-button, .secondary-button, .skip-pledge-button):focus-visible {
+    outline: 3px solid #478467;
+    outline-offset: 3px;
+}
+.pledge-esg-row { border-radius: 16px; }
+.pledge-esg-label { color: var(--esg-colour) !important; }
+.pledge-category-select { min-width: 0; min-height: 48px; }
+:is(.face-filter-card, .background-card, .overlay-option) { border-radius: 14px; }
+
+#confirmation-page .review-header {
+    padding: clamp(20px, 5vw, 35px);
+    border-radius: 19px;
+    background:
+        radial-gradient(ellipse at 95% 0%, rgba(163, 232, 133, .26), transparent 60%),
+        linear-gradient(120deg, var(--experience-forest), var(--experience-moss));
+}
+#confirmation-page .review-header .consent-title { color: #fafff3 !important; }
+#confirmation-page .review-header .consent-description { color: #d9eee0 !important; }
+.confirmation-card .review-pledges {
+    background: #edf5ee;
+    border: 1px solid #d5e4d7;
+}
+.confirmation-card .review-pledges ul { padding: 0; list-style: none; }
+.confirmation-card .review-pledges li {
+    padding: 11px 14px;
+    background: #fff;
+    border-inline-start: 4px solid var(--review-pledge-accent, #4a8061);
+    border-radius: 9px;
+}
+.review-pledges li[data-category="environmental"] { --review-pledge-accent: #15803d; }
+.review-pledges li[data-category="social"] { --review-pledge-accent: #b45309; }
+.review-pledges li[data-category="governance"] { --review-pledge-accent: #2563eb; }
+.confirmation-card .review-grid .review-panel { background: #f8faf6; }
+#confirmation-page .review-actions .consent-button {
+    background: var(--experience-forest) !important;
+}
+.kiosk-finish-mark {
+    display: grid;
+    place-items: center;
+    width: 74px;
+    height: 74px;
+    margin: 0 auto 18px;
+    border-radius: 24px;
+    background: var(--experience-lime);
+    color: var(--experience-forest);
+    font-size: 34px;
+    font-weight: 900;
+    box-shadow: 0 8px 28px rgba(68, 115, 53, .22);
+}
+#thankyou-page #thankyou-message { margin: 12px auto 24px !important; max-width: 45ch; }
+#thankyou-page .celebration-moment { border-radius: 22px; overflow: hidden; }
+
+@media (max-width: 540px) {
+    :is(#land-page-no-qrcode, #land-page-qrcode) .card,
+    :is(.consent-card, .feedback-form-card, .photo-card, .style-card) { border-radius: 20px !important; }
+    .review-actions { grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); }
+}
+
+/* Visitor landing alignment and distinct layouts for the three form steps. */
+:is(#land-page-no-qrcode, #land-page-qrcode) .left-section {
+    min-width: 0;
+    --landing-action-width: min(100%, max(var(--start-button-width, 280px), var(--pledgeboard-button-width, 600px)));
+}
+:is(#land-page-no-qrcode, #land-page-qrcode) .landing-visitor-count {
+    width: var(--landing-action-width);
+    margin: 24px 0 18px;
+    background: #e8f4e9;
+    border: 1px solid #b7d9bd;
+    border-radius: 15px;
+    box-sizing: border-box;
+}
+:is(#land-page-no-qrcode, #land-page-qrcode) :is(#start-feedback-btn, #start-feedback-btn-qrcode, #view-pledgeboards-btn, #view-pledgeboards-btn-qrcode) {
+    display: flex;
+    width: var(--landing-action-width) !important;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+:is(#land-page-no-qrcode, #land-page-qrcode) .pledgeboard-button {
+    border: 1px solid #719b86 !important;
+    background: #1c4c3a !important;
+    border-radius: 13px !important;
+    box-shadow: none !important;
+}
+:is(#land-page-no-qrcode, #land-page-qrcode) .pledgeboard-button:hover {
+    background: #28634c !important;
+}
+
+:is(#details-page, #feedback-page, #pledge-page) .experience-step {
+    width: min(100%, 940px) !important;
+    padding: clamp(16px, 3.5vw, 36px) !important;
+    text-align: left;
+}
+:is(#details-page, #feedback-page, #pledge-page) .experience-step::before {
+    position: absolute;
+    inset: 0 0 auto;
+    margin: 0 !important;
+}
+.experience-step .step-progress {
+    grid-column: 1 / -1;
+    margin: 0 0 18px;
+}
+.experience-step-heading {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: clamp(14px, 3vw, 24px);
+    min-width: 0;
+    overflow: hidden;
+    padding: clamp(18px, 3.8vw, 34px);
+    margin-bottom: 20px;
+    border-radius: 18px;
+    background: var(--experience-forest);
+}
+.experience-step-heading .consent-icon {
+    flex: 0 0 auto;
+    width: 58px;
+    height: 58px;
+    margin: 0 !important;
+    box-shadow: none;
+    background: #286049 !important;
+}
+.experience-step-heading .consent-icon svg { width: 40px; height: 40px; }
+.experience-step-heading .consent-title {
+    margin: 0 0 8px;
+    font-size: clamp(1.65rem, 4vw, 2.55rem);
+    color: #fafff3 !important;
+    text-align: left;
+}
+.experience-step-heading .consent-description {
+    margin: 0;
+    color: #dceee2 !important;
+    line-height: 1.45;
+    text-align: left;
+}
+.experience-step-copy { min-width: 0; }
+.experience-step--details .experience-step-heading {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    min-height: 260px;
+    background:
+        linear-gradient(180deg, rgba(16, 57, 45, .34), #10392d 87%),
+        url('/assets/static/rpPicture.jpg') center / cover;
+}
+.experience-step--details .details-form {
+    align-content: start;
+    padding: clamp(14px, 2.8vw, 24px);
+    border: 1px solid #d8e5d9;
+    border-radius: 18px;
+    background: #f3f8f1;
+}
+.experience-step--feedback .experience-step-heading {
+    background: radial-gradient(ellipse at 100% 0, #457e5e, transparent 64%), #10392d;
+}
+.experience-step--feedback .question-group {
+    border-inline-start: 4px solid #78aa80;
+    border-radius: 15px;
+    box-shadow: none;
+}
+.experience-step--feedback .rating-buttons {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.experience-step--feedback .rating-btn { min-width: 0; padding-inline: 3px; }
+.experience-step--pledge .experience-step-heading {
+    background: linear-gradient(110deg, #10392d 20%, #285b44);
+}
+.experience-step--pledge .pledge-esg-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
+    border-left-width: 2px;
+    border-top: 4px solid var(--esg-colour);
+    background: var(--esg-tint);
+}
+.experience-step--pledge .pledge-category-select { text-overflow: ellipsis; }
+.experience-form-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+}
+.experience-form-actions > button { width: 100%; min-width: 0; margin: 0 !important; }
+@media (min-width: 760px) {
+    #details-page .experience-step--details {
+        display: grid;
+        grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+        column-gap: 20px;
+    }
+    .experience-step--details .experience-step-heading { margin-bottom: 0; }
+    .experience-step--pledge .pledge-esg-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+    :is(#land-page-no-qrcode, #land-page-qrcode) .left-section {
+        --landing-action-width: min(100%, max(var(--start-button-mobile-width, 210px), var(--pledgeboard-button-mobile-width, 450px)));
+    }
+}
+@media (max-width: 540px) {
+    .experience-step--details .experience-step-heading { min-height: 175px; }
+    .experience-step-heading .consent-icon { width: 44px; height: 44px; }
+    .experience-step-heading .consent-icon svg { width: 30px; height: 30px; }
+    .experience-form-actions .consent-button { grid-column: 1 / -1; }
+}
+
+.experience-step--feedback .experience-step-heading { flex-wrap: wrap; }
+.experience-step--feedback .experience-step-copy { flex: 1 1 220px; }
+.feedback-skip-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-inline-start: auto;
+    min-height: 44px;
+    padding: 8px 14px;
+    border: 1px solid #8ab6a0;
+    border-radius: 10px;
+    background: #214f3e;
+    color: #fafff3;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+.feedback-skip-action:hover { background: #306c54; }
+.feedback-skip-action:focus-visible { outline: 3px solid #c4ee83; outline-offset: 3px; }

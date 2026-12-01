@@ -7943,6 +7943,46 @@ html[data-theme="dark"] #incidents-card .inc-chart-tag.is-band { color: #4ade80;
 .hw-custom-hint.is-error, .health-rename .ui-help.is-error { color: #b91c1c; }
 .ui-input[aria-invalid="true"] { border-color: #dc2626; }
 .ui-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15); }
+.health-battery { display: grid; gap: 4px; min-width: 108px; max-width: 150px; }
+.health-battery-label { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.health-battery-label strong { font-variant-numeric: tabular-nums; }
+.health-battery-label .ui-muted { font-size: 0.8rem; }
+.health-battery-meter { width: 100%; height: 9px; }
+
+.health-remove-dialog #health-remove-name { overflow-wrap: anywhere; }
+#health-tablets [data-tablet-swipe] {
+    --tablet-action-width: 104px;
+    position: relative;
+    touch-action: pan-y;
+    cursor: grab;
+    transition: transform 170ms ease;
+}
+#health-tablets [data-tablet-swipe]:active { cursor: grabbing; }
+#health-tablets .health-device-swiped { transform: translateX(calc(-1 * var(--tablet-action-width))); }
+.health-row-remove {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: var(--tablet-action-width);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    visibility: hidden;
+    border: 0;
+    background: #b91c1c;
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    transition: right 170ms ease;
+}
+.health-device-swiped .health-row-remove { right: calc(-1 * var(--tablet-action-width)); visibility: visible; }
+.health-row-remove:hover { background: #991b1b; }
+.health-row-remove:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+@media (prefers-reduced-motion: reduce) {
+    #health-tablets [data-tablet-swipe], .health-row-remove { transition: none; }
+}
 .health-device-cell { display: flex; align-items: center; gap: 6px; }
 .health-device-text { min-width: 0; }
 .health-rename-btn { width: 28px; height: 28px; flex-shrink: 0; color: var(--color-muted); }

@@ -24,18 +24,51 @@
         deviceId = 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     }
 
+    let battery = null;
+    let sending = false;
+    let pending = false;
+
     async function heartbeat() {
-        try {
-            await fetch('/api/health/heartbeat', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ deviceId, page: location.pathname.replace(/^\//, '').slice(0, 40) || 'feedback' }),
-                keepalive: true
-            });
-        } catch { /* the server is away; try again next minute */ }
+        if (sending) {
+            pending = true;
+            return;
+        }
+        sending = true;
+        do {
+            pending = false;
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            try {
+                await fetch('/api/health/heartbeat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        deviceId,
+                        page: location.pathname.replace(/^\//, '').slice(0, 40) || 'feedback',
+                        batteryLevel: Number.isFinite(battery?.level) ? Math.round(battery.level * 100) : null,
+                        charging: battery?.charging ?? null
+                    }),
+                    keepalive: true,
+                    signal: controller.signal
+                });
+            } catch { /* The next scheduled heartbeat retries. */ }
+            finally { clearTimeout(timeout); }
+        } while (pending);
+        sending = false;
     }
 
-    heartbeat();
+    async function startBatteryReporting() {
+        if (typeof navigator.getBattery !== 'function') return;
+        try {
+            battery = await navigator.getBattery();
+            battery.addEventListener('levelchange', heartbeat);
+            battery.addEventListener('chargingchange', heartbeat);
+            void heartbeat();
+        } catch { /* Heartbeats continue when battery access is unavailable. */ }
+    }
+
+    void heartbeat();
+    void startBatteryReporting();
     setInterval(heartbeat, 60000);
 
     // ---------------------------------------------------------------- 2. offline, closed, and back by itself
@@ -61,7 +94,8 @@
         window.addEventListener(type, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
     });
     // the page stops its own timer while a visit is being sent: that visitor is still here
-    const sending = () => document.body.classList.contains('submitting-feedback');
+    // (named submitting, not sending: the heartbeat above keeps its own flag called sending)
+    const submitting = () => document.body.classList.contains('submitting-feedback');
 
     // "at 9:00 am", "tomorrow at 9:00 am", "on Mon 23 Nov at 9:00 am"
     function when(iso) {
@@ -113,7 +147,7 @@
 
     function decide() {
         const now = Date.now();
-        const idle = now - lastTouch >= IDLE_MS && !sending();
+        const idle = now - lastTouch >= IDLE_MS && !submitting();
         let next = ASK_MS;
 
         if (now - lastAnswer >= AWAY_MS) {

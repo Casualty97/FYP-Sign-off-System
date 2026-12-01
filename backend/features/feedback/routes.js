@@ -666,7 +666,8 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         const parameterConfig = parametersConfigStore.readParametersConfig();
         const featureFlags = parameterConfig.featureFlags || {};
         const validationRules = parameterConfig.validationRules || {};
-        const validation = validateFeedbackSubmission(requestBody, validationRules, featureFlags);
+        const { pledgePresets = [], allowMultiplePledges = false } = parameterConfig.contentSettings || {};
+        const validation = validateFeedbackSubmission(requestBody, validationRules, featureFlags, pledgePresets, allowMultiplePledges === true);
 
         if (!validation.valid) {
             return res.status(400).json({
@@ -676,9 +677,8 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             });
         }
 
-          // A visitor cannot skip the pledge while the pledge step is on, so the flag only counts when it is off.
-        const pledgeStepSkipped = Boolean(userData.pledgeSkipped) && featureFlags.pledgeEnabled === false;
-        const normalizedPledgeTopics = pledgeStepSkipped ? [] : normalizePledgeTopics(userData);
+        // The pledge is always required, so topics are always read from the submission (zihan)
+        const normalizedPledgeTopics = normalizePledgeTopics(userData);
         userData.pledgeTopics = normalizedPledgeTopics;
         userData.pledgeTopic = normalizedPledgeTopics[0] || '';
 
@@ -1383,6 +1383,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
             likedFeedback: userData.q2,
             improvementFeedback: userData.q3,
             pledge: userData.pledge,
+            pledgePresetIds: userData.pledgePresetIds,
             pledgeTopic: userData.pledgeTopic || null,
             pledgeTopics: Array.isArray(userData.pledgeTopics) ? userData.pledgeTopics : normalizePledgeTopics(userData),
             badgeKeys: emailService.determineBadgeKeys(userData),
