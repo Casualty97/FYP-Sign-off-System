@@ -5625,3 +5625,17 @@ textarea::placeholder {
 }
 .feedback-skip-action:hover { background: #306c54; }
 .feedback-skip-action:focus-visible { outline: 3px solid #c4ee83; outline-offset: 3px; }
+
+/* <Jun Kai start> */
+/* The start page with the QR code has two columns: the text and the QR panel. White panel width (Kiosk Settings) is
+   the width of the text part there, so the card is wider by the gap and the QR column. Without this the card kept the
+   panel width and the text column was squeezed to a few words per line. Below 969px the two parts stack (the Tablet
+   rule for .card above) and the card keeps the panel width. */
+@media (min-width: 969px) {
+    #land-page-qrcode .card {
+        width: min(calc(var(--landing-panel-width, 600px) + 400px), calc(100vw - 40px)) !important;
+        max-width: none !important;
+        grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+    }
+}
+/* <Jun Kai end> */
