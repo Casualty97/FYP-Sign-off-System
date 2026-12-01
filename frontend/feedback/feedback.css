@@ -4498,13 +4498,14 @@ textarea::placeholder {
 /* Interactive RP teddy bear companion - changes made by nick */
 .rp-bear-companion {
     position: fixed;
-    right: clamp(12px, 2.5vw, 30px);
+    right: clamp(18px, 3vw, 30px);
     bottom: clamp(12px, 2.5vw, 28px);
     z-index: 9500;
     display: grid;
-    justify-items: end;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
     gap: 10px;
-    width: 198px;
+    width: min(220px, 52vw);
     padding: 0;
     border: 0;
     background: transparent;
@@ -4544,7 +4545,7 @@ textarea::placeholder {
 .rp-bear-guide::after {
     content: '';
     position: absolute;
-    right: 24px;
+    left: calc(50% - 7px);
     bottom: -7px;
     width: 14px;
     height: 14px;
@@ -5016,9 +5017,8 @@ textarea::placeholder {
     }
 
     .rp-bear-companion {
-        right: 10px;
+        right: 16px;
         bottom: 10px;
-        width: 150px;
         transform: scale(0.9);
         transform-origin: right bottom;
     }
