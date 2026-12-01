@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 131967)
-Total output lines: 5560
-
 <!-- Owner: Role 3, Jun Kai (page shell; each section belongs to the role that owns the matching js file). Previous team: Preti (74), Yu Kang (23), XY (Xuanyang) (22), Caeden (14), Bernissa (12), Nick (10), Nadhirah (2), Zah (1). -->
 <!--
   XY CHANGE SUMMARY (DONE BY XY)
@@ -1936,7 +1933,1727 @@ Total output lines: 5560
                                     </div>
                                     <div>
                                         <label for="tree3d-titlePosition" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">Position</label>
-                                        <select id="tree3d-titlePosition" style="width:100%; padding:6px 8px; border:…36967 tokens truncated…-label">
+                                        <select id="tree3d-titlePosition" style="width:100%; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                                            <option value="auto" selected>Automatic (top centre; top left on the wall)</option>
+                                            <option value="top-left">Top Left</option>
+                                            <option value="top-center">Top Center</option>
+                                            <option value="top-right">Top Right</option>
+                                            <option value="bottom-left">Bottom Left</option>
+                                            <option value="bottom-center">Bottom Center</option>
+                                            <option value="bottom-right">Bottom Right</option>
+                                        </select>
+                                    </div>
+                                    <div style="grid-column: 1 / -1;">
+                                        <label for="tree3d-titleText" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">Title Text</label>
+                                        <input type="text" id="tree3d-titleText" value="ESG Tree" maxlength="80"
+                                            style="width:30%; min-width:240px; height:40px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                                    </div>
+                                    <div style="grid-column: 1 / -1;">
+                                        <label for="tree3d-subtitleText" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">Subtitle Text</label>
+                                        <input type="text" id="tree3d-subtitleText" value="Terminalia catappa · A living river valley" maxlength="160"
+                                            style="width:30%; min-width:240px; height:40px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="tree-parameters-tab" class="tree-tab-content">
+                        <div class="tree-adjustment-section" data-treeadj-fold="canopy">
+                        <div class="section-header">
+                            <h3>Digital Tree Visualization Parameters</h3>
+                            <p class="section-description">Configure leaf placement and animation settings</p>
+
+                            <div class="parameter-actions">
+                                <button class="btn-primary" onclick="saveParameters()">
+                                    Save All Changes
+                                </button>
+                                <button class="btn-secondary" onclick="loadParameters()">
+                                    Reload
+                                </button>
+                            </div>
+                        </div>
+                        <div id="treeadj-body-canopy" class="section-body">
+
+                        <div class="form-group">
+                            <label for="param-ovalWidth">Leaf Canopy Width (pixels)</label>
+                            <input type="number" id="param-ovalWidth" min="100" max="2000" step="10" placeholder="850">
+                            <small class="text-muted">Width of the area where leaves can appear</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-ovalHeight">Leaf Canopy Height (pixels)</label>
+                            <input type="number" id="param-ovalHeight" min="50" max="1000" step="10" placeholder="300">
+                            <small class="text-muted">Height of the area where leaves can appear</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-ovalTopOffset">Canopy Top Offset (pixels)</label>
+                            <input type="number" id="param-ovalTopOffset" min="-500" max="500" step="10" placeholder="-100">
+                            <small class="text-muted">Vertical position adjustment (negative = move up)</small>
+                        </div>
+
+                        <div class="divider"></div>
+
+                        <div class="form-group">
+                            <label for="param-leafRefreshInterval">Leaf Refresh Interval (milliseconds)</label>
+                            <input type="number" id="param-leafRefreshInterval" min="5000" max="120000" step="1000" placeholder="30000">
+                            <small class="text-muted">How often the tree updates (30000 = 30 seconds)</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-leafOpacity">Leaf Opacity (0-1)</label>
+                            <input type="number" id="param-leafOpacity" min="0" max="1" step="0.1" placeholder="0.9">
+                            <small class="text-muted">Transparency of leaf elements (1 = fully opaque)</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-leafAnimationDuration">Leaf Animation Duration (milliseconds)</label>
+                            <input type="number" id="param-leafAnimationDuration" min="100" max="5000" step="100" placeholder="500">
+                            <small class="text-muted">Duration of leaf appearance animation</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-leafShowcaseSeconds">Time at the Bottom Middle (seconds)</label>
+                            <input type="number" id="param-leafShowcaseSeconds" min="0" max="30" step="1" placeholder="12">
+                            <small class="text-muted">A new feedback's leaf shows at the bottom middle of the screen this long before flying to the tree, for example 10 to 15 seconds (0 = flies at once; empty = 12). Shared with the 3D tree: one setting for both trees.</small>
+                        </div>
+
+                        <div class="divider"></div>
+
+                        <div class="form-group">
+                            <label for="param-leafFallThreshold">Maximum Visible Leaves</label>
+                            <input type="number" id="param-leafFallThreshold" min="1" max="500" step="1" placeholder="15">
+                            <small class="text-muted">Keep this many live leaves in all, at every growth stage; when a new leaf exceeds the limit, the oldest falls first</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-leafFallDuration">Leaf Fall Duration (milliseconds)</label>
+                            <input type="number" id="param-leafFallDuration" min="500" max="10000" step="100" placeholder="4200">
+                            <small class="text-muted">How long the falling animation takes</small>
+                        </div>
+
+                        <div class="divider"></div>
+
+                        <div class="parameter-field-heading">
+                            <h4>Badge Leaf Styling</h4>
+                            <p>These settings control badge-coloured leaves on the public tree, pulse display, and feedback celebration animation.</p>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-sharedLeafScale">Shared Leaf Size</label>
+                            <div class="range-control">
+                                <input type="range" id="param-sharedLeafScale" min="0.4" max="2" step="0.05" value="1">
+                                <output id="param-sharedLeafScaleValue">1.00x</output>
+                            </div>
+                            <small class="text-muted">The same scale is saved to normal green leaves and badge-coloured leaves so both change together.</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="param-tintDurationHours">A leaf stays light for</label>
+                            <div style="display:flex; gap:8px; align-items:center;">
+                                <input type="number" id="param-tintDurationHours" min="1" max="10080" step="1" value="24" style="width:110px;">
+                                <select id="param-tintDurationUnit" aria-label="Minutes or hours" style="width:auto; flex:0 0 auto;">
+                                    <option value="minutes">minutes</option>
+                                    <option value="hours" selected>hours</option>
+                                </select>
+                            </div>
+                            <small class="text-muted">On the 2D tree, a new feedback's leaf starts in a light shade of its badge colour and turns to a dark shade of it after this long, so older leaves stand out. Any time up to 7 days, for example 1 minute, 30 minutes or 24 hours. The 3D tree has its own, "A leaf stays light for" in 3D Leaf Adjustments.</small>
+                        </div>
+
+                        <div class="badge-leaf-style-grid">
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="feedback-completer"></span>
+                                <span><strong>Feedback Contributor</strong><small>Default feedback leaf</small></span>
+                                <input type="color" id="badge-leaf-color-feedback-completer" value="#4a7c59">
+                            </label>
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="climate-champion"></span>
+                                <span><strong>Climate Champion</strong><small>Climate action badge leaf</small></span>
+                                <input type="color" id="badge-leaf-color-climate-champion" value="#0f766e">
+                            </label>
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="renewable-innovator"></span>
+                                <span><strong>Renewable Innovator</strong><small>Clean energy badge leaf</small></span>
+                                <input type="color" id="badge-leaf-color-renewable-innovator" value="#f59e0b">
+                            </label>
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="sustainable-living-advocate"></span>
+                                <span><strong>Sustainable Living Advocate</strong><small>Sustainable lifestyle badge leaf</small></span>
+                                <input type="color" id="badge-leaf-color-sustainable-living-advocate" value="#16a34a">
+                            </label>
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="ocean-guardian"></span>
+                                <span><strong>Ocean Guardian</strong><small>Ocean conservation badge leaf</small></span>
+                                <input type="color" id="badge-leaf-color-ocean-guardian" value="#0284c7">
+                            </label>
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="governance-guardian"></span>
+                                <span><strong>Governance Guardian</strong><small>Ethics and governance badge leaf</small></span>
+                                <input type="color" id="badge-leaf-color-governance-guardian" value="#7c3aed">
+                            </label>
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="social-champion"></span>
+                                <span><strong>Social Champion</strong><small>Community impact badge leaf</small></span>
+                                <input type="color" id="badge-leaf-color-social-champion" value="#d97706">
+                            </label>
+                            <!-- Several pledge topics chosen by one visitor: brown by default (Owner: Role 2, Wei Jie) -->
+                            <label class="badge-leaf-style-card">
+                                <span class="badge-leaf-preview" data-preview-badge-leaf="multi-pledge"></span>
+                                <span><strong>Multiple pledges</strong><small>A visitor who chose several pledge topics (brown by default)</small></span>
+                                <input type="color" id="badge-leaf-color-multi-pledge" value="#8b5a2b">
+                            </label>
+                        </div>
+                            </div>
+                        </div>
+                    </div>
+                        </div>
+                        <!-- <Jun Kai start> Tree Settings preview (Tree Adjustment B, admin/js/treeAdjustment.js): the tree with the
+                             changes that are not saved yet. The 3D frame is Wei Jie's 3D View & Zoom preview, moved here, so his
+                             zoom and snapshot buttons work on it; the 2D frame shows the 2D tree. -->
+                        <aside class="treeadj-preview ui-card" id="treeadj-preview" aria-labelledby="treeadj-preview-title">
+                            <div class="treeadj-preview-head">
+                                <div>
+                                    <h3 id="treeadj-preview-title">Preview</h3>
+                                    <div class="treeadj-preview-sub" id="treeadj-preview-sub">The 2D tree with your changes, saved or not</div>
+                                </div>
+                                <a class="ui-btn ui-btn-secondary" id="treeadj-open-tree" href="/tree" target="_blank" rel="noopener" data-tree-tab="rpx-tree">Open the tree</a>
+                            </div>
+                            <div class="treeadj-screen ui-light-only" id="treeadj-screen" data-kind="2d" data-state="idle">
+                                <iframe id="treeadj-frame-2d" class="treeadj-frame" title="Preview of the 2D tree" tabindex="-1" aria-hidden="true" src="about:blank"></iframe>
+                                <div class="view3d-frame-box">
+                                    <iframe id="tree3d-viewFrame" class="view3d-frame" title="3D tree view preview" hidden></iframe>
+                                    <button type="button" class="btn-primary view3d-open" id="tree3d-viewOpen" onclick="openTree3dViewEditor()">Show 3D preview</button>
+                                </div>
+                                <div class="treeadj-screen-note" id="treeadj-screen-note">Loading the tree</div>
+                            </div>
+                            <div class="ui-note treeadj-changes" id="treeadj-changes" role="status" aria-live="polite">No unsaved changes.</div>
+                        </aside>
+                        <!-- <Jun Kai end> -->
+                    </div>
+                </div>
+
+
+                <!-- Pledgeboard Page (DONE BY PRETI)-->
+                <div id="pledgeboard-page" class="page">
+                    <!-- <Jun Kai start> Pledgeboard A (admin redesign, picked by the team): the pledges waiting for a decision
+                         get their own card on top with Approve and Reject, and the ranking table follows with status chips.
+                         Filled by pledgeboard.js. The ids of the count, the search box, the table body and the pager are the
+                         old ones. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Pledgeboard</h2>
+                            <p>Visitors' pledges and their likes. A pledge with a negative tone shows on the public board only after it is approved.</p>
+                        </div>
+                    </div>
+                    <div class="pb-status" id="pledgeboard-status" role="status" aria-live="polite" hidden></div>
+
+                    <section class="ui-card pb-decide" aria-labelledby="pledgeboard-waiting-title">
+                        <div class="ui-card-header">
+                            <div>
+                                <h3 id="pledgeboard-waiting-title">Waiting for your decision <span class="pb-decide-count" id="pledgeboard-waiting-count">0</span></h3>
+                                <p>These pledges stay off the public board until they are approved.</p>
+                            </div>
+                        </div>
+                        <div class="pb-decide-list" id="pledgeboard-waiting-list">
+                            <div class="ui-empty pb-decide-empty">Loading the pledges</div>
+                        </div>
+                    </section>
+
+                    <section class="ui-card pb-card" aria-labelledby="pledgeboard-ranking-title">
+                        <div class="ui-card-header">
+                            <div>
+                                <h3 id="pledgeboard-ranking-title">Ranking</h3>
+                                <p><span id="pledgeboard-count">0</span> pledges that are not archived yet, most liked first</p>
+                            </div>
+                        </div>
+                        <div class="ui-filterbar" role="search" aria-label="Filter the pledges">
+                            <label class="ui-search">
+                                <span class="ui-sr-only">Search the pledges</span>
+                                <span class="ui-search-icon" data-fb-icon="search"></span>
+                                <input type="search" id="pledgeboard-search-input" placeholder="Search pledges by name or content" autocomplete="off" oninput="filterPledgeboardData()">
+                            </label>
+                            <div class="ui-chips pb-chips" role="radiogroup" aria-label="Status">
+                                <label class="ui-chip"><input type="radio" name="pledgeboard-status" value="" checked onchange="filterPledgeboardData()"><span>All <b class="pb-chip-count" id="pledgeboard-count-all">0</b></span></label>
+                                <label class="ui-chip"><input type="radio" name="pledgeboard-status" value="approved" onchange="filterPledgeboardData()"><span>Approved <b class="pb-chip-count" id="pledgeboard-count-approved">0</b></span></label>
+                                <label class="ui-chip"><input type="radio" name="pledgeboard-status" value="pending" onchange="filterPledgeboardData()"><span>Waiting <b class="pb-chip-count" id="pledgeboard-count-pending">0</b></span></label>
+                                <label class="ui-chip"><input type="radio" name="pledgeboard-status" value="rejected" onchange="filterPledgeboardData()"><span>Rejected <b class="pb-chip-count" id="pledgeboard-count-rejected">0</b></span></label>
+                            </div>
+                            <button type="button" class="ui-link" id="pledgeboard-clear-btn" onclick="clearPledgeboardSearch()" hidden>Clear search</button>
+                            <span class="ui-spacer"></span>
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="loadAdminPledgeboard()"><span data-fb-icon="refresh"></span>Refresh</button>
+                        </div>
+                        <div class="ui-table-wrap">
+                            <table class="ui-table pb-table">
+                                <thead>
+                                    <tr>
+                                        <th class="pb-col-rank">Rank</th>
+                                        <th>Name</th>
+                                        <th>Pledge</th>
+                                        <th class="pb-col-likes">Likes</th>
+                                        <th>Status</th>
+                                        <th>Date</th>
+                                        <th class="pb-col-actions">Decision</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="pledgeboard-table-body">
+                                    <tr><td colspan="7" class="ui-empty">Loading the pledges</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="ui-pager">
+                            <span id="pledgeboard-page-info" aria-live="polite">Loading</span>
+                            <span class="ui-pager-buttons">
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="prevPledgeboardPage()" id="prev-pledgeboard-btn" disabled>Previous</button>
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="nextPledgeboardPage()" id="next-pledgeboard-btn" disabled>Next</button>
+                            </span>
+                        </div>
+                    </section>
+                    <!-- <Jun Kai end> -->
+                </div>
+                <div id="pulse-page" class="page">
+                    <div class="page-header">
+                        <h2>Live Pulse</h2>
+                        <p>Open the public full-screen RP Xperience Centre pulse dashboard for hallway and event displays.</p>
+                    </div>
+
+                    <div class="pulse-launch-section">
+                        <div class="pulse-launch-copy">
+                            <span class="pulse-kicker">Public Display</span>
+                            <h3>Live School Pulse</h3>
+                            <p>Open the full-screen RP Xperience Centre impact dashboard for pledge activity, badge trends, and digital tree momentum.</p>
+                            <div class="pulse-launch-actions">
+                                <button class="btn-primary pulse-launch-btn" onclick="openPulsePage()">
+                                    Open Live Pulse
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="pulse-preview-panel" aria-hidden="true">
+                            <div class="pulse-preview-header">
+                                <span>RP Xperience Centre Pulse Preview</span>
+                                <strong>Live</strong>
+                            </div>
+                            <div class="pulse-preview-metrics">
+                                <div>
+                                    <span>Pledges</span>
+                                    <strong>Today</strong>
+                                </div>
+                                <div>
+                                    <span>Badge</span>
+                                    <strong>Mix</strong>
+                                </div>
+                                <div>
+                                    <span>Digital</span>
+                                    <strong>Tree</strong>
+                                </div>
+                            </div>
+                            <div class="pulse-preview-tree">
+                                <span class="preview-leaf leaf-one"></span>
+                                <span class="preview-leaf leaf-two"></span>
+                                <span class="preview-leaf leaf-three"></span>
+                                <span class="preview-leaf leaf-four"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Assets Management Page (Done By Yu Kang)-->
+                <div id="asset-page" class="page">
+                    <!-- <Jun Kai start> Assets page (admin redesign, Assets A): Ryan's layout in the new look. The ids, and the
+                         lines his branch changes (the registry help text, the Offline label, the place above #asset-grid),
+                         stay as they are, so his changes still fit when he merges main. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Assets</h2>
+                            <p>Assets tracked by Bluetooth and which ones are detected nearby.</p>
+                        </div>
+                    </div>
+                    <!-- <Jun Kai end> -->
+
+                    <div class="asset-section">
+                        <div class="asset-hero">
+                            <div>
+                                <h3>Bluetooth Asset Registry</h3>
+                                <p>Register the unique service UUID advertised by each asset, then attach its name, location, and notes.</p>
+                            </div>
+                            <div class="asset-hero-actions">
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="refreshAssetData()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>Refresh</button><!-- <Jun Kai/> kit button -->
+                                <button type="button" class="ui-btn ui-btn-primary" onclick="showAddAssetModal()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>Add asset</button><!-- <Jun Kai/> kit button -->
+                            </div>
+                        </div>
+
+                        <div class="asset-summary" id="asset-summary">
+                            <div class="asset-summary-card">
+                                <span>Total Assets</span>
+                                <strong id="asset-total-count">0</strong>
+                                <small class="asset-summary-note">registered</small><!-- <Jun Kai/> -->
+                            </div>
+                            <div class="asset-summary-card">
+                                <span>Detected Nearby</span>
+                                <strong id="asset-detected-count">0</strong>
+                                <small class="asset-summary-note">seen in the last scan</small><!-- <Jun Kai/> -->
+                            </div>
+                            <div class="asset-summary-card">
+                                <span>Not confirmed nearby</span>
+                                <strong id="asset-offline-count">0</strong>
+                                <small class="asset-summary-note">not seen in the last scan</small><!-- <Jun Kai/> -->
+                            </div>
+                        </div>
+
+                        <p id="asset-scanner-status" role="status">Loading scanner status...</p>
+                        <div class="asset-grid" id="asset-grid">
+                            <div class="asset-empty-state">Loading assets...</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Overlay Management Page (DONE BY PRETI)-->
+                <div id="overlay-page" class="page">
+                    <!-- <Jun Kai start> Photo Overlays page (admin redesign, Overlays A): a picture gallery. Each card leads
+                         with the desktop and mobile pictures, with the name, theme ID, order and file type under them; the
+                         ID, both file paths and the date it was added open in the details panel. The .overlay-grid
+                         container and every function of overlays.js stay. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Photo Overlays</h2>
+                            <p>Overlay themes a visitor can put on their photo.</p>
+                        </div>
+                        <div class="ui-row">
+                            <button type="button" class="ui-btn ui-btn-primary" onclick="showAddOverlayModal()"><span data-fb-icon="plus"></span>Add overlay</button>
+                        </div>
+                    </div>
+
+                    <!-- This is the container that will be populated by JavaScript (DONE BY PRETI)-->
+                    <div class="overlay-grid ov-gallery" aria-live="polite">
+                        <p class="ui-empty ov-loading">Loading overlays...</p>
+                    </div>
+                    <p class="ov-hint">Click a card to see its ID, both file paths and the date it was added.</p>
+
+                    <aside class="ui-sidepanel" id="overlay-panel" aria-labelledby="overlay-panel-title" hidden></aside>
+                    <!-- <Jun Kai end> -->
+                </div>
+
+                <!-- Question Management Page (DONE BY PRETI)-->
+                <div id="questions-page" class="page">
+                    <!-- <Jun Kai start> Questions in the new look (admin redesign, Questions B): slim rows in the order
+                         visitors see them, and Add and Edit open inside the list instead of a window over the page -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Questions</h2>
+                            <p>The questions on the feedback form, in the order visitors see them.</p>
+                        </div>
+                        <button class="ui-btn ui-btn-primary" type="button" onclick="showAddQuestionModal()"><span data-fb-icon="plus"></span>Add question</button>
+                    </div>
+                    <div id="questions-status" class="ui-status-slot qs-status" aria-live="polite"></div>
+
+                    <div class="qs-grid">
+                        <div class="qs-list-col">
+                            <div id="questions-new-slot"></div>
+                            <div id="questions-container" class="qs-list">
+                                <div class="ui-card qs-empty">Loading questions...</div>
+                            </div>
+                        </div>
+
+                        <!-- the live preview (new feature): the feedback form as visitors see it, redrawn while Add or Edit is typed in -->
+                        <aside class="ui-card qs-preview-card" aria-labelledby="qs-preview-title">
+                            <div class="ui-card-header">
+                                <div>
+                                    <h3 id="qs-preview-title">How visitors see it<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: What the preview shows" title="How this works"><span data-fb-icon="info"></span></button><template class="ui-info-body" data-title="What the preview shows"><ul><li>The feedback form as the kiosk tablet draws it, in English.</li><li>Only active questions are shown, in display order, with the number visitors see in front of each one. A star marks a required question.</li><li>What you type in the open Add or Edit card shows here straight away. Visitors only see it after you save.</li></ul></template></span></h3>
+                                    <p>Updates as you edit</p>
+                                </div>
+                            </div>
+                            <div class="qs-preview-body">
+                                <p id="questions-preview-note" class="qs-preview-note" hidden></p>
+                                <div class="qs-device">
+                                    <div class="qs-screen" id="questions-preview-screen">
+                                        <div class="qs-k-title">Share Your Feedback</div>
+                                        <div id="questions-preview" class="qs-k-list"></div>
+                                        <div class="qs-k-button">Continue to Pledge</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </aside>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                </div>
+
+                <!-- User Management Page (DONE BY PRETI)-->
+                <div id="users-page" class="page">
+                    <!-- <Jun Kai start> Users page (admin redesign, Users A): the accounts on the left with Active and Deleted
+                         tabs, the Sign-in card on the right, so everything about access is on one screen. The ids of the two
+                         sections and table bodies are the old ones; the Add user and Edit user windows are unchanged. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Users</h2>
+                            <p>Admin accounts and how they sign in.</p>
+                        </div>
+                        <button type="button" class="ui-btn ui-btn-primary" onclick="addUser()"><span data-fb-icon="plus"></span>Add user</button>
+                    </div>
+
+                    <div class="users-layout">
+                        <div class="ui-card users-card">
+                            <div class="ui-tabs" role="tablist" aria-label="Which accounts">
+                                <button type="button" role="tab" class="ui-tab" id="users-tab-active" data-tab="active" aria-selected="true" aria-controls="active-users-section" onclick="switchUserTab('active')">Active <b class="ui-tab-count" id="users-count-active">0</b></button>
+                                <button type="button" role="tab" class="ui-tab" id="users-tab-deleted" data-tab="deleted" aria-selected="false" aria-controls="deleted-users-section" tabindex="-1" onclick="switchUserTab('deleted')">Deleted <b class="ui-tab-count" id="users-count-deleted">0</b></button>
+                            </div>
+
+                            <!-- <Jun Kai/> accounts without an email cannot reset a forgotten password: filled by usersShowEmailNote() -->
+                            <p class="users-email-note" id="users-email-note" role="status" hidden></p>
+                            <div id="active-users-section" role="tabpanel" aria-labelledby="users-tab-active">
+                                <div class="ui-table-wrap">
+                                    <table class="ui-table users-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Username</th>
+                                                <th>Full name</th>
+                                                <th>Role</th>
+                                                <th>Status</th>
+                                                <th class="ui-th-actions"><span class="ui-sr-only">Actions</span></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="active-users-tbody">
+                                            <tr><td colspan="5" class="ui-empty">Loading the accounts</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <div id="deleted-users-section" role="tabpanel" aria-labelledby="users-tab-deleted" hidden>
+                                <p class="users-note">A deleted account cannot sign in. Restore brings it back; Delete for good removes it from the database.</p>
+                                <div class="ui-table-wrap">
+                                    <table class="ui-table users-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Username</th>
+                                                <th>Full name</th>
+                                                <th>Role</th>
+                                                <th>Status</th>
+                                                <th class="ui-th-actions"><span class="ui-sr-only">Actions</span></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="deleted-users-tbody">
+                                            <tr><td colspan="5" class="ui-empty">Loading the deleted accounts</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    <!-- <Jun Kai end> -->
+
+                    <!-- <Jun Kai start> signing out after no activity, the same for every admin (a System Admin changes it) -->
+                    <div class="ui-card idle-card" id="idle-card">
+                        <div class="ui-card-header">
+                            <div>
+                                <h3>Sign-in<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: Signing in and out" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="Signing in and out"><ul><li>With no click or key press for the chosen time, the admin page signs out. A notice shows 2 minutes before (1 minute when the time is under 10 minutes).</li><li>One setting for every admin: 5 minutes to 8 hours, or Never. Only a System Admin can change it.</li><li><b>Keep me signed in</b> lasts 24 hours on that browser and is not signed out by this timer. It ends at Logout or when the password changes. The password itself is never stored in the browser.</li><li>5 wrong passwords within 15 minutes lock that username from that computer for 15 minutes.</li></ul></template></span></h3>
+                                <p>How long the admin page may sit untouched before it signs the admin out.</p>
+                            </div>
+                        </div>
+                        <div class="ui-card-body idle-body">
+                            <div class="ui-field idle-field">
+                                <label class="ui-label" for="idle-minutes">Sign out after no activity for</label>
+                                <select class="ui-select" id="idle-minutes" onchange="saveIdleSignOut()" aria-describedby="idle-minutes-hint">
+                                    <option value="5">5 min</option>
+                                    <option value="10">10 min</option>
+                                    <option value="15">15 min</option>
+                                    <option value="30">30 min</option>
+                                    <option value="60">1 h</option>
+                                    <option value="120">2 h</option>
+                                    <option value="240">4 h</option>
+                                    <option value="480">8 h</option>
+                                    <option value="0">Never</option>
+                                </select>
+                            </div>
+                            <p class="ui-help idle-hint" id="idle-minutes-hint">No click or key press for this long signs the admin out, with a notice 2 minutes before (1 minute below 10 minutes). It counts for every admin. A browser signed in with Keep me signed in is not signed out this way.</p>
+                        </div>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                    </div><!-- <Jun Kai/> end of .users-layout -->
+                </div>
+
+                <!-- VIP Management (DONE BY ZAH) -->
+                <!-- <Jun Kai start> VIPs are a card on Tree Leaves since the admin redesign (VIP B). This empty page stays only so
+                     showPage('vip') keeps working: vips.js loadVipManagementData opens Tree Leaves with the card in view. -->
+                <div id="vip-page" class="page" aria-hidden="true"></div>
+                <!-- <Jun Kai end> -->
+
+                <!-- Archive Page (DONE BY PRETI)-->
+                <div id="archive-page" class="page">
+                    <!-- <Jun Kai start> Archived Feedback (admin redesign, list style A, like Feedback): the list first; ticking
+                         rows shows a bar with Delete selected; Delete by date opens a side panel with the date, the quick
+                         picks, Preview and the warning. The old ids stay, so the filter, sort, email and delete code works. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Archived Feedback</h2>
+                            <p>Feedback older than the auto-archive period (Kiosk Settings). After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
+                        </div>
+                    </div>
+
+                    <div class="ui-card fb-card">
+                        <div class="ui-filterbar" role="search" aria-label="Filter the archived feedback">
+                            <label class="ui-search">
+                                <span class="ui-sr-only">Search the archived feedback</span>
+                                <span class="ui-search-icon" data-fb-icon="search"></span>
+                                <input type="search" id="archive-search-input" placeholder="Search name, pledge or answers" autocomplete="off" oninput="filterArchiveData()">
+                            </label>
+                            <button type="button" class="ui-filter" id="archive-date-button" popovertarget="archive-date-pop" aria-haspopup="dialog">
+                                <span data-fb-icon="calendar"></span><span id="archive-date-label">Any date</span>
+                            </button>
+                            <div class="ui-filter-pop" id="archive-date-pop" popover aria-label="Date range">
+                                <div class="ui-filter-presets">
+                                    <button type="button" onclick="setArchiveDateRangePreset('today')">Today</button>
+                                    <button type="button" onclick="setArchiveDateRangePreset('week')">This week</button>
+                                    <button type="button" onclick="setArchiveDateRangePreset('month')">This month</button>
+                                    <button type="button" onclick="archiveView.clearDates()">Any date</button>
+                                </div>
+                                <label class="ui-filter-field">From <input type="date" id="archive-filter-date-from" class="ui-input" onchange="filterArchiveData()"></label>
+                                <label class="ui-filter-field">To <input type="date" id="archive-filter-date-to" class="ui-input" onchange="filterArchiveData()"></label>
+                            </div>
+                            <select id="archive-filter-email" class="ui-filter ui-filter-select" aria-label="Email" onchange="filterArchiveData()">
+                                <option value="">Email: any</option>
+                                <option value="has_email">Has an email</option>
+                                <option value="no_email">No email</option>
+                            </select>
+                            <select id="archive-filter-visits" class="ui-filter ui-filter-select" aria-label="Visits" onchange="filterArchiveData()">
+                                <option value="">Visits: any</option>
+                                <option value="1">1 visit</option>
+                                <option value="2">2 visits</option>
+                                <option value="3">3 visits</option>
+                                <option value="4">4 visits</option>
+                                <option value="5">5 visits</option>
+                                <option value="6+">6 or more visits</option>
+                            </select>
+                            <select id="archive-filter-retention" class="ui-filter ui-filter-select" aria-label="How long the record is kept" onchange="filterArchiveData()">
+                                <option value="">Kept: any</option>
+                                <option value="7days">Kept 7 days</option>
+                                <option value="longterm">Kept long term</option>
+                            </select>
+                            <button type="button" class="ui-link" id="archive-clear-filters" onclick="clearAllArchiveFilters()" hidden>Clear filters</button>
+                            <span class="ui-spacer"></span>
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="decryptAllArchiveEmails()" id="decrypt-archive-emails-btn" style="display: none;">Show emails</button>
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="reEncryptAllArchiveEmails()" id="re-encrypt-archive-btn" style="display: none;">Hide emails</button>
+                            <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
+                            <button type="button" class="ui-btn ui-btn-icon" onclick="refreshArchiveData()" title="Load the list again" aria-label="Load the list again" data-fb-icon="refresh"></button>
+                        </div>
+
+                        <div class="ui-selectbar" id="archive-selection-bar" hidden>
+                            <span id="selected-count" aria-live="polite">0 selected</span>
+                            <button type="button" class="ui-btn ui-btn-danger" onclick="deleteSelectedArchive()" id="delete-selected-btn" disabled><span data-fb-icon="trash"></span>Delete selected</button>
+                            <button type="button" class="ui-link" onclick="clearArchiveSelection()">Clear the selection</button>
+                        </div>
+
+                        <div class="ui-table-wrap">
+                            <table class="ui-table fb-table">
+                                <thead>
+                                    <tr>
+                                        <th class="col-tick"><input type="checkbox" id="select-all-archive" onclick="toggleSelectAllArchive(this)" aria-label="Select every row of this page" hidden></th>
+                                        <th class="col-visitor"><button type="button" class="ui-sort" onclick="sortArchiveData('name')">Visitor<span class="sort-indicator" id="archive-sort-name"></span></button></th>
+                                        <th class="ui-num col-visits"><button type="button" class="ui-sort" onclick="sortArchiveData('total_visits')">Visits<span class="sort-indicator" id="archive-sort-total_visits"></span></button></th>
+                                        <th class="col-pledge">Pledge</th>
+                                        <th class="col-typed">Typed feedback</th>
+                                        <th class="col-kept"><button type="button" class="ui-sort" onclick="sortArchiveData('data_retention')">Kept<span class="sort-indicator" id="archive-sort-data_retention"></span></button></th>
+                                        <th class="col-photos">Photos</th>
+                                        <th class="col-date"><button type="button" class="ui-sort" onclick="sortArchiveData('created_at')">Date<span class="sort-indicator" id="archive-sort-created_at"></span></button></th>
+                                        <th class="col-bin"><span class="ui-sr-only">Delete</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="archive-table-body">
+                                    <tr><td colspan="9" class="ui-empty">Loading the archived feedback</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="ui-pager">
+                            <span><span id="archive-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="archive-status" role="status"></span></span>
+                            <span class="ui-pager-buttons">
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="prevArchivePage()" id="prev-archive-btn" disabled>Previous</button>
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="nextArchivePage()" id="next-archive-btn" disabled>Next</button>
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- one submission: filled by archiveView (submissionList.js) -->
+                    <aside class="ui-sidepanel" id="archive-panel" aria-labelledby="archive-panel-title" hidden></aside>
+
+                    <!-- Delete by date (System Admins): the list stays usable beside it -->
+                    <aside class="ui-sidepanel" id="archive-delete-panel" aria-labelledby="archive-delete-title" hidden>
+                        <header class="ui-sidepanel-head">
+                            <div>
+                                <h3 id="archive-delete-title" tabindex="-1">Delete by date</h3>
+                                <p>Every archived record older than the date</p>
+                            </div>
+                            <button type="button" class="ui-btn ui-btn-icon" onclick="closeArchiveDeletePanel()" title="Close" aria-label="Close Delete by date" data-fb-icon="close"></button>
+                        </header>
+                        <div class="ui-sidepanel-body">
+                            <div class="ui-field-stack">
+                                <label for="bulk-delete-date">Delete every archived record from before</label>
+                                <input type="date" id="bulk-delete-date" class="ui-input" onchange="archiveDeleteDateChanged()">
+                            </div>
+                            <div class="ui-field-stack">
+                                <span class="ui-label">Quick picks</span>
+                                <div class="ui-quick" id="bulk-delete-quick">
+                                    <button type="button" data-quick="3months">3 months ago</button>
+                                    <button type="button" data-quick="6months">6 months ago</button>
+                                    <button type="button" data-quick="1year">1 year ago</button>
+                                    <button type="button" data-quick="2years">2 years ago</button>
+                                    <button type="button" data-quick="3years">3 years ago</button>
+                                </div>
+                            </div>
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="previewBulkDelete()" id="preview-delete-btn">Preview how many</button>
+                            <p class="ui-preview-count" id="preview-count" hidden>This deletes <strong id="preview-number">0</strong> records.</p>
+                            <div class="ui-note ui-note-warn">Deleting is permanent and cannot be undone. Save the records first on <button type="button" class="inline-link-btn" onclick="closeArchiveDeletePanel(); showPage('visitor-archive')">Visitor Data Archive</button> if they may be needed later. VIP leaves are kept.</div>
+                        </div>
+                        <footer class="ui-sidepanel-foot">
+                            <button type="button" class="ui-btn ui-btn-danger" onclick="bulkDeleteByDate()" id="bulk-delete-btn" disabled><span data-fb-icon="trash"></span>Delete by date</button>
+                            <span class="ui-spacer"></span>
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="closeArchiveDeletePanel()">Cancel</button>
+                        </footer>
+                    </aside>
+                    <!-- <Jun Kai end> -->
+                </div>
+
+                <div id="audit-page" class="page">
+                    <!-- <Jun Kai start> Audit Logs page (admin redesign, Audit Logs B): the events are grouped under a heading
+                         per day and each one reads as a short sentence, with its action code as a coloured tag and the IP
+                         address and time on the right. The filters are chips that are always in view. The ids of the search
+                         box, the filters and the pager are the old ones, so filterAuditLogs and the helpers in lostFound.js
+                         keep working. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Audit Logs</h2>
+                            <p>Important actions and security events, grouped by day.</p>
+                        </div>
+                    </div>
+
+                    <div class="ui-card audit-card">
+                        <div class="ui-filterbar" role="search" aria-label="Filter the audit log">
+                            <label class="ui-search">
+                                <span class="ui-sr-only">Search the audit log</span>
+                                <span class="ui-search-icon" data-fb-icon="search"></span>
+                                <input type="search" id="audit-search-input" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
+                            </label>
+                            <button type="button" class="ui-filter" id="audit-date-button" popovertarget="audit-date-pop" aria-haspopup="dialog">
+                                <span data-fb-icon="calendar"></span><span id="audit-date-label">Any date</span>
+                            </button>
+                            <div class="ui-filter-pop" id="audit-date-pop" popover aria-label="Date range">
+                                <div class="ui-filter-presets">
+                                    <button type="button" onclick="setDateRangePreset('today')">Today</button>
+                                    <button type="button" onclick="setDateRangePreset('week')">Past 7 days</button>
+                                    <button type="button" onclick="setDateRangePreset('month')">Past month</button>
+                                    <button type="button" onclick="clearAuditDates()">Any date</button>
+                                </div>
+                                <label class="ui-filter-field">From <input type="date" id="filter-date-from" class="ui-input" onchange="filterAuditLogs()"></label>
+                                <label class="ui-filter-field">To <input type="date" id="filter-date-to" class="ui-input" onchange="filterAuditLogs()"></label>
+                            </div>
+                            <select id="filter-action" class="ui-filter ui-filter-select" aria-label="Action" onchange="filterAuditLogs()">
+                                <option value="">Action: any</option>
+                                <option value="LOGIN">Sign in</option>
+                                <option value="LOGOUT">Sign out</option>
+                                <option value="DELETE">Delete</option>
+                                <option value="ADD">Add</option>
+                                <option value="EDIT">Edit</option>
+                                <option value="DOWNLOAD">Download</option>
+                                <option value="VIEW">View</option>
+                                <option value="ARCHIVE">Archive</option>
+                            </select>
+                            <select id="filter-user" class="ui-filter ui-filter-select" aria-label="Admin" onchange="filterAuditLogs()">
+                                <option value="">Admin: any</option>
+                            </select>
+                            <select id="filter-target-type" class="ui-filter ui-filter-select" aria-label="Target" onchange="filterAuditLogs()">
+                                <option value="">Target: any</option>
+                                <option value="user">User</option>
+                                <option value="feedback">Feedback</option>
+                                <option value="overlay">Overlay</option>
+                                <option value="question">Question</option>
+                                <option value="visitor_archive">Visitor archive</option>
+                            </select>
+                            <label class="audit-ip-filter">
+                                <span class="ui-sr-only">IP address</span>
+                                <input type="search" id="filter-ip" class="ui-filter audit-ip-input" placeholder="IP address" autocomplete="off" oninput="filterAuditLogs()">
+                            </label>
+                            <button type="button" class="ui-link" id="audit-clear-filters" onclick="clearAllFilters()" hidden>Clear filters</button>
+                            <select id="audit-order" class="ui-filter ui-filter-select" aria-label="Order" onchange="setAuditOrder(this.value)">
+                                <option value="desc">Newest first</option>
+                                <option value="asc">Oldest first</option>
+                            </select>
+                            <button type="button" class="ui-btn ui-btn-icon" onclick="loadAuditLogs()" title="Load the audit log again" aria-label="Load the audit log again" data-fb-icon="refresh"></button>
+                        </div>
+
+                        <!-- filled by updateAuditTable() in audit.js: a heading per day, then that day's events -->
+                        <div id="audit-logs-body" class="audit-timeline">
+                            <p class="ui-empty audit-empty">Loading the audit log</p>
+                        </div>
+
+                        <div class="ui-pager">
+                            <span id="audit-page-info" aria-live="polite">Loading</span>
+                            <span class="ui-pager-buttons">
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="prevAuditPage()" id="prev-audit-btn" disabled>Previous</button>
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="nextAuditPage()" id="next-audit-btn" disabled>Next</button>
+                            </span>
+                        </div>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                </div>
+
+                <!-- Lost and Found Reports Page - changes made by nick -->
+                <div id="lost-found-page" class="page">
+                    <!-- <Jun Kai start> Lost & Found page (admin redesign, Lost & Found A): Nick's four usage numbers as tiles,
+                         the status filter as chips with counts, and a table where each report shows only its next step
+                         (Mark reviewed, then Mark resolved); a new report can still be resolved at once from its ... menu.
+                         The ids of the search box, the type filter, the summary, the table body and the usage numbers are
+                         the old ones. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Lost &amp; Found</h2>
+                            <p>Reports that visitors sent from the feedback form.</p>
+                        </div>
+                    </div>
+
+                    <!-- Nick feature usage analytics (DONE BY NICK), as tiles -->
+                    <div class="ui-stats" id="nick-usage-analytics">
+                        <div class="ui-card ui-stat">
+                            <span class="ui-stat-label">Captures</span>
+                            <strong class="ui-stat-value" id="nick-analytics-captures">--</strong>
+                            <span class="ui-stat-note">photos and boomerangs taken</span>
+                        </div>
+                        <div class="ui-card ui-stat">
+                            <span class="ui-stat-label">Boomerangs</span>
+                            <strong class="ui-stat-value" id="nick-analytics-boomerangs">--</strong>
+                            <span class="ui-stat-note">short looping videos</span>
+                        </div>
+                        <div class="ui-card ui-stat">
+                            <span class="ui-stat-label">Filters used</span>
+                            <strong class="ui-stat-value" id="nick-analytics-filters">--</strong>
+                            <span class="ui-stat-note">times a photo filter was picked</span>
+                        </div>
+                        <div class="ui-card ui-stat">
+                            <span class="ui-stat-label">Lost &amp; Found photos</span>
+                            <strong class="ui-stat-value" id="nick-analytics-lost-found-photos">--</strong>
+                            <span class="ui-stat-note">reports that came with a photo</span>
+                        </div>
+                    </div>
+
+                    <div class="ui-card lf-card">
+                        <div class="ui-filterbar" role="search" aria-label="Filter the Lost and Found reports">
+                            <label class="ui-search">
+                                <span class="ui-sr-only">Search the reports</span>
+                                <span class="ui-search-icon" data-fb-icon="search"></span>
+                                <input type="search" id="lost-found-search-input" placeholder="Search item, location, contact or details" autocomplete="off" oninput="filterLostFoundReports()">
+                            </label>
+                            <div class="ui-chips lf-status" role="radiogroup" aria-label="Status">
+                                <label class="ui-chip"><input type="radio" name="lost-found-status" value="" checked onchange="filterLostFoundReports()"><span>All <b class="lf-count" id="lost-found-count-all">0</b></span></label>
+                                <label class="ui-chip"><input type="radio" name="lost-found-status" value="new" onchange="filterLostFoundReports()"><span>New <b class="lf-count" id="lost-found-count-new">0</b></span></label>
+                                <label class="ui-chip"><input type="radio" name="lost-found-status" value="reviewed" onchange="filterLostFoundReports()"><span>Reviewed <b class="lf-count" id="lost-found-count-reviewed">0</b></span></label>
+                                <label class="ui-chip"><input type="radio" name="lost-found-status" value="resolved" onchange="filterLostFoundReports()"><span>Resolved <b class="lf-count" id="lost-found-count-resolved">0</b></span></label>
+                            </div>
+                            <select id="lost-found-type-filter" class="ui-filter ui-filter-select" aria-label="Type" onchange="filterLostFoundReports()">
+                                <option value="">Type: any</option>
+                                <option value="lost">Lost items</option>
+                                <option value="found">Found items</option>
+                            </select>
+                            <span class="ui-spacer"></span>
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="downloadLostFoundCsv()"><span data-fb-icon="download"></span>Export CSV</button>
+                            <button type="button" class="ui-btn ui-btn-icon" onclick="loadLostFoundReports()" title="Load the reports again" aria-label="Load the reports again" data-fb-icon="refresh"></button>
+                        </div>
+
+                        <div class="ui-table-wrap">
+                            <table class="ui-table lf-table">
+                                <thead>
+                                    <tr>
+                                        <th aria-sort="descending"><button type="button" class="ui-sort" onclick="sortLostFoundByDate()" title="Sort by date">Report<span class="sort-indicator desc" id="lost-found-sort-date"></span></button></th>
+                                        <th>Type</th>
+                                        <th>Item</th>
+                                        <th>Photo</th>
+                                        <th>Location</th>
+                                        <th>Contact</th>
+                                        <th>Details</th>
+                                        <th>Status</th>
+                                        <th class="lf-actions"><span class="ui-sr-only">Next step</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="lost-found-reports-body">
+                                    <tr><td colspan="9" class="ui-empty">Loading the reports</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="ui-pager">
+                            <span><span id="lost-found-summary" aria-live="polite">Loading</span><span class="ui-pager-status" id="lost-found-status" role="status"></span></span>
+                        </div>
+                    </div>
+
+                    <!-- one small menu for every row's ... button: placed and filled by openLostFoundMenu() in lostFound.js -->
+                    <div class="ui-menu" id="lost-found-menu" popover role="menu" aria-label="More for this report">
+                        <button type="button" role="menuitem" data-lf-menu-status="resolved">Mark resolved now</button>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                </div>
+
+                <!-- Data Export Page (DONE BY PRETI)-->
+                <div id="data-export-page" class="page is-locked">
+                    <!-- <Jun Kai start> Data Export page (admin redesign, Data Export A): the nine downloads are always in view in
+                         four groups and stay greyed out until the System Admin password is typed in the bar on top; the same
+                         page then unlocks for 30 minutes. The ids of the unlock form and its fields are the old ones. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Data Export</h2>
+                            <p>Download reports, feedback, photos and logs. For System Admins only.</p>
+                        </div>
+                    </div>
+
+                    <form id="data-export-unlock-form" class="dx-unlock" onsubmit="unlockDataExport(event)">
+                        <span class="dx-unlock-icon" id="dx-unlock-icon" data-fb-icon="lock"></span>
+                        <div class="dx-unlock-text">
+                            <strong id="dx-unlock-title">Type your System Admin password to unlock the downloads</strong>
+                            <span id="export-session-info">Exports hold personal data: names, encrypted emails, feedback, photos and admin activity. The unlock lasts 30 minutes.</span>
+                        </div>
+                        <div class="dx-unlock-fields" id="data-export-password-panel">
+                            <label class="ui-sr-only" for="export-username">Username</label>
+                            <input type="text" id="export-username" class="ui-input" readonly autocomplete="username">
+                            <label class="ui-sr-only" for="export-password">System Admin password</label>
+                            <input type="password" id="export-password" class="ui-input" placeholder="System Admin password" autocomplete="current-password">
+                            <button type="submit" class="ui-btn ui-btn-primary" id="export-unlock-btn"><span data-fb-icon="unlock"></span>Unlock</button>
+                        </div>
+                        <div id="export-unlock-error" class="dx-unlock-error" role="alert" hidden></div>
+                    </form>
+                    <div id="dx-status" class="ui-status-slot dx-status" aria-live="polite"></div>
+
+                    <div id="data-export-cards" class="dx-groups" aria-live="polite">
+                        <section class="dx-group" aria-labelledby="dx-group-reports">
+                            <h3 class="ui-section-title" id="dx-group-reports">Reports</h3>
+                            <div class="dx-grid">
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">School impact report</span><span class="ui-tag">PDF</span></div>
+                                    <div class="dx-card-text">A report of visitors, pledges and badges for the school</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="school-impact/pdf" data-format="PDF" disabled></button>
+                                </div>
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">School impact report data</span><span class="ui-tag">CSV</span></div>
+                                    <div class="dx-card-text">The numbers behind the report</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="school-impact/csv" data-format="CSV" disabled></button>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="dx-group" aria-labelledby="dx-group-feedback">
+                            <h3 class="ui-section-title" id="dx-group-feedback">Feedback</h3>
+                            <div class="dx-grid">
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">Full feedback data (all)</span><span class="ui-tag">CSV</span></div>
+                                    <div class="dx-card-text">Every submission, archived or not, with emails decrypted</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="feedback/full" data-format="CSV" disabled></button>
+                                </div>
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">Feedback, not archived</span><span class="ui-tag">CSV</span></div>
+                                    <div class="dx-card-text">Submissions still in Feedback</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="feedback/not-archived" data-format="CSV" disabled></button>
+                                </div>
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">Feedback, archived</span><span class="ui-tag">CSV</span></div>
+                                    <div class="dx-card-text">Submissions in Archived Feedback</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="feedback/archived" data-format="CSV" disabled></button>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="dx-group" aria-labelledby="dx-group-photos">
+                            <h3 class="ui-section-title" id="dx-group-photos">Photos</h3>
+                            <div class="dx-grid">
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">All photos (raw and processed)</span><span class="ui-tag">ZIP</span></div>
+                                    <div class="dx-card-text">Every visitor photo</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="photos/all" data-format="ZIP" disabled></button>
+                                </div>
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">Photos, not archived feedback</span><span class="ui-tag">ZIP</span></div>
+                                    <div class="dx-card-text">Photos of submissions still in Feedback</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="photos/not-archived" data-format="ZIP" disabled></button>
+                                </div>
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">Photos, archived feedback</span><span class="ui-tag">ZIP</span></div>
+                                    <div class="dx-card-text">Photos of archived submissions</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="photos/archived" data-format="ZIP" disabled></button>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="dx-group" aria-labelledby="dx-group-logs">
+                            <h3 class="ui-section-title" id="dx-group-logs">Logs</h3>
+                            <div class="dx-grid">
+                                <div class="dx-card">
+                                    <div class="dx-card-head"><span class="dx-card-title">Audit log</span><span class="ui-tag">CSV</span></div>
+                                    <div class="dx-card-text">Admin actions and sign ins</div>
+                                    <button type="button" class="ui-btn ui-btn-secondary dx-download" data-export="audit-log" data-format="CSV" disabled></button>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                </div>
+
+                <!-- Theme Settings Page (DONE BY PRETI)-->
+                <div id="theme-settings-page" class="page">
+                    <!-- <Jun Kai start> Style & Theme B: saved themes as cards on top, the colours of each page as rows that
+                         fold open, and a small page as the preview. Filled by themes.js (updateSavedThemesUI, renderSectionList,
+                         selectSection). The editor lives in .theme-editor-home and moves into the open row. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Style &amp; Theme</h2>
+                            <p>Colours for the admin page and every screen. They are kept for your account only.</p>
+                        </div>
+                        <div class="ui-row">
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="resetAllToDefaults()">Reset all to defaults</button>
+                            <button type="button" class="ui-btn ui-btn-primary" id="theme-save-btn" onclick="saveThemeSettings()">Save colour changes</button>
+                        </div>
+                    </div>
+                    <div class="theme-status" id="theme-status" role="status" aria-live="polite" hidden></div>
+
+                    <section class="theme-saved" aria-labelledby="theme-saved-title">
+                        <div class="ui-section-title" id="theme-saved-title">Saved themes <span class="theme-saved-count"><span id="saved-themes-count">0</span> of 6</span></div>
+                        <div class="theme-saved-grid">
+                            <div id="saved-themes-list" class="theme-saved-cards"></div>
+                            <div class="ui-card theme-save-card" id="theme-save-card">
+                                <button type="button" class="theme-save-open" id="theme-save-open" onclick="openSaveThemeForm()" aria-expanded="false" aria-controls="theme-save-form">
+                                    <span class="theme-save-plus" aria-hidden="true">+</span>
+                                    <span id="theme-save-open-text">Save the current colours as a theme</span>
+                                </button>
+                                <form class="theme-save-form" id="theme-save-form" hidden onsubmit="event.preventDefault(); saveCurrentTheme();">
+                                    <label class="ui-label" for="new-theme-name">Theme name</label>
+                                    <input type="text" id="new-theme-name" class="ui-input" maxlength="100" placeholder="For example RP green" autocomplete="off">
+                                    <label class="theme-save-check"><input type="checkbox" id="set-active-on-save" checked> Use it now</label>
+                                    <div class="theme-save-buttons">
+                                        <button type="button" class="ui-btn ui-btn-secondary" onclick="closeSaveThemeForm()">Cancel</button>
+                                        <button type="submit" class="ui-btn ui-btn-primary">Save theme</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- <Jun Kai start> Starter themes: a ready set of colours an admin can take with one click. It is saved into
+                         their own themes (one of the 6 places) and used straight away. Filled by themes.js (renderStarterThemes). -->
+                    <section class="theme-saved theme-starters" aria-labelledby="theme-starters-title">
+                        <div class="ui-section-title" id="theme-starters-title">Starter themes</div>
+                        <div class="theme-saved-grid"><div id="starter-themes-list" class="theme-saved-cards"></div></div>
+                    </section>
+                    <!-- <Jun Kai end> -->
+
+                    <div class="theme-layout">
+                        <div>
+                            <div class="ui-section-title">Colours of each page</div>
+                            <div class="theme-rows" id="theme-section-list"></div>
+                        </div>
+                        <div class="ui-card theme-preview-card">
+                            <div class="ui-card-header">
+                                <div>
+                                    <h3>Preview</h3>
+                                    <p id="theme-preview-for">Admin overall theme. Changes show here before you save.</p>
+                                </div>
+                            </div>
+                            <div class="ui-card-body">
+                                <div class="theme-preview" id="theme-preview" aria-hidden="true">
+                                    <div class="theme-preview-header"><span>ESG Centre Sign-Off</span><i></i></div>
+                                    <div class="theme-preview-main">
+                                        <div class="theme-preview-nav"><b>Dashboard</b><span>Feedback</span><span>Tree</span><span>Pledges</span></div>
+                                        <div class="theme-preview-page">
+                                            <div class="theme-preview-title">Sample page</div>
+                                            <div class="theme-preview-text">Secondary text looks like this.</div>
+                                            <div class="theme-preview-card">
+                                                <div class="theme-preview-card-title">Sample card title</div>
+                                                <div class="theme-preview-text">This is sample text to preview the theme colours.</div>
+                                                <div class="theme-preview-buttons"><span class="theme-preview-btn">Primary button</span><span class="theme-preview-btn is-second">Secondary</span></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="theme-editor-home" hidden>
+                        <div class="theme-editor" id="theme-editor">
+                            <h3 class="ui-sr-only" id="current-section-title">Admin Overall Theme</h3>
+                            <div class="theme-override" id="override-toggle-container" style="display: none;">
+                                <label class="theme-override-label" for="use-global-theme">
+                                    <input type="checkbox" id="use-global-theme" onchange="toggleGlobalThemeOverride()">
+                                    <span>Use the overall theme on this page</span>
+                                </label>
+                                <button type="button" class="ui-link" id="reset-to-global-btn" onclick="resetSectionToGlobal()" style="display: none;">Copy the overall colours</button>
+                            </div>
+                            <div class="theme-settings-form" id="theme-settings-form"></div>
+                        </div>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                </div>
+
+                <!-- Email Management Page (DONE BY NADHIRAH)-->
+                <!-- <Jun Kai start> -->
+                <div id="email-management-page" class="page">
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Mail Account</h2>
+                            <p>The mail account the kiosk sends from: the thank-you email with the visitor photo, badge emails and test messages. Pick a provider, save, then send yourself a test.</p>
+                        </div>
+                        <div class="ui-row">
+                            <button class="ui-btn ui-btn-secondary" type="button" onclick="loadEmailConfig()">Reset</button>
+                            <button class="ui-btn ui-btn-primary" type="button" onclick="saveEmailConfig()">Save</button>
+                        </div>
+                    </div>
+                    <div class="ui-card health-status" id="email-health" role="status" aria-live="polite">
+                        <div class="health-status-mark" id="email-health-mark"></div>
+                        <div>
+                            <div class="health-status-line" id="email-health-line">Checking the mail account</div>
+                            <div class="health-status-sub" id="email-health-sub">The status of the account the kiosk sends from.</div>
+                        </div>
+                        <div class="health-status-counts" id="email-health-counts"></div>
+                        <div class="email-health-side">
+                            <span class="health-status-time" id="email-health-time"></span>
+                            <button type="button" class="ui-btn ui-btn-secondary" id="email-health-check" onclick="loadEmailHealth(true)">Check again</button>
+                        </div>
+                    </div>
+                    <div class="ui-grid-2 email-grid">
+                        <div class="email-column">
+                            <div class="ui-card">
+                                <div class="ui-card-header">
+                                    <div>
+                                        <h3>Mail account<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: About the mail account" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="About the mail account"><ul><li>A saved password is never sent back to this page. It shows as ********, and leaving it like that keeps the stored one.</li><li>The sender address is what visitors see as From. Left empty, the mail login is used. Gmail shows its own address unless the sender address is a verified alias.</li><li>Save reloads the mail service at once, with no restart. Settings that the mail server rejects are not saved, and the ones that worked stay.</li></ul></template></span></h3>
+                                        <p>The account the kiosk sends its emails from.</p>
+                                    </div>
+                                </div>
+                                <div class="ui-card-body">
+                                    <div class="ui-form-grid">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="email-provider">Provider</label>
+                                            <select class="ui-select" id="email-provider" onchange="renderEmailFields()">
+                                                <option value="gmail">Gmail</option>
+                                                <option value="outlook">Outlook (Office 365)</option>
+                                                <option value="custom">Custom SMTP</option>
+                                            </select>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="sender-email">Sender address (From)</label>
+                                            <input class="ui-input" id="sender-email" type="email" placeholder="noreply@yourdomain.com" autocomplete="off">
+                                        </div>
+                                        <div class="ui-field-wide" id="email-fields"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="ui-card">
+                                <div class="ui-card-header">
+                                    <div>
+                                        <h3>Test message<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: Test message" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="Test message"><div>Sends one short email with the saved settings, so save first. It goes out as "RP Xperience Centre" from the sender address, like the real emails.</div></template></span></h3>
+                                        <p>One email to check the saved settings.</p>
+                                    </div>
+                                </div>
+                                <div class="ui-card-body">
+                                    <div class="ui-field">
+                                        <label class="ui-label" for="email-test-to">Send a test to</label>
+                                        <div class="ui-input-row">
+                                            <input class="ui-input" id="email-test-to" type="email" placeholder="you@example.com" autocomplete="off">
+                                            <button class="ui-btn ui-btn-secondary" type="button" onclick="sendTestEmail()">Send test</button>
+                                        </div>
+                                    </div>
+                                    <div id="email-status" class="ui-status-slot"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="ui-card email-preview-card">
+                            <div class="ui-card-header">
+                                <div>
+                                    <h3>Preview<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: What the preview shows" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="What the preview shows"><div>The thank you email a visitor gets, filled in with a sample visitor. The wording comes from Kiosk Settings, Email Content. In the real email the visitor's photo is attached.</div></template></span></h3>
+                                    <p>The thank-you email a visitor gets, with a sample visitor.</p>
+                                </div>
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="loadEmailPreview()">Refresh</button>
+                            </div>
+                            <dl class="email-preview-meta" id="email-preview-meta"></dl>
+                            <div class="email-preview-body">
+                                <iframe class="email-preview-frame" id="email-preview-frame" title="Preview of the thank-you email" sandbox="" referrerpolicy="no-referrer"></iframe>
+                                <p class="email-preview-empty" id="email-preview-empty">Building the preview</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- <Jun Kai end> -->
+
+                <div id="badge-email-templates-page" class="page">
+                    <!-- <Jun Kai start> Badge Emails page (admin redesign, Badge Emails A): the badges on the left, the editor in the
+                         middle and a live preview of the email on the right, with a sample visitor. The ids of the fields, the
+                         badge list, the hidden picker and the status line are the old ones, so loading and saving work as before. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Badge Emails</h2>
+                            <p>The email a visitor gets with each badge.</p>
+                        </div>
+                        <div class="be-actions">
+                            <button class="ui-btn ui-btn-secondary" type="button" onclick="loadBadgeEmailTemplates()">Reset</button>
+                            <button class="ui-btn ui-btn-primary" type="button" onclick="saveBadgeEmailTemplates()">Save changes</button>
+                        </div>
+                    </div>
+                    <div id="badge-template-status" class="ui-status-slot be-status" aria-live="polite"></div>
+
+                    <div class="be-grid">
+                        <section class="ui-card be-card" aria-labelledby="be-badges-title">
+                            <div class="be-card-head"><h3 id="be-badges-title">Badges</h3></div>
+                            <label class="ui-sr-only" for="badge-template-select">Badge</label>
+                            <select id="badge-template-select" class="ui-sr-only" tabindex="-1" aria-hidden="true" onchange="selectBadgeEmailTemplate()"></select>
+                            <div id="badge-template-badge-list" class="be-badge-list" role="list" aria-label="Badges"></div>
+                        </section>
+
+                        <section class="ui-card be-card" aria-labelledby="be-editor-title">
+                            <div class="be-card-head">
+                                <h3 id="be-editor-title">Badge</h3>
+                                <div class="be-card-sub" id="be-editor-desc"></div>
+                            </div>
+                            <div class="be-card-body">
+                                <div class="ui-field">
+                                    <label class="ui-label" for="badge-template-subject">Email subject</label>
+                                    <input id="badge-template-subject" class="ui-input" type="text" maxlength="180" placeholder="Email subject">
+                                </div>
+                                <div class="ui-field">
+                                    <label class="ui-label" for="badge-template-message">Badge message</label>
+                                    <textarea id="badge-template-message" class="ui-input" rows="5" maxlength="1200" placeholder="Main email message"></textarea>
+                                </div>
+                                <div class="ui-field">
+                                    <label class="ui-label" for="badge-template-highlights">Exhibit highlights</label>
+                                    <textarea id="badge-template-highlights" class="ui-input" rows="6" placeholder="One highlight per line"></textarea>
+                                    <span class="ui-help">One highlight per line. They become the takeaway list in the badge email.</span>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="ui-card be-card" aria-labelledby="be-preview-title">
+                            <div class="be-card-head">
+                                <h3 id="be-preview-title">Preview</h3>
+                                <div class="be-card-sub">With a sample visitor</div>
+                            </div>
+                            <div class="be-card-body">
+                                <div class="be-mail" id="be-preview" aria-live="polite">
+                                    <div class="be-mail-kicker">Republic Polytechnic · RP Xperience Centre</div>
+                                    <div class="be-mail-subject" id="be-preview-subject"></div>
+                                    <div class="be-mail-text">Dear Alex,</div>
+                                    <div class="be-mail-text" id="be-preview-message"></div>
+                                    <div id="be-preview-takeaways">
+                                        <div class="be-mail-kicker">Your takeaways</div>
+                                        <ul class="be-mail-list" id="be-preview-highlights"></ul>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                </div>
+                <!--  Management Page (DONE BY NADHIRAH)-->
+                <div id="form-management-page" class="page">
+                    <!-- <Jun Kai start> Start Screen Text page (admin redesign, own page): the three fields in a card. The ids of the
+                         fields and the status line are the old ones, so loading and saving work as before. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Start Screen Text</h2>
+                            <p>The background, title and subtitle of the kiosk's first screen.</p>
+                        </div>
+                        <div class="ui-row">
+                            <button class="ui-btn ui-btn-secondary" type="button" onclick="loadFormUISettings()">Reset</button>
+                            <button class="ui-btn ui-btn-primary" type="button" onclick="saveFormUISettings()">Save</button>
+                        </div>
+                    </div>
+                    <div id="fm-status" class="ui-status-slot fm-page-status" aria-live="polite"></div>
+
+                    <div class="ui-grid-2 fm-grid">
+                        <section class="ui-card" aria-labelledby="fm-settings-title">
+                            <div class="ui-card-header"><h3 id="fm-settings-title">Settings</h3></div>
+                            <div class="ui-card-body fm-fields">
+                                <div class="ui-field">
+                                    <label class="ui-label" for="fm-bg">Background</label>
+                                    <select id="fm-bg" class="ui-select" onchange="renderFormUiPreview()">
+                                        <option value="linear-gradient(135deg, #f0f4ff 0%, #f8f0ff 50%, #f0f9ff 100%)">Default gradient</option>
+                                        <option value="#ffffff">White</option>
+                                        <option value="#f1f5f9">Light gray</option>
+                                        <option value="#0f172a">Dark</option>
+                                    </select>
+                                    <span class="ui-help">The kiosk shows the campus photo over this background at the moment, so visitors do not see this choice.</span>
+                                </div>
+                                <div class="ui-field">
+                                    <label class="ui-label" for="fm-title">Landing title</label>
+                                    <input id="fm-title" class="ui-input" type="text" maxlength="100" oninput="renderFormUiPreview()">
+                                </div>
+                                <div class="ui-field">
+                                    <label class="ui-label" for="fm-subtitle">Landing subtitle</label>
+                                    <input id="fm-subtitle" class="ui-input" type="text" maxlength="200" oninput="renderFormUiPreview()">
+                                    <span class="ui-help">An empty title or subtitle shows the kiosk's own text. Your own text shows while the kiosk is in English; the other languages keep their translation.</span>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- the real kiosk page, small, with the text in the fields (kioskPreview.js, formUi.js renderFormUiPreview) -->
+                        <section class="ui-card" aria-labelledby="fm-preview-title">
+                            <div class="ui-card-header">
+                                <div>
+                                    <h3 id="fm-preview-title">How visitors see it</h3>
+                                    <p>The kiosk's first screen, with the text in the fields before you save. The QR code shows when it is switched on.</p>
+                                </div>
+                            </div>
+                            <div class="ui-card-body">
+                                <div class="kp-screen" id="fm-preview"></div>
+                                <p class="kp-caption" id="fm-preview-size"></p>
+                            </div>
+                        </section>
+                    </div>
+                    <!-- <Jun Kai end> -->
+                </div>
+                
+                <!-- Parameter Adjustment Page -->
+                <div id="parameter-adjustment-page" class="page" data-pa-current="start">
+                    <!-- <Jun Kai start> Kiosk Settings page (admin redesign, Parameter Adjustment B, "follow the visitor's
+                         journey"): the settings are grouped by kiosk screen in the order a visitor sees them, and the
+                         settings that are not about one screen sit under "Behind the scenes". Every control keeps its id,
+                         name, onclick and limits, so parameters.js and the Tree page (which shares saveParameters and
+                         loadParameters) work as before. The nine old tab ids sit on the part that now holds most of that
+                         tab, and switchParameterTab opens it. -->
+                    <div class="ui-page-header">
+                        <div>
+                            <h2>Kiosk Settings</h2>
+                            <p>Set up the feedback kiosk in the order a visitor goes through it.</p>
+                        </div>
+                    </div>
+
+                    <nav class="pa-steps" aria-label="Kiosk screens in the order a visitor sees them">
+                        <button type="button" class="pa-step is-active" data-pa-step="start" aria-controls="pa-group-start" aria-current="step" onclick="showParameterStep('start')"><span class="pa-step-num">1</span><span class="pa-step-text"><strong>Start screen</strong><small>layout, buttons</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                        <button type="button" class="pa-step" data-pa-step="consent" aria-controls="pa-group-consent" onclick="showParameterStep('consent')"><span class="pa-step-num">2</span><span class="pa-step-text"><strong>Consent</strong><small>prompt, days kept</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                        <button type="button" class="pa-step" data-pa-step="details" aria-controls="pa-group-details" onclick="showParameterStep('details')"><span class="pa-step-num">3</span><span class="pa-step-text"><strong>Details</strong><small>name, email rules</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                        <button type="button" class="pa-step" data-pa-step="questions" aria-controls="pa-group-questions" onclick="showParameterStep('questions')"><span class="pa-step-num">4</span><span class="pa-step-text"><strong>Questions</strong><small>prompt</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                        <button type="button" class="pa-step" data-pa-step="pledge" aria-controls="pa-group-pledge" onclick="showParameterStep('pledge')"><span class="pa-step-num">5</span><span class="pa-step-text"><strong>Pledge</strong><small>examples, rules</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                        <button type="button" class="pa-step" data-pa-step="photo" aria-controls="pa-group-photo" onclick="showParameterStep('photo')"><span class="pa-step-num">6</span><span class="pa-step-text"><strong>Photo</strong><small>camera, overlays</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                        <button type="button" class="pa-step" data-pa-step="thanks" aria-controls="pa-group-thanks" onclick="showParameterStep('thanks')"><span class="pa-step-num">7</span><span class="pa-step-text"><strong>Thank you</strong><small>messages</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                        <button type="button" class="pa-step" data-pa-step="email" aria-controls="pa-group-email" onclick="showParameterStep('email')"><span class="pa-step-num">8</span><span class="pa-step-text"><strong>Email</strong><small>content</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                    </nav>
+
+                    <div class="pa-work has-preview">
+                        <div class="pa-editor">
+                            <!-- Step 1: Start screen (was the Start Screen Layout tab) -->
+                            <section class="ui-card pa-group" id="pa-group-start" data-pa-group="start" data-pa-name="Start screen">
+                                <div class="ui-card-header"><div><h3>Step 1 of 8: Start screen</h3><p>Text size and position of the start screen parts. The texts themselves are in <button type="button" class="ui-link" onclick="showPage('form-management')">Start Screen Text</button>.</p></div></div>
+                                <div class="ui-card-body" id="landing-layout-tab">
+                                    <div>
+                                        <div class="ui-form-grid pa-form">
+                                            <div class="ui-field ui-field-wide">
+                                                <label class="ui-label" for="layout-landingTextScale">Text size</label>
+                                                <div class="pa-range">
+                                                    <input type="range" id="layout-landingTextScale" min="0.75" max="1.4" step="0.05">
+                                                    <output id="layout-landingTextScaleValue" for="layout-landingTextScale">1.00x</output>
+                                                </div>
+                                                <span class="ui-help">Scales the title, subtitle, brand and main buttons</span>
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-landingPanelWidth">White panel width</label>
+                                                <input type="number" id="layout-landingPanelWidth" class="ui-input" min="360" max="1000" step="10">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-landingPanelMinHeight">White panel minimum height</label>
+                                                <input type="number" id="layout-landingPanelMinHeight" class="ui-input" min="0" max="900" step="10">
+                                            </div>
+                                            <div class="ui-field ui-field-wide">
+                                                <label class="ui-label" for="layout-landingPanelPadding">White panel inner spacing</label>
+                                                <input type="number" id="layout-landingPanelPadding" class="ui-input" min="20" max="120" step="4">
+                                                <span class="ui-help">A higher number makes the white panel roomier</span>
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-landingPanelOffsetX">Form position X</label>
+                                                <input type="number" id="layout-landingPanelOffsetX" class="ui-input" min="-360" max="360" step="10">
+                                                <span class="ui-help">Below 0 moves left, above 0 moves right</span>
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-landingPanelOffsetY">Form position Y</label>
+                                                <input type="number" id="layout-landingPanelOffsetY" class="ui-input" min="-220" max="220" step="10">
+                                                <span class="ui-help">Below 0 moves up, above 0 moves down</span>
+                                            </div>
+                                            <h4 class="pa-subhead ui-field-wide">Start button</h4>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-startButtonOffsetX">Position X</label>
+                                                <input type="number" id="layout-startButtonOffsetX" class="ui-input" min="-220" max="220" step="10">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-startButtonOffsetY">Position Y</label>
+                                                <input type="number" id="layout-startButtonOffsetY" class="ui-input" min="-160" max="160" step="10">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-startButtonWidth">Width</label>
+                                                <input type="number" id="layout-startButtonWidth" class="ui-input" min="180" max="600" step="10">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-startButtonHeight">Height</label>
+                                                <input type="number" id="layout-startButtonHeight" class="ui-input" min="44" max="120" step="4">
+                                            </div>
+                                            <h4 class="pa-subhead ui-field-wide">View Pledgeboards button</h4>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-pledgeboardButtonOffsetX">Position X</label>
+                                                <input type="number" id="layout-pledgeboardButtonOffsetX" class="ui-input" min="-220" max="220" step="10">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-pledgeboardButtonOffsetY">Position Y</label>
+                                                <input type="number" id="layout-pledgeboardButtonOffsetY" class="ui-input" min="-160" max="160" step="10">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-pledgeboardButtonWidth">Width</label>
+                                                <input type="number" id="layout-pledgeboardButtonWidth" class="ui-input" min="180" max="900" step="10">
+                                            </div>
+                                            <div class="ui-field">
+                                                <label class="ui-label" for="layout-pledgeboardButtonHeight">Height</label>
+                                                <input type="number" id="layout-pledgeboardButtonHeight" class="ui-input" min="44" max="140" step="4">
+                                            </div>
+                                        </div>
+                                        <button type="button" class="ui-btn ui-btn-secondary pa-inline-btn" onclick="resetLandingLayoutPreview()"><span data-fb-icon="refresh"></span>Reset layout values</button>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Step 2: Consent -->
+                            <section class="ui-card pa-group" id="pa-group-consent" data-pa-group="consent" data-pa-name="Consent" hidden>
+                                <div class="ui-card-header"><div><h3>Step 2 of 8: Consent</h3><p>The consent text and how long temporary records are kept.</p></div></div>
+                                <div class="ui-card-body">
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-consentPrompt">Consent prompt</label>
+                                            <textarea id="param-consentPrompt" class="ui-input pa-textarea" placeholder="Consent message..." maxlength="500" rows="3"></textarea>
+                                            <span class="ui-help">Text under the title of the consent screen</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-temporaryRetentionDays">Temporary retention (days)</label>
+                                            <input type="number" id="param-temporaryRetentionDays" class="ui-input" min="1" max="365" step="1" placeholder="7">
+                                            <span class="ui-help">Used by the consent text and the automatic clean up of temporary records</span>
+                                        </div>
+                                    </div>
+                                    <p class="ui-note">Visitors do not see a consent screen at the moment: the kiosk starts at Details and keeps new visits long term. The number of days still decides when older temporary records are cleaned up.</p>
+                                </div>
+                            </section>
+
+                            <!-- Step 3: Details (holds the old Validation Rules tab id: its name and email rules are here) -->
+                            <section class="ui-card pa-group" id="pa-group-details" data-pa-group="details" data-pa-name="Details" hidden>
+                                <div class="ui-card-header"><div><h3>Step 3 of 8: Details</h3><p>The screen where visitors type their name and email.</p></div></div>
+                                <div class="ui-card-body">
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-detailsPrompt">Details prompt</label>
+                                            <textarea id="param-detailsPrompt" class="ui-input pa-textarea" placeholder="Details prompt..." maxlength="500" rows="3"></textarea>
+                                            <span class="ui-help">Text under the title of the details screen</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <!-- Validation rules (DONE BY CAEDEN) -->
+                                <div class="ui-card-body" id="validation-tab">
+                                    <div class="pa-settings">
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Name required</strong><small>A visitor cannot go on without a name</small></span><span class="ui-switch"><input type="checkbox" id="rule-nameRequired"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Email required</strong><small>A visitor cannot go on without an email</small></span><span class="ui-switch"><input type="checkbox" id="rule-emailRequired"><span class="ui-switch-track"></span></span></label>
+                                    </div>
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="rule-nameMinLength">Name minimum length</label>
+                                            <input type="number" id="rule-nameMinLength" class="ui-input" min="0" max="50" step="1">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="rule-nameMaxLength">Name maximum length</label>
+                                            <input type="number" id="rule-nameMaxLength" class="ui-input" min="1" max="200" step="1">
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="rule-dailySubmissionLimitPerEmail">Daily feedback limit per email</label>
+                                            <input type="number" id="rule-dailySubmissionLimitPerEmail" class="ui-input pa-short" min="0" max="20" step="1">
+                                            <span class="ui-help">Most feedback forms one email can send in a Singapore day. 0 means no limit.</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Step 4: Questions -->
+                            <section class="ui-card pa-group" id="pa-group-questions" data-pa-group="questions" data-pa-name="Questions" hidden>
+                                <div class="ui-card-header"><div><h3>Step 4 of 8: Questions</h3><p>The feedback questions screen. The questions themselves are in <button type="button" class="ui-link" onclick="showPage('questions')">Questions</button>.</p></div></div>
+                                <div class="ui-card-body">
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-feedbackPrompt">Feedback prompt</label>
+                                            <textarea id="param-feedbackPrompt" class="ui-input pa-textarea" placeholder="Feedback prompt..." maxlength="500" rows="3"></textarea>
+                                            <span class="ui-help">Text under the title of the questions screen</span>
+                                        </div>
+                                    </div>
+                                    <div class="pa-settings pa-settings-gap">
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Required questions enforced</strong><small>A visitor must answer the questions marked as required</small></span><span class="ui-switch"><input type="checkbox" id="rule-requiredQuestionsEnabled"><span class="ui-switch-track"></span></span></label>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Step 5: Pledge (holds the old Consent & Pledge Text tab id: its pledge examples are here) -->
+                            <section class="ui-card pa-group" id="pa-group-pledge" data-pa-group="pledge" data-pa-name="Pledge" hidden>
+                                <div class="ui-card-header"><div><h3>Step 5 of 8: Pledge</h3><p>The screen where visitors write a pledge.</p></div></div>
+                                <div class="ui-card-body">
+                                    <div class="pa-settings">
+                            <!-- pledge enabled checkbox removed (zihan)-->
+                                        <!-- <Jun Kai/> the Pledge required switch is gone too: with Zihan's work the server always requires a pledge, so the switch did nothing -->
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Pledge topic required</strong><small>A visitor must pick a topic for the pledge</small></span><span class="ui-switch"><input type="checkbox" id="rule-pledgeTopicRequired"><span class="ui-switch-track"></span></span></label>
+                                    </div>
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-pledgePrompt">Pledge prompt</label>
+                                            <textarea id="param-pledgePrompt" class="ui-input pa-textarea" placeholder="Pledge prompt..." maxlength="500" rows="3"></textarea>
+                                            <span class="ui-help">Text under the title of the pledge screen</span>
+                                        </div>
+                                        <!-- <Jun Kai start> Zihan's Pledges per visitor in the kit look, like the fields around it -->
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-bearVoice">Beary voice</label>
+                                            <select id="param-bearVoice" class="ui-select">
+                                                <option value="chutki">Chutki</option>
+                                                <option value="lutz">Lutz</option>
+                                            </select>
+                                            <button type="button" class="ui-btn" onclick="playBearVoicePreview()">Play preview</button>
+                                            <span class="ui-help">Choose the voice for Beary’s English page guides. Play preview to listen before saving.</span>
+                                            <span id="param-bearVoiceStatus" role="status"></span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-allowMultiplePledges">Pledges per visitor</label>
+                                            <select id="param-allowMultiplePledges" class="ui-select">
+                                                <option value="false">One pledge</option>
+                                                <option value="true">Multiple pledges</option>
+                                            </select>
+                                            <span class="ui-help">How many listed pledges a visitor may choose</span>
+                                        </div>
+                                        <!-- <Jun Kai end> -->
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="rule-pledgeMinLength">Pledge minimum length</label>
+                                            <input type="number" id="rule-pledgeMinLength" class="ui-input" min="0" max="200" step="1">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="rule-pledgeMaxLength">Pledge maximum length</label>
+                                            <input type="number" id="rule-pledgeMaxLength" class="ui-input" min="1" max="2000" step="1">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="ui-card-body" id="content-tab">
+                                    <h4 class="pa-subhead">Pledge examples</h4>
+                                    <p class="ui-help pa-subhead-help">Three example pledge lines. The pledge screen shows the Smart Pledge Coach in their place at the moment. Campaign examples are in <button type="button" class="ui-link" onclick="showParameterStep('campaign', true)">Smart campaign mode</button>.</p>
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-pledgeExample1">Pledge example 1</label>
+                                            <input type="text" id="param-pledgeExample1" class="ui-input" maxlength="180" placeholder="Carry a reusable bottle and cutlery every day">
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-pledgeExample2">Pledge example 2</label>
+                                            <input type="text" id="param-pledgeExample2" class="ui-input" maxlength="180" placeholder="Sort waste properly and recycle whenever possible">
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-pledgeExample3">Pledge example 3</label>
+                                            <input type="text" id="param-pledgeExample3" class="ui-input" maxlength="180" placeholder="Reduce food waste by taking only what I can finish">
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Step 6: Photo (holds the old Feature Toggles and Photo Settings tab ids) -->
+                            <section class="ui-card pa-group" id="pa-group-photo" data-pa-group="photo" data-pa-name="Photo" hidden>
+                                <div class="ui-card-header"><div><h3>Step 6 of 8: Photo</h3><p>Taking or uploading the photo, the beauty filter, the Boomerang and the overlay.</p></div></div>
+                                <!-- Feature toggles (DONE BY CAEDEN) -->
+                                <div class="ui-card-body" id="features-tab">
+                                    <div class="pa-settings">
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Desktop camera capture</strong><small>Use live video camera capture on desktop kiosks</small></span><span class="ui-switch"><input type="checkbox" id="flag-cameraCaptureEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Mobile photo upload</strong><small>Let mobile visitors upload or take a photo through the file picker</small></span><span class="ui-switch"><input type="checkbox" id="flag-photoUploadEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Photo required</strong><small>A visitor cannot finish without a photo</small></span><span class="ui-switch"><input type="checkbox" id="rule-photoRequired"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Beauty filter controls</strong><small>Show and apply the photo smoothing controls</small></span><span class="ui-switch"><input type="checkbox" id="flag-beautyFilterEnabled"><span class="ui-switch-track"></span></span></label>
+                                    </div>
+                                </div>
+                                <!-- Photo settings -->
+                                <div class="ui-card-body" id="photo-tab">
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field">
+                                            <span class="ui-label" id="pa-beauty-label">Beauty filter</span>
+                                            <div class="pa-choice" role="radiogroup" aria-labelledby="pa-beauty-label">
+                                                <label class="ui-check"><input type="radio" name="beauty-filter" value="true" onchange="updateBeautyFilterOption()">Enabled</label>
+                                                <label class="ui-check"><input type="radio" name="beauty-filter" value="false" onchange="updateBeautyFilterOption()">Disabled</label>
+                                            </div>
+                                            <span class="ui-help">The filter shows only when this and Beauty filter controls are both on</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-beautyFilterStrength">Beauty filter strength</label>
+                                            <select id="param-beautyFilterStrength" class="ui-select">
+                                                <option value="light">Light</option>
+                                                <option value="medium" selected>Medium</option>
+                                                <option value="strong">Strong</option>
+                                            </select>
+                                        </div>
+                                        <!-- Boomerang animation speed control - changes made by nick -->
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-boomerangFrameDelayMs">Boomerang speed (ms per frame)</label>
+                                            <input type="number" id="param-boomerangFrameDelayMs" class="ui-input" min="40" max="300" step="10" placeholder="90">
+                                            <span class="ui-help">A lower number plays the Boomerang faster. Default is 90 ms.</span>
+                                        </div>
+                                        <!-- Boomerang GIF quality preset (DONE BY NICK) -->
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-boomerangQuality">Boomerang GIF quality</label>
+                                            <select id="param-boomerangQuality" class="ui-select">
+                                                <option value="compact">Compact</option>
+                                                <option value="medium" selected>Medium</option>
+                                                <option value="high">High</option>
+                                            </select>
+                                            <span class="ui-help">How many frames are kept in the final animated GIF</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="rule-maxPhotoFileSizeMb">Max photo file size (MB)</label>
+                                            <input type="number" id="rule-maxPhotoFileSizeMb" class="ui-input" min="1" max="100" step="1">
+                                            <span class="ui-help">Largest photo a visitor can upload</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="rule-allowedPhotoFormats">Allowed photo formats</label>
+                                            <input type="text" id="rule-allowedPhotoFormats" class="ui-input" placeholder="jpeg,jpg,png,webp">
+                                            <span class="ui-help">File endings the upload accepts, with a comma between them</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-defaultOverlayTheme">Default overlay theme id</label>
+                                            <input type="text" id="param-defaultOverlayTheme" class="ui-input" list="param-overlay-options" placeholder="Optional overlay theme id">
+                                            <datalist id="param-overlay-options"></datalist>
+                                            <span class="ui-help">When it exists, this overlay is picked first in the visitor photo flow</span>
+                                        </div>
+                                        <!-- GIF overlay speed control - changes made by nick -->
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-gifOverlaySpeed">GIF overlay speed</label>
+                                            <input type="number" id="param-gifOverlaySpeed" class="ui-input" min="0.25" max="4" step="0.25" placeholder="1">
+                                            <span class="ui-help">Playback speed of animated GIF overlays. 1 is normal, 2 is twice as fast.</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Step 7: Thank you (holds the old Feedback Messages tab id: its four thank you messages are here) -->
+                            <section class="ui-card pa-group" id="pa-group-thanks" data-pa-group="thanks" data-pa-name="Thank you" hidden>
+                                <div class="ui-card-header"><div><h3>Step 7 of 8: Thank you</h3><p>The last screen, after the feedback is saved.</p></div></div>
+                                <div class="ui-card-body" id="feedback-tab">
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-thankYouTitle">Thank you title</label>
+                                            <input type="text" id="param-thankYouTitle" class="ui-input" placeholder="e.g., Thank You! ☀️" maxlength="100">
+                                            <span class="ui-help">Title of the thank you screen</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-thankYouSubtitle">Thank you subtitle</label>
+                                            <input type="text" id="param-thankYouSubtitle" class="ui-input" placeholder="e.g., Your feedback makes a difference" maxlength="200">
+                                            <span class="ui-help">Shown instead of the message when the message is empty</span>
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-thankYouMessage">Thank you message</label>
+                                            <textarea id="param-thankYouMessage" class="ui-input pa-textarea" placeholder="Main thank you message..." maxlength="500" rows="3"></textarea>
+                                            <span class="ui-help">Main message under the title</span>
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-thankYouFooter">Thank you footer</label>
+                                            <textarea id="param-thankYouFooter" class="ui-input pa-textarea" placeholder="Thank you message..." maxlength="500" rows="3"></textarea>
+                                            <span class="ui-help">Last message at the bottom of the screen</span>
+                                        </div>
+                                    </div>
+                                    <div class="pa-settings pa-settings-gap">
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Social buttons</strong><small>Show social media buttons on the thank you screen</small></span><span class="ui-switch"><input type="checkbox" id="flag-socialSharingEnabled"><span class="ui-switch-track"></span></span></label>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Step 8: Email (was the Email Content tab, with the two email switches) -->
+                            <section class="ui-card pa-group" id="pa-group-email" data-pa-group="email" data-pa-name="Email" hidden>
+                                <div class="ui-card-header"><div><h3>Step 8 of 8: Email</h3><p>The photo email a visitor gets after finishing.</p></div></div>
+                                <div class="ui-card-body" id="email-tab">
+                                    <div class="pa-settings">
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Photo thank you email</strong><small>Send the visitor photo email after the feedback is saved</small></span><span class="ui-switch"><input type="checkbox" id="flag-thankYouEmailEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Badge details in the email</strong><small>Include the earned badge in the combined thank you email</small></span><span class="ui-switch"><input type="checkbox" id="flag-badgeEmailEnabled"><span class="ui-switch-track"></span></span></label>
+                                    </div>
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-thankYouSubject">Email subject</label>
+                                            <input type="text" id="param-thankYouSubject" class="ui-input" maxlength="180" placeholder="Thank you for visiting RP Xperience Centre, {name}!">
+                                            <span class="ui-help">{name} is replaced by the visitor's name</span>
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-thankYouIntro">Email intro</label>
+                                            <textarea id="param-thankYouIntro" class="ui-input pa-textarea" maxlength="900" rows="4"></textarea>
+                                            <span class="ui-help">Opening paragraph before the attached photo</span>
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-thankYouClosing">Email closing</label>
+                                            <textarea id="param-thankYouClosing" class="ui-input pa-textarea" maxlength="900" rows="4"></textarea>
+                                            <span class="ui-help">Closing paragraph after the photo</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-senderName">Sender name</label>
+                                            <input type="text" id="param-senderName" class="ui-input" maxlength="100" placeholder="RP Xperience Centre Team">
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-footerNote">Footer note</label>
+                                            <input type="text" id="param-footerNote" class="ui-input" maxlength="220">
+                                        </div>
+                                    </div>
+                                    <p class="ui-note">The badge message itself is in <button type="button" class="ui-link" onclick="showPage('badge-email-templates')">Badge Emails</button>.</p>
+                                </div>
+                            </section>
+
+                            <!-- Behind the scenes: backgrounds and the look of every feedback screen (was the Backgrounds & Overlays tab) -->
+                            <section class="ui-card pa-group" id="pa-group-look" data-pa-group="look" data-pa-name="Backgrounds &amp; look" hidden>
+                                <div class="ui-card-header"><div><h3>Behind the scenes: Backgrounds &amp; look</h3><p>The look of every feedback screen, and the picture behind the digital tree.</p></div></div>
+                                <div class="ui-card-body" id="assets-tab">
+                                    <div class="pa-settings">
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Floating language bar</strong><small>Show the language switcher that stays at the top of the feedback screens</small></span><span class="ui-switch"><input type="checkbox" id="flag-floatingLanguageSelectorEnabled"><span class="ui-switch-track"></span></span></label>
+                                    </div>
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-feedbackBackground">Feedback background CSS</label>
+                                            <input type="text" id="param-feedbackBackground" class="ui-input" placeholder="url('/assets/static/rpPicture.jpg') center / cover no-repeat fixed">
+                                            <span class="ui-help">Leave it empty to use the background of the current feedback form theme</span>
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-backgroundUpload">Upload a feedback background</label>
+                                            <div class="pa-upload-row">
+                                                <input type="file" id="param-backgroundUpload" class="pa-file" accept="image/png,image/jpeg,image/webp">
+                                                <button type="button" class="ui-btn ui-btn-secondary" onclick="uploadParameterBackground()"><span data-fb-icon="image"></span>Upload background</button>
+                                            </div>
+                                            <span class="ui-help">A PNG, JPG or WebP picture. It becomes the feedback background straight away.</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-feedbackCardOpacity">Feedback card opacity</label>
+                                            <div class="pa-range">
+                                                <input type="range" id="param-feedbackCardOpacity" min="0.55" max="1" step="0.05" value="0.9">
+                                                <output id="param-feedbackCardOpacityValue" for="param-feedbackCardOpacity">0.90</output>
+                                            </div>
+                                            <span class="ui-help">How much of the background shows through the feedback cards</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-feedbackAccentColor">Feedback accent colour</label>
+                                            <div class="pa-color-row">
+                                                <input type="color" id="param-feedbackAccentColor" value="#4a7c59">
+                                                <span class="feedback-style-preview" id="feedback-style-preview">Feedback preview</span>
+                                            </div>
+                                            <span class="ui-help">Used for focus rings, chosen answers and the main buttons</span>
+                                        </div>
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="param-treeBackground">Digital tree background path</label>
+                                            <input type="text" id="param-treeBackground" class="ui-input" placeholder="/assets/Tree/BackGround.png">
+                                            <span class="ui-help">Picture behind the digital tree</span>
+                                        </div>
+                                    </div>
+                                    <p class="ui-note">
+                                        Upload new overlay pictures in <button type="button" class="ui-link" onclick="showPage('overlay')">Photo Overlays</button>.
+                                        Start screen background presets are in <button type="button" class="ui-link" onclick="showPage('form-management')">Start Screen Text</button>.
+                                    </p>
+                                </div>
+                            </section>
+
+                            <!-- Behind the scenes: size and type limits kept with the photo and overlay settings -->
+                            <section class="ui-card pa-group" id="pa-group-limits" data-pa-group="limits" data-pa-name="Upload limits" hidden>
+                                <div class="ui-card-header"><div><h3>Behind the scenes: Upload limits</h3><p>Size and type limits kept with the photo and overlay settings. The photo checks a visitor meets are in the Photo step.</p></div></div>
+                                <div class="ui-card-body">
+                                    <div class="ui-form-grid pa-form">
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="param-maxPhotoFileSize">Max photo file size (MB)</label>
+                                            <input type="number" id="param-maxPhotoFileSize" class="ui-input" min="1" max="100" step="1" placeholder="5">
+                                            <span class="ui-help">Largest photo allowed, in megabytes</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <span class="ui-label" id="pa-photo-format-label">Supported photo formats</span>
+                                            <div class="pa-choice" role="group" aria-labelledby="pa-photo-format-label">
+                                                <label class="ui-check"><input type="checkbox" name="photo-format" value="jpeg" checked>JPEG</label>
+                                                <label class="ui-check"><input type="checkbox" name="photo-format" value="png" checked>PNG</label>
+                                                <label class="ui-check"><input type="checkbox" name="photo-format" value="webp">WebP</label>
+                                            </div>
+                                        </div>
+                                        <div class="ui-field">
+                                            <span class="ui-label" id="pa-overlay-upload-label">Overlay upload</span>
+                                            <div class="pa-choice" role="radiogroup" aria-labelledby="pa-overlay-upload-label">
                                                 <label class="ui-check"><input type="radio" name="overlay-upload" value="true" onchange="updateOverlayUploadOption()">Enabled</label>
                                                 <label class="ui-check"><input type="radio" name="overlay-upload" value="false" onchange="updateOverlayUploadOption()">Disabled</label>
                                             </div>
