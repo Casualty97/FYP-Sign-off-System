@@ -600,6 +600,17 @@ function rememberAdminPage(pageName) {
     history.replaceState(history.state, '', location.pathname + location.search + hash);
 }
 
+// The sidebar links are <a href="#" onclick="showPage('users')">. After the onclick the browser still follows the
+// link to "#", which took the page back out of the address, so a refresh opened the Dashboard again. That jump is
+// stopped here. Only the jump: the click itself goes on, because showPage reads it to mark the clicked link. The jump
+// also took the window back to the top, so that part is kept.
+document.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href="#"][onclick*="showPage("]') : null;
+    if (!link) return;
+    event.preventDefault();
+    window.scrollTo(0, 0);
+}, { capture: true });
+
 // The page named in the address, when the signed in role may open it; otherwise null. A page only a System Admin
 // may open is shown in the sidebar with data-admin-only, and showPage refuses ADMIN_ONLY_PAGES.
 function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
