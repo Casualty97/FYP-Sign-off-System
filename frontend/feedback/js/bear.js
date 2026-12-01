@@ -499,17 +499,22 @@ function speakRpBearMessage(message) { // Optional RP guide voice prompt (DONE B
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(message);
     utterance.lang = getRpBearLanguageCode();
-    utterance.rate = 0.96;
+    utterance.rate = 1.04;
     const language = utterance.lang.toLowerCase();
     const family = language.split('-')[0];
-    // Voice names vary by device. Only prefer known voices in the guide's language.
-    const preferredNames = /\b(female|aria|jenny|zira|hazel|samantha|karen|tessa|huihui|xiaoxiao|ting-ting|yasmin|pallavi)\b/i;
-    const preferredVoices = window.speechSynthesis.getVoices().filter(voice =>
-        voice.lang.toLowerCase().split('-')[0] === family && preferredNames.test(voice.name)
+    // Voice names vary by device. Prefer a child voice, then a boyish character voice, in the guide's language.
+    const childNames = /\b(boy|child|kid|junior)\b/i;
+    const characterNames = /\b(albert|fred|guy|david|mark|ryan|yunjian|yunxi|yunyang|osman|valluvar)\b/i;
+    const matchingVoices = window.speechSynthesis.getVoices().filter(voice =>
+        voice.lang.toLowerCase().split('-')[0] === family
     );
-    const voice = preferredVoices.find(candidate => candidate.lang.toLowerCase() === language) || preferredVoices[0];
+    const exactLanguage = voice => voice.lang.toLowerCase() === language;
+    const childVoices = matchingVoices.filter(voice => childNames.test(voice.name));
+    const characterVoices = matchingVoices.filter(voice => characterNames.test(voice.name));
+    const child = childVoices.find(exactLanguage) || childVoices[0];
+    const voice = child || characterVoices.find(exactLanguage) || characterVoices[0];
     if (voice) utterance.voice = voice;
-    utterance.pitch = 1.16;
+    utterance.pitch = child ? 1.12 : 1.55;
     window.speechSynthesis.speak(utterance);
 }
 
