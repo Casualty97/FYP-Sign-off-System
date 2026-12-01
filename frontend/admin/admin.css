@@ -2188,28 +2188,33 @@ html[data-theme="dark"] #form-management-page, html[data-theme="dark"] #Feedback
 .qr-toggle-text strong { font-size: 14px; font-weight: 600; color: var(--theme-card-text); }
 .qr-toggle-text small { font-size: 13px; line-height: 1.45; color: var(--color-dark-gray); }
 
-/* the kiosk's first screen in small, copied from the look of feedback.html; it stays light in dark mode like the kiosk */
-.ks-screen { position: relative; display: flex; align-items: center; justify-content: center; gap: 4%; aspect-ratio: 16 / 10; padding: 4%; overflow: hidden; border: 8px solid #1e293b; border-radius: 18px; background: linear-gradient(135deg, rgba(238, 248, 238, 0.88), rgba(230, 247, 239, 0.78)), url('/assets/static/rpPicture.jpg') center / cover no-repeat; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); box-sizing: border-box; }
-.ks-card { display: flex; flex-direction: column; gap: 8px; width: 62%; max-height: 100%; padding: 16px 18px; overflow: hidden; border-top: 3px solid #8bc58f; border-radius: 6px; background: rgba(248, 250, 244, 0.95); box-shadow: 0 8px 20px rgba(24, 57, 43, 0.16); box-sizing: border-box; }
-.ks-brand { display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 600; color: #2f6f45; }
-.ks-logo { width: 14px; height: 14px; border-radius: 4px; background: linear-gradient(135deg, #4a7c59, #8bc58f); flex: 0 0 auto; }
-.ks-title { font-size: 19px; font-weight: 800; line-height: 1.15; color: #1d4a32; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.ks-subtitle { font-size: 10px; line-height: 1.5; color: #4b5a52; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.ks-buttons { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: 2px; }
-.ks-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 50%; max-width: 100%; height: 22px; padding: 0 8px; border-radius: 5px; background: linear-gradient(135deg, #3f7a52, #24563a); color: #ffffff; font-size: 8px; font-weight: 700; white-space: nowrap; box-sizing: border-box; }
-.ks-btn-wide { width: 100%; }
-/* with the QR code on, the text goes left and the QR panel right, as in feedback.html #land-page-qrcode */
-.ks-qr { display: none; flex-direction: column; align-items: center; gap: 6px; width: 30%; padding: 12px 10px; border-radius: 8px; background: rgba(248, 250, 244, 0.95); box-shadow: 0 8px 20px rgba(24, 57, 43, 0.16); text-align: center; box-sizing: border-box; }
-.ks-screen.has-qr .ks-card { width: 56%; }
-.ks-screen.has-qr .ks-btn { width: 100%; }
-.ks-screen.has-qr .ks-qr { display: flex; }
-.ks-qr-head { font-size: 9px; font-weight: 700; color: #2f6f45; }
-.ks-qr-image { display: block; width: 100%; max-width: 110px; height: auto; border-radius: 4px; }
-.ks-qr-text { font-size: 8px; line-height: 1.4; color: #4b5a52; }
+/* The kiosk's first screen, small (kioskPreview.js): the real kiosk page in a frame as large as this browser window,
+   shrunk to the width of its card. On Kiosk Settings (step 1), Start Screen Text and Feedback QR Code. No device
+   frame around it, only rounded corners. The page inside keeps its own colours in dark mode (colorScheme.js ADMIN_LIGHT_ONLY). */
+.kp-screen { position: relative; border-radius: 10px; background: #0f1b17; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18); overflow: hidden; }
+/* a small preview is a button: a click opens the whole page full size (the window below) */
+.kp-screen[role="button"] { cursor: zoom-in; }
+.kp-screen[role="button"]:focus-visible, .kp-big:focus-visible { outline: 3px solid var(--l3-focus); outline-offset: 3px; }
+.kp-hint { position: absolute; right: 10px; bottom: 10px; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.82); color: #ffffff; font-size: 12px; font-weight: 600; line-height: 1; opacity: 0; transform: translateY(4px); transition: opacity 0.15s ease, transform 0.15s ease; pointer-events: none; }
+.kp-screen[data-state="ready"]:is(:hover, :focus-visible) .kp-hint { opacity: 1; transform: none; }
+@media (hover: none) { .kp-screen[data-state="ready"] .kp-hint { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .kp-hint { transition: none; } }
+/* the full size window: almost the whole browser window, the X in its top corner (kit dialog) */
+.va-dialog.kp-dialog { width: calc(100vw - 32px); height: calc(100vh - 32px); max-height: none; }
+.kp-dialog .va-dialog-inner { height: 100%; max-height: none; }
+.kp-dialog .va-dialog-sub { max-width: none; }
+.kp-dialog .kp-dialog-body { display: grid; place-items: center; padding: 16px; overflow: hidden; background: var(--theme-bg-color); }
+.kp-big { touch-action: none; }
+.kp-big[data-scrolls] { cursor: grab; }
+.kp-big[data-scrolls]:active { cursor: grabbing; }
+.kp-view { position: relative; min-height: 120px; overflow: hidden; }
+.kp-frame { position: absolute; top: 0; left: 0; display: block; border: 0; background: #0f1b17; transform-origin: top left; pointer-events: none; }
+.kp-note { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; background: #0f1b17; color: #e2e8f0; font-size: 13px; line-height: 1.45; text-align: center; }
+.kp-screen[data-state="ready"] .kp-note { display: none; }
+.kp-caption { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--color-dark-gray); }
+.kp-caption .ui-link { font-size: 12px; text-decoration: none; }
+.kp-caption .ui-link:hover { text-decoration: underline; }
 .qr-preview-caption { margin: 12px 0 0; font-size: 13px; line-height: 1.5; color: var(--color-dark-gray); }
-/* a narrow preview (a phone, or a narrow column at about 1000 to 1200 px) gets the compact look, by the preview's own width */
-.ks-holder { container: ks-preview / inline-size; }
-@container ks-preview (max-width: 460px) { .ks-screen { aspect-ratio: 4 / 3; border-width: 6px; } .ks-card { width: 80%; padding: 10px 12px; gap: 5px; } .ks-title { font-size: 14px; } .ks-subtitle { font-size: 9px; -webkit-line-clamp: 2; } .ks-screen.has-qr .ks-card { width: 60%; } .ks-screen.has-qr .ks-title { font-size: 12px; } .ks-qr { width: 36%; padding: 8px 6px; } .ks-qr-text { display: none; } }
 /* <Jun Kai end> */
 
 /* ==================== EMAIL MANAGEMENT PAGE STYLES ==================== */
@@ -6708,145 +6713,9 @@ input:checked + .slider:before {
     text-align: center;
 }
 
-.landing-layout-preview {
-    position: sticky;
-    top: 18px;
-    padding: 14px;
-    border: 1px solid #dbe3ef;
-    border-radius: 8px;
-    background: #f8fafc;
-}
-
-.landing-preview-stage {
-    position: relative;
-    min-height: 420px;
-    overflow: hidden;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    background:
-        linear-gradient(180deg, rgba(50, 116, 129, 0.42), rgba(25, 52, 45, 0.55)),
-        url('/assets/static/rpPicture.jpg') center / cover;
-}
-
-.landing-preview-card {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: min(86%, var(--preview-panel-width, 270px));
-    min-height: var(--preview-panel-min-height, 0px);
-    padding: var(--preview-panel-padding, 27px);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    border-radius: 8px;
-    background: rgba(10, 19, 26, 0.84);
-    box-shadow: 0 24px 54px rgba(0, 0, 0, 0.28);
-    color: #f8fafc;
-    transform: translate(calc(-50% + var(--preview-panel-x, 0px)), calc(-50% + var(--preview-panel-y, 0px)));
-    transition: transform 0.15s ease;
-}
-
-.landing-preview-card::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 4px;
-    border-radius: 8px 8px 0 0;
-    background: linear-gradient(90deg, #22c55e, #8bd7c1, #facc15);
-}
-
-.landing-preview-brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 22px;
-    color: #8bd7c1;
-    font-size: var(--preview-brand-size, 14px);
-    font-weight: 800;
-}
-
-.landing-preview-icon {
-    display: inline-grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-    background: linear-gradient(135deg, #22c55e, #8bd7c1);
-    color: #163022;
-}
-
-.landing-preview-languages {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 20px;
-}
-
-.landing-preview-languages span {
-    padding: 6px 10px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #e2e8f0;
-    font-size: var(--preview-language-size, 11px);
-    font-weight: 700;
-}
-
-.landing-preview-card h4 {
-    margin: 0 0 14px;
-    color: #ffffff;
-    font-size: var(--preview-title-size, 30px);
-    line-height: 1.08;
-}
-
-.landing-preview-card p {
-    margin: 0 0 24px;
-    color: #cbd5e1;
-    font-size: var(--preview-subtitle-size, 14px);
-    line-height: 1.55;
-}
-
-.landing-preview-card button {
-    border: 0;
-    border-radius: 8px;
-    color: #ffffff;
-    font-weight: 800;
-}
-
-#landing-preview-start {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--preview-button-width, 126px);
-    min-height: var(--preview-button-height, 29px);
-    padding: 11px 22px;
-    background: linear-gradient(135deg, #16a34a, #0f766e);
-    font-size: var(--preview-button-size, 13px);
-    transform: translate(var(--preview-button-x, 0px), var(--preview-button-y, 0px));
-    transition: transform 0.15s ease;
-}
-
-.landing-preview-pledge {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: min(100%, var(--preview-pledge-button-width, 270px));
-    min-height: var(--preview-pledge-button-height, 29px);
-    margin-top: 14px;
-    padding: 12px 20px;
-    background: linear-gradient(135deg, #0f766e, #115e59);
-    font-size: var(--preview-button-size, 13px);
-    transform: translate(var(--preview-pledge-button-x, 0px), var(--preview-pledge-button-y, 0px));
-    transition: transform 0.15s ease;
-}
-
 @media (max-width: 980px) {
     .landing-layout-editor {
         grid-template-columns: 1fr;
-    }
-
-    .landing-layout-preview {
-        position: static;
     }
 }
 
@@ -6881,14 +6750,13 @@ input:checked + .slider:before {
 .pa-changes[hidden] { display: none; }
 .pa-behind-btn { position: relative; }
 .pa-step.has-changes .pa-step-num::after, .pa-behind-btn.has-changes::after { content: ""; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; box-sizing: border-box; border: 2px solid var(--theme-card-bg); border-radius: 50%; background: var(--pa-unsaved); }
-/* live preview beside the settings. The kiosk sketch keeps the kiosk's light colours in dark mode too: they are
-   custom properties, which the dark mode twin rules in colorScheme.js leave as they are. */
+/* live preview beside the settings. Step 1 is the real kiosk page, small (.kp-screen above). The sketches of the other
+   steps keep the kiosk's light colours in dark mode too: they are custom properties, which the dark mode twin rules in
+   colorScheme.js leave as they are. */
 .pa-work.has-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); gap: 20px; align-items: start; }
 #parameter-adjustment-page .pa-preview { position: sticky; top: 16px; margin-top: 0; }
 #parameter-adjustment-page .pa-preview[hidden], .pa-preview-block[hidden], .pa-preview [data-pa-show][hidden] { display: none; }
 .pa-preview-note { margin: 12px 0 0; font-size: 12px; line-height: 1.45; color: var(--color-dark-gray); }
-#pa-preview .landing-layout-preview { position: static; max-width: 600px; height: calc(520px * var(--pa-landing-scale, 0.55)); margin: 0 auto; padding: 0; border: 0; border-radius: 10px; background: none; overflow: hidden; }
-#pa-preview .landing-preview-stage { width: 600px; height: 520px; min-height: 0; transform: scale(var(--pa-landing-scale, 0.55)); transform-origin: top left; }
 .pa-device { --pa-frame: #1e293b; --pa-ink: #0f172a; --pa-soft: #475569; --pa-line: #cbd5e1; --pa-green: #047857; --pa-screen-bg: linear-gradient(135deg, #ecfdf5, #eff6ff); --pa-card-bg: rgb(255 255 255 / var(--pa-card-alpha, 0.9)); --pa-btn-text: #ffffff; padding: 9px; border-radius: 22px; background: var(--pa-frame); box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18); transition: opacity 0.2s ease; }
 .pa-device.is-off { opacity: 0.45; }
 .pa-preview-block .pa-device { max-width: 440px; margin: 0 auto; }
