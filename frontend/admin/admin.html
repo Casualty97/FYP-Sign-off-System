@@ -5228,7 +5228,7 @@
                     <div class="ui-card">
                         <div class="ui-card-header">
                             <div>
-                                <h3>Controls<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: Automatic and manual mode" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="Automatic and manual mode"><ul><li><b>Automatic</b>: the policies decide. While they say the kiosk runs, the server starts the kiosk server whenever it does not answer, and each switch-off is recorded.</li><li><b>Manual</b>: the policies are paused and the Start kiosk, Restart application and Stop and hibernate buttons appear. Stop and hibernate puts the whole PC to sleep.</li></ul><div>In off hours the kiosk programs keep running. The kiosk screens show "The kiosk is closed" with the next opening time, and come back by themselves.</div><div>Putting the PC itself to sleep at night and waking it is set up separately, at the system level.</div></template></span></h3>
+                                <h3>Controls<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: Automatic and manual mode" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="Automatic and manual mode"><ul><li><b>Automatic</b>: the policies decide. While they say the kiosk runs, the server starts the kiosk server whenever it does not answer, and each switch-off is recorded.</li><li><b>Manual</b>: the policies are paused and the Start kiosk, Close kiosk, Restart application and Hibernate server PC buttons appear. Close kiosk shows the closed screen on the kiosk screens until Start kiosk, and nothing is shut down. Hibernate server PC puts the whole server PC to sleep, and someone has to press its power button to wake it.</li></ul><div>In off hours the kiosk programs keep running. The kiosk screens show "The kiosk is closed" with the next opening time, and come back by themselves.</div><div>Putting the PC itself to sleep at night and waking it is set up separately, at the system level.</div></template></span></h3>
                                 <!-- <Jun Kai start> -->
                                 <p>Automatic mode follows the policies. Manual mode pauses them and lets you start or stop the kiosk yourself.</p>
                                 <!-- <Jun Kai end> -->
@@ -5253,8 +5253,13 @@
                                 <div class="ui-row" id="manual-controls" hidden>
                                 <!-- <Jun Kai end> -->
                                     <button class="ui-btn ui-btn-secondary" onclick="startServer()" id="start-btn" disabled>Start kiosk</button>
+                                    <!-- <Jun Kai start> Close kiosk: the closed screen only; the hibernate button keeps its job under a name that says it -->
+                                    <button class="ui-btn ui-btn-secondary" onclick="closeKiosk()" id="close-btn" disabled title="The kiosk screens show the closed screen until Start kiosk. Nothing is shut down.">Close kiosk</button>
+                                    <!-- <Jun Kai end> -->
                                     <button class="ui-btn ui-btn-secondary" onclick="restartServer()" id="restart-btn" disabled>Restart application</button>
-                                    <button class="ui-btn ui-btn-danger" onclick="stopServer()" id="stop-btn" disabled>Stop and hibernate</button>
+                                    <!-- <Jun Kai start> -->
+                                    <button class="ui-btn ui-btn-danger" onclick="stopServer()" id="stop-btn" disabled title="Puts the whole server PC to sleep">Hibernate server PC</button>
+                                    <!-- <Jun Kai end> -->
                                 </div>
                             </div>
                             <p class="ui-note" id="mode-hint">Switch to manual mode to use the start and stop controls.</p>

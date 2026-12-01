@@ -10158,3 +10158,19 @@ button.treeadj-fold-toggle:focus-visible { outline: 2px solid var(--l3-focus, #2
     #tree-adjustment-page.treeadj-tabbed .treeadj-fold.is-open > #treeadj-body-canopy { grid-template-columns: minmax(0, 1fr); }
 }
 /* <Jun Kai end> */
+
+/* <Jun Kai start> Operating Hours: the Close kiosk and Hibernate server PC dialogs (serverControl.js controlDialog).
+   An icon beside the title, a few short points with their own icons, and for the hibernate a tip with the gentler
+   button. Built on the kit dialog (.va-dialog.ui-dialog), so spacing, buttons and dark mode follow it. */
+.ctl-dialog .va-dialog-head { justify-content: flex-start; align-items: center; gap: 14px; padding-bottom: 10px; }
+.ctl-dialog .va-dialog-head h3 { margin-bottom: 2px; }
+.ctl-dialog-badge { display: grid; place-items: center; flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; background: #eff6ff; color: #1d4ed8; }
+.ctl-dialog-danger .ctl-dialog-badge { background: #fef2f2; color: #dc2626; }
+.ctl-dialog-points { display: grid; gap: 12px; margin: 0; padding: 14px 16px; list-style: none; border: 1px solid var(--theme-border-color); border-radius: 12px; }
+.ctl-dialog-points li { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 12px; font-size: 14px; line-height: 1.45; color: var(--theme-text-color); }
+.ctl-dialog-points svg { margin-top: 2px; color: var(--color-dark-gray); }
+.ctl-dialog-tip { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin-top: 14px; font-size: 13px; color: var(--color-dark-gray); }
+.ctl-dialog-tip .ui-btn { padding: 6px 12px; font-size: 13px; }
+html[data-theme="dark"] .ctl-dialog-badge { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
+html[data-theme="dark"] .ctl-dialog-danger .ctl-dialog-badge { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+/* <Jun Kai end> */
