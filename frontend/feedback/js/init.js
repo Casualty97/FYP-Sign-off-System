@@ -161,6 +161,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     updatePledgeCoach();
+    setupPledgeDropdown();
 
     // Add event listener for capture button
     const captureBtn = document.getElementById('capture-btn');
@@ -176,6 +177,7 @@ if (invertBtn) {
     // Beauty filter setting done by nick
     setupBeautyFilterSettings();
     setupFaceAccessorySelector();
+    setupBackgroundPicker(); // background thumbnails (background.js) -zihan
     setupRpBearCompanion(); // changes made by nick
     setupLostFoundModal(); // changes made by nick
 

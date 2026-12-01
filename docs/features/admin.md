@@ -9,6 +9,8 @@
 
 **What it does**
 
+The login card has "Forgot password?": a code or a link by email resets the password (docs/features/users.md).
+
 Login, session timeout, navigation between the admin pages, the dashboard with its charts and alerts, and the feedback data table. The router file still holds every admin route group; each owner extracts theirs into backend/features/<feature>/routes.js when they first work on it (see "Extracting a route group" below).
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
@@ -43,6 +45,16 @@ Login, session timeout, navigation between the admin pages, the dashboard with i
 - Health monitoring including the LLM (Ollama) status.
 - Hardware usage graphs with statistical forecasting (no AI).
 - Policy-based hibernation, archive workflow, install and uninstall scripts, hide the email-pattern setting, set the sender address (see the archive, serverControl, email and parameters pages).
+
+**Dashboard, Visitors tab** (26 Nov 2026, Jun Kai; it replaces the old Visitors and Journey Passport tabs, so the Dashboard has three tabs: Overview, Visitors, System)
+
+- Four tiles: visitors who left feedback (from GET /api/admin/journey-passport), and of all feedback how much left an email, took a photo and was kept long term (from GET /api/admin/feedback-stats). The note under each says what it is counted against, for example "of 52 feedback".
+- Journey Passport: a bar for each of the six milestones (First Feedback, First Pledge, Photo Keepsake, Community Liked, Repeat Visitor, Topic Explorer) and each of the six pledge topic badges, as "N of all visitors", with a few words on what earns each one. The text above says the most stamps there are (12) and the average.
+- Last 6 days: leaves and pledges per day as a small table with a total row (GET /api/admin/leaf-pledge-trends).
+- Most stamps: the 10 visitors with the most stamps, with the stamp names, their feedback, pledges and likes and the last visit. On a phone each visitor becomes a small block.
+- No visitors yet, or a failed load, shows a sentence (and Try again) instead of empty bars.
+- Fixed in buildJourneyPassport (backend/features/admin/routes.js, code by Nick): the stamp totals counted visitors without feedback, so Repeat Visitor said 35 next to 31 repeat visitors; the totals now count the same visitors as the summary. The query only takes visitors with active feedback and has no row limit any more (LIMIT 1200 cut the counts on a busy kiosk). Every pledge topic is listed, 0 too, the stamp and topic keys are sent, `summary.maxStamps` says 12, and the list holds 10 visitors instead of 6.
+- Checked with build-check/check-visitors.js (22 steps, throwaway visitors with 12, 7 and 1 stamps, a very long name, no name and one without feedback).
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 

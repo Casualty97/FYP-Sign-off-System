@@ -80,6 +80,16 @@ additively and you tell Jun Kai. Your own folders are yours.
   already have the copy, delete that file in `backend/data/` and start again to get the new defaults.
 - `backend/.env` is yours and never committed. Copy it from `backend/.env.example`.
 - Visitor photos (`uploads/`), logs and the analysis cache are never committed either. `.gitignore` and CI block them.
+- The HTTPS certificate in `backend/certs/` is made on each PC at the first start (`backend/core/httpsCert.js`) and
+  is never committed, so its key stays on that PC. It names `localhost`, `127.0.0.1` and the PC's network addresses,
+  and the server replaces it by itself when it is about to run out. A browser warns about it until the PC trusts it.
+  To trust it on your own Windows PC, start the server and run `npm run cert:trust` (Windows asks before each change).
+  It also takes away the certificate that was in the repo until Dec 2026, whose key is public, so never trust that one
+  by hand. Then close every Chrome window and open https://localhost:3000/admin again: the warning is gone and Chrome
+  keeps the 3D tree files between visits. `npm run cert:show` says what the certificate names and whether this PC
+  trusts it, and `npm run cert:untrust` takes the trust away. `npm run cert:renew` makes a new certificate, for example
+  after the PC moved to another network; restart the server and run `npm run cert:trust` again after it. Tablets and
+  other PCs still show the warning once, and it is clicked through as before.
 
 ## 6. The database
 
@@ -125,13 +135,15 @@ additively and you tell Jun Kai. Your own folders are yours.
    Open `backend\.env` in VS Code and fill in: `ENCRYPTION_KEY=` the 64-character value the command printed,
    `SESSION_SECRET=` any random text, and `KIOSK_AUTOMATION=off` (important on a laptop). Leave the rest.
    The terminal only shows startup lines, real actions, warnings and errors; add `LOG_LEVEL=debug` to see every
-   request while you debug.
+   request while you debug. When you add a log line, use `console.debug` for anything that prints each time a page
+   loads or asks for data, and `console.log` only for one line per real action (a visit saved, an email sent).
 5. Apply the migrations and start:
    ```powershell
    npm run db:migrate
    node startAll.js
    ```
-   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed), log in with
+   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed, section 5 says how
+   to trust it on your own PC), log in with
    `systemadmin` / `SystemAdmin123!`. The tablet page is https://localhost:3000/feedback. Ctrl+C stops both servers.
 6. Check that everything passes on your machine before you change anything:
    ```powershell
@@ -164,7 +176,7 @@ git switch -c feat/short-name        # or fix/short-name
 Work in your own feature folder. Then:
 
 ```powershell
-npm run check               # lint + contracts, fix every error (never hide one)
+npm run check               # lint, contracts and unit tests, fix every error (never hide one)
 npm run smoke               # boots both servers and checks the routes (MySQL must be running)
 git add .
 git commit -m "feat(feedback): rating resets between visitors"
@@ -194,8 +206,12 @@ Two labels exist for special cases: `big-change` for a PR over 1500 changed line
 |---|---|---|
 | pr-rules | PR title format, forbidden files (photos, `.env`, logs), size label | fix the title or remove the file |
 | secret-scan | gitleaks on the new commits | remove the secret, rotate it if it was real |
-| static | `node --check`, ESLint errors, the contract checks (below) | run `npm run check` locally and fix |
+| static | `node --check`, ESLint errors, the contract checks (below) and the unit tests | run `npm run check` locally and fix |
 | smoke (Ubuntu and Windows) | fresh MySQL 8.4, migrations, boots both servers, hits the routes, submits one feedback, then archives and deletes the records it seeded (`--archive`) | run `npm run smoke` locally; read the server log in the job artifacts |
+| dependency-audit | `npm audit`: a high or critical problem in a package fails it | update the package, or say in the PR why it cannot be updated yet |
+| code-scan | CodeQL on the JavaScript and the workflow files | open the finding on the Security tab and fix the code |
+| app-scan | starts both servers and scans the pages that need no sign in for web security problems | fix what it lists, then run it again |
+| package | builds the offline install package on Windows and installs, updates and uninstalls it | read the step that failed in the job log; `docs/features/command-line-install.md` explains each step |
 | ci-summary | the one required check | green when all of the above are |
 
 The contract checks catch the mistakes that are easy to make in a page with shared scope: every `fetch('/api/...')`
@@ -209,10 +225,6 @@ and the route table matches
 `npm run routes:update` and commit the snapshot with your change, and add a line for it in `tests/smoke.js`.
 
 Fix problems, never silence them (no `eslint-disable`, no skipping a check). If a check is wrong, say so in the PR.
-
-After every push to main, the "Sync zihan" workflow (`.github/workflows/sync-zihan.yml`) merges main into the `zihan`
-branch. It only pushes when git merges cleanly and Zihan's changes stay byte-for-byte the same, then runs CI on
-that branch. On a conflict it stops with an error in the Actions tab, and the merge is done by hand.
 
 ## 11. House rules for code
 

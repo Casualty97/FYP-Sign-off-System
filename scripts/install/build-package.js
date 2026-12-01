@@ -1,13 +1,15 @@
 // Owner: Role 3, Jun Kai.
 // Builds the offline package of the kiosk for 64 bit Windows: one zip that installs on a PC with nothing on it.
-//   node scripts/install/build-package.js [--out C:\rpkb] [--build N] [--with-ai-model] [--cache <dir>]
+//   node scripts/install/build-package.js [--out C:\rpkb] [--build N] [--cache <dir>] [--no-ai-model]
 // Runs on Windows with Node.js 22 and git (the GitHub Actions Windows runner, or a laptop). Steps: the project's
 // files by an allow list (never backend\.env, certificates, runtime data, visitor photos or the email settings),
 // npm ci --omit=dev for Windows x64 (bcrypt, sharp), Node.js and MySQL 8.4 downloaded and checked against their
-// checksums, the Visual C++ runtime next to the programs that need it, a check that every DLL is there, then
+// checksums, Python with the Bluetooth library for the asset scanner (checked the same way), the Visual C++ runtime
+// next to the programs that need it, a check that every DLL is there, then
 // payload\app.zip + payload\mysql.zip, the install scripts, version.json and checksums.sha256, zipped as
-// dist\rp-xperience-kiosk-windows-x64.zip (+ .sha256). --with-ai-model also makes ...-windows-x64-ai.zip with the
-// sentiment model inside, so that AI feature works offline.
+// dist\rp-xperience-kiosk-windows-x64.zip (+ .sha256). The zip carries the sentiment model too, so the local AI check
+// works on a PC without internet from the first start (chosen 26 Nov 2026); --no-ai-model leaves it out
+// for a quicker test build only.
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
@@ -30,6 +32,8 @@ const TAR = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.
 // what goes into the app folder: the folders the servers use and the files at the top they run or read
 const ALLOW_TOP = ['package.json', 'package-lock.json', '.nvmrc', 'startAll.js', 'restart-app.bat', 'startup-monitor.bat', 'hibernate.bat'];
 const ALLOW_DIRS = ['assets/', 'backend/', 'database/', 'frontend/', 'scripts/install/'];
+// single scripts someone runs by hand on the kiosk PC (kiosk-cert.cmd starts scripts/cert.js)
+const ALLOW_FILES = ['scripts/cert.js'];
 // never in the package, even inside an allowed folder (git tracks some of them from the previous team)
 const DENY = [
     [/^backend\/\.env$/, 'the real .env'],
@@ -39,6 +43,10 @@ const DENY = [
     [/^uploads\//, 'visitor photos'],
     [/\.(log|pem|key|pfx|p12|crt)$/i, 'keys, certificates or logs'],
 ];
+// Python for backend/features/assets/scanner.py: the folder inside the app, and where its extra modules go
+const PY_DIR = path.join('runtime', 'python');
+const PY_SITE = path.join('Lib', 'site-packages');
+const PYPI = 'https://files.pythonhosted.org/packages';
 const VC_DLLS = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll'];
 
 function arg(name, fallback) {
@@ -54,6 +62,48 @@ function folderArg(name, fallback) {
 function checkRuntime() {
     if (!/^\d+\.\d+\.\d+$/.test(RUNTIME.node.version) || !/^8\.4\.\d+$/.test(RUNTIME.mysql.version)) throw new Error('scripts/install/runtime.js holds a version that is not x.y.z (MySQL must be 8.4.x)');
     if (RUNTIME.mysql.sha256 && !/^[0-9a-f]{64}$/.test(RUNTIME.mysql.sha256)) throw new Error('the MySQL sha256 in scripts/install/runtime.js is not 64 hex characters');
+    const problem = pythonProblem();
+    if (problem) throw new Error(problem);
+}
+// What Ryan's scanner asks for (backend/features/assets/requirements.txt): one entry per line that is not a comment,
+// { name, version } for "name==version" and { line } for anything else
+const scannerRequirements = () => fs.readFileSync(path.join(REPO, 'backend', 'features', 'assets', 'requirements.txt'), 'utf8');
+function readRequirements(text = scannerRequirements()) {
+    const out = [];
+    for (const raw of String(text).split(/\r?\n/)) {
+        const line = raw.replace(/#.*$/, '').trim();
+        if (!line) continue;
+        const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.]*)$/);
+        out.push(m ? { name: m[1], version: m[2] } : { line });
+    }
+    return out;
+}
+// The bleak version the scanner asks for, or null
+function wantedBleak(text) {
+    const bleak = readRequirements(text).find((r) => r.name && r.name.toLowerCase() === 'bleak');
+    return bleak ? bleak.version : null;
+}
+// What is wrong with the Python part of runtime.js, or null: a pinned Python, pinned wheels made for that Python on
+// 64 bit Windows (or for every Python), and a pinned wheel for every package the scanner asks for
+function pythonProblem(py = RUNTIME.python, requirements = scannerRequirements()) {
+    if (!py || !/^3\.\d+\.\d+$/.test(py.version) || !/^[0-9a-f]{64}$/.test(py.sha256 || '')) return 'runtime.js needs python: { version: 3.x.y, sha256 } (the sha256 python.org lists for the embeddable zip)';
+    const tag = 'cp3' + py.version.split('.')[1];
+    const shape = new RegExp(`^[A-Za-z0-9_.]+-[0-9][0-9A-Za-z.]*-(py3-none-any|${tag}-${tag}-win_amd64)\\.whl$`);
+    for (const w of py.wheels || []) {
+        if (!shape.test(w.file || '')) return 'runtime.js: ' + w.file + ' is not a wheel for Python ' + py.version + ' on 64 bit Windows';
+        if (!/^[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{60}$/.test(w.at || '') || !/^[0-9a-f]{64}$/.test(w.sha256 || '')) return 'runtime.js: ' + w.file + ' needs its PyPI folder (at) and sha256';
+    }
+    // a wheel's file name starts with the package name (with _ for - and .) and its version
+    const same = (a, b) => a.toLowerCase().replace(/[-_.]+/g, '_') === b.toLowerCase().replace(/[-_.]+/g, '_');
+    const asked = readRequirements(requirements);
+    if (!asked.some((r) => r.name && same(r.name, 'bleak'))) return 'backend/features/assets/requirements.txt does not ask for bleak==<version>';
+    for (const r of asked) {
+        if (!r.name) return `backend/features/assets/requirements.txt: "${r.line}" is not name==version, and only an exact version can be packed`;
+        const wheel = (py.wheels || []).find((w) => same(w.file.split('-')[0], r.name));
+        const pinned = wheel ? wheel.file.split('-')[1] : null;
+        if (pinned !== r.version) return `backend/features/assets/requirements.txt asks for ${r.name} ${r.version}, but runtime.js pins ${pinned ? `${r.name} ${pinned}` : 'no wheel for it'}: pin that wheel and what it needs on Windows in scripts/install/runtime.js`;
+    }
+    return null;
 }
 const say = (t) => console.log(`   ${t}`);
 const step = (t) => console.log(`\n== ${t}`);
@@ -67,7 +117,7 @@ const git = (args) => execFileSync('git', ['-C', REPO, ...args], { encoding: 'ut
 function selectFiles(tracked) {
     const keep = [];
     for (const file of tracked) {
-        const allowed = ALLOW_TOP.includes(file) || ALLOW_DIRS.some((d) => file.startsWith(d));
+        const allowed = ALLOW_TOP.includes(file) || ALLOW_FILES.includes(file) || ALLOW_DIRS.some((d) => file.startsWith(d));
         if (!allowed) continue;
         if (DENY.some(([re]) => re.test(file))) continue;
         keep.push(file);
@@ -160,6 +210,57 @@ async function getMySql(cache) {
         throw new Error(`${name} does not match the sha256 pinned in runtime.js`);
     } else say(`MySQL ${v}: checksum matches the pinned one`);
     return file;
+}
+
+// A download that must match the sha256 pinned in runtime.js (kept in the cache between builds)
+async function getPinned(cache, name, url, want) {
+    const file = path.join(cache, name);
+    if (!fs.existsSync(file) || (await sha256(file)) !== want) await download(url, file);
+    if ((await sha256(file)) !== want) throw new Error(`${name} does not match the sha256 pinned in runtime.js`);
+    return file;
+}
+// The ._pth file of an embeddable Python is its whole module search path (it also makes that Python ignore
+// PYTHONPATH and every other Python on the PC): the folder with bleak is added after its own lines
+function pthText(text) {
+    const lines = String(text).split(/\r?\n/);
+    const site = PY_SITE.replace(/\//g, '\\');
+    if (lines.some((l) => l.trim().toLowerCase() === site.toLowerCase())) return lines.join('\r\n');
+    const at = lines.findIndex((l) => l.trim() === '.');
+    lines.splice(at >= 0 ? at + 1 : 0, 0, site);
+    return lines.join('\r\n');
+}
+// Python for the Bluetooth scanner into <app>\runtime\python: the embeddable zip of python.org, then every pinned
+// wheel unpacked into Lib\site-packages (a wheel is a zip, so no pip and no Python is needed on the build PC)
+async function stagePython(cache, appDir) {
+    const py = RUNTIME.python;
+    const dir = path.join(appDir, PY_DIR);
+    const name = `python-${py.version}-embed-amd64.zip`;
+    const zip = await getPinned(cache, name, `https://www.python.org/ftp/python/${py.version}/${name}`, py.sha256);
+    fs.mkdirSync(path.join(dir, PY_SITE), { recursive: true });
+    run(TAR, ['-xf', zip, '-C', dir]);
+    for (const w of py.wheels) run(TAR, ['-xf', await getPinned(cache, w.file, `${PYPI}/${w.at}/${w.file}`, w.sha256), '-C', path.join(dir, PY_SITE)]);
+    const pth = fs.readdirSync(dir).find((f) => /^python\d+\._pth$/i.test(f));
+    if (!pth || !fs.existsSync(path.join(dir, 'python.exe'))) throw new Error(`${name} is not an embeddable Python (no python.exe or ._pth file)`);
+    fs.writeFileSync(path.join(dir, pth), pthText(fs.readFileSync(path.join(dir, pth), 'utf8')));
+    return dir;
+}
+// The packed Python must load every module the scanner imports (read from scanner.py itself, also the imports
+// inside its functions), and the Windows parts bleak only loads when a scan starts
+function pythonLoadsScanner(dir, scanner) {
+    const code = [
+        'import ast, importlib, sys',
+        'names = set()',
+        "for node in ast.walk(ast.parse(open(sys.argv[1], encoding='utf-8').read())):",
+        '    if isinstance(node, ast.Import): names.update(a.name for a in node.names)',
+        '    elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0: names.add(node.module)',
+        'for name in sorted(names): importlib.import_module(name)',
+        'import bleak.backends.winrt.scanner, bleak.backends.winrt.client',
+        'print(sys.version.split()[0])',
+    ].join('\n');
+    // -B: no __pycache__ folders are left in what gets packed
+    const r = spawnSync(path.join(dir, 'python.exe'), ['-B', '-c', code, scanner], { encoding: 'utf8', windowsHide: true });
+    if (r.status !== 0) throw new Error(`the packed Python cannot load what ${path.basename(scanner)} imports:\n${(r.stderr || r.error || '').toString().trim()}`);
+    return r.stdout.trim();
 }
 
 function findVcRuntime() {
@@ -289,13 +390,26 @@ async function main() {
     say(`Visual C++ runtime ${vc.version}: ${copyVc(vc, path.join(stageMysql, 'bin'))} DLLs next to MySQL${fs.existsSync(onnx) ? `, ${copyVc(vc, onnx)} next to the AI runtime` : ''}`);
     fs.rmSync(tmp, { recursive: true, force: true });
 
+    step('Python for the Bluetooth scanner');
+    const pythonDir = await stagePython(cache, stageApp);
+    say(`Python ${RUNTIME.python.version} and ${RUNTIME.python.wheels.length} wheels (bleak ${wantedBleak()}): every checksum matches the pinned one`);
+
     step('every program finds its DLLs on a fresh Windows');
-    // MySQL's plugins (lib\plugin) and SASL modules (bin\sasl2) load into mysqld.exe or mysql.exe: their DLLs come from bin
-    const hosts = [{ root: stageMysql, dir: path.join(stageMysql, 'bin'), programs: ['mysqld.exe', 'mysql.exe'] }];
+    // MySQL's plugins (lib\plugin) and SASL modules (bin\sasl2) load into mysqld.exe or mysql.exe: their DLLs come from bin.
+    // Python's libraries (.pyd) load into python.exe: Python and the winrt wheels bring their own C++ runtime files
+    const hosts = [{ root: stageMysql, dir: path.join(stageMysql, 'bin'), programs: ['mysqld.exe', 'mysql.exe'] }, { root: pythonDir, dir: pythonDir, programs: ['python.exe'] }];
     const check = checkTree([path.join(stageApp, 'runtime'), path.join(stageApp, 'node_modules'), stageMysql], { nodeDir: path.join(stageApp, 'runtime', 'node'), hosts });
     for (const w of check.warnings) say(`note: ${w}`);
     if (check.problems.length) throw new Error(`missing DLLs:\n  ${check.problems.join('\n  ')}`);
     say(`${check.checked} x64 programs and libraries checked, nothing missing`);
+    say(`the packed Python ${pythonLoadsScanner(pythonDir, path.join(stageApp, 'backend', 'features', 'assets', 'scanner.py'))} loads everything scanner.py imports, and bleak's Windows Bluetooth parts`);
+
+    const withModel = !process.argv.includes('--no-ai-model');
+    if (withModel) {
+        step(`the offline AI model (${MODEL})`);
+        const fetchModel = `require('@xenova/transformers').pipeline('sentiment-analysis', '${MODEL}').then(() => console.log('   model ready'), (e) => { console.error(e.message); process.exit(1); })`;
+        run(path.join(stageApp, 'runtime', 'node', 'node.exe'), ['-e', fetchModel], { cwd: stageApp });
+    }
 
     step('records');
     const assets = walkRel(path.join(stageApp, 'assets')).map((r) => r.replace(/\\/g, '/')).sort();
@@ -309,29 +423,22 @@ async function main() {
         date: new Date().toISOString().slice(0, 10),
         node: RUNTIME.node.version,
         mysql: RUNTIME.mysql.version,
-        aiModel: false,
+        python: RUNTIME.python.version,
+        bleak: wantedBleak(),
+        aiModel: withModel,
         migrations,
         longestPath: longest,
         unpackedMB: Math.ceil((dirSize(stageApp) + dirSize(stageMysql)) / 1048576),
     };
     say(`build ${build}, ${migrations.length} database changes, longest path ${longest} characters, ${info.unpackedMB} MB unpacked`);
 
-    const made = [await makePackage({ out, stageApp, stageMysql, info, zipName: ZIP })];
-    if (process.argv.includes('--with-ai-model')) {
-        step(`the offline AI model (${MODEL})`);
-        const fetchModel = `require('@xenova/transformers').pipeline('sentiment-analysis', '${MODEL}').then(() => console.log('   model ready'), (e) => { console.error(e.message); process.exit(1); })`;
-        run(path.join(stageApp, 'runtime', 'node', 'node.exe'), ['-e', fetchModel], { cwd: stageApp });
-        info.aiModel = true;
-        info.unpackedMB = Math.ceil((dirSize(stageApp) + dirSize(stageMysql)) / 1048576);
-        info.longestPath = Math.max(info.longestPath, ...walkRel(stageApp).map((r) => r.length));
-        made.push(await makePackage({ out, stageApp, stageMysql, info, zipName: `${ZIP}-ai` }));
-    }
+    const made = await makePackage({ out, stageApp, stageMysql, info, zipName: ZIP });
     copyFile(path.join(__dirname, 'get-kiosk.ps1'), path.join(out, 'dist', 'get-kiosk.ps1'));
-    console.log(`\nDone: ${made.join(', ')}`);
+    console.log(`\nDone: ${made}${withModel ? ' (with the offline AI model)' : ' (WITHOUT the AI model: a test build)'}`);
 }
 
 if (require.main === module) {
     main().catch((e) => { console.error(`\nerror: ${e.message}`); process.exit(1); });
 }
-module.exports = { selectFiles, leakCheck, ALLOW_TOP, ALLOW_DIRS, DENY };
+module.exports = { selectFiles, leakCheck, readRequirements, wantedBleak, pythonProblem, pthText, stagePython, pythonLoadsScanner, ALLOW_TOP, ALLOW_DIRS, ALLOW_FILES, DENY, PY_DIR };
 // <Jun Kai end>

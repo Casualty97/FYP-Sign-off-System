@@ -2,8 +2,10 @@
 // Part 8/17 of the feedback page: inactivity timer and idle reset (load order in feedback.html).
 // ==================== 3. INACTIVITY TIMER FUNCTIONS ====================
 
-// Start 1-minute inactivity countdown
+// Start 10-minute inactivity countdown
 function startInactivityTimer() {
+    // <Jun Kai/> the admin page's small preview (config.js isKioskPreview) has no visitor to time out
+    if (typeof isKioskPreview === 'function' && isKioskPreview()) return;
     if (inactivityTimer) {
         clearTimeout(inactivityTimer);
     }
@@ -23,7 +25,7 @@ function startInactivityTimer() {
         returnToLandingPage();
     }, INACTIVITY_TIMEOUT);
     
-    console.log('Inactivity timer started: 1 minute');
+    console.log('Inactivity timer started: 10 minute');
 }
 
 // Reset timer on user interaction
@@ -97,6 +99,7 @@ function returnToLandingPage() {
     selectedTheme = 'nature';
     selectedFaceAccessory = 'none';
     userData = {};
+    resetBackgroundSelection(); // next visitor starts with no background (background.js)zihan
     photoData = null;
     captureMode = 'photo';
     boomerangFrames = [];

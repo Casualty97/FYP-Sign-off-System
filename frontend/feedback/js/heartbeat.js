@@ -6,11 +6,19 @@
 //      and only uncovered when just the network was away, so a visitor's answers stay;
 //    - the policies have the kiosk closed (off hours in Automatic mode) -> a "closed" screen with the time it opens
 //      again. It comes back by itself when the kiosk opens.
-//    A visitor in the middle of the form is not cut off: the closed screen and a reload wait until nobody has used
-//    the screen for 75 seconds (the page's own timer takes it back to the first page after 60) and no answers are
-//    being sent.
+//    On the start page nobody has begun a visit, so the closed screen and a reload come at once. A visitor in the
+//    middle of the form (or in the Lost & Found form) is not cut off: there they wait until nobody has used the screen
+//    for 75 seconds (the page's own timer takes it back to the first page after 60) and no answers are being sent.
+//    The start page stays hidden until the first answer, so it never shows for a moment before the closed screen.
 // <Jun Kai start>
 (function () {
+    // Inside the admin page's small preview (config.js isKioskPreview) this screen is no kiosk: it sends no heartbeat,
+    // so the admin's own PC is not listed as a tablet, and it shows the start page whether the kiosk is open or not.
+    if (typeof isKioskPreview === 'function' && isKioskPreview()) {
+        document.documentElement.classList.add('kiosk-status-known');
+        return;
+    }
+
     // ---------------------------------------------------------------- 1. the heartbeat
     const STORAGE_KEY = 'kioskDeviceId';
     let deviceId = null;
@@ -24,18 +32,51 @@
         deviceId = 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     }
 
+    let battery = null;
+    let sending = false;
+    let pending = false;
+
     async function heartbeat() {
-        try {
-            await fetch('/api/health/heartbeat', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ deviceId, page: location.pathname.replace(/^\//, '').slice(0, 40) || 'feedback' }),
-                keepalive: true
-            });
-        } catch { /* the server is away; try again next minute */ }
+        if (sending) {
+            pending = true;
+            return;
+        }
+        sending = true;
+        do {
+            pending = false;
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            try {
+                await fetch('/api/health/heartbeat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        deviceId,
+                        page: location.pathname.replace(/^\//, '').slice(0, 40) || 'feedback',
+                        batteryLevel: Number.isFinite(battery?.level) ? Math.round(battery.level * 100) : null,
+                        charging: battery?.charging ?? null
+                    }),
+                    keepalive: true,
+                    signal: controller.signal
+                });
+            } catch { /* The next scheduled heartbeat retries. */ }
+            finally { clearTimeout(timeout); }
+        } while (pending);
+        sending = false;
     }
 
-    heartbeat();
+    async function startBatteryReporting() {
+        if (typeof navigator.getBattery !== 'function') return;
+        try {
+            battery = await navigator.getBattery();
+            battery.addEventListener('levelchange', heartbeat);
+            battery.addEventListener('chargingchange', heartbeat);
+            void heartbeat();
+        } catch { /* Heartbeats continue when battery access is unavailable. */ }
+    }
+
+    void heartbeat();
+    void startBatteryReporting();
     setInterval(heartbeat, 60000);
 
     // ---------------------------------------------------------------- 2. offline, closed, and back by itself
@@ -61,7 +102,14 @@
         window.addEventListener(type, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
     });
     // the page stops its own timer while a visit is being sent: that visitor is still here
-    const sending = () => document.body.classList.contains('submitting-feedback');
+    // (named submitting, not sending: the heartbeat above keeps its own flag called sending)
+    const submitting = () => document.body.classList.contains('submitting-feedback');
+    // the start page is showing and the Lost & Found form is not open: no visit is under way
+    const atStart = () => !document.body.classList.contains('lost-found-open')
+        && ['land-page-no-qrcode', 'land-page-qrcode'].some((id) => {
+            const page = document.getElementById(id);
+            return page && getComputedStyle(page).display !== 'none';
+        });
 
     // "at 9:00 am", "tomorrow at 9:00 am", "on Mon 23 Nov at 9:00 am"
     function when(iso) {
@@ -113,7 +161,7 @@
 
     function decide() {
         const now = Date.now();
-        const idle = now - lastTouch >= IDLE_MS && !sending();
+        const idle = (atStart() || now - lastTouch >= IDLE_MS) && !submitting();
         let next = ASK_MS;
 
         if (now - lastAnswer >= AWAY_MS) {
@@ -170,6 +218,8 @@
             goodInARow = 0;
         }
         decide();
+        // the start page may show now: the closed screen is already up if the kiosk is closed (feedback.css)
+        document.documentElement.classList.add('kiosk-status-known');
     }
 
     // a tablet that was asleep, or whose network just came back, asks at once

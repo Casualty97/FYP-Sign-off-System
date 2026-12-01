@@ -13,7 +13,8 @@ uploads/**
 # <Jun Kai end>
 
 # Secrets and certificates: never commit new ones.
-# backend/.env and backend/certs/ are still tracked from the previous team; untracking them is a separate, later step.
+# backend/.env is still tracked from the previous team; untracking it is a separate, later step. The HTTPS certificate
+# in backend/certs/ is made on each PC at the first start (backend/core/httpsCert.js) and is no longer tracked.
 backend/.env
 backend/.env.*
 !backend/.env.example

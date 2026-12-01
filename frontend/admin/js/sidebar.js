@@ -22,6 +22,11 @@ function navLinks(scope) {
 }
 
 // a link the signed-in role may see (core.js also hides two of them with style.display)
+// <Jun Kai/> the VIP card on Tree Leaves is for a System Admin only, so only they find it by searching
+function navIsSystemAdmin() {
+    try { return sessionStorage.getItem('userRole') === 'system_admin'; } catch { return false; }
+}
+
 function navAllowed(link) {
     return !link.hidden && link.style.display !== 'none';
 }
@@ -41,14 +46,40 @@ function navSaveFolds() {
     try { localStorage.setItem(NAV_FOLD_KEY, JSON.stringify(folds)); } catch { /* private window: kept until the page closes */ }
 }
 
+// <Jun Kai start> a folded group that holds the open page still shows that one row (admin.css), so its body stays
+// usable; the other rows are display: none there, which keeps them out of the Tab order anyway
+function navBodyInert(group) {
+    const sidebar = navSidebar();
+    if (!group.classList.contains('is-folded') || (sidebar && sidebar.classList.contains('is-searching'))) return false;
+    return !group.querySelector('.nav-item.active');
+}
+
+// marks the group that holds the open page (has-open-row, used by admin.css) and refreshes inert; when a folded group
+// gains or loses that row its slide is skipped for one frame, so it does not open to full height and then slide shut
+function navSyncInert() {
+    for (const group of navGroups()) {
+        const body = group.querySelector('.nav-group-body');
+        const holds = Boolean(group.querySelector('.nav-item.active'));
+        if (group.classList.contains('has-open-row') !== holds) {
+            if (body && group.classList.contains('is-folded')) {
+                body.classList.add('nav-no-slide');
+                requestAnimationFrame(() => requestAnimationFrame(() => body.classList.remove('nav-no-slide')));
+            }
+            group.classList.toggle('has-open-row', holds);
+        }
+        if (body && body.inert !== navBodyInert(group)) body.inert = navBodyInert(group);
+    }
+}
+let navLastActive = null; // the open page's link, so a page that opens again (same link) does not unfold its group
+// <Jun Kai end>
+
 // a folded group is also taken out of the Tab order (inert), except while a search shows its matches
 function navSetFolded(group, folded) {
-    const sidebar = navSidebar();
     group.classList.toggle('is-folded', folded);
     const toggle = group.querySelector('.nav-group-toggle');
     if (toggle) toggle.setAttribute('aria-expanded', folded ? 'false' : 'true');
     const body = group.querySelector('.nav-group-body');
-    if (body) body.inert = folded && !(sidebar && sidebar.classList.contains('is-searching'));
+    if (body) body.inert = navBodyInert(group); // <Jun Kai/>
 }
 
 // how many pages a folded group holds, and no group at all when the role sees none of its pages
@@ -96,9 +127,61 @@ function applySidebarRole(role) {
     navRefreshGroups();
     navMirrorBadges();
     if (typeof refreshAdminAiState === 'function') refreshAdminAiState(); // the AI Settings switches (aiSettings.js)
+    applyTreeSettingsViewOnly(!admin);
     const input = document.getElementById('nav-search');
     navFilter(input ? input.value : '');
 }
+
+// <Jun Kai start> Tree Settings is open to IT Admins and IT Staff, but every change on it needs a System Admin (the server
+// answers 403). For them the page is view only: a note says so, the fields are greyed out and the buttons that would
+// change something (save, upload, select, revert, reset, use, delete, the wall actions, capture, turn on the sound,
+// the turn time presets) are hidden. Opening the folds, Refresh Data, the preview's zoom and Listen here stay.
+const TREE_CHANGE_ACTION = /^(save|upload|select|revert|reset|use|delete|trigger|capture|turnOn|set)[A-Z]/;
+// buttons his scripts build later without an onclick: the music list (Use, Delete) and the saved views (Use on 3D
+// screen, Delete; Load in preview only moves the preview, so it stays)
+const TREE_CHANGE_BUTTONS = '#tree3d-musicList button, #tree3d-viewList .view3d-actions button:first-child, #tree3d-viewList .view3d-delete';
+// the picture tiles and colour swatches only choose a value: they stay in sight, locked like the fields
+const TREE_LOCKED_BUTTONS = '#param-treeBackgroundList > button, #param-existingLeafList > button, #param-existingVipLeafList > button, .leaf3d-swatches button';
+let treeViewOnlyWatch = null;
+
+function markTreeSettingsViewOnly(page, viewOnly) {
+    page.querySelectorAll('button[onclick]').forEach((button) => {
+        if (TREE_CHANGE_ACTION.test(button.getAttribute('onclick').trim())) button.setAttribute('data-tree-change', '');
+    });
+    page.querySelectorAll(TREE_CHANGE_BUTTONS).forEach((button) => button.setAttribute('data-tree-change', ''));
+    // only the fields locked here are opened again, so a field the page itself keeps off stays off
+    page.querySelectorAll(`input, select, textarea, ${TREE_LOCKED_BUTTONS}`).forEach((field) => {
+        if (viewOnly && !field.disabled) { field.disabled = true; field.setAttribute('data-tree-locked', ''); }
+        if (!viewOnly && field.hasAttribute('data-tree-locked')) { field.disabled = false; field.removeAttribute('data-tree-locked'); }
+    });
+}
+
+function applyTreeSettingsViewOnly(viewOnly) {
+    const page = document.getElementById('tree-adjustment-page');
+    if (!page) return;
+    page.classList.toggle('is-view-only', viewOnly);
+    markTreeSettingsViewOnly(page, viewOnly);
+    // the lists and colour swatches his scripts fill in later get the same treatment
+    if (viewOnly && !treeViewOnlyWatch) {
+        treeViewOnlyWatch = new MutationObserver(() => markTreeSettingsViewOnly(page, true));
+        treeViewOnlyWatch.observe(page, { childList: true, subtree: true });
+    } else if (!viewOnly && treeViewOnlyWatch) {
+        treeViewOnlyWatch.disconnect();
+        treeViewOnlyWatch = null;
+    }
+    let note = document.getElementById('tree-view-only-note');
+    if (viewOnly && !note) {
+        note = document.createElement('p');
+        note.id = 'tree-view-only-note';
+        note.className = 'ui-note tree-view-only-note';
+        note.setAttribute('role', 'note');
+        note.textContent = 'View only. A System Admin changes the tree settings; you can look at them here.';
+        const header = page.querySelector('.page-header');
+        if (header) header.after(note); else page.prepend(note);
+    }
+    if (note) note.hidden = !viewOnly;
+}
+// <Jun Kai end>
 
 function navPlain(text) {
     return String(text || '').toLowerCase().replace(/&/g, 'and').replace(/\s+/g, ' ').trim();
@@ -125,15 +208,19 @@ function navFilter(query) {
     sidebar.classList.toggle('is-searching', searching);
     let found = 0;
     for (const link of navLinks()) {
-        link.classList.remove('nav-miss', 'nav-hit-was', 'nav-cursor');
+        link.classList.remove('nav-miss', 'nav-hit-was', 'nav-hit-also', 'nav-cursor');
         if (!searching || !navAllowed(link)) continue;
         const label = navPlain(link.querySelector('.nav-label') ? link.querySelector('.nav-label').textContent : link.textContent);
         const groupName = link.closest('.nav-group') ? navPlain(link.closest('.nav-group').querySelector('.nav-group-name').textContent) : '';
         const now = `${label} ${groupName}`;
         const before = `${now} ${navPlain(link.dataset.was)}`;
         const byName = words.every((word) => now.includes(word));
-        const byEarlierName = !byName && Boolean(link.dataset.was) && words.every((word) => before.includes(word));
-        if (!byName && !byEarlierName) { link.classList.add('nav-miss'); continue; }
+        // <Jun Kai/> data-also names something that is on the page (Tree Leaves holds the VIP list), shown as "Has: VIPs"
+        const also = link.dataset.also && (!link.hasAttribute('data-also-admin-only') || navIsSystemAdmin()) ? navPlain(link.dataset.also) : '';
+        const byPart = !byName && Boolean(also) && words.every((word) => `${now} ${also}`.includes(word));
+        const byEarlierName = !byName && !byPart && Boolean(link.dataset.was) && words.every((word) => before.includes(word));
+        if (!byName && !byPart && !byEarlierName) { link.classList.add('nav-miss'); continue; }
+        if (byPart) link.classList.add('nav-hit-also');
         if (byEarlierName) link.classList.add('nav-hit-was');
         found++;
     }
@@ -141,7 +228,7 @@ function navFilter(query) {
         const any = navLinks(section).some((link) => navAllowed(link) && !link.classList.contains('nav-miss'));
         section.classList.toggle('nav-section-miss', searching && !any);
         const body = section.querySelector('.nav-group-body');
-        if (body) body.inert = !searching && section.classList.contains('is-folded');
+        if (body) body.inert = navBodyInert(section); // <Jun Kai/>
     }
     const empty = document.getElementById('nav-search-empty');
     if (empty && empty.hidden !== (!searching || found > 0)) empty.hidden = !searching || found > 0;
@@ -188,6 +275,8 @@ function navInit() {
     }
     applySidebarRole(sessionStorage.getItem('userRole'));
     navRevealActive();
+    navLastActive = sidebar.querySelector('.nav-item.active'); // <Jun Kai/>
+    navSyncInert(); // <Jun Kai/>
 
     sidebar.addEventListener('click', (event) => {
         const toggle = event.target.closest('.nav-group-toggle');
@@ -214,7 +303,17 @@ function navInit() {
 
     // a link that becomes the open page unfolds its group; a change of the Incidents count reaches the group heading
     new MutationObserver((changes) => {
-        if (changes.some((c) => c.type === 'attributes' && c.attributeName === 'class' && c.target.classList.contains('nav-item') && c.target.classList.contains('active'))) navRevealActive();
+        // <Jun Kai start> only a different link becoming the open page unfolds its group: not a search highlight on the
+        // open one, and not showPage taking "active" off every link and putting it back on the same one
+        if (changes.some((c) => c.type === 'attributes' && c.attributeName === 'class' && c.target.classList.contains('nav-item'))) {
+            const now = sidebar.querySelector('.nav-item.active');
+            if (now !== navLastActive) {
+                navLastActive = now;
+                if (now) navRevealActive();
+            }
+            navSyncInert();
+        }
+        // <Jun Kai end>
         if (changes.some((c) => c.target.nodeType === 3 || (c.target.classList && c.target.classList.contains('inc-nav-badge')))) navMirrorBadges();
     }).observe(sidebar, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'], childList: true, characterData: true });
 

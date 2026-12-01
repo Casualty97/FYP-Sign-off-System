@@ -8,7 +8,8 @@
 #   install.cmd -DryRun                 prints every step it would take, changes nothing
 # Options: -Role Laptop|WallPC, -InstallDir, -Port (kiosk server, 3000), -MySqlPort (3307), -AdminUser,
 # -AdminPasswordFile (or KIOSK_ADMIN_PASSWORD), -ImportData <file from export-data.cmd> (passphrase typed, or
-# KIOSK_DATA_PASSPHRASE), -NoService, -NoFirewall, -NoStart, -Update, -AllowDowngrade, -NonInteractive.
+# KIOSK_DATA_PASSPHRASE), -NoService, -NoFirewall, -NoStart, -Update, -AllowDowngrade, -NonInteractive,
+# -Bluetooth on|off (the Bluetooth asset scanner: on by itself on a Wall PC, off on a laptop).
 # Exit codes: 0 done, 1 failed (what it made is undone), 2 done but an administrator step is missing, 3 refused or a
 # check failed (nothing changed).
 # <Jun Kai start>
@@ -21,6 +22,7 @@ param(
     [string]$AdminUser,
     [string]$AdminPasswordFile,
     [string]$ImportData,
+    [ValidateSet('on', 'off')][string]$Bluetooth,
     [switch]$NoService,
     [switch]$NoFirewall,
     [switch]$NoStart,
@@ -310,11 +312,31 @@ function New-EnvText([string]$AppPassword, $Plan, $Import) {
     $lines = @('DB_HOST=127.0.0.1', "DB_PORT=$($Plan.MySqlPort)", "DB_USER=$DbUser", "DB_PASSWORD=$AppPassword", "DB_NAME=$DbName", "PORT=$($Plan.Port)")
     if ($Import) {
         $envFile = Join-Path $Import.Content 'env.txt'
-        $skip = @('DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME', 'PORT', 'SESSION_SECRET', 'KIOSK_AUTOMATION')
+        # the Bluetooth scanner keys belong to the PC (its role and the folder of its own Python), not to the data
+        $skip = @('DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME', 'PORT', 'SESSION_SECRET', 'KIOSK_AUTOMATION', 'BLUETOOTH_SCANNER', 'BLUETOOTH_PYTHON')
         $old = Read-EnvLines $envFile
         foreach ($key in $old.Keys) { if ($skip -notcontains $key) { $lines += "$key=$($old[$key])" } }
     }
     return ($lines -join "`n")
+}
+# The Bluetooth asset scanner (backend\features\assets): backend\.env is pointed at the Python inside this install,
+# and on a Wall PC the scanner is turned on (Get-BluetoothPlan has the rules). $Dir is where the new files are now,
+# $App the folder they end up in. Returns the two values as they were when something was written, else $null.
+function Set-BluetoothEnv([string]$Dir, [string]$App, [string]$RoleNow, [string]$RoleBefore) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir 'runtime\python\python.exe'))) {
+        if ($Bluetooth -eq 'on') { Write-Note 'this package has no Python for the Bluetooth scanner, so -Bluetooth on is skipped' }
+        return $null
+    }
+    $current = Read-EnvLines (Join-Path $Dir 'backend\.env')
+    $plan = Get-BluetoothPlan $current (Join-Path $App 'runtime\python\python.exe') $RoleNow $RoleBefore $Bluetooth
+    $before = $null
+    if ($plan.Lines.Count) {
+        $before = [pscustomobject]@{ Scanner = (Get-EnvValue $current 'BLUETOOTH_SCANNER' 'off'); Python = (Get-EnvValue $current 'BLUETOOTH_PYTHON' '') }
+        if ((Invoke-Setup $Dir @('set-env') ($plan.Lines -join "`n")) -ne 0) { throw 'backend\.env could not be updated (Bluetooth scanner)' }
+    }
+    if ($plan.Scanner -eq 'on') { Write-Ok "Bluetooth asset scanner: on, with $($plan.Python)" }
+    else { Write-Info 'Bluetooth asset scanner: off (install.cmd -Bluetooth on turns it on)' }
+    return $before
 }
 
 function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
@@ -425,6 +447,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
         } else {
             if ((Invoke-Setup $new @('set-env') "DB_HOST=127.0.0.1`nDB_PORT=$($Plan.MySqlPort)`nPORT=$($Plan.Port)") -ne 0) { throw 'backend\.env could not be updated' }
         }
+        [void](Set-BluetoothEnv $new $app $Plan.Role '')
         if ($Import) {
             Restore-KioskDatabase $root $new (Join-Path $Import.Content 'database.sql')
             Write-Ok 'the database of the old PC is loaded'
@@ -535,6 +558,7 @@ function Install-Update($Plan, $Pkg, $Info) {
     $migrated = $false
     $backupSql = $null
     $before = @()
+    $bluetoothBefore = $null
     Write-JsonFile (Join-Path $root 'data\install-state.json') ([pscustomobject]@{ action = 'update'; from = $Info.build; to = $Pkg.build; started = (Get-Date).ToString('s') })
     try {
         Write-Step 'Stop the kiosk and back up'
@@ -569,6 +593,7 @@ function Install-Update($Plan, $Pkg, $Info) {
         $count = Copy-UserAssets $app $new
         Write-Ok "settings, keys, visitor photos and logs moved into the new version ($count uploaded picture(s) copied)"
         if ((Invoke-Setup $new @('set-env') "DB_PORT=$($Plan.MySqlPort)`nPORT=$($Plan.Port)") -ne 0) { throw 'backend\.env could not be updated' }
+        $bluetoothBefore = Set-BluetoothEnv $new $app $Plan.Role $Info.role
 
         Write-Step 'Database changes of the new version'
         $migrated = $true
@@ -608,6 +633,8 @@ function Install-Update($Plan, $Pkg, $Info) {
             Stop-KioskServers $root | Out-Null
             if ($swapped) { Move-Folder $app $new; Move-Folder $old $app }
             if (Test-Path -LiteralPath $new) { Move-AppData $new $app; [void](Remove-Tree $new) }
+            # the previous version may have no Python inside: the Bluetooth scanner keys go back to what they were
+            if ($bluetoothBefore) { [void](Invoke-Setup $app @('set-env') "BLUETOOTH_SCANNER=$($bluetoothBefore.Scanner)`nBLUETOOTH_PYTHON=$($bluetoothBefore.Python)") }
             Write-Ok "build $($Info.build) is back in $app, with its data"
             if ($migrated -and $backupSql -and (Test-Path -LiteralPath $backupSql)) {
                 $after = @(Get-AppliedMigrations $root $app)
@@ -678,7 +705,10 @@ function Show-Done($Info, [bool]$Started) {
     if ($Started) { Write-Info 'Running now   the kiosk window is minimised on the taskbar' }
     if ($Info.role -eq 'WallPC') { Write-Info 'Starts        by itself at Windows sign-in' } else { Write-Info "Start         $app\start-kiosk.cmd" }
     Write-Info "Status        $app\kiosk-status.cmd"
-    Write-Info "Update        $app\update.cmd (downloads the newest package), or install.cmd of a newer package"
+    Write-Info "Certificate   $app\kiosk-cert.cmd trust  (this PC's browser stops warning about the kiosk's certificate)"
+    if ((Get-EnvValue (Read-EnvLines (Join-Path $app 'backend\.env')) 'BLUETOOTH_SCANNER' 'off') -ceq 'on') { Write-Info 'Bluetooth     the asset scanner is on (Assets page); install.cmd -Bluetooth off turns it off' }
+    else { Write-Info 'Bluetooth     the asset scanner is off; install.cmd -Bluetooth on turns it on' }
+    Write-Info "Update       $app\update.cmd (downloads the newest package), or install.cmd of a newer package"
     Write-Info "Uninstall     $app\uninstall.cmd  (visitor data is kept unless -RemoveData is added)"
     Write-Info "Move to a PC  $app\export-data.cmd, then install.cmd -ImportData <file> on the new PC"
     Write-Info "Log file      $script:LogFile"
@@ -782,10 +812,13 @@ function Invoke-Install {
             Write-Would 'write backend\.env with new random keys and passwords, load the database tables, apply every database change'
             if ($ImportData) { Write-Would "load the database, keys, photos and settings from $ImportData" } else { Write-Would 'set the first admin account (asked, never the default password)' }
             if ($plan.Role -eq 'WallPC') { Write-Would 'add the Startup shortcut and the desktop link' }
+            $scannerOn = ($Bluetooth -eq 'on' -or (-not $Bluetooth -and $plan.Role -eq 'WallPC'))
+            Write-Would "point backend\.env at the Python inside the install; the Bluetooth asset scanner is $(if ($scannerOn) { 'on' } else { 'off' })"
         } else {
             Write-Would 'stop the kiosk servers of this folder and back up the database and settings into data\backups'
             if ((Compare-MySqlVersion $pkg.mysql $info.mysqlVersion) -ne 0) { Write-Would "replace MySQL $($info.mysqlVersion) with $($pkg.mysql), keeping its data" }
             Write-Would "unpack build $($pkg.build) next to the running one, move settings, keys, photos and logs into it, apply the new database changes"
+            if ($Bluetooth) { Write-Would "turn the Bluetooth asset scanner $Bluetooth in backend\.env" }
             Write-Would 'switch to it; if anything fails, put the previous version and the database back'
         }
         if (-not $NoStart) { Write-Would 'start the kiosk and wait until the admin page answers' }

@@ -2,7 +2,7 @@
 // Runs the saved policies. Started by backend/server.js only. Once a minute, in AUTO mode:
 //  - the policies have just switched the kiosk off (an Active policy ended or a Stop policy began) -> the switch-off
 //    is recorded in the automation log (once per switch) and the kiosk page shows its closed screen (openState.js,
-//    19 Nov 2026); the kiosk server keeps running (the user's choice B, 12 Nov 2026). Putting the PC itself to sleep
+//    19 Nov 2026); the kiosk server keeps running (option B, chosen 12 Nov 2026). Putting the PC itself to sleep
 //    and waking it again is the system-level hibernation scheduling of Role 4 (Ryan); policies.status and
 //    policies.wakeTimes give that part the stop and start times
 //  - the policies say the kiosk runs and the kiosk server is not reachable -> start it
@@ -11,6 +11,7 @@
 const control = require('./control');
 // <Jun Kai start>
 const policies = require('./policies');
+const openState = require('./openState');
 
 const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null };
 // startAll.js starts the kiosk server at the same moment as this server, and a cold start can take half a minute. A
@@ -82,6 +83,14 @@ function getStatus(callback, { limit = 10 } = {}) {
     const current = policies.status(list, now);
     const automation = control.readAutomation();
     const until = current.until ? current.until.toISOString() : null;
+    // the kiosk page's own answer (openState.js), so the admin page and the kiosk page never disagree
+    let kiosk;
+    try { kiosk = openState.work({ now, readPolicies: () => list }); } catch { kiosk = { open: true }; }
+    // enabled one date policies whose day is over never apply again; the Server Schedule summary names them
+    const today = policies.localYmd(now);
+    const dateOf = (p) => String(p.specific_date || '').slice(0, 10);
+    const pastDates = enabledList.filter((p) => p.schedule_type === 'specific_date' && /^\d{4}-\d{2}-\d{2}$/.test(dateOf(p)) && dateOf(p) < today)
+        .map((p) => ({ schedule: p.schedule_name, date: dateOf(p) }));
     callback({
         enabled: state.enabled,
         dryRun: state.dryRun,
@@ -94,6 +103,8 @@ function getStatus(callback, { limit = 10 } = {}) {
         stoppedBy: !current.on && current.policy ? { schedule: current.policy.schedule_name, until } : null,
         nextStart: current.nextStart ? current.nextStart.toISOString() : null,
         nextStop: current.nextStop ? current.nextStop.toISOString() : null,
+        kiosk,
+        pastDates,
         events: control.byTime(automation.events).slice(-limit).reverse(),
         eventsTotal: automation.events.length
     });

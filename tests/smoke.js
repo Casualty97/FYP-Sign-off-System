@@ -86,6 +86,23 @@ function tinyPng() {
 // The archive runs with "Leaves on the tree" on initials (the saved choice is put back afterwards): the seeded leaf
 // must stay on GET /api/tree without the name or the pledge, and must not be counted as a deleted leaf.
 let archiveDir = null;
+
+// <Jun Kai start>
+// The pledge a smoke visitor submits. Since the pledge dropdown the server only takes one of the listed pledges, with
+// the topic of that pledge; the list comes with the default parameters. When the defaults have no list (before the
+// dropdown), any text is taken, so the typed pledge is used. topic: a listed pledge of that topic (the badge on the
+// leaf follows the topic); without it the first listed pledge. The two smoke visitors use different pledges.
+function smokePledge(typed, topic = null) {
+  try {
+    const presets = (require('../backend/config/defaults/parametersConfig.json').contentSettings || {}).pledgePresets;
+    const list = Array.isArray(presets) ? presets : [];
+    const preset = (topic ? list.find((p) => p && p.topic === topic) : list[0]) || null;
+    if (preset && preset.text && preset.topic) return { pledge: String(preset.text), pledgeTopic: String(preset.topic) };
+  } catch { /* no defaults file here: the typed pledge */ }
+  return { pledge: typed, pledgeTopic: 'sustainable-living' };
+}
+// <Jun Kai end>
+
 async function archiveStep(cookie) {
   const crypto = require('crypto');
   const os = require('os');
@@ -114,14 +131,14 @@ async function archiveStep(cookie) {
     const stamp = Date.now();
     const name = 'Archive Smoke';
     const email = `archive+${stamp}@example.com`;
-    const pledge = `I pledge to keep old visitor data safe ${stamp}`;
+    const { pledge, pledgeTopic } = smokePledge(`I pledge to keep old visitor data safe ${stamp}`, 'sustainable-living');
     const photo = await get(`${BASE}/api/feedback/save-photo`, send({ photo: tinyPng(), userName: name, device: 'kiosk' }));
     const processed = await get(`${BASE}/api/feedback/save-processed-photo`, send({ photo: tinyPng(), userName: name, device: 'kiosk', theme: 'nature' }));
     const photoId = photo.body && photo.body.photoId;
     const processedPhotoId = processed.body && processed.body.processedPhotoId;
     const [[question]] = await conn.query('SELECT id FROM questions WHERE is_active = 1 ORDER BY display_order, id LIMIT 1');
     const submitted = await get(`${BASE}/api/feedback/submit-feedback`, send({
-      userData: { name, email, pledge, pledgeTopic: 'sustainable-living', photoId, processedPhotoId, answers: question ? { [question.id]: 'Yes' } : {} },
+      userData: { name, email, pledge, pledgeTopic, photoId, processedPhotoId, answers: question ? { [question.id]: 'Yes' } : {} },
       device: 'kiosk', theme: 'nature',
     }));
     // the row is written after the reply, so wait for it and its answer
@@ -391,6 +408,22 @@ async function archiveStep(cookie) {
     await expect('GET /api/admin/feedback without a session is refused', `${BASE}/api/admin/feedback`, (r) => r.status === 401);
     await expect('GET /api/admin/users without a session is refused', `${BASE}/api/admin/users`, (r) => r.status === 401);
     await expect('GET /api/admin/audit-logs without a session is refused', `${BASE}/api/admin/audit-logs`, (r) => r.status === 401);
+    // <Jun Kai start> a forgotten password (open without a session): the answer to a request is the same for a real
+    // account and a made-up name, and a wrong code or link is refused without saying more
+    {
+      const ask = (identifier) => get(`${BASE}/api/admin/password-reset/request`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier }) });
+      // the made-up name first; the real account only when email is not set up here, so a PC with email never mails it
+      const madeUp = await ask(`smoke_nobody_${Date.now()}`);
+      const real = madeUp.status === 503 ? await ask(ADMIN_USER) : madeUp;
+      const sameAnswer = [200, 503].includes(real.status) && real.status === madeUp.status && real.text === madeUp.text;
+      if (sameAnswer) pass(`POST /api/admin/password-reset/request answers a real account and a made-up name the same (${real.status})`);
+      else fail(`POST /api/admin/password-reset/request answers differently: ${real.status} ${real.text.slice(0, 120)} / ${madeUp.status} ${madeUp.text.slice(0, 120)}`);
+      const post = (path, body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      await expect('POST /api/admin/password-reset/verify-code refuses a code that was never sent', `${BASE}/api/admin/password-reset/verify-code`, (r) => r.status === 400 || `${r.status}`, post('verify-code', { identifier: ADMIN_USER, code: '000000' }));
+      await expect('POST /api/admin/password-reset/check-link refuses a link that was never sent', `${BASE}/api/admin/password-reset/check-link`, (r) => (r.status === 400 && /expired or was already used/.test(r.text)) || `${r.status}`, post('check-link', { token: 'A'.repeat(43) }));
+      await expect('POST /api/admin/password-reset/complete refuses a link that was never sent', `${BASE}/api/admin/password-reset/complete`, (r) => r.status === 400 || `${r.status}`, post('complete', { token: 'B'.repeat(43), password: 'Smoke-Never-Used-1', confirm: 'Smoke-Never-Used-1' }));
+    }
+    // <Jun Kai end>
     // <Jun Kai start> the Lost & Found contact and the CSV export with the contacts need a session and the password
     await expect('POST /api/admin/lost-found-reports/:id/contact without a session is refused', `${BASE}/api/admin/lost-found-reports/1/contact`, (r) => r.status === 401,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'x' }) });
@@ -408,6 +441,11 @@ async function archiveStep(cookie) {
     // file, and the export unlock is not a password check for anyone
     await expect('GET /uploads/photos/<file> without a session is refused', `${BASE}/uploads/photos/smoke-nobody.png`, (r) => r.status === 401);
     await expect('GET /uploads/photos/<file> on the kiosk server without a session is refused', `${KIOSK}/uploads/photos/smoke-nobody.png`, (r) => r.status === 401);
+    // <Jun Kai start> the Tree Settings preview addresses are for signed in admins only
+    for (const kind of ['2d', '3d']) {
+      await expect(`GET /tree-preview/${kind} without a session is refused`, `${BASE}/tree-preview/${kind}`, (r) => r.status === 401 && !r.text.includes('preview-draft.js') || `${r.status} ${r.text.slice(0, 80)}`);
+    }
+    // <Jun Kai end>
     await expect('GET /tree/tree.html is sent to the gated /tree route', `${BASE}/tree/tree.html`, (r) => r.status === 302 && r.headers.get('location') === '/tree' || `location ${r.headers.get('location')}`, { redirect: 'manual' });
     await expect('POST /api/admin/data-export/unlock without a session is refused', `${BASE}/api/admin/data-export/unlock`, (r) => r.status === 401, json({ username: ADMIN_USER, password: ADMIN_PASS }));
     // the kiosk page asks this every 10 seconds: when the server started, and whether the policies have the kiosk open
@@ -418,6 +456,7 @@ async function archiveStep(cookie) {
     await expect('GET /api/test-db answers a request made on the PC itself', `${BASE}/api/test-db`, (r) => r.status === 200 && r.body && Array.isArray(r.body.tables) || 'db test failed');
     await expect('PUT /api/admin/sign-in-settings without a session is refused', `${BASE}/api/admin/sign-in-settings`, (r) => r.status === 401 || r.status === 403, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     // <Jun Kai end>
+    await expect('GET /api/admin/assets without a session is refused', `${BASE}/api/admin/assets`, (r) => r.status === 403 && r.body?.error === 'Admin access required');
     let cookie = '';
     try {
       const r = await fetch(`${BASE}/api/admin/login`, json({ username: ADMIN_USER, password: ADMIN_PASS }));
@@ -440,6 +479,13 @@ async function archiveStep(cookie) {
       }
     }
     // <Jun Kai end>
+    // <Jun Kai start> the Tree Animation Demo is the 3D tree with the demo dock added, for signed-in admins only
+    await expect('GET /tree-demo without a session is refused', `${BASE}/tree-demo`, (r) => r.status === 401 || `${r.status}`, { redirect: 'manual' });
+    await expect('GET /tree-demo sends the 3D tree page with the demo dock', `${BASE}/tree-demo`, (r) => r.status === 200 && r.text.includes('<base href="/3dTree/">')
+      && r.text.includes('<script src="/treeDemo/treeDemo.js"></script>') && r.text.includes('/treeDemo/treeDemo.css') || `${r.status} ${r.text.slice(0, 160)}`, { headers: { cookie } });
+    await expect('GET /tree-demo?tree=2d sends the 2D tree page with the demo dock', `${BASE}/tree-demo?tree=2d`, (r) => r.status === 200 && r.text.includes('/tree/tree.js')
+      && !r.text.includes('<base href="/3dTree/">') && r.text.includes('<script src="/treeDemo/treeDemo.js"></script>') || `${r.status} ${r.text.slice(0, 160)}`, { headers: { cookie } });
+    // <Jun Kai end>
     // <Jun Kai start> "keep me signed in for 1 day": the token alone signs the admin back in, Logout ends it
     try {
       const r = await fetch(`${BASE}/api/admin/login`, json({ username: ADMIN_USER, password: ADMIN_PASS, remember: true }));
@@ -457,8 +503,14 @@ async function archiveStep(cookie) {
     } catch (e) { fail(`keep me signed in: ${e.message}`); }
     // <Jun Kai end>
     if (cookie) {
+      await expect('GET /api/admin/assets includes scanner health and live readings', `${BASE}/api/admin/assets`, (r) => r.status === 200 && r.body?.success === true && Array.isArray(r.body.assets) && typeof r.body.scanner?.status === 'string' && r.headers.get('cache-control') === 'no-store', { headers: { cookie } });
       await expect('GET /api/admin/server-schedules with the session', `${BASE}/api/admin/server-schedules`, (r) => r.body && r.body.success === true, { headers: { cookie } });
       await expect('GET /api/admin/dashboard with the session', `${BASE}/api/admin/dashboard`, (r) => r.body && r.body.success === true, { headers: { cookie } });
+      // <Jun Kai start> signed in, the Tree Settings preview addresses send the 2D and the 3D tree page
+      for (const [kind, mark] of [['2d', 'id="treeContainer"'], ['3d', 'id="landscape"']]) {
+        await expect(`GET /tree-preview/${kind} with the session sends the ${kind.toUpperCase()} tree page`, `${BASE}/tree-preview/${kind}`, (r) => r.status === 200 && /text\/html/.test(r.headers.get('content-type') || '') && r.text.includes(mark) && r.text.includes('/tree/preview-draft.js') || `${r.status} ${r.text.slice(0, 80)}`, { headers: { cookie } });
+      }
+      // <Jun Kai end>
       await expect('GET /api/pledgeboard/admin/pledges with the session', `${BASE}/api/pledgeboard/admin/pledges`, (r) => r.body && r.body.success === true && Array.isArray(r.body.pledges) || r.text.slice(0, 160), { headers: { cookie } }); // <Jun Kai/>
       await expect('GET /api/admin/health with the session', `${BASE}/api/admin/health?all=1`, (r) => r.body && r.body.success === true && r.body.health && Array.isArray(r.body.health.checks) && r.body.health.checks.length >= 6 || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai start>
@@ -637,15 +689,16 @@ async function archiveStep(cookie) {
       }
       // <Jun Kai end>
       if (photoId) {
+        const smokeVisitor = smokePledge('I pledge to recycle and save energy every day');
         const payload = {
-          userData: { name: 'CI Smoke', email: `smoke+${stamp}@example.com`, pledge: 'I pledge to recycle and save energy every day', pledgeTopic: 'sustainable-living', photoId },
+          userData: { name: 'CI Smoke', email: `smoke+${stamp}@example.com`, pledge: smokeVisitor.pledge, pledgeTopic: smokeVisitor.pledgeTopic, photoId },
           device: 'kiosk', theme: 'nature',
         };
         await expect('POST /api/feedback/submit-feedback', `${BASE}/api/feedback/submit-feedback`, (r) => r.body && r.body.success === true || r.text.slice(0, 160), json(payload));
         let found = false;
         for (let i = 0; i < 6 && !found; i++) {
           const r = await get(`${BASE}/api/pledgeboard/pledges`);
-          found = /I pledge to recycle and save energy/.test(r.text);
+          found = r.text.includes(smokeVisitor.pledge);
           if (!found) await sleep(1000);
         }
         (found ? pass : fail)('the new pledge appears on /api/pledgeboard/pledges');

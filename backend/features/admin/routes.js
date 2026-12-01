@@ -222,7 +222,8 @@
 //
 // 22. SERVER CONTROL ROUTES (DONE BY BERNISSA)
 //     router.post('/server/start'     - Start kiosk server 
-//     router.post('/server/stop'      - Stop kiosk server 
+//     router.post('/server/close'     - Close kiosk: the closed screen until Start kiosk (Jun Kai)
+//     router.post('/server/stop'      - Stop kiosk server
 //     router.get('/server/mode'       - Get server control mode (auto/manual) 
 //     router.post('/server/mode'      - Set server control mode 
 //     router.get('/server/status'     - Get current server status 
@@ -257,6 +258,21 @@ const adminSessions = require('../../core/adminSessions'); // <Jun Kai/> ends th
 const { forLog } = require('../../core/log'); // <Jun Kai/> request values are printed without line breaks
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const lostFoundContact = require('../lostFound/contact'); // <Jun Kai/> the encrypted Lost & Found contact
+const accountEmail = require('../../core/accountEmail'); // <Jun Kai/> account emails and the password rule
+const passwordReset = require('../passwordReset/routes'); // <Jun Kai/> an edit or delete ends an open password reset
+// <Jun Kai/> after an edit: a new email or a password set by an admin ends the open reset; the old address hears of a new email
+function afterAccountEdit(target, { emailChanged, newEmail, passwordChanged, by }) {
+    if (emailChanged || passwordChanged) passwordReset.endResetsOf(target.id).catch((err) => console.error('Ending a password reset failed:', err.message));
+    if (emailChanged && target.email && newEmail) {
+        const when = new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        passwordReset.mailer.sendEmailChanged(target.email, { username: target.username, newEmail, by, when }).catch(() => {});
+    }
+}
+// <Jun Kai/> the email column (migration 011) exists before a user route reads or writes it
+const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then(() => next(), (err) => {
+    console.error('Could not add the admin_users.email column:', err.message);
+    res.status(500).json({ success: false, error: 'The database could not be updated for account emails. Run npm run db:migrate.' });
+});
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
 const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
 // <Jun Kai end>
@@ -277,8 +293,12 @@ const {
     analyzeFlaggedFeedbackText
 } = require('../analysis/flagged');
 const badgeEmailTemplateStore = require('../email/templateStore');
-const assetStore = require('../assets/store');
 const parametersConfigStore = require('../parameters/store');
+const { normalizeTree3dParameters, mergeTree3dParameters, MUSIC_TRACK_FOLDER: TREE3D_MUSIC_FOLDER,
+    MUSIC_EXTENSIONS: TREE3D_MUSIC_EXTENSIONS, MUSIC_MAX_MB: TREE3D_MUSIC_MAX_MB } = require('../parameters/tree3d');
+const { normalizeTreeStageMode, normalizeLeafThresholds } = require('../parameters/treeStage');
+const { TREE_STYLES, saveTreeCapture } = require('../parameters/tree2dStyle');
+const { normalizeScreenSize } = require('../parameters/screenSize');
 const dataRetentionCleanup = require('../archive/retention');
 const feedbackAnalysisCacheStore = require('../analysis/cacheStore');
 // <Jun Kai start>
@@ -326,6 +346,9 @@ const PASSPORT_STAMP_LABELS = {
     repeatVisitor: 'Repeat Visitor',
     topicExplorer: 'Topic Explorer'
 };
+
+// <Jun Kai/> six milestones and one badge per pledge topic
+const PASSPORT_MAX_STAMPS = Object.keys(PASSPORT_STAMP_LABELS).length + Object.keys(PASSPORT_TOPIC_LABELS).length;
 
 function parsePassportMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
@@ -381,8 +404,9 @@ function buildJourneyPassport(rows) {
         }
     });
 
+    // <Jun Kai/> the key goes with each stamp, so the dashboard can say what earns it
     const stampBreakdown = Object.fromEntries(
-        Object.keys(PASSPORT_STAMP_LABELS).map(key => [key, { label: PASSPORT_STAMP_LABELS[key], count: 0 }])
+        Object.keys(PASSPORT_STAMP_LABELS).map(key => [key, { key, label: PASSPORT_STAMP_LABELS[key], count: 0 }])
     );
 
     const passports = Array.from(visitorsById.values()).map(visitor => {
@@ -409,10 +433,6 @@ function buildJourneyPassport(rows) {
             .map(topic => ({ topic, label: PASSPORT_TOPIC_LABELS[topic] }))
             .sort((a, b) => a.label.localeCompare(b.label));
 
-        visitor.stamps.forEach(stamp => {
-            if (stampBreakdown[stamp.key]) stampBreakdown[stamp.key].count += 1;
-        });
-
         const stampCount = visitor.stamps.length + topicBadges.length;
 
         return {
@@ -426,7 +446,7 @@ function buildJourneyPassport(rows) {
             firstSeen: visitor.firstSeen,
             lastSeen: visitor.lastSeen,
             stampCount,
-            progressPercent: Math.min(100, Math.round((stampCount / 12) * 100)),
+            progressPercent: Math.min(100, Math.round((stampCount / PASSPORT_MAX_STAMPS) * 100)), // <Jun Kai/>
             stamps: visitor.stamps,
             topicBadges
         };
@@ -434,16 +454,17 @@ function buildJourneyPassport(rows) {
         .filter(visitor => visitor.feedbackCount > 0)
         .sort((a, b) => b.stampCount - a.stampCount || b.feedbackCount - a.feedbackCount || new Date(b.lastSeen) - new Date(a.lastSeen));
 
+    // <Jun Kai start> the stamp totals count the same visitors as the summary (a visitor without feedback was counted for
+    // Repeat Visitor before, so that stamp said 35 next to 31 repeat visitors), and every pledge topic is listed, 0 too
+    passports.forEach(visitor => visitor.stamps.forEach(stamp => {
+        if (stampBreakdown[stamp.key]) stampBreakdown[stamp.key].count += 1;
+    }));
     const totalStamps = passports.reduce((sum, visitor) => sum + visitor.stampCount, 0);
     const repeatVisitors = passports.filter(visitor => visitor.visitCount >= 2 || visitor.feedbackCount >= 2).length;
-    const topicBreakdown = Object.entries(passports.reduce((counts, visitor) => {
-        (visitor.topicBadges || []).forEach(badge => {
-            counts[badge.label] = (counts[badge.label] || 0) + 1;
-        });
-        return counts;
-    }, {}))
-        .map(([label, count]) => ({ label, count }))
+    const topicBreakdown = Object.entries(PASSPORT_TOPIC_LABELS)
+        .map(([topic, label]) => ({ topic, label, count: passports.filter(visitor => visitor.topicBadges.some(badge => badge.topic === topic)).length }))
         .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    // <Jun Kai end>
 
     return {
         summary: {
@@ -451,11 +472,12 @@ function buildJourneyPassport(rows) {
             repeatVisitors,
             totalStamps,
             averageStamps: passports.length ? Number((totalStamps / passports.length).toFixed(1)) : 0,
-            repeatRate: passports.length ? Math.round((repeatVisitors / passports.length) * 100) : 0
+            repeatRate: passports.length ? Math.round((repeatVisitors / passports.length) * 100) : 0,
+            maxStamps: PASSPORT_MAX_STAMPS // <Jun Kai/>
         },
         stampBreakdown: Object.values(stampBreakdown),
         topicBreakdown,
-        topPassports: passports.slice(0, 6)
+        topPassports: passports.slice(0, 10) // <Jun Kai/> the Visitors tab lists the top 10
     };
 }
 
@@ -533,7 +555,7 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
             f.created_at AS feedback_created_at,
             COALESCE(pl.like_count, 0) AS like_count
         FROM users u
-        LEFT JOIN feedback f
+        JOIN feedback f
             ON f.user_id = u.id
            AND f.is_active = 1
            AND f.archive_status = 'not_archived'
@@ -542,9 +564,10 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
             FROM pledge_likes
             GROUP BY feedback_id
         ) pl ON pl.feedback_id = f.id
-        ORDER BY u.last_visit DESC, f.created_at DESC
-        LIMIT 1200
     `;
+    // <Jun Kai/> only visitors with feedback, and all of them: a visitor without feedback has no passport, and the old LIMIT
+    // of 1200 rows cut the counts on a busy kiosk, so they no longer matched the feedback numbers shown next to them (no
+    // ORDER BY either: buildJourneyPassport takes the latest visit itself and sorts the list)
 
     db.all(query, [], (err, rows) => {
         if (err) {
@@ -948,6 +971,43 @@ const uploadTreeBackground = multer({
     },
     limits: {
         fileSize: 10 * 1024 * 1024 // 10MB limit
+    }
+});
+
+// Owner: Role 2, Wei Jie. The 3D tree's background music uploaded by the admin (3D Tree Settings > Sound >
+// "My uploaded music"): audio files in assets/Tree/music, played looped by the 3D page instead of its own
+// composed music, with the river, birds and wind still playing (frontend/3dTree/background-music.js).
+const TREE3D_MUSIC_DIR = path.join(paths.ASSETS, 'Tree', 'music');
+const tree3dMusicStorage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        try {
+            fs.mkdirSync(TREE3D_MUSIC_DIR, { recursive: true });
+        } catch (err) {
+            return cb(err);
+        }
+        cb(null, TREE3D_MUSIC_DIR);
+    },
+    filename: (req, file, cb) => {
+        // The admin's own name for it, kept readable (letters, numbers, - and _), and the time, so no file is replaced.
+        const ext = path.extname(file.originalname).toLowerCase();
+        const name = path.basename(file.originalname, path.extname(file.originalname))
+            .replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z0-9]+|[-_]+$/g, '').slice(0, 60) || 'music';
+        cb(null, `${name}-${Date.now()}${ext}`);
+    }
+});
+const uploadTree3dMusic = multer({
+    storage: tree3dMusicStorage,
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+        const audioType = /^audio\//.test(file.mimetype) || ['video/mp4', 'video/webm', 'video/ogg', 'application/ogg', 'application/octet-stream'].includes(file.mimetype);
+        if (TREE3D_MUSIC_EXTENSIONS.includes(ext) && audioType) {
+            cb(null, true);
+        } else {
+            cb(new Error(`Only music files are allowed (${TREE3D_MUSIC_EXTENSIONS.join(', ')})`), false);
+        }
+    },
+    limits: {
+        fileSize: TREE3D_MUSIC_MAX_MB * 1024 * 1024
     }
 });
 
@@ -3540,7 +3600,7 @@ router.post('/decrypt-email', auth.requireAuth, requestLimit.passwordChecks, (re
 // ==================== 11. ADMIN USER MANAGEMENT ROUTES  ====================
 
 // Get all ACTIVE admin users (excludes soft-deleted users)
-router.get('/users', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
+router.get('/users', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, (req, res) => { // <Jun Kai/> system admins only
     console.debug('👥 Fetching active admin users...');
     
     // First check if admin_users table exists
@@ -3569,11 +3629,12 @@ router.get('/users', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
                 id,
                 username,
                 full_name,
+                email,
                 role,
                 is_active,
                 created_at,
                 last_login
-            FROM admin_users 
+            FROM admin_users
             WHERE is_deleted = 0
             ORDER BY created_at DESC
         `;
@@ -3594,6 +3655,7 @@ router.get('/users', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
                 id: user.id,
                 username: user.username || 'Unknown',
                 full_name: user.full_name || user.username || 'Unknown',
+                email: user.email || null, // <Jun Kai/>
                 role: user.role || 'IT_staff',
                 department: 'IT',
                 is_active: user.is_active !== undefined ? user.is_active : 1,
@@ -3611,7 +3673,7 @@ router.get('/users', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
 });
 
 // Get all DELETED admin users (soft-deleted only)
-router.get('/users/deleted', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
+router.get('/users/deleted', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, (req, res) => { // <Jun Kai/> system admins only
     console.debug('🗑️ Fetching deleted admin users...');
     
     // SOFT DELETE: Only get users where is_deleted = 1 (deleted users)
@@ -3620,6 +3682,7 @@ router.get('/users/deleted', auth.requireAuth, auth.requireAdmin, (req, res) => 
             id,
             username,
             full_name,
+            email,
             role,
             is_active,
             created_at,
@@ -3647,6 +3710,7 @@ router.get('/users/deleted', auth.requireAuth, auth.requireAdmin, (req, res) => 
             id: user.id,
             username: user.username || 'Unknown',
             full_name: user.full_name || user.username || 'Unknown',
+            email: user.email || null, // <Jun Kai/>
             role: user.role || 'IT_staff',
             department: 'IT',
             is_active: user.is_active !== undefined ? user.is_active : 1,
@@ -3666,7 +3730,7 @@ router.get('/users/deleted', auth.requireAuth, auth.requireAdmin, (req, res) => 
 });
 
 // Add new admin user to save full_name
-router.post('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => { // <Jun Kai/> system admins only
+router.post('/users', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, async (req, res) => { // <Jun Kai/> system admins only
     const { username, full_name, role, password } = req.body;
     const currentUsername = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
@@ -3691,6 +3755,11 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         if (!username || !full_name || !password || !role) {
             return res.status(400).json({ error: 'Username, full name, password and role are required' });
         }
+        // <Jun Kai start> the email (to reset a forgotten password) and the password rule, checked on the server too
+        const email = accountEmail.normalizeEmail(req.body.email);
+        const problem = accountEmail.emailProblem(email, { required: true }) || accountEmail.passwordProblem(password, username);
+        if (problem) return res.status(400).json({ error: problem });
+        // <Jun Kai end>
         
         const validRoles = ['system_admin', 'IT_admin', 'IT_staff'];
         if (!validRoles.includes(role)) {
@@ -3701,6 +3770,7 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         const checkUsernameQuery = 'SELECT id, is_deleted FROM admin_users WHERE username = ?';
         
         db.get(checkUsernameQuery, [username], async (err, existingUser) => {
+            const emailTaken = await new Promise((resolve) => db.get('SELECT id FROM admin_users WHERE email = ?', [email], (e, row) => resolve(!e && !!row))); // <Jun Kai/>
             if (err) {
                 console.error('❌ Error checking username:', err);
                 return res.status(500).json({ error: 'Database error: ' + err.message });
@@ -3713,6 +3783,7 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => {
                     return res.status(400).json({ error: 'Username already exists' });
                 }
             }
+            if (emailTaken) return res.status(400).json({ error: 'That email is already used by another account.' }); // <Jun Kai/>
             
             // Hash the password
             try {
@@ -3720,11 +3791,12 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => {
                 
                 // Insert new user WITH full_name
                 const insertQuery = `
-                    INSERT INTO admin_users (username, full_name, password_hash, role, created_at, is_active, is_deleted)
-                    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 1, 0)
+                    INSERT INTO admin_users (username, full_name, email, password_hash, role, created_at, is_active, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1, 0)
                 `;
                 
-                db.run(insertQuery, [username, full_name, hashedPassword, role], function(err) {
+                db.run(insertQuery, [username, full_name, email, hashedPassword, role], function(err) { // <Jun Kai/> email
+                    if (accountEmail.isDuplicateEmail(err)) return res.status(400).json({ error: 'That email is already used by another account.' }); // <Jun Kai/>
                     if (err) {
                         console.error('❌ Error inserting user:', err);
                         return res.status(500).json({ error: 'Database error: ' + err.message });
@@ -3831,6 +3903,7 @@ router.delete('/users/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
                     return res.status(404).json({ error: 'User not found or already deleted' });
                 }
                 adminSessions.end(targetUser.id); // <Jun Kai/> a deleted admin is signed out wherever it is signed in
+                passwordReset.endResetsOf(targetUser.id).catch(() => {}); // <Jun Kai/> and cannot finish a password reset
                 
                 res.json({ 
                     success: true, 
@@ -3973,10 +4046,18 @@ router.delete('/users/:id/permanent', auth.requireAuth, auth.requireAdmin, (req,
 
 
 
-router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) => { // <Jun Kai/> system admins only
+router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, async (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const { username, full_name, role, password } = req.body;
     const currentUsername = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
+    // <Jun Kai start> the email only changes when the request sends one; a new password follows the account rule
+    const emailSent = Object.prototype.hasOwnProperty.call(req.body || {}, 'email');
+    const email = emailSent ? accountEmail.normalizeEmail(req.body.email) : undefined;
+    const emailBad = emailSent ? accountEmail.emailProblem(email) : null;
+    if (emailBad) return res.status(400).json({ error: emailBad });
+    const passwordBad = password && password.trim() !== '' ? accountEmail.passwordProblem(password, username || '') : null;
+    if (passwordBad) return res.status(400).json({ error: passwordBad });
+    // <Jun Kai end>
     logAudit('EDIT_USER', currentUsername, 'user', id, req); // <Jun Kai/> the admin who made the edit, not the account that was edited
     
     console.debug('✏️ Updating admin user:', { id, username, full_name, role, currentUsername });
@@ -4006,8 +4087,18 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
             if (!targetUser) {
                 return res.status(404).json({ error: 'User not found' });
             }
-            
-            
+
+            // <Jun Kai start>
+            if (emailSent && !email && targetUser.email) {
+                return res.status(400).json({ error: 'The email cannot be removed: it is needed to reset a forgotten password. Enter another one instead.' });
+            }
+            if (emailSent && email && email !== targetUser.email) {
+                const taken = await new Promise((resolve) => db.get('SELECT id FROM admin_users WHERE email = ? AND id != ?', [email, id], (e, row) => resolve(!e && !!row)));
+                if (taken) return res.status(400).json({ error: 'That email is already used by another account.' });
+            }
+            const emailChanged = emailSent && email !== (targetUser.email || null);
+            // <Jun Kai end>
+
             if (targetUser.username === 'systemadmin') {
                 // Check if the current user IS the systemadmin
                 if (currentUsername === 'systemadmin') {
@@ -4070,7 +4161,12 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                     updateFields.push('full_name = ?');
                     updateParams.push(full_name);
                 }
-                
+                // <Jun Kai/> the root's email, changed only by the root itself (checked above)
+                if (emailChanged) {
+                    updateFields.push('email = ?');
+                    updateParams.push(email);
+                }
+
                 // Include password if provided
                 if (password && password.trim() !== '') {
                     try {
@@ -4094,6 +4190,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                 console.debug('📝 Executing systemadmin self-update query');
                 
                 db.run(updateQuery, updateParams, function(err) {
+                    if (accountEmail.isDuplicateEmail(err)) return res.status(400).json({ error: 'That email is already used by another account.' }); // <Jun Kai/>
                     if (err) {
                         console.error('❌ Error updating systemadmin account:', err);
                         return res.status(500).json({ error: 'Failed to update account: ' + err.message });
@@ -4102,6 +4199,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                     console.debug('✅ systemadmin account updated successfully:', { changes: this.changes, id });
                     // <Jun Kai start> a new password signs the account out everywhere but on this browser
                     adminSessions.accountChanged(req, targetUser, { passwordChanged: !!(password && password.trim() !== '') });
+                    afterAccountEdit(targetUser, { emailChanged, newEmail: email, passwordChanged: !!(password && password.trim() !== ''), by: currentUsername }); // <Jun Kai/>
                     // <Jun Kai end>
                     
                     // Get the updated user data
@@ -4124,6 +4222,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                                 id: updatedUser.id,
                                 username: updatedUser.username,
                                 full_name: updatedUser.full_name,
+                                email: updatedUser.email || null, // <Jun Kai/>
                                 role: updatedUser.role
                             }
                         });
@@ -4152,6 +4251,11 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                     updateFields.push('role = ?');
                     updateParams.push(role);
                 }
+
+                if (emailChanged) { // <Jun Kai/>
+                    updateFields.push('email = ?');
+                    updateParams.push(email);
+                }
                 
                 if (password && password.trim() !== '') {
                     try {
@@ -4172,6 +4276,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                 updateParams.push(id);
                 
                 db.run(updateQuery, updateParams, function(err) {
+                    if (accountEmail.isDuplicateEmail(err)) return res.status(400).json({ error: 'That email is already used by another account.' }); // <Jun Kai/>
                     if (err) {
                         console.error('❌ Error updating user:', err);
                         return res.status(500).json({ error: 'Failed to update user: ' + err.message });
@@ -4181,6 +4286,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                     // <Jun Kai start> a session holds the name and role from the sign-in: an account with a new name,
                     // role or password signs in again; an admin who edited their own account stays signed in here
                     adminSessions.accountChanged(req, targetUser, { username, role, passwordChanged: !!(password && password.trim() !== '') });
+                    afterAccountEdit(targetUser, { emailChanged, newEmail: email, passwordChanged: !!(password && password.trim() !== ''), by: currentUsername }); // <Jun Kai/>
                     // <Jun Kai end>
                     
                     // Get the updated user data
@@ -4203,6 +4309,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
                                 id: updatedUser.id,
                                 username: updatedUser.username,
                                 full_name: updatedUser.full_name,
+                                email: updatedUser.email || null, // <Jun Kai/>
                                 role: updatedUser.role
                             }
                         });
@@ -5580,24 +5687,14 @@ router.post('/saved-themes', auth.requireAuth, (req, res) => {
         }
         
         // If this theme should be active, deactivate all other themes for this user
-        if (is_active) {
-            const deactivateQuery = 'UPDATE saved_themes SET is_active = 0 WHERE admin_user_id = ?';
-            db.run(deactivateQuery, [adminUserId], (deactivateErr) => {
-                if (deactivateErr) {
-                    console.error('❌ Error deactivating themes:', deactivateErr);
-                }
-            });
-        }
-        
-        // Insert the new theme
+        // <Jun Kai start> the new theme is inserted only after the other themes were switched off: both used to run at
+        // the same time, and when the switch-off finished last the new theme was not in use although it was asked for
         const insertQuery = `
             INSERT INTO saved_themes (admin_user_id, theme_name, theme_data, is_active)
             VALUES (?, ?, ?, ?)
         `;
-        
         const themeDataJson = JSON.stringify(theme_data);
-        
-        db.run(insertQuery, [adminUserId, theme_name, themeDataJson, is_active ? 1 : 0], function(insertErr) {
+        const insertTheme = () => db.run(insertQuery, [adminUserId, theme_name, themeDataJson, is_active ? 1 : 0], function(insertErr) {
             if (insertErr) {
                 console.error('❌ Error saving theme:', insertErr);
                 return res.status(500).json({ 
@@ -5611,12 +5708,21 @@ router.post('/saved-themes', auth.requireAuth, (req, res) => {
             // Log audit trail
             logAudit('SAVE_THEME', req.session.user.username, 'saved_themes', this.lastID, req);
             
-            res.json({ 
-                success: true, 
+            res.json({
+                success: true,
                 message: 'Theme saved successfully',
                 theme_id: this.lastID
             });
         });
+        if (!is_active) return insertTheme();
+        db.run('UPDATE saved_themes SET is_active = 0 WHERE admin_user_id = ?', [adminUserId], (deactivateErr) => {
+            if (deactivateErr) {
+                console.error('❌ Error deactivating themes:', deactivateErr);
+                return res.status(500).json({ success: false, error: 'Failed to save theme' });
+            }
+            insertTheme();
+        });
+        // <Jun Kai end>
     });
 });
 
@@ -6024,7 +6130,7 @@ router.get('/form-ui', auth.requireAuth, (req, res) => {
 
 // PUT /api/admin/form-ui
 // Save/update form UI configuration
-router.put('/form-ui', auth.requireAuth, (req, res) => {
+router.put('/form-ui', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const { background, landingTitle, landingSubtitle, showLandingPageQRCode } = req.body;
 
@@ -6116,6 +6222,13 @@ function normalizeContentSettings(contentSettings) {
   }
 
   const normalized = { ...contentSettings };
+
+  if (Object.prototype.hasOwnProperty.call(normalized, 'allowMultiplePledges') &&
+      typeof normalized.allowMultiplePledges !== 'boolean') {
+    const error = new Error('Allow multiple pledges must be true or false');
+    error.statusCode = 400;
+    throw error;
+  }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'temporaryRetentionDays')) {
     const days = Number(normalized.temporaryRetentionDays);
@@ -6225,6 +6338,22 @@ function normalizeTreeDisplayMode(treeParameters) {
         normalized.treeDisplayMode = mode;
     }
 
+    // The 2D tree's picture style (features/parameters/tree2dStyle.js): painted, natural or digital.
+    if (Object.prototype.hasOwnProperty.call(normalized, 'treeStyle')) {
+        const style = String(normalized.treeStyle || '').trim().toLowerCase();
+        if (!TREE_STYLES.includes(style)) {
+            const error = new Error('Tree picture style must be painted, natural or digital');
+            error.statusCode = 400;
+            throw error;
+        }
+        normalized.treeStyle = style;
+    }
+
+    // The 2D tree's screen shape (features/parameters/screenSize.js): Auto, a preset or a custom width and height.
+    if (Object.prototype.hasOwnProperty.call(normalized, 'screenSize')) {
+        normalized.screenSize = normalizeScreenSize(normalized.screenSize);
+    }
+
     return normalized;
 }
 
@@ -6304,7 +6433,7 @@ if (Object.prototype.hasOwnProperty.call(normalized, 'tintDurationHours')) {
         error.statusCode = 400;
         throw error;
     }
-    normalized.tintDurationHours = Number(hours.toFixed(1));
+    normalized.tintDurationHours = Number(hours.toFixed(3)); // to about 4 seconds, so minutes can be set (1 minute: 0.017)
 }
 
   return normalized;
@@ -6646,6 +6775,13 @@ router.post('/parameters/leaf', auth.requireAdmin, uploadParameterLeaf.single('l
 });
 
 // POST /api/admin/parameters/leaf/revert - Revert to previous leaf image
+// Whether a saved leaf picture (such as /assets/Tree/leaf/NewLeftLeaf.png) is still in its folder
+// (assets/Tree/leaf or assets/Tree/vip-leaf), by its file name only, so no other folder can be reached.
+function leafPictureExists(picturePath, folder) {
+    const fileName = path.basename(String(picturePath || ''));
+    return Boolean(fileName) && fs.existsSync(path.join(paths.ASSETS, 'Tree', folder, fileName));
+}
+
 router.post('/parameters/leaf/revert', auth.requireAdmin, (req, res) => {
     try {
         console.debug('🔄 Leaf revert endpoint hit');
@@ -6656,6 +6792,10 @@ router.post('/parameters/leaf/revert', auth.requireAdmin, (req, res) => {
         if (!assets.previousLeafImage) {
             console.debug('❌ No previous leaf image to revert to');
             return res.status(400).json({ success: false, error: 'No previous leaf image to revert to' });
+        }
+        // A previous picture since deleted from the leaf folder would leave every 2D leaf without a picture.
+        if (!leafPictureExists(assets.previousLeafImage, 'leaf')) {
+            return res.status(400).json({ success: false, error: 'The previous leaf picture is no longer in /assets/Tree/leaf, so it cannot be restored. Choose a leaf from the list instead.' });
         }
         
         // Swap current and previous
@@ -6921,14 +7061,139 @@ router.post('/parameters/tree-background/upload', auth.requireAdmin, uploadTreeB
     }
 });
 
+// ---------- The 3D tree's uploaded background music (Owner: Role 2, Wei Jie) ----------
+// The admin's music files (assets/Tree/music), newest first, with the music the 3D tree plays now.
+function listTree3dMusic() {
+    if (!fs.existsSync(TREE3D_MUSIC_DIR)) return [];
+    return fs.readdirSync(TREE3D_MUSIC_DIR)
+        .filter(file => TREE3D_MUSIC_EXTENSIONS.includes(path.extname(file).toLowerCase()))
+        .map(file => {
+            const stat = fs.statSync(path.join(TREE3D_MUSIC_DIR, file));
+            return {
+                filename: file,
+                path: TREE3D_MUSIC_FOLDER + file,
+                name: path.parse(file).name.replace(/-\d{10,}$/, ''), // without the upload time added to the file's name
+                sizeMb: Math.round(stat.size / 104857.6) / 10,
+                uploadedAt: stat.mtime.toISOString()
+            };
+        })
+        .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+}
+
+function tree3dMusicNow(config) {
+    const settings = mergeTree3dParameters(config?.tree3dParameters, {});
+    return { musicEnabled: settings.musicEnabled, musicStyle: settings.musicStyle, musicTrack: settings.musicTrack };
+}
+
+// Saves only the music settings (checked as any 3D settings save), keeping every other 3D setting.
+function saveTree3dMusic(changes) {
+    const config = parametersConfigStore.readParametersConfig();
+    const settings = mergeTree3dParameters(config.tree3dParameters, normalizeTree3dParameters(changes));
+    if (!parametersConfigStore.updateCategory('tree3dParameters', settings)) {
+        throw new Error('Failed to save the music setting');
+    }
+    return parametersConfigStore.readParametersConfig();
+}
+
+function handleTree3dMusicUploadErrors(err, req, res, next) {
+    if (!err) return next();
+    const message = err.code === 'LIMIT_FILE_SIZE'
+        ? `The music file is larger than ${TREE3D_MUSIC_MAX_MB} MB`
+        : (err.message || 'Upload failed');
+    console.error('❌ Music upload rejected:', message);
+    return res.status(400).json({ success: false, error: message });
+}
+
+// GET /api/admin/parameters/tree3d-music/list - The uploaded music files and the music the 3D tree plays now
+router.get('/parameters/tree3d-music/list', auth.requireAdmin, (req, res) => {
+    try {
+        const config = parametersConfigStore.readParametersConfig();
+        res.json({ success: true, tracks: listTree3dMusic(), current: tree3dMusicNow(config), maxMb: TREE3D_MUSIC_MAX_MB,
+            extensions: TREE3D_MUSIC_EXTENSIONS });
+    } catch (error) {
+        console.error('❌ Error listing the 3D tree music:', error.message);
+        res.status(500).json({ success: false, error: 'Failed to list the uploaded music' });
+    }
+});
+
+// POST /api/admin/parameters/tree3d-music/upload - Upload a music file (field "music") and play it on the 3D tree
+router.post('/parameters/tree3d-music/upload', auth.requireAdmin, uploadTree3dMusic.single('music'), handleTree3dMusicUploadErrors, (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ success: false, error: 'No music file uploaded' });
+        }
+        const track = TREE3D_MUSIC_FOLDER + req.file.filename;
+        const config = saveTree3dMusic({ musicEnabled: true, musicStyle: 'uploaded', musicTrack: track });
+        if (req.session?.user?.username) {
+            logAudit('PARAMETER_TREE3D_MUSIC_UPLOADED', req.session.user.username, 'config', `tree3dParameters.musicTrack:${req.file.filename}`, req);
+        }
+        res.json({ success: true, message: 'Music uploaded and playing on the 3D tree', track,
+            tracks: listTree3dMusic(), current: tree3dMusicNow(config) });
+    } catch (error) {
+        console.error('❌ Error uploading the 3D tree music:', error.message);
+        res.status(error.statusCode || 500).json({ success: false, error: error.message || 'Failed to upload the music' });
+    }
+});
+
+// DELETE /api/admin/parameters/tree3d-music/:filename - Delete an uploaded music file; if the 3D tree was playing
+// it, the tree goes back to its own Calm kalimba music
+router.delete('/parameters/tree3d-music/:filename', auth.requireAdmin, (req, res) => {
+    try {
+        const filename = path.basename(String(req.params.filename || ''));
+        const fullPath = path.join(TREE3D_MUSIC_DIR, filename);
+        if (!TREE3D_MUSIC_EXTENSIONS.includes(path.extname(filename).toLowerCase()) || path.dirname(fullPath) !== TREE3D_MUSIC_DIR) {
+            return res.status(400).json({ success: false, error: 'Invalid music file' });
+        }
+        if (!fs.existsSync(fullPath)) {
+            return res.status(404).json({ success: false, error: 'Music file not found' });
+        }
+        fs.unlinkSync(fullPath);
+        let config = parametersConfigStore.readParametersConfig();
+        if (tree3dMusicNow(config).musicTrack === TREE3D_MUSIC_FOLDER + filename) {
+            config = saveTree3dMusic({ musicTrack: '', ...(tree3dMusicNow(config).musicStyle === 'uploaded' ? { musicStyle: 'kalimba' } : {}) });
+        }
+        if (req.session?.user?.username) {
+            logAudit('PARAMETER_TREE3D_MUSIC_DELETED', req.session.user.username, 'config', `tree3dParameters.musicTrack:${filename}`, req);
+        }
+        res.json({ success: true, message: 'Music deleted', tracks: listTree3dMusic(), current: tree3dMusicNow(config) });
+    } catch (error) {
+        console.error('❌ Error deleting the 3D tree music:', error.message);
+        res.status(500).json({ success: false, error: 'Failed to delete the music' });
+    }
+});
+
+// POST /api/admin/parameters/tree-style-capture - Save one picture of the 3D tree for the 2D tree's Natural or
+// Digital style (checklist item 12): { style, stage, scene (JPEG data URL), canopy (PNG data URL), meta }, made by
+// the 3D page in capture mode (frontend/3dTree/capture-2d.js) when the admin presses "Capture from the 3D tree".
+router.post('/parameters/tree-style-capture', auth.requireAdmin, (req, res) => {
+    try {
+        const saved = saveTreeCapture(paths.ASSETS, req.body || {});
+        if (req.session?.user?.username) {
+            logAudit('PARAMETER_TREE_STYLE_CAPTURED', req.session.user.username, 'config', `treeStyle:${saved.style}:stage${saved.stage}`, req);
+        }
+        res.json({ success: true, capture: saved });
+    } catch (error) {
+        const known = /must be|not a valid|too large|missing/i.test(error.message || '');
+        if (!known) console.error('❌ Error saving the tree picture:', error.message);
+        res.status(known ? 400 : 500).json({ success: false, error: known ? error.message : 'Failed to save the tree picture' });
+    }
+});
+
 // PUT /api/admin/parameters/treeParameters - Save tree parameters (including title box) - Done by Yu Kang
 router.put('/parameters/treeParameters', auth.requireAdmin, (req, res) => {
     try {
         console.debug('🌳 Saving tree parameters');
-        const { treeStage, showTitleBox, leafDisplayScale, vipLeafDisplayScale, leafThresholds, treeTitleBox, treeDisplayMode } = req.body;
+        const { treeStage, treeStageMode, showTitleBox, leafDisplayScale, vipLeafDisplayScale, leafThresholds, treeTitleBox, treeDisplayMode, leafFallThreshold, leafShowcaseSeconds, treeStyle, screenSize } = req.body;
         const normalizedDisplayMode = treeDisplayMode === undefined
             ? undefined
             : normalizeTreeDisplayMode({ treeDisplayMode }).treeDisplayMode;
+        let normalizedTreeStyle, normalizedScreenSize;
+        try {
+            normalizedTreeStyle = treeStyle === undefined ? undefined : normalizeTreeDisplayMode({ treeStyle }).treeStyle;
+            normalizedScreenSize = screenSize === undefined ? undefined : normalizeScreenSize(screenSize);
+        } catch (error) {
+            return res.status(400).json({ success: false, error: error.message });
+        }
 
         // Read current config
         const config = parametersConfigStore.readParametersConfig();
@@ -6942,9 +7207,33 @@ router.put('/parameters/treeParameters', auth.requireAdmin, (req, res) => {
         if (treeStage !== undefined) config.treeParameters.treeStage = treeStage;
         if (showTitleBox !== undefined) config.treeParameters.showTitleBox = showTitleBox;
         if (leafDisplayScale !== undefined) config.treeParameters.leafDisplayScale = leafDisplayScale;
-        if (vipLeafDisplayScale !== undefined) config.treeParameters.vipLeafDisplayScale = vipLeafDisplayScale;
-        if (leafThresholds) config.treeParameters.leafThresholds = leafThresholds;
+        // The 2D tree's VIP leaf size (VIP Leaf Adjustments), 0.4 to 2.
+        if (vipLeafDisplayScale !== undefined) {
+            const vipScale = Number(vipLeafDisplayScale);
+            if (!Number.isFinite(vipScale)) return res.status(400).json({ success: false, error: 'VIP leaf display scale must be a number' });
+            config.treeParameters.vipLeafDisplayScale = Math.min(2, Math.max(0.4, Math.round(vipScale * 100) / 100));
+        }
+        if (leafThresholds) config.treeParameters.leafThresholds = normalizeLeafThresholds(leafThresholds);
+        // Auto: the tree grows by itself with its leaf count (features/parameters/treeStage.js).
+        if (treeStageMode !== undefined) config.treeParameters.treeStageMode = normalizeTreeStageMode(treeStageMode);
+        // Maximum Visible Leaves, shared by the 2D and 3D trees (also set from the 3D Visualization Parameters).
+        if (leafFallThreshold !== undefined) {
+            const maxLeaves = Math.round(Number(leafFallThreshold));
+            if (!Number.isFinite(maxLeaves)) return res.status(400).json({ success: false, error: 'Maximum Visible Leaves must be a number' });
+            config.treeParameters.leafFallThreshold = Math.min(500, Math.max(1, maxLeaves));
+        }
+        // Time at the bottom middle, shared by the 2D and 3D trees: how long a new feedback's leaf shows at the
+        // bottom middle of the screen before it joins the tree (also set from the 3D Visualization Parameters).
+        if (leafShowcaseSeconds !== undefined) {
+            const seconds = Number(leafShowcaseSeconds);
+            if (!Number.isFinite(seconds)) return res.status(400).json({ success: false, error: 'Time at the bottom middle must be a number' });
+            config.treeParameters.leafShowcaseSeconds = Math.min(30, Math.max(0, Math.round(seconds)));
+        }
         if (normalizedDisplayMode !== undefined) config.treeParameters.treeDisplayMode = normalizedDisplayMode;
+        // The 2D tree's pictures: painted, or captured from the 3D tree (Natural or Digital).
+        if (normalizedTreeStyle !== undefined) config.treeParameters.treeStyle = normalizedTreeStyle;
+        // The 2D tree's screen shape: Auto, a preset or a custom width and height.
+        if (normalizedScreenSize !== undefined) config.treeParameters.screenSize = normalizedScreenSize;
 
         // Handle treeTitleBox – merge with existing, but DO NOT override with root showTitleBox
         if (treeTitleBox) {
@@ -7133,6 +7422,7 @@ router.put('/parameters/:category', auth.requireAdmin, (req, res) => {
       'featureFlags',
       'validationRules',
       'treeParameters',
+      'tree3dParameters',
       'feedbackPageStyle',
       'badgeLeafStyles',
       'photoSettings',
@@ -7154,6 +7444,9 @@ router.put('/parameters/:category', auth.requireAdmin, (req, res) => {
       normalizedUpdates = normalizeArchiveSettings(updates);
     } else if (category === 'feedbackPageStyle') {
       normalizedUpdates = normalizeFeedbackPageStyle(updates);
+    } else if (category === 'tree3dParameters') {
+      // 3D ESG Tree settings: checked, and merged with the stored ones so the title box keeps unsent fields.
+      normalizedUpdates = mergeTree3dParameters(config.tree3dParameters, normalizeTree3dParameters(updates));
     } else if (category === 'badgeLeafStyles') {
       const normalizedBadgeUpdates = normalizeBadgeLeafStyles(updates);
       normalizedUpdates = {
@@ -7249,7 +7542,7 @@ router.get('/email-config', auth.requireAuth, (req, res) => {
   }
 });
 
-router.put('/email-config', auth.requireAuth, async (req, res) => {
+router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const incoming = req.body || {};
 
@@ -7302,7 +7595,7 @@ router.put('/email-config', auth.requireAuth, async (req, res) => {
   }
 });
 
-router.post('/email-config/test', auth.requireAuth, async (req, res) => {
+router.post('/email-config/test', auth.requireAdmin, async (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const to = req.body?.to;
     if (!to) return res.status(400).json({ success: false, error: 'Missing "to" email.' });
@@ -7400,7 +7693,7 @@ router.get('/countdown-management', auth.requireAuth, (req, res) => {
 
 // PUT /api/admin/countdown-management
 
-router.put('/countdown-management', auth.requireAuth, (req, res) => {
+router.put('/countdown-management', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     console.debug('🔄 PUT /countdown-management - Updating countdown');
     
     // Get username from session
@@ -7466,6 +7759,7 @@ const { readSchedulesConfig, writeSchedulesConfig, readModeConfig, writeModeConf
 // Schedules are "policies" since supervisor meeting 03 (4 Nov 2026): Active or Stop, list order = priority.
 // The rules live in features/serverControl/policies.js.
 const schedulePolicies = require('../serverControl/policies');
+const kioskOpenState = require('../serverControl/openState'); // whether the kiosk page is open now (Close kiosk, policies)
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -7499,7 +7793,7 @@ router.get('/server-schedules', auth.requireAuth, (req, res) => {
 });
 
 // POST /api/admin/server-schedules  new policy, placed just above the first policy it outranks
-router.post('/server-schedules', auth.requireAuth, (req, res) => {
+router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   const checked = schedulePolicies.normalize(req.body || {});
   if (checked.error) return res.status(400).json({ success: false, error: checked.error });
   try {
@@ -7524,7 +7818,7 @@ router.post('/server-schedules', auth.requireAuth, (req, res) => {
 });
 
 // PUT /api/admin/server-schedules/:id  edit; the policy only moves when its kind (repeat type or Active/Stop) changes
-router.put('/server-schedules/:id', auth.requireAuth, (req, res) => {
+router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   const scheduleId = parseInt(req.params.id, 10);
   try {
     const config = readSchedulesConfig();
@@ -7556,7 +7850,7 @@ router.put('/server-schedules/:id', auth.requireAuth, (req, res) => {
 
 // POST /api/admin/server-schedules/reorder  { ids: [...] } after a drag, or { order: 'default' } to re-sort.
 // (POST, because PUT /server-schedules/:id would take "reorder" for an id.)
-router.post('/server-schedules/reorder', auth.requireAuth, (req, res) => {
+router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const config = readSchedulesConfig();
     const body = req.body || {};
@@ -7606,7 +7900,7 @@ router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
 
 // DELETE /api/admin/server-schedules/:id
 // Delete schedule
-router.delete('/server-schedules/:id', auth.requireAuth, (req, res) => {
+router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   const scheduleId = parseInt(req.params.id);
   
   console.debug(`🗑️  Deleting schedule ID ${scheduleId}`);
@@ -7646,7 +7940,7 @@ router.delete('/server-schedules/:id', auth.requireAuth, (req, res) => {
 
 // PUT /api/admin/server-schedules/:id/toggle
 // Toggle schedule active status
-router.put('/server-schedules/:id/toggle', auth.requireAuth, (req, res) => {
+router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   const scheduleId = parseInt(req.params.id);
   const { is_active } = req.body;
   
@@ -7690,7 +7984,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAuth, (req, res) => {
 
 // POST /api/admin/server-schedules/enable-all
 // Enable all schedules
-router.post('/server-schedules/enable-all', auth.requireAuth, (req, res) => {
+router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   console.debug('✅ Enabling all schedules');
   
   try {
@@ -7721,7 +8015,7 @@ router.post('/server-schedules/enable-all', auth.requireAuth, (req, res) => {
 
 // POST /api/admin/server-schedules/disable-all
 // Disable all schedules
-router.post('/server-schedules/disable-all', auth.requireAuth, (req, res) => {
+router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   console.debug('⏸️  Disabling all schedules');
   
   try {
@@ -7831,57 +8125,6 @@ function resolveHealthDetails() {
     };
 }
 
-function normalizeBluetoothAssetPayload(body = {}) {
-    const bluetoothId = String(body.bluetoothId || body.bluetooth_id || body.id || '').trim().toUpperCase();
-    return {
-        bluetoothId,
-        name: String(body.name || body.assetName || '').trim(),
-        category: String(body.category || '').trim(),
-        location: String(body.location || '').trim(),
-        notes: String(body.notes || '').trim(),
-        active: body.active !== false && body.active !== 'false'
-    };
-}
-
-function getNearbyDeviceMap() {
-    try {
-        const { nearbyDevices } = require('../assets/bluetooth');
-        return nearbyDevices;
-    } catch (error) {
-        console.error('Failed to access nearby bluetooth devices:', error);
-        return new Map();
-    }
-}
-
-function enrichBluetoothAssets(list = []) {
-    const nearbyDevices = getNearbyDeviceMap();
-
-    return list.map((asset) => {
-        const normalizedId = String(asset.bluetoothId || '').trim().toUpperCase();
-        const nearby = nearbyDevices.get(normalizedId);
-
-        return {
-            ...asset,
-            isDetected: Boolean(nearby),
-            lastSeen: nearby?.lastSeen || null,
-            rssi: nearby?.rssi ?? null,
-            nearbyName: nearby?.name || null,
-            source: nearby?.source || null
-        };
-    });
-}
-
-// GET /api/admin/assets
-router.get('/assets', auth.requireAdmin, (req, res) => {
-    try {
-        const assets = enrichBluetoothAssets(assetStore.readBluetoothAssets());
-        res.json({ success: true, assets });
-    } catch (error) {
-        console.error('❌ Failed to load Bluetooth assets:', error);
-        res.status(500).json({ success: false, error: 'Failed to load assets' });
-    }
-});
-
 // POST /api/admin/parameters/vip-leaf - Upload a custom VIP leaf image and activate it
 // Storage for custom VIP leaf image uploads
 const vipLeafStorage = multer.diskStorage({
@@ -7973,6 +8216,9 @@ router.post('/parameters/vip-leaf/revert', auth.requireAdmin, (req, res) => {
 
         if (!assets.previousVipLeafImage) {
             return res.status(400).json({ success: false, error: 'No previous VIP leaf image to revert to' });
+        }
+        if (!leafPictureExists(assets.previousVipLeafImage, 'vip-leaf')) {
+            return res.status(400).json({ success: false, error: 'The previous VIP leaf picture is no longer in /assets/Tree/vip-leaf, so it cannot be restored. Choose a VIP leaf from the list instead.' });
         }
 
         const currentVipLeafImage = assets.vipLeafImage;
@@ -8077,44 +8323,24 @@ router.post('/parameters/vip-leaf/select', auth.requireAdmin, (req, res) => {
     }
 });
 
-// POST /api/admin/assets
-router.post('/assets', auth.requireAdmin, express.json(), (req, res) => {
-    try {
-        const payload = normalizeBluetoothAssetPayload(req.body);
-        if (!payload.bluetoothId) {
-            return res.status(400).json({ success: false, error: 'Bluetooth ID is required' });
-        }
-
-        const assets = assetStore.addBluetoothAsset(payload);
-        res.json({ success: true, assets: enrichBluetoothAssets(assets) });
-    } catch (error) {
-        console.error('❌ Failed to save Bluetooth asset:', error);
-        res.status(500).json({ success: false, error: error.message || 'Failed to save asset' });
-    }
-});
-
-// DELETE /api/admin/assets/:bluetoothId
-router.delete('/assets/:bluetoothId', auth.requireAdmin, (req, res) => {
-    try {
-        const bluetoothId = String(req.params.bluetoothId || '').trim().toUpperCase();
-        const assets = assetStore.removeBluetoothAsset(bluetoothId);
-        res.json({ success: true, assets: enrichBluetoothAssets(assets) });
-    } catch (error) {
-        console.error('❌ Failed to delete Bluetooth asset:', error);
-        res.status(500).json({ success: false, error: 'Failed to delete asset' });
-    }
-});
-
 // POST /api/admin/server/start
 // Manually start the kiosk service
-router.post('/server/start', auth.requireAuth, (req, res) => {
+router.post('/server/start', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     console.log('▶️  Manual server start requested');
     // <Jun Kai start> a start by hand goes into the History list too, with who pressed it
     const username = (req.session.user && req.session.user.username) || 'unknown';
     serverControl.recordEvent('start', `Start kiosk was pressed on the admin page by ${username}`);
+    // a kiosk closed with Close kiosk opens again: the kiosk pages take their closed screen away by themselves
+    const opened = Boolean(serverControl.readModeConfig().kioskClosed);
+    if (opened) {
+        serverControl.setKioskClosed(null);
+        kioskOpenState.reset();
+        serverControl.recordEvent('opened', `The kiosk page was opened again by ${username}`);
+        console.log(`✅ Kiosk page opened again by ${username}`);
+    }
     serverControl.startKiosk((result) => {
         serverControl.recordEvent(result.success ? 'start-ok' : 'start-failed', result.message || result.error);
-        res.status(result.success ? 200 : 500).json(result);
+        res.status(result.success ? 200 : 500).json({ ...result, opened });
     });
     // <Jun Kai end>
 });
@@ -8122,7 +8348,7 @@ router.post('/server/start', auth.requireAuth, (req, res) => {
 
 // POST /api/admin/server/restart
 // Restart the kiosk application stack from the admin panel
-router.post('/server/restart', auth.requireAuth, (req, res) => {
+router.post('/server/restart', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     const { spawn } = require('child_process');
     const rootDir = paths.ROOT;
     const logsDir = path.join(rootDir, 'logs');
@@ -8170,9 +8396,27 @@ router.post('/server/restart', auth.requireAuth, (req, res) => {
     }
 });
 
+// <Jun Kai start>
+// POST /api/admin/server/close
+// Close kiosk: the kiosk pages show their closed screen until Start kiosk is pressed. Nothing is stopped, so the
+// admin page keeps working; the hibernate below is the button that puts the whole server PC to sleep.
+router.post('/server/close', auth.requireAdmin, (req, res) => {
+    const username = (req.session.user && req.session.user.username) || 'unknown';
+    if (serverControl.readModeConfig().mode === 'auto') {
+        return res.status(409).json({ success: false, error: 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open' });
+    }
+    if (serverControl.readModeConfig().kioskClosed) return res.json({ success: true, message: 'The kiosk is already closed' });
+    if (!serverControl.setKioskClosed(username)) return res.status(500).json({ success: false, error: 'The kiosk could not be closed (the mode file could not be saved)' });
+    kioskOpenState.reset();
+    serverControl.recordEvent('closed', `Close kiosk was pressed on the admin page by ${username}: the kiosk page shows the closed screen until Start kiosk is pressed`);
+    console.log(`⏸️  Kiosk page closed by ${username}`);
+    res.json({ success: true, message: 'The kiosk is closed. The kiosk screens show the closed screen until you press Start kiosk.' });
+});
+// <Jun Kai end>
+
 // POST /api/admin/server/stop (Done by Yu Kang)
 // Manually stop the kiosk service
-router.post('/server/stop', auth.requireAuth, (req, res) => {
+router.post('/server/stop', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     const username = (req.session.user && req.session.user.username) || 'unknown';
     console.log('⏹️  Manual stop requested by', username);
     res.json({ success: true, message: 'Computer entering hibernate mode. Please wait...' });
@@ -8199,7 +8443,7 @@ router.get('/server/mode', auth.requireAuth, (req, res) => {
 
 // POST /api/admin/server/mode
 // Set server control mode (auto or manual)
-router.post('/server/mode', auth.requireAuth, (req, res) => {
+router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   const { mode } = req.body;
   
   console.debug(`🔄 Changing server control mode to: ${forLog(mode)}`); // <Jun Kai/>
@@ -8255,7 +8499,13 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
             status: result.status,
             source: result.source,
             platform: process.platform,
-            health
+            health,
+            // <Jun Kai start> whether the kiosk page is open now (the kiosk pages' own answer), who closed it by
+            // hand, and the server PC's name for the hibernate warning
+            kiosk: kioskOpenState.current(),
+            closed_by_admin: serverControl.readModeConfig().kioskClosed || null,
+            server_name: require('os').hostname()
+            // <Jun Kai end>
     });
   });
 });

@@ -62,13 +62,13 @@ test('the build packs the app folders and the files the servers run, never priva
         'backend/server.js', 'backend/.env', 'backend/.env.example', 'backend/.env.local', 'backend/certs/selfsigned.pem',
         'backend/data/emailConfig.json', 'backend/config/defaults/emailConfig.json', 'backend/config/defaults/form-ui.json',
         'uploads/photos/a.jpg', 'frontend/admin/index.html', 'assets/static/logo.png', 'database/schema.sql',
-        'scripts/install/setup.js', 'scripts/setup/Purge_Actuator.js', 'scripts/aiops-replay.js', 'tests/smoke.js',
+        'scripts/install/setup.js', 'scripts/setup/Purge_Actuator.js', 'scripts/aiops-replay.js', 'scripts/cert.js', 'tests/smoke.js',
         'docs/features/install.md', 'legacy/old.js', 'install.cmd', 'package.json', 'startAll.js', 'restart-app.bat',
         'hibernate.bat', '.github/workflows/ci.yml', 'backend/features/x/debug.log',
     ];
     assert.deepEqual(build.selectFiles(tracked), [
         'backend/server.js', 'backend/.env.example', 'backend/config/defaults/form-ui.json', 'frontend/admin/index.html',
-        'assets/static/logo.png', 'database/schema.sql', 'scripts/install/setup.js', 'package.json', 'startAll.js',
+        'assets/static/logo.png', 'database/schema.sql', 'scripts/install/setup.js', 'scripts/cert.js', 'package.json', 'startAll.js',
         'restart-app.bat', 'hibernate.bat',
     ]);
 });
@@ -148,6 +148,51 @@ test("a MySQL plugin finds its DLLs in MySQL's bin folder and may use mysqld.exe
     assert.deepEqual(pe.checkTree([mysql], { system32: sys, hosts }).problems, []);
 });
 
+test("a Python library (.pyd) finds its DLLs next to python.exe, and one that brings its own C++ runtime is fine", (t) => {
+    const sys = tempDir(t);
+    const python = tempDir(t);
+    const winrt = path.join(python, 'Lib', 'site-packages', 'winrt');
+    fs.mkdirSync(winrt, { recursive: true });
+    fs.writeFileSync(path.join(python, 'python313.dll'), '');
+    fs.writeFileSync(path.join(python, 'vcruntime140.dll'), '');
+    fs.writeFileSync(path.join(winrt, '_winrt.cp313-win_amd64.pyd'), fakePe({ imports: ['python313.dll', 'VCRUNTIME140.dll', 'MSVCP140.dll'] }));
+    const hosts = [{ root: python, dir: python, programs: ['python.exe'] }];
+    const missing = pe.checkTree([python], { system32: sys, hosts });
+    assert.equal(missing.checked, 1, 'a .pyd file is checked');
+    assert.equal(missing.problems.length, 1);
+    assert.match(missing.problems[0], /MSVCP140\.dll/);
+    fs.writeFileSync(path.join(winrt, 'msvcp140.dll'), '');
+    assert.deepEqual(pe.checkTree([python], { system32: sys, hosts }).problems, []);
+});
+
+test('the Python for the Bluetooth scanner is pinned, with a wheel for everything requirements.txt asks for', () => {
+    const runtime = require('../../scripts/install/runtime');
+    assert.equal(build.pythonProblem(), null, 'runtime.js and backend/features/assets/requirements.txt agree');
+    assert.deepEqual(build.readRequirements('# Owner\r\nbleak==2.1.1  # note\r\n\r\nother>=2\r\n'), [{ name: 'bleak', version: '2.1.1' }, { line: 'other>=2' }]);
+    assert.equal(build.wantedBleak('# Owner\r\nbleak==2.1.1\r\n'), '2.1.1');
+    assert.equal(build.wantedBleak('bleak>=2\n'), null, 'only an exact version can be packed');
+    const wheels = runtime.python.wheels;
+    assert.match(build.pythonProblem(runtime.python, 'bleak==9.9.9\n'), /asks for bleak 9\.9\.9, but runtime\.js pins bleak 2\.1\.1/, 'a new bleak in requirements.txt stops the build');
+    assert.match(build.pythonProblem(runtime.python, 'bleak==2.1.1\nnumpy==2.3.0\n'), /asks for numpy 2\.3\.0, but runtime\.js pins no wheel for it/, 'a new package in requirements.txt stops the build');
+    assert.match(build.pythonProblem(runtime.python, 'bleak>=2\n'), /does not ask for bleak==/);
+    assert.match(build.pythonProblem(runtime.python, 'bleak==2.1.1\nwinrt-runtime\n'), /"winrt-runtime" is not name==version/);
+    assert.equal(build.pythonProblem(runtime.python, 'bleak==2.1.1\nWinRT.Runtime==3.2.1\n'), null, 'a name is matched whatever its case, dashes or dots');
+    assert.match(build.pythonProblem({ ...runtime.python, sha256: '' }), /sha256/);
+    const other = { ...runtime.python, wheels: [...wheels, { file: 'x-1.0-cp312-cp312-win_amd64.whl', at: wheels[0].at, sha256: wheels[0].sha256 }] };
+    assert.match(build.pythonProblem(other), /not a wheel for Python/, 'a wheel made for another Python is refused');
+    const loose = { ...runtime.python, wheels: wheels.map((w, i) => (i === 1 ? { ...w, sha256: 'abc' } : w)) };
+    assert.match(build.pythonProblem(loose), /needs its PyPI folder \(at\) and sha256/);
+    assert.match(build.pythonProblem({ ...runtime.python, wheels: wheels.filter((w) => !/^bleak-/.test(w.file)) }), /asks for bleak 2\.1\.1, but runtime\.js pins no wheel for it/);
+});
+
+test('the packed Python gets Lib\\site-packages on its module path, once', () => {
+    const before = 'python313.zip\r\n.\r\n\r\n# Uncomment to run site.main() automatically\r\n#import site\r\n';
+    const after = build.pthText(before);
+    assert.deepEqual(after.split('\r\n').slice(0, 3), ['python313.zip', '.', 'Lib\\site-packages']);
+    assert.match(after, /#import site/, 'the rest of the file is kept');
+    assert.equal(build.pthText(after), after, 'a second run adds nothing');
+});
+
 test('set-env keeps a moved value exactly as written, and the last line of a key wins', () => {
     const values = setup.rawEnvLines('DB_PORT=3307\nSMTP_PASS="has # and spaces"\n# note\nNOT A LINE\nDB_PORT=3310\r\n');
     assert.deepEqual([...values], [['DB_PORT', '3310'], ['SMTP_PASS', '"has # and spaces"']]);
@@ -169,7 +214,7 @@ test('the first admin account: 8 characters at least, never the public default p
 
 test('the package files the build adds exist and the install command files keep Windows line endings', () => {
     const pkg = path.join(__dirname, '..', '..', 'scripts', 'install', 'package');
-    for (const f of ['root/install.cmd', 'root/update.cmd', 'root/uninstall.cmd', 'root/export-data.cmd', 'root/README.txt', 'app/start-kiosk.cmd', 'app/uninstall.cmd', 'app/update.cmd', 'app/kiosk-status.cmd', 'app/export-data.cmd', 'Install-Kiosk.ps1', 'Uninstall-Kiosk.ps1', 'KioskCommon.ps1', 'KioskMachine.ps1', 'KioskData.ps1']) {
+    for (const f of ['root/install.cmd', 'root/update.cmd', 'root/uninstall.cmd', 'root/export-data.cmd', 'root/README.txt', 'app/start-kiosk.cmd', 'app/uninstall.cmd', 'app/update.cmd', 'app/kiosk-status.cmd', 'app/kiosk-cert.cmd', 'app/export-data.cmd', 'Install-Kiosk.ps1', 'Uninstall-Kiosk.ps1', 'KioskCommon.ps1', 'KioskMachine.ps1', 'KioskData.ps1']) {
         assert.ok(fs.existsSync(path.join(pkg, f)), f);
     }
     const attributes = fs.readFileSync(path.join(__dirname, '..', '..', '.gitattributes'), 'utf8');

@@ -6,6 +6,9 @@
 // Since supervisor meeting 03 (4 Nov 2026) each admin chooses which checks the page shows and runs
 // (GET/PUT /api/admin/health/layout). Placeholder cards hold the layout while the checks run, so nothing jumps.
 let healthRefreshTimer = null;
+let tabletRefreshTimer = null;
+let tabletRefreshInFlight = false;
+let liveTabletCheck = null;
 let healthLoading = false;
 let healthReloadQueued = false;
 let healthLayout = null;   // { options: [{ key, label, description }], hidden: [keys] }
@@ -236,7 +239,7 @@ function renderHealthPanels() {
     const showTablets = healthVisibleKeys().includes('tablets');
     const tablets = document.getElementById('health-tablets-card');
     if (tablets) tablets.hidden = !showTablets;
-    const tabletCheck = ((healthLast && healthLast.checks) || []).find((c) => c.key === 'tablets');
+    const tabletCheck = healthTabletCheck();
     if (showTablets && tabletCheck) renderHealthTablets(tabletCheck);
     // the incidents summary (incidents.js) follows the Incidents summary option and refreshes with every health cycle
     const incidents = document.getElementById('health-incidents-summary');
@@ -301,10 +304,11 @@ function renderHealthSummary() {
 // <Jun Kai start>
 let healthRenaming = null; // the tablet whose name is being typed
 let healthRenameError = '';
+let healthSwipedTablet = null;
 const HEALTH_NAME_ORDER = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 function healthTabletCheck() {
-    return ((healthLast && healthLast.checks) || []).find((c) => c.key === 'tablets') || null;
+    return liveTabletCheck || ((healthLast && healthLast.checks) || []).find((c) => c.key === 'tablets') || null;
 }
 
 // same order as the server: named tablets first in number order, the rest as they came
@@ -336,6 +340,30 @@ function healthDeviceCell(d) {
                 </div>
                 <button type="button" class="ui-btn ui-btn-icon health-rename-btn" data-rename="${id}" aria-label="Rename ${escapeHtmlSafe(shown)}" title="Rename">${uiIcon('edit', 15)}</button>
             </div>`;
+}
+
+function healthBatteryCell(device) {
+    const level = device.battery_level;
+    if (!Number.isInteger(level) || level < 0 || level > 100) {
+        return '<span class="ui-muted">No battery reading</span>';
+    }
+
+    if (!device.online) {
+        return `<span class="ui-muted">Last reported <strong>${level}%</strong> · ${escapeHtmlSafe(healthRelativeTime(device.seconds_ago))}</span>`;
+    }
+
+    const state = device.charging === 1 || device.charging === true
+        ? 'Charging'
+        : device.charging === 0 || device.charging === false ? 'On battery' : '';
+    return `<div class="health-battery">
+                <div class="health-battery-label"><strong>${level}%</strong>${state ? `<span class="ui-muted">${state}</span>` : ''}</div>
+                <meter class="health-battery-meter" min="0" max="100" low="20" high="60" optimum="100" value="${level}" aria-label="Battery level"></meter>
+            </div>`;
+}
+
+function healthTabletStatus(device) {
+    return device.online ? uiPill('ok', 'Online')
+        : `${uiPill('muted', 'Offline')}<div class="ui-muted health-ago">${escapeHtmlSafe(healthRelativeTime(device.seconds_ago))}</div>`;
 }
 
 // <Jun Kai start>
@@ -390,24 +418,58 @@ function renderHealthTablets(check, force) {
     if (!force && healthRenaming && body.querySelector('.health-rename')) return;
     const devices = (check && check.detail && check.detail.devices) || [];
     if (!devices.length) {
-        body.innerHTML = `<tr><td colspan="4" class="ui-empty">${escapeHtmlSafe(check && check.summary ? check.summary : 'No tablet has reported yet')}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="5" class="ui-empty">${escapeHtmlSafe(check && check.summary ? check.summary : 'No tablet has reported yet')}</td></tr>`;
         return;
     }
-    body.innerHTML = devices.map((d) => `<tr class="${d.online ? '' : 'health-row-offline'}">
+    const canRemove = sessionStorage.getItem('userRole') === 'system_admin';
+    body.innerHTML = devices.map((d) => {
+        const id = escapeHtmlSafe(d.device_id);
+        const revealed = canRemove && healthSwipedTablet === d.device_id;
+        return `<tr class="${d.online ? '' : 'health-row-offline'}${revealed ? ' health-device-swiped' : ''}"${canRemove ? ` data-tablet-swipe="${id}" tabindex="0"` : ''}>
                     <td>${healthDeviceCell(d)}</td>
                     <td>${escapeHtmlSafe(d.page || '–')}</td>
-                    <td>${d.online ? uiPill('ok', 'Online') : `${uiPill('muted', 'Offline')}<div class="ui-muted health-ago">${escapeHtmlSafe(healthRelativeTime(d.seconds_ago))}</div>`}</td>
-                    <td class="ui-muted">${escapeHtmlSafe(d.ip || '–')}</td>
-                </tr>`).join('');
+                    <td data-tablet-status>${healthTabletStatus(d)}</td>
+                    <td data-battery-device="${id}">${healthBatteryCell(d)}</td>
+                    <td class="ui-muted">${escapeHtmlSafe(d.ip || '–')}${canRemove ? `<button type="button" class="health-row-remove" data-remove-tablet="${id}" aria-label="Remove ${escapeHtmlSafe(d.name || d.label || d.device_id)}">${uiIcon('trash', 15)} Remove</button>` : ''}</td>
+                </tr>`;
+    }).join('');
 }
 
 function bindHealthTablets() {
     const body = document.getElementById('health-tablets');
     if (!body || body.dataset.bound) return;
     body.dataset.bound = '1';
+    let swipe = null;
+    function revealDevice(id) {
+        healthSwipedTablet = id;
+        for (const row of body.querySelectorAll('[data-tablet-swipe]')) {
+            row.classList.toggle('health-device-swiped', row.dataset.tabletSwipe === id);
+        }
+    }
+    body.addEventListener('pointerdown', (event) => {
+        const cell = event.target.closest('[data-tablet-swipe]');
+        if (!cell || !event.isPrimary || event.button !== 0 || event.target.closest('button, input, form')) return;
+        swipe = { id: cell.dataset.tabletSwipe, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        body.setPointerCapture(event.pointerId);
+        if (event.pointerType === 'mouse') event.preventDefault();
+    });
+    body.addEventListener('lostpointercapture', (event) => {
+        if (swipe?.pointerId === event.pointerId) swipe = null;
+    });
+    body.addEventListener('pointerup', (event) => {
+        if (swipe?.pointerId !== event.pointerId) return;
+        const start = swipe;
+        swipe = null;
+        const dx = event.clientX - start.x;
+        const dy = event.clientY - start.y;
+        if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        revealDevice(dx < 0 ? start.id : null);
+    });
     body.addEventListener('click', (event) => {
         const open = event.target.closest('[data-rename]');
-        if (open) startHealthRename(open.dataset.rename);
+        const remove = event.target.closest('[data-remove-tablet]');
+        if (remove) void removeHealthTablet(remove.dataset.removeTablet);
+        else if (open) startHealthRename(open.dataset.rename);
         else if (event.target.closest('[data-rename-cancel]')) stopHealthRename();
     });
     body.addEventListener('submit', (event) => {
@@ -417,11 +479,49 @@ function bindHealthTablets() {
         saveHealthRename(form);
     });
     body.addEventListener('keydown', (event) => {
+        if (event.target.matches('[data-tablet-swipe]') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+            event.preventDefault();
+            revealDevice(event.key === 'ArrowLeft' ? event.target.dataset.tabletSwipe : null);
+            return;
+        }
         if (event.key === 'Escape' && event.target.closest('.health-rename')) {
             event.preventDefault();
             stopHealthRename();
         }
     });
+}
+
+async function removeHealthTablet(deviceId) {
+    const check = healthTabletCheck();
+    const device = check?.detail?.devices.find(item => item.device_id === deviceId);
+    if (!device) return;
+    const name = device.name || device.label || deviceId;
+    const dialog = document.getElementById('health-remove-dialog');
+    if (!dialog || dialog.open) return;
+    document.getElementById('health-remove-name').textContent = name;
+    dialog.returnValue = '';
+    const confirmed = await new Promise(resolve => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'remove'), { once: true });
+        dialog.showModal();
+    });
+    if (!confirmed) return;
+
+    try {
+        const response = await fetch(`/api/admin/health/tablets/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'Could not remove the device entry');
+        const currentCheck = healthTabletCheck();
+        if (currentCheck?.detail?.devices) {
+            currentCheck.detail.devices = currentCheck.detail.devices.filter(item => item.device_id !== deviceId);
+            if (!currentCheck.detail.devices.length) currentCheck.summary = 'No tablet has reported yet';
+            renderHealthTablets(currentCheck);
+        }
+        if (healthSwipedTablet === deviceId) healthSwipedTablet = null;
+        showNotification('Device removed', 'success');
+        void loadHealth();
+    } catch (error) {
+        showNotification(error.message, 'error');
+    }
 }
 
 function startHealthRename(deviceId) {
@@ -668,8 +768,58 @@ async function saveHealthHidden(hidden) {
 }
 // <Jun Kai end>
 
+function tabletHealthVisible() {
+    const page = document.getElementById('health-page');
+    return !document.hidden && page?.classList.contains('active') &&
+        sessionStorage.getItem('loggedUser') && healthVisibleKeys().includes('tablets');
+}
+
+async function refreshTabletBattery() {
+    if (tabletRefreshInFlight || !tabletHealthVisible()) return;
+    tabletRefreshInFlight = true;
+    try {
+        const response = await fetch('/api/admin/health?only=tablets', { cache: 'no-store' });
+        if (!response.ok || !tabletHealthVisible()) return;
+        const { tablets } = await response.json();
+        if (!tablets || tablets.status === 'unknown' || !tabletHealthVisible()) return;
+        liveTabletCheck = tablets;
+        renderHealthOfflineAfter(tablets);
+
+        // Updating just the battery cells preserves the rename form and its focus.
+        const devices = new Map(tablets.detail.devices.map(device => [device.device_id, device]));
+        const cells = document.querySelectorAll('#health-tablets [data-battery-device]');
+        if (cells.length !== devices.size || [...cells].some(cell => !devices.has(cell.dataset.batteryDevice))) {
+            renderHealthTablets(tablets);
+            return;
+        }
+        for (const cell of cells) {
+            const device = devices.get(cell.dataset.batteryDevice);
+            const row = cell.closest('tr');
+            const status = row.querySelector('[data-tablet-status]');
+            const statusMarkup = healthTabletStatus(device);
+            if (status.tabletMarkup !== statusMarkup) {
+                status.innerHTML = statusMarkup;
+                status.tabletMarkup = statusMarkup;
+                row.classList.toggle('health-row-offline', !device.online);
+            }
+            const markup = healthBatteryCell(device);
+            if (cell.batteryMarkup !== markup) {
+                cell.innerHTML = markup;
+                cell.batteryMarkup = markup;
+            }
+        }
+    } catch {
+        // Keep the last reading during a brief disconnect.
+    } finally {
+        tabletRefreshInFlight = false;
+    }
+}
+
 function startHealthPolling() {
+    liveTabletCheck = null;
     if (healthRefreshTimer) clearInterval(healthRefreshTimer);
+    if (tabletRefreshTimer) clearInterval(tabletRefreshTimer);
+    tabletRefreshTimer = setInterval(refreshTabletBattery, 1000);
     healthRefreshTimer = setInterval(() => {
         const page = document.getElementById('health-page');
         if (page && page.classList.contains('active') && sessionStorage.getItem('loggedUser')) loadHealth();

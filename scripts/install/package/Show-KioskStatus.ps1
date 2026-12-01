@@ -22,6 +22,15 @@ else { Write-Note "MySQL is not running; start-kiosk.cmd starts it" }
 $nodes = @(Get-KioskProcesses $root @('node.exe'))
 if ($nodes.Count -and (Test-TcpOpen ([int]$info.port))) { Write-Ok "the kiosk servers run ($($nodes.Count) node process(es)); admin page https://localhost:$($info.port)/admin" }
 else { Write-Note "the kiosk servers are not running; start them with $app\start-kiosk.cmd" }
+# the Bluetooth asset scanner: what backend\.env says, and whether its Python is there
+$envValues = Read-EnvLines (Join-Path $app 'backend\.env')
+$scannerPython = Get-EnvValue $envValues 'BLUETOOTH_PYTHON' ''
+if ((Get-EnvValue $envValues 'BLUETOOTH_SCANNER' 'off') -cne 'on') { Write-Info 'Bluetooth asset scanner: off (install.cmd -Bluetooth on turns it on)' }
+elseif ($scannerPython -and (Test-Path -LiteralPath $scannerPython)) {
+    $running = @(Get-KioskProcesses $root @('python.exe')).Count
+    if ($running) { Write-Ok "Bluetooth asset scanner: on and running, with $scannerPython" }
+    else { Write-Note "Bluetooth asset scanner: on, but not running (the servers are stopped, or Bluetooth is off on this PC; the Assets page says which)" }
+} else { Write-Bad "Bluetooth asset scanner: on, but its Python was not found ($(if ($scannerPython) { $scannerPython } else { 'BLUETOOTH_PYTHON is empty' })): run install.cmd again to repair" }
 foreach ($it in @($info.items)) {
     $there = $true
     switch ($it.type) {

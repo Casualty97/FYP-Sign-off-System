@@ -13,7 +13,7 @@
 // XY CHANGE SUMMARY (DONE BY XY)
 // ============================================================
 //
-//
+//changes
 // 1. LIVE PULSE ROUTING
 //    const pulseRoutes                - Live Pulse API routes for dashboard data (DONE BY XY)
 //    app.use('/api/pulse')            - Public Pulse API route wiring (DONE BY XY)
@@ -68,9 +68,7 @@
 //
 // 3. SSL CERTIFICATE CONFIGURATION
 //    const certsDir                   - SSL certificates directory path (DONE BY PRETI)
-//    const certPath                   - SSL certificate file path (DONE BY PRETI)
-//    const keyPath                    - SSL private key file path (DONE BY PRETI)
-//    let sslOptions                   - SSL configuration options (DONE BY PRETI)
+//    const sslOptions                 - SSL configuration options (DONE BY PRETI), made and checked by core/httpsCert.js (Jun Kai)
 //
 // 4. MIDDLEWARE CONFIGURATION
 //    app.use(express.json())          - JSON body parser middleware (DONE BY PRETI)
@@ -102,7 +100,8 @@
 //    app.get('/'                      - Redirect root to /feedback (DONE BY PRETI)
 //
 // 7. SERVER STARTUP FUNCTIONS
-//    function printServerInfo()       - Display server information on startup (DONE BY PRETI)
+//    function printServerInfo()       - Display server information on startup (DONE BY PRETI), certificate warning (Jun Kai)
+//    function kioskPageLine()         - One start line: is the kiosk page open now, and why (Jun Kai)
 //    function startServer()           - Start HTTPS or HTTP server (DONE BY PRETI)
 //    const emailInitialized           - Email service initialization status (DONE BY PRETI)
 
@@ -124,6 +123,8 @@ const session = require('express-session');
 const db = require('./core/db');
 const feedbackRoutes = require('./features/feedback/routes');
 const adminRoutes = require('./features/admin/routes');
+const assetRoutes = require('./features/assets/routes');
+const bluetoothAssets = require('./features/assets/bluetooth');
 const dataExportRoutes = require('./features/archive/exportRoutes');
 const pledgeboardRoutes = require('./features/pledgeboard/routes');
 const pulseRoutes = require('./features/pulse/routes');
@@ -149,7 +150,9 @@ function requireMobileTokenForPledgeboard(req, res, next) {
 }
 
 // Import tree routes and wire them to the shared DB
-const { router: treeRoutes, setDatabase: setTreeDatabase } = require('./features/tree/routes');
+const { router: treeRoutes, setDatabase: setTreeDatabase, countLiveTreeLeaves } = require('./features/tree/routes');
+const { withAutoTreeStage } = require('./features/parameters/treeStage');
+const { serveChosenTree } = require('./features/parameters/treeDisplay');
 
 // Import cleanup module
 const dataRetentionCleanup = require('./features/archive/retention');
@@ -202,17 +205,6 @@ function getBindHost() {
     }
 
     return bindHost || '0.0.0.0';
-}
-
-function getActiveTreeDisplayMode() {
-    const config = parametersConfigStore.readParametersConfig();
-    const mode = String(config.treeParameters?.treeDisplayMode || '2d').trim().toLowerCase();
-    return mode === '3d' ? '3d' : '2d';
-}
-
-function sendBlockedTreeRoute(res, activeMode) {
-    const activeRoute = activeMode === '3d' ? '/3dtree' : '/tree';
-    return res.status(403).send(`<p>Tree display is currently set to <a href="${activeRoute}">${activeRoute}</a>.</p>`);
 }
 
 // ==================== 2. NETWORK INTERFACE FUNCTIONS ====================
@@ -334,53 +326,12 @@ const bindHost = getBindHost();
 
 // ==================== 3. SSL CERTIFICATE CONFIGURATION ====================
 
-// Check for existing SSL certificate or generate new one
-// Updated paths to use certs/ folder
+// <Jun Kai start> the certificate is made on this PC and checked at every start (core/httpsCert.js). The previous one
+// was kept in the repo with its key, and it named no address, so no browser could trust it.
 const certsDir = paths.CERTS;
-const certPath = path.join(certsDir, 'selfsigned.pem');
-const keyPath = path.join(certsDir, 'selfsigned.key');
-
-let sslOptions = null;
-
-// Try to load existing certificates
-if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
-    console.log('🔒 Using existing SSL certificates from certs/ folder');
-    sslOptions = {
-        key: fs.readFileSync(keyPath),
-        cert: fs.readFileSync(certPath)
-    };
-} else {
-    // Auto-generate if missing
-    console.log('🔒 Generating new SSL certificates...');
-    try {
-        const selfsigned = require('selfsigned');
-        const attrs = [{ name: 'commonName', value: 'localhost' }];
-        const pems = selfsigned.generate(attrs, { 
-            days: 365,  // Valid for 1 year
-            keySize: 2048 
-        });
-        
-        // Create certs directory if it doesn't exist
-        if (!fs.existsSync(certsDir)) {
-            fs.mkdirSync(certsDir, { recursive: true });
-            console.log('✅ Created certs/ directory');
-        }
-        
-        fs.writeFileSync(certPath, pems.cert);
-        fs.writeFileSync(keyPath, pems.private);
-        
-        sslOptions = {
-            key: pems.private,
-            cert: pems.cert
-        };
-        
-        console.log('✅ SSL certificates generated in certs/ folder');
-    } catch (error) {
-        console.warn('⚠️  Could not generate SSL certificates');
-        console.log('   Install: npm install selfsigned');
-        console.log('   Running in HTTP mode instead');
-    }
-}
+const httpsCert = require('./core/httpsCert');
+const sslOptions = httpsCert.loadOrMake(certsDir);
+// <Jun Kai end>
 
 // ==================== 4. MIDDLEWARE CONFIGURATION ====================
 
@@ -484,6 +435,14 @@ app.use('/api/admin/email', emailAdminRoutes);
 app.use('/api/admin/visitor-archive', visitorArchiveRoutes);
 app.use('/api/admin/aiops', aiopsRoutes);
 // <Jun Kai end>
+// <Jun Kai start> a forgotten admin password: a code and a link by email (backend/features/passwordReset). Open without a
+// sign-in, on this admin server only. The link starts with the PC's own address, never with the Host header.
+const { router: passwordResetRouter, configure: configurePasswordReset } = require('./features/passwordReset/routes');
+configurePasswordReset({ linkBase: () => `${sslOptions ? 'https' : 'http'}://${addressNow()}:${PORT}` });
+app.use('/api/admin/password-reset', passwordResetRouter);
+if (process.env.PASSWORD_RESET_TEST_OUTBOX) console.warn('⚠️  PASSWORD_RESET_TEST_OUTBOX is set: reset emails are written to that file instead of being sent (tests only)');
+// <Jun Kai end>
+app.use('/api/admin', assetRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/admin/data-export', dataExportRoutes);
 app.use('/api/pledgeboard', pledgeboardRoutes);
@@ -492,9 +451,11 @@ app.use('/api/pulse', pulseRoutes);
 // Tree API for the leaves (names from feedback.db)
 app.use('/api/tree', treeRoutes);
 
-app.get('/api/parameters', (req, res) => {
+app.get('/api/parameters', async (req, res) => {
     try {
-        res.json({ success: true, parameters: parametersConfigStore.readParametersConfig() });
+        // In Auto, the tree's growth stage follows its leaf count (features/parameters/treeStage.js).
+        const parameters = await withAutoTreeStage(parametersConfigStore.readParametersConfig(), countLiveTreeLeaves);
+        res.json({ success: true, parameters });
     } catch (error) {
         console.error('Error loading public parameters:', error);
         res.status(500).json({ success: false, error: 'Failed to load parameters' });
@@ -617,27 +578,38 @@ app.get(['/admin', '/admin/'], (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, 'admin', 'admin.html'));
 });
 
+// <Jun Kai start> The Tree Animation Demo shows the 3D tree by default and the 2D tree with ?tree=2d (its dock switches
+// between them), whichever tree the wall shows: Wei Jie's tree page with the demo dock's script and styles added to its
+// head (frontend/treeDemo/), so his page files stay as they are.
 app.get(['/tree-demo', '/tree-demo/'], auth.requireAuth, (req, res) => {
+    const page = req.query.tree === '2d' ? path.join(paths.FRONTEND, 'tree', 'tree.html') : path.join(paths.FRONTEND, '3dTree', '3dTree.html');
+    fs.readFile(page, 'utf8', (err, html) => {
+        if (err) return res.status(500).send('The tree page could not be read.');
+        const demo = '  <link rel="stylesheet" href="/treeDemo/treeDemo.css">\n  <script src="/treeDemo/treeDemo.js"></script>\n</head>';
+        res.type('html').set('Cache-Control', 'no-store').send(html.replace('</head>', demo));
+    });
+});
+// <Jun Kai end>
+
+// <Jun Kai start> The Tree Settings preview (admin/js/treeAdjustment.js) shows either tree before the choice between
+// them is saved, so these two addresses skip the move to the chosen tree below. Signed in only, as the demo.
+app.get('/tree-preview/2d', auth.requireAuth, (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, 'tree', 'tree.html'));
 });
-
-// Tree page is selected from admin settings; inactive route returns 403.
-app.get('/tree', (req, res) => {
-    const activeMode = getActiveTreeDisplayMode();
-    if (activeMode !== '2d') {
-        return sendBlockedTreeRoute(res, activeMode);
-    }
-    res.sendFile(path.join(paths.FRONTEND, 'tree', 'tree.html'));
-});
-
-// 3D Tree page is selected from admin settings; inactive route returns 403.
-app.get(['/3dTree', '/3dtree'], (req, res) => {
-    const activeMode = getActiveTreeDisplayMode();
-    if (activeMode !== '3d') {
-        return sendBlockedTreeRoute(res, activeMode);
-    }
+app.get('/tree-preview/3d', auth.requireAuth, (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, '3dTree', '3dTree.html'));
 });
+// <Jun Kai end>
+
+// The 2D or 3D tree, as chosen in the admin's Display 2D/3D Tree: the other address goes straight to the
+// chosen tree (features/parameters/treeDisplay.js).
+app.get('/tree', serveChosenTree('2d', (req, res) => {
+    res.sendFile(path.join(paths.FRONTEND, 'tree', 'tree.html'));
+}));
+
+app.get(['/3dTree', '/3dtree'], serveChosenTree('3d', (req, res) => {
+    res.sendFile(path.join(paths.FRONTEND, '3dTree', '3dTree.html'));
+}));
 
 app.get('/pulse', (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, 'pulse', 'pulse.html'));
@@ -649,39 +621,6 @@ app.get('/', (req, res) => {
 });
 
 // ==================== 7. CERTIFICATE & SERVER FUNCTIONS ====================
-
-// Function to generate self-signed certificate if needed
-function generateSelfSignedCertificate() {
-    try {
-        const selfsigned = require('selfsigned');
-        console.log('🔐 Generating self-signed SSL certificate...');
-        
-        const attrs = [{ name: 'commonName', value: localIP }];
-        const pems = selfsigned.generate(attrs, { 
-            days: 365,
-            keySize: 2048
-        });
-        
-        // Create certs directory if it doesn't exist
-        if (!fs.existsSync(certsDir)) {
-            fs.mkdirSync(certsDir, { recursive: true });
-        }
-        
-        // Update paths to write to certs folder
-        fs.writeFileSync(certPath, pems.cert);
-        fs.writeFileSync(keyPath, pems.private);
-        
-        console.log('✅ Self-signed certificate generated in certs/ folder');
-        return {
-            key: pems.private,
-            cert: pems.cert
-        };
-    } catch (error) {
-        console.error('❌ Failed to generate SSL certificate:', error.message);
-        console.log('💡 Install selfsigned package: npm install selfsigned');
-        return null;
-    }
-}
 
 // Start server
 function startServer() {
@@ -700,6 +639,7 @@ function startServer() {
     });
     server.listen(PORT, bindHost, () => {
         printServerInfo(!!sslOptions);
+        bluetoothAssets.startBluetoothScanner();
     });
 }
 
@@ -731,9 +671,9 @@ function printServerInfo(isHttps) {
     console.log(`📅 Started: ${new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })}`);
     console.log('🌏 Timezone: Singapore (UTC+8)');
     console.log(`🗄️  Database: MySQL (${process.env.DB_NAME || 'dp_kiosk_db'})`);
-    console.log(`🔐 SSL Certificates: ${certsDir}/`);
+    console.log(`🔐 HTTPS certificate: ${isHttps ? path.join(certsDir, httpsCert.CERT_FILE) : 'none, so plain http'}`); // <Jun Kai/>
     console.log('============================================');
-    
+
     console.log('\n🌐 Available Network Interfaces:');
     if (availableIPs.length > 0) {
         availableIPs.forEach(ip => {
@@ -743,6 +683,13 @@ function printServerInfo(isHttps) {
     } else {
         console.log('   No network interfaces found');
     }
+    // <Jun Kai start> two things worth knowing at the start, so the terminal answers them without the admin page
+    console.log(`\n${kioskPageLine()}`);
+    // a browser warns at an address the certificate does not name, for example after the PC joined another network
+    if (isHttps && !httpsCert.namesAddress(sslOptions.cert, localIP)) {
+        console.log(`⚠️  The HTTPS certificate does not name ${localIP}, so a browser that opens https://${localIP}:${PORT} says "Not secure". To fix it: npm run cert:renew, restart, then npm run cert:trust.`);
+    }
+    // <Jun Kai end>
     
     console.debug('\n📱 Mobile Access (QR Code URLs):');
     console.debug(`   Feedback: ${isHttps ? 'https' : 'http'}://${localIP}:${PORT}/feedback`);
@@ -777,18 +724,31 @@ function printServerInfo(isHttps) {
     // <Jun Kai end>
 }
 
-// Try to enable HTTPS if selfsigned package is available
-try {
-    require.resolve('selfsigned');
-    
-    if (!sslOptions) {
-        // Generate certificate if selfsigned is available
-        sslOptions = generateSelfSignedCertificate();
+// <Jun Kai start>
+// One line at the start: is the kiosk page open now, and why. It is the same answer the kiosk page gets (openState.js),
+// so a kiosk that always shows its closed screen is explained in the terminal too.
+function kioskPageLine() {
+    try {
+        const state = kioskOpenState.work();
+        if (state.open) {
+            const setting = String(process.env.KIOSK_AUTOMATION || 'on').toLowerCase();
+            const why = setting === 'off' ? 'automation is off on this machine'
+                : setting === 'dry-run' ? 'automation only logs on this machine'
+                : require('./features/serverControl/control').readModeConfig().mode !== 'auto' ? 'Manual mode' : 'Automatic mode';
+            return `🚪 Kiosk page: open now (${why})`;
+        }
+        if (state.byAdmin) return '🚪 Kiosk page: closed by an admin (Close kiosk, Manual mode). Start kiosk on the Operating Hours page opens it again.';
+        const by = state.closedBy ? ` by the Stop policy "${state.closedBy}"` : '';
+        if (state.opensAt) {
+            const opens = new Date(state.opensAt).toLocaleString('en-SG', { timeZone: 'Asia/Singapore', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+            return `🚪 Kiosk page: closed now${by || ' (off hours)'}, opens ${opens}`;
+        }
+        return `🚪 Kiosk page: closed${by}, and no enabled policy opens it again (Automatic mode). On the Operating Hours page, switch to Manual mode or switch on a policy.`;
+    } catch {
+        return '🚪 Kiosk page: could not tell whether it is open (the schedule files could not be read)';
     }
-} catch (error) {
-    console.log('⚠️  "selfsigned" package not installed. Running in HTTP mode.');
-    console.log('💡 For HTTPS, run: npm install selfsigned');
 }
+// <Jun Kai end>
 
 // ==================== 8. SERVER STARTUP & INITIALIZATION ====================
 
@@ -849,6 +809,7 @@ if (args.includes('--help') || args.includes('-h')) {
 }
 
 // Start the server
+process.once('exit', () => bluetoothAssets.stopBluetoothScanner());
 startServer();
 
 // ==================== PLATFORM-SPECIFIC NOTES ====================

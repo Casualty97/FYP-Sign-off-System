@@ -1,6 +1,6 @@
 # Review status (October 2026 code review)
 
-Every problem the 30–31 Oct 2026 review found, grouped by the role that owns the code, with whether it is fixed.
+Every problem the 30 and 31 Oct 2026 review found, grouped by the role that owns the code, with whether it is fixed.
 Line numbers marked "old" refer to the one-file layout before the restructure (adminRoutes.js, admin.js, feedback.js);
 the others refer to the current files. When you fix something, change its status to `fixed` and add the commit.
 
@@ -162,9 +162,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | tree admin | leaf thresholds were saved but never loaded back into the form | admin/js/tree.js | e71ff16 |
 | fixed | tree admin | Auto/Manual stage toggle was only wired after a page reload, never after a fresh login | admin/js/tree.js, navigation.js | e71ff16 |
 | fixed | tree routes | year computed three different ways (SQL YEAR, JS getFullYear, CONVERT_TZ) | tree/routes.js 114, 177 | 0d57c1c |
-| open | 3D tree | the 3D page never draws a leaf: the tree-image line is commented out | 3dTree.js 112, 865 | |
-| open | 3D tree | title box and VIP settings ignored; VIP folder `vip_leaf` should be `vip-leaf` | 3dTree.js 315, 1133 | |
-| open | 3D tree | model-viewer only from a Google CDN, no fallback | 3dTree.html 7 | |
+| closed | 3D tree | the 3D page never draws a leaf: the tree-image line is commented out | 3dTree.js 112, 865 | old 3D page replaced by the Ketapang River scene |
+| closed | 3D tree | title box and VIP settings ignored; VIP folder `vip_leaf` should be `vip-leaf` | 3dTree.js 315, 1133 | old 3D page replaced by the Ketapang River scene |
+| closed | 3D tree | model-viewer only from a Google CDN, no fallback | 3dTree.html 7 | old 3D page replaced by the Ketapang River scene |
 | open | tree | live tree polls every 5 s regardless of leafRefreshInterval, 4 requests and a full rebuild each time | tree.js 2042 | |
 | open | tree admin | auto growth stage is computed once at save time; nothing re-evaluates it as leaves arrive | admin/js/tree.js, routes.js | |
 | open | tree admin | empty number boxes save 0 and the wall uses hidden defaults | parameters.js, tree.js 411 | |
@@ -180,8 +180,8 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 
 | Status | Area | Problem | Where | Fixed in |
 |---|---|---|---|---|
-| open | assets | bluetooth.js is unreachable from any route, its threshold is unattainable, and its timer runs in both servers | assets/bluetooth.js 18, 21, 89 | |
-| open | assets | the README's test endpoints (/api/bluetooth/test-device, /nearby-devices) do not exist | README | |
+| fixed | assets | local BLE worker reports registered service UUIDs; configurable threshold and expiry; scanner starts only in main server | assets/bluetooth.js, tracker.js, scanner.py | Role 4 Bluetooth integration patch |
+| fixed | assets | obsolete test endpoint notes replaced with the supported local-worker setup and manual checks; no public report endpoints added | docs/features/assets.md | Role 4 Bluetooth integration patch |
 
 ## Shared (users, audit, VIP, lost and found)
 

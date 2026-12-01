@@ -50,15 +50,14 @@ function buildPattern(pattern) {
   }
 }
 
-function validateFeedbackSubmission(payload, validationRules = {}, featureFlags = {}) {
+function validateFeedbackSubmission(payload, validationRules = {}, featureFlags = {}, pledgePresets = [], allowMultiplePledges = false) {
   const errors = [];
   const userData = payload?.userData || {};
   const name = getString(userData.name);
   const email = getString(userData.email);
   const pledge = getString(userData.pledge);
   const pledgeTopics = normalizePledgeTopics(userData);
-  //change pledgeSkipped to feedbackSkipped to reflect the new feature of skipping feedback (changes made by zihan)
-  const feedbackSkipped = Boolean(userData.feedbackSkipped);
+  //pledge skipped removed (zihan)
   const photoSkipped = Boolean(userData.photoSkipped); // Optional photo skip - changes made by nick
   const hasPhoto = Boolean(userData.photoId || userData.processedPhotoId || userData.photo || userData.processedPhoto);
   const retention = getString(payload?.retention).toLowerCase();
@@ -83,32 +82,52 @@ function validateFeedbackSubmission(payload, validationRules = {}, featureFlags 
     errors.push({ field: 'email', message: 'Email format is invalid.' });
   }
   
-  // Feedback may be skipped, but only when the pledge step is on. (zihan)
-  if (feedbackSkipped && !isEnabled(featureFlags.pledgeEnabled)) {
-    errors.push({ field: 'feedback', message: 'Feedback is required when the pledge step is turned off.' });
-  }  
+  // The pledge is always required (the admin can no longer turn it off), so these checks always run. (zihan)
 
-  if (isEnabled(featureFlags.pledgeEnabled)) {
-    if (isEnabled(validationRules.pledgeRequired) && !pledge) {
-      errors.push({ field: 'pledge', message: 'Pledge is required.' });
-    }
+  if (!pledge) {
+    errors.push({ field: 'pledge', message: 'Pledge is required.' });
+  }
 
-    if (pledge && pledge.length < Number(validationRules.pledgeMinLength || 0)) {
-      errors.push({ field: 'pledge', message: `Pledge must be at least ${validationRules.pledgeMinLength} characters.` });
-    }
+  if (isEnabled(validationRules.pledgeTopicRequired) && pledgeTopics.length === 0) {
+    errors.push({ field: 'pledgeTopic', message: 'Pledge topic is required.' });
+  }
 
-    if (pledge && pledge.length > Number(validationRules.pledgeMaxLength || 9999)) {
-      errors.push({ field: 'pledge', message: `Pledge must be ${validationRules.pledgeMaxLength} characters or fewer.` });
-    }
+  const invalidTopic = pledgeTopics.find(topic => !ALLOWED_PLEDGE_TOPICS.has(topic));
+  if (invalidTopic) {
+    errors.push({ field: 'pledgeTopic', message: `Pledge topic "${invalidTopic}" is not supported.` });
+  }
 
-    if (isEnabled(validationRules.pledgeTopicRequired) && pledgeTopics.length === 0) {
-      errors.push({ field: 'pledgeTopic', message: 'Pledge topic is required.' });
-    }
+  let pledgeTexts = [pledge];
+  if (Array.isArray(pledgePresets) && pledgePresets.length > 0 && pledge) {
+    const ids = userData.pledgePresetIds;
+    // Older clients send only the preset text for a single pledge.
+    const byId = new Map(pledgePresets.filter(Boolean).map(item => [item.id, item]));
+    const selections = ids === undefined
+      ? [pledgePresets.find(item => getString(item?.text) === pledge)]
+      : Array.isArray(ids) && ids.length <= byId.size && new Set(ids).size === ids.length
+        ? ids.map(id => byId.get(id))
+        : [];
 
-    const invalidTopic = pledgeTopics.find(topic => !ALLOWED_PLEDGE_TOPICS.has(topic));
-    if (invalidTopic) {
-      errors.push({ field: 'pledgeTopic', message: `Pledge topic "${invalidTopic}" is not supported.` });
+    if (!selections.length || selections.some(item => !item) ||
+        selections.map(item => getString(item.text)).join('\n') !== pledge) {
+      errors.push({ field: 'pledge', message: 'Please choose from the listed pledges.' });
+    } else {
+      pledgeTexts = selections.map(item => getString(item.text));
+      if (!allowMultiplePledges && selections.length > 1) {
+        errors.push({ field: 'pledge', message: 'Only one pledge can be selected.' });
+      }
+      const expectedTopics = new Set(selections.map(item => getString(item.topic)));
+      if (pledgeTopics.length !== expectedTopics.size || pledgeTopics.some(topic => !expectedTopics.has(topic))) {
+        errors.push({ field: 'pledgeTopic', message: 'The pledge topics do not match the selected pledges.' });
+      }
     }
+  }
+
+  if (pledge && pledgeTexts.some(text => text.length < Number(validationRules.pledgeMinLength || 0))) {
+    errors.push({ field: 'pledge', message: `Each pledge must be at least ${validationRules.pledgeMinLength} characters.` });
+  }
+  if (pledge && pledgeTexts.some(text => text.length > Number(validationRules.pledgeMaxLength || 9999))) {
+    errors.push({ field: 'pledge', message: `Each pledge must be ${validationRules.pledgeMaxLength} characters or fewer.` });
   }
 
   const anyPhotoFeatureEnabled = isEnabled(featureFlags.cameraCaptureEnabled) || isEnabled(featureFlags.photoUploadEnabled);
