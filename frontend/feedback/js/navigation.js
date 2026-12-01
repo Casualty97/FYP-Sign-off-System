@@ -84,16 +84,29 @@ function setConfirmationValue(id, value) { // changes made by nick
 
 // Update confirmation page with user data
 function updateConfirmationDetails() {
-    // Update confirmation page with user data
-    const focusList = formatPledgeTopicList(userData.pledgeTopics || (userData.pledgeTopic ? [userData.pledgeTopic] : []));
-    const pledgeSummary = userData.pledgeSkipped
-        ? 'Skipped - Feedback Contributor badge'
-        : `${userData.pledge || 'Not provided'}${focusList ? ` | Focus: ${focusList}` : ''}`;
+    const pledgeList = document.getElementById('confirm-pledge');
+    if (pledgeList) {
+        const choices = String(userData.pledge || '').split('\n').map(text => text.trim()).filter(Boolean);
+        const items = userData.pledgeSkipped ? ['Skipped'] : (choices.length ? choices : ['Not provided']);
+        const categories = new Map(getPledgePresets().map(preset => [preset.text, preset.category]));
+        pledgeList.replaceChildren(...items.map(text => {
+            const item = document.createElement('li');
+            item.textContent = text;
+            const category = categories.get(text);
+            if (category) item.dataset.category = category;
+            return item;
+        }));
+    }
+
     setConfirmationValue('confirm-name', userData.name || 'Not provided');
     setConfirmationValue('confirm-email', userData.email || 'Not provided');
-    setConfirmationValue('confirm-pledge', pledgeSummary);
     setConfirmationValue('confirm-theme', userData.photoSkipped ? 'Not selected' : selectedTheme);
     setConfirmationValue('confirm-retention', selectedRetention === 'longterm' ? 'Long-Term' : getTemporaryRetentionLabel());
+    const hasPhoto = !userData.photoSkipped && Boolean(photoData || userData.processedPhoto);
+    for (const id of ['confirm-theme-row', 'confirm-email-photo-row', 'confirmation-note-text']) {
+        const element = document.getElementById(id);
+        if (element) element.hidden = !hasPhoto;
+    }
     const photoReady = document.getElementById('confirm-photo-ready');
     const emailPhotoReady = document.getElementById('confirm-email-photo-ready');
     if (userData.photoSkipped) {
@@ -121,7 +134,7 @@ function updateConfirmationDetails() {
 // Go back from confirmation to style page
 function goBackToStyle() {
     if (userData.photoSkipped || (!photoData && !userData.processedPhoto)) {
-        showFlowPage('photo-choice-page');
+        showFlowPage('pledge-page');
     } else {
         showFlowPage('style-page');
     }
@@ -652,8 +665,8 @@ function setupCelebrationMoment(data) {
     if (title) title.textContent = userData.pledgeSkipped ? 'Your feedback joined the tree' : 'Your pledge joined the tree';
     if (copy) {
         copy.textContent = userData.pledgeSkipped
-            ? 'Your visit still grows the ESG digital tree as a feedback contribution.'
-            : `Your ${reward.leaf} is now part of the ESG digital tree.`;
+            ? 'Your visit still grows the RP Xperience Centre digital tree as a feedback contribution.'
+            : `Your ${reward.leaf} is now part of the RP Xperience Centre digital tree.`;
     }
 
     renderCelebrationLeaves(color, flightTarget);
@@ -733,7 +746,7 @@ function getPassportPhotoStatus(data) {
 function getPassportLeafMessage(leafName) {
     const leafText = leafName || 'classic feedback leaf';
     const article = /^[aeiou]/i.test(leafText) ? 'An' : 'A';
-    return `${article} ${leafText} was added to the ESG tree.`;
+    return `${article} ${leafText} was added to the RP Xperience Centre tree.`;
 }
 
 function escapePassportHtml(value) {
@@ -857,7 +870,7 @@ function renderVisitorPassportHistory(passportData, data) {
 
     if (title) {
         const holder = passport.holderName || userData.name || 'Your';
-        title.textContent = `${holder}'s ESG passport`;
+        title.textContent = `${holder}'s RP Xperience Centre passport`;
     }
 
     summary.innerHTML = [
@@ -934,20 +947,13 @@ function setupJourneyPassport(data) {
     const currentBadges = getCurrentPassportBadges(data);
     const currentBadgeNames = currentBadges.map(badge => badge.name).filter(Boolean).join(', ') || reward.badgeName;
     const photoStatus = getPassportPhotoStatus(data);
-    const pledgeEnabled = flags.pledgeEnabled !== false;
-    const pledgeMade = pledgeEnabled && !userData.pledgeSkipped && Boolean((userData.pledge || '').trim());
-    const pledgeTitle = !pledgeEnabled
-        ? 'Pledge step disabled'
-        : pledgeMade
-            ? 'Pledge made'
-            : 'Pledge skipped';
-    const pledgeDetail = !pledgeEnabled
-        ? 'The admin setting has pledge collection turned off.'
-        : pledgeMade
-            ? (formatPledgeTopicList(userData.pledgeTopics || (userData.pledgeTopic ? [userData.pledgeTopic] : []))
-                ? `Added under ${formatPledgeTopicList(userData.pledgeTopics || (userData.pledgeTopic ? [userData.pledgeTopic] : []))}.`
-                : 'Your action joined the pledgeboard.')
-            : 'You chose to finish with feedback only.';
+
+        // The pledge is always required now, so a visitor who reaches this page has made one (zihan)
+    const pledgeMade = Boolean((userData.pledge || '').trim());
+    const pledgeTitle = pledgeMade ? 'Pledge made' : 'Pledge missing';
+    const pledgeDetail = formatPledgeTopicList(userData.pledgeTopics || (userData.pledgeTopic ? [userData.pledgeTopic] : []))
+        ? `Added under ${formatPledgeTopicList(userData.pledgeTopics || (userData.pledgeTopic ? [userData.pledgeTopic] : []))}.`
+        : 'Your action joined the pledgeboard.';
 
     setPassportStamp(
         'passport-feedback-stamp',
@@ -1019,7 +1025,7 @@ function sharePledge(platform) {
     } else if (platform === 'instagram') {
         if (navigator.share) {
             navigator.share({
-                title: 'My RP ESG Pledge',
+                title: 'My RP Xperience Centre Pledge',
                 text: text,
                 url: window.location.href
             }).catch(() => {
@@ -1142,6 +1148,8 @@ function showCelebrationDemoIfRequested() {
         submittedAt
     };
 
+    
+
     const submissionData = {
         badgeKey,
         badgeKeys: [badgeKey],
@@ -1179,6 +1187,7 @@ function submitAnother() {
     selectedRetention = LONG_TERM_RETENTION;
     selectedTheme = 'nature';
     userData = {};
+    resetBackgroundSelection(); // next visitor starts with no background (background.js) zihan
     photoData = null;
     captureMode = 'photo';
     boomerangFrames = [];

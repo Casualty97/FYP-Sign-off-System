@@ -35,7 +35,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=0.9, maximum-scale=0.95, user-scalable=no">
-    <title>ESG Digital Feedback</title>
+    <title>RP Xperience Centre Digital Feedback</title>
     
     <style>
         @media (max-width: 768px) {
@@ -141,7 +141,7 @@
     </style>
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-    <link rel="stylesheet" href="feedback.css?v=landing-cleanup-20260716">
+    <link rel="stylesheet" href="/feedback/feedback.css?v=pledge-labels-1">
 </head>
 <body>
     <!-- Global language switcher: click/tap or use Alt+1 English, Alt+2 Chinese, Alt+3 Malay, Alt+4 Tamil (Done by Caeden) -->
@@ -209,7 +209,7 @@
                          <div class="icon">
                             <img src="/assets/static/rp-logo.png" width="30" height="30" alt="RP Logo">
                         </div>
-                        <span class="brand-text" id="brand-text">ESG Feedback Portal</span>
+                        <span class="brand-text" id="brand-text">RP Xperience Centre Feedback Portal</span>
                     </div>
 
                     <!-- done by Caeden -->
@@ -261,7 +261,7 @@
             <div class="card">
                 <div class="left-section">
                     <div class="brand">
-                        <div class="icon">✨</div>
+                        <div class="icon"><img src="/assets/static/rp-logo.png" width="30" height="30" alt="RP Logo"></div>
                         <span class="brand-text" id="brand-text-qrcode" data-text-target="brand-text">Community Feedback Portal</span>
                     </div>
 
@@ -335,16 +335,19 @@
     <!-- Feedback flow starts at Details; retention is saved as long-term automatically. -->
     <!-- Details Page -->
     <div id="details-page" class="container" style="display: none;">
-        <div class="consent-card">
-            <div class="consent-icon" style="background: #10b981;">
-                <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="20" cy="20" r="20" fill="#10b981"/>
-                    <path d="M20 12C17.79 12 16 13.79 16 16C16 18.21 17.79 20 20 20C22.21 20 24 18.21 24 16C24 13.79 22.21 12 20 12ZM20 22C16.67 22 10 23.67 10 27V28C10 28.55 10.45 29 11 29H29C29.55 29 30 28.55 30 28V27C30 23.67 23.33 22 20 22Z" fill="white"/>
-                </svg>
-            </div>
-            
-            <h2 class="consent-title" id="details-title">Tell Us Who You Are</h2>
-            <p class="consent-description" id="details-description">Just the essentials so we can send your photo.</p>
+        <div class="consent-card experience-step experience-step--details">
+            <header class="experience-step-heading">
+                <div class="consent-icon" style="background: #10b981;">
+                    <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <circle cx="20" cy="20" r="20" fill="#10b981"/>
+                        <path d="M20 12C17.79 12 16 13.79 16 16C16 18.21 17.79 20 20 20C22.21 20 24 18.21 24 16C24 13.79 22.21 12 20 12ZM20 22C16.67 22 10 23.67 10 27V28C10 28.55 10.45 29 11 29H29C29.55 29 30 28.55 30 28V27C30 23.67 23.33 22 20 22Z" fill="white"/>
+                    </svg>
+                </div>
+                <div class="experience-step-copy">
+                    <h2 class="consent-title" id="details-title">Tell Us Who You Are</h2>
+                    <p class="consent-description" id="details-description">Just the essentials so we can send your photo.</p>
+                </div>
+            </header>
             
             <form class="details-form" onsubmit="submitDetails(event)" novalidate>
                 <p id="details-form-alert" class="form-alert" role="alert"></p>
@@ -376,69 +379,76 @@
 
     <!-- Feedback Form Page -->
     <div id="feedback-page" class="container" style="display: none;">
-        <div class="feedback-form-card">
-            <div class="consent-icon" style="background: #10b981;">
-                <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="20" cy="20" r="20" fill="#10b981"/>
-                    <path d="M28 12H12C10.9 12 10 12.9 10 14V26C10 27.1 10.9 28 12 28H28C29.1 28 30 27.1 30 26V14C30 12.9 29.1 12 28 12ZM28 26H12V14H28V26ZM14 20H26V22H14V20ZM14 16H26V18H14V16Z" fill="white"/>
-                </svg>
-            </div>
-            
-            <h2 class="consent-title" id="feedback-title">Share Your Feedback</h2>
-            <p class="consent-description" id="feedback-description">A few quick taps. Honest answers are perfect.</p>
+        <div class="feedback-form-card experience-step experience-step--feedback">
+            <header class="experience-step-heading">
+                <div class="consent-icon" style="background: #10b981;">
+                    <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <circle cx="20" cy="20" r="20" fill="#10b981"/>
+                        <path d="M28 12H12C10.9 12 10 12.9 10 14V26C10 27.1 10.9 28 12 28H28C29.1 28 30 27.1 30 26V14C30 12.9 29.1 12 28 12ZM28 26H12V14H28V26ZM14 20H26V22H14V20ZM14 16H26V18H14V16Z" fill="white"/>
+                    </svg>
+                </div>
+                <div class="experience-step-copy">
+                    <h2 class="consent-title" id="feedback-title">Share Your Feedback</h2>
+                    <p class="consent-description" id="feedback-description">A few quick taps. Honest answers are perfect.</p>
+                </div>
+                <button type="button" id="skip-feedback-button" class="feedback-skip-action" onclick="skipFeedback()">
+                    <span id="skip-feedback-text">Skip Feedback</span>
+                    <span aria-hidden="true">→</span>
+                </button>
+            </header>
             
             <form class="feedback-form" onsubmit="submitFeedback(event)" novalidate>
                 <p id="feedback-form-alert" class="form-alert" role="alert"></p>
                 <div id="questions-container"></div>
 
-                <button type="submit" class="consent-button">
-                    <span id="continue-to-pledge-text">Continue to Pledge</span>
-                    <span class="arrow">→</span>
-                </button>
+                <div class="experience-form-actions">
+                    <button type="submit" class="consent-button">
+                        <span id="continue-to-pledge-text">Continue to Pledge</span>
+                        <span class="arrow">→</span>
+                    </button>
 
-                <!--skip feedback button added (zihan)-->
-                 <button type="button" id="skip-feedback-button" class="skip-pledge-button" onclick="skipFeedback()" style="margin-top: 15px;">
-                    <span id="skip-feedback-text">Skip Feedback</span>
-                </button>
-                
-                <button type="button" class="secondary-button" onclick="goBackToDetails()" style="margin-top: 15px;">
-                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M15 10H5M5 10L8.33333 7M5 10L8.33333 13" stroke="#667eea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <span id="back-from-feedback-text">Back</span>
-                </button>
+                    <button type="button" class="secondary-button" onclick="goBackToDetails()" style="margin-top: 15px;">
+                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M15 10H5M5 10L8.33333 7M5 10L8.33333 13" stroke="#667eea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span id="back-from-feedback-text">Back</span>
+                    </button>
 
-                <!-- Home button for feedback form done by nick -->
-                <button type="button" class="secondary-button" onclick="goHomeFromFeedbackForm()" style="margin-top: 15px;">
-                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M3 9.5L10 4L17 9.5V16C17 16.55 16.55 17 16 17H12.5V12H7.5V17H4C3.45 17 3 16.55 3 16V9.5Z" stroke="#667eea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <span id="home-from-feedback-text">Home</span>
-                </button>
+                    <!-- Home button for feedback form done by nick -->
+                    <button type="button" class="secondary-button" onclick="goHomeFromFeedbackForm()" style="margin-top: 15px;">
+                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M3 9.5L10 4L17 9.5V16C17 16.55 16.55 17 16 17H12.5V12H7.5V17H4C3.45 17 3 16.55 3 16V9.5Z" stroke="#667eea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span id="home-from-feedback-text">Home</span>
+                    </button>
+                </div>
             </form>
         </div>
     </div>
 
     <!-- Pledge Page -->
     <div id="pledge-page" class="container" style="display: none;">
-        <div class="consent-card">
-            <div class="consent-icon" style="background: linear-gradient(135deg, #667eea, #764ba2);">
-                <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="20" cy="20" r="20" fill="url(#gradient)"/>
-                    <path d="M20 10L21.545 16.91H28.854L22.905 21.18L24.45 28.09L20 23.82L15.55 28.09L17.095 21.18L11.146 16.91H18.455L20 10Z" fill="white"/>
-                    <defs>
-                        <linearGradient id="gradient" x1="0" y1="0" x2="40" y2="40">
-                            <stop offset="0%" stop-color="#667eea"/>
-                            <stop offset="100%" stop-color="#764ba2"/>
-                        </linearGradient>
-                    </defs>
-                </svg>
-            </div>
-            
-            <h2 class="consent-title" id="pledge-title">Make Your Pledge</h2>
-            <p class="consent-description" id="pledge-description">Choose one action you can try after today.</p>
+        <div class="consent-card experience-step experience-step--pledge">
+            <header class="experience-step-heading">
+                <div class="consent-icon" style="background: linear-gradient(135deg, #667eea, #764ba2);">
+                    <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <circle cx="20" cy="20" r="20" fill="url(#gradient)"/>
+                        <path d="M20 10L21.545 16.91H28.854L22.905 21.18L24.45 28.09L20 23.82L15.55 28.09L17.095 21.18L11.146 16.91H18.455L20 10Z" fill="white"/>
+                        <defs>
+                            <linearGradient id="gradient" x1="0" y1="0" x2="40" y2="40">
+                                <stop offset="0%" stop-color="#667eea"/>
+                                <stop offset="100%" stop-color="#764ba2"/>
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                </div>
+                <div class="experience-step-copy">
+                    <h2 class="consent-title" id="pledge-title">Make Your Pledge</h2>
+                    <p class="consent-description" id="pledge-description">Choose one action you can try after today.</p>
+                </div>
+            </header>
 
-            <div class="pledge-coach" id="pledge-coach">
+            <div class="pledge-coach" id="pledge-coach" style="display: none;">
                 <div class="pledge-coach-header">
                     <span><i class="fa-solid fa-wand-magic-sparkles"></i></span>
                     <div>
@@ -476,7 +486,26 @@
             </div>
 
             <form class="details-form" onsubmit="submitPledge(event)" novalidate>
-                <p id="pledge-form-alert" class="form-alert" role="alert"></p>
+
+                               <p id="pledge-form-alert" class="form-alert" role="alert"></p>
+                <!-- ESG pledge dropdown: the visitor chooses one preset pledge (no typing) -->
+                   <!-- ESG pledge picker: three dropdowns (Environmental, Social, Governance). Only one pledge can be chosen. -->
+                <div class="form-group">
+                    <label for="pledge-select-environmental" id="pledge-select-label">Choose your pledge</label>
+                    <small class="pledge-pick-hint" id="pledge-pick-hint">Pick one pledge from any one of the three groups.</small>
+                    <div id="pledge-esg-list" class="pledge-esg-list" role="group" aria-labelledby="pledge-select-label" tabindex="-1">
+                        <p class="pledge-loading">Loading pledges...</p>
+                    </div>
+                    <div class="pledge-preview" id="pledge-preview" aria-live="polite" style="display: none;">
+                        <span class="pledge-preview-category" id="pledge-preview-category"></span>
+                        <p class="pledge-preview-text" id="pledge-preview-text"></p>
+                        <small class="pledge-preview-focus" id="pledge-preview-focus"></small>
+                        <ul class="pledge-selected-list" id="pledge-selected-list" aria-label="Selected pledges" hidden></ul>
+                    </div>
+                </div>
+
+                <!-- The old typed pledge fields stay in the page, hidden: other code still reads and resets them -->
+                <div style="display: none;" aria-hidden="true">
                 <div class="form-group">
                     <label for="pledge-text" id="pledge-label">Your Pledge</label>
                     <textarea id="pledge-text" rows="6" placeholder="I pledge to..." required maxlength="500"></textarea>
@@ -516,6 +545,7 @@
                     </div>
                     <small class="topic-help-text" id="pledge-topic-help">Choose one or more. Each selected focus unlocks a passport badge.</small>
                 </div>
+                </div>
                 <div class="privacy-notice">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path d="M8 2L3 5V7.5C3 10.81 5.53 13.87 8 14.5C10.47 13.87 13 10.81 13 7.5V5L8 2Z" fill="#667eea"/>
@@ -523,10 +553,15 @@
                     <p id="pledge-privacy-text">Your pledge will be displayed on our pledgeboard, inspiring others to take action</p>
                 </div>
                 
-                <div style="display: flex; flex-direction: column; gap: 10px;">
+                <div class="experience-form-actions">
                     <button type="submit" class="consent-button" style="background: linear-gradient(135deg, #667eea, #764ba2);">
-                        <span id="continue-to-photo-text">Continue to Photo</span>
+                        <span id="continue-to-photo-text">Take a Keepsake Photo</span>
                         <span class="arrow">→</span>
+                    </button>
+
+                    <!-- Skip the photo straight from the pledge page (zihan) -->
+                    <button type="button" class="secondary-button" onclick="submitPledgeAndSkipPhoto()">
+                        <span id="skip-photo-from-pledge-text">Continue Without a Photo</span>
                     </button>
                     
                     <!--skip pledge button removed (zihan)-->
@@ -607,7 +642,7 @@
                 </button>
             </div>
 
-            <!-- Beauty filter visitor setting - changes made by nick -->
+            <!-- Beauty filter visitor setting - changes made by nick 
             <div class="beauty-filter-setting" id="beauty-filter-setting-panel">
                 <label for="beauty-filter-setting">Beauty Filter</label>
                 <select id="beauty-filter-setting" class="filter-setting-select" aria-label="Beauty filter strength">
@@ -616,7 +651,8 @@
                     <option value="medium" selected>Medium</option>
                     <option value="strong">Strong</option>
                 </select>
-            </div>
+            
+            </div> (removed by zihan) --> 
 
             <!-- Swipeable animated face filter tray - changes made by nick -->
             <div class="face-filter-panel" aria-label="Virtual face filters">
@@ -626,52 +662,33 @@
                         <span class="face-filter-preview none">No</span>
                         <span>None</span>
                     </button>
-                    <button type="button" class="face-filter-card" data-accessory="glasses" role="option" aria-selected="false">
-                        <span class="face-filter-preview glasses"></span>
-                        <span>Glasses</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="sparkle-glasses" role="option" aria-selected="false">
-                        <span class="face-filter-preview sparkle-glasses"></span>
-                        <span>Sparkle</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="moustache" role="option" aria-selected="false">
-                        <span class="face-filter-preview moustache"></span>
-                        <span>Stache</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="hat" role="option" aria-selected="false">
-                        <span class="face-filter-preview hat"></span>
-                        <span>Hat</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="flower-crown" role="option" aria-selected="false">
-                        <span class="face-filter-preview flower-crown"></span>
-                        <span>Flowers</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="halo" role="option" aria-selected="false">
-                        <span class="face-filter-preview halo"></span>
-                        <span>Halo</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="blush" role="option" aria-selected="false">
-                        <span class="face-filter-preview blush"></span>
-                        <span>Blush</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="party" role="option" aria-selected="false">
-                        <span class="face-filter-preview party"></span>
-                        <span>Party</span>
-                    </button>
-                    <!-- Extra face filter pack (DONE BY NICK) -->
-                    <button type="button" class="face-filter-card" data-accessory="rp-shades" role="option" aria-selected="false">
-                        <span class="face-filter-preview rp-shades"></span>
-                        <span>Shades</span>
-                    </button>
-                    <button type="button" class="face-filter-card" data-accessory="leaf-crown" role="option" aria-selected="false">
-                        <span class="face-filter-preview leaf-crown"></span>
-                        <span>Leaf</span>
-                    </button>
                     <button type="button" class="face-filter-card" data-accessory="graduation" role="option" aria-selected="false">
-                        <span class="face-filter-preview graduation"></span>
-                        <span>Grad</span>
+                        <canvas class="face-filter-art" width="96" height="56" aria-hidden="true"></canvas>
+                        <span>Grad Cap</span>
+                    </button>
+                    <button type="button" class="face-filter-card" data-accessory="grad-scroll" role="option" aria-selected="false">
+                        <canvas class="face-filter-art" width="96" height="56" aria-hidden="true"></canvas>
+                        <span>Grad Scroll</span>
+                    </button>
+                    <button type="button" class="face-filter-card" data-accessory="rp-tie" role="option" aria-selected="false">
+                        <canvas class="face-filter-art" width="96" height="56" aria-hidden="true"></canvas>
+                        <span>RP Tie</span>
+                    </button>
+                    <button type="button" class="face-filter-card" data-accessory="rp-bear" role="option" aria-selected="false">
+                        <canvas class="face-filter-art" width="96" height="56" aria-hidden="true"></canvas>
+                        <span>RP Bear</span>
                     </button>
                 </div>
+            </div>
+
+            <p class="background-hint" id="grad-scroll-hint" role="status" hidden></p>
+
+            <!-- Background picker: the chosen background is added when the photo is captured （zihan) -->
+            <div class="background-panel" aria-label="Photo backgrounds">
+                <div class="face-filter-active" id="background-active">No background</div>
+                <div class="background-selector" id="background-selector" role="listbox" aria-label="Choose a background"></div>
+                <p class="background-hint">You will see your background on the camera. Keep your head, shoulders and hands in view.</p>
+                <p class="background-status" id="background-status" aria-live="polite"></p>
             </div>
 
             <div class="photo-preview">
@@ -737,7 +754,7 @@
             <p id="upload-form-alert" class="form-alert" role="alert"></p>
             <p id="upload-face-detection-status" class="face-detection-status info">Upload a photo to run face detection.</p>
 
-            <!-- Upload beauty filter visitor setting - changes made by nick -->
+            <!-- Upload beauty filter visitor setting - changes made by nick 
             <div class="beauty-filter-setting" id="upload-beauty-filter-setting-panel">
                 <label for="upload-beauty-filter-setting">Beauty Filter</label>
                 <select id="upload-beauty-filter-setting" class="filter-setting-select" aria-label="Beauty filter strength">
@@ -746,7 +763,7 @@
                     <option value="medium" selected>Medium</option>
                     <option value="strong">Strong</option>
                 </select>
-            </div>
+            </div> (removed by zihan) -->
 
             <div class="upload-instructions">
                 <div class="instruction-step">
@@ -889,76 +906,60 @@
 
     <!-- Confirmation Page -->
     <div id="confirmation-page" class="container" style="display: none;">
-        <div class="consent-card">
-            <div class="consent-icon" style="background: #34d399;">
-                <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="20" cy="20" r="20" fill="#34d399"/>
-                    <path d="M16 20L18 22L24 16" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-            </div>
-            
-            <h2 class="consent-title" id="confirmation-title" style="color: #059669;">Confirm Submission</h2>
-            <p class="consent-description" id="confirmation-description">Please review your information before submitting:</p>
+        <div class="consent-card confirmation-card">
+            <header class="review-header">
+                <h2 class="consent-title" id="confirmation-title">Confirm Submission</h2>
+                <p class="consent-description" id="confirmation-description">Please review your information before submitting:</p>
+            </header>
             <p id="confirmation-form-alert" class="form-alert" role="alert"></p>
-            
-            <div class="submission-details">
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-name-label">Name:</span>
-                    <span class="detail-value" id="confirm-name"></span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-email-label">Email:</span>
-                    <span class="detail-value" id="confirm-email"></span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-questions-label">Questions Answered:</span>
-                    <span class="detail-value" id="confirm-questions"></span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-theme-label">Theme:</span>
-                    <span class="detail-value" id="confirm-theme"></span>
-                </div>
-                <!-- Confirmation retention row required by updateConfirmationDetails - changes made by nick -->
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-retention-label">Data Retention:</span>
-                    <span class="detail-value" id="confirm-retention"></span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-pledge-label">Pledge:</span>
-                    <span class="detail-value" id="confirm-pledge"></span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-photo-label">Photo:</span>
-                    <span class="detail-value" id="confirm-photo-ready">✅ Ready to be uploaded</span>
-                </div>
-                <div class="detail-row">
-                    <span class="detail-label" id="confirm-email-photo-label">Email Photo:</span>
-                    <span class="detail-value" id="confirm-email-photo-ready">✅ Will be sent to your email</span>
-                </div>
-            </div>
-            
-            <div class="privacy-notice" style="background: #fef3c7; border-left: 3px solid #f59e0b;">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M8 2L3 5V8C3 11 5.5 13.5 8 14C10.5 13.5 13 11 13 8V5L8 2Z" fill="#f59e0b"/>
-                </svg>
-                <p id="confirmation-note-text" style="color: #92400e;">💡 You can go back to change the theme if needed</p>
-            </div>
-            
-            <!-- Final lost and found reminder - changes made by nick -->
-            <!-- <div class="lost-found-reminder">
-                <div>
-                    <strong>Did you lose or find something during your visit?</strong>
-                    <p>Report it now without losing your feedback progress.</p>
-                </div>
-                <button type="button" onclick="openLostFoundModal()">Report Lost Item</button>
-            </div>-->
 
-            <div style="display: flex; gap: 15px;">
-                <button class="consent-button" onclick="finalSubmit()" style="flex: 1; background: #34d399;">
-                    <span id="submit-feedback-text">Submit Feedback</span>
-                </button>
-                <button class="secondary-button" onclick="goBackToStyle()" style="flex: 1;">
+            <section class="review-panel review-pledges" aria-labelledby="confirm-pledge-label">
+                <h3 id="confirm-pledge-label">Pledge:</h3>
+                <ul id="confirm-pledge"></ul>
+            </section>
+
+            <div class="review-grid">
+                <dl class="review-panel">
+                    <div class="review-field">
+                        <dt id="confirm-name-label">Name:</dt>
+                        <dd id="confirm-name"></dd>
+                    </div>
+                    <div class="review-field">
+                        <dt id="confirm-email-label">Email:</dt>
+                        <dd id="confirm-email"></dd>
+                    </div>
+                    <div class="review-field">
+                        <dt id="confirm-questions-label">Questions Answered:</dt>
+                        <dd id="confirm-questions"></dd>
+                    </div>
+                    <div class="review-field">
+                        <dt id="confirm-retention-label">Data Retention:</dt>
+                        <dd id="confirm-retention"></dd>
+                    </div>
+                </dl>
+                <dl class="review-panel">
+                    <div class="review-field">
+                        <dt id="confirm-photo-label">Photo:</dt>
+                        <dd id="confirm-photo-ready"></dd>
+                    </div>
+                    <div class="review-field" id="confirm-theme-row">
+                        <dt id="confirm-theme-label">Theme:</dt>
+                        <dd id="confirm-theme"></dd>
+                    </div>
+                    <div class="review-field" id="confirm-email-photo-row">
+                        <dt id="confirm-email-photo-label">Email Photo:</dt>
+                        <dd id="confirm-email-photo-ready"></dd>
+                    </div>
+                    <div class="review-photo-note" id="confirmation-note-text" hidden>You can go back to change the theme if needed</div>
+                </dl>
+            </div>
+
+            <div class="review-actions">
+                <button type="button" class="secondary-button" onclick="goBackToStyle()">
                     <span id="back-from-confirmation-text">Back</span>
+                </button>
+                <button type="button" class="consent-button" onclick="finalSubmit()">
+                    <span id="submit-feedback-text">Submit Feedback</span>
                 </button>
             </div>
         </div>
@@ -967,7 +968,7 @@
     <!-- Thank You Page -->
     <div id="thankyou-page" class="container" style="display: none;">
         <div class="consent-card">
-            <div style="font-size: 80px; margin-bottom: 20px;">🌳</div>
+            <div class="kiosk-finish-mark" aria-hidden="true">✓</div>
             
             <h2 class="consent-title" id="thankyou-title" style="color: #059669;">Thank You! ☀️</h2>
             
@@ -1050,7 +1051,7 @@
                         <span class="passport-icon"><i class="fa-solid fa-tree"></i></span>
                         <span>
                             <strong>Tree leaf added</strong>
-                            <small id="passport-tree-detail">Your leaf is growing the ESG tree.</small>
+                            <small id="passport-tree-detail">Your leaf is growing the RP Xperience Centre tree.</small>
                         </span>
                     </div>
                     <div id="passport-photo-stamp" class="passport-stamp complete">
@@ -1140,7 +1141,7 @@
                 <i class="fa-solid fa-clock"></i>
             </div>
             <h2 id="idle-timeout-title">Still there?</h2>
-            <p>This kiosk will reset in <strong><span id="idle-countdown">10</span> seconds</strong> to protect your information.</p>
+            <p>This kiosk will reset in <strong><span id="idle-countdown">30</span> seconds</strong> to protect your information.</p>
             <div class="idle-timeout-actions">
                 <button type="button" class="consent-button" onclick="stayOnForm()">Keep Going</button>
                 <button type="button" class="secondary-button" onclick="returnToLandingPage()">Reset Now</button>
@@ -1225,17 +1226,19 @@
     <script src="/feedback/js/flowPages.js"></script>
     <script src="/feedback/js/faceDetect.js"></script>
     <script src="/feedback/js/faceFilters.js"></script>
+    <script src="/feedback/js/background.js"></script> <!--zihan-->
     <script src="/feedback/js/init.js"></script>
     <script src="/feedback/js/inactivity.js"></script>
     <script src="/feedback/js/questions.js"></script>
-    <script src="/feedback/js/submit.js"></script>
+    <script src="/feedback/js/pledgeDropdown.js?v=pledge-labels-1"></script> <!--zihan-->
+    <script src="/feedback/js/submit.js?v=esg-multiple-1"></script>
     <script src="/feedback/js/photo.js"></script>
     <script src="/feedback/js/overlays.js"></script>
-    <script src="/feedback/js/navigation.js"></script>
+    <script src="/feedback/js/navigation.js?v=kiosk-refresh-1"></script>
     <script src="/feedback/js/backNavigation.js"></script>
     <script src="/feedback/js/events.js"></script>
     <script src="/feedback/js/config.js"></script>
-    <script src="/feedback/js/language.js"></script>
+    <script src="/feedback/js/language.js?v=visitor-actions-1"></script>
     <script src="/feedback/js/heartbeat.js"></script>
 </body>
 </html>
