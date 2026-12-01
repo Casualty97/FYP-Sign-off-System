@@ -12,6 +12,13 @@
 //    The start page stays hidden until the first answer, so it never shows for a moment before the closed screen.
 // <Jun Kai start>
 (function () {
+    // Inside the admin page's small preview (config.js isKioskPreview) this screen is no kiosk: it sends no heartbeat,
+    // so the admin's own PC is not listed as a tablet, and it shows the start page whether the kiosk is open or not.
+    if (typeof isKioskPreview === 'function' && isKioskPreview()) {
+        document.documentElement.classList.add('kiosk-status-known');
+        return;
+    }
+
     // ---------------------------------------------------------------- 1. the heartbeat
     const STORAGE_KEY = 'kioskDeviceId';
     let deviceId = null;

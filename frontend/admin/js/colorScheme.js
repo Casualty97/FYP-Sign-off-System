@@ -22,8 +22,8 @@ const ADMIN_VAR_SHORTHANDS = [['background', 'bg'], ['border', 'border'], ['bord
 // like the real screens, the same as an email app without a dark mode (26 Nov 2026). They are left out of
 // the dark twins, get the light theme variables back and their inline colours stay. A new preview of such a screen
 // only needs the class ui-light-only.
-const ADMIN_LIGHT_ONLY = ['.ui-light-only', '.pa-device', '.pa-landing-preview', '.feedback-style-preview', '#questions-preview-screen',
-    '#fm-preview', '#qr-preview', '#pt-preview', '.pulse-launch-section', '#be-preview', '#email-preview-frame', '#dt-tree-frame'];
+const ADMIN_LIGHT_ONLY = ['.ui-light-only', '.pa-device', '.kp-screen', '.feedback-style-preview', '#questions-preview-screen',
+    '#pt-preview', '.pulse-launch-section', '#be-preview', '#email-preview-frame', '#dt-tree-frame'];
 const ADMIN_LIGHT_ONLY_LIST = ADMIN_LIGHT_ONLY.join(', ');
 // zero specificity (:where), so the twins keep the same order of strength among themselves
 const ADMIN_LIGHT_ONLY_GUARD = `:not(:where(${ADMIN_LIGHT_ONLY.map((s) => `${s}, ${s} *`).join(', ')}))`;
