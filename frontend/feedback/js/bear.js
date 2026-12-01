@@ -12,7 +12,9 @@ async function createRpBearPlayer(companion, fallback) {
     const { THREE, GLTFLoader, MeshoptDecoder } = await import('/3dTree/vendor/three-runtime.js');
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(128, 152);
+    const width = 174;
+    const height = 204;
+    renderer.setSize(width, height);
     const canvas = renderer.domElement;
     canvas.setAttribute('aria-hidden', 'true');
     canvas.style.pointerEvents = 'none';
@@ -71,6 +73,7 @@ async function createRpBearPlayer(companion, fallback) {
     let current;
     let frame;
     let previousTime;
+    let fallbackMotion;
 
     function render(time) {
         if (companion.hidden) return;
@@ -82,6 +85,7 @@ async function createRpBearPlayer(companion, fallback) {
 
     function stop() {
         cancelAnimationFrame(frame);
+        fallbackMotion?.cancel();
         current?.mixer.stopAllAction();
     }
 
@@ -98,7 +102,7 @@ async function createRpBearPlayer(companion, fallback) {
 
     return {
         stop,
-        async play(name, request) {
+        async play(name, request, automatic) {
             if (!models.has(name)) {
                 const pending = loader.loadAsync('/bearAnimation/' + name + '.glb').then(({ scene: model, animations }) => {
                     let bearRoot;
@@ -128,14 +132,27 @@ async function createRpBearPlayer(companion, fallback) {
                         bounds.union(meshBounds);
                     });
                     if (bounds.isEmpty()) throw new Error(name + '.glb has no visible geometry.');
-                    if (!animations.length) console.warn(name + '.glb has no exported animation keyframes.');
+                    const tracks = new Map();
+                    for (const clip of animations) {
+                        for (const track of clip.tracks) {
+                            const stride = track.getValueSize();
+                            const moving = track.values.some((value, index) =>
+                                index >= stride && Math.abs(value - track.values[index % stride]) > 0.00001
+                            );
+                            if (!moving) continue;
+                            const previous = tracks.get(track.name);
+                            if (!previous || previous.times.length < track.times.length) tracks.set(track.name, track);
+                        }
+                    }
                     const mixer = new THREE.AnimationMixer(model);
-                    const actions = animations.map(clip => {
+                    const actions = [];
+                    if (tracks.size) {
+                        const clip = new THREE.AnimationClip(name, -1, [...tracks.values()]);
                         const action = mixer.clipAction(clip);
                         action.setLoop(THREE.LoopOnce, 1);
                         action.clampWhenFinished = true;
-                        return action;
-                    });
+                        actions.push(action);
+                    }
                     return { model, bounds, mixer, actions };
                 }).catch(error => {
                     models.delete(name);
@@ -152,8 +169,8 @@ async function createRpBearPlayer(companion, fallback) {
             scene.add(next.model);
             const center = next.bounds.getCenter(new THREE.Vector3());
             const size = next.bounds.getSize(new THREE.Vector3());
-            const halfHeight = Math.max(size.y, size.x * 152 / 128, size.z) * 0.72;
-            const halfWidth = halfHeight * 128 / 152;
+            const halfHeight = Math.max(size.y, size.x * height / width, size.z) * 0.72;
+            const halfWidth = halfHeight * width / height;
             camera.left = -halfWidth;
             camera.right = halfWidth;
             camera.top = halfHeight;
@@ -162,26 +179,41 @@ async function createRpBearPlayer(companion, fallback) {
             camera.lookAt(center);
             camera.updateProjectionMatrix();
 
-            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const reduceMotion = automatic && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             if (!reduceMotion) next.actions.forEach(action => action.reset().play());
             next.mixer.update(0);
             renderer.render(scene, camera);
             canvas.style.display = 'block';
             fallback.style.display = 'none';
             previousTime = performance.now();
-            if (!reduceMotion && next.actions.length) frame = requestAnimationFrame(render);
+            if (reduceMotion) return;
+            if (next.actions.length) {
+                frame = requestAnimationFrame(render);
+            } else {
+                console.warn(name + '.glb has no moving keyframes; playing the guide fallback.');
+                const motions = {
+                    wave: ['rotate(-9deg)', 'rotate(9deg)', 'rotate(-9deg)', 'rotate(9deg)'],
+                    dance: ['translateX(-12px) rotate(-9deg)', 'translateX(12px) rotate(9deg)', 'translateX(-12px) rotate(-9deg)'],
+                    think: ['rotate(8deg)', 'rotate(8deg)', 'rotate(-5deg)'],
+                    jump: ['translateY(-30px)', 'translateY(0)', 'translateY(-14px)']
+                };
+                fallbackMotion = canvas.animate(['none', ...motions[name], 'none'].map(transform => ({ transform })), {
+                    duration: name === 'think' ? 1500 : 1050,
+                    easing: 'ease-in-out'
+                });
+            }
         }
     };
 }
 
-async function playRpBearAnimation(companion, name) {
+async function playRpBearAnimation(companion, name, automatic = false) {
     const fallback = companion.querySelector('.rp-bear');
     if (!fallback) return;
     const request = ++rpBearAnimationRequest;
     try {
         rpBearPlayer ??= createRpBearPlayer(companion, fallback);
         const player = await rpBearPlayer;
-        if (request === rpBearAnimationRequest && !companion.hidden) await player.play(name, request);
+        if (request === rpBearAnimationRequest && !companion.hidden) await player.play(name, request, automatic);
     } catch (error) {
         console.warn('Could not play the bear animation:', error);
     }
@@ -500,7 +532,7 @@ function updateRpBearCompanion(pageId) { // changes made by nick
     setRpBearMood(pageId === 'confirmation-page' ? 'thinking' : null);
     const pageChanged = pageId !== rpBearLastPageId;
     setRpBearSpeech(getRpBearPageMessage(pageId), pageChanged);
-    if (pageChanged) playRpBearAnimation(companion, 'jump');
+    if (pageChanged) playRpBearAnimation(companion, 'jump', true);
     rpBearLastPageId = pageId;
 }
 
