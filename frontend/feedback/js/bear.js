@@ -63,7 +63,8 @@ async function createRpBearPlayer(companion, fallback) {
                 const pending = loader.loadAsync('/bearAnimation/' + name + '.glb').then(({ scene: model, animations }) => {
                     const bear = model.getObjectByName('BearRoot') || model.getObjectByName('Bear Root') || model;
                     const bounds = new THREE.Box3().setFromObject(bear);
-                    if (bounds.isEmpty() || !animations.length) throw new Error('Bear animation is missing geometry or keyframes.');
+                    if (bounds.isEmpty()) throw new Error(name + '.glb has no visible geometry.');
+                    if (!animations.length) console.warn(name + '.glb has no exported animation keyframes.');
                     const mixer = new THREE.AnimationMixer(model);
                     const actions = animations.map(clip => {
                         const action = mixer.clipAction(clip);
@@ -97,20 +98,21 @@ async function createRpBearPlayer(companion, fallback) {
             camera.lookAt(center);
             camera.updateProjectionMatrix();
 
-            next.actions.forEach(action => action.reset().play());
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (!reduceMotion) next.actions.forEach(action => action.reset().play());
             next.mixer.update(0);
             renderer.render(scene, camera);
             canvas.style.display = 'block';
             fallback.style.display = 'none';
             previousTime = performance.now();
-            frame = requestAnimationFrame(render);
+            if (!reduceMotion && next.actions.length) frame = requestAnimationFrame(render);
         }
     };
 }
 
 async function playRpBearAnimation(companion, name) {
     const fallback = companion.querySelector('.rp-bear');
-    if (!fallback || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!fallback) return;
     const request = ++rpBearAnimationRequest;
     try {
         rpBearPlayer ??= createRpBearPlayer(companion, fallback);
