@@ -116,7 +116,7 @@ function sanitizePledgeTopics(topics) {
 // This route retrieves all pledges with their like counts for the public pledgeboard.
 // Returns pledges sorted by like count (most liked first).
 router.get('/pledges', (req, res) => {
-    console.log('🏆 Fetching pledgeboard data...');
+    console.debug('🏆 Fetching pledgeboard data...');
     
     const query = `
         SELECT 
@@ -146,7 +146,7 @@ router.get('/pledges', (req, res) => {
             });
         }
         
-        console.log(`✅ Found ${rows.length} pledges for pledgeboard`);
+        console.debug(`✅ Found ${rows.length} pledges for pledgeboard`);
         
         const approvedPledges = rows
             .map(formatPledgeRow)
@@ -173,7 +173,7 @@ router.post('/like/:feedbackId', (req, res) => {
         });
     }
     
-    console.log(`👍 Like request for feedback ${forLog(feedbackId)} from user ${forLog(userIdentifier)}`); // <Jun Kai/>
+    console.debug(`👍 Like request for feedback ${forLog(feedbackId)} from user ${forLog(userIdentifier)}`); // <Jun Kai/>
     
     // Check if user already liked this pledge
     const checkQuery = 'SELECT id FROM pledge_likes WHERE feedback_id = ? AND user_identifier = ?';
@@ -188,7 +188,7 @@ router.post('/like/:feedbackId', (req, res) => {
         }
         
         if (existingLike) {
-            console.log('⚠️ User already liked this pledge');
+            console.debug('⚠️ User already liked this pledge');
             return res.status(400).json({ 
                 success: false, 
                 error: 'You have already liked this pledge',
@@ -221,7 +221,7 @@ router.post('/like/:feedbackId', (req, res) => {
                     });
                 }
                 
-                console.log(`✅ Like added! New count: ${result.like_count}`);
+                console.debug(`✅ Like added! New count: ${result.like_count}`);
                 
                 res.json({
                     success: true,
@@ -246,7 +246,7 @@ router.delete('/unlike/:feedbackId', (req, res) => {
         });
     }
     
-    console.log(`👎 Unlike request for feedback ${forLog(feedbackId)} from user ${forLog(userIdentifier)}`); // <Jun Kai/>
+    console.debug(`👎 Unlike request for feedback ${forLog(feedbackId)} from user ${forLog(userIdentifier)}`); // <Jun Kai/>
     
     // Delete the like from database
     const deleteQuery = 'DELETE FROM pledge_likes WHERE feedback_id = ? AND user_identifier = ?';
@@ -280,7 +280,7 @@ router.delete('/unlike/:feedbackId', (req, res) => {
                 });
             }
             
-            console.log(`✅ Like removed! New count: ${result.like_count}`);
+            console.debug(`✅ Like removed! New count: ${result.like_count}`);
             
             res.json({
                 success: true,
@@ -329,7 +329,7 @@ router.get('/check-like/:feedbackId', (req, res) => {
 router.get('/admin/pledges', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
     const { sortBy, status = 'all' } = req.query; // 'most_liked' or 'least_liked'
     
-    console.log(`🏆 Admin fetching pledgeboard data (sort: ${forLog(sortBy || 'most_liked')})...`); // <Jun Kai/>
+    console.debug(`🏆 Admin fetching pledgeboard data (sort: ${forLog(sortBy || 'most_liked')})...`); // <Jun Kai/>
 
     
     // Determine sort order based on query parameter
@@ -363,7 +363,7 @@ router.get('/admin/pledges', auth.requireAuth, (req, res) => { // <Jun Kai/> sig
             });
         }
         
-        console.log(`✅ Found ${rows.length} pledges for admin pledgeboard`);
+        console.debug(`✅ Found ${rows.length} pledges for admin pledgeboard`);
         
         let pledges = rows.map(formatPledgeRow);
         if (status !== 'all') {
