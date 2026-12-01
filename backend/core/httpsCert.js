@@ -73,6 +73,18 @@ function describe(certPem) {
     return names + ' (until ' + new Date(cert.validTo).toDateString() + ')';
 }
 
+// does the certificate name this address? A browser that opens https://<address> warns when it does not, for example
+// after the PC moved to another network. The server only says so at the start: a new certificate would drop the trust
+// this PC gave the old one (npm run cert:trust), so it is never made for this reason
+function namesAddress(certPem, address) {
+    if (!address || address === 'localhost') return true;
+    try {
+        return new crypto.X509Certificate(certPem).checkIP(address) !== undefined;
+    } catch {
+        return false;
+    }
+}
+
 // { key, cert } for https.createServer, or null when there is no certificate (the server then runs on plain http)
 function loadOrMake(certsDir, log = console) {
     const certPath = path.join(certsDir, CERT_FILE);
@@ -106,5 +118,5 @@ function loadOnly(certsDir) {
     }
 }
 
-module.exports = { loadOrMake, loadOnly, problemWith, makeCert, save, describe, CERT_FILE, KEY_FILE, DAYS, RENEW_DAYS };
+module.exports = { loadOrMake, loadOnly, problemWith, makeCert, save, describe, namesAddress, CERT_FILE, KEY_FILE, DAYS, RENEW_DAYS };
 // <Jun Kai end>

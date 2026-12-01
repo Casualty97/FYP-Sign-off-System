@@ -158,13 +158,24 @@ function resolveKioskStatus(callback) {
 
 // <Jun Kai start>
 let lastKioskStatusLogKey = null;
+let lastKioskRunning = null;
 
-// The admin page asks every few seconds, so only a change is worth a line
+// The admin page asks every few seconds, so only a change is worth a line. The first answer after a start, and a
+// change that only names another address, are request chatter (shown with LOG_LEVEL=debug). The kiosk server
+// starting or stopping to answer is a real change and gets one line in plain words.
 function logKioskStatusIfNeeded(result) {
     const logKey = `${result.status}|${result.source}`;
     if (logKey === lastKioskStatusLogKey) return;
     lastKioskStatusLogKey = logKey;
-    console.log(`📊 Kiosk service status: ${result.status} (${result.source})`);
+    const running = Boolean(result.running);
+    const changed = lastKioskRunning !== null && running !== lastKioskRunning;
+    lastKioskRunning = running;
+    if (!changed) {
+        console.debug(`📊 Kiosk service status: ${result.status} (${result.source})`);
+        return;
+    }
+    const port = kioskControlConfig.kioskPort;
+    console.log(running ? `📊 The kiosk server (port ${port}) answers again` : `📊 The kiosk server (port ${port}) stopped answering`);
 }
 // <Jun Kai end>
 
