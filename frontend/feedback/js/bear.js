@@ -12,12 +12,14 @@ async function createRpBearPlayer(companion, fallback) {
     const { THREE, GLTFLoader, MeshoptDecoder } = await import('/3dTree/vendor/three-runtime.js');
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    const width = 174;
-    const height = 204;
+    const width = 220;
+    const height = 258;
     renderer.setSize(width, height);
     const canvas = renderer.domElement;
     canvas.setAttribute('aria-hidden', 'true');
     canvas.style.pointerEvents = 'none';
+    canvas.style.maxWidth = '52vw';
+    canvas.style.height = 'auto';
     canvas.style.display = 'none';
     fallback.after(canvas);
 
@@ -137,19 +139,26 @@ async function createRpBearPlayer(companion, fallback) {
                 for (const track of clip.tracks) {
                     const stride = track.getValueSize();
                     const firstChange = track.values.findIndex((value, index) =>
-                            index >= stride && Math.abs(value - track.values[index % stride]) > 0.00001
-                        );
-                        if (firstChange === -1) continue;
+                        index >= stride && Math.abs(value - track.values[index % stride]) > 0.00001
+                    );
+                    const moving = firstChange !== -1;
+                    if (moving) {
                         const start = track.times[Math.floor(firstChange / stride) - 1];
                         firstMotion = Math.min(firstMotion, start);
+                    }
+
+                    // Held transforms still matter, for example a paw held at the chin.
+                    // A held transform must never override a moving track for the same joint.
                     const previous = tracks.get(track.name);
-                    if (!previous || previous.times.length < track.times.length) tracks.set(track.name, track);
+                    if (!previous || (moving && (!previous.moving || previous.track.times.length < track.times.length))) {
+                        tracks.set(track.name, { track, moving });
+                    }
                 }
             }
             const mixer = new THREE.AnimationMixer(model);
             const actions = [];
-            if (tracks.size) {
-                const clip = new THREE.AnimationClip(name, -1, [...tracks.values()]);
+            if (Number.isFinite(firstMotion)) {
+                const clip = new THREE.AnimationClip(name, -1, Array.from(tracks.values(), entry => entry.track));
                 const action = mixer.clipAction(clip);
                 action.setLoop(THREE.LoopOnce, 1);
                 action.clampWhenFinished = true;
