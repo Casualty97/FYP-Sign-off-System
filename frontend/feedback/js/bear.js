@@ -27,23 +27,43 @@ async function createRpBearPlayer(companion, fallback) {
     scene.add(key);
 
     function restoreBearColors(mesh) {
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const isOutline = name => /outline|inverted.?hull/i.test(name);
+        if (isOutline(mesh.name) || materials.every(material => isOutline(material.name))) {
+            mesh.visible = false;
+            return;
+        }
+
         function restore(material) {
-            if (!material.color || Math.min(material.color.r, material.color.g, material.color.b) < 0.8) return material;
+            if (isOutline(material.name)) {
+                // Blender's outline shell can cover the bear if exported double-sided.
+                const hidden = material.clone();
+                hidden.visible = false;
+                return hidden;
+            }
             const name = (mesh.name + ' ' + material.name).toLowerCase();
-            // The Blender toon shader can export as white. Restore the visible parts
-            // by name while keeping textures and colours that survived export.
-            if (material.map || /eye.*(shine|glint|white)|highlight|outline/.test(name)) return material;
-            let color = 0xc48c5d;
+            if (/eye.*(shine|glint|white)|highlight/.test(name)) return material;
+
+            let color;
             if (/bow|ribbon|trim|scarf|hood|green/.test(name)) color = 0x23824f;
             else if (/gown|sleeve|cap|mortarboard/.test(name)) color = 0x22282d;
             else if (/muzzle|foot.?pad|inner.?ear|ear.?inner|light.?fur/.test(name)) color = 0xe8b98b;
             else if (/nose|mouth|brow|eye/.test(name)) color = 0x422b24;
-            const restored = material.clone();
-            restored.color.setHex(color);
-            return restored;
+            else if (/fur|bear|head|body|paw|foot|ear|arm/.test(name)) color = 0xc48c5d;
+            else return material;
+
+            // Explicit colours for these parts avoid exported toon textures or
+            // emissive values whitening the bear in the guide's lighting.
+            return new THREE.MeshStandardMaterial({
+                name: material.name,
+                color,
+                roughness: 0.9,
+                side: THREE.FrontSide
+            });
         }
 
-        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(restore) : restore(mesh.material);
+        const restored = materials.map(restore);
+        mesh.material = Array.isArray(mesh.material) ? restored : restored[0];
     }
 
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -102,6 +122,7 @@ async function createRpBearPlayer(companion, fallback) {
                             return;
                         }
                         restoreBearColors(node);
+                        if (!node.visible) return;
                         node.geometry.computeBoundingBox();
                         meshBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
                         bounds.union(meshBounds);
