@@ -3387,7 +3387,7 @@
                                 <div class="ui-card-header"><div><h3>Step 5 of 8: Pledge</h3><p>The screen where visitors write a pledge.</p></div></div>
                                 <div class="ui-card-body">
                                     <div class="pa-settings">
-                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Pledge step</strong><small>Ask visitors to make a pledge before the photo</small></span><span class="ui-switch"><input type="checkbox" id="flag-pledgeEnabled"><span class="ui-switch-track"></span></span></label>
+                            <!-- pledge enabled checkbox removed (zihan)-->
                                         <label class="pa-setting"><span class="pa-setting-text"><strong>Pledge required</strong><small>A visitor cannot go on without a pledge</small></span><span class="ui-switch"><input type="checkbox" id="rule-pledgeRequired"><span class="ui-switch-track"></span></span></label>
                                         <label class="pa-setting"><span class="pa-setting-text"><strong>Pledge topic required</strong><small>A visitor must pick a topic for the pledge</small></span><span class="ui-switch"><input type="checkbox" id="rule-pledgeTopicRequired"><span class="ui-switch-track"></span></span></label>
                                     </div>
@@ -3397,6 +3397,13 @@
                                             <textarea id="param-pledgePrompt" class="ui-input pa-textarea" placeholder="Pledge prompt..." maxlength="500" rows="3"></textarea>
                                             <span class="ui-help">Text under the title of the pledge screen</span>
                                         </div>
+                        <div class="form-group">
+                            <label for="param-allowMultiplePledges">Pledges per visitor</label>
+                            <select id="param-allowMultiplePledges">
+                                <option value="false">One pledge</option>
+                                <option value="true">Multiple pledges</option>
+                            </select>
+                        </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-pledgeMinLength">Pledge minimum length</label>
                                             <input type="number" id="rule-pledgeMinLength" class="ui-input" min="0" max="200" step="1">
@@ -4009,13 +4016,33 @@
                     <!-- <Jun Kai start> the Tablets list is the one panel under the cards: the Server PC card points to the Hardware page instead -->
                     <div id="health-panels">
                     <!-- <Jun Kai end> -->
+                        <dialog class="va-dialog va-dialog-small health-remove-dialog" id="health-remove-dialog" aria-labelledby="health-remove-title" aria-describedby="health-remove-description">
+                            <form class="va-dialog-inner" method="dialog">
+                                <div class="va-dialog-head">
+                                    <div>
+                                        <h3 id="health-remove-title">Remove device?</h3>
+                                        <div class="va-dialog-sub" id="health-remove-description">This clears the device from the tablet list. It will reappear if its feedback page checks in again.</div>
+                                    </div>
+                                </div>
+                                <div class="va-dialog-body">
+                                    <div class="va-delete-file">
+                                        <strong id="health-remove-name"></strong>
+                                    </div>
+                                </div>
+                                <div class="va-dialog-foot">
+                                    <button type="submit" class="ui-btn ui-btn-secondary" value="cancel" autofocus>Cancel</button>
+                                    <button type="submit" class="ui-btn ui-btn-danger" value="remove">Remove device</button>
+                                </div>
+                            </form>
+                        </dialog>
                         <div class="ui-card" id="health-tablets-card">
                             <div class="ui-card-header">
                                 <div>
                                     <h3>Tablets<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How a tablet shows as online" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How a tablet shows as online"><div>Each kiosk screen reports once a minute while its page is open. Nobody has to press anything on the tablet.</div><ul><li><b>Online</b>: the last report is no older than "Offline after" (3 minutes unless changed, 2 to 30).</li><li>The server measures the time, so a tablet with a wrong clock still shows correctly.</li><li>The pencil gives a tablet a name or number. Only named tablets can raise an incident when they go quiet.</li></ul></template></span></h3>
                                     <!-- <Jun Kai start> -->
-                                    <p>Each kiosk screen reports once a minute from the feedback page; one quiet for longer than Offline after shows as offline. Incidents use their own minutes (Incidents, Settings). Use the edit button next to a tablet to give it a name or a number.</p>
+                                    <p>A device shows Offline after it goes without a check-in for the selected time.</p>
                                     <!-- <Jun Kai end> -->
+                                    <p>Open Feedback to register a device. Battery readings require HTTPS and browser support.<br>Swipe or drag a row left to reveal Remove. With the keyboard, focus the row and press Left Arrow.</p>
                                 </div>
                                 <!-- <Jun Kai start> when a quiet tablet counts as offline, for every admin (a System Admin changes it) -->
                                 <div class="health-offline-after">
@@ -4034,8 +4061,8 @@
                             <div class="ui-table-wrap">
                                 <!-- <Jun Kai start> -->
                                 <table class="ui-table">
-                                    <thead><tr><th>Device</th><th>Page</th><th>Status</th><th>Address</th></tr></thead>
-                                    <tbody id="health-tablets"><tr><td colspan="4" class="ui-empty">No tablet has reported yet</td></tr></tbody>
+                                    <thead><tr><th>Device</th><th>Page</th><th>Status</th><th>Battery</th><th>Address</th></tr></thead>
+                                    <tbody id="health-tablets"><tr><td colspan="5" class="ui-empty">No tablet has reported yet</td></tr></tbody>
                                 </table>
                                 <!-- <Jun Kai end> -->
                             </div>
@@ -5529,7 +5556,7 @@
     <script src="/admin/js/pledgeboard.js"></script>
     <script src="/admin/js/formUi.js"></script>
     <script src="/admin/js/email.js"></script>
-    <script src="/admin/js/parameters.js"></script>
+    <script src="/admin/js/parameters.js?v=esg-multiple-1"></script>
     <script src="/admin/js/countdown.js"></script>
     <!-- <Jun Kai start> the names and rows of the History lines, shared with recovery.html -->
     <script src="/admin/js/historyLines.js"></script>

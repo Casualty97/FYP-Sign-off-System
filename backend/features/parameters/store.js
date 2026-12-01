@@ -52,6 +52,7 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
+const { contentSettings: defaultContentSettings } = require('../../config/defaults/parametersConfig.json');
 const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d');
 
 const CONFIG_FILE = paths.dataFile('parametersConfig.json');
@@ -70,6 +71,9 @@ const DEFAULT_CONFIG = {
   },
   contentSettings: {
     temporaryRetentionDays: 7,
+    allowMultiplePledges: false,
+    pledgePresets: defaultContentSettings.pledgePresets,
+
     pledgeExamples: [
       "Carry a reusable bottle and cutlery every day",
       "Sort waste properly and recycle whenever possible",
@@ -241,11 +245,21 @@ function withNewCentreName(merged) {
 // <Jun Kai end>
 
 function mergeWithDefaults(config) {
+  const contentSettings = { ...DEFAULT_CONFIG.contentSettings, ...config.contentSettings };
+  if (Array.isArray(contentSettings.pledgePresets) && contentSettings.pledgePresets.length > 0) {
+    // Backfill new built-in pledges into previously saved kiosk settings by ID.
+    const presets = new Map(defaultContentSettings.pledgePresets.map(preset => [preset.id, preset]));
+    for (const preset of contentSettings.pledgePresets) {
+      if (preset?.id) presets.set(preset.id, preset);
+    }
+    contentSettings.pledgePresets = [...presets.values()];
+  }
+
   return withNewCentreName({ // <Jun Kai/> withNewCentreName
     ...DEFAULT_CONFIG,
     ...config,
     feedbackMessages: { ...DEFAULT_CONFIG.feedbackMessages, ...(config.feedbackMessages || {}) },
-    contentSettings: { ...DEFAULT_CONFIG.contentSettings, ...(config.contentSettings || {}) },
+    contentSettings,
     campaignSettings: { ...DEFAULT_CONFIG.campaignSettings, ...(config.campaignSettings || {}) },
     emailContent: { ...DEFAULT_CONFIG.emailContent, ...(config.emailContent || {}) },
     featureFlags: { ...DEFAULT_CONFIG.featureFlags, ...(config.featureFlags || {}) },

@@ -169,8 +169,9 @@ function updateParameterPreview() {
     showPreviewPart(preview, 'questions-required', getCheckedValue('rule-requiredQuestionsEnabled'));
 
     const campaignTitle = getInputValue('campaign-title');
-    // a missing switch counts as on, like the kiosk (flags.pledgeEnabled !== false)
-    const pledgeOn = document.getElementById('flag-pledgeEnabled')?.checked ?? true;
+    // <Jun Kai start> Zihan's work takes the pledge switch out of Kiosk Settings, so the pledge step is always on
+    const pledgeOn = true;
+    // <Jun Kai end>
     setPreviewText(preview, 'pledge', getInputValue('param-pledgePrompt'));
     setPreviewText(preview, 'coach', getCheckedValue('campaign-enabled') && campaignTitle ? `${campaignTitle}: Smart Pledge Coach` : 'Smart Pledge Coach');
     setPreviewText(preview, 'pledge-need', getCheckedValue('rule-pledgeRequired') ? '(required)' : '(optional)');
@@ -565,6 +566,7 @@ function populateParameterForm(config) {
     setInputValue('param-feedbackPrompt', feedback.feedbackPrompt);
     setInputValue('param-pledgePrompt', feedback.pledgePrompt);
 
+    setInputValue('param-allowMultiplePledges', String(content.allowMultiplePledges === true));
     const pledgeExamples = Array.isArray(content.pledgeExamples) ? content.pledgeExamples : [];
     setInputValue('param-temporaryRetentionDays', content.temporaryRetentionDays || 7);
     setInputValue('param-pledgeExample1', pledgeExamples[0] || 'Carry a reusable bottle and cutlery every day');
@@ -592,7 +594,7 @@ function populateParameterForm(config) {
     setCheckedValue('flag-cameraCaptureEnabled', flags.cameraCaptureEnabled);
     setCheckedValue('flag-photoUploadEnabled', flags.photoUploadEnabled);
     setCheckedValue('flag-beautyFilterEnabled', flags.beautyFilterEnabled);
-    setCheckedValue('flag-pledgeEnabled', flags.pledgeEnabled);
+    //pledge enabled checkbox removed (zihan)
     setCheckedValue('flag-badgeEmailEnabled', flags.badgeEmailEnabled);
     setCheckedValue('flag-thankYouEmailEnabled', flags.thankYouEmailEnabled);
     setCheckedValue('flag-socialSharingEnabled', flags.socialSharingEnabled);
@@ -604,7 +606,7 @@ function populateParameterForm(config) {
     setCheckedValue('rule-emailRequired', rules.emailRequired);
     setInputValue('rule-dailySubmissionLimitPerEmail', typeof rules.dailySubmissionLimitPerEmail === 'undefined' ? 1 : rules.dailySubmissionLimitPerEmail);
     setCheckedValue('rule-requiredQuestionsEnabled', rules.requiredQuestionsEnabled);
-    setCheckedValue('rule-pledgeRequired', rules.pledgeRequired);
+    //pledge required set checked value removed (zihan)
     setInputValue('rule-pledgeMinLength', rules.pledgeMinLength);
     setInputValue('rule-pledgeMaxLength', rules.pledgeMaxLength);
     setCheckedValue('rule-pledgeTopicRequired', rules.pledgeTopicRequired);
@@ -783,6 +785,7 @@ function collectParameterForm() {
             pledgePrompt: getInputValue('param-pledgePrompt')
         },
         contentSettings: {
+            allowMultiplePledges: getInputValue('param-allowMultiplePledges') === 'true',
             temporaryRetentionDays: Math.min(365, Math.max(1, Number(getInputValue('param-temporaryRetentionDays')) || 7)),
             pledgeExamples: [
                 getInputValue('param-pledgeExample1'),
@@ -816,7 +819,7 @@ function collectParameterForm() {
             cameraCaptureEnabled: getCheckedValue('flag-cameraCaptureEnabled'),
             photoUploadEnabled: getCheckedValue('flag-photoUploadEnabled'),
             beautyFilterEnabled: getCheckedValue('flag-beautyFilterEnabled'),
-            pledgeEnabled: getCheckedValue('flag-pledgeEnabled'),
+            //pledge enabled get checked value removed (zihan)
             badgeEmailEnabled: getCheckedValue('flag-badgeEmailEnabled'),
             thankYouEmailEnabled: getCheckedValue('flag-thankYouEmailEnabled'),
             socialSharingEnabled: getCheckedValue('flag-socialSharingEnabled'),
@@ -830,7 +833,7 @@ function collectParameterForm() {
             emailRequired: getCheckedValue('rule-emailRequired'),
             dailySubmissionLimitPerEmail: Math.max(0, Number(getInputValue('rule-dailySubmissionLimitPerEmail')) || 0),
             requiredQuestionsEnabled: getCheckedValue('rule-requiredQuestionsEnabled'),
-            pledgeRequired: getCheckedValue('rule-pledgeRequired'),
+            // pledge required  get checked removed (zihan)
             pledgeMinLength: Number(getInputValue('rule-pledgeMinLength')) || 0,
             pledgeMaxLength: Number(getInputValue('rule-pledgeMaxLength')) || 500,
             pledgeTopicRequired: getCheckedValue('rule-pledgeTopicRequired'),
