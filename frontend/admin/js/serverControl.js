@@ -1088,20 +1088,90 @@ async function restartServer() {
 }
 
 // <Jun Kai start>
+// The Close kiosk and Hibernate server PC dialogs: an icon beside the title, a few short points with their own icons,
+// and an optional tip with a second button. uiConfirm (uiKit.js) only takes one block of text, so these two are built
+// here on the same kit dialog classes. Resolves true (the main button), 'tip' (the tip's button) or false.
+const CTL_ICONS = {
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    door: '<path d="M18 20V6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v14"/><path d="M2 20h20"/><path d="M14 12v.01"/>',
+    monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+    power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+    save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    check: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4 12 14.01l-3-3"/>'
+};
+const ctlIcon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CTL_ICONS[name]}</svg>`;
+
+function controlDialog({ icon, title, sub, points, tip, confirmText, danger = false }) {
+    return new Promise((resolve) => {
+        const opener = document.activeElement;
+        const id = `ctl-dialog-${Date.now()}`;
+        const dialog = document.createElement('dialog');
+        dialog.className = `va-dialog va-dialog-small ui-dialog ctl-dialog${danger ? ' ctl-dialog-danger' : ''}`;
+        dialog.setAttribute('aria-labelledby', `${id}-title`);
+        dialog.setAttribute('aria-describedby', `${id}-sub`);
+        dialog.innerHTML = `<form class="va-dialog-inner" novalidate>
+            <div class="va-dialog-head"><span class="ctl-dialog-badge">${ctlIcon(icon, 22)}</span><div><h3 id="${id}-title"></h3><div class="va-dialog-sub" id="${id}-sub"></div></div></div>
+            <div class="va-dialog-body"><ul class="ctl-dialog-points"></ul>${tip ? '<div class="ctl-dialog-tip"><span></span><button type="button" class="ui-btn ui-btn-secondary" data-ctl-tip></button></div>' : ''}</div>
+            <div class="va-dialog-foot"><button type="button" class="ui-btn ui-btn-secondary" data-ui-cancel>Cancel</button><button type="submit" class="ui-btn ${danger ? 'ui-btn-danger' : 'ui-btn-primary'}" data-ui-ok></button></div>
+        </form>`;
+        dialog.querySelector('h3').textContent = title;
+        dialog.querySelector('.va-dialog-sub').textContent = sub;
+        const list = dialog.querySelector('.ctl-dialog-points');
+        points.forEach(([name, text]) => {
+            const item = document.createElement('li');
+            item.innerHTML = ctlIcon(name);
+            const words = document.createElement('span');
+            words.textContent = text;
+            item.append(words);
+            list.append(item);
+        });
+        if (tip) {
+            dialog.querySelector('.ctl-dialog-tip span').textContent = tip[0];
+            dialog.querySelector('[data-ctl-tip]').textContent = tip[1];
+        }
+        dialog.querySelector('[data-ui-ok]').textContent = confirmText;
+        let answer = false;
+        let done = false;
+        const finish = (value) => {
+            if (done) return;
+            done = true;
+            answer = value;
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) dialog.close();
+            else { dialog.classList.add('is-closing'); setTimeout(() => { if (dialog.open) dialog.close(); }, 150); }
+        };
+        dialog.querySelector('form').addEventListener('submit', (event) => { event.preventDefault(); finish(true); });
+        dialog.querySelector('[data-ui-cancel]').addEventListener('click', () => finish(false));
+        if (tip) dialog.querySelector('[data-ctl-tip]').addEventListener('click', () => finish('tip'));
+        dialog.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); });
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
+            resolve(answer);
+        });
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        // a safe default: a dangerous step starts on Cancel
+        dialog.querySelector(danger ? '[data-ui-cancel]' : '[data-ui-ok]').focus();
+    });
+}
+
 // Close kiosk (manual mode): the kiosk screens show the closed screen until Start kiosk. Nothing is shut down.
-async function closeKiosk() {
+// confirmed: already chosen in the hibernate dialog ("Close kiosk instead"), so it is not asked again
+async function closeKiosk(confirmed = false) {
     const toggle = document.getElementById('auto-mode-toggle');
     if (!toggle || toggle.checked) {
         showNotification('Switch to manual mode first to control the kiosk by hand', 'warning');
         return;
     }
-    if (!(await uiConfirm({
+    if (confirmed !== true && !(await controlDialog({
+        icon: 'door',
         title: 'Close the kiosk?',
-        message: [
-            'The wall screen and the tablets will show "The kiosk is closed" until you press Start kiosk.',
-            'A visitor already filling in the form can finish first.',
-            'Nothing is shut down. This admin page keeps working.'
-        ].join('\n\n'),
+        sub: 'Visitors see "The kiosk is closed" until you press Start kiosk.',
+        points: [
+            ['users', 'Anyone already filling in the form can finish first.'],
+            ['check', 'Nothing is shut down. This admin page keeps working.']
+        ],
         confirmText: 'Close kiosk'
     }))) return;
     try {
@@ -1128,19 +1198,21 @@ async function stopServer() {
     }
     
     // <Jun Kai start> what hibernating really does, said before it happens; Close kiosk is the gentle way
-    const serverName = kioskServerName ? ` (${kioskServerName})` : '';
-    if (!(await uiConfirm({
+    const choice = await controlDialog({
+        icon: 'moon',
         title: 'Hibernate the server PC?',
-        message: [
-            `The server PC${serverName} will hibernate in 3 seconds.`,
-            'The wall screen, the tablets and this admin page will go offline.',
-            'It will not wake up by itself. Someone has to press its power button.',
-            'Save any open work on that PC first.',
-            'To stop visitors only, use Close kiosk instead.'
-        ].join('\n\n'),
+        sub: `${kioskServerName || 'The server PC'} goes to sleep 3 seconds after you confirm.`,
+        points: [
+            ['monitor', 'The kiosk screens and this admin page go offline.'],
+            ['power', 'It stays off until someone presses its power button.'],
+            ['save', 'Save any open work on that PC first.']
+        ],
+        tip: ['Only want to stop visitors?', 'Close kiosk instead'],
         confirmText: 'Hibernate server PC',
         danger: true
-    }))) return;
+    });
+    if (choice === 'tip') return closeKiosk(true);
+    if (choice !== true) return;
     // <Jun Kai end>
     
     console.log('⏹️ Stopping server manually...');
