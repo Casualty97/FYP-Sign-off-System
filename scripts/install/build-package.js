@@ -4,7 +4,8 @@
 // Runs on Windows with Node.js 22 and git (the GitHub Actions Windows runner, or a laptop). Steps: the project's
 // files by an allow list (never backend\.env, certificates, runtime data, visitor photos or the email settings),
 // npm ci --omit=dev for Windows x64 (bcrypt, sharp), Node.js and MySQL 8.4 downloaded and checked against their
-// checksums, the Visual C++ runtime next to the programs that need it, a check that every DLL is there, then
+// checksums, Python with the Bluetooth library for the asset scanner (checked the same way), the Visual C++ runtime
+// next to the programs that need it, a check that every DLL is there, then
 // payload\app.zip + payload\mysql.zip, the install scripts, version.json and checksums.sha256, zipped as
 // dist\rp-xperience-kiosk-windows-x64.zip (+ .sha256). The zip carries the sentiment model too, so the local AI check
 // works on a PC without internet from the first start (chosen 26 Nov 2026); --no-ai-model leaves it out
@@ -42,6 +43,10 @@ const DENY = [
     [/^uploads\//, 'visitor photos'],
     [/\.(log|pem|key|pfx|p12|crt)$/i, 'keys, certificates or logs'],
 ];
+// Python for backend/features/assets/scanner.py: the folder inside the app, and where its extra modules go
+const PY_DIR = path.join('runtime', 'python');
+const PY_SITE = path.join('Lib', 'site-packages');
+const PYPI = 'https://files.pythonhosted.org/packages';
 const VC_DLLS = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll'];
 
 function arg(name, fallback) {
@@ -57,6 +62,30 @@ function folderArg(name, fallback) {
 function checkRuntime() {
     if (!/^\d+\.\d+\.\d+$/.test(RUNTIME.node.version) || !/^8\.4\.\d+$/.test(RUNTIME.mysql.version)) throw new Error('scripts/install/runtime.js holds a version that is not x.y.z (MySQL must be 8.4.x)');
     if (RUNTIME.mysql.sha256 && !/^[0-9a-f]{64}$/.test(RUNTIME.mysql.sha256)) throw new Error('the MySQL sha256 in scripts/install/runtime.js is not 64 hex characters');
+    const problem = pythonProblem();
+    if (problem) throw new Error(problem);
+}
+// The bleak version Ryan's scanner asks for (backend/features/assets/requirements.txt), or null
+function wantedBleak(text) {
+    const source = text === undefined ? fs.readFileSync(path.join(REPO, 'backend', 'features', 'assets', 'requirements.txt'), 'utf8') : text;
+    const m = String(source).match(/^\s*bleak==([0-9][0-9A-Za-z.]*)\s*$/m);
+    return m ? m[1] : null;
+}
+// What is wrong with the Python part of runtime.js, or null: a pinned Python, pinned wheels made for that Python on
+// 64 bit Windows (or for every Python), and the bleak the scanner asks for
+function pythonProblem(py = RUNTIME.python, wanted = wantedBleak()) {
+    if (!py || !/^3\.\d+\.\d+$/.test(py.version) || !/^[0-9a-f]{64}$/.test(py.sha256 || '')) return 'runtime.js needs python: { version: 3.x.y, sha256 } (the sha256 python.org lists for the embeddable zip)';
+    const tag = 'cp3' + py.version.split('.')[1];
+    const shape = new RegExp(`^[A-Za-z0-9_.]+-[0-9][0-9A-Za-z.]*-(py3-none-any|${tag}-${tag}-win_amd64)\\.whl$`);
+    for (const w of py.wheels || []) {
+        if (!shape.test(w.file || '')) return 'runtime.js: ' + w.file + ' is not a wheel for Python ' + py.version + ' on 64 bit Windows';
+        if (!/^[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{60}$/.test(w.at || '') || !/^[0-9a-f]{64}$/.test(w.sha256 || '')) return 'runtime.js: ' + w.file + ' needs its PyPI folder (at) and sha256';
+    }
+    const bleak = (py.wheels || []).find((w) => /^bleak-/.test(w.file));
+    if (!bleak) return 'runtime.js pins no bleak wheel';
+    const pinned = bleak.file.split('-')[1];
+    if (pinned !== wanted) return 'backend/features/assets/requirements.txt asks for bleak ' + wanted + ', but runtime.js pins bleak ' + pinned + ': pin the new bleak wheel and what it needs on Windows in scripts/install/runtime.js';
+    return null;
 }
 const say = (t) => console.log(`   ${t}`);
 const step = (t) => console.log(`\n== ${t}`);
@@ -163,6 +192,47 @@ async function getMySql(cache) {
         throw new Error(`${name} does not match the sha256 pinned in runtime.js`);
     } else say(`MySQL ${v}: checksum matches the pinned one`);
     return file;
+}
+
+// A download that must match the sha256 pinned in runtime.js (kept in the cache between builds)
+async function getPinned(cache, name, url, want) {
+    const file = path.join(cache, name);
+    if (!fs.existsSync(file) || (await sha256(file)) !== want) await download(url, file);
+    if ((await sha256(file)) !== want) throw new Error(`${name} does not match the sha256 pinned in runtime.js`);
+    return file;
+}
+// The ._pth file of an embeddable Python is its whole module search path (it also makes that Python ignore
+// PYTHONPATH and every other Python on the PC): the folder with bleak is added after its own lines
+function pthText(text) {
+    const lines = String(text).split(/\r?\n/);
+    const site = PY_SITE.replace(/\//g, '\\');
+    if (lines.some((l) => l.trim().toLowerCase() === site.toLowerCase())) return lines.join('\r\n');
+    const at = lines.findIndex((l) => l.trim() === '.');
+    lines.splice(at >= 0 ? at + 1 : 0, 0, site);
+    return lines.join('\r\n');
+}
+// Python for the Bluetooth scanner into <app>\runtime\python: the embeddable zip of python.org, then every pinned
+// wheel unpacked into Lib\site-packages (a wheel is a zip, so no pip and no Python is needed on the build PC)
+async function stagePython(cache, appDir) {
+    const py = RUNTIME.python;
+    const dir = path.join(appDir, PY_DIR);
+    const name = `python-${py.version}-embed-amd64.zip`;
+    const zip = await getPinned(cache, name, `https://www.python.org/ftp/python/${py.version}/${name}`, py.sha256);
+    fs.mkdirSync(path.join(dir, PY_SITE), { recursive: true });
+    run(TAR, ['-xf', zip, '-C', dir]);
+    for (const w of py.wheels) run(TAR, ['-xf', await getPinned(cache, w.file, `${PYPI}/${w.at}/${w.file}`, w.sha256), '-C', path.join(dir, PY_SITE)]);
+    const pth = fs.readdirSync(dir).find((f) => /^python\d+\._pth$/i.test(f));
+    if (!pth || !fs.existsSync(path.join(dir, 'python.exe'))) throw new Error(`${name} is not an embeddable Python (no python.exe or ._pth file)`);
+    fs.writeFileSync(path.join(dir, pth), pthText(fs.readFileSync(path.join(dir, pth), 'utf8')));
+    return dir;
+}
+// The packed Python must load bleak and the Windows parts bleak only loads when a scan starts
+function pythonLoadsBleak(dir) {
+    const code = 'import sys, bleak.backends.winrt.scanner, bleak.backends.winrt.client; from bleak import BleakScanner; print(sys.version.split()[0])';
+    // -B: no __pycache__ folders are left in what gets packed
+    const r = spawnSync(path.join(dir, 'python.exe'), ['-B', '-c', code], { encoding: 'utf8', windowsHide: true });
+    if (r.status !== 0) throw new Error(`the packed Python cannot load bleak:\n${(r.stderr || r.error || '').toString().trim()}`);
+    return r.stdout.trim();
 }
 
 function findVcRuntime() {
@@ -292,13 +362,19 @@ async function main() {
     say(`Visual C++ runtime ${vc.version}: ${copyVc(vc, path.join(stageMysql, 'bin'))} DLLs next to MySQL${fs.existsSync(onnx) ? `, ${copyVc(vc, onnx)} next to the AI runtime` : ''}`);
     fs.rmSync(tmp, { recursive: true, force: true });
 
+    step('Python for the Bluetooth scanner');
+    const pythonDir = await stagePython(cache, stageApp);
+    say(`Python ${RUNTIME.python.version} and ${RUNTIME.python.wheels.length} wheels (bleak ${wantedBleak()}): every checksum matches the pinned one`);
+
     step('every program finds its DLLs on a fresh Windows');
-    // MySQL's plugins (lib\plugin) and SASL modules (bin\sasl2) load into mysqld.exe or mysql.exe: their DLLs come from bin
-    const hosts = [{ root: stageMysql, dir: path.join(stageMysql, 'bin'), programs: ['mysqld.exe', 'mysql.exe'] }];
+    // MySQL's plugins (lib\plugin) and SASL modules (bin\sasl2) load into mysqld.exe or mysql.exe: their DLLs come from bin.
+    // Python's libraries (.pyd) load into python.exe: Python and the winrt wheels bring their own C++ runtime files
+    const hosts = [{ root: stageMysql, dir: path.join(stageMysql, 'bin'), programs: ['mysqld.exe', 'mysql.exe'] }, { root: pythonDir, dir: pythonDir, programs: ['python.exe'] }];
     const check = checkTree([path.join(stageApp, 'runtime'), path.join(stageApp, 'node_modules'), stageMysql], { nodeDir: path.join(stageApp, 'runtime', 'node'), hosts });
     for (const w of check.warnings) say(`note: ${w}`);
     if (check.problems.length) throw new Error(`missing DLLs:\n  ${check.problems.join('\n  ')}`);
     say(`${check.checked} x64 programs and libraries checked, nothing missing`);
+    say(`the packed Python ${pythonLoadsBleak(pythonDir)} loads bleak and its Windows Bluetooth parts`);
 
     const withModel = !process.argv.includes('--no-ai-model');
     if (withModel) {
@@ -319,6 +395,8 @@ async function main() {
         date: new Date().toISOString().slice(0, 10),
         node: RUNTIME.node.version,
         mysql: RUNTIME.mysql.version,
+        python: RUNTIME.python.version,
+        bleak: wantedBleak(),
         aiModel: withModel,
         migrations,
         longestPath: longest,
@@ -334,5 +412,5 @@ async function main() {
 if (require.main === module) {
     main().catch((e) => { console.error(`\nerror: ${e.message}`); process.exit(1); });
 }
-module.exports = { selectFiles, leakCheck, ALLOW_TOP, ALLOW_DIRS, ALLOW_FILES, DENY };
+module.exports = { selectFiles, leakCheck, wantedBleak, pythonProblem, pthText, stagePython, pythonLoadsBleak, ALLOW_TOP, ALLOW_DIRS, ALLOW_FILES, DENY, PY_DIR };
 // <Jun Kai end>

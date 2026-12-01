@@ -71,6 +71,38 @@ try {
     if (-not $busy) {
         $r = Invoke-Installer (@('-DryRun') + $common)
         Test-That 'the dry run lists the steps and changes nothing' ($r.Code -eq 0 -and $r.Text -match 'would make' -and $r.Text -match 'Dry run finished' -and -not (Test-Path $root)) $r.Text
+        Test-That 'the dry run says a laptop gets the Bluetooth asset scanner off' ($r.Text -match 'Bluetooth asset scanner is off') $r.Text
+        $r = Invoke-Installer (@('-DryRun', '-Bluetooth', 'on') + $common)
+        Test-That 'the dry run with -Bluetooth on says the scanner is on' ($r.Code -eq 0 -and $r.Text -match 'Bluetooth asset scanner is on') $r.Text
+    }
+
+    # the rules for the two Bluetooth scanner keys of backend\.env (Get-BluetoothPlan), on made up .env values.
+    # In a block of its own: KioskCommon sets ErrorActionPreference, which must not change for the rest of this test
+    & {
+        . (Join-Path $src 'KioskCommon.ps1')
+        $packed = 'C:\RPXK\app\runtime\python\python.exe'
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'off'; BLUETOOTH_PYTHON = '' } $packed 'WallPC' '' ''
+        Test-That 'a new Wall PC: the scanner is on, with the packed Python' ($plan.Scanner -eq 'on' -and $plan.Python -eq $packed -and ($plan.Lines -join '|') -eq "BLUETOOTH_PYTHON=$packed|BLUETOOTH_SCANNER=on") ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'off'; BLUETOOTH_PYTHON = '' } $packed 'Laptop' '' ''
+        Test-That 'a new laptop: the scanner stays off, the packed Python is filled in' ($plan.Scanner -eq 'off' -and ($plan.Lines -join '|') -eq "BLUETOOTH_PYTHON=$packed") ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{} $packed 'WallPC' 'WallPC' ''
+        Test-That 'a Wall PC installed before the scanner existed (no keys): on at its next update' ($plan.Scanner -eq 'on' -and $plan.Lines.Count -eq 2) ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'off'; BLUETOOTH_PYTHON = $packed } $packed 'WallPC' 'WallPC' ''
+        Test-That 'a later update keeps a scanner the admin turned off' ($plan.Scanner -eq 'off' -and $plan.Lines.Count -eq 0) ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'on'; BLUETOOTH_PYTHON = $packed.ToUpper().Replace('\', '/') } $packed 'Laptop' 'Laptop' ''
+        Test-That 'a later update keeps a scanner the admin turned on (the same Python, written another way)' ($plan.Scanner -eq 'on' -and ($plan.Lines -join '|') -eq "BLUETOOTH_PYTHON=$packed") ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'off'; BLUETOOTH_PYTHON = 'D:\venv\Scripts\python.exe' } $packed 'WallPC' '' ''
+        Test-That 'another Python named by the admin: both keys are left alone' ($plan.Scanner -eq 'off' -and $plan.Python -eq 'D:\venv\Scripts\python.exe' -and $plan.Lines.Count -eq 0) ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'off'; BLUETOOTH_PYTHON = 'D:\venv\Scripts\python.exe' } $packed 'Laptop' 'Laptop' 'on'
+        Test-That '-Bluetooth on with another Python: only the scanner changes' ($plan.Scanner -eq 'on' -and $plan.Python -eq 'D:\venv\Scripts\python.exe' -and ($plan.Lines -join '|') -eq 'BLUETOOTH_SCANNER=on') ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'off'; BLUETOOTH_PYTHON = $packed } $packed 'WallPC' 'Laptop' ''
+        Test-That 'a laptop that becomes a Wall PC: the scanner goes on' ($plan.Scanner -eq 'on' -and ($plan.Lines -join '|') -eq 'BLUETOOTH_SCANNER=on') ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'on'; BLUETOOTH_PYTHON = $packed } $packed 'Laptop' 'WallPC' ''
+        Test-That 'a Wall PC that becomes a laptop: the scanner goes off' ($plan.Scanner -eq 'off' -and ($plan.Lines -join '|') -eq 'BLUETOOTH_SCANNER=off') ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{} $packed 'WallPC' '' 'off'
+        Test-That '-Bluetooth off on a new Wall PC: the scanner stays off' ($plan.Scanner -eq 'off' -and ($plan.Lines -join '|') -eq "BLUETOOTH_PYTHON=$packed") ($plan.Lines -join '|')
+        $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'ON'; BLUETOOTH_PYTHON = $packed } $packed 'WallPC' 'WallPC' ''
+        Test-That 'only the exact value "on" counts as on, as in the server' ($plan.Scanner -eq 'off') $plan.Scanner
     }
 
     $r = Invoke-Installer (@('-Update') + $common)

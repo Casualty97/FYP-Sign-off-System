@@ -294,8 +294,9 @@ function Set-ServiceRootAcl([string]$Root, [string]$UserSid) {
 }
 
 # ---- processes and ports ----
-# node.exe and mysqld.exe that run from this folder (their program or command line is inside it). Never every node.exe.
-function Get-KioskProcesses([string]$Root, [string[]]$Names = @('node.exe', 'mysqld.exe')) {
+# node.exe, mysqld.exe and python.exe (the Bluetooth scanner) that run from this folder (their program or command line
+# is inside it). Never every node.exe.
+function Get-KioskProcesses([string]$Root, [string[]]$Names = @('node.exe', 'mysqld.exe', 'python.exe')) {
     $needle = ([IO.Path]::GetFullPath($Root).TrimEnd('\') + '\').ToLowerInvariant()
     $found = @()
     foreach ($name in $Names) {
@@ -308,16 +309,55 @@ function Get-KioskProcesses([string]$Root, [string[]]$Names = @('node.exe', 'mys
 }
 function Stop-KioskServers([string]$Root) {
     $nodes = @(Get-KioskProcesses $Root @('node.exe'))
-    if ($nodes.Count -eq 0) { return 0 }
-    # the console windows they run in (start-kiosk.cmd, or the "cmd /k" window that restart-app.bat opens) have the
-    # app folder as their current folder and would block moving or deleting it: only a cmd.exe that is the direct
-    # parent of one of these node processes is closed, never any other window
-    $parents = @($nodes | ForEach-Object { $_.ParentProcessId })
-    $windows = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $parents -contains $_.ProcessId })
-    foreach ($p in $nodes) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
-    foreach ($w in $windows) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 2
+    if ($nodes.Count) {
+        # the console windows they run in (start-kiosk.cmd, or the "cmd /k" window that restart-app.bat opens) have the
+        # app folder as their current folder and would block moving or deleting it: only a cmd.exe that is the direct
+        # parent of one of these node processes is closed, never any other window
+        $parents = @($nodes | ForEach-Object { $_.ParentProcessId })
+        $windows = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $parents -contains $_.ProcessId })
+        foreach ($p in $nodes) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        foreach ($w in $windows) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+    }
+    # the Bluetooth scanner (python.exe of this folder) ends by itself once its server is gone. One that is still
+    # there would keep the app folder in use, so it is stopped and waited for
+    for ($i = 0; $i -lt 20; $i++) {
+        $scanners = @(Get-KioskProcesses $Root @('python.exe'))
+        if ($scanners.Count -eq 0) { break }
+        foreach ($p in $scanners) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Milliseconds 500
+    }
     return $nodes.Count
+}
+
+# ---- the Bluetooth asset scanner ----
+# What backend\.env should say about the Bluetooth asset scanner (BLUETOOTH_SCANNER and BLUETOOTH_PYTHON), decided
+# from what it says now. $Current: its keys (Read-EnvLines). $Packed: python.exe of the Python inside this install.
+# $Role: the role being installed. $PreviousRole: the role installed before ('' on a new install). $Wanted: the
+# -Bluetooth option ('on', 'off' or '').
+#   the first time (BLUETOOTH_PYTHON is empty)   it is set to the packed Python, and a Wall PC gets the scanner on
+#   the role changed                             the scanner follows the new role: on for a Wall PC, off for a laptop
+#   every later run                              the scanner stays as the admin has it
+#   BLUETOOTH_PYTHON names another Python        both keys are left alone
+#   -Bluetooth on|off                            always decides the scanner
+# Returns Scanner ('on' or 'off' after the change), Python (the one that will be used) and Lines (KEY=value to write).
+function Get-BluetoothPlan($Current, [string]$Packed, [string]$Role, [string]$PreviousRole, [string]$Wanted) {
+    $same = { param($a, $b) ("$a" -replace '/', '\').TrimEnd('\') -ieq ("$b" -replace '/', '\').TrimEnd('\') }
+    $python = Get-EnvValue $Current 'BLUETOOTH_PYTHON' ''
+    $scanner = 'off'
+    if ((Get-EnvValue $Current 'BLUETOOTH_SCANNER' 'off') -ceq 'on') { $scanner = 'on' }
+    $next = $scanner
+    $lines = @()
+    $uses = $python
+    if (-not $python -or (& $same $python $Packed)) {
+        $uses = $Packed
+        if ($python -cne $Packed) { $lines += "BLUETOOTH_PYTHON=$Packed" }
+        if (-not $python) { if ($Role -eq 'WallPC') { $next = 'on' } }
+        elseif ($PreviousRole -and $PreviousRole -ne $Role) { if ($Role -eq 'WallPC') { $next = 'on' } else { $next = 'off' } }
+    }
+    if ($Wanted) { $next = $Wanted.ToLowerInvariant() }
+    if ($next -ne $scanner) { $lines += "BLUETOOTH_SCANNER=$next" }
+    return [pscustomobject]@{ Scanner = $next; Python = $uses; Lines = $lines }
 }
 # Who listens on a TCP port: $null when nobody, else the process id and its program
 function Get-PortOwner([int]$Port) {
