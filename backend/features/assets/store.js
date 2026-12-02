@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
+const { writeJsonAtomic } = require('../../core/jsonFile');
 
 const CONFIG_PATH = paths.dataFile('bluetoothAssets.json');
 
@@ -78,9 +79,58 @@ function removeBluetoothAsset(bluetoothId) {
   return filtered;
 }
 
+function validateSettings(body) {
+    const threshold = body?.threshold;
+    const seconds = body?.timeoutSeconds;
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+        || !Number.isInteger(threshold) || threshold < -127 || threshold > 0) {
+        throw new Error('Signal threshold must be a whole number between -127 and 0 dBm.');
+    }
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 1 || seconds > 600) {
+        throw new Error('Detection timeout must be between 1 and 600 seconds.');
+    }
+    const { alertEnabled } = body;
+    if (alertEnabled !== undefined && typeof alertEnabled !== 'boolean') {
+        throw new Error('Out-of-range alert must be enabled or disabled.');
+    }
+    const settings = { threshold, timeoutMs: Math.round(seconds * 1000) };
+    if (alertEnabled !== undefined) settings.alertEnabled = alertEnabled;
+    return settings;
+}
+
+class BluetoothSettingsStore {
+    constructor({ file, defaults, write = writeJsonAtomic }) {
+        this.file = file;
+        this.write = write;
+        this.current = { ...defaults };
+        this.warning = null;
+        try {
+            const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+            this.current = validateSettings({
+                threshold: saved.threshold, timeoutSeconds: saved.timeoutMs / 1000, alertEnabled: saved.alertEnabled
+            });
+        } catch (error) {
+            if (error.code !== 'ENOENT') {
+                this.warning = 'Saved detection settings could not be loaded. Startup defaults are active; save valid settings to replace them.';
+                console.error('[Bluetooth] Could not load detection settings:', error.message);
+            }
+        }
+    }
+    get() { return { ...this.current }; }
+    save(body) {
+        const settings = { ...this.current, ...validateSettings(body) };
+        fs.mkdirSync(path.dirname(this.file), { recursive: true });
+        this.write(this.file, settings); // Persist first: a disk failure must not change live behaviour.
+        this.current = settings;
+        this.warning = null;
+        return this.get();
+    }
+}
 module.exports = {
   readBluetoothAssets,
   writeBluetoothAssets,
   addBluetoothAsset,
-  removeBluetoothAsset
+  removeBluetoothAsset,
+  BluetoothSettingsStore,
+  validateSettings
 };

@@ -7,12 +7,23 @@ const { UUID } = require('./tracker');
 const router = express.Router();
 
 function response(assets) {
-    return { success: true, assets: bluetooth.enrichBluetoothAssets(assets), scanner: bluetooth.getScannerStatus() };
+    return { success: true, assets: bluetooth.enrichBluetoothAssets(assets), scanner: bluetooth.getScannerStatus(), settings: bluetooth.getBluetoothSettings() };
 }
 router.get('/assets', auth.requireAdmin, (req, res) => {
     res.set('Cache-Control', 'no-store');
     try { res.json(response(store.readBluetoothAssets())); }
     catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+router.put('/assets/settings', auth.requireAdmin, express.json(), (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const settings = bluetooth.updateBluetoothSettings(req.body);
+        res.json({ success: true, settings, scanner: bluetooth.getScannerStatus() });
+    } catch (error) {
+        const status = error.statusCode === 400 ? 400 : 500;
+        if (status === 500) console.error('[Bluetooth] Could not save detection settings:', error.message);
+        res.status(status).json({ success: false, error: status === 400 ? error.message : 'Settings could not be saved. Your previous settings remain active.' });
+    }
 });
 router.post('/assets', auth.requireAdmin, express.json(), (req, res) => {
     const body = req.body || {};

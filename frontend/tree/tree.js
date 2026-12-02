@@ -2044,6 +2044,7 @@ window.addEventListener('load', async () => {
             if (response.ok && Array.isArray(items)) {
                 const stage = document.createElement('main');
                 stage.className = 'wall-stage published';
+                window.WallComposition.setSearchEngine(stage, data.parameters.layoutSettings.wallSearchEngineId);
                 document.body.replaceChildren(stage);
                 items.forEach(item => window.WallComposition.mount(stage, item));
                 return;

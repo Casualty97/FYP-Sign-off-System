@@ -8288,3 +8288,35 @@ input:checked + .slider:before {
     .va-bar-fill, .va-preview, .va-fieldset, .va-records tbody, .va-change > summary::before { transition: none; }
 }
 /* <Jun Kai end> */
+
+/* Role 4, Ryan: Bluetooth detection settings. */
+#asset-page .asset-settings { margin: 18px 0 22px; }
+#asset-page .asset-settings summary { cursor: pointer; padding: 16px 20px; font-weight: 600; }
+#asset-page .asset-settings summary .ui-help { display: inline-block; margin-left: 12px; font-weight: 400; }
+#asset-page .asset-settings .ui-card-body { border-top: 1px solid var(--theme-border-color); }
+#asset-page .asset-settings .ui-card-body > .ui-help { margin: 0 0 16px; }
+#asset-page .asset-settings-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+#asset-page .asset-settings-message { min-height: 18px; margin: 10px 0 0; }
+#asset-page .asset-settings-message.is-error { color: #b91c1c; }
+#asset-range-alert {
+    width: min(540px, 90vw);
+    margin: auto;
+    box-sizing: border-box;
+    padding: clamp(24px, 4vw, 44px);
+    border: 0;
+    border-top: 8px solid #b91c1c;
+    border-radius: 12px;
+    background: #fff;
+    color: #381617;
+    box-shadow: 0 18px 70px #0005;
+}
+#asset-range-alert::backdrop { background: #201416aa; }
+#asset-range-heading { font-size: clamp(26px, 4vw, 38px); margin: 0; color: #991b1b; }
+#asset-range-devices { margin: 16px 0; font-size: 20px; font-weight: 650; overflow-wrap: anywhere; white-space: pre-line; }
+#asset-alarm-unlock[hidden] { display: none; }
+#asset-alarm-unlock {
+    margin-top: 14px;
+}
+@media (max-width: 600px) {
+    #asset-page .asset-settings summary .ui-help { display: block; margin: 5px 0 0; }
+}

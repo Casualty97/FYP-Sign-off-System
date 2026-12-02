@@ -7,6 +7,25 @@ let assetScannerData = null;
 let assetPollTimer = null;
 let assetRequestInFlight = false;
 let assetPageEpoch = 0;
+let assetSettingsSaved = null;
+let assetSettingsDirty = false;
+let assetSettingsSaving = false;
+let assetAlertAudio;
+let assetAlarmLoop;
+let alarmingAssetIds = new Set();
+let monitoredAssetIds = new Set();
+let monitoringStarted = 0;
+
+function resetAssetMonitoring() {
+    monitoredAssetIds.clear();
+    monitoringStarted = performance.now();
+    clearAssetAlert();
+}
+const ASSET_SETTINGS_PRESETS = {
+    strict: { threshold: -60, timeoutSeconds: 3 },
+    balanced: { threshold: -75, timeoutSeconds: 5 },
+    tolerant: { threshold: -85, timeoutSeconds: 10 }
+};
 
 function getAssetElements() {
     return {
@@ -16,6 +35,124 @@ function getAssetElements() {
         offlineCount: document.getElementById('asset-offline-count'),
         scannerStatus: document.getElementById('asset-scanner-status')
     };
+}
+
+function getAssetSettingsElements() {
+    return {
+        form: document.getElementById('asset-settings-form'),
+        threshold: document.getElementById('asset-settings-threshold'),
+        timeout: document.getElementById('asset-settings-timeout'),
+        alertEnabled: document.getElementById('asset-alert-enabled'),
+        preset: document.getElementById('asset-settings-preset'),
+        save: document.getElementById('asset-settings-save'),
+        undo: document.getElementById('asset-settings-undo'),
+        message: document.getElementById('asset-settings-message'),
+        summary: document.getElementById('asset-settings-summary')
+    };
+}
+
+function setAssetSettingsMessage(message, isError = false) {
+    const element = getAssetSettingsElements().message;
+    if (element) {
+        element.textContent = message;
+        element.classList.toggle('is-error', isError);
+    }
+}
+
+function updateAssetSettingsControls() {
+    const elements = getAssetSettingsElements();
+    const disabled = !assetSettingsSaved || assetSettingsSaving;
+    for (const input of [elements.threshold, elements.timeout, elements.preset, elements.alertEnabled]) if (input) input.disabled = disabled;
+    if (elements.save) {
+        elements.save.disabled = disabled || !assetSettingsDirty;
+        elements.save.textContent = assetSettingsSaving ? 'Saving...' : 'Save settings';
+    }
+    if (elements.undo) elements.undo.disabled = disabled || !assetSettingsDirty;
+}
+
+function resetAssetSettingsForm(clearMessage = true) {
+    const elements = getAssetSettingsElements();
+    if (!assetSettingsSaved || !elements.form || assetSettingsSaving) return;
+    elements.threshold.value = assetSettingsSaved.threshold;
+    elements.timeout.value = assetSettingsSaved.timeoutSeconds;
+    elements.alertEnabled.checked = assetSettingsSaved.alertEnabled === true;
+    const matched = Object.keys(ASSET_SETTINGS_PRESETS).find(key => {
+        const preset = ASSET_SETTINGS_PRESETS[key];
+        return preset.threshold === assetSettingsSaved.threshold && preset.timeoutSeconds === assetSettingsSaved.timeoutSeconds;
+    });
+    elements.preset.value = matched || 'custom';
+    assetSettingsDirty = false;
+    if (clearMessage) setAssetSettingsMessage('Edits discarded. The saved settings are shown.');
+    updateAssetSettingsControls();
+}
+
+function renderAssetSettings(settings) {
+    const elements = getAssetSettingsElements();
+    if (!elements.form || !settings) return;
+    const firstLoad = !assetSettingsSaved;
+    assetSettingsSaved = settings;
+    elements.summary.textContent = `${settings.threshold} dBm / ${settings.timeoutSeconds}s`;
+    if (!assetSettingsDirty && !assetSettingsSaving) resetAssetSettingsForm(false);
+    if (firstLoad || settings.warning) setAssetSettingsMessage(settings.warning || '', !!settings.warning);
+    updateAssetSettingsControls();
+}
+
+function markAssetSettingsDirty(event) {
+    const elements = getAssetSettingsElements();
+    if (event?.target === elements.preset) return;
+    if (assetSettingsSaving || !assetSettingsSaved) return;
+    assetSettingsDirty = true;
+    if (event?.target !== elements.alertEnabled) elements.preset.value = 'custom';
+    setAssetSettingsMessage('Unsaved changes. Click Save settings to apply them.');
+    updateAssetSettingsControls();
+}
+
+function applyAssetSettingsPreset() {
+    const elements = getAssetSettingsElements();
+    const key = elements.preset.value;
+    const preset = ASSET_SETTINGS_PRESETS[key];
+    if (!preset || assetSettingsSaving || !assetSettingsSaved) return;
+    elements.threshold.value = preset.threshold;
+    elements.timeout.value = preset.timeoutSeconds;
+    markAssetSettingsDirty();
+    elements.preset.value = key;
+}
+
+async function saveAssetSettings(event) {
+    event.preventDefault();
+    const elements = getAssetSettingsElements();
+    if (assetSettingsSaving || !assetSettingsSaved || !assetSettingsDirty || !elements.form.reportValidity()) return;
+    const payload = {
+        threshold: Number(elements.threshold.value), timeoutSeconds: Number(elements.timeout.value),
+        alertEnabled: elements.alertEnabled.checked
+    };
+    if (payload.alertEnabled) enableAssetAlertSound();
+    assetSettingsSaving = true;
+    assetPageEpoch++; // Ignore an older asset poll that finishes after this save.
+    updateAssetSettingsControls();
+    setAssetSettingsMessage('Saving settings...');
+    try {
+        const data = await fetchAssetJson('/api/admin/assets/settings', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        if (payload.alertEnabled && data.settings?.alertEnabled !== true) {
+            throw new Error('The alert setting was not saved. Restart the app and try again.');
+        }
+        if (assetSettingsSaved.alertEnabled !== data.settings.alertEnabled) resetAssetMonitoring();
+        assetSettingsSaved = data.settings;
+        assetScannerData = data.scanner;
+        assetSettingsDirty = false;
+        assetSettingsSaving = false;
+        renderAssetSettings(data.settings);
+        renderBluetoothAssets();
+        setAssetSettingsMessage('Settings saved and applied. They will also be used after a restart.');
+        loadAssetData(true);
+    } catch (error) {
+        setAssetSettingsMessage(error.message || 'Settings could not be saved. Your edits are still available.', true);
+    } finally {
+        assetSettingsSaving = false;
+        updateAssetSettingsControls();
+    }
 }
 
 function escapeAssetHtml(value) {
@@ -45,6 +182,119 @@ async function fetchAssetJson(url, options = {}) {
         throw new Error(data.error || `HTTP ${res.status}`);
     }
     return data;
+}
+
+function playAssetAlertBeep() {
+    if (assetAlertAudio?.state !== 'running') return;
+    const now = assetAlertAudio.currentTime;
+    const oscillator = assetAlertAudio.createOscillator();
+    const volume = assetAlertAudio.createGain();
+    oscillator.frequency.value = 880;
+    volume.gain.setValueAtTime(0.12, now);
+    volume.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    oscillator.connect(volume).connect(assetAlertAudio.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.25);
+}
+
+function syncAssetAlarmSound() {
+    const unlock = document.getElementById('asset-alarm-unlock');
+    const ready = assetAlertAudio?.state === 'running';
+    unlock.hidden = ready;
+    if (!alarmingAssetIds.size || !ready) {
+        if (assetAlarmLoop) {
+            assetAlarmLoop.stop();
+            assetAlarmLoop.disconnect();
+            assetAlarmLoop = null;
+        }
+        return;
+    }
+    if (assetAlarmLoop) return;
+    // One short tone followed by silence. The audio clock repeats it independently of polling.
+    const rate = assetAlertAudio.sampleRate;
+    const buffer = assetAlertAudio.createBuffer(1, rate, rate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < rate * 0.35; i++) {
+        const seconds = i / rate;
+        const envelope = Math.min(1, seconds / 0.012, (0.35 - seconds) / 0.025);
+        samples[i] = 0.22 * envelope * Math.sin(2 * Math.PI * 880 * seconds);
+    }
+    assetAlarmLoop = assetAlertAudio.createBufferSource();
+    assetAlarmLoop.buffer = buffer;
+    assetAlarmLoop.loop = true;
+    assetAlarmLoop.connect(assetAlertAudio.destination);
+    assetAlarmLoop.start();
+}
+
+async function enableAssetAlertSound() {
+    const status = document.getElementById('asset-alert-sound-status');
+    try {
+        const Audio = window.AudioContext || window.webkitAudioContext;
+        if (!assetAlertAudio) {
+            assetAlertAudio = new Audio();
+            assetAlertAudio.onstatechange = syncAssetAlarmSound;
+        }
+        await assetAlertAudio.resume();
+        if (assetAlertAudio.state !== 'running') throw new Error('Audio is unavailable');
+        syncAssetAlarmSound();
+        status.textContent = 'Sound is enabled in this tab.';
+        return true;
+    } catch {
+        status.textContent = 'Could not play the test beep. Check your browser audio settings.';
+    }
+}
+
+async function testAssetAlertSound() {
+    if (await enableAssetAlertSound()) playAssetAlertBeep();
+}
+
+function clearAssetAlert() {
+    alarmingAssetIds.clear();
+    syncAssetAlarmSound();
+    const dialog = document.getElementById('asset-range-alert');
+    if (dialog.open) dialog.close();
+}
+
+function updateAssetAlerts(pollStarted) {
+    const status = document.getElementById('asset-monitoring-status');
+    if (!assetSettingsSaved?.alertEnabled) {
+        resetAssetMonitoring();
+        status.textContent = '';
+        return;
+    }
+    // An unavailable scanner cannot confirm a new departure or a return.
+    if (assetScannerData?.status !== 'running') {
+        status.textContent = 'Waiting for the Bluetooth scanner.';
+        return;
+    }
+    // signalAgeMs comes from the scanner clock. Comparing durations also works on remote admin laptops.
+    const elapsed = pollStarted - monitoringStarted;
+    const active = bluetoothAssetData.filter(asset => ['nearby', 'weak_signal', 'recovering', 'not_detected'].includes(asset.status));
+    monitoredAssetIds = new Set(active.filter(asset => monitoredAssetIds.has(asset.bluetoothId) ||
+        (asset.readingFresh && Number.isFinite(asset.signalAgeMs) && asset.signalAgeMs <= elapsed)
+    ).map(asset => asset.bluetoothId));
+    status.textContent = monitoredAssetIds.size
+        ? `Monitoring ${monitoredAssetIds.size} of ${active.length} registered devices.`
+        : 'Waiting for a fresh Bluetooth signal. Start your advertiser to arm the alarm.';
+    const missing = active.filter(asset => monitoredAssetIds.has(asset.bluetoothId) && (
+        asset.status === 'weak_signal' || (asset.status === 'recovering' && alarmingAssetIds.has(asset.bluetoothId))
+    ));
+    if (!missing.length) {
+        clearAssetAlert();
+        return;
+    }
+    alarmingAssetIds = new Set(missing.map(asset => asset.bluetoothId));
+    const devices = document.getElementById('asset-range-devices');
+    const message = missing.map(asset => {
+        const reason = asset.status === 'weak_signal'
+            ? `below threshold (${asset.rssi} dBm)`
+            : `waiting for stable signal (${asset.rssi} dBm)`;
+        return `${asset.name || asset.bluetoothId} — ${reason}`;
+    }).join('\n');
+    if (devices.textContent !== message) devices.textContent = message;
+    const dialog = document.getElementById('asset-range-alert');
+    if (!dialog.open) dialog.showModal();
+    syncAssetAlarmSound();
 }
 
 function renderBluetoothAssets() {
@@ -85,11 +335,13 @@ function renderBluetoothAssets() {
         const statusClass = asset.isDetected ? 'detected' : 'offline';
         const statusText = ({
             nearby: 'Detected Nearby', weak_signal: 'Below signal threshold',
+            recovering: 'Waiting for stable signal',
             not_detected: 'Not Detected', scanner_unavailable: 'Scanner unavailable',
             unsupported_id: 'Register a service UUID', inactive: 'Inactive'
         })[asset.status] || 'Unknown';
         const rssiText = Number.isFinite(asset.rssi)
             ? `${asset.rssi} dBm${asset.readingFresh ? '' : ' (last reading)'}` : 'No reading';
+        const signalAge = Number.isFinite(asset.signalAgeMs) ? `${(asset.signalAgeMs / 1000).toFixed(1)}s` : 'No reading';
         const safeBluetoothId = String(asset.bluetoothId || '').replace(/'/g, "\\'");
 
         return `
@@ -120,6 +372,10 @@ function renderBluetoothAssets() {
                         <span class="asset-detail-value">${rssiText}</span>
                     </div>
                     <div class="asset-detail-row">
+                        <span class="asset-detail-label">Time since last signal</span>
+                        <span class="asset-detail-value">${signalAge}</span>
+                    </div>
+                    <div class="asset-detail-row">
                         <span class="asset-detail-label">Last Seen</span>
                         <span class="asset-detail-value">${lastSeen}</span>
                     </div>
@@ -136,16 +392,19 @@ function renderBluetoothAssets() {
 
 async function loadAssetData(quiet = false) {
     const { grid, scannerStatus, totalCount, detectedCount, offlineCount } = getAssetElements();
-    if (!grid || assetRequestInFlight) return;
+    if (!grid || assetRequestInFlight || assetSettingsSaving) return;
     assetRequestInFlight = true;
     const epoch = assetPageEpoch;
+    const pollStarted = performance.now();
     if (!quiet) grid.innerHTML = '<div class="asset-empty-state">Loading assets...</div>';
     try {
         const data = await fetchAssetJson('/api/admin/assets');
         if (epoch !== assetPageEpoch) return;
         bluetoothAssetData = Array.isArray(data.assets) ? data.assets : [];
         assetScannerData = data.scanner || null;
+        renderAssetSettings(data.settings);
         renderBluetoothAssets();
+        updateAssetAlerts(pollStarted);
     } catch (error) {
         if (epoch !== assetPageEpoch) return;
         console.error('Asset load error:', error);
@@ -161,15 +420,19 @@ function stopAssetPolling() {
     clearInterval(assetPollTimer);
     assetPollTimer = null;
     assetPageEpoch++;
+    resetAssetMonitoring();
 }
+
+document.getElementById('asset-range-alert').addEventListener('cancel', event => event.preventDefault());
 
 function startAssetPolling() {
     stopAssetPolling();
+    if (navigator.userActivation?.isActive) enableAssetAlertSound();
     loadAssetData();
     assetPollTimer = setInterval(() => {
         const page = document.getElementById('asset-page');
-        if (!document.hidden && page?.classList.contains('active')) loadAssetData(true);
-    }, 2500);
+        if (page?.classList.contains('active') && (!document.hidden || assetSettingsSaved?.alertEnabled)) loadAssetData(true);
+    }, 500);
 }
 
 function refreshAssetData() {
