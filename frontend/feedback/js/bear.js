@@ -51,7 +51,7 @@ async function createRpBearPlayer(companion, fallback) {
             if (/eye.*(shine|glint|white)|highlight/.test(name)) return material;
 
             let color;
-            if (/bow|ribbon|trim|scarf|hood|green/.test(name)) color = 0x23824f;
+            if (/bow|ribbon|trim|scarf|hood|green/.test(name)) color = 0xf28b32;
             else if (/gown|sleeve|cap|mortarboard/.test(name)) color = 0x22282d;
             else if (/muzzle|foot.?pad|inner.?ear|ear.?inner|light.?fur/.test(name)) color = 0xf1c794;
             else if (/nose|mouth|brow|eye/.test(name)) color = 0x422b24;
