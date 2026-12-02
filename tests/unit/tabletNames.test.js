@@ -46,4 +46,71 @@ test('isDeviceId accepts what the kiosk heartbeat accepts', () => {
     assert.equal(tabletNames.isDeviceId('x'), false);
     assert.equal(tabletNames.isDeviceId('../etc'), false);
 });
+// setName works on a temp file: paths.dataFile is pointed there for these tests and put back after each one
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const paths = require('../../backend/core/paths');
+
+function withTempNames(start, run) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tablet-names-'));
+    const target = path.join(dir, 'tablet-names.json');
+    if (start) fs.writeFileSync(target, JSON.stringify({ names: start }));
+    const real = paths.dataFile;
+    paths.dataFile = () => target;
+    try {
+        run(() => JSON.parse(fs.readFileSync(target, 'utf8')).names, target);
+    } finally {
+        paths.dataFile = real;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+test('setName saves a name and keeps the other tablets\' names', () => {
+    withTempNames({ 'tablet-aaa1': 'Entrance' }, (saved) => {
+        assert.deepEqual(tabletNames.setName('tablet-bbb2', '  Tablet   2 '), { name: 'Tablet 2' });
+        assert.deepEqual(saved(), { 'tablet-aaa1': 'Entrance', 'tablet-bbb2': 'Tablet 2' });
+    });
+});
+
+test('setName refuses a name another tablet already has, whatever the case', () => {
+    withTempNames({ 'tablet-aaa1': 'Entrance' }, (saved) => {
+        assert.deepEqual(tabletNames.setName('tablet-bbb2', 'entrance'), { error: 'Another tablet is already called "Entrance"', status: 409 });
+        assert.deepEqual(saved(), { 'tablet-aaa1': 'Entrance' });
+    });
+});
+
+test('setName takes back a name left by a tablet that is no longer known', () => {
+    withTempNames({ 'tablet-gone': 'Entrance', 'tablet-kept': 'Hall' }, (saved) => {
+        assert.deepEqual(tabletNames.setName('tablet-new1', 'Entrance', new Set(['tablet-new1', 'tablet-kept'])), { name: 'Entrance' });
+        assert.deepEqual(saved(), { 'tablet-kept': 'Hall', 'tablet-new1': 'Entrance' });
+    });
+});
+
+test('setName with an empty name clears only that tablet, and clearing an unnamed tablet writes nothing', () => {
+    withTempNames({ 'tablet-aaa1': 'Entrance', 'tablet-bbb2': 'Hall' }, (saved, target) => {
+        assert.deepEqual(tabletNames.setName('tablet-aaa1', ''), { name: null });
+        assert.deepEqual(saved(), { 'tablet-bbb2': 'Hall' });
+        const before = fs.readFileSync(target, 'utf8');
+        assert.deepEqual(tabletNames.setName('tablet-none', null), { name: null });
+        assert.equal(fs.readFileSync(target, 'utf8'), before);
+    });
+});
+
+test('setName refuses a device id that is not one, and a built in key, and saves nothing', () => {
+    withTempNames({ 'tablet-aaa1': 'Entrance' }, (saved) => {
+        for (const id of ['__proto__', 'constructor', 'prototype', 'x', '../etc/passwd']) {
+            assert.deepEqual(tabletNames.setName(id, 'Bad'), { error: 'Not a device id', status: 400 });
+        }
+        assert.deepEqual(saved(), { 'tablet-aaa1': 'Entrance' });
+    });
+});
+
+test('a device id that matches an object method name is saved as a plain name', () => {
+    withTempNames(null, (saved) => {
+        assert.deepEqual(tabletNames.setName('hasOwnProperty', 'Odd one'), { name: 'Odd one' });
+        assert.deepEqual(tabletNames.setName('tablet-bbb2', 'Hall'), { name: 'Hall' });
+        assert.deepEqual(saved(), { hasOwnProperty: 'Odd one', 'tablet-bbb2': 'Hall' });
+    });
+});
 // <Jun Kai end>

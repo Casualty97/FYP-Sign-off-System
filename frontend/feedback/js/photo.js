@@ -16,12 +16,12 @@ async function handlePhotoUpload(event) {
     // Validate it's an image file
     const fileExtension = (file.name.split('.').pop() || '').toLowerCase();
     if (!file.type.match('image.*') || !allowedFormats.includes(fileExtension)) {
-        showVisitorNotice('upload-form-alert', `Please upload an allowed image file (${allowedFormats.join(', ')}).`, 'That file type is not accepted. Choose a photo file instead.');
+        showFormAlert('upload-form-alert', `Please upload an allowed image file (${allowedFormats.join(', ')}).`);
         return;
     }
 
     if (file.size > maxPhotoFileSizeMb * 1024 * 1024) {
-        showVisitorNotice('upload-form-alert', `File is too large. Please upload an image smaller than ${maxPhotoFileSizeMb}MB.`, 'That photo is too large. Try a smaller image.');
+        showFormAlert('upload-form-alert', `File is too large. Please upload an image smaller than ${maxPhotoFileSizeMb}MB.`);
         return;
     }
 
@@ -41,7 +41,7 @@ async function handlePhotoUpload(event) {
         reader.onerror = () => reject(new Error('Error reading the file. Please try again.'));
         reader.readAsDataURL(file);
     }).catch((error) => {
-        showVisitorNotice('upload-form-alert', error.message, 'I could not read that file. Try another photo.');
+        showFormAlert('upload-form-alert', error.message);
         updateFaceDetectionStatus('Could not read image. Please try again.', 'error', uploadFaceDetectionStatus);
         return null;
     });
@@ -55,7 +55,7 @@ async function handlePhotoUpload(event) {
         if (!faceDetection) {
             event.target.value = '';
             updateFaceDetectionStatus('No face detected. Please retake and upload a clearer face photo.', 'error', uploadFaceDetectionStatus);
-            showVisitorNotice('upload-form-alert', 'No face detected. Please retake the photo and make sure your face is clearly visible.', 'I could not spot a face in that upload. Try a brighter, clearer photo.');
+            showFormAlert('upload-form-alert', 'No face detected. Please retake the photo and make sure your face is clearly visible.');
             return;
         }
 
@@ -90,7 +90,7 @@ async function handlePhotoUpload(event) {
         previewContainer.style.display = 'none';
         continueBtn.disabled = true;
         updateFaceDetectionStatus('Face detection failed. Please try again.', 'error', uploadFaceDetectionStatus);
-        showVisitorNotice('upload-form-alert', `Face detection failed: ${error.message}`, 'The upload check had trouble. Try another clear photo.');
+        showFormAlert('upload-form-alert', `Face detection failed: ${error.message}`);
     }
 }
 
@@ -351,7 +351,7 @@ function stopBoomerangPreview() {
 }
 
 // Capture one current camera frame for photo or boomerang - changes made by nick
-function captureVideoFrameDataUrl(faceDetection = null, faceAccessoryLandmarks = null) {
+function captureVideoFrameDataUrl(faceDetection = null, faceAccessoryLandmarks = null, allowBackground = true) {
     const video = document.getElementById('video');
     const canvas = document.getElementById('photo-canvas');
     const context = canvas.getContext('2d');
@@ -366,8 +366,13 @@ function captureVideoFrameDataUrl(faceDetection = null, faceAccessoryLandmarks =
         context.scale(-1, 1);
     }
 
-    drawPhotoWithBeautyFilter(context, video, 0, 0, canvas.width, canvas.height, faceDetection);
-    drawFaceAccessory(context, faceAccessoryLandmarks, canvas.width, canvas.height);
+    //zihan start
+    // Virtual background: if the visitor picked one, use the camera picture with the background swapped. (zihan)
+    // getBackgroundCompositeCanvas returns null when there is no background (or on any problem), so we fall back to the plain video.
+    const backgroundPicture = allowBackground ? getBackgroundCompositeCanvas(video) : null;
+    drawPhotoWithBeautyFilter(context, backgroundPicture || video, 0, 0, canvas.width, canvas.height, faceDetection);
+    //zihan end
+    drawCameraAccessory(context, video, faceAccessoryLandmarks, canvas.width, canvas.height, true);
     return canvas.toDataURL('image/png');
 }
 
@@ -483,7 +488,7 @@ async function captureBoomerangIfFaceDetected() {
         const faceDetection = await detectFaceInCurrentFrame();
         if (!faceDetection) {
             updateFaceDetectionStatus('No face detected. Position your face in frame and try again.', 'error');
-            showVisitorNotice('photo-form-alert', 'No face detected. Please position your face clearly in the camera frame and capture again.', 'I could not see a face clearly. Move into the frame and try again.');
+            showFormAlert('photo-form-alert', 'No face detected. Please position your face clearly in the camera frame and capture again.');
             return false;
         }
 
@@ -493,12 +498,12 @@ async function captureBoomerangIfFaceDetected() {
         }
 
         updateFaceDetectionStatus('Recording boomerang...', 'loading');
-
+        await waitForBackgroundIfNeeded(); // make sure the background tool has finished loading before recording - zihan
         const frames = [];
         const boomerangFrameDelayMs = getBoomerangFrameDelayMs(); // changes made by nick
         for (let i = 0; i < BOOMERANG_FRAME_COUNT; i++) {
             const faceAccessoryLandmarks = await getCurrentFaceAccessoryLandmarks();
-            frames.push(captureVideoFrameDataUrl(faceDetection, faceAccessoryLandmarks));
+            frames.push(captureVideoFrameDataUrl(faceDetection, faceAccessoryLandmarks, BACKGROUND_IN_BOOMERANG)); //zihan
             await wait(boomerangFrameDelayMs);
         }
 
@@ -532,7 +537,7 @@ async function captureBoomerangIfFaceDetected() {
             cameraContainer.classList.remove('boomerang-capturing');
         }
         updateFaceDetectionStatus('Boomerang capture failed. Please try again.', 'error');
-        showVisitorNotice('photo-form-alert', `Boomerang capture failed: ${error.message}`, 'Boomerang capture stumbled. Let us try one more time.');
+        showFormAlert('photo-form-alert', `Boomerang capture failed: ${error.message}`);
         return false;
     }
 }
@@ -634,7 +639,7 @@ async function initializeCamera() {
         console.error('Camera error:', error);
         nudgeRpBear('I could not open the camera. Check permission or ask a staff member.');
         if (error.name === 'NotAllowedError') {
-            showVisitorNotice('photo-form-alert', 'Camera access was denied. Please allow camera permissions to take a photo.', 'Camera permission is blocked. Please allow access or ask a staff member.');
+            showFormAlert('photo-form-alert', 'Camera access was denied. Please allow camera permissions to take a photo.');
         }
     }
 }
@@ -667,7 +672,7 @@ async function capturePhoto() {
         const countdownText = document.getElementById('countdown-text');
         
         if (!stream) {
-            showVisitorNotice('photo-form-alert', 'Camera not ready. Please wait for camera to initialize.', 'Camera is still warming up. Give it a moment, then try again.');
+            showFormAlert('photo-form-alert', 'Camera not ready. Please wait for camera to initialize.');
             return;
         }
 
@@ -725,13 +730,14 @@ async function capturePhoto() {
         }, 1000);
     } catch (error) {
         console.error('Error in capturePhoto:', error);
-        showVisitorNotice('photo-form-alert', 'Error capturing photo: ' + error.message, 'Photo capture had trouble. Please try again.');
+        showFormAlert('photo-form-alert', 'Error capturing photo: ' + error.message);
     }
 }
 
 // Take photo from camera stream (desktop)
 async function takePhoto(faceDetection = null, faceAccessoryLandmarks = null) { // face-aware beauty capture done by nick
     // Normal photo capture shares frame drawing with boomerang - changes made by nick
+    await waitForBackgroundIfNeeded(); // make sure the background tool has finished loading before the shot - done by zihan
     photoData = captureVideoFrameDataUrl(faceDetection, faceAccessoryLandmarks);
     userData.photoSkipped = false;
     userData.captureMode = 'photo';

@@ -44,7 +44,7 @@
 //    router.post('/submit-feedback'   - Submit complete feedback with retention and email (DONE BY PRETI)
 //    router.post('/send-email'        - Send email endpoint (manual) (DONE BY PRETI)
 //    router.post('/feedback/:id/retry-email' - Retry sending email for feedback entry (DONE BY PRETI)
-//    router.get('/test-email'         - Test email endpoint (DONE BY PRETI)
+//    router.post('/test-email'        - Test email endpoint (DONE BY PRETI)
 //    router.get('/email-status'       - Check email service status (DONE BY PRETI)
 //
 // 6. DATABASE OPERATIONS
@@ -73,6 +73,9 @@ const fs = require('fs');
 const db = require('../../core/db'); // Import database connection
 const emailService = require('../email/service');
 const auth = require('../../core/auth');
+const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
+const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
+const { plainName } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -80,6 +83,7 @@ const lostFoundStore = require('../lostFound/store'); // changes made by nick
 // <Jun Kai start>
 const saveGate = require('../archive/saveGate');
 const deletedCounts = require('../archive/deletedCounts');
+const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 // <Jun Kai end>
 
 function normalizeRetentionSelection(retention) {
@@ -305,6 +309,7 @@ function parsePhotoDataUrl(photo, fallbackMime = 'image/png') { // changes made 
 
 function sanitizeLostFoundPhotoName(name) { // Lost & Found photo filename cleanup (DONE BY NICK)
     return String(name || 'item-photo')
+        .slice(0, 200) // <Jun Kai/> the patterns below get slow on a very long name; only 48 characters are kept anyway
         .replace(/\.[^.]+$/, '')
         .replace(/[^a-z0-9_-]+/gi, '_')
         .replace(/^_+|_+$/g, '')
@@ -381,7 +386,7 @@ async function buildBoomerangGifBuffer(frameDataUrls, delayMs) { // Backend anim
 // ==================== 2. QUESTION MANAGEMENT ROUTES ====================
 // Get active questions for feedback form
 router.get('/questions', (req, res) => {
-    console.log('📋 Fetching active questions for feedback form...');
+    console.debug('📋 Fetching active questions for feedback form...');
     
     const query = `
         SELECT 
@@ -438,7 +443,7 @@ router.get('/questions', (req, res) => {
         
         const questions = Array.from(questionsMap.values());
         
-        console.log(`✅ Found ${questions.length} active questions for feedback form`);
+        console.debug(`✅ Found ${questions.length} active questions for feedback form`);
         
         res.json({
             success: true,
@@ -449,7 +454,7 @@ router.get('/questions', (req, res) => {
 
 // ==================== 3. PHOTO UPLOAD ROUTES ====================
 // Upload and save raw photo
-router.post('/save-photo', (req, res) => {
+router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
     try {
         const { photo, userName, device } = req.body;
         // Enforce capture feature flags and photo size validation before saving raw photos (DONE BY CAEDEN)
@@ -477,13 +482,17 @@ router.post('/save-photo', (req, res) => {
         // Generate filename with user name, device, and timestamp
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const safeUserName = userName ? userName.replace(/[^a-zA-Z0-9]/g, '_') : 'anonymous';
-        const filename = `${safeUserName}_${device}_${timestamp}.${parsedPhoto.extension}`;
+        // <Jun Kai start> only letters, digits, - and _ from the request reach the file name, so it cannot leave the folder
+        const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const filename = `${safeUserName}_${safeDevice}_${timestamp}.${parsedPhoto.extension}`;
+        // <Jun Kai end>
         const filepath = path.join(uploadsDir, filename);
 
         // Save the file
         fs.writeFileSync(filepath, buffer);
 
-        console.log(`Photo saved to: ${filepath}`);
+        console.debug(`Photo saved to: ${forLog(filepath)}`); // <Jun Kai/>
+        uploadsGate.remember(req, `photos/${filename}`); // <Jun Kai/> for the photo download on the thank-you page
         
         res.json({ 
             success: true, 
@@ -500,7 +509,7 @@ router.post('/save-photo', (req, res) => {
 });
 
 // Save processed photo with overlay
-router.post('/save-processed-photo', async (req, res) => {
+router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) => {
     try {
         const { photo, boomerangFrames, boomerangFrameDelayMs, userName, device, theme, captureMode, expectedFormat } = req.body;
         // Enforce capture feature flags and photo size validation before saving processed photos (DONE BY CAEDEN)
@@ -559,13 +568,18 @@ router.post('/save-processed-photo', async (req, res) => {
         // Generate filename for processed photo
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const safeUserName = userName ? userName.replace(/[^a-zA-Z0-9]/g, '_') : 'anonymous';
-        const filename = `${safeUserName}_${device}_${theme}_processed_${timestamp}.${extension}`;
+        // <Jun Kai start> only letters, digits, - and _ from the request reach the file name, so it cannot leave the folder
+        const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const safeTheme = String(theme || 'theme').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const filename = `${safeUserName}_${safeDevice}_${safeTheme}_processed_${timestamp}.${extension}`;
+        // <Jun Kai end>
         const filepath = path.join(processedDir, filename);
 
         // Save the processed file
         fs.writeFileSync(filepath, buffer);
 
-        console.log(`Processed photo saved to: ${filepath}`);
+        console.debug(`Processed photo saved to: ${forLog(filepath)}`); // <Jun Kai/>
+        uploadsGate.remember(req, `processed/${filename}`); // <Jun Kai/>
         
         res.json({ 
             success: true, 
@@ -584,7 +598,7 @@ router.post('/save-processed-photo', async (req, res) => {
 
 // ==================== 4. FEEDBACK SUBMISSION ROUTES ====================
 // Save a Lost & Found report without interrupting feedback progress - changes made by nick
-router.post('/lost-found', async (req, res) => {
+router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
     const body = req.body || {};
     const report = body.report || body;
 
@@ -631,10 +645,16 @@ router.post('/lost-found', async (req, res) => {
 });
 
 // Submit complete feedback with retention and email
-router.post('/submit-feedback', async (req, res) => {
+router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     const startTime = Date.now();
     const requestBody = req.body || {};
     const userData = requestBody.userData || {};
+    // <Jun Kai start> an email longer than any real one (254 characters) is refused before a pattern looks at it: a very
+    // long made-up address makes the email pattern slow enough to hold up the whole server
+    if (typeof userData.email === 'string' && userData.email.length > 254) {
+        return res.status(400).json({ success: false, message: 'Feedback validation failed', errors: [{ field: 'email', message: 'Email format is invalid.' }] });
+    }
+    // <Jun Kai end>
     const device = requestBody.device || 'unknown';
     const theme = requestBody.theme || 'unknown';
     requestBody.retention = 'longterm';
@@ -646,7 +666,8 @@ router.post('/submit-feedback', async (req, res) => {
         const parameterConfig = parametersConfigStore.readParametersConfig();
         const featureFlags = parameterConfig.featureFlags || {};
         const validationRules = parameterConfig.validationRules || {};
-        const validation = validateFeedbackSubmission(requestBody, validationRules, featureFlags);
+        const { pledgePresets = [], allowMultiplePledges = false } = parameterConfig.contentSettings || {};
+        const validation = validateFeedbackSubmission(requestBody, validationRules, featureFlags, pledgePresets, allowMultiplePledges === true);
 
         if (!validation.valid) {
             return res.status(400).json({
@@ -656,9 +677,8 @@ router.post('/submit-feedback', async (req, res) => {
             });
         }
 
-          // A visitor cannot skip the pledge while the pledge step is on, so the flag only counts when it is off.
-        const pledgeStepSkipped = Boolean(userData.pledgeSkipped) && featureFlags.pledgeEnabled === false;
-        const normalizedPledgeTopics = pledgeStepSkipped ? [] : normalizePledgeTopics(userData);
+        // The pledge is always required, so topics are always read from the submission (zihan)
+        const normalizedPledgeTopics = normalizePledgeTopics(userData);
         userData.pledgeTopics = normalizedPledgeTopics;
         userData.pledgeTopic = normalizedPledgeTopics[0] || '';
 
@@ -675,9 +695,9 @@ router.post('/submit-feedback', async (req, res) => {
             });
         }
         
-        console.log('📝 Feedback submitted:', {
+        console.debug('📝 Feedback submitted:', {
             userName: userData.name,
-            email: userData.email,
+            email: userData.email ? emailForLog(userData.email) : '', // <Jun Kai/> never the full address in the terminal
             device: device,
             theme: theme,
             retention: normalizedRetention
@@ -723,11 +743,11 @@ router.post('/submit-feedback', async (req, res) => {
         // Send the visitor response before background database and email work. (DONE BY CAEDEN)
         res.json(responseData);
         const responseTime = Date.now() - startTime;
-        console.log(`✅ Response sent in ${responseTime}ms`);
+        console.debug(`✅ Response sent in ${responseTime}ms`);
         
         // 2. AFTER sending response, process database and background thank-you email
         setTimeout(async () => {
-            console.log('🔄 Background processing started...');
+            console.debug('🔄 Background processing started...');
             const bgStartTime = Date.now();
             // <Jun Kai start>
             // an archive deleting old visitors backs off until this save is done, so a returning visitor is never lost mid-save
@@ -744,15 +764,15 @@ router.post('/submit-feedback', async (req, res) => {
                         return;
                     }
                     
-                    console.log('✅ Feedback saved to database:', result);
+                    console.debug('✅ Feedback saved to database:', result);
                     const bgTime = Date.now() - bgStartTime;
-                    console.log(`🔄 Database completed in ${bgTime}ms`);
+                    console.debug(`🔄 Database completed in ${bgTime}ms`);
                     
                     // Send combined visitor email AFTER database is committed.
                     if (shouldQueueEmail && result && result.feedbackId) {
-                        const photoToSend = userData.processedPhotoId || userData.photoId || null;
+                        const photoToSend = plainName(userData.processedPhotoId) || plainName(userData.photoId) || null; // <Jun Kai/> never a path out of the uploads folder
                         
-                        console.log(`📧 Starting thank-you email for ${userData.email}...`);
+                        console.debug(`📧 Starting thank-you email for ${emailForLog(userData.email)}...`); // <Jun Kai/>
                         
                         setImmediate(async () => {
                             try {
@@ -773,12 +793,12 @@ router.post('/submit-feedback', async (req, res) => {
                                         badgeColor: badgeSummary.badgeColor,
                                         badgeKeys: badgeSummaries.map(badge => badge.badgeKey),
                                         badges: badgeSummaries,
-                                        treeLeafMessage: 'Your virtual leaf has been added to the RP ESG digital tree.'
+                                        treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
                                     }
                                 );
                                 
                                 if (emailResult.success) {
-                                    console.log(`✅ Thank-you email sent to ${userData.email}`);
+                                    console.log(`✅ Thank-you email sent to ${emailForLog(userData.email)}`); // <Jun Kai/>
                                     
                                     // Update email flag (separate query, non-blocking)
                                     db.run(
@@ -788,7 +808,7 @@ router.post('/submit-feedback', async (req, res) => {
                                             if (err) {
                                                 console.error(`⚠️ Email flag update failed:`, err.message);
                                             } else {
-                                                console.log(`✅ Email flag updated for feedback ${result.feedbackId}`);
+                                                console.debug(`✅ Email flag updated for feedback ${result.feedbackId}`);
                                             }
                                         }
                                     );
@@ -825,7 +845,7 @@ router.post('/submit-feedback', async (req, res) => {
 });
 
 // Send email endpoint (manual)
-router.post('/send-email', async (req, res) => {
+router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/> signed-in admins only: it sends mail to any address
     try {
         const { name, email, photoFilename, pledgeText } = req.body;
         
@@ -836,7 +856,7 @@ router.post('/send-email', async (req, res) => {
             });
         }
         
-        console.log(`📧 Manual email request for ${email} with photo ${photoFilename}`);
+        console.log(`📧 Manual email request for ${emailForLog(email)} with photo ${forLog(photoFilename)}`); // <Jun Kai/>
 
         const result = await emailService.sendEmailAndUpdateFlag(
         db,
@@ -871,7 +891,7 @@ router.post('/send-email', async (req, res) => {
 });
 
 // Retry sending email for feedback entry
-router.post('/feedback/:id/retry-email', async (req, res) => {
+router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => { // <Jun Kai/> signed-in admins only
     const { id } = req.params;
     
     const query = `
@@ -944,7 +964,7 @@ router.post('/feedback/:id/retry-email', async (req, res) => {
                     badgeColor: retryBadgeSummary.badgeColor,
                     badgeKeys: retryBadges.map(badge => badge.badgeKey),
                     badges: retryBadges,
-                    treeLeafMessage: 'Your virtual leaf has been added to the RP ESG digital tree.'
+                    treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
                 }
             );
             
@@ -976,9 +996,11 @@ router.post('/feedback/:id/retry-email', async (req, res) => {
 });
 
 // Test email endpoint
-router.get('/test-email', async (req, res) => {
+// <Jun Kai start> signed-in admins only, and a POST: a GET could be started from a link on another site
+router.post('/test-email', auth.requireAuth, async (req, res) => {
     try {
-        const testEmail = req.query.email || 'test@example.com';
+        const testEmail = (req.body && req.body.email) || 'test@example.com';
+// <Jun Kai end>
         
         console.log('🧪 Testing email service...');
         
@@ -1020,7 +1042,7 @@ router.get('/email-status', async (req, res) => {
 });
 
 // Visitor-facing passport mapped by submitted email address.
-router.post('/visitor-passport', (req, res) => {
+router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
 
     if (!isValidEmail(email)) {
@@ -1104,6 +1126,7 @@ router.post('/visitor-passport', (req, res) => {
 // Validate email format
 function isValidEmail(email) {
     if (!email || typeof email !== 'string') return false;
+    if (email.length > 254) return false; // <Jun Kai/> no real email is longer, and a very long one makes the pattern slow
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     return emailRegex.test(email);
 }
@@ -1231,7 +1254,7 @@ async function checkDailySubmissionLimit(email, validationRules = {}) {
 
 // Save feedback to database with encrypted email
 function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
-    console.log('💾 Saving feedback with pledge and retention:', {
+    console.debug('💾 Saving feedback with pledge and retention:', {
         userName: userData.name,
         hasEmail: !!userData.email,
         pledge: userData.pledge,
@@ -1246,7 +1269,12 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
             return callback(err);
         }
         
-        // Try to find matching user by decrypting emails
+        // Try to find matching user by decrypting emails. A returning visitor is the same email AND the same
+        // name: a different name typed with an email already used (a family or class sharing one email, or a
+        // test) is its own visitor, so its leaf on the 2D and 3D trees, the pledge board and the admin lists
+        // show the name typed on that form, not the first one. The passport and the daily limit still gather
+        // every visitor with that email (findUsersByEmail). (Wei Jie)
+        const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
         let user = null;
         if (userData.email) {
             for (const u of allUsers) {
@@ -1255,7 +1283,8 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                     const decryptedEmail = auth.tryDecryptEmail
                         ? auth.tryDecryptEmail(u.email_encrypted)
                         : auth.decryptEmail(u.email_encrypted);
-                    if (decryptedEmail && decryptedEmail.toLowerCase() === userData.email.toLowerCase()) {
+                    if (decryptedEmail && decryptedEmail.toLowerCase() === userData.email.toLowerCase()
+                        && sameName(u.name, userData.name)) {
                         user = u;
                         break;
                     }
@@ -1272,7 +1301,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
             if (userData.email && isValidEmail(userData.email)) {
                 try {
                     encryptedEmail = auth.encryptEmail(userData.email);
-                    console.log('🔒 Email encrypted for new user');
+                    console.debug('🔒 Email encrypted for new user');
                 } catch (error) {
                     console.error('❌ Email encryption failed:', error);
                     return callback(new Error('Email encryption failed'));
@@ -1288,7 +1317,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                         return callback(err);
                     }
                     const userId = this.lastID;
-                    console.log(`✅ Created new user with ID: ${userId}${encryptedEmail ? ' (email encrypted)' : ''}`);
+                    console.debug(`✅ Created new user with ID: ${userId}${encryptedEmail ? ' (email encrypted)' : ''}`);
                     saveFeedbackRecord(userId);
                 }
             );
@@ -1307,7 +1336,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                     encryptedEmail = auth.encryptEmail(userData.email);
                     updateQuery = 'UPDATE users SET visit_count = visit_count + 1, last_visit = CURRENT_TIMESTAMP, email_encrypted = ? WHERE id = ?';
                     params = [encryptedEmail, user.id];
-                    console.log(`🔒 Encrypting email for existing user ${user.id}`);
+                    console.debug(`🔒 Encrypting email for existing user ${user.id}`);
                 } catch (error) {
                     console.error('❌ Email encryption failed:', error);
                     return callback(new Error('Email encryption failed'));
@@ -1323,7 +1352,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                     console.error('Error updating user:', err);
                     return callback(err);
                 }
-                console.log(`✅ Updated user ${user.id}, visit count: ${user.visit_count + 1}${!user.email_encrypted && encryptedEmail ? ' (email encrypted)' : ''}`);
+                console.debug(`✅ Updated user ${user.id}, visit count: ${user.visit_count + 1}${!user.email_encrypted && encryptedEmail ? ' (email encrypted)' : ''}`);
                 saveFeedbackRecord(user.id);
             });
         }
@@ -1354,6 +1383,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
             likedFeedback: userData.q2,
             improvementFeedback: userData.q3,
             pledge: userData.pledge,
+            pledgePresetIds: userData.pledgePresetIds,
             pledgeTopic: userData.pledgeTopic || null,
             pledgeTopics: Array.isArray(userData.pledgeTopics) ? userData.pledgeTopics : normalizePledgeTopics(userData),
             badgeKeys: emailService.determineBadgeKeys(userData),
@@ -1363,8 +1393,10 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
             pledgeStatus: pledgeAnalysis.moderationStatus
         });
         
-        let photoPath = userData.photoId ? `photos/${userData.photoId}` : null;
-        let processedPhotoPath = userData.processedPhotoId ? `processed/${userData.processedPhotoId}` : null;
+        // <Jun Kai start> a name with a folder part or ".." is not saved, so no later delete or download can leave the uploads folder
+        let photoPath = plainName(userData.photoId) ? `photos/${plainName(userData.photoId)}` : null;
+        let processedPhotoPath = plainName(userData.processedPhotoId) ? `processed/${plainName(userData.processedPhotoId)}` : null;
+        // <Jun Kai end>
         
         db.run(
             `INSERT INTO feedback (user_id, comment, metadata, photo_path, processed_photo_path, data_retention, created_at) 
@@ -1377,17 +1409,19 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                 }
                 
                 const feedbackId = this.lastID;
-                console.log(`✅ Saved feedback with ID: ${feedbackId}, Retention: ${retention}, Pledge: ${userData.pledge ? 'Yes (' + userData.pledge.length + ' chars)' : 'No'}`);
-                console.log(`Raw Photo Path: ${photoPath}`);
-                console.log(`Processed Photo Path: ${processedPhotoPath}`);
+                console.log(`✅ Saved feedback with ID: ${forLog(feedbackId)}, Retention: ${forLog(retention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`); // <Jun Kai/>
+                console.debug(`Raw Photo Path: ${forLog(photoPath)}`); // <Jun Kai/>
+                console.debug(`Processed Photo Path: ${forLog(processedPhotoPath)}`); // <Jun Kai/>
                 
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
                     if (error) {
                         console.log('⚠️ Some answers could not be saved');
                     }
-                    console.log(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
-                    console.log(`📝 Pledge: ${userData.pledge ? userData.pledge.substring(0, 50) + '...' : 'None'}`);
-                    console.log(`📅 Retention: ${retention}`);
+                    console.debug(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
+                    console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.substring(0, 50)) + '...' : 'None'}`); // <Jun Kai/>
+                    console.debug(`📅 Retention: ${retention}`);
+                    // The tree screens show the new leaf at once (features/tree/liveEvents.js).
+                    try { require('../tree/routes').nudgeTreeScreens(); } catch (nudgeError) { console.warn('Tree screens not told of the new feedback:', nudgeError.message); }
                     callback(null, { userId, feedbackId });
                 });
             }
@@ -1397,7 +1431,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
     // Save question answers (nested)
     function saveQuestionAnswers(userId, feedbackId, userData, callback) {
         const getQuestionsQuery = 'SELECT id, question_type FROM questions WHERE is_active = 1';
-        console.log('📝 Saving answers for feedback:', feedbackId);
+        console.debug('📝 Saving answers for feedback:', feedbackId);
         
         db.all(getQuestionsQuery, [], (err, questions) => {
             if (err || !questions || questions.length === 0) {
@@ -1405,7 +1439,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                 return callback(null);
             }
             
-            console.log(`📋 Saving ${questions.length} answers in parallel...`);
+            console.debug(`📋 Saving ${questions.length} answers in parallel...`);
             
             const insertPromises = questions.map(question => {
                 let answerValue = userData.answers?.[question.id] || userData[`q${question.id}`];
@@ -1420,7 +1454,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                                     console.error(`❌ Q${question.id}:`, err.message);
                                     reject(err);
                                 } else {
-                                    console.log(`✅ Q${question.id} saved`);
+                                    console.debug(`✅ Q${question.id} saved`);
                                     resolve();
                                 }
                             }
@@ -1432,7 +1466,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
             
             Promise.allSettled(insertPromises).then(results => {
                 const saved = results.filter(r => r.status === 'fulfilled').length;
-                console.log(`📊 Saved ${saved}/${questions.length} answers`);
+                console.debug(`📊 Saved ${saved}/${questions.length} answers`);
                 callback(null);
             });
         });
@@ -1445,7 +1479,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
 // ==================== 6. OVERLAY MANAGEMENT ROUTES ====================
 // Get all overlays for theme selection in feedback form
 router.get('/overlays', (req, res) => {
-    console.log('🎨 Fetching overlay data for feedback form...');
+    console.debug('🎨 Fetching overlay data for feedback form...');
     
     // First, check if the overlays table exists
     const tableCheckQuery = `
@@ -1496,7 +1530,7 @@ router.get('/overlays', (req, res) => {
                 });
             }
             
-            console.log(`✅ Found ${rows.length} overlays for feedback form`);
+            console.debug(`✅ Found ${rows.length} overlays for feedback form`);
             
             res.json({
                 success: true,
@@ -1583,7 +1617,7 @@ router.get('/', (req, res) => {
             questions: 'GET /api/feedback/questions',
             submit: 'POST /api/feedback/submit-feedback',
             sendEmail: 'POST /api/feedback/send-email',
-            testEmail: 'GET /api/feedback/test-email',
+            testEmail: 'POST /api/feedback/test-email',
             getFeedback: 'GET /api/feedback/feedback',
             getArchive: 'GET /api/feedback/archive',
             updateArchiveStatus: 'POST /api/feedback/archive/update-status',
@@ -1596,7 +1630,7 @@ router.get('/', (req, res) => {
 
 // Get countdown timer setting for photo capture (DONE BY BERNISSA)
 router.get('/countdown-timer', (req, res) => {
-    console.log('⏱️ Fetching countdown timer setting for feedback form...');
+    console.debug('⏱️ Fetching countdown timer setting for feedback form...');
     
     const query = `
         SELECT countdown_seconds
@@ -1617,7 +1651,7 @@ router.get('/countdown-timer', (req, res) => {
         const seconds = row?.countdown_seconds;
         const safeSeconds = Number.isInteger(seconds) && seconds >= 0 ? seconds : 3;
         
-        console.log(`✅ Countdown timer setting: ${safeSeconds} seconds`);
+        console.debug(`✅ Countdown timer setting: ${safeSeconds} seconds`);
         
         res.json({
             success: true,

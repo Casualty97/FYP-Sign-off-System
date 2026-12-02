@@ -5,7 +5,7 @@ Everything below is written for Windows with PowerShell, VS Code and GitHub.
 
 ## 1. What the system is
 
-A kiosk for the RP ESG Centre. Visitors use a tablet to give feedback, make a pledge and take a photo, then get an
+A kiosk for the RP Xperience Centre. Visitors use a tablet to give feedback, make a pledge and take a photo, then get an
 email. A big wall screen shows the digital tree and the pulse page. Staff manage all of it on the admin page.
 
 It is a plain Node.js app: Express for the server, MySQL 8.4 for the data, and normal HTML, CSS and JavaScript for
@@ -21,8 +21,8 @@ the pages (no React, no build step). What you write is what the browser runs.
 | Android tablets on the same Wi-Fi | Chrome, opened on the feedback page through the QR code | `https://<pc-ip>:3000/feedback` |
 | Any laptop | the admin page | `https://<pc-ip>:3000/admin` |
 
-The PC hibernates at night and wakes in the morning by itself (Server Schedule page, automatic mode). On your own
-laptop that automation must be off (see the `.env` step below) or your laptop will hibernate on you.
+The Server Schedule policies decide when the kiosk runs (automatic mode); putting the PC itself to sleep at night and
+waking it is the system-level part of Role 4. On your own laptop keep the automation off (see the `.env` step below).
 
 ## 3. How a request travels through the code
 
@@ -80,6 +80,16 @@ additively and you tell Jun Kai. Your own folders are yours.
   already have the copy, delete that file in `backend/data/` and start again to get the new defaults.
 - `backend/.env` is yours and never committed. Copy it from `backend/.env.example`.
 - Visitor photos (`uploads/`), logs and the analysis cache are never committed either. `.gitignore` and CI block them.
+- The HTTPS certificate in `backend/certs/` is made on each PC at the first start (`backend/core/httpsCert.js`) and
+  is never committed, so its key stays on that PC. It names `localhost`, `127.0.0.1` and the PC's network addresses,
+  and the server replaces it by itself when it is about to run out. A browser warns about it until the PC trusts it.
+  To trust it on your own Windows PC, start the server and run `npm run cert:trust` (Windows asks before each change).
+  It also takes away the certificate that was in the repo until Dec 2026, whose key is public, so never trust that one
+  by hand. Then close every Chrome window and open https://localhost:3000/admin again: the warning is gone and Chrome
+  keeps the 3D tree files between visits. `npm run cert:show` says what the certificate names and whether this PC
+  trusts it, and `npm run cert:untrust` takes the trust away. `npm run cert:renew` makes a new certificate, for example
+  after the PC moved to another network; restart the server and run `npm run cert:trust` again after it. Tablets and
+  other PCs still show the warning once, and it is clicked through as before.
 
 ## 6. The database
 
@@ -104,7 +114,16 @@ additively and you tell Jun Kai. Your own folders are yours.
    cd FYP-Sign-off-System
    npm ci
    ```
-3. Create the database (it asks for your MySQL root password, and it drops `dp_kiosk_db` if it exists):
+3. Quickest way (Windows): run the installer. It checks the programs, runs `npm ci`, fills the empty keys of
+   `backend\.env` (`ENCRYPTION_KEY`, `SESSION_SECRET`, `KIOSK_AUTOMATION=off`), creates the database if it is
+   missing (asking once for the MySQL root password) and applies the migrations. It never drops a table, so it is safe
+   to run again. Then skip to `node startAll.js` in step 5. Details: [docs/features/install.md](features/install.md).
+   ```powershell
+   .\install.cmd -Role Laptop
+   .\install.cmd -Check
+   ```
+   The manual way (the rest of step 3, then steps 4 and 5) does the same by hand.
+   Create the database (it asks for your MySQL root password, and it drops `dp_kiosk_db` if it exists):
    ```powershell
    node scripts/setup/Datastore_Assembly.js
    ```
@@ -116,13 +135,15 @@ additively and you tell Jun Kai. Your own folders are yours.
    Open `backend\.env` in VS Code and fill in: `ENCRYPTION_KEY=` the 64-character value the command printed,
    `SESSION_SECRET=` any random text, and `KIOSK_AUTOMATION=off` (important on a laptop). Leave the rest.
    The terminal only shows startup lines, real actions, warnings and errors; add `LOG_LEVEL=debug` to see every
-   request while you debug.
+   request while you debug. When you add a log line, use `console.debug` for anything that prints each time a page
+   loads or asks for data, and `console.log` only for one line per real action (a visit saved, an email sent).
 5. Apply the migrations and start:
    ```powershell
    npm run db:migrate
    node startAll.js
    ```
-   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed), log in with
+   Open https://localhost:3000/admin, click through the certificate warning (it is self-signed, section 5 says how
+   to trust it on your own PC), log in with
    `systemadmin` / `SystemAdmin123!`. The tablet page is https://localhost:3000/feedback. Ctrl+C stops both servers.
 6. Check that everything passes on your machine before you change anything:
    ```powershell
@@ -155,7 +176,7 @@ git switch -c feat/short-name        # or fix/short-name
 Work in your own feature folder. Then:
 
 ```powershell
-npm run check               # lint + contracts, fix every error (never hide one)
+npm run check               # lint, contracts and unit tests, fix every error (never hide one)
 npm run smoke               # boots both servers and checks the routes (MySQL must be running)
 git add .
 git commit -m "feat(feedback): rating resets between visitors"
@@ -185,22 +206,25 @@ Two labels exist for special cases: `big-change` for a PR over 1500 changed line
 |---|---|---|
 | pr-rules | PR title format, forbidden files (photos, `.env`, logs), size label | fix the title or remove the file |
 | secret-scan | gitleaks on the new commits | remove the secret, rotate it if it was real |
-| static | `node --check`, ESLint errors, the contract checks (below) | run `npm run check` locally and fix |
+| static | `node --check`, ESLint errors, the contract checks (below) and the unit tests | run `npm run check` locally and fix |
 | smoke (Ubuntu and Windows) | fresh MySQL 8.4, migrations, boots both servers, hits the routes, submits one feedback, then archives and deletes the records it seeded (`--archive`) | run `npm run smoke` locally; read the server log in the job artifacts |
+| dependency-audit | `npm audit`: a high or critical problem in a package fails it | update the package, or say in the PR why it cannot be updated yet |
+| code-scan | CodeQL on the JavaScript and the workflow files | open the finding on the Security tab and fix the code |
+| app-scan | starts both servers and scans the pages that need no sign in for web security problems | fix what it lists, then run it again |
+| package | builds the offline install package on Windows and installs, updates and uninstalls it | read the step that failed in the job log; `docs/features/command-line-install.md` explains each step |
 | ci-summary | the one required check | green when all of the above are |
 
 The contract checks catch the mistakes that are easy to make in a page with shared scope: every `fetch('/api/...')`
 points to a route that exists, every `onclick="..."` names a function that exists, every `getElementById('...')`
 has a matching element, no function is declared twice across the admin page, every `process.env.X` is listed in
-`.env.example`, every table name exists in `schema.sql` or a migration, CDN scripts are pinned to a version, and the
-route table matches `tests/contracts/routes.snapshot.txt`. After adding or renaming a route run
+`.env.example`, every table name exists in `schema.sql` or a migration, CDN scripts are pinned to a version, every
+route in `backend/features/admin/routes.js` and every `/admin` route in `backend/features/pledgeboard/routes.js`
+starts with a sign-in check (`auth.requireAuth`, or `auth.requireAuth, auth.requireAdmin` for system admins only),
+and the route table matches
+`tests/contracts/routes.snapshot.txt`. After adding or renaming a route run
 `npm run routes:update` and commit the snapshot with your change, and add a line for it in `tests/smoke.js`.
 
 Fix problems, never silence them (no `eslint-disable`, no skipping a check). If a check is wrong, say so in the PR.
-
-After every push to main, the "Sync zihan" workflow (`.github/workflows/sync-zihan.yml`) merges main into the `zihan`
-branch. It only pushes when git merges cleanly and Zihan's changes stay byte-for-byte the same, then runs CI on
-that branch. On a conflict it stops with an error in the Actions tab, and the merge is done by hand.
 
 ## 11. House rules for code
 
@@ -251,6 +275,6 @@ true for your feature; nobody else will.
 
 - push to `main` (always a branch and a PR);
 - edit `database/schema.sql` (write a migration);
-- set `KIOSK_AUTOMATION=on` on a laptop and switch the Server Schedule page to automatic mode (it hibernates the machine);
+- press Stop and hibernate on the Server Schedule page of your laptop's copy (it hibernates the machine);
 - commit `backend/.env`, `backend/data/`, `uploads/`, `logs/`;
 - change another role's folder without telling the owner.
