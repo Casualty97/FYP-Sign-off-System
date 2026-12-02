@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Google search results</title>
+    <style>
+        body { margin: 0; background: #fff; color: #24473d; font: 14px/1.45 system-ui, sans-serif; }
+        #status { margin: 8px 10px; }
+    </style>
+</head>
+<body>
+    <p id="status" role="status">Loading Google results…</p>
+    <div id="results"></div>
+    <script>
+        const parameters = new URLSearchParams(location.search);
+        const engine = parameters.get('cx') || '';
+        const query = (parameters.get('q') || '').trim().slice(0, 300);
+        const statusLine = document.getElementById('status');
+        if (!/^[a-z\d_-]{1,64}(?::[a-z\d_-]{1,64})?$/i.test(engine) || !query) {
+            statusLine.textContent = 'Set a public Google engine ID in Wall studio and submit a search.';
+        } else {
+            function unavailable() {
+                statusLine.textContent = 'Google search could not load. Check the connection and the engine ID in Wall studio.';
+            }
+            const timer = setTimeout(unavailable, 15000);
+            window.__gcse = {parsetags: 'explicit', callback() {
+                clearTimeout(timer);
+                try {
+                    const element = window.google.search.cse.element;
+                    element.render({div: 'results', tag: 'searchresults-only', gname: 'wall', attributes: {
+                        linkTarget: '_self', autoSearchOnLoad: false, enableHistory: false, mobileLayout: 'disabled'
+                    }});
+                    element.getElement('wall').execute(query);
+                    statusLine.hidden = true;
+                } catch { unavailable(); }
+            }};
+            const script = document.createElement('script');
+            script.async = true;
+            script.src = 'https://cse.google.com/cse.js?cx=' + encodeURIComponent(engine);
+            script.onerror = () => { clearTimeout(timer); unavailable(); };
+            document.head.append(script);
+        }
+    </script>
+</body>
+</html>

@@ -1526,7 +1526,7 @@ async function loadTreeTitleSettings() {
     // Show the settings of the tree that is live (admin/js/tree3d.js).
     if (displayModeSelect && typeof showTreeSettingsForMode === 'function') showTreeSettingsForMode(displayModeSelect.value);
     if (settings) {
-        document.getElementById('param-showTitleBox').checked = settings.showTitleBox ?? true;
+        document.getElementById('param-showTitleBox').checked = tree.showTitleBox ?? settings.showTitleBox ?? true;
         document.getElementById('param-titleText').value = settings.titleText || '🌳 RP Xperience Centre Digital Tree';
         document.getElementById('param-subtitleText').value = settings.subtitleText || 'Growing with every visitor\'s contribution this year';
         document.getElementById('param-titleOpacity').value = settings.opacity ?? 0.25;

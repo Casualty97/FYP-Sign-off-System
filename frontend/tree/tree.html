@@ -23,13 +23,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RP Xperience Centre Digital Tree</title>
-    <link rel="stylesheet" href="/tree/tree.css?v=badge-colors-20260716-4">
+    <link rel="stylesheet" href="/tree/tree.css?v=element-picker-1">
+    <link rel="stylesheet" href="/tree/position-demo.css?v=wall-panels-1">
     <script src="/tree/preview-draft.js"></script><!-- <Jun Kai/> only in the admin's Tree Settings preview (?draft=1) -->
-    <script src="/tree/tree.js?v=badge-colors-20260716-4" defer></script>
+    <script src="/tree/wall-cards.js" defer></script>
+    <script src="/tree/wall-search.js?v=wall-panels-1" defer></script>
+    <script src="/tree/composition.js?v=wall-panels-1" defer></script>
+    <script src="/tree/tree.js?v=wall-panels-1" defer></script>
 </head>
 <body>
+    <section id="tree-pulse-title" class="pulse-title-positioned" data-display-title="pulseTitle" aria-label="Live School Pulse" hidden>
+        <small>Live School Pulse</small>
+        <h2>Republic Polytechnic ESG Impact</h2>
+    </section>
     <div id="treeContainer">
-        <div class="tree-title">
+        <div class="tree-title" data-display-title="treeTitle">
             <h1 id="treeTitle">🌳 RP Xperience Centre Digital Tree</h1>
             <p id="treeSubtitle">Growing with every visitor's contribution this year</p>
         </div>

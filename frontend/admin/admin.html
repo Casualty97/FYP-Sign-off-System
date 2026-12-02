@@ -115,10 +115,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RP Xperience Centre Sign-Off · Administration</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310b981'/%3E%3Cpath d='M22.5 9.5c-6.5 0-11 3.6-11 9.2 0 .8.1 1.5.3 2.2 1.6-3.1 4.4-5.4 8.2-6.6-3.3 2-5.6 4.8-6.9 8.4 1.1.5 2.4.8 3.7.8 5.6 0 8.2-5.2 8.2-11.6 0-.8-.1-1.6-.2-2.4h-2.3z' fill='%23fff'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="/admin/admin.css">
+    <link rel="stylesheet" href="/admin/admin.css?v=asset-range-alarm-2">
     <!-- <Jun Kai start> Light / Dark mode: runs before the page is drawn, so a dark page never flashes white -->
     <script src="/admin/js/colorScheme.js"></script>
     <!-- <Jun Kai end> -->
+    <link rel="stylesheet" href="/tree/position-demo.css?v=wall-panels-1">
 
     <!-- <Jun Kai start> the published Chart.js file with its hash: the browser refuses it if the CDN ever sends anything else -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js" integrity="sha256-Mh46P6mNpKqpV9EL5Xy7UU3gmJ7tj51ya10FkCzQGQQ=" crossorigin="anonymous"></script>
@@ -874,6 +875,50 @@
                     </div>
 
                     <div id="tree-elements-tab" class="tree-tab-content active">
+                        <div class="tree-adjustment-section">
+                            <div class="wall-heading">
+                                <h3>Wall studio</h3>
+                                <div class="tree-position-actions">
+                                    <a class="ui-btn ui-btn-secondary" href="/tree" target="_blank" rel="noopener">Open saved wall ↗</a>
+                                    <button type="button" class="ui-btn" id="save-tree-position" disabled>Save layout</button>
+                                </div>
+                            </div>
+                            <div class="wall-layout-editor">
+                                <div class="wall-workspace">
+                                    <div class="wall-toolbar"><strong>Wall preview</strong><div>
+                                        <button type="button" id="wall-arrange" disabled>Tile items</button>
+                                    </div></div>
+                                    <div id="wall-preview" class="wall-stage editing" aria-label="Editable wall"></div>
+                                    <div class="wall-inspector">
+                                        <label for="wall-selection">Selected item</label><select id="wall-selection"></select>
+                                        <button type="button" id="wall-remove" disabled>Remove</button>
+                                    </div>
+                                    <p class="wall-hint">Use the activities right in the preview. Drag the dotted handle to move a box or its corner to resize. Focus either handle to use the arrow keys.</p>
+                                </div>
+                                <aside class="wall-library" aria-label="Activity library">
+                                    <h4>Add to wall</h4>
+                                    <fieldset id="wall-library" disabled>
+                                        <legend class="wall-sr">Activities</legend>
+                                        <div id="wall-activities"></div>
+                                        <details><summary>Image and audio files</summary><div id="wall-media"></div>
+                                            <form id="wall-media-form" hidden>
+                                                <label for="wall-source" id="wall-source-label">File address</label>
+                                                <input id="wall-source" required placeholder="https://… or /assets/…">
+                                                <button id="wall-add" type="submit">Add file</button>
+                                            </form>
+                                        </details>
+                                        <details class="wall-search-setup"><summary>Google search setup</summary>
+                                            <label for="wall-engine-id">Public search engine ID (cx)</label>
+                                            <input id="wall-engine-id" type="text" autocomplete="off" spellcheck="false" maxlength="129" aria-describedby="wall-engine-help">
+                                            <p id="wall-engine-help">Enter your Google Programmable Search engine ID to search its sites. Leave blank for Wikipedia.</p>
+                                            <a href="https://support.google.com/programmable-search/answer/12499034" target="_blank" rel="noopener noreferrer">Find your engine ID ↗</a>
+                                        </details>
+                                    </fieldset>
+                                </aside>
+                            </div>
+                            <p id="tree-position-status" role="status"></p>
+                        </div>
+
                         <div class="tree-adjustment-section" data-treeadj-fold="tree-display">
                             <div class="section-header">
                                 <h3>Tree Display</h3>
@@ -1179,6 +1224,7 @@
                                             <option value="bottom-left">Bottom Left</option>
                                             <option value="bottom-center">Bottom Center</option>
                                             <option value="bottom-right">Bottom Right</option>
+                                            <option value="custom">Canvas Position</option>
                                         </select>
                                     </div>
 
@@ -2283,6 +2329,49 @@
                             </div>
                         </div>
 
+                        <details class="ui-card asset-settings">
+                            <summary>Detection settings <span class="ui-help" id="asset-settings-summary">Loading settings...</span></summary>
+                            <div class="ui-card-body">
+                                <p class="ui-help">Changes apply to all registered assets when saved and remain active after a restart.</p>
+                                <form id="asset-settings-form" onsubmit="saveAssetSettings(event)" oninput="markAssetSettingsDirty(event)">
+                                    <div class="ui-form-grid">
+                                        <div class="ui-field ui-field-wide">
+                                            <label class="ui-label" for="asset-settings-preset">Example preset</label>
+                                            <select class="ui-select" id="asset-settings-preset" onchange="applyAssetSettingsPreset()" disabled>
+                                                <option value="custom">Custom settings</option>
+                                                <option value="strict">Stronger signal required (-60 dBm / 3s)</option>
+                                                <option value="balanced">Balanced example (-75 dBm / 5s)</option>
+                                                <option value="tolerant">Weaker signals allowed (-85 dBm / 10s)</option>
+                                            </select>
+                                            <span class="ui-help">Presets fill the fields below. Calibrate them at the venue, then click Save settings.</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="asset-settings-threshold">Signal threshold (dBm)</label>
+                                            <input class="ui-input" id="asset-settings-threshold" type="number" min="-127" max="0" step="1" required disabled aria-describedby="asset-threshold-help">
+                                            <span class="ui-help" id="asset-threshold-help">Less negative values require a stronger signal: -60 is stricter than -75. This is not a distance in metres.</span>
+                                        </div>
+                                        <div class="ui-field">
+                                            <label class="ui-label" for="asset-settings-timeout">Detection timeout (seconds)</label>
+                                            <input class="ui-input" id="asset-settings-timeout" type="number" min="1" max="600" step="any" required disabled aria-describedby="asset-timeout-help">
+                                            <span class="ui-help" id="asset-timeout-help">Wait 1 to 600 seconds after the last signal. Shorter timeouts react faster but can trigger between advertisements.</span>
+                                        </div>
+                                    </div>
+                                    <label class="ui-label">
+                                        <input type="checkbox" id="asset-alert-enabled" disabled>
+                                        Enable out-of-range alerts
+                                    </label>
+                                    <p class="ui-help">Keep Assets open to hear weak-signal alerts. When advertisements stop, the device goes quiet after the detection timeout.</p>
+                                    <div class="asset-settings-actions">
+                                        <button class="ui-btn ui-btn-primary" id="asset-settings-save" type="submit" disabled>Save settings</button>
+                                        <button class="ui-btn ui-btn-secondary" id="asset-settings-undo" type="button" onclick="resetAssetSettingsForm()" disabled>Undo edits</button>
+                                        <button class="ui-btn ui-btn-secondary" type="button" onclick="testAssetAlertSound()">Test beep</button>
+                                    </div>
+                                    <p class="ui-help asset-settings-message" id="asset-settings-message" role="status" aria-live="polite"></p>
+                                    <p class="ui-help" id="asset-alert-sound-status" role="status"></p>
+                                </form>
+                            </div>
+                        </details>
+
                         <div class="asset-summary" id="asset-summary">
                             <div class="asset-summary-card">
                                 <span>Total Assets</span>
@@ -2302,6 +2391,13 @@
                         </div>
 
                         <p id="asset-scanner-status" role="status">Loading scanner status...</p>
+                        <p id="asset-monitoring-status"></p>
+                        <dialog id="asset-range-alert" role="alertdialog" aria-labelledby="asset-range-heading" aria-describedby="asset-range-devices">
+                            <h2 id="asset-range-heading">Tablet out of range</h2>
+                            <p id="asset-range-devices" aria-live="polite"></p>
+                            <p>The alarm clears when each listed tablet has a stable signal or its advertisements time out.</p>
+                            <button id="asset-alarm-unlock" type="button" class="ui-btn ui-btn-primary" onclick="enableAssetAlertSound()">Enable alarm sound</button>
+                        </dialog>
                         <div class="asset-grid" id="asset-grid">
                             <div class="asset-empty-state">Loading assets...</div>
                         </div>
@@ -5526,11 +5622,14 @@
     <script src="/admin/js/questions.js"></script>
     <script src="/admin/js/dataExport.js"></script>
     <script src="/admin/js/feedbackDeletion.js"></script>
-    <script src="/admin/js/navigation.js"></script>
+    <script src="/admin/js/navigation.js?v=asset-alarm-5"></script>
     <!-- <Jun Kai start> the sidebar: folding groups, page search, pages per role -->
     <script src="/admin/js/sidebar.js"></script>
     <!-- <Jun Kai end> -->
-    <script src="/admin/js/tree.js"></script>
+    <script src="/admin/js/tree.js?v=wall-composer"></script>
+    <script src="/tree/wall-search.js?v=wall-panels-1"></script>
+    <script src="/tree/composition.js?v=wall-panels-1"></script>
+    <script src="/admin/js/wall-editor.js?v=wall-panels-1"></script>
     <script src="/admin/js/tree3d.js"></script>
     <script src="/admin/js/treeAdjustment.js"></script><!-- <Jun Kai/> Tree Settings B: folds and the preview -->
     <script src="/admin/js/passwordReset.js"></script><!-- <Jun Kai/> a forgotten password (the login card); before init.js -->

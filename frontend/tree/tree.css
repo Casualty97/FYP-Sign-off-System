@@ -86,7 +86,8 @@ body.tree-fixed-shape {
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    width: 2200px;
+    width: min(100vw, var(--tree-fit-width, 175vh));
+    max-height: 100vh;
     height: auto;
     z-index: 1;
 }
@@ -101,7 +102,8 @@ body.tree-fixed-shape {
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    width: 2200px;
+    width: min(100vw, var(--tree-fit-width, 175vh));
+    max-height: 100vh;
     height: auto;
     z-index: 0;
 
@@ -111,7 +113,10 @@ body.tree-fixed-shape {
 }
 
 #treeImageLeaves.stage-leaves-upward {
-    transform: translate(-50%, calc(-50% - 28px * var(--tree-screen-scale, 1)));
+    transform: translate(-50%, -51.9%);
+    /* main uses this line instead, so the leaves move with the screen size:
+       transform: translate(-50%, calc(-50% - 28px * var(--tree-screen-scale, 1)));
+       keep one of the two before this branch merges into main */
 }
 
 /* The tree's size on this screen: tree.js layoutTreePictures sets both pictures' width so the designed view fits
@@ -721,6 +726,7 @@ body.tree-from-3d #treeImageLeaves.stage-leaves-upward {
    TITLE
    ========================= */
 .tree-title {
+    width: max-content;
     position: absolute;
     top: 20px;
     left: 50%;
@@ -746,14 +752,14 @@ body.tree-from-3d #treeImageLeaves.stage-leaves-upward {
 
 .tree-title h1 {
     color: #18392b;
-    font-size: 2em;
+    font-size: min(30px, calc(1.75 * var(--wall-unit)));
     margin: 0;
 }
 
 .tree-title p {
     color: #FFFFFF;
-    margin: 5px 0 0 0;
-    font-size: 1em;
+    margin: min(5px, calc(.3 * var(--wall-unit))) 0 0;
+    font-size: min(15px, calc(0.95 * var(--wall-unit)));
 }
 
 /* =========================
@@ -1160,23 +1166,12 @@ body.tree-from-3d #treeImageLeaves.stage-leaves-upward {
 }
 
 @media (max-width: 760px) {
-    .tree-title {
-        top: 12px;
-        width: min(92vw, 360px);
-        padding: 12px 16px;
-    }
-
-    .tree-title h1 {
-        font-size: 1.4em;
-    }
-
-    .tree-title p {
-        font-size: 0.88em;
-    }
-
     .year-review-toggle {
         right: 12px;
         bottom: 12px;
+        min-height: 26px;
+        padding: 0 9px;
+        font-size: 11px;
     }
 
     .tree-demo-controls {
