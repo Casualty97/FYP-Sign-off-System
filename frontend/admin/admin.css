@@ -9941,6 +9941,12 @@ button.treeadj-fold-toggle:focus-visible { outline: 2px solid var(--l3-focus, #2
 /* <Jun Kai start> Tree Settings with tabs (like Kiosk Settings): the wall bar, the tab bar (Kiosk Settings'
    .pa-steps), one tab's sections at a time as plain cards, and one Save bar (.pa-savebar) under them. */
 #tree-adjustment-page.treeadj-tabbed .treeadj-fold.treeadj-off { display: none !important; }
+/* Ryan's Wall studio is a tab of its own: hidden on the other tabs, and full width on its tab because it has its own
+   wall preview and Save layout button. The Save bar only shows there while a tree setting is not saved. */
+#tree-adjustment-page.treeadj-tabbed [data-treeadj-fold="wall"].treeadj-off { display: none !important; }
+#tree-adjustment-page.treeadj-on-wall .treeadj-layout { grid-template-columns: minmax(0, 1fr); }
+#tree-adjustment-page.treeadj-on-wall .treeadj-preview { display: none; }
+#tree-adjustment-page.treeadj-on-wall .treeadj-savebar:has(#treeadj-bar-tag[hidden]) { display: none; }
 /* anything marked hidden on this page stays hidden (a kit display rule beat the attribute before, see #99) */
 #tree-adjustment-page [hidden] { display: none !important; }
 /* a tab's values on one line, cut with "..." */

@@ -252,6 +252,15 @@ const TREEADJ_FOLDS = {
         kinds: ['3d'],
         values: () => treeAdj3dValues('title3d'),
         summary: () => (treeAdjChecked('tree3d-showTitleBox') ? `Shown: ${(treeAdjValue('tree3d-titleText') || '').trim()}` : 'Hidden')
+    },
+    // Ryan's Wall studio gets its own tab; it saves with its own Save layout button, so it adds no values here
+    wall: {
+        kinds: ['2d'],
+        values: () => ({}),
+        summary: () => {
+            const boxes = document.querySelectorAll('#wall-selection option').length;
+            return boxes === 1 ? '1 box' : `${boxes} boxes`;
+        }
     }
 };
 
@@ -374,12 +383,12 @@ const TREEADJ_REPLACED = /^(saveTreeParameters|saveTreeTitleSettings|saveParamet
 // sections at a time. The 2D/3D choice on top becomes "The wall shows" with the tree being edited beside it.
 const TREEADJ_TABS = {
     '2d': [['tree', 'Tree', ['tree-display']], ['background', 'Background', ['background']], ['leaves', 'Leaves', ['leaf', 'vip-leaf']],
-        ['title', 'Title box', ['title-box']], ['motion', 'Leaf motion', ['canopy']]],
+        ['title', 'Title box', ['title-box']], ['motion', 'Leaf motion', ['canopy']], ['wall', 'Wall', ['wall']]],
     '3d': [['growth', 'Growth', ['stage3d']], ['area', 'Leaf area', ['visual3d']], ['scene', 'Scene', ['scene3d']], ['view', 'View & zoom', ['view3d']],
         ['leaves3d', 'Leaves', ['leaf3d']], ['vip3d', 'VIP leaves', ['vip3d']], ['title3d', 'Title box', ['title3d']]]
 };
 const TREEADJ_TITLES = { 'tree-display': 'Tree', background: 'Background', leaf: 'Visitor leaf', 'vip-leaf': 'VIP leaf', 'title-box': 'Title box', canopy: 'Leaf motion and badge colours',
-    stage3d: 'Growth stage', visual3d: 'Leaf area and motion', scene3d: 'Scene', view3d: 'View and zoom', leaf3d: 'Leaves', vip3d: 'VIP leaves', title3d: 'Title box' };
+    stage3d: 'Growth stage', visual3d: 'Leaf area and motion', scene3d: 'Scene', view3d: 'View and zoom', leaf3d: 'Leaves', vip3d: 'VIP leaves', title3d: 'Title box', wall: 'Wall studio' };
 let treeAdjTab = { '2d': null, '3d': null };
 try { treeAdjTab = { ...treeAdjTab, ...(JSON.parse(localStorage.getItem('treeAdjTab') || '{}') || {}) }; } catch { /* the first tab then */ }
 
@@ -584,7 +593,8 @@ function treeAdjRenderTabs() {
         const summary = folds.map((fold) => { try { return TREEADJ_FOLDS[fold].summary(); } catch { return ''; } }).filter(Boolean).join(' · ');
         const small = button.querySelector('small');
         if (small.textContent !== summary) small.textContent = summary;
-        const changed = folds.some((fold) => treeAdjChangesNow[fold]);
+        // the Wall tab: a moved box shows until Ryan's Save layout (his button is enabled while the layout is not saved)
+        const changed = folds.some((fold) => treeAdjChangesNow[fold]) || (folds.includes('wall') && treeAdjEl('save-tree-position')?.disabled === false);
         button.querySelector('.treeadj-tab-dot').hidden = !changed;
         button.querySelector('.treeadj-tab-flag').hidden = !changed;
     });
@@ -605,6 +615,8 @@ function treeAdjShowTab(key) {
     document.querySelectorAll('#tree-adjustment-page [data-treeadj-fold]').forEach((section) => {
         section.classList.toggle('treeadj-off', section.dataset.treeadjFold === 'display' || !tab[2].includes(section.dataset.treeadjFold));
     });
+    // the Wall studio has its own wall preview, so it takes the full width without the tree preview beside it
+    treeAdjEl('tree-adjustment-page')?.classList.toggle('treeadj-on-wall', tab[0] === 'wall');
 }
 
 // the bar on top: which tree the wall shows, which one is being edited, and the way to put the edited one on the wall
