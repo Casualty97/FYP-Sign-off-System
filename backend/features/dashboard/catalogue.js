@@ -16,7 +16,8 @@ const GROUPS = [
     { key: 'shortcuts', label: 'Shortcuts' }
 ];
 
-// hasRange: the widget keeps a period of its own
+// hasRange: the widget keeps a period of its own. roles: only these roles may have the widget, because the route its
+// numbers come from lets no other role in (a type without roles is for every signed in role)
 const TYPES = [
     { type: 'today', name: 'Feedback today', group: 'visitors', sizes: ['S', 'M'], defaultSize: 'S' },
     { type: 'month', name: 'This month', group: 'visitors', sizes: ['S', 'M'], defaultSize: 'S' },

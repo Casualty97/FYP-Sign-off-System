@@ -10,23 +10,26 @@ const layout = require('./layout');
 const router = express.Router();
 
 const userKey = (req) => (req.session && req.session.user && req.session.user.id) || 'anonymous';
+const roleOf = (req) => (req.session && req.session.user && req.session.user.role) || '';
 
-// GET /api/admin/dashboard/layout  this admin's widgets in their order, and every widget there is to choose from
+// GET /api/admin/dashboard/layout  this admin's widgets in their order, and every widget their role may choose from
 router.get('/layout', auth.requireAuth, (req, res) => {
     res.set('Cache-Control', 'no-store');
+    const role = roleOf(req);
     res.json({
         success: true,
-        layout: layout.layoutFor(userKey(req)),
-        standard: catalogue.STANDARD,
+        layout: layout.layoutFor(userKey(req), role),
+        standard: layout.standardFor(role),
         maxItems: layout.MAX_ITEMS,
-        catalogue: { sizes: catalogue.SIZES, ranges: catalogue.RANGES, groups: catalogue.GROUPS, types: catalogue.TYPES }
+        catalogue: { sizes: catalogue.SIZES, ranges: catalogue.RANGES, groups: catalogue.GROUPS, types: layout.typesFor(role) }
     });
 });
 
-// PUT /api/admin/dashboard/layout  { layout: [{ type, size, range }, ...] }  answers with the layout as it was saved
+// PUT /api/admin/dashboard/layout  { layout: [{ type, size, range }, ...] }  answers with the layout as it was saved,
+// without the widgets this role may not have
 router.put('/layout', auth.requireAuth, (req, res) => {
     try {
-        const saved = layout.save(userKey(req), (req.body || {}).layout);
+        const saved = layout.save(userKey(req), (req.body || {}).layout, roleOf(req));
         if (!saved) return res.status(400).json({ success: false, error: `layout must be a list of at most ${layout.MAX_ITEMS} widgets` });
         res.json({ success: true, layout: saved });
     } catch (error) {

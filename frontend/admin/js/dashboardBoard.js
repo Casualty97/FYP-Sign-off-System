@@ -81,7 +81,7 @@ const dashboardBoard = (function () {
     function numbers(again) {
         const names = ['alerts'];
         items.forEach((it) => names.push(...W.needsOf(it)));
-        if (galleryOpen) Object.keys(types).forEach((type) => names.push(...W.needsOf({ type: type, size: types[type].defaultSize })));
+        if (galleryOpen) offered().forEach((type) => names.push(...W.needsOf({ type: type, size: types[type].defaultSize })));
         if (again) live.forEach((st) => { st.sig = ''; });
         return W.load(names, again).then(() => {
             // the time under the title is the time of a full load: the first one, Refresh, or the Dashboard opened again
@@ -625,8 +625,13 @@ const dashboardBoard = (function () {
         page.classList.remove('wg-gallery-open');
         gallery.setAttribute('inert', '');
     }
+    // The widgets the gallery offers: the server sends only the types this role may have, and a widget made to open a
+    // page is offered only when this role may open that page.
+    function offered() {
+        return Object.keys(types).filter((t) => !W.types[t].page || mayOpen(W.types[t].page));
+    }
     function fill() {
-        const q = search.value.trim().toLowerCase(), on = {}, all = Object.keys(types);
+        const q = search.value.trim().toLowerCase(), on = {}, all = offered();
         items.forEach((i) => { on[i.type] = 1; });
         const used = groups.filter((g) => all.some((t) => types[t].group === g.key));
         cats.innerHTML = [{ key: 'all', label: 'All widgets' }].concat(used).map((g) => '<button type="button" data-cat="' + esc(g.key) + '"' + (cat === g.key ? ' class="is-on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + esc(g.label) +
