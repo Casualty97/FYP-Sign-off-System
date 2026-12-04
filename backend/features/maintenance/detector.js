@@ -1,0 +1,131 @@
+// Owner: Role 3, Jun Kai.
+// Faults of the visitor path check: a step a visitor needs that keeps failing becomes a finding. The anomaly detection
+// turns the findings into incidents (detector 'path' in aiops/detectors.js) and the Maintenance page lists them.
+// Pure functions with no clock, database or network, unit-tested in tests/unit/maintenanceDetector.test.js.
+// <Jun Kai start>
+const { MISSING_TABLE } = require('./probes');
+
+// failed runs in a row, and seconds from the first to the last of them, per sensitivity level
+const STREAK = { 1: 4, 2: 3, 3: 2, 4: 2, 5: 2 };
+const SPAN = { 1: 180, 2: 120, 3: 60, 4: 60, 5: 30 };
+const DEFAULT_EVERY_SECONDS = 300;
+const STALE_GRACE_MS = 30 * 1000;
+const SGT_OFFSET = 8 * 60 * 60 * 1000;
+
+// mail is left out on purpose: the Maintenance page shows it, but it never opens an incident
+const RULES = {
+    start: {
+        title: 'Kiosk start screen not loading',
+        what: 'The kiosk start screen (/feedback on this server)',
+        means: 'Visitors may see an error instead of the start screen.'
+    },
+    questions: {
+        title: 'Feedback questions not loading',
+        what: 'The feedback questions',
+        means: 'Visitors cannot answer the feedback form.',
+        warn: { states: ['warn', 'down'], title: 'Feedback questions not showing', means: 'The form opens but has no questions to answer.' }
+    },
+    db: {
+        title: 'Feedback cannot be saved',
+        what: 'The database test (save a row and read it back)',
+        means: 'Feedback a visitor sends may not be saved.',
+        warn: { states: ['warn'], only: MISSING_TABLE, title: 'Database table missing: run npm run db:migrate', means: 'The check table is missing, so the database part of the check cannot run. Run npm run db:migrate in the project folder.' }
+    }
+};
+
+const pad = (n) => String(n).padStart(2, '0');
+const level = (s) => Math.min(5, Math.max(1, Math.round(Number(s) || 3)));
+const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text);
+const sgtTime = (ms) => {
+    const d = new Date(ms + SGT_OFFSET);
+    return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+};
+function toMs(t) {
+    if (t instanceof Date) return t.getTime();
+    if (typeof t === 'number') return t;
+    return Date.parse(t);
+}
+
+// the newest health run that holds a database result; the health check already reports a database that is down
+function healthDbDown(health) {
+    const runs = Array.isArray(health) ? health : (health && Array.isArray(health.runs) ? health.runs : []);
+    for (let i = runs.length - 1; i >= 0; i--) {
+        const db = runs[i] && Array.isArray(runs[i].results) ? runs[i].results.find((r) => r && r.key === 'database') : null;
+        if (db) return db.status === 'down';
+    }
+    return false;
+}
+
+// the runs at the end of the list in one of these states; skipped runs were already left out
+function streakOf(list, states) {
+    let first = null;
+    let runs = 0;
+    for (let i = list.length - 1; i >= 0 && states.includes(list[i].state); i--) {
+        first = list[i];
+        runs++;
+    }
+    return runs ? { runs, since: first.at, spanMs: list[list.length - 1].at - first.at } : null;
+}
+
+function finding(key, severity, title, means, streak, last) {
+    const summary = cut(String(last.summary || ''), 140);
+    const rule = RULES[key];
+    return {
+        step: key,
+        severity,
+        title: `${title} (${streak.runs} checks in a row)`,
+        explanation: `${rule.what} failed the visitor path check ${streak.runs} times in a row since ${sgtTime(streak.since)} (Singapore time). ${means}${summary ? ` Last answer: ${summary}` : ''}`,
+        evidence: { step: key, state: last.state, runs: streak.runs, since: new Date(streak.since).toISOString(), summary }
+    };
+}
+
+// path: { runs (last 24 h, oldest first), intervalSeconds, lastRunAt }; health: the health recorder's runs
+function detectPath({ path, health, now, sensitivity } = {}) {
+    const runs = path && Array.isArray(path.runs) ? path.runs : [];
+    if (!runs.length) return { findings: [], state: 'no-data', note: 'No visitor path check runs yet', held: ['path:'] };
+    const nowMs = Number.isFinite(toMs(now)) ? toMs(now) : Date.now();
+    const every = Number(path.intervalSeconds) > 0 ? Number(path.intervalSeconds) : DEFAULT_EVERY_SECONDS;
+    const lastAt = toMs(path.lastRunAt || runs[runs.length - 1].at);
+    if (!Number.isFinite(lastAt) || nowMs - lastAt > 3 * every * 1000 + STALE_GRACE_MS) {
+        return { findings: [], state: 'no-data', note: `The visitor path check has not run lately${Number.isFinite(lastAt) ? ` (last at ${sgtTime(lastAt)})` : ''}`, held: ['path:'] };
+    }
+    if (runs.length < 2) return { findings: [], state: 'learning', note: `Needs 2 visitor path check runs (has ${runs.length})`, held: ['path:'] };
+
+    const s = level(sensitivity);
+    const findings = [];
+    const held = [];
+    for (const key of Object.keys(RULES)) {
+        const rule = RULES[key];
+        const list = [];
+        for (const run of runs) {
+            const step = run && Array.isArray(run.steps) ? run.steps.find((x) => x && x.key === key) : null;
+            const at = run ? toMs(run.at) : NaN;
+            if (step && Number.isFinite(at)) list.push({ at, state: step.state, summary: step.summary });
+        }
+        if (!list.length) continue;
+        const real = list.filter((x) => x.state !== 'skipped');
+        const last = real[real.length - 1];
+        if (!last) continue;
+        // the database is already an incident of the health check when it is down; one problem, one incident
+        if (key === 'db' && healthDbDown(health)) continue;
+        const bad = last.state === 'down' || (rule.warn && rule.warn.states.includes(last.state));
+        // not checked this time because an earlier step failed: keep what is open, decide on the next real run
+        if (list[list.length - 1].state === 'skipped') {
+            if (bad) held.push(`path:fault:${key}`);
+            continue;
+        }
+        const enough = (streak) => streak && streak.runs >= STREAK[s] && streak.spanMs >= SPAN[s] * 1000;
+        const down = streakOf(real, ['down']);
+        if (enough(down)) {
+            findings.push(finding(key, 'critical', rule.title, rule.means, down, last));
+            continue;
+        }
+        if (!rule.warn || (rule.warn.only && last.summary !== rule.warn.only)) continue;
+        const warn = streakOf(real, rule.warn.states);
+        if (enough(warn)) findings.push(finding(key, 'warn', rule.warn.title, rule.warn.means, warn, last));
+    }
+    return { findings, state: 'ok', note: null, held };
+}
+
+module.exports = { detectPath, STREAK, SPAN, RULES };
+// <Jun Kai end>

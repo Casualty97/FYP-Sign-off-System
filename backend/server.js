@@ -729,7 +729,9 @@ function printServerInfo(isHttps) {
     // why the last run ended and this one began, and the policy check after the PC was off (History on Server Schedule)
     kioskRunLog.begin({ port: PORT, https: isHttps, host: addressNow });
     hardwareSampler.start();
-    aiopsEngine.start(); // anomaly detection: health recorder, log reader and the incident checks (System Health page)
+    // anomaly detection: health recorder, log reader and the incident checks (System Health page); the visitor path
+    // check's runs are read at each check, so its faults become incidents too
+    aiopsEngine.start({ maintenance: () => maintenanceRunner.pathInput() });
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
     // the visitor path check (Maintenance page) asks this server the way a kiosk would, on the address it listens on
     maintenanceRunner.startOnServer({ port: PORT, host: bindHost, cert: sslOptions ? sslOptions.cert : null });

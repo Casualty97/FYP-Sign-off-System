@@ -14,7 +14,7 @@ const B = { 1: 15, 2: 10, 3: 6, 4: 4, 5: 3 };                // logs: errors in 
 const FLOORS = { cpu: 60, memory: 80, gpu: 60 };
 const DRIFT_FLOORS = { cpu: 60, memory: 80, gpu: 60, disk: 70 };
 const SEVERITY_ORDER = ['info', 'warn', 'critical'];
-const DETECTOR_KEYS = ['spike', 'timeOfDay', 'drift', 'disk', 'services', 'tablets', 'logs'];
+const DETECTOR_KEYS = ['spike', 'timeOfDay', 'drift', 'disk', 'services', 'tablets', 'logs', 'path'];
 const SERVICES = {
     database: { severity: 'critical', title: 'Database down', what: 'the MySQL database' },
     kiosk: { severity: 'critical', title: 'Kiosk server down', what: 'the kiosk server' },
@@ -563,6 +563,13 @@ function runAll(input, settings) {
             if (!(logs.events || []).length && !(Number(logs.historyHours) > 0)) return { anomalies: found.anomalies, state: 'no-data', note: 'No log history yet' };
             if (found.learning) return { anomalies: found.anomalies, state: 'learning', note: found.note };
             return { anomalies: found.anomalies, state: 'ok', note: null };
+        },
+        // the visitor path check of the Maintenance page; required here so that file never needs this one
+        path: (sensitivity) => {
+            const runs = (data.health && data.health.runs) || [];
+            const found = require('../maintenance/detector').detectPath({ path: data.path, health: runs, now, sensitivity });
+            const list = found.findings.map((f) => anomaly('path', 'fault', f.step, f.severity, f.title, f.explanation, f.evidence));
+            return { anomalies: list, state: found.state, note: found.note, held: found.held };
         }
     };
     for (const key of DETECTOR_KEYS) {
@@ -596,6 +603,7 @@ function levels() {
     const steps = [1, 2, 3, 4, 5];
     const times = (table) => steps.map((s) => `${table[s]}×`);
     const floors = `CPU or GPU over ${FLOORS.cpu} %, memory over ${FLOORS.memory} %`;
+    const { STREAK, SPAN } = require('../maintenance/detector');
     return {
         spike: { short: times(K), sentence: `Alarms when a reading is {v} its usual swing above normal (${floors}).` },
         timeOfDay: { short: times(K), sentence: `Alarms when this hour is {v} its usual swing above the same hour on earlier days (${floors}).` },
@@ -603,7 +611,12 @@ function levels() {
         disk: { short: steps.map((s) => `${D[s]} d`), long: steps.map((s) => `${D[s]} days`), sentence: 'Alarms when the disk will be full within {v} at the current growth, and always at 90 % full.' },
         services: { short: times(K), sentence: `Down after 2 failed checks in a row at any level. Slow when the database answers {v} its usual swing slower than normal and takes at least ${LATENCY_FLOOR_MS} ms.` },
         tablets: { short: steps.map((s) => `${M[s]} min`), long: steps.map((s) => `${M[s]} minutes`), sentence: 'Alarms when a named tablet has not reported for {v}.' },
-        logs: { short: steps.map((s) => String(B[s])), long: steps.map((s) => `${B[s]} errors`), sentence: 'Alarms at {v} in 5 minutes (and 3 times the usual), and at any kind of error never seen before.' }
+        logs: { short: steps.map((s) => String(B[s])), long: steps.map((s) => `${B[s]} errors`), sentence: 'Alarms at {v} in 5 minutes (and 3 times the usual), and at any kind of error never seen before.' },
+        path: {
+            short: steps.map((s) => `${STREAK[s]} in ${SPAN[s] < 60 ? `${SPAN[s]} s` : `${SPAN[s] / 60} min`}`),
+            long: steps.map((s) => `${STREAK[s]} checks in a row over at least ${SPAN[s] < 60 ? `${SPAN[s]} seconds` : SPAN[s] === 60 ? '1 minute' : `${SPAN[s] / 60} minutes`}`),
+            sentence: 'Alarms when the start screen, the questions or saving feedback fails {v}. Mail is shown on the Maintenance page but never opens an incident.'
+        }
     };
 }
 

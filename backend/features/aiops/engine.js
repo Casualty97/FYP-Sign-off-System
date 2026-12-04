@@ -160,8 +160,15 @@ function createRunner(overrides = {}) {
             historyHours: reader.historyHours(),
             quiet,
             awakeSeconds: (nowMs - state.awakeSince) / 1000,
-            watchSeconds: (nowMs - Math.max(state.awakeSince, state.quietEndedAt)) / 1000
+            watchSeconds: (nowMs - Math.max(state.awakeSince, state.quietEndedAt)) / 1000,
+            path: pathRuns()
         });
+    }
+
+    // the visitor path check hands in its runs once server.js starts it; a failing read never stops the check
+    function pathRuns() {
+        if (typeof d.maintenance !== 'function') return null;
+        try { return d.maintenance(); } catch { return null; }
     }
 
     // the detectors run with the levels learned from the verdicts (learning.js); everything else reads the saved settings
@@ -262,9 +269,11 @@ function createRunner(overrides = {}) {
         if (recorder && typeof recorder.applySettings === 'function') recorder.applySettings(next);
     }
 
-    function start() {
+    // extra.maintenance: () => the visitor path check's runs (server.js hands it in, so this file never requires it)
+    function start(extra = {}) {
         if (state.started) return;
         state.started = true;
+        if (extra && typeof extra.maintenance === 'function') d.maintenance = extra.maintenance;
         const conf = current();
         state.intervalSeconds = Number(conf.intervalSeconds) || settings.DEFAULTS.intervalSeconds;
         state.awakeSince = d.now().getTime();

@@ -4,9 +4,10 @@
 
 **Where the code is**
 
-- backend/features/maintenance/probes.js (the four steps of the check), runner.js (when the check runs, the last 24 hours of runs in memory, the status and the overview), routes.js (the API)
+- backend/features/maintenance/probes.js (the four steps of the check), runner.js (when the check runs, the last 24 hours of runs in memory, the status and the overview), routes.js (the API), detector.js (the fault rules, used by the status route and by the anomaly detection)
 - database/migrations/015_maintenance_probe.sql (the table the database step writes its test row into)
-- server.js mounts the routes at /api/admin/maintenance and starts the check after the anomaly detection starts
+- server.js mounts the routes at /api/admin/maintenance and starts the check after the anomaly detection starts. It also hands the anomaly detection a way to read the runs (runner.js pathInput), so the faults become incidents.
+- backend/features/aiops/detectors.js runs the fault rules as the detector "path", and frontend/admin/js/incidents.js shows the facts of a path incident on the System Health page
 - The Maintenance page itself comes in a later part. This part is the backend only.
 
 **What it does**
@@ -30,17 +31,38 @@ The state is the worst step: down, then warn, then ok. Skipped steps and mail th
 
 **Routes** (all need a signed in admin)
 
-- GET /api/admin/maintenance/status: `{ state, note, checking, everySeconds, nextRunAt, lastRun, faults }`. lastRun is `{ at, trigger (timer or button), by, state, totalMs, steps: [{ key, label, state, ms, summary, detail }] }`. faults is an empty list for now: the faults will come from the anomaly detection's incidents in the next part.
+- GET /api/admin/maintenance/status: `{ state, note, checking, everySeconds, nextRunAt, lastRun, faults }`. lastRun is `{ at, trigger (timer or button), by, state, totalMs, steps: [{ key, label, state, ms, summary, detail }] }`. faults is a list of `{ step, severity, title, since, runs }`, worked out from the runs in memory with the same rules as the incidents (see Faults and incidents below), so the list still works while the database is down.
 - GET /api/admin/maintenance/overview: the status plus the four steps and the last 24 hours in half-hour blocks, in the same letter format as the System Health strips (`o` ok, `w` warn, `d` down, `u` unknown, `-` nothing checked). The key `path` is the whole run, the other keys are the steps.
 - POST /api/admin/maintenance/check-now: one run now, answers `{ run, status }`. Limited to 10 presses a minute per address (requestLimit.manualChecks). Answers 503 in the first moment after a start, before the check has started.
 
+**Faults and incidents**
+
+A step a visitor needs that keeps failing becomes a fault. The rules are in backend/features/maintenance/detector.js. The anomaly detection runs them at each of its checks (once a minute) as its eighth detector, "Visitor path check" (key path), so a fault opens an incident on the System Health page like the other detectors do. The incident is called path:fault: plus the step, for example path:fault:start, and its title says how many checks failed, for example "Kiosk start screen not loading (2 checks in a row)". Its explanation gives the time of the first failed run in Singapore time and the last answer of the step.
+
+- A step raises only when it failed in 2 runs in a row and the first and the last of those runs are at least 60 seconds apart. Timer runs and Check now runs both count, so the 60 seconds stop two quick presses of Check now from opening an incident.
+- The sensitivity of the detector (AIOps settings) changes only these two numbers: very low needs 4 runs over 3 minutes, low 3 runs over 2 minutes, normal and high 2 runs over 1 minute, very high 2 runs over 30 seconds.
+- Start screen: down opens a critical incident. A warning (the server's own certificate failed the check) is not a fault.
+- Questions: down opens a critical incident. An empty list (warn) opens a warning, and when the questions then fail fully the same incident turns critical.
+- Database: down opens a critical incident, except while the latest System Health run already reports the database down. The System Health database incident covers that outage, so the visitor path check does not open a second one. A missing check table is a warning that says to run npm run db:migrate.
+- Mail never opens an incident, because the System Health mail check already has its own.
+- Quiet hours change nothing. This server sends the start screen whether the kiosk is open or closed, so a closed kiosk is not a fault.
+- A skipped step neither breaks nor lengthens a streak. When the latest run skipped the questions step while it was failing before, the open questions incident is kept open instead of closed.
+- With no runs, with only 1 run, or when the last run is older than 3 intervals plus 30 seconds, the detector reports no data or learning and keeps every open path incident as it is. Nothing is closed while the check has nothing new to say.
+- An incident closes by itself 10 minutes after the step passes again, like the incidents of the other detectors. Switching the detector off closes its open incidents.
+
+The status route uses the same rules on the runs in memory and lists them as faults. It has no System Health runs, so during a full database outage it still lists the database fault while the incident stays quiet.
+
 **Tests**
 
+- tests/unit/maintenanceDetector.test.js: the fault rules (no data, a check that stopped running, learning, the streak and its time span, skipped runs, the held questions incident, a warning that turns critical, the database exception, the missing table, mail and the sensitivity steps).
+- tests/unit/aiopsDetectors.test.js and tests/unit/aiopsEngine.test.js: the path detector inside runAll (its state, the incident it opens, switched off) and the runs handed in by server.js.
 - tests/unit/maintenanceProbes.test.js: the steps against real local http and https servers (including a server with a different certificate, which is refused, and the redirect from /feedback to /feedback/), a fake database pool (missing table, no answer, refused, a row that cannot be read back) and the mail mapping.
-- tests/unit/maintenanceRunner.test.js: the order of the steps, a skipped step, a step that throws or never answers, joining a run, the state words, the stale state, the 24 hour memory and the overview strip.
+- tests/unit/maintenanceRunner.test.js: the order of the steps, a skipped step, a step that throws or never answers, joining a run, the state words, the stale state, the 24 hour memory, the overview strip, pathInput and the faults in the status.
 - tests/smoke.js: the three routes refuse a request without a session, and with a session one real run must pass the start screen and the database steps.
 
 **Known issues**
 
 - The history is lost on a restart (memory only, by choice for this part).
-- The Maintenance page and the faults list come in the next parts.
+- The Maintenance page comes in the next part.
+- The title and the facts of a path incident keep the count of failed checks from when the incident opened (or last got worse), because an incident only takes a new title when its severity gets worse. The faults list in the status route always has the current count.
+- Path incidents have no suggested action of their own yet, so the advice says there is nothing to do yet.

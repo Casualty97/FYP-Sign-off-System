@@ -115,6 +115,24 @@ test('runs older than 24 hours leave the memory, and the overview shows the day 
     assert.ok(!('questions' in overview.strip.checks) || overview.strip.checks.questions.endsWith('o'));
 });
 
+test('pathInput hands the anomaly detection only what the fault rules need, and status lists the faults from memory', async () => {
+    const down = { state: 'down', ms: 5, summary: 'The database did not answer: ECONNREFUSED', detail: { secret: 'x' } };
+    const { runner, tick } = fakes({ answers: { db: down }, settings: { detectors: { path: { sensitivity: 3 } } } });
+    assert.deepEqual(runner.pathInput(), { runs: [], intervalSeconds: DEFAULT_EVERY_SECONDS, lastRunAt: null });
+    await runner.runNow();
+    assert.deepEqual(runner.status().faults, [], 'one failed run is not a fault yet');
+    tick(60 * 1000);
+    await runner.runNow({ trigger: 'button' });
+    const input = runner.pathInput();
+    assert.equal(input.runs.length, 2);
+    assert.equal(input.lastRunAt, input.runs[1].at);
+    assert.equal(input.runs[1].trigger, 'button');
+    assert.deepEqual(input.runs[0].steps.find((s) => s.key === 'db'), { key: 'db', state: 'down', summary: down.summary });
+    assert.equal(input.runs[0].steps.find((s) => s.key === 'questions').state, 'skipped');
+    // no health runs here: the page still shows the database fault while the health check reports it down
+    assert.deepEqual(runner.status().faults, [{ step: 'db', severity: 'critical', title: 'Feedback cannot be saved (2 checks in a row)', since: input.runs[0].at, runs: 2 }]);
+});
+
 test('runNow before the runner has its steps is refused', async () => {
     const runner = createRunner({ now: () => START });
     await assert.rejects(runner.runNow(), /has not started/);

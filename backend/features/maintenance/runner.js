@@ -4,6 +4,7 @@
 // The last 24 hours of runs stay in memory for the Maintenance page. A run prints nothing and writes no audit row.
 // <Jun Kai start>
 const probes = require('./probes');
+const { detectPath } = require('./detector');
 const { slotsOf, SLOT_MS, SLOTS } = require('../health/history');
 
 const FIRST_RUN_DELAY_MS = 60 * 1000;
@@ -128,9 +129,26 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
             everySeconds: every,
             nextRunAt: state.started ? new Date(Math.max(dueAt(), now())).toISOString() : null,
             lastRun: last,
-            // the faults come from the anomaly detection's incidents (next part); the list is here so the shape holds
-            faults: []
+            faults: faults()
         };
+    }
+
+    // the runs as the anomaly detection reads them (detector 'path'): only what the fault rules need
+    function pathInput() {
+        const last = lastRun();
+        return {
+            runs: state.runs.map((run) => ({ at: run.at, trigger: run.trigger, steps: run.steps.map((step) => ({ key: step.key, state: step.state, summary: step.summary })) })),
+            intervalSeconds: everySeconds(),
+            lastRunAt: last ? last.at : null
+        };
+    }
+
+    // the same rules as the incidents, worked out from memory, so the page shows them even while the database is down
+    function faults() {
+        let sensitivity;
+        try { sensitivity = (((getSettings() || {}).detectors || {}).path || {}).sensitivity; } catch { sensitivity = undefined; }
+        return detectPath({ path: pathInput(), health: null, now: now(), sensitivity }).findings
+            .map((f) => ({ step: f.step, severity: f.severity, title: f.title, since: f.evidence.since, runs: f.evidence.runs }));
     }
 
     // for the page: the steps, and the last 24 hours in half-hour blocks like the System Health strips ('path' = the whole run)
@@ -151,7 +169,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
-    return { start, stop, runNow, status, overview, lastRun, isStarted: () => state.started };
+    return { start, stop, runNow, status, overview, lastRun, pathInput, isStarted: () => state.started };
 }
 
 const runner = createRunner({ getSettings: () => require('../aiops/settings').read() });
