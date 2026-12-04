@@ -5,7 +5,7 @@
 // <Jun Kai start>
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
-const { TYPES, RANGES, STANDARD } = require('./catalogue');
+const { TYPES, RANGES, STANDARD, STANDARDS } = require('./catalogue');
 
 const MAX_ITEMS = 40;
 const BY_TYPE = new Map(TYPES.map((entry) => [entry.type, entry]));
@@ -19,9 +19,10 @@ function typesFor(role) {
     return TYPES.filter((entry) => allowed(entry, role));
 }
 
-// the board of an admin of this role who has not changed anything
+// the board of an admin of this role who has not changed anything, as a copy
 function standardFor(role) {
-    return STANDARD.filter((item) => allowed(BY_TYPE.get(item.type), role)).map((item) => ({ ...item }));
+    const board = typeof role === 'string' && Object.hasOwn(STANDARDS, role) ? STANDARDS[role] : STANDARD;
+    return board.filter((item) => allowed(BY_TYPE.get(item.type), role)).map((item) => ({ ...item }));
 }
 
 // looked up at each use, so the unit tests can point it at a temp file

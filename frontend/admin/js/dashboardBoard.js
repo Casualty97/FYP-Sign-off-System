@@ -500,6 +500,7 @@ const dashboardBoard = (function () {
         if (sessionStorage.getItem('userRole') === 'system_admin') return true;
         return !ADMIN_ONLY_PAGES.includes(key) && !document.querySelector('.nav-item[data-admin-only][onclick*="showPage(\'' + key + '\')"]');
     }
+    W.setMayOpen(mayOpen);
     // a click on a widget opens its page; a widget whose page this role may not open stays where it is
     function openPage(key) {
         if (mayOpen(key)) showPage(key);

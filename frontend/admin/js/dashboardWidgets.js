@@ -192,7 +192,10 @@ const dashboardWidgets = (function () {
         likedPledge: 'got a like on a pledge', repeatVisitor: 'came back again', topicExplorer: 'pledged on 2 or more topics'
     };
     const ACTIONS = [['message', 'View Feedback', 'feedback-data'], ['tree', 'Digital Tree', 'digital-tree'], ['clipboard', 'Pledgeboard', 'pledgeboard'],
-        ['download', 'Export Data', 'data-export'], ['help', 'Questions', 'questions'], ['users', 'Users', 'users']];
+        ['download', 'Export Data', 'data-export'], ['help', 'Questions', 'questions'], ['users', 'Users', 'users'],
+        ['check', 'System Health', 'health'], ['activity', 'Incidents', 'incidents'], ['cpu', 'Hardware', 'hardware']];
+    // the board tells which pages this admin may open, so Quick actions shows no button that would do nothing
+    let mayOpen = () => true;
     let dailyKind = 'bar'; // Bar or Line on the large Daily leaves and pledges widget; like before, it is not saved
 
     // leaves and pledges of each day as two lines, with the numbers of each day under its name
@@ -600,7 +603,7 @@ const dashboardWidgets = (function () {
             icon: 'zap', tone: 'blue', page: '', needs: () => [],
             render: (it) => {
                 const small = it.size === 'S';
-                return '<div class="wg-acts' + (small ? ' is-small' : '') + '">' + ACTIONS.slice(0, small ? 4 : 6).map((a) => '<button type="button" data-go="' + a[2] + '" aria-label="' + a[1] + '" title="' + a[1] + '">' +
+                return '<div class="wg-acts' + (small ? ' is-small' : '') + '">' + ACTIONS.filter((a) => mayOpen(a[2])).slice(0, small ? 4 : 6).map((a) => '<button type="button" data-go="' + a[2] + '" aria-label="' + a[1] + '" title="' + a[1] + '">' +
                     icon(a[0], small ? 20 : 18) + (small ? '' : '<span>' + a[1] + '</span>') + '</button>').join('') + '</div>';
             }
         }
@@ -639,7 +642,8 @@ const dashboardWidgets = (function () {
         types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, rangeOf: rangeOf,
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
         onChange: (fn) => { changed = fn; },
-        setDailyKind: (kind) => { if (kind === 'bar' || kind === 'line') dailyKind = kind; }
+        setDailyKind: (kind) => { if (kind === 'bar' || kind === 'line') dailyKind = kind; },
+        setMayOpen: (fn) => { mayOpen = fn; }
     };
 }());
 // <Jun Kai end>

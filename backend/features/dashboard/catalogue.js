@@ -58,5 +58,38 @@ const STANDARD = [
     { type: 'actions', size: 'M' }
 ];
 
-module.exports = { SIZES, RANGES, GROUPS, TYPES, STANDARD };
+// The standard board of each role: the old Overview with the newer widgets that role may use after it, filling the 6
+// columns with no gap. The Kiosk card opens Operating Hours, a System Admin page, so the IT roles get Incidents in its
+// place. IT Staff opens the same pages as IT Admin (it only may not delete), so the two get the same board. A role
+// not listed here gets STANDARD.
+const IT_BOARD = [
+    { type: 'today', size: 'S' },
+    { type: 'month', size: 'S' },
+    { type: 'leaves', size: 'S' },
+    { type: 'pledges', size: 'S' },
+    { type: 'incidents', size: 'M' },
+    { type: 'trends', size: 'XL' },
+    { type: 'needs', size: 'L' },
+    { type: 'daily', size: 'M' },
+    { type: 'breakdown', size: 'M' },
+    { type: 'actions', size: 'M' },
+    { type: 'health', size: 'M' },
+    { type: 'hardware', size: 'M' },
+    { type: 'forecast', size: 'M' }
+];
+const STANDARDS = {
+    system_admin: [
+        ...STANDARD,
+        { type: 'health', size: 'M' },
+        { type: 'incidents', size: 'M' },
+        { type: 'hardware', size: 'M' },
+        { type: 'forecast', size: 'M' },
+        { type: 'archive', size: 'M' },
+        { type: 'audit', size: 'M' }
+    ],
+    IT_admin: IT_BOARD,
+    IT_staff: IT_BOARD
+};
+
+module.exports = { SIZES, RANGES, GROUPS, TYPES, STANDARD, STANDARDS };
 // <Jun Kai end>
