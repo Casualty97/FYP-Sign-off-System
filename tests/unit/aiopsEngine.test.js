@@ -11,19 +11,31 @@ const path = require('path');
 const incidents = require('../../backend/features/aiops/incidents');
 const settings = require('../../backend/features/aiops/settings');
 const { createRunner } = require('../../backend/features/aiops/engine');
+const { createOutage } = require('../../backend/features/aiops/outage');
 
 const START = Date.parse('2026-11-11T02:00:00Z'); // 10:00 in Singapore
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+const iso = (ms) => new Date(ms).toISOString();
+const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true });
 
-// world: what the fakes answer; the test changes it between checks. overrides: other fakes for createRunner
-function setup(world = {}, overrides = {}) {
-    let t = START;
-    const w = { devices: [], names: {}, mode: 'manual', kioskOn: true, heartbeatsMissing: false, samplesError: null, ...world };
+// world: what the fakes answer; the test changes it between checks (dbDown: MySQL does not answer the queries or the
+// store). overrides: other fakes for createRunner. from: the time the server starts
+function setup(world = {}, overrides = {}, from = START) {
+    let t = from;
+    const w = { devices: [], names: {}, mode: 'manual', kioskOn: true, heartbeatsMissing: false, samplesError: null, dbDown: false, healthRuns: [], ...world };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-engine-'));
+    const outageFile = path.join(dir, 'aiops-outage.json');
     const store = incidents.memoryStore();
+    const reachable = new Proxy(store, {
+        get(target, key) {
+            const value = target[key];
+            return typeof value === 'function' ? (...args) => (w.dbDown ? Promise.reject(refused()) : value.apply(target, args)) : value;
+        }
+    });
     const db = {
         all(sql, params, callback) {
+            if (w.dbDown) return callback(refused());
             if (/device_heartbeats/.test(sql)) {
                 if (w.heartbeatsMissing) return callback(Object.assign(new Error('no such table'), { code: 'ER_NO_SUCH_TABLE' }));
                 return callback(null, w.devices);
@@ -34,8 +46,8 @@ function setup(world = {}, overrides = {}) {
     };
     const runner = createRunner({
         db: () => db,
-        store: () => store,
-        recorder: () => ({ start() {}, runs: () => [], latest: () => null, getStatus: () => ({ lastRunAt: null, lastError: null, runCount: 0 }) }),
+        store: () => reachable,
+        recorder: () => ({ start() {}, runs: () => w.healthRuns.slice(), latest: () => null, getStatus: () => ({ lastRunAt: null, lastError: null, runCount: 0 }) }),
         hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }),
         control: () => ({ readModeConfig: () => ({ mode: w.mode }), readSchedulesConfig: () => ({ schedules: [] }) }),
         policies: () => ({ status: () => ({ on: w.kioskOn }) }),
@@ -44,10 +56,12 @@ function setup(world = {}, overrides = {}) {
         audit: () => {},
         files: () => [path.join(dir, 'app-events-server.jsonl'), path.join(dir, 'app-events-kiosk.jsonl')],
         now: () => new Date(t),
+        outage: () => createOutage({ file: outageFile }),
         ...overrides
     });
     return {
-        runner, store, world: w,
+        runner, store, world: w, outageFile,
+        now: () => t,
         advance: (ms) => { t += ms; },
         // one check a minute, like the timer
         async minutes(n) { let last; for (let i = 0; i < n; i++) { t += MINUTE; last = await runner.runNow(); } return last; },
@@ -192,5 +206,123 @@ test('with Anomaly detection off nothing is compared, but the advisor still look
         assert.equal(result.skipped, 'disabled');
         assert.equal(sweeps, 2, 'one advice sweep after every check, as with detection on');
     } finally { s.cleanup(); }
+});
+// a health run and a visitor path run at ms, with the database up or down
+const healthRun = (ms, status) => ({ at: iso(ms), results: [{ key: 'database', status, latencyMs: 3, summary: status === 'down' ? 'No answer: ECONNREFUSED' : 'fine' }] });
+const pathRun = (ms, db) => ({
+    at: iso(ms), trigger: 'timer',
+    steps: [{ key: 'start', state: 'ok', summary: 'fine' }, { key: 'db', state: db, summary: db === 'down' ? 'No answer: ECONNREFUSED' : 'fine' }, { key: 'questions', state: db === 'down' ? 'skipped' : 'ok', summary: '' }]
+});
+const outageFileOf = (s) => JSON.parse(fs.readFileSync(s.outageFile, 'utf8'));
+async function quietly(work) {
+    const warn = console.warn;
+    const log = console.log;
+    console.warn = () => {};
+    console.log = () => {};
+    try { return await work(); } finally { console.warn = warn; console.log = log; }
+}
+async function failMinutes(s, n, each = () => {}) {
+    for (let i = 0; i < n; i++) {
+        await assert.rejects(() => s.minutes(1), (error) => error.code === 'ECONNREFUSED');
+        each();
+    }
+}
+
+test('a database outage is written as one finished incident once the database answers, and its old health runs open nothing more', async () => {
+    const s = setup();
+    try {
+        await quietly(async () => {
+            await s.minutes(6); // past the 5 minute start grace
+            const downAt = s.now() + MINUTE;
+            s.world.dbDown = true;
+            await failMinutes(s, 4, () => s.world.healthRuns.push(healthRun(s.now(), 'down')));
+            assert.equal(outageFileOf(s).current.failures, 4, 'counted in the file while nothing can be saved');
+            assert.match(s.runner.getStatus().lastError, /ECONNREFUSED/);
+
+            s.world.dbDown = false;
+            await s.minutes(1);
+            const backAt = s.now();
+            let list = await s.store.list({ status: 'all' });
+            assert.deepEqual(list.map((i) => [i.fingerprint, i.status, i.opened_at, i.resolved_at, i.title]), [['services:down:database', 'resolved', iso(downAt), iso(backAt), 'Database down for 4 minutes']]);
+            assert.deepEqual(outageFileOf(s), { current: null, finished: [] });
+
+            await s.minutes(3); // the newest health runs still say the database is down
+            list = await s.store.list({ status: 'all' });
+            assert.deepEqual(list.map((i) => [i.status, i.occurrences]), [['resolved', 1]], 'not reopened by the health runs from the outage');
+        });
+    } finally { s.cleanup(); }
+});
+
+test('the visitor path runs from an outage do not open a second incident after it, and the outage counts them', async () => {
+    const runs = [];
+    const s = setup({}, { maintenance: () => ({ runs, intervalSeconds: 300, lastRunAt: runs.length ? runs[runs.length - 1].at : null }) });
+    try {
+        await quietly(async () => {
+            await s.minutes(6);
+            s.world.dbDown = true;
+            await failMinutes(s, 4, () => runs.push(pathRun(s.now() + 30 * 1000, 'down')));
+            s.world.dbDown = false;
+            await s.minutes(2); // the newest path runs still failed their database step
+            const list = await s.store.list({ status: 'all' });
+            assert.deepEqual(list.map((i) => i.fingerprint), ['services:down:database'], 'no path:fault:db for the same outage');
+            assert.equal(list[0].evidence.pathFailures, 4);
+            assert.match(list[0].explanation, /could not save its test row 4 times/);
+        });
+    } finally { s.cleanup(); }
+});
+
+test('a database that is slow at a start, a single failed check and other errors are not outages', async () => {
+    const s = setup();
+    try {
+        await quietly(async () => {
+            s.world.dbDown = true;
+            await failMinutes(s, 2); // MySQL still starting in the first 5 minutes
+            s.world.dbDown = false;
+            await s.minutes(5);
+            s.world.dbDown = true;
+            await failMinutes(s, 1);
+            s.world.dbDown = false;
+            await s.minutes(1);
+            s.world.samplesError = 'connection lost'; // the database answered, with an error
+            await assert.rejects(() => s.minutes(1));
+            await assert.rejects(() => s.minutes(1));
+            s.world.samplesError = null;
+            await s.minutes(1);
+        });
+        assert.deepEqual(await s.store.list({ status: 'all' }), []);
+        assert.deepEqual(outageFileOf(s), { current: null, finished: [] });
+    } finally { s.cleanup(); }
+});
+
+test('an outage counted before a restart is written by the new server, but dropped with the Services down or slow detector off', async () => {
+    const before = setup();
+    const outage = () => createOutage({ file: before.outageFile });
+    try {
+        await quietly(async () => {
+            await before.minutes(6);
+            before.world.dbDown = true;
+            await failMinutes(before, 2);
+            const after = setup({}, { outage }, before.now() + 2 * MINUTE); // the server restarted, the database answers again
+            try {
+                await after.minutes(1);
+                const [incident] = await after.store.list({ status: 'all' });
+                assert.equal(incident.opened_at, iso(START + 7 * MINUTE), 'the outage began before the restart');
+                assert.equal(incident.resolved_at, iso(after.now()));
+            } finally { after.cleanup(); }
+
+            const off = structuredClone(settings.DEFAULTS);
+            off.detectors.services.enabled = false;
+            const quiet = setup({}, { outage, settings: () => off }, before.now() + HOUR);
+            try {
+                await quiet.minutes(6);
+                quiet.world.dbDown = true;
+                await failMinutes(quiet, 3);
+                quiet.world.dbDown = false;
+                await quiet.minutes(2);
+                assert.deepEqual(await quiet.store.list({ status: 'all' }), []);
+                assert.equal(outage().pending(), false, 'dropped, not kept for later');
+            } finally { quiet.cleanup(); }
+        });
+    } finally { before.cleanup(); }
 });
 // <Jun Kai end>

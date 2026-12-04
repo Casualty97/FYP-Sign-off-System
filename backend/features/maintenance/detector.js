@@ -11,6 +11,8 @@ const SPAN = { 1: 180, 2: 120, 3: 60, 4: 60, 5: 30 };
 const DEFAULT_EVERY_SECONDS = 300;
 const STALE_GRACE_MS = 30 * 1000;
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
+const HEALTH_SLACK_MS = 60 * 1000;        // a health run that began just after the path run still saw the same database
+const HEALTH_MAX_AGE_MS = 15 * 60 * 1000; // an older health run says nothing about the database at that path run
 
 // mail is left out on purpose: the Maintenance page shows it, but it never opens an incident
 const RULES = {
@@ -46,12 +48,18 @@ function toMs(t) {
     return Date.parse(t);
 }
 
-// the newest health run that holds a database result; the health check already reports a database that is down
-function healthDbDown(health) {
+// the health check already reported the database down when the path run at `at` failed: the health run with a
+// database result closest before that path run (or a minute after it). The newest health run is not enough: after
+// an outage it says the database is up again while the path runs from the outage still fail. No `at`: the newest
+function healthDbDown(health, at) {
     const runs = Array.isArray(health) ? health : (health && Array.isArray(health.runs) ? health.runs : []);
+    const timed = Number.isFinite(at);
     for (let i = runs.length - 1; i >= 0; i--) {
+        const runAt = runs[i] ? toMs(runs[i].at) : NaN;
+        if (timed && !(runAt <= at + HEALTH_SLACK_MS)) continue;
         const db = runs[i] && Array.isArray(runs[i].results) ? runs[i].results.find((r) => r && r.key === 'database') : null;
-        if (db) return db.status === 'down';
+        if (!db) continue;
+        return timed && at - runAt > HEALTH_MAX_AGE_MS ? false : db.status === 'down';
     }
     return false;
 }
@@ -108,7 +116,7 @@ function detectPath({ path, health, now, sensitivity } = {}) {
         const last = real[real.length - 1];
         if (!last) continue;
         // the database is already an incident of the health check when it is down; one problem, one incident
-        if (key === 'db' && healthDbDown(health)) continue;
+        if (key === 'db' && healthDbDown(health, last.at)) continue;
         const bad = last.state === 'down' || (rule.warn && rule.warn.states.includes(last.state));
         // not checked this time because an earlier step failed: keep what is open, decide on the next real run
         if (list[list.length - 1].state === 'skipped') {

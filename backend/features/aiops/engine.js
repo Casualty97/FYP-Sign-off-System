@@ -13,6 +13,8 @@ const { createLogReader } = require('./logReader');
 const { createAdvisor } = require('./advisor');
 const learning = require('./learning');
 const fixes = require('./fixes');
+const outageTracker = require('./outage');
+const { errorText } = require('../../core/dbErrors');
 
 const FIRST_TICK_DELAY_MS = 90 * 1000;
 const SOON_MS = 5 * 1000;
@@ -37,6 +39,7 @@ function createRunner(overrides = {}) {
         settings: () => settings.read(),
         audit: (action, by, id) => require('../../core/audit').logAudit(action, by, 'incident', id, null),
         files: () => [log.eventFile('server'), log.eventFile('kiosk')],
+        outage: () => outageTracker.createOutage(),
         now: () => new Date(),
         ...overrides
     };
@@ -45,10 +48,18 @@ function createRunner(overrides = {}) {
         lastTickAt: null, nextTickAt: null, lastResult: null, lastError: null,
         states: {}, notes: {}, sampleHours: 0, namedTablets: 0, lastPrune: 0, logged: new Set(),
         // awakeSince: when the server started or the PC last woke up; quietEndedAt: when quiet hours last ended
-        awakeSince: d.now().getTime(), lastTickMs: null, quietWas: false, quietEndedAt: 0
+        awakeSince: d.now().getTime(), lastTickMs: null, quietWas: false, quietEndedAt: 0,
+        // databaseBackAt: when the database answered again after the last outage outage.js counted
+        databaseBackAt: 0
     };
     const reader = createLogReader(d.files(), { now: () => d.now().getTime() });
     const current = () => d.settings();
+    // database outages are counted while the checks fail and written as one incident once it answers (outage.js);
+    // the tracker reads its file on first use only
+    let outage = null;
+    const tracker = () => outage || (outage = d.outage());
+    // a longer pause between two checks means the PC was asleep or the server was off
+    const gapMs = () => Math.max(RESUME_GAP_MS, 3 * state.intervalSeconds * 1000);
 
     // a missing table (before npm run db:migrate) is marked the way the SQL store marks its own
     const tag = (error) => {
@@ -153,7 +164,7 @@ function createRunner(overrides = {}) {
             rows, hourRows, memoryBuckets, diskBuckets, diskPoints,
             totalGb: latest[0] ? latest[0].totalGb : null,
             percent: latest[0] ? latest[0].percent : null,
-            runs: d.recorder().runs(),
+            runs: afterOutage(d.recorder().runs()),
             devices,
             events: reader.events(24),
             known: reader.known(nowMs - DAY),
@@ -161,7 +172,7 @@ function createRunner(overrides = {}) {
             quiet,
             awakeSeconds: (nowMs - state.awakeSince) / 1000,
             watchSeconds: (nowMs - Math.max(state.awakeSince, state.quietEndedAt)) / 1000,
-            path: pathRuns()
+            path: pathAfterOutage(pathRuns())
         });
     }
 
@@ -169,6 +180,62 @@ function createRunner(overrides = {}) {
     function pathRuns() {
         if (typeof d.maintenance !== 'function') return null;
         try { return d.maintenance(); } catch { return null; }
+    }
+
+    // Runs from before the database answered again belong to the outage incident, so a stale "database down" health
+    // run or path run does not open a second incident (or reopen the first) on the next check
+    const beforeBack = (run) => state.databaseBackAt > 0 && !!run && new Date(run.at).getTime() <= state.databaseBackAt;
+    function afterOutage(runs) {
+        if (!state.databaseBackAt || !Array.isArray(runs)) return runs;
+        return runs.map((run) => (beforeBack(run) && Array.isArray(run.results)
+            ? { ...run, results: run.results.filter((r) => !(r && r.key === 'database' && r.status === 'down')) }
+            : run));
+    }
+    function pathAfterOutage(path) {
+        if (!state.databaseBackAt || !path || !Array.isArray(path.runs)) return path;
+        const skip = (step) => (step && step.key === 'db' && step.state === 'down' ? { ...step, state: 'skipped' } : step);
+        return { ...path, runs: path.runs.map((run) => (beforeBack(run) && Array.isArray(run.steps) ? { ...run, steps: run.steps.map(skip) } : run)) };
+    }
+
+    // the path check runs whose database step failed during the outage (from a check before its first failed one)
+    function pathFailures(record) {
+        const path = pathRuns();
+        const from = record.since - state.intervalSeconds * 1000;
+        return (path && Array.isArray(path.runs) ? path.runs : []).filter((run) => {
+            const at = new Date(run.at).getTime();
+            const step = Array.isArray(run.steps) ? run.steps.find((x) => x && x.key === 'db') : null;
+            return at >= from && at <= record.until && !!step && step.state === 'down';
+        }).length;
+    }
+
+    // The outages counted while the database did not answer are written before the check runs. Still down: the first
+    // query fails, and the check fails and is counted. Another error (a missing table) drops them with one log line,
+    // so the detection is never stuck behind them. With the detection or its Services down or slow detector off,
+    // nothing is written. A Run now during the timer's check waits for the same write.
+    let writing = null;
+    function writeOutages(nowMs) {
+        if (!writing) writing = saveOutages(nowMs).finally(() => { writing = null; });
+        return writing;
+    }
+    async function saveOutages(nowMs) {
+        const tracked = tracker();
+        if (!tracked.pending()) return;
+        const records = tracked.ready({ nowMs, gapMs: gapMs() });
+        const conf = current() || {};
+        const services = conf.detectors && conf.detectors.services;
+        const on = conf.enabled !== false && !(services && services.enabled === false);
+        for (const record of records) {
+            if (on) {
+                try {
+                    await engine.recordOutage({ ...record, pathFailures: pathFailures(record) });
+                } catch (error) {
+                    if (outageTracker.unreachable(error)) throw error;
+                    logOnce(`database outage not saved: ${error.message}`);
+                }
+            }
+            tracked.written(record);
+            state.databaseBackAt = Math.max(state.databaseBackAt, record.until);
+        }
     }
 
     // the detectors run with the levels learned from the verdicts (learning.js); everything else reads the saved settings
@@ -221,11 +288,13 @@ function createRunner(overrides = {}) {
         const now = d.now();
         const nowMs = now.getTime();
         // timers stand still while the PC hibernates, so a long pause since the last check means it just woke up
-        if (state.lastTickMs !== null && nowMs - state.lastTickMs > Math.max(RESUME_GAP_MS, 3 * state.intervalSeconds * 1000)) state.awakeSince = nowMs;
+        if (state.lastTickMs !== null && nowMs - state.lastTickMs > gapMs()) state.awakeSince = nowMs;
         state.lastTickMs = nowMs;
         state.lastTickAt = now.toISOString();
         try {
+            await writeOutages(nowMs);
             const result = await engine.tick();
+            tracker().clear(); // this check reached the database: failures too few to count are forgotten
             if (!result.skipped) {
                 state.states = result.states || {};
                 state.notes = result.notes || {};
@@ -240,7 +309,8 @@ function createRunner(overrides = {}) {
             state.lastError = null;
             return result;
         } catch (error) {
-            state.lastError = error && error.missingTable ? MISSING_TABLES : error && error.message ? error.message : 'unknown error';
+            tracker().failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs() });
+            state.lastError = error && error.missingTable ? MISSING_TABLES : errorText(error) || 'unknown error';
             logOnce(state.lastError);
             throw error;
         }

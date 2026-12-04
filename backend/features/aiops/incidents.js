@@ -66,6 +66,39 @@ function cleanAnomaly(raw) {
     };
 }
 
+// A database outage that outage.js counted while nothing could be saved, as a services:down:database anomaly that is
+// already over. record: { since, until, lastFailedAt, failures, message, endKnown, pathFailures }, times in ms
+const OUTAGE_FINGERPRINT = 'services:down:database';
+const SGT_OFFSET = 8 * 60 * 60 * 1000;
+const pad = (n) => String(n).padStart(2, '0');
+const clock = (value) => { const d = new Date(ms(value) + SGT_OFFSET); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const count = (value) => Math.max(0, Math.floor(Number(value) || 0));
+
+function outageAnomaly(record) {
+    const { since, until, lastFailedAt } = record;
+    const endKnown = record.endKnown !== false;
+    const failures = count(record.failures);
+    const pathFailures = count(record.pathFailures);
+    const minutes = Math.max(1, Math.round((until - since) / 60000));
+    const message = String(record.message || '').trim().slice(0, 140);
+    const parts = [endKnown
+        ? `The anomaly detection could not reach the MySQL database from ${clock(since)} to ${clock(until)} Singapore time (${plural(failures, 'failed check')}).`
+        : `The anomaly detection could not reach the MySQL database from ${clock(since)} Singapore time. The last failed check was at ${clock(lastFailedAt)}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
+    parts.push('Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
+    if (pathFailures) parts.push(`The visitor path check could not save its test row ${pathFailures === 1 ? 'once' : plural(pathFailures, 'time')} in that time.`);
+    if (message) parts.push(`Last error: ${message}`);
+    return {
+        detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
+        title: endKnown ? `Database down for ${plural(minutes, 'minute')}` : `Database down (last failed check ${clock(lastFailedAt)})`,
+        explanation: parts.join(' '),
+        evidence: {
+            metric: 'database', status: 'down', runs: failures, since: iso(since), until: iso(until), minutes, value: minutes, unit: 'minutes',
+            summary: message, pathFailures, endKnown
+        }
+    };
+}
+
 // store: memoryStore() or sqlStore(db); settings() is read on every tick; load() builds the detectors' input;
 // audit(action, by, id) is the caller's logAudit; detect and settings default to the aiops modules, loaded on first use
 function createEngine({ store, detect, now = () => new Date(), settings, load, audit = () => {} } = {}) {
@@ -242,7 +275,45 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return store.get(id);
     }
 
-    return { tick, acknowledge, resolve, setVerdict, openTest };
+    // the database answers again after an outage outage.js counted: one database incident that is already over. One
+    // still open for the database takes the times and closes; one closed within the cooldown opens and closes again
+    // (the same episode rule as a tick); otherwise a new one is written with the times of the outage
+    async function recordOutage(record) {
+        if (!record || typeof record !== 'object') return null;
+        const since = Number(record.since);
+        const until = Number(record.until);
+        if (!record.since || !record.until || !Number.isFinite(since) || !Number.isFinite(until) || until < since) return null;
+        const lastFailedAt = Math.min(until, Number(record.lastFailedAt) || until);
+        const anomaly = outageAnomaly({ ...record, since, until, lastFailedAt });
+        const sinceAt = iso(since);
+        const untilAt = iso(until);
+        const facts = { severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: iso(lastFailedAt) };
+        const closed = { status: 'resolved', resolved_at: untilAt, resolved_by: 'auto', resolve_note: null };
+        const back = { auto: true, reason: 'database-back' };
+        const open = (await store.listOpen()).find((row) => row.fingerprint === OUTAGE_FINGERPRINT);
+        if (open) {
+            await store.update(open.id, { ...facts, ...closed, occurrences: (Number(open.occurrences) || 1) + 1 });
+            await store.addEvent(open.id, 'resolved', back, untilAt);
+            seenAt.delete(open.id);
+            return open.id;
+        }
+        const cooldownMs = minutesToMs((readSettings() || {}).cooldownMinutes, 30);
+        const earlier = cooldownMs > 0 ? await store.findResolvedSince(OUTAGE_FINGERPRINT, since - cooldownMs) : null;
+        // written already: the server stopped after the incident was saved but before outage.js heard about it
+        if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
+        if (earlier) {
+            await store.update(earlier.id, { ...facts, ...closed, occurrences: (Number(earlier.occurrences) || 1) + 1, acknowledged_at: null, acknowledged_by: null });
+            await store.addEvent(earlier.id, 'reopened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
+            await store.addEvent(earlier.id, 'resolved', back, untilAt);
+            return earlier.id;
+        }
+        const id = await store.insert({ ...EMPTY_ROW, ...anomaly, ...facts, ...closed, opened_at: sinceAt, occurrences: 1 });
+        await store.addEvent(id, 'opened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
+        await store.addEvent(id, 'resolved', back, untilAt);
+        return id;
+    }
+
+    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage };
 }
 
 // Both stores: insert(incident) -> id, update(id, fields) -> boolean, get(id), list({ status: 'open' | 'resolved' | 'all',
@@ -459,5 +530,5 @@ function sqlStore(db) {
     };
 }
 
-module.exports = { createEngine, memoryStore, sqlStore, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, LIST_LIMIT, LIST_MAX };
+module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, LIST_LIMIT, LIST_MAX };
 // <Jun Kai end>

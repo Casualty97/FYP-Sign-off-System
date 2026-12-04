@@ -1,0 +1,147 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the database outage tracker of the anomaly detection (backend/features/aiops/outage.js): the failed
+// checks it counts while MySQL does not answer, and the outage it hands back once the database answers again.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createOutage, unreachable, counts, START_GRACE_MS, KEEP_FINISHED } = require('../../backend/features/aiops/outage');
+const { errorText } = require('../../backend/core/dbErrors');
+
+const T = Date.parse('2026-12-05T02:00:00Z'); // 10:00 in Singapore
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const GAP = 5 * MINUTE;
+const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED' });
+
+// a tracker on its own temp file; awake: when the server started (long before T unless the test says otherwise)
+function setup() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-outage-'));
+    const file = path.join(dir, 'aiops-outage.json');
+    return { file, make: () => createOutage({ file }), cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+const fail = (tracker, nowMs, awakeSince = T - HOUR, error = refused()) => tracker.failed(error, { nowMs, awakeSince, gapMs: GAP });
+
+test('only errors of a database that does not answer count, and one failed check is not an outage yet', () => {
+    assert.equal(unreachable(refused()), true);
+    assert.equal(unreachable({ code: 'PROTOCOL_CONNECTION_LOST' }), true);
+    assert.equal(unreachable({ code: 'ER_SOMETHING', fatal: true }), true, 'a fatal error closed the connection');
+    assert.equal(unreachable({ code: 'ER_NO_SUCH_TABLE' }), false, 'the database answered with an error');
+    assert.equal(unreachable(new Error('connection lost')), false);
+    assert.equal(unreachable(null), false);
+
+    const s = setup();
+    try {
+        const tracker = s.make();
+        assert.equal(fail(tracker, T, T - HOUR, Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' })), false);
+        assert.equal(tracker.pending(), false, 'another error is not counted at all');
+        assert.equal(fail(tracker, T), true);
+        assert.equal(tracker.pending(), true);
+        assert.deepEqual(tracker.ready({ nowMs: T + MINUTE, gapMs: GAP }), [], 'a single failed check is not written');
+    } finally { s.cleanup(); }
+});
+
+test('two failed checks make an outage that ends when the database answers again', () => {
+    const s = setup();
+    try {
+        const tracker = s.make();
+        fail(tracker, T);
+        fail(tracker, T + MINUTE);
+        assert.deepEqual(tracker.ready({ nowMs: T + 2 * MINUTE, gapMs: GAP }), [{
+            since: T, lastFailedAt: T + MINUTE, failures: 2, afterGrace: 2, code: 'ECONNREFUSED',
+            message: 'connect ECONNREFUSED 127.0.0.1:3306', until: T + 2 * MINUTE, endKnown: true
+        }]);
+        assert.equal(counts({ failures: 2, afterGrace: 1 }), true);
+        assert.equal(counts({ failures: 2, afterGrace: 0 }), false);
+    } finally { s.cleanup(); }
+});
+
+test('failed checks in the 5 minutes after a start count only once the database is still down after them', () => {
+    const s = setup();
+    try {
+        const tracker = s.make();
+        fail(tracker, T + MINUTE, T);
+        fail(tracker, T + 2 * MINUTE, T);
+        assert.deepEqual(tracker.ready({ nowMs: T + 3 * MINUTE, gapMs: GAP }), [], 'MySQL still starting is normal');
+        fail(tracker, T + START_GRACE_MS, T);
+        const [outage] = tracker.ready({ nowMs: T + START_GRACE_MS + MINUTE, gapMs: GAP });
+        assert.equal(outage.since, T + MINUTE, 'the outage still began at the first failed check');
+        assert.equal(outage.failures, 3);
+    } finally { s.cleanup(); }
+});
+
+test('a long pause ends the outage at its last failed check, because the PC slept or the server was off', () => {
+    const s = setup();
+    try {
+        const tracker = s.make();
+        fail(tracker, T);
+        fail(tracker, T + MINUTE);
+        assert.deepEqual(tracker.ready({ nowMs: T + 20 * MINUTE, gapMs: GAP }).map((o) => [o.until, o.endKnown]), [[T + MINUTE, false]]);
+
+        fail(tracker, T + 30 * MINUTE);
+        const { current, finished } = tracker.read();
+        assert.deepEqual(finished.map((o) => [o.since, o.until, o.endKnown]), [[T, T + MINUTE, false]]);
+        assert.equal(current.since, T + 30 * MINUTE, 'a new outage began after the pause');
+        assert.deepEqual(tracker.ready({ nowMs: T + 31 * MINUTE, gapMs: GAP }).map((o) => o.since), [T], 'the new one has 1 failed check only');
+    } finally { s.cleanup(); }
+});
+
+test('the outage survives a restart, and written or clear removes it for good', () => {
+    const s = setup();
+    try {
+        let tracker = s.make();
+        fail(tracker, T);
+        fail(tracker, T + MINUTE);
+        tracker = s.make(); // the server restarted
+        assert.equal(tracker.read().current.since, T);
+        fail(tracker, T + 2 * MINUTE);
+        const [outage] = tracker.ready({ nowMs: T + 3 * MINUTE, gapMs: GAP });
+        assert.equal(outage.failures, 3);
+        tracker.written(outage);
+        assert.equal(tracker.pending(), false);
+        assert.equal(s.make().pending(), false, 'the file is empty too');
+
+        fail(tracker, T + 10 * MINUTE);
+        tracker.clear();
+        assert.equal(s.make().pending(), false, 'a good check clears an outage that did not count');
+    } finally { s.cleanup(); }
+});
+
+test('a broken or old file starts empty, and only the last 5 finished outages are kept', () => {
+    const s = setup();
+    try {
+        fs.writeFileSync(s.file, 'not json');
+        const shout = console.error;
+        console.error = () => {};
+        try { assert.equal(s.make().pending(), false); } finally { console.error = shout; }
+        fs.writeFileSync(s.file, JSON.stringify({ current: { since: 'soon' }, finished: [{ since: T, lastFailedAt: T }, 'x', null] }));
+        assert.deepEqual(s.make().read(), { current: null, finished: [] }, 'entries without times are dropped');
+
+        const tracker = s.make();
+        for (let i = 0; i < KEEP_FINISHED + 2; i++) {
+            fail(tracker, T + i * HOUR);
+            fail(tracker, T + i * HOUR + MINUTE);
+        }
+        fail(tracker, T + 20 * HOUR); // ends the last one
+        const kept = s.make().read().finished;
+        assert.equal(kept.length, KEEP_FINISHED);
+        assert.equal(kept[0].since, T + 2 * HOUR, 'the oldest ones went first');
+    } finally { s.cleanup(); }
+});
+test('a refused connection with an empty message keeps the words of its first inner error', () => {
+    const joined = Object.assign(new AggregateError([new Error('connect ECONNREFUSED ::1:3306'), new Error('connect ECONNREFUSED 127.0.0.1:3306')], ''), { code: 'ECONNREFUSED', fatal: true });
+    assert.equal(errorText(joined), 'connect ECONNREFUSED ::1:3306');
+    assert.equal(errorText({ code: 'ETIMEDOUT' }), 'ETIMEDOUT');
+    assert.equal(errorText(null), '');
+    const s = setup();
+    try {
+        const tracker = s.make();
+        fail(tracker, T, T - HOUR, joined);
+        fail(tracker, T + MINUTE, T - HOUR, joined);
+        assert.deepEqual(tracker.ready({ nowMs: T + 2 * MINUTE, gapMs: GAP }).map((o) => o.message), ['connect ECONNREFUSED ::1:3306']);
+    } finally { s.cleanup(); }
+});
+// <Jun Kai end>

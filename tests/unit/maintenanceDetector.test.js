@@ -140,4 +140,13 @@ test('sensitivity changes only how many runs and how long: very low needs 4 runs
     assert.deepEqual(detect(quick, { sensitivity: undefined }).findings, [], 'the default is normal: 60 s');
     for (const f of detect(four, { sensitivity: 1 }).findings) assert.ok(f.title.length <= 80);
 });
+test('the database step goes by the health run from the time of the path run, not by the newest one', () => {
+    const runs = [run(60, { db: 'down', questions: 'skipped' }), run(0, { db: 'down', questions: 'skipped' })];
+    const healthAt = (secondsAgo, status) => ({ ...healthRun(status), at: new Date(NOW - secondsAgo * SECOND).toISOString() });
+    const later = { now: NOW + 240 * SECOND };
+    assert.deepEqual(detect(runs, { ...later, health: [healthAt(120, 'down'), healthAt(-180, 'ok')] }).findings, [], 'the database came back after these path runs');
+    assert.deepEqual(detect(runs, { health: [healthAt(-30, 'down')] }).findings, [], 'a health run half a minute later saw the same database');
+    assert.deepEqual(prints(detect(runs, { health: [healthAt(20 * 60, 'down')] })), ['path:fault:db'], '20 minutes old says nothing about now');
+    assert.deepEqual(prints(detect(runs, { ...later, health: [healthAt(60, 'ok'), healthAt(-120, 'down')] })), ['path:fault:db'], 'the health check still saw the database up');
+});
 // <Jun Kai end>
