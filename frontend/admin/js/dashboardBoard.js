@@ -696,9 +696,14 @@ const dashboardBoard = (function () {
         clearInterval(poll);
         poll = W.signedOut() ? 0 : setInterval(tick, EVERY);
     }
+    // No refresh in the last 30 seconds before the sign out after no activity (core.js). A request still running on
+    // the server at that moment would save the ended session again, so the server would keep the admin signed in.
+    function signOutSoon() {
+        return adminIdleMs > 0 && adminIdleMs - (Date.now() - adminLatestActivity()) < EVERY;
+    }
     function tick() {
         if (W.signedOut()) { clearInterval(poll); return; }
-        if (ticking || !ready || editing || galleryOpen || press || drag || rs || document.visibilityState !== 'visible' || !page.classList.contains('active')) return;
+        if (ticking || signOutSoon() || !ready || editing || galleryOpen || press || drag || rs || document.visibilityState !== 'visible' || !page.classList.contains('active')) return;
         const names = ['alerts'];
         items.forEach((it) => names.push(...W.needsOf(it)));
         const due = names.filter((name) => !SLOW.includes(name) || W.age(name) > SLOW_EVERY - EVERY / 2);
