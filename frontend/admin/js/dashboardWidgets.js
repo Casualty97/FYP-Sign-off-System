@@ -188,7 +188,7 @@ const dashboardWidgets = (function () {
         return Array.from({ length: picks }, (_, i) => date(parts[Math.round((i * (n - 1)) / (picks - 1))]));
     }
     // "Fri\nDec 4" as "Fri, Dec 4", for a tip
-    const dayLabel = (label) => String(label || '').replace('\n', ', ');
+    const dayLabel = (label) => String(label || '').replace(/\n/g, ', ');
     const many = (n, one, more) => num(n) + ' ' + (count(n) === 1 ? one : more);
     // the tip of each day of a feedback trend
     const trendTips = (data) => trendValues(data).map((v, i) => num(v) + ' feedback|' + dayLabel((data.labels || [])[i]));
