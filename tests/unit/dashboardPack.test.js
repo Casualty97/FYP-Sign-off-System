@@ -39,6 +39,15 @@ test('the standard board on 6 columns: four small and the kiosk on top, the char
     assert.equal(board.pack(STANDARD, 6).rows, 4);
 });
 
+test('the standard board of every role fills its rows on 6 columns with no empty cell', () => {
+    for (const role of Object.keys(catalogue.STANDARDS)) {
+        const list = catalogue.STANDARDS[role].map((item) => ({ id: item.type, size: item.size }));
+        const packed = board.pack(list, 6);
+        const used = list.reduce((sum, it) => { const s = packed.slots.get(it.id); return sum + s.w * s.h; }, 0);
+        assert.equal(used, packed.rows * 6, `${role}: ${packed.rows} rows of 6 cells`);
+    }
+});
+
 test('a widget takes the first free place, so a small one fills a gap an earlier wide one left', () => {
     assert.deepEqual(cells(items('a:XL', 'b:XL', 'c:S', 'd:S', 'e:M'), 6), ['a:0,0,4,2', 'b:0,2,4,2', 'c:4,0,1,1', 'd:5,0,1,1', 'e:4,1,2,1']);
     assert.deepEqual(cells(items('a:L', 'b:XL', 'c:S'), 6), ['a:0,0,2,2', 'b:2,0,4,2', 'c:0,2,1,1']);

@@ -19,7 +19,7 @@ const dashboardWidgets = (function () {
 
     // ---------- the numbers ----------
     // One entry per request. A widget names the entries it needs; an entry is loaded when a widget on the board or in
-    // the gallery needs it, and again on Refresh.
+    // the gallery needs it, again on Refresh, and quietly every 30 seconds while the board is on screen (dashboardBoard.js).
     const trend = (range) => ({ url: '/api/admin/visitor-trends?range=' + range, pick: (d) => d.data });
     const SOURCES = {
         stats: { url: '/api/admin/dashboard', pick: (d) => d.stats },
@@ -32,14 +32,29 @@ const dashboardWidgets = (function () {
         database: { url: '/api/test-db', pick: (d) => d, anyStatus: true },
         'trends:week': trend('week'),
         'trends:month': trend('month'),
-        'trends:year': trend('year')
+        'trends:year': trend('year'),
+        // the Monitoring and Data widgets read the routes of their own pages
+        hwLive: { url: '/api/admin/hardware/live', pick: (d) => d.live },
+        hwLines: { url: '/api/admin/hardware/settings', pick: (d) => d.alerts },
+        hwHour: { url: '/api/admin/hardware/series?range=1h', pick: (d) => d },
+        hwSeries: { url: '/api/admin/hardware/series?range=30d', pick: (d) => d },
+        incidents: { url: '/api/admin/aiops/incidents?status=open&limit=200', pick: (d) => d.incidents },
+        incidentsFixed: { url: '/api/admin/aiops/incidents?status=resolved&limit=1', pick: (d) => d.incidents },
+        health: { url: '/api/admin/health/history', pick: (d) => d },
+        healthLayout: { url: '/api/admin/health/layout', pick: (d) => d },
+        archive: { url: '/api/admin/visitor-archive/overview', pick: (d) => d },
+        audit: { url: '/api/admin/audit-logs?limit=8', pick: (d) => d.logs }
     };
-    const held = {}; // name -> { status: 'loading' | 'ok' | 'error', value, pending }
+    // name -> { status: 'loading' | 'ok' | 'error', value, pending, at: when it last came back, failed: the last try failed }
+    const held = {};
     let changed = () => {};
+    let signedOut = false;
 
     async function request(name) {
         const source = SOURCES[name];
         const response = await fetch(source.url, { cache: 'no-store' });
+        // the session is gone: core.js takes the page back to the sign in, and the board stops asking
+        if (response.status === 401) { signedOut = true; throw new Error('signed out'); }
         const data = await response.json();
         if (!source.anyStatus && (!response.ok || !data.success)) throw new Error(data.error || 'HTTP ' + response.status);
         const value = source.pick(data);
@@ -48,28 +63,39 @@ const dashboardWidgets = (function () {
     }
 
     // Loads the named entries that are not loaded yet, or all of them again with again = true. The board is told as
-    // each one arrives. While an entry loads again, the widgets keep showing the numbers they have.
-    function load(names, again) {
+    // each one arrives. While an entry loads again, the widgets keep showing the numbers they have. A quiet load (the
+    // refresh every 30 seconds) keeps the last numbers when it fails, and tells the board only about numbers that
+    // changed. Resolves to false when one of the loads failed.
+    function load(names, again, quiet) {
         const jobs = [];
         new Set(names).forEach((name) => {
             if (!SOURCES[name]) return;
-            const entry = held[name] || (held[name] = { status: 'loading', value: null, pending: null });
+            const entry = held[name] || (held[name] = { status: 'loading', value: null, pending: null, at: 0, failed: false });
             if (!entry.pending && (again || entry.status !== 'ok')) {
                 entry.pending = request(name).then((value) => {
+                    const same = quiet && entry.status === 'ok' && JSON.stringify(value) === JSON.stringify(entry.value);
                     entry.status = 'ok';
                     entry.value = value;
+                    entry.failed = false;
+                    return !same;
                 }, (error) => {
-                    console.error('Dashboard: could not load ' + name + ':', error);
+                    (quiet ? console.debug : console.error)('Dashboard: could not load ' + name + ':', error);
+                    entry.failed = true;
+                    // a quiet load leaves the widget as it is: the last numbers, or the sentence that they could not be loaded
+                    if (quiet && entry.status !== 'loading') return false;
                     entry.status = 'error';
                     entry.value = null;
-                }).then(() => {
+                    return true;
+                }).then((tell) => {
                     entry.pending = null;
-                    changed(name);
+                    entry.at = Date.now();
+                    if (tell) changed(name, quiet);
+                    return !entry.failed;
                 });
             }
             if (entry.pending) jobs.push(entry.pending);
         });
-        return Promise.all(jobs);
+        return Promise.all(jobs).then((done) => done.every(Boolean));
     }
 
     const got = (name) => held[name] || { status: 'loading', value: null };
@@ -98,46 +124,55 @@ const dashboardWidgets = (function () {
     const pathOf = (pts) => (pts.length > 45 ? 'M' + pts.map((p) => f1(p[0]) + ' ' + f1(p[1])).join(' L') : curve(pts));
     const svg = (inner, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + inner + '</svg>';
 
+    // The words of each point of a chart ("12 feedback|Fri, Dec 4"): the board shows the ones of the point nearest the
+    // pointer (dashboardBoard.js). vals and top place the ring on that point; without them only the guide line shows.
+    const tipsOf = (tips, vals, top) => ' data-tips="' + esc(JSON.stringify(tips)) + '"' + (vals ? ' data-vals="' + vals.join(',') + '" data-top="' + top + '"' : '');
+    const guide = (dot) => '<i class="wg-guide"></i>' + (dot ? '<b class="wg-hit"></b>' : '');
     // A line over its soft area with a dot on the last point (2 or more numbers). last: the last number is written
-    // beside the dot.
-    function line(vals, top, last) {
-        const pts = points(vals, top || Math.max(1, Math.max.apply(null, vals))), d = pathOf(pts), end = pts[pts.length - 1];
-        return '<div class="wg-chart">' + svg('<path class="wg-area" d="' + d + ' L100 100 L0 100 Z"/>', 'wg-area-svg') +
+    // beside the dot. tips: the words of each point.
+    function line(vals, top, last, tips) {
+        const high = top || Math.max(1, Math.max.apply(null, vals)), pts = points(vals, high), d = pathOf(pts), end = pts[pts.length - 1];
+        return '<div class="wg-chart"' + (tips ? tipsOf(tips, vals, high) : '') + '>' + svg('<path class="wg-area" d="' + d + ' L100 100 L0 100 Z"/>', 'wg-area-svg') +
             svg('<path class="wg-stroke" d="' + d + '" vector-effect="non-scaling-stroke"/>') +
             '<b class="wg-end" style="left:' + f1(end[0]) + '%;top:' + f1(end[1]) + '%"></b>' +
-            (last ? '<span class="wg-last" style="top:' + f1(end[1]) + '%">' + num(vals[vals.length - 1]) + '</span>' : '') + '</div>';
+            (last ? '<span class="wg-last" style="top:' + f1(end[1]) + '%">' + num(vals[vals.length - 1]) + '</span>' : '') + (tips ? guide(true) : '') + '</div>';
     }
     // a round number at or above the highest value, for the top line of a chart
     const niceTop = (raw) => [2, 4, 10, 20, 40, 60, 80, 100, 160, 200, 300, 400, 600, 800, 1000].find((step) => step >= raw) || Math.ceil(raw / 500) * 500;
     const gridLines = (top) => '<i class="wg-grid" style="top:8%"><span>' + num(top) + '</span></i><i class="wg-grid" style="top:53%"><span>' + num(top / 2) + '</span></i><i class="wg-grid" style="top:98%"></i>';
 
-    // rows: [label, first number, second number or undefined]. labels: the label under each bar. nums: the number on
-    // each bar.
+    const tipAttr = (text) => (text ? ' data-tip="' + esc(text) + '"' : '');
+    // rows: [label, first number, second number or undefined, the words of its tip]. labels: the label under each bar.
+    // nums: the number on each bar.
     function bars(rows, labels, nums) {
         const top = Math.max(1, Math.max.apply(null, rows.map((r) => Math.max(r[1], r[2] || 0)))) * (nums ? 1.14 : 1);
         const bar = (v, wait) => '<i style="height:' + f1((v / top) * 100) + '%;animation-delay:' + wait + 'ms">' + (nums ? '<u>' + num(v) + '</u>' : '') + '</i>';
-        return '<div class="wg-bars">' + rows.map((r, i) => '<div><div class="wg-pair">' + bar(r[1], i * 40) + (r[2] === undefined ? '' : bar(r[2], i * 40 + 30)) + '</div>' +
+        return '<div class="wg-bars">' + rows.map((r, i) => '<div' + tipAttr(r[3]) + '><div class="wg-pair">' + bar(r[1], i * 40) + (r[2] === undefined ? '' : bar(r[2], i * 40 + 30)) + '</div>' +
             (labels ? '<span>' + esc(r[0]) + '</span>' : '') + '</div>').join('') + '</div>';
     }
-    // a ring filled to a share (0 to 100), with text in the middle
-    function ring(share, mid) {
-        const around = 2 * Math.PI * 43;
-        return '<div class="wg-rings"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="wg-ring-bg" cx="50" cy="50" r="43" stroke-width="9"/>' +
-            (share > 0 ? '<circle class="wg-ring-fg" cx="50" cy="50" r="43" stroke-width="9" stroke-dasharray="' + f1(around) + '" stroke-dashoffset="' + f1(around * (1 - share / 100)) + '" transform="rotate(-90 50 50)"/>' : '') +
+    // a ring filled to a share (0 to 100), with text in the middle. tips: the words of the filled part and of the rest.
+    function ring(share, mid, tips) {
+        const around = 2 * Math.PI * 43, [full, rest] = tips || [];
+        return '<div class="wg-rings"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="wg-ring-bg" cx="50" cy="50" r="43" stroke-width="9"' + tipAttr(rest) + '/>' +
+            (share > 0 ? '<circle class="wg-ring-fg" cx="50" cy="50" r="43" stroke-width="9" stroke-dasharray="' + f1(around) + '" stroke-dashoffset="' + f1(around * (1 - share / 100)) + '" transform="rotate(-90 50 50)"' + tipAttr(full) + '/>' : '') +
             '</svg><div class="wg-rings-mid">' + mid + '</div></div>';
     }
-    // rows: [label, colour name, value]; plain: no dot, the value takes the colour
-    const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
-    const value = (v) => '<div class="wg-value" data-count="' + count(v) + '">' + num(v) + '</div>';
-    // a number with a note: the drawing goes under them on a small widget and beside them on a medium one
-    function stat(size, head, note, drawing) {
+    // rows: [label, colour name, value, the words of its tip]; plain: no dot, the value takes the colour
+    const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"' + tipAttr(r[3]) + '><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
+    // unit: a small word after the number, like "days"
+    const value = (v, unit) => '<div class="wg-value" data-count="' + count(v) + '">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
+    // a word in the place of the number; a long one is drawn smaller so it fits a small widget
+    const word = (text) => '<div class="wg-value ' + (String(text).length > 7 ? 'is-text' : 'is-word') + '">' + esc(text) + '</div>';
+    // A number with a note: the drawing goes under them on a small widget and beside them on a medium one. more: a
+    // line under the note on a medium widget.
+    function stat(size, head, note, drawing, more) {
         const lead = head + '<div class="wg-note">' + note + '</div>';
         if (size === 'S') return lead + (drawing ? '<div class="wg-fill">' + drawing + '</div>' : '');
-        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
+        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (more ? '<div class="wg-note">' + more + '</div>' : '') + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
     }
-    // One row of a list: a dot, a title over one or two lines, and a few words on the right. A text that is cut
-    // short shows whole when the pointer rests on it.
-    const item = (tone, title, sub, side, more) => '<div class="wg-item"><i class="is-' + tone + '" aria-hidden="true"></i><div><strong title="' + esc(title) + '">' + esc(title) + '</strong><span title="' + esc(sub) + '">' + esc(sub) + '</span>' +
+    // One row of a list: a dot (none without a tone), a title over one or two lines, and a few words on the right. A
+    // text that is cut short shows whole when the pointer rests on it. tag: a small label before the second line.
+    const item = (tone, title, sub, side, more, tag) => '<div class="wg-item">' + (tone ? '<i class="is-' + tone + '" aria-hidden="true"></i>' : '') + '<div><strong title="' + esc(title) + '">' + esc(title) + '</strong><span title="' + esc(sub) + '">' + (tag || '') + esc(sub) + '</span>' +
         (more ? '<span class="wg-item-more" title="' + esc(more) + '">' + esc(more) + '</span>' : '') + '</div>' + (side ? '<em>' + esc(side) + '</em>' : '') + '</div>';
     const rowsThatFit = (box, rowHeight, used) => Math.max(1, Math.floor((box.h - CHROME - (used || 0)) / rowHeight));
 
@@ -152,7 +187,13 @@ const dashboardWidgets = (function () {
         if (n <= picks) return parts.map(date);
         return Array.from({ length: picks }, (_, i) => date(parts[Math.round((i * (n - 1)) / (picks - 1))]));
     }
-    const dayRows = (data) => (data.labels || []).map((label, i) => ({ day: String(label).split('\n')[0], leaves: count((data.leafData || [])[i]), pledges: count((data.pledgeData || [])[i]) }));
+    // "Fri\nDec 4" as "Fri, Dec 4", for a tip
+    const dayLabel = (label) => String(label || '').replace(/\n/g, ', ');
+    const many = (n, one, more) => num(n) + ' ' + (count(n) === 1 ? one : more);
+    // the tip of each day of a feedback trend
+    const trendTips = (data) => trendValues(data).map((v, i) => num(v) + ' feedback|' + dayLabel((data.labels || [])[i]));
+    const dayRows = (data) => (data.labels || []).map((label, i) => ({ day: String(label).split('\n')[0], date: dayLabel(label), leaves: count((data.leafData || [])[i]), pledges: count((data.pledgeData || [])[i]) }));
+    const bothTip = (r) => many(r.leaves, 'leaf', 'leaves') + ', ' + many(r.pledges, 'pledge', 'pledges') + '|' + r.date;
     const RANGES = [['week', 'Week'], ['month', 'Month'], ['year', 'Year']];
     // a medium Feedback trends widget has no period buttons and shows the week
     const rangeOf = (it) => (it.size !== 'M' && RANGES.some((r) => r[0] === it.range) ? it.range : 'week');
@@ -177,7 +218,10 @@ const dashboardWidgets = (function () {
         likedPledge: 'got a like on a pledge', repeatVisitor: 'came back again', topicExplorer: 'pledged on 2 or more topics'
     };
     const ACTIONS = [['message', 'View Feedback', 'feedback-data'], ['tree', 'Digital Tree', 'digital-tree'], ['clipboard', 'Pledgeboard', 'pledgeboard'],
-        ['download', 'Export Data', 'data-export'], ['help', 'Questions', 'questions'], ['users', 'Users', 'users']];
+        ['download', 'Export Data', 'data-export'], ['help', 'Questions', 'questions'], ['users', 'Users', 'users'],
+        ['check', 'System Health', 'health'], ['activity', 'Incidents', 'incidents'], ['cpu', 'Hardware', 'hardware']];
+    // the board tells which pages this admin may open, so Quick actions shows no button that would do nothing
+    let mayOpen = () => true;
     let dailyKind = 'bar'; // Bar or Line on the large Daily leaves and pledges widget; like before, it is not saved
 
     // leaves and pledges of each day as two lines, with the numbers of each day under its name
@@ -188,16 +232,93 @@ const dashboardWidgets = (function () {
             return svg('<path class="wg-stroke' + second + '" d="' + curve(pts) + '" vector-effect="non-scaling-stroke"/>') +
                 pts.map((p) => '<b class="wg-point' + second + '" style="left:' + f1(p[0]) + '%;top:' + f1(p[1]) + '%"></b>').join('');
         };
-        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day">' + one('pledges', ' is-second') + one('leaves', '') + '</div></div>' +
+        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day"' + tipsOf(rows.map(bothTip)) + '>' + one('pledges', ' is-second') + one('leaves', '') + guide(false) + '</div></div>' +
             '<div class="wg-xs is-days">' + rows.map((r) => '<span>' + esc(r.day) + '<b>' + num(r.leaves) + '</b><b class="is-second">' + num(r.pledges) + '</b></span>').join('') + '</div>';
     }
     // Leaves and Pledges: the total of the last 6 days over one bar per day
     function daysTotal(it, totalKey, rowKey) {
         const state = waiting('days');
         if (state) return instead(state, 'The leaves and pledges');
-        const data = got('days').value;
-        return stat(it.size, value(data[totalKey]), 'last 6 days', bars(dayRows(data).map((r) => [r.day, r[rowKey]])));
+        const data = got('days').value, one = rowKey === 'leaves' ? 'leaf' : 'pledge';
+        return stat(it.size, value(data[totalKey]), 'last 6 days', bars(dayRows(data).map((r) => [r.day, r[rowKey], undefined, many(r[rowKey], one, rowKey) + '|' + r.date])));
     }
+
+    // ---------- Monitoring and Data ----------
+    // the parts of the Hardware page in its order: key, name, the words in a tip. Their colours are the Hardware
+    // page's own classes (admin.css .hw-key-* and .hw-c-*)
+    const HW_PARTS = [['cpu', 'CPU', 'CPU, the processor'], ['memory', 'Memory', 'Memory'], ['gpu', 'GPU', 'GPU, the graphics chip'], ['disk', 'Disk', 'Disk']];
+    const HW_WORDS = { ok: 'Normal', warn: 'High', down: 'Critical', none: 'No reading' };
+    const percent = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null);
+    const gb = (mb) => (count(mb) / 1024).toFixed(1);
+    // each part's reading (null: no reading), its level by the alert lines of the Hardware page, and the line under it
+    function hwParts(live) {
+        const lines = got('hwLines').status === 'ok' && got('hwLines').value ? got('hwLines').value : {};
+        const gpu = live.gpu && percent(live.gpu.percent) !== null ? live.gpu : null;
+        const now = { cpu: percent(live.cpu), memory: live.memory ? percent(live.memory.percent) : null, gpu: gpu ? percent(gpu.percent) : null, disk: live.disk ? percent(live.disk.percent) : null };
+        const notes = {
+            memory: live.memory ? gb(live.memory.usedMb) + ' of ' + gb(live.memory.totalMb) + ' GB in use' : '',
+            gpu: !gpu ? 'No GPU reading on this PC' : gpu.memoryUsedMb ? gb(gpu.memoryUsedMb) + ' GB' + (gpu.memoryTotalMb ? ' of ' + gb(gpu.memoryTotalMb) + ' GB' : '') + ' memory in use' : '',
+            disk: live.disk ? live.disk.usedGb + ' of ' + live.disk.totalGb + ' GB used on the project drive' : ''
+        };
+        return HW_PARTS.map(([key, name, tip]) => {
+            const v = now[key], line = lines[key] || { warn: 85, critical: 95 };
+            return { key, name, tip, v, note: notes[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
+        });
+    }
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    // "5 min ago" in the words of the Incidents page
+    const ago = (iso) => (typeof incidentAgoText === 'function' ? incidentAgoText(iso, Date.now()) : shortDate(iso));
+    const plainText = (text) => (typeof incidentText === 'function' ? incidentText(text) : String(text || ''));
+    const INCIDENT_DOT = { critical: 'red', warn: 'amber' };
+    const INCIDENT_WORD = { critical: 'Critical', warn: 'Attention', info: 'Info' };
+    const incidentTag = (incident) => (incident.test ? '<b class="inc-tag-test">Test</b>' : '');
+    const HEALTH_WORDS = { o: 'Healthy', w: 'Attention', d: 'Down', u: 'Unknown', '-': 'Not checked' };
+    const HEALTH_RANK = { '-': 0, u: 1, o: 2, w: 3, d: 4 };
+    const worse = (a, b) => ((HEALTH_RANK[b] || 0) > (HEALTH_RANK[a] || 0) ? b : a);
+    // The checks this admin shows on the System Health page (the ones they removed there are left out here too), each
+    // with a letter per half hour of the last 24 hours, oldest first
+    function healthChecks(history) {
+        const layout = got('healthLayout').status === 'ok' ? got('healthLayout').value : {};
+        const hidden = Array.isArray(layout.hidden) ? layout.hidden : [];
+        const options = Array.isArray(layout.options) ? layout.options.filter((o) => o && o.key) : [];
+        const labels = {};
+        options.forEach((o) => { labels[o.key] = o.label || o.key; });
+        return Object.keys(history.checks || {}).filter((key) => !hidden.includes(key) && (!options.length || labels[key]))
+            .map((key) => ({ key, label: labels[key] || key, blocks: String(history.checks[key] || '') }));
+    }
+    // n blocks over the last 24 hours, each with the worst result of any check in it and the words of its tip
+    function healthBlocks(history, checks, n) {
+        const slots = count(history.slots) || 48, slotMs = count(history.slotMs) || 1800000, from = count(history.from), k = Math.max(1, Math.round(slots / n));
+        const blocks = [];
+        for (let s = 0; s < slots; s += k) {
+            const end = Math.min(slots, s + k), names = { d: [], w: [], u: [] };
+            let worst = '-';
+            checks.forEach((c) => {
+                let mine = '-';
+                for (let j = s; j < end; j++) mine = worse(mine, c.blocks.charAt(j) || '-');
+                worst = worse(worst, mine);
+                if (names[mine]) names[mine].push(c.label);
+            });
+            const head = names[worst] ? HEALTH_WORDS[worst] + ': ' + names[worst].join(', ') : HEALTH_WORDS[worst] + (worst === 'o' && names.u.length ? ', unknown: ' + names.u.join(', ') : '');
+            blocks.push({ tone: worst === '-' ? 'n' : worst, tip: head + '|' + clock(from + s * slotMs) + ' to ' + clock(from + end * slotMs) });
+        }
+        return blocks;
+    }
+    function bytes(n) {
+        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let v = count(n), i = 0;
+        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+        return (i === 0 || v >= 10 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
+    }
+    // an audit event's time: the time for today, else the date (Singapore time, like the Audit Logs page)
+    function auditWhen(iso) {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return '';
+        const day = (d) => d.toLocaleDateString('en-SG', { timeZone: 'Asia/Singapore' });
+        return day(date) === day(new Date()) ? date.toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit' })
+            : date.toLocaleDateString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short' });
+    }
+    const capital = (text) => String(text).charAt(0).toUpperCase() + String(text).slice(1);
 
     // ---------- the widgets ----------
     // page: the admin page a click on the widget opens ('' when it belongs to the Dashboard itself).
@@ -211,13 +332,13 @@ const dashboardWidgets = (function () {
                 const today = count(got('stats').value.feedbackToday);
                 // The line is the last 7 days, which end with today. The note compares its last two days, today and
                 // yesterday. Without those daily numbers the widget shows the number alone.
-                const week = got('trends:week').status === 'ok' ? trendValues(got('trends:week').value) : [];
+                const weekData = got('trends:week').status === 'ok' ? got('trends:week').value : null, week = weekData ? trendValues(weekData) : [];
                 let note = 'feedback';
                 if (week.length >= 2) {
                     const more = week[week.length - 1] - week[week.length - 2];
                     note = more > 0 ? '<b class="wg-up">▲ ' + num(more) + '</b> more than yesterday' : more < 0 ? '<b class="wg-down">▼ ' + num(-more) + '</b> fewer than yesterday' : 'the same as yesterday';
                 }
-                return stat(it.size, value(today), note, week.length >= 2 ? line(week) : '');
+                return stat(it.size, value(today), note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
             }
         },
         month: {
@@ -227,8 +348,9 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The feedback numbers');
                 const stats = got('stats').value, now = sgtNow();
                 // the last 30 days end with today: the days of this month are the last ones of them
-                const days = got('trends:month').status === 'ok' ? trendValues(got('trends:month').value).slice(-now.getUTCDate()) : [];
-                return stat(it.size, value(stats.feedbackThisMonth ?? stats.feedbackSubmissions), 'feedback in ' + MONTHS[now.getUTCMonth()], days.length >= 2 ? line(days) : '');
+                const monthData = got('trends:month').status === 'ok' ? got('trends:month').value : null;
+                const days = monthData ? trendValues(monthData).slice(-now.getUTCDate()) : [];
+                return stat(it.size, value(stats.feedbackThisMonth ?? stats.feedbackSubmissions), 'feedback in ' + MONTHS[now.getUTCMonth()], days.length >= 2 ? line(days, 0, false, trendTips(monthData).slice(-days.length)) : '');
             }
         },
         trends: {
@@ -240,7 +362,7 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The feedback trend');
                 const data = got('trends:' + range).value, vals = trendValues(data);
                 if (vals.length < 2) return say('No feedback to show yet.');
-                return '<div class="wg-plot" role="img" aria-label="Feedback per day">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true) +
+                return '<div class="wg-plot" role="img" aria-label="Feedback per day">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true, trendTips(data)) +
                     (vals.some((v) => v > 0) ? '' : '<p class="wg-state is-over">No feedback in this period.</p>') + '</div>' +
                     '<div class="wg-xs">' + trendLabels(data.labels || [], range).map((label) => '<span>' + esc(label) + '</span>').join('') + '</div>';
             }
@@ -251,9 +373,11 @@ const dashboardWidgets = (function () {
                 const state = waiting('feedback');
                 if (state) return instead(state, 'The feedback breakdown');
                 const stats = got('feedback').value, withEmail = count(stats.withEmail), without = count(stats.withoutEmail), total = withEmail + without;
-                const drawing = ring(total ? (withEmail / total) * 100 : 0, '<strong>' + num(total) + '</strong><span>submissions</span>');
+                const share = (n) => (total ? Math.round((n / total) * 100) : 0) + '%';
+                const tips = [num(withEmail) + ' with email, ' + share(withEmail) + '|Feedback that left an email address', num(without) + ' without email, ' + share(without) + '|Feedback with no email address'];
+                const drawing = ring(total ? (withEmail / total) * 100 : 0, '<strong>' + num(total) + '</strong><span>submissions</span>', tips);
                 if (it.size === 'S') return '<div class="wg-row is-centre">' + drawing + '</div>';
-                return '<div class="wg-row">' + drawing + legend([['With email', 'tone', num(withEmail)], ['Without email', 'well', num(without)]]) + '</div>';
+                return '<div class="wg-row">' + drawing + legend([['With email', 'tone', num(withEmail), tips[0]], ['Without email', 'well', num(without), tips[1]]]) + '</div>';
             }
         },
         visitors: {
@@ -280,7 +404,7 @@ const dashboardWidgets = (function () {
                 const passport = got('passport').value, holders = count((passport.summary || {}).passportHolders);
                 if (!holders) return say("No visitor has a stamp yet. The first stamp comes with a visitor's first feedback.");
                 // one bar per stamp: how many of the visitors have it
-                const bar = (label, hint, n) => '<div title="' + esc(label + (hint ? ': ' + hint : '') + ', ' + num(n) + ' of ' + num(holders) + ' visitors') + '"><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
+                const bar = (label, hint, n) => '<div' + tipAttr(num(n) + ' of ' + num(holders) + ' visitors, ' + Math.round(Math.min(100, (n / holders) * 100)) + '%|' + label + (hint ? ': ' + hint : '')) + '><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
                 const stamps = (passport.stampBreakdown || []).map((s) => bar(s.label || 'Stamp', STAMP_HINTS[s.key] || '', count(s.count)));
                 if (it.size === 'M') return '<div class="wg-hbar">' + stamps.slice(0, rowsThatFit(box, 26, -9)).join('') + '</div>';
                 const topics = (passport.topicBreakdown || []).map((t) => bar(t.label || 'Topic', String(t.topic || '').replace(/-/g, ' '), count(t.count)));
@@ -300,7 +424,7 @@ const dashboardWidgets = (function () {
                 return '<table class="wg-table"><thead><tr><th scope="col">Visitor</th><th scope="col">Last seen</th><th scope="col">Stamps</th></tr></thead><tbody>' + top.slice(0, rowsThatFit(box, 32, 20)).map((v) => {
                     const names = [...(v.stamps || []), ...(v.topicBadges || [])].map((s) => s && s.label).filter(Boolean).join(', ');
                     const more = (names ? names + '. ' : '') + num(v.feedbackCount) + ' feedback, ' + num(v.pledgeCount) + ' pledges, ' + num(v.likedPledgeCount) + ' likes';
-                    return '<tr title="' + esc(more) + '"><td>' + esc(v.name || 'Anonymous visitor') + '</td><td>' + esc(shortDate(v.lastSeen)) + '</td><td>' + num(v.stampCount) + ' of ' + max + '</td></tr>';
+                    return '<tr' + tipAttr(num(v.stampCount) + ' of ' + max + ' stamps|' + more) + '><td>' + esc(v.name || 'Anonymous visitor') + '</td><td>' + esc(shortDate(v.lastSeen)) + '</td><td>' + num(v.stampCount) + ' of ' + max + '</td></tr>';
                 }).join('') + '</tbody></table>';
             }
         },
@@ -315,11 +439,12 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The leaves and pledges');
                 const rows = dayRows(got('days').value);
                 if (!rows.length || !rows.some((r) => r.leaves || r.pledges)) return say('No leaves or pledges in the last 6 days.');
-                if (it.size !== 'L') return '<div class="wg-fill is-first">' + bars(rows.map((r) => [r.day, r.leaves, r.pledges]), true) + '</div>';
+                const pairs = rows.map((r) => [r.day, r.leaves, r.pledges, bothTip(r)]);
+                if (it.size !== 'L') return '<div class="wg-fill is-first">' + bars(pairs, true) + '</div>';
                 // large: the number of each day on its bar (or under its name with lines), and the colour key under the chart
                 const key = '<div class="wg-key is-under"><span><i></i>Leaves</span><span><i></i>Pledges</span></div>';
                 if (dailyKind === 'line' && rows.length >= 2) return twoLines(rows) + key;
-                return '<div class="wg-fill is-first">' + bars(rows.map((r) => [r.day, r.leaves, r.pledges]), true, true) + '</div>' + key;
+                return '<div class="wg-fill is-first">' + bars(pairs, true, true) + '</div>' + key;
             }
         },
         kiosk: {
@@ -392,11 +517,124 @@ const dashboardWidgets = (function () {
                 return it.size === 'S' ? lead + rows : '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + rows + '</div></div>';
             }
         },
+        // the live readings of the Hardware page: a tile for each part in its colour, with a bar on a medium widget and
+        // the last hour as a line on a large one
+        hardware: {
+            icon: 'cpu', tone: 'graphite', page: 'hardware', needs: (it) => (it.size === 'L' ? ['hwLive', 'hwLines', 'hwHour'] : ['hwLive', 'hwLines']),
+            render: (it) => {
+                const state = waiting('hwLive');
+                if (state) return instead(state, 'The hardware readings');
+                const hour = it.size === 'L' && got('hwHour').status === 'ok' ? (got('hwHour').value.points || []) : [];
+                return '<div class="wg-hw wg-hw-' + it.size + '">' + hwParts(got('hwLive').value).map((p) => {
+                    const n = p.v === null ? null : Math.round(p.v);
+                    const read = hour.filter((pt) => typeof pt[p.key] === 'number'), past = read.map((pt) => pt[p.key]);
+                    const note = p.key === 'cpu' ? (past.length ? 'Peak ' + Math.round(Math.max.apply(null, past)) + '% in the last hour' : '') : p.note;
+                    const tip = (n === null ? 'No reading' : n + '% in use · ' + HW_WORDS[p.level]) + '|' + p.tip + (note ? ', ' + note : '');
+                    let tile = '<div class="wg-hw-tile hw-key-' + p.key + '" data-s="' + p.level + '" data-tip="' + esc(tip) + '"><div class="wg-hw-top"><span class="wg-hw-name">' + p.name + '</span>' +
+                        (it.size === 'L' ? '<span class="wg-hw-pill">' + HW_WORDS[p.level] + '</span>' : it.size === 'M' ? '<i class="wg-hw-dot" aria-hidden="true"></i>' : '') + '</div>' +
+                        '<div class="wg-hw-num hw-key-value">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>') + '</div>';
+                    if (it.size !== 'S') tile += '<div class="wg-hw-bar"><u class="hw-c-' + p.key + '" style="width:' + (n || 0) + '%"></u></div>';
+                    if (it.size === 'L') {
+                        const top = Math.min(100, Math.max(10, Math.max.apply(null, past.concat(0)) * 1.25));
+                        const tips = read.map((pt) => Math.round(pt[p.key]) + '% in use|' + p.name + ' at ' + clock(pt.t));
+                        tile += '<div class="wg-hw-spark hw-key-value">' + (past.length >= 2 ? line(past, top, false, tips) : '') + '</div><div class="wg-hw-note">' + esc(note || HW_WORDS[p.level]) + '</div>';
+                    }
+                    return tile + '</div>';
+                }).join('') + '</div>';
+            }
+        },
+        // how long until the project drive is full, from the same forecast as the Hardware page
+        forecast: {
+            icon: 'disk', tone: 'graphite', page: 'hardware', needs: () => ['hwSeries'],
+            render: (it) => {
+                const state = waiting('hwSeries');
+                if (state) return instead(state, 'The disk forecast');
+                const series = got('hwSeries').value, forecast = series.forecast || {}, disk = forecast.disk;
+                if (!disk) return say('Forecast not ready: ' + (forecast.basis === 'daily' ? 'needs 2 days with samples.' : 'needs a few hours of samples.'));
+                const days = disk.daysUntilFull === null || disk.daysUntilFull === undefined ? null : Math.max(0, Math.round(Number(disk.daysUntilFull)));
+                const head = days === null ? word('Not growing') : days > 3650 ? word('10+ years') : value(days, days === 1 ? 'day' : 'days');
+                const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
+                const read = (series.points || []).filter((p) => typeof p.disk === 'number'), used = read.map((p) => p.disk);
+                const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
+                return stat(it.size, head, days === null ? 'the disk is not filling up' : 'until the disk is full', used.length >= 2 ? line(used, 100, false, tips) : '', esc(free));
+            }
+        },
+        // the open incidents, the worst first, and the last one that was fixed
+        incidents: {
+            icon: 'activity', tone: 'graphite', page: 'incidents', needs: (it) => (it.size === 'S' ? ['incidents'] : ['incidents', 'incidentsFixed']),
+            render: (it, box) => {
+                const state = waiting('incidents');
+                if (state) return instead(state, 'The incidents');
+                const order = { critical: 0, warn: 1 };
+                const open = (got('incidents').value || []).filter(Boolean).sort((a, b) => (order[a.severity] ?? 2) - (order[b.severity] ?? 2));
+                const lead = value(open.length) + '<div class="wg-note">' + (open.length ? (open.length === 1 ? 'open incident' : 'open incidents') : 'nothing needs a look') + '</div>';
+                if (it.size === 'S') return lead;
+                const fixed = got('incidentsFixed').status === 'ok' ? (got('incidentsFixed').value || []).filter(Boolean)[0] : null;
+                const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'acknowledged by ' + i.acknowledged_by : 'opened ' + ago(i.opened_at)), '', '', incidentTag(i)));
+                if (fixed) rows.push(item('green', plainText(fixed.title) || 'Incident', 'Fixed ' + ago(fixed.resolved_at), '', '', incidentTag(fixed)));
+                const list = rows.length ? '<div class="wg-list">' + rows.slice(0, rowsThatFit(box, 49, -2)).join('') + '</div>' : say('No incidents yet.');
+                return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + list + '</div></div>';
+            }
+        },
+        // The checks of the System Health page over the last 24 hours, half an hour a block. It leaves out the checks
+        // this admin removed from that page, so both pages count the same checks.
+        health: {
+            icon: 'check', tone: 'graphite', page: 'health', needs: () => ['health', 'healthLayout'],
+            render: (it, box) => {
+                const state = waiting('health');
+                if (state) return instead(state, 'The health history');
+                if (got('healthLayout').status === 'loading') return say('Loading...');
+                const data = got('health').value;
+                if (!data.history) return say(data.missing || 'Run npm run db:migrate to keep a 24 hour history of the checks.');
+                const checks = healthChecks(data.history);
+                const latest = checks.map((c) => c.blocks.replace(/-/g, '').slice(-1)).filter((l) => l && 'owd'.includes(l));
+                if (!latest.length) return say('No check results in the last 24 hours yet.');
+                // an hour a block when half hours would be thinner than 4 pixels
+                const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
+                const strip = '<div class="wg-strip" role="img" aria-label="Health checks over the last 24 hours">' + healthBlocks(data.history, checks, wide ? 48 : 24)
+                    .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
+                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing</div>';
+                if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';
+                return '<div class="wg-row is-health"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-note">Last 24 hours</div><div class="wg-fill is-strip">' + strip + '</div>' +
+                    '<div class="wg-day-x"><span>24 h ago</span><span>now</span></div></div></div>';
+            }
+        },
+        // when the next automatic archive of old visitor data runs, and what the archives hold
+        archive: {
+            icon: 'archive', tone: 'violet', page: 'visitor-archive', needs: () => ['archive'],
+            render: (it) => {
+                const state = waiting('archive');
+                if (state) return instead(state, 'The visitor data archive');
+                const data = got('archive').value, auto = data.automatic || {}, totals = data.totals || {}, due = Date.parse(auto.nextDueAt || '');
+                const days = Number.isNaN(due) ? null : Math.max(0, Math.ceil((due - Date.now()) / 86400000));
+                const head = !auto.enabled ? word('Switched off') : days === null ? word('Not planned') : days === 0 ? word('Today') : value(days, days === 1 ? 'day' : 'days');
+                const lead = head + '<div class="wg-note">' + (!auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
+                if (it.size === 'S') return lead;
+                return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-stats is-one">' +
+                    '<div><strong data-count="' + count(totals.files) + '">' + num(totals.files) + '</strong><span>' + (count(totals.files) === 1 ? 'file' : 'files') + ' kept</span></div><div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div></div></div></div>';
+            }
+        },
+        // the latest events of the Audit Logs page, in the sentences of that page
+        audit: {
+            icon: 'clock', tone: 'violet', page: 'audit', needs: () => ['audit'],
+            render: (it, box) => {
+                const state = waiting('audit');
+                if (state) return instead(state, 'The audit log');
+                const logs = (got('audit').value || []).filter(Boolean);
+                if (!logs.length) return say('No audit events yet.');
+                const what = (log) => {
+                    const sentence = typeof auditSentence === 'function' ? auditSentence(log) : null;
+                    return sentence && sentence.known && sentence.text ? capital(sentence.text) : String(log.action || 'Event').replace(/_/g, ' ');
+                };
+                return '<div class="wg-list">' + logs.slice(0, Math.min(it.size === 'L' ? 5 : 3, rowsThatFit(box, 49, -2)))
+                    .map((log) => item('', what(log), log.admin_username || 'unknown', auditWhen(log.created_at))).join('') + '</div>';
+            }
+        },
         actions: {
             icon: 'zap', tone: 'blue', page: '', needs: () => [],
             render: (it) => {
                 const small = it.size === 'S';
-                return '<div class="wg-acts' + (small ? ' is-small' : '') + '">' + ACTIONS.slice(0, small ? 4 : 6).map((a) => '<button type="button" data-go="' + a[2] + '" aria-label="' + a[1] + '" title="' + a[1] + '">' +
+                return '<div class="wg-acts' + (small ? ' is-small' : '') + '">' + ACTIONS.filter((a) => mayOpen(a[2])).slice(0, small ? 4 : 6).map((a) => '<button type="button" data-go="' + a[2] + '" aria-label="' + a[1] + '" title="' + a[1] + '">' +
                     icon(a[0], small ? 20 : 18) + (small ? '' : '<span>' + a[1] + '</span>') + '</button>').join('') + '</div>';
             }
         }
@@ -435,7 +673,11 @@ const dashboardWidgets = (function () {
         types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, rangeOf: rangeOf,
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
         onChange: (fn) => { changed = fn; },
-        setDailyKind: (kind) => { if (kind === 'bar' || kind === 'line') dailyKind = kind; }
+        // how long ago an entry last came back (Infinity before its first load), and whether a load was answered 401
+        age: (name) => (held[name] && held[name].at ? Date.now() - held[name].at : Infinity),
+        signedOut: () => signedOut,
+        setDailyKind: (kind) => { if (kind === 'bar' || kind === 'line') dailyKind = kind; },
+        setMayOpen: (fn) => { mayOpen = fn; }
     };
 }());
 // <Jun Kai end>

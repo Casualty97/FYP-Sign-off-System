@@ -31,8 +31,9 @@ test('every widget of the catalogue has sizes the board knows, a start size it c
     const groups = catalogue.GROUPS.map((group) => group.key);
     const types = catalogue.TYPES.map((entry) => entry.type);
     assert.equal(new Set(types).size, types.length, 'no type is listed twice');
-    assert.deepEqual(types.slice().sort(), ['actions', 'alerts', 'breakdown', 'daily', 'kiosk', 'leaves', 'month', 'needs', 'passport',
-        'pledges', 'stamps', 'status', 'today', 'trends', 'visitors']);
+    assert.deepEqual(types.slice().sort(), ['actions', 'alerts', 'archive', 'audit', 'breakdown', 'daily', 'forecast', 'hardware', 'health', 'incidents',
+        'kiosk', 'leaves', 'month', 'needs', 'passport', 'pledges', 'stamps', 'status', 'today', 'trends', 'visitors']);
+    assert.deepEqual(groups, ['visitors', 'tree', 'kiosk', 'monitoring', 'data', 'shortcuts']);
     for (const entry of catalogue.TYPES) {
         assert.ok(entry.name, entry.type);
         assert.ok(entry.sizes.length > 0 && entry.sizes.every((size) => catalogue.SIZES[size]), `${entry.type} sizes`);
@@ -138,5 +139,70 @@ test('a hand edited file is read through the same check', () => {
     withTempFile({ users: { 12: { layout: [{ type: 'today', size: 'XL' }, { type: 'month', size: 'S' }, { type: 'month', size: 'M' }, { type: 'old-widget', size: 'S' }] } } }, () => {
         assert.deepEqual(layout.layoutFor(12), [{ type: 'month', size: 'S' }]);
     });
+});
+
+const ROLES = ['system_admin', 'IT_admin', 'IT_staff'];
+const ONLY_SYSTEM = ['archive', 'audit'];
+
+test('only a System Admin may have the archive and audit widgets, a missing or unknown role gets neither', () => {
+    const limited = catalogue.TYPES.filter((entry) => entry.roles).map((entry) => entry.type);
+    assert.deepEqual(limited, ONLY_SYSTEM);
+    const names = (role) => layout.typesFor(role).map((entry) => entry.type);
+    assert.equal(names('system_admin').length, catalogue.TYPES.length);
+    for (const role of ['IT_admin', 'IT_staff', undefined, '', 'SYSTEM_ADMIN', 'admin', '__proto__', 'constructor', 42, ['system_admin']]) {
+        assert.deepEqual(names(role), catalogue.TYPES.map((entry) => entry.type).filter((type) => !ONLY_SYSTEM.includes(type)), String(role));
+    }
+    const archive = catalogue.TYPES.find((entry) => entry.type === 'archive');
+    assert.equal(layout.allowed(archive, 'system_admin'), true);
+    assert.equal(layout.allowed(archive, 'IT_admin'), false);
+    assert.equal(layout.allowed(catalogue.TYPES[0], undefined), true, 'a type without roles is for every role');
+});
+
+test('clean and save drop a widget the role may not have, and a System Admin keeps it', () => {
+    const asked = [{ type: 'archive', size: 'S' }, { type: 'today', size: 'S' }, { type: 'audit', size: 'L' }];
+    assert.deepEqual(layout.clean(asked, 'system_admin'), asked);
+    for (const role of ['IT_admin', 'IT_staff', undefined]) assert.deepEqual(layout.clean(asked, role), [{ type: 'today', size: 'S' }], String(role));
+    withTempFile({ users: {} }, (saved) => {
+        assert.deepEqual(layout.save(7, asked, 'IT_admin'), [{ type: 'today', size: 'S' }]);
+        assert.deepEqual(saved().users['7'].layout, [{ type: 'today', size: 'S' }], 'the file never holds the dropped widgets');
+    });
+});
+
+test('opening a board leaves out what the role may not have but never changes the saved file', () => {
+    const mine = [{ type: 'audit', size: 'M' }, { type: 'month', size: 'S' }];
+    withTempFile({ users: { 5: { layout: mine } } }, (saved) => {
+        assert.deepEqual(layout.layoutFor(5, 'IT_staff'), [{ type: 'month', size: 'S' }]);
+        assert.deepEqual(layout.layoutFor(5, 'system_admin'), mine);
+        assert.deepEqual(saved().users['5'].layout, mine);
+    });
+    withTempFile({ users: { 5: { layout: [{ type: 'audit', size: 'M' }] } } }, () => {
+        assert.deepEqual(layout.layoutFor(5, 'IT_admin'), [], 'a saved board that only held such widgets opens empty, not as the standard board');
+    });
+});
+
+test('each role starts with its own standard board, as a copy', () => {
+    for (const role of ROLES) {
+        withTempFile({ users: {} }, () => {
+            const board = layout.layoutFor(9, role);
+            assert.deepEqual(board, catalogue.STANDARDS[role], role);
+            board[0].size = 'M';
+            assert.deepEqual(layout.standardFor(role), catalogue.STANDARDS[role], `${role}: changing the answer does not change the standard board`);
+        });
+    }
+    assert.equal(catalogue.STANDARDS.IT_admin, catalogue.STANDARDS.IT_staff, 'IT Admin and IT Staff share one board');
+    for (const role of [undefined, '', 'admin', '__proto__', 'constructor', 'toString', 7]) {
+        assert.deepEqual(layout.standardFor(role), catalogue.STANDARD, `${String(role)} gets the old Overview`);
+    }
+});
+
+test('every standard board passes the check of its role unchanged and fits the dashboard limit', () => {
+    for (const role of ROLES) {
+        const board = catalogue.STANDARDS[role];
+        assert.deepEqual(layout.clean(board, role), board, role);
+        assert.ok(board.length <= layout.MAX_ITEMS);
+    }
+    const it = catalogue.STANDARDS.IT_admin.map((item) => item.type);
+    for (const type of ['kiosk', ...ONLY_SYSTEM]) assert.ok(!it.includes(type), `${type} is not on the IT board`);
+    assert.deepEqual(catalogue.STANDARDS.system_admin.slice(0, catalogue.STANDARD.length), catalogue.STANDARD, 'the System Admin board starts with the old Overview');
 });
 // <Jun Kai end>
