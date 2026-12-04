@@ -611,7 +611,7 @@ const dashboardWidgets = (function () {
                 const lead = head + '<div class="wg-note">' + (!auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
                 if (it.size === 'S') return lead;
                 return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-stats is-one">' +
-                    '<div><strong data-count="' + count(totals.files) + '">' + num(totals.files) + '</strong><span>files kept</span></div><div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div></div></div></div>';
+                    '<div><strong data-count="' + count(totals.files) + '">' + num(totals.files) + '</strong><span>' + (count(totals.files) === 1 ? 'file' : 'files') + ' kept</span></div><div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div></div></div></div>';
             }
         },
         // the latest events of the Audit Logs page, in the sentences of that page
