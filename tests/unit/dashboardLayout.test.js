@@ -31,8 +31,9 @@ test('every widget of the catalogue has sizes the board knows, a start size it c
     const groups = catalogue.GROUPS.map((group) => group.key);
     const types = catalogue.TYPES.map((entry) => entry.type);
     assert.equal(new Set(types).size, types.length, 'no type is listed twice');
-    assert.deepEqual(types.slice().sort(), ['actions', 'alerts', 'breakdown', 'daily', 'kiosk', 'leaves', 'month', 'needs', 'passport',
-        'pledges', 'stamps', 'status', 'today', 'trends', 'visitors']);
+    assert.deepEqual(types.slice().sort(), ['actions', 'alerts', 'archive', 'audit', 'breakdown', 'daily', 'forecast', 'hardware', 'health', 'incidents',
+        'kiosk', 'leaves', 'month', 'needs', 'passport', 'pledges', 'stamps', 'status', 'today', 'trends', 'visitors']);
+    assert.deepEqual(groups, ['visitors', 'tree', 'kiosk', 'monitoring', 'data', 'shortcuts']);
     for (const entry of catalogue.TYPES) {
         assert.ok(entry.name, entry.type);
         assert.ok(entry.sizes.length > 0 && entry.sizes.every((size) => catalogue.SIZES[size]), `${entry.type} sizes`);

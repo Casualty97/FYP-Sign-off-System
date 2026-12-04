@@ -32,7 +32,18 @@ const dashboardWidgets = (function () {
         database: { url: '/api/test-db', pick: (d) => d, anyStatus: true },
         'trends:week': trend('week'),
         'trends:month': trend('month'),
-        'trends:year': trend('year')
+        'trends:year': trend('year'),
+        // the Monitoring and Data widgets read the routes of their own pages
+        hwLive: { url: '/api/admin/hardware/live', pick: (d) => d.live },
+        hwLines: { url: '/api/admin/hardware/settings', pick: (d) => d.alerts },
+        hwHour: { url: '/api/admin/hardware/series?range=1h', pick: (d) => d },
+        hwSeries: { url: '/api/admin/hardware/series?range=30d', pick: (d) => d },
+        incidents: { url: '/api/admin/aiops/incidents?status=open&limit=200', pick: (d) => d.incidents },
+        incidentsFixed: { url: '/api/admin/aiops/incidents?status=resolved&limit=1', pick: (d) => d.incidents },
+        health: { url: '/api/admin/health/history', pick: (d) => d },
+        healthLayout: { url: '/api/admin/health/layout', pick: (d) => d },
+        archive: { url: '/api/admin/visitor-archive/overview', pick: (d) => d },
+        audit: { url: '/api/admin/audit-logs?limit=8', pick: (d) => d.logs }
     };
     const held = {}; // name -> { status: 'loading' | 'ok' | 'error', value, pending }
     let changed = () => {};
@@ -128,16 +139,20 @@ const dashboardWidgets = (function () {
     }
     // rows: [label, colour name, value]; plain: no dot, the value takes the colour
     const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
-    const value = (v) => '<div class="wg-value" data-count="' + count(v) + '">' + num(v) + '</div>';
-    // a number with a note: the drawing goes under them on a small widget and beside them on a medium one
-    function stat(size, head, note, drawing) {
+    // unit: a small word after the number, like "days"
+    const value = (v, unit) => '<div class="wg-value" data-count="' + count(v) + '">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
+    // a word in the place of the number; a long one is drawn smaller so it fits a small widget
+    const word = (text) => '<div class="wg-value ' + (String(text).length > 7 ? 'is-text' : 'is-word') + '">' + esc(text) + '</div>';
+    // A number with a note: the drawing goes under them on a small widget and beside them on a medium one. more: a
+    // line under the note on a medium widget.
+    function stat(size, head, note, drawing, more) {
         const lead = head + '<div class="wg-note">' + note + '</div>';
         if (size === 'S') return lead + (drawing ? '<div class="wg-fill">' + drawing + '</div>' : '');
-        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
+        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (more ? '<div class="wg-note">' + more + '</div>' : '') + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
     }
-    // One row of a list: a dot, a title over one or two lines, and a few words on the right. A text that is cut
-    // short shows whole when the pointer rests on it.
-    const item = (tone, title, sub, side, more) => '<div class="wg-item"><i class="is-' + tone + '" aria-hidden="true"></i><div><strong title="' + esc(title) + '">' + esc(title) + '</strong><span title="' + esc(sub) + '">' + esc(sub) + '</span>' +
+    // One row of a list: a dot (none without a tone), a title over one or two lines, and a few words on the right. A
+    // text that is cut short shows whole when the pointer rests on it. tag: a small label before the second line.
+    const item = (tone, title, sub, side, more, tag) => '<div class="wg-item">' + (tone ? '<i class="is-' + tone + '" aria-hidden="true"></i>' : '') + '<div><strong title="' + esc(title) + '">' + esc(title) + '</strong><span title="' + esc(sub) + '">' + (tag || '') + esc(sub) + '</span>' +
         (more ? '<span class="wg-item-more" title="' + esc(more) + '">' + esc(more) + '</span>' : '') + '</div>' + (side ? '<em>' + esc(side) + '</em>' : '') + '</div>';
     const rowsThatFit = (box, rowHeight, used) => Math.max(1, Math.floor((box.h - CHROME - (used || 0)) / rowHeight));
 
@@ -198,6 +213,84 @@ const dashboardWidgets = (function () {
         const data = got('days').value;
         return stat(it.size, value(data[totalKey]), 'last 6 days', bars(dayRows(data).map((r) => [r.day, r[rowKey]])));
     }
+
+    // ---------- Monitoring and Data ----------
+    // the parts of the Hardware page in its order: key, name, the words in a tip. Their colours are the Hardware
+    // page's own classes (admin.css .hw-key-* and .hw-c-*)
+    const HW_PARTS = [['cpu', 'CPU', 'CPU, the processor'], ['memory', 'Memory', 'Memory'], ['gpu', 'GPU', 'GPU, the graphics chip'], ['disk', 'Disk', 'Disk']];
+    const HW_WORDS = { ok: 'Normal', warn: 'High', down: 'Critical', none: 'No reading' };
+    const percent = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null);
+    const gb = (mb) => (count(mb) / 1024).toFixed(1);
+    // each part's reading (null: no reading), its level by the alert lines of the Hardware page, and the line under it
+    function hwParts(live) {
+        const lines = got('hwLines').status === 'ok' && got('hwLines').value ? got('hwLines').value : {};
+        const gpu = live.gpu && percent(live.gpu.percent) !== null ? live.gpu : null;
+        const now = { cpu: percent(live.cpu), memory: live.memory ? percent(live.memory.percent) : null, gpu: gpu ? percent(gpu.percent) : null, disk: live.disk ? percent(live.disk.percent) : null };
+        const notes = {
+            memory: live.memory ? gb(live.memory.usedMb) + ' of ' + gb(live.memory.totalMb) + ' GB in use' : '',
+            gpu: !gpu ? 'No GPU reading on this PC' : gpu.memoryUsedMb ? gb(gpu.memoryUsedMb) + ' GB' + (gpu.memoryTotalMb ? ' of ' + gb(gpu.memoryTotalMb) + ' GB' : '') + ' memory in use' : '',
+            disk: live.disk ? live.disk.usedGb + ' of ' + live.disk.totalGb + ' GB used on the project drive' : ''
+        };
+        return HW_PARTS.map(([key, name, tip]) => {
+            const v = now[key], line = lines[key] || { warn: 85, critical: 95 };
+            return { key, name, tip, v, note: notes[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
+        });
+    }
+    const daysWords = (days) => (days > 3650 ? '10+ years' : days + (days === 1 ? ' day' : ' days'));
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    // "5 min ago" in the words of the Incidents page
+    const ago = (iso) => (typeof incidentAgoText === 'function' ? incidentAgoText(iso, Date.now()) : shortDate(iso));
+    const plainText = (text) => (typeof incidentText === 'function' ? incidentText(text) : String(text || ''));
+    const INCIDENT_DOT = { critical: 'red', warn: 'amber' };
+    const INCIDENT_WORD = { critical: 'Critical', warn: 'Attention', info: 'Info' };
+    const incidentTag = (incident) => (incident.test ? '<b class="inc-tag-test">Test</b>' : '');
+    const HEALTH_WORDS = { o: 'Healthy', w: 'Attention', d: 'Down', u: 'Unknown', '-': 'Not checked' };
+    const HEALTH_RANK = { '-': 0, u: 1, o: 2, w: 3, d: 4 };
+    const worse = (a, b) => ((HEALTH_RANK[b] || 0) > (HEALTH_RANK[a] || 0) ? b : a);
+    // The checks this admin shows on the System Health page (the ones they removed there are left out here too), each
+    // with a letter per half hour of the last 24 hours, oldest first
+    function healthChecks(history) {
+        const layout = got('healthLayout').status === 'ok' ? got('healthLayout').value : {};
+        const hidden = Array.isArray(layout.hidden) ? layout.hidden : [];
+        const options = Array.isArray(layout.options) ? layout.options.filter((o) => o && o.key) : [];
+        const labels = {};
+        options.forEach((o) => { labels[o.key] = o.label || o.key; });
+        return Object.keys(history.checks || {}).filter((key) => !hidden.includes(key) && (!options.length || labels[key]))
+            .map((key) => ({ key, label: labels[key] || key, blocks: String(history.checks[key] || '') }));
+    }
+    // n blocks over the last 24 hours, each with the worst result of any check in it and the words of its tip
+    function healthBlocks(history, checks, n) {
+        const slots = count(history.slots) || 48, slotMs = count(history.slotMs) || 1800000, from = count(history.from), k = Math.max(1, Math.round(slots / n));
+        const blocks = [];
+        for (let s = 0; s < slots; s += k) {
+            const end = Math.min(slots, s + k), names = { d: [], w: [], u: [] };
+            let worst = '-';
+            checks.forEach((c) => {
+                let mine = '-';
+                for (let j = s; j < end; j++) mine = worse(mine, c.blocks.charAt(j) || '-');
+                worst = worse(worst, mine);
+                if (names[mine]) names[mine].push(c.label);
+            });
+            const head = names[worst] ? HEALTH_WORDS[worst] + ': ' + names[worst].join(', ') : HEALTH_WORDS[worst] + (worst === 'o' && names.u.length ? ', unknown: ' + names.u.join(', ') : '');
+            blocks.push({ tone: worst === '-' ? 'n' : worst, tip: head + '|' + clock(from + s * slotMs) + ' to ' + clock(from + end * slotMs) });
+        }
+        return blocks;
+    }
+    function bytes(n) {
+        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let v = count(n), i = 0;
+        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+        return (i === 0 || v >= 10 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
+    }
+    // an audit event's time: the time for today, else the date (Singapore time, like the Audit Logs page)
+    function auditWhen(iso) {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return '';
+        const day = (d) => d.toLocaleDateString('en-SG', { timeZone: 'Asia/Singapore' });
+        return day(date) === day(new Date()) ? date.toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit' })
+            : date.toLocaleDateString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short' });
+    }
+    const capital = (text) => String(text).charAt(0).toUpperCase() + String(text).slice(1);
 
     // ---------- the widgets ----------
     // page: the admin page a click on the widget opens ('' when it belongs to the Dashboard itself).
@@ -390,6 +483,117 @@ const dashboardWidgets = (function () {
                     ['Database', databaseOk ? 'green' : 'red', database.status === 'error' ? 'Disconnected' : databaseOk ? 'Connected' : 'Error']], it.size === 'S');
                 const lead = '<div class="wg-value is-text">' + (kioskOk && databaseOk ? 'All systems working' : 'Something needs a look') + '</div>';
                 return it.size === 'S' ? lead + rows : '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + rows + '</div></div>';
+            }
+        },
+        // the live readings of the Hardware page: a tile for each part in its colour, with a bar on a medium widget and
+        // the last hour as a line on a large one
+        hardware: {
+            icon: 'cpu', tone: 'graphite', page: 'hardware', needs: (it) => (it.size === 'L' ? ['hwLive', 'hwLines', 'hwHour'] : ['hwLive', 'hwLines']),
+            render: (it) => {
+                const state = waiting('hwLive');
+                if (state) return instead(state, 'The hardware readings');
+                const hour = it.size === 'L' && got('hwHour').status === 'ok' ? (got('hwHour').value.points || []) : [];
+                return '<div class="wg-hw wg-hw-' + it.size + '">' + hwParts(got('hwLive').value).map((p) => {
+                    const n = p.v === null ? null : Math.round(p.v);
+                    const past = hour.map((pt) => pt[p.key]).filter((v) => typeof v === 'number');
+                    const note = p.key === 'cpu' ? (past.length ? 'Peak ' + Math.round(Math.max.apply(null, past)) + '% in the last hour' : '') : p.note;
+                    const tip = (n === null ? 'No reading' : n + '% in use · ' + HW_WORDS[p.level]) + '|' + p.tip + (it.size === 'L' || !note ? '' : ', ' + note);
+                    let tile = '<div class="wg-hw-tile hw-key-' + p.key + '" data-s="' + p.level + '" data-tip="' + esc(tip) + '"><div class="wg-hw-top"><span class="wg-hw-name">' + p.name + '</span>' +
+                        (it.size === 'L' ? '<span class="wg-hw-pill">' + HW_WORDS[p.level] + '</span>' : it.size === 'M' ? '<i class="wg-hw-dot" aria-hidden="true"></i>' : '') + '</div>' +
+                        '<div class="wg-hw-num hw-key-value">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>') + '</div>';
+                    if (it.size !== 'S') tile += '<div class="wg-hw-bar"><u class="hw-c-' + p.key + '" style="width:' + (n || 0) + '%"></u></div>';
+                    if (it.size === 'L') {
+                        const top = Math.min(100, Math.max(10, Math.max.apply(null, past.concat(0)) * 1.25));
+                        tile += '<div class="wg-hw-spark hw-key-value">' + (past.length >= 2 ? line(past, top) : '') + '</div><div class="wg-hw-note" title="' + esc(note) + '">' + esc(note || HW_WORDS[p.level]) + '</div>';
+                    }
+                    return tile + '</div>';
+                }).join('') + '</div>';
+            }
+        },
+        // how long until the project drive is full, from the same forecast as the Hardware page
+        forecast: {
+            icon: 'disk', tone: 'graphite', page: 'hardware', needs: () => ['hwSeries'],
+            render: (it) => {
+                const state = waiting('hwSeries');
+                if (state) return instead(state, 'The disk forecast');
+                const series = got('hwSeries').value, forecast = series.forecast || {}, disk = forecast.disk;
+                if (!disk) return say('Forecast not ready: ' + (forecast.basis === 'daily' ? 'needs 2 days with samples.' : 'needs a few hours of samples.'));
+                const days = disk.daysUntilFull === null || disk.daysUntilFull === undefined ? null : Math.max(0, Math.round(Number(disk.daysUntilFull)));
+                const head = days === null ? word('Not growing') : days > 3650 ? word('10+ years') : value(days, days === 1 ? 'day' : 'days');
+                const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
+                const used = (series.points || []).map((p) => p.disk).filter((v) => typeof v === 'number');
+                return stat(it.size, head, days === null ? 'the disk is not filling up' : 'until the disk is full', used.length >= 2 ? line(used, 100) : '', esc(free));
+            }
+        },
+        // the open incidents, the worst first, and the last one that was fixed
+        incidents: {
+            icon: 'activity', tone: 'graphite', page: 'incidents', needs: (it) => (it.size === 'S' ? ['incidents'] : ['incidents', 'incidentsFixed']),
+            render: (it, box) => {
+                const state = waiting('incidents');
+                if (state) return instead(state, 'The incidents');
+                const order = { critical: 0, warn: 1 };
+                const open = (got('incidents').value || []).filter(Boolean).sort((a, b) => (order[a.severity] ?? 2) - (order[b.severity] ?? 2));
+                const lead = value(open.length) + '<div class="wg-note">' + (open.length ? (open.length === 1 ? 'open incident' : 'open incidents') : 'nothing needs a look') + '</div>';
+                if (it.size === 'S') return lead;
+                const fixed = got('incidentsFixed').status === 'ok' ? (got('incidentsFixed').value || []).filter(Boolean)[0] : null;
+                const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'acknowledged by ' + i.acknowledged_by : 'opened ' + ago(i.opened_at)), '', '', incidentTag(i)));
+                if (fixed) rows.push(item('green', plainText(fixed.title) || 'Incident', 'Fixed ' + ago(fixed.resolved_at), '', '', incidentTag(fixed)));
+                const list = rows.length ? '<div class="wg-list">' + rows.slice(0, rowsThatFit(box, 49, -2)).join('') + '</div>' : say('No incidents yet.');
+                return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + list + '</div></div>';
+            }
+        },
+        // The checks of the System Health page over the last 24 hours, half an hour a block. It leaves out the checks
+        // this admin removed from that page, so both pages count the same checks.
+        health: {
+            icon: 'check', tone: 'graphite', page: 'health', needs: () => ['health', 'healthLayout'],
+            render: (it, box) => {
+                const state = waiting('health');
+                if (state) return instead(state, 'The health history');
+                if (got('healthLayout').status === 'loading') return say('Loading...');
+                const data = got('health').value;
+                if (!data.history) return say(data.missing || 'Run npm run db:migrate to keep a 24 hour history of the checks.');
+                const checks = healthChecks(data.history);
+                const latest = checks.map((c) => c.blocks.replace(/-/g, '').slice(-1)).filter((l) => l && 'owd'.includes(l));
+                if (!latest.length) return say('No check results in the last 24 hours yet.');
+                // an hour a block when half hours would be thinner than 4 pixels
+                const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
+                const strip = '<div class="wg-strip" role="img" aria-label="Health checks over the last 24 hours">' + healthBlocks(data.history, checks, wide ? 48 : 24)
+                    .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
+                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing</div>';
+                if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';
+                return '<div class="wg-row is-health"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-note">Last 24 hours</div><div class="wg-fill is-strip">' + strip + '</div>' +
+                    '<div class="wg-day-x"><span>24 h ago</span><span>now</span></div></div></div>';
+            }
+        },
+        // when the next automatic archive of old visitor data runs, and what the archives hold
+        archive: {
+            icon: 'archive', tone: 'violet', page: 'visitor-archive', needs: () => ['archive'],
+            render: (it) => {
+                const state = waiting('archive');
+                if (state) return instead(state, 'The visitor data archive');
+                const data = got('archive').value, auto = data.automatic || {}, totals = data.totals || {}, due = Date.parse(auto.nextDueAt || '');
+                const days = Number.isNaN(due) ? null : Math.max(0, Math.ceil((due - Date.now()) / 86400000));
+                const head = !auto.enabled ? word('Switched off') : days === null ? word('Not planned') : days === 0 ? word('Today') : value(days, days === 1 ? 'day' : 'days');
+                const lead = head + '<div class="wg-note">' + (!auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
+                if (it.size === 'S') return lead;
+                return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-stats is-one">' +
+                    '<div><strong data-count="' + count(totals.files) + '">' + num(totals.files) + '</strong><span>files kept</span></div><div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div></div></div></div>';
+            }
+        },
+        // the latest events of the Audit Logs page, in the sentences of that page
+        audit: {
+            icon: 'clock', tone: 'violet', page: 'audit', needs: () => ['audit'],
+            render: (it, box) => {
+                const state = waiting('audit');
+                if (state) return instead(state, 'The audit log');
+                const logs = (got('audit').value || []).filter(Boolean);
+                if (!logs.length) return say('No audit events yet.');
+                const what = (log) => {
+                    const sentence = typeof auditSentence === 'function' ? auditSentence(log) : null;
+                    return sentence && sentence.known && sentence.text ? capital(sentence.text) : String(log.action || 'Event').replace(/_/g, ' ');
+                };
+                return '<div class="wg-list">' + logs.slice(0, Math.min(it.size === 'L' ? 5 : 3, rowsThatFit(box, 49, -2)))
+                    .map((log) => item('', what(log), log.admin_username || 'unknown', auditWhen(log.created_at))).join('') + '</div>';
             }
         },
         actions: {

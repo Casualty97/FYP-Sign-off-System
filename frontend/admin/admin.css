@@ -10098,6 +10098,7 @@ html[data-theme="dark"] .ctl-dialog-danger .ctl-dialog-badge { background: rgba(
    saved theme all reach the board. */
 :root {
     --wg-blue: #2563eb; --wg-green: #059669; --wg-orange: #ea580c; --wg-red: #dc2626; --wg-amber: #d97706;
+    --wg-graphite: #475569; --wg-violet: #7c3aed;
     --wg-ink: var(--theme-text-color); --wg-soft: var(--color-dark-gray, #64748b);
     --wg-line: color-mix(in srgb, var(--theme-text-color) 9%, transparent);
     --wg-well: color-mix(in srgb, var(--theme-text-color) 5%, transparent);
@@ -10112,6 +10113,7 @@ html[data-theme="dark"] .ctl-dialog-danger .ctl-dialog-badge { background: rgba(
 }
 html[data-theme="dark"] {
     --wg-blue: #6ba6ff; --wg-green: #3ddc97; --wg-orange: #fb9a4b; --wg-red: #f87171; --wg-amber: #fbbf24; --wg-soft: #a7b4c4;
+    --wg-graphite: #a7b4c4; --wg-violet: #b09cff;
     --wg-hover: 0 14px 34px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --wg-lift: 0 26px 60px rgba(0, 0, 0, 0.55), 0 4px 14px rgba(0, 0, 0, 0.4);
     --wg-drop: 0 2px 8px rgba(0, 0, 0, 0.5);
@@ -10138,6 +10140,8 @@ html[data-theme="dark"] {
 .wg[data-tone="blue"] { --tone: var(--wg-blue); }
 .wg[data-tone="green"] { --tone: var(--wg-green); }
 .wg[data-tone="orange"] { --tone: var(--wg-orange); }
+.wg[data-tone="graphite"] { --tone: var(--wg-graphite); }
+.wg[data-tone="violet"] { --tone: var(--wg-violet); }
 /* a widget that opens no page (it belongs to the Dashboard itself) does not look like a link */
 .wg-board:not(.wg-editing) .wg[data-still] .wg-inner { cursor: default; }
 @media (hover: hover) { .wg-board:not(.wg-editing) .wg:not([data-still]):hover .wg-inner { transform: translateY(-2px); box-shadow: var(--wg-hover); } }
@@ -10162,6 +10166,7 @@ html[data-theme="dark"] {
 .wg-value { font-size: 40px; font-weight: 750; line-height: 1.02; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .wg-value.is-word { font-size: 30px; letter-spacing: -0.02em; }
 .wg-value.is-text { font-size: 20px; line-height: 1.2; letter-spacing: -0.01em; }
+.wg-value small { margin-left: 3px; font-size: 15px; font-weight: 650; letter-spacing: 0; color: var(--wg-soft); }
 .wg-note { margin-top: 5px; font-size: 12.5px; line-height: 1.35; color: var(--wg-soft); }
 .wg-note b { font-weight: 650; }
 .wg-up { color: var(--wg-green); }
@@ -10246,6 +10251,8 @@ html[data-theme="dark"] {
 .wg-list { display: grid; align-content: start; gap: 2px; flex: 1; min-height: 0; overflow: hidden; }
 .wg-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 0; border-top: 1px solid var(--wg-line); font-size: 13px; }
 .wg-item:first-child { border-top: 0; }
+/* the dark copy of the rule above keeps a border in the text colour, so dark mode needs its own */
+html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 .wg-item > i { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--wg-soft); }
 .wg-item > i.is-red { background: var(--wg-red); box-shadow: 0 0 0 4px color-mix(in srgb, var(--wg-red) 18%, transparent); }
 .wg-item > i.is-amber { background: var(--wg-amber); }
@@ -10268,6 +10275,57 @@ html[data-theme="dark"] {
 .wg-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; flex: 1; align-content: center; }
 .wg-stats div strong { display: block; font-size: 22px; font-weight: 750; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .wg-stats div span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; line-height: 15px; color: var(--wg-soft); }
+.wg-stats.is-one { grid-template-columns: 1fr; }
+.wg-item .inc-tag-test { margin-right: 5px; padding: 0 5px; font-size: 10px; line-height: 13px; }
+
+/* Hardware: a tile per part in the tint of its card on the Hardware page (.hw-key-*), its number in that card's
+   colour and its bar in the part's chart colour (.hw-c-*) */
+.wg-hw { display: grid; flex: 1; min-height: 0; gap: 8px; }
+.wg-hw-M { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wg-hw-S { grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 6px; }
+.wg-hw-L { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 10px; }
+.wg-hw-tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; box-sizing: border-box; padding: 9px 10px; border-width: 1px; border-style: solid; border-radius: 14px; }
+.wg-hw-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wg-hw-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; font-weight: 700; color: var(--wg-ink); }
+.wg-hw-dot { flex: 0 0 auto; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--wg-green); }
+.wg-hw-tile[data-s="warn"] .wg-hw-dot { background: var(--wg-amber); }
+.wg-hw-tile[data-s="down"] .wg-hw-dot { background: var(--wg-red); }
+.wg-hw-tile[data-s="none"] .wg-hw-dot { background: var(--wg-line); }
+.wg-hw-pill { flex: 0 0 auto; margin-left: auto; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 14%, transparent); color: var(--wg-green); font-size: 10.5px; font-weight: 650; white-space: nowrap; }
+.wg-hw-tile[data-s="warn"] .wg-hw-pill { background: color-mix(in srgb, var(--wg-amber) 16%, transparent); color: var(--wg-amber); }
+.wg-hw-tile[data-s="down"] .wg-hw-pill { background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); }
+.wg-hw-tile[data-s="none"] .wg-hw-pill { background: var(--wg-well); color: var(--wg-soft); }
+.wg-hw .wg-hw-num { margin-top: auto; font-size: 27px; font-weight: 800; line-height: 1.05; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.wg-hw-tile .wg-hw-num.hw-key-value small { margin-left: 1px; font-size: 12px; font-weight: 700; color: inherit; }
+.wg-hw-none { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 650; letter-spacing: 0; color: var(--wg-soft); }
+.wg-hw-bar { height: 4px; margin-top: 7px; border-radius: 3px; background: var(--wg-well); overflow: hidden; }
+.wg-hw-bar u { display: block; height: 100%; border-radius: 3px; transform-origin: left; animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-hw-M { gap: 6px; }
+.wg-hw-M .wg-hw-tile { padding: 8px; }
+.wg-hw-M .wg-hw-top { gap: 4px; }
+.wg-hw-M .wg-hw-name { font-size: 11px; }
+/* a small or narrow tile has no room for the dot beside its name: a high or critical part also gets a coloured edge */
+.wg-hw-M { container: wg-hw / inline-size; }
+@container wg-hw (max-width: 320px) { .wg-hw-dot { display: none; } }
+.wg-hw:not(.wg-hw-L) .wg-hw-tile[data-s="warn"] { box-shadow: inset 0 0 0 1.5px var(--wg-amber); }
+.wg-hw:not(.wg-hw-L) .wg-hw-tile[data-s="down"] { box-shadow: inset 0 0 0 1.5px var(--wg-red); }
+.wg-hw-S .wg-hw-tile { padding: 6px 7px; border-radius: 12px; }
+.wg-hw-S .wg-hw-name { font-size: 10px; letter-spacing: -0.1px; }
+.wg-hw-S .wg-hw-num { font-size: 19px; }
+.wg-hw-L .wg-hw-tile { padding: 11px 12px; }
+.wg-hw-L .wg-hw-num { margin-top: 4px; font-size: 30px; }
+.wg-hw-spark { --tone: currentColor; position: relative; flex: 1; min-height: 0; margin: 6px 4px 0 0; }
+.wg-hw-note { margin-top: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 14px; color: var(--wg-soft); }
+html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
+
+/* System Health: a block per half hour (or hour) in the colours of the System Health page (.health-h-*) */
+.wg-row.is-health > .wg-col.is-lead { flex-basis: 36%; }
+.wg-fill.is-strip { display: flex; align-items: flex-end; }
+.wg-row.is-health .wg-fill.is-strip { flex: 0 0 22px; margin-top: 6px; }
+.wg-strip { display: flex; gap: 2px; width: 100%; height: 22px; max-height: 100%; }
+.wg-strip i { flex: 1; min-width: 0; border-radius: 2px; opacity: 0.85; }
+@container (max-height: 6px) { .wg-fill > .wg-strip { display: none; } }
+.wg-day-x { display: flex; justify-content: space-between; margin-top: 6px; font-size: 10.5px; color: var(--wg-soft); }
 .wg-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: 1; min-height: 0; }
 .wg-acts.is-small { grid-template-columns: 1fr 1fr; }
 .wg-acts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 0; padding: 0 4px; border: 0; border-radius: 14px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: transform 0.1s ease-out, background 0.15s; }
@@ -10363,7 +10421,7 @@ html[data-theme="dark"] {
 @media (prefers-reduced-motion: reduce) {
     .wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: none; }
     .wg-editing .wg .wg-inner { outline: 2px dashed var(--wg-line); outline-offset: -2px; }
-    .wg-pair i, .wg-hbar u i, .wg-dot.is-on, .wg-body, .wg-menu { animation: none; }
+    .wg-pair i, .wg-hbar u i, .wg-hw-bar u, .wg-dot.is-on, .wg-body, .wg-menu { animation: none; }
     .wg-gallery, .wg-toast, .wg-board { transition-duration: 0.01s; }
 }
 /* <Jun Kai end> */

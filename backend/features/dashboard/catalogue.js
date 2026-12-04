@@ -13,6 +13,8 @@ const GROUPS = [
     { key: 'visitors', label: 'Visitors' },
     { key: 'tree', label: 'Tree' },
     { key: 'kiosk', label: 'Kiosk' },
+    { key: 'monitoring', label: 'Monitoring' },
+    { key: 'data', label: 'Data' },
     { key: 'shortcuts', label: 'Shortcuts' }
 ];
 
@@ -33,6 +35,12 @@ const TYPES = [
     { type: 'needs', name: 'Needs you', group: 'kiosk', sizes: ['M', 'L'], defaultSize: 'L' },
     { type: 'alerts', name: 'Intervention alerts', group: 'kiosk', sizes: ['M', 'L'], defaultSize: 'M' },
     { type: 'status', name: 'System status', group: 'kiosk', sizes: ['S', 'M'], defaultSize: 'S' },
+    { type: 'hardware', name: 'Hardware', group: 'monitoring', sizes: ['S', 'M', 'L'], defaultSize: 'M' },
+    { type: 'forecast', name: 'Disk forecast', group: 'monitoring', sizes: ['S', 'M'], defaultSize: 'S' },
+    { type: 'incidents', name: 'Incidents', group: 'monitoring', sizes: ['S', 'M'], defaultSize: 'S' },
+    { type: 'health', name: 'System Health', group: 'monitoring', sizes: ['S', 'M'], defaultSize: 'S' },
+    { type: 'archive', name: 'Visitor Data Archive', group: 'data', sizes: ['S', 'M'], defaultSize: 'S', roles: ['system_admin'] },
+    { type: 'audit', name: 'Audit log', group: 'data', sizes: ['M', 'L'], defaultSize: 'M', roles: ['system_admin'] },
     { type: 'actions', name: 'Quick actions', group: 'shortcuts', sizes: ['S', 'M'], defaultSize: 'M' }
 ];
 
