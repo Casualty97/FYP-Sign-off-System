@@ -18,7 +18,7 @@ The System Health checks ask each part of the system on its own (is MySQL up, is
 3. Questions: GET /api/feedback/questions must answer a list. An empty list is a warning, because that route answers an empty list when its own database query fails.
 4. Mail: no login of its own. It shows what the System Health mail check last saw (that check logs in every 30 minutes). A mail account that is not set up counts as "not set up", not as a problem.
 
-Each step has 5 seconds. A step that has still not answered 1 second after that counts as down, so one stuck step can never stop the check. When the start screen or the database is down, the questions step is skipped ("Not checked: needs the database"). One outage then shows as one problem, and the questions route is not asked while its database is down, so it prints no error lines into the server terminal.
+Each request of a step has 5 seconds. A step that has still not answered 6 seconds after it began counts as down (for the start screen this covers the redirect as well, so its two requests together must finish in 6 seconds), so one stuck step can never stop the check. When the start screen or the database is down, the questions step is skipped ("Not checked: needs the database"). One outage then shows as one problem, and the questions route is not asked while its database is down, so it prints no error lines into the server terminal.
 
 The server asks itself on 127.0.0.1, or on the one address it listens on when an address is set. With https it accepts only its own certificate, compared by the certificate's fingerprint, so the check never switches certificate checks off.
 
@@ -38,7 +38,7 @@ The state is the worst step: down, then warn, then ok. Skipped steps and mail th
 
 - tests/unit/maintenanceProbes.test.js: the steps against real local http and https servers (including a server with a different certificate, which is refused, and the redirect from /feedback to /feedback/), a fake database pool (missing table, no answer, refused, a row that cannot be read back) and the mail mapping.
 - tests/unit/maintenanceRunner.test.js: the order of the steps, a skipped step, a step that throws or never answers, joining a run, the state words, the stale state, the 24 hour memory and the overview strip.
-- tests/smoke.js: the routes refuse a request without a session, and with a session one real run must pass the start screen and the database steps.
+- tests/smoke.js: the three routes refuse a request without a session, and with a session one real run must pass the start screen and the database steps.
 
 **Known issues**
 

@@ -404,6 +404,7 @@ async function archiveStep(cookie) {
     await expect('POST /api/admin/aiops/test-incident without a session is refused', `${BASE}/api/admin/aiops/test-incident`, (r) => r.status === 401 || r.status === 403, { method: 'POST' });
     // <Jun Kai start> the visitor path check of the Maintenance page
     await expect('GET /api/admin/maintenance/status without a session is refused', `${BASE}/api/admin/maintenance/status`, (r) => r.status === 401);
+    await expect('GET /api/admin/maintenance/overview without a session is refused', `${BASE}/api/admin/maintenance/overview`, (r) => r.status === 401);
     await expect('POST /api/admin/maintenance/check-now without a session is refused', `${BASE}/api/admin/maintenance/check-now`, (r) => r.status === 401, { method: 'POST' });
     // <Jun Kai end>
     await expect('PUT /api/admin/hardware/alert-lines without a session is refused', `${BASE}/api/admin/hardware/alert-lines`, (r) => r.status === 401 || r.status === 403, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
