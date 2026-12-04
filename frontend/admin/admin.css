@@ -10110,6 +10110,7 @@ html[data-theme="dark"] .ctl-dialog-danger .ctl-dialog-badge { background: rgba(
     --wg-menu-shadow: 0 18px 50px rgba(15, 23, 42, 0.26);
     --wg-toast: rgba(15, 23, 42, 0.92); --wg-toast-ink: #ffffff; --wg-toast-link: #93c5fd;
     --wg-on-colour: #ffffff;
+    --wg-tip: rgba(15, 23, 42, 0.94); --wg-tip-ink: #ffffff; --wg-tip-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
 }
 html[data-theme="dark"] {
     --wg-blue: #6ba6ff; --wg-green: #3ddc97; --wg-orange: #fb9a4b; --wg-red: #f87171; --wg-amber: #fbbf24; --wg-soft: #a7b4c4;
@@ -10120,6 +10121,7 @@ html[data-theme="dark"] {
     --wg-panel: rgba(17, 26, 43, 0.86);
     --wg-panel-shadow: 0 -10px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --wg-menu-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+    --wg-tip: #f1f5f9; --wg-tip-ink: #0f172a; --wg-tip-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 /* a held widget may pass the edge of the page area, so that area does not cut it off */
@@ -10201,6 +10203,14 @@ html[data-theme="dark"] {
 .wg-chart .wg-point { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: var(--tone); }
 .wg-chart .wg-point.is-second { background: color-mix(in srgb, var(--tone) 45%, var(--theme-card-bg)); }
 .wg-last { position: absolute; right: 12px; transform: translateY(-140%); font-size: 12px; font-weight: 750; color: var(--tone); font-variant-numeric: tabular-nums; pointer-events: none; }
+/* the number under the pointer (dashboardBoard.js probe): a guide line and a ring on the nearest point of a chart */
+.wg-chart[data-tips], .wg-bars, .wg-strip { touch-action: pan-y; }
+.wg-guide { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: color-mix(in srgb, var(--tone) 50%, transparent); opacity: 0; pointer-events: none; }
+.wg-chart .wg-hit { position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2.5px solid var(--tone); border-radius: 50%; background: var(--theme-card-bg); opacity: 0; pointer-events: none; }
+.wg-chart.is-scrub .wg-guide, .wg-chart.is-scrub .wg-hit { opacity: 1; }
+.wg-chart.is-scrub .wg-end { opacity: 0.35; }
+.wg-chart.is-scrub .wg-last { opacity: 0; }
+.wg-chart .wg-last { transition: opacity 0.12s; }
 .wg-plot { position: relative; flex: 1; min-height: 0; margin: 6px 6px 0 0; }
 .wg-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--wg-line); }
 .wg-grid span { position: absolute; left: 0; top: -15px; font-style: normal; font-size: 10.5px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
@@ -10412,6 +10422,20 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-toast.is-high { bottom: calc(min(45vh, 430px) + 30px); }
 .wg-toast button { padding: 0; border: 0; background: transparent; color: var(--wg-toast-link); font: inherit; font-weight: 700; cursor: pointer; }
 
+/* the tip with the number under the pointer, and the part under the pointer standing out */
+.wg-tip { position: fixed; z-index: 96; left: 0; top: 0; max-width: 280px; padding: 6px 10px; border-radius: 10px; background: var(--wg-tip); color: var(--wg-tip-ink); font-size: 12px; line-height: 1.3; pointer-events: none; box-shadow: var(--wg-tip-shadow); opacity: 0; transition: opacity 0.12s; }
+.wg-tip.is-on { opacity: 1; transition: opacity 0.12s, transform 0.09s ease-out; }
+.wg-tip b { display: block; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wg-tip span { display: block; font-size: 11px; opacity: 0.72; }
+.wg-ring-bg[data-tip], .wg-ring-fg[data-tip] { pointer-events: stroke; }
+.wg-ring-fg[data-tip] { transition: stroke-dashoffset 0.9s cubic-bezier(0.22, 1, 0.36, 1), stroke-width 0.15s; }
+.wg-strip i, .wg-pair i { transition: opacity 0.15s; }
+@media (hover: hover) {
+    .wg-board:not(.wg-editing) .wg-bars:hover > div:not(:hover) .wg-pair i { opacity: 0.4; }
+    .wg-board:not(.wg-editing) .wg-strip:hover i:not(:hover) { opacity: 0.4; }
+    .wg-board:not(.wg-editing) .wg-ring-fg[data-tip]:hover { stroke-width: 11; }
+}
+
 @media (max-width: 720px) {
     .wg-header { align-items: flex-start; flex-direction: column; }
     .wg-gallery-head { flex-wrap: wrap; }
@@ -10422,6 +10446,6 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
     .wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: none; }
     .wg-editing .wg .wg-inner { outline: 2px dashed var(--wg-line); outline-offset: -2px; }
     .wg-pair i, .wg-hbar u i, .wg-hw-bar u, .wg-dot.is-on, .wg-body, .wg-menu { animation: none; }
-    .wg-gallery, .wg-toast, .wg-board { transition-duration: 0.01s; }
+    .wg-gallery, .wg-toast, .wg-board, .wg-tip, .wg-tip.is-on { transition-duration: 0.01s; }
 }
 /* <Jun Kai end> */

@@ -124,36 +124,41 @@ const dashboardWidgets = (function () {
     const pathOf = (pts) => (pts.length > 45 ? 'M' + pts.map((p) => f1(p[0]) + ' ' + f1(p[1])).join(' L') : curve(pts));
     const svg = (inner, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + inner + '</svg>';
 
+    // The words of each point of a chart ("12 feedback|Fri, Dec 4"): the board shows the ones of the point nearest the
+    // pointer (dashboardBoard.js). vals and top place the ring on that point; without them only the guide line shows.
+    const tipsOf = (tips, vals, top) => ' data-tips="' + esc(JSON.stringify(tips)) + '"' + (vals ? ' data-vals="' + vals.join(',') + '" data-top="' + top + '"' : '');
+    const guide = (dot) => '<i class="wg-guide"></i>' + (dot ? '<b class="wg-hit"></b>' : '');
     // A line over its soft area with a dot on the last point (2 or more numbers). last: the last number is written
-    // beside the dot.
-    function line(vals, top, last) {
-        const pts = points(vals, top || Math.max(1, Math.max.apply(null, vals))), d = pathOf(pts), end = pts[pts.length - 1];
-        return '<div class="wg-chart">' + svg('<path class="wg-area" d="' + d + ' L100 100 L0 100 Z"/>', 'wg-area-svg') +
+    // beside the dot. tips: the words of each point.
+    function line(vals, top, last, tips) {
+        const high = top || Math.max(1, Math.max.apply(null, vals)), pts = points(vals, high), d = pathOf(pts), end = pts[pts.length - 1];
+        return '<div class="wg-chart"' + (tips ? tipsOf(tips, vals, high) : '') + '>' + svg('<path class="wg-area" d="' + d + ' L100 100 L0 100 Z"/>', 'wg-area-svg') +
             svg('<path class="wg-stroke" d="' + d + '" vector-effect="non-scaling-stroke"/>') +
             '<b class="wg-end" style="left:' + f1(end[0]) + '%;top:' + f1(end[1]) + '%"></b>' +
-            (last ? '<span class="wg-last" style="top:' + f1(end[1]) + '%">' + num(vals[vals.length - 1]) + '</span>' : '') + '</div>';
+            (last ? '<span class="wg-last" style="top:' + f1(end[1]) + '%">' + num(vals[vals.length - 1]) + '</span>' : '') + (tips ? guide(true) : '') + '</div>';
     }
     // a round number at or above the highest value, for the top line of a chart
     const niceTop = (raw) => [2, 4, 10, 20, 40, 60, 80, 100, 160, 200, 300, 400, 600, 800, 1000].find((step) => step >= raw) || Math.ceil(raw / 500) * 500;
     const gridLines = (top) => '<i class="wg-grid" style="top:8%"><span>' + num(top) + '</span></i><i class="wg-grid" style="top:53%"><span>' + num(top / 2) + '</span></i><i class="wg-grid" style="top:98%"></i>';
 
-    // rows: [label, first number, second number or undefined]. labels: the label under each bar. nums: the number on
-    // each bar.
+    const tipAttr = (text) => (text ? ' data-tip="' + esc(text) + '"' : '');
+    // rows: [label, first number, second number or undefined, the words of its tip]. labels: the label under each bar.
+    // nums: the number on each bar.
     function bars(rows, labels, nums) {
         const top = Math.max(1, Math.max.apply(null, rows.map((r) => Math.max(r[1], r[2] || 0)))) * (nums ? 1.14 : 1);
         const bar = (v, wait) => '<i style="height:' + f1((v / top) * 100) + '%;animation-delay:' + wait + 'ms">' + (nums ? '<u>' + num(v) + '</u>' : '') + '</i>';
-        return '<div class="wg-bars">' + rows.map((r, i) => '<div><div class="wg-pair">' + bar(r[1], i * 40) + (r[2] === undefined ? '' : bar(r[2], i * 40 + 30)) + '</div>' +
+        return '<div class="wg-bars">' + rows.map((r, i) => '<div' + tipAttr(r[3]) + '><div class="wg-pair">' + bar(r[1], i * 40) + (r[2] === undefined ? '' : bar(r[2], i * 40 + 30)) + '</div>' +
             (labels ? '<span>' + esc(r[0]) + '</span>' : '') + '</div>').join('') + '</div>';
     }
-    // a ring filled to a share (0 to 100), with text in the middle
-    function ring(share, mid) {
-        const around = 2 * Math.PI * 43;
-        return '<div class="wg-rings"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="wg-ring-bg" cx="50" cy="50" r="43" stroke-width="9"/>' +
-            (share > 0 ? '<circle class="wg-ring-fg" cx="50" cy="50" r="43" stroke-width="9" stroke-dasharray="' + f1(around) + '" stroke-dashoffset="' + f1(around * (1 - share / 100)) + '" transform="rotate(-90 50 50)"/>' : '') +
+    // a ring filled to a share (0 to 100), with text in the middle. tips: the words of the filled part and of the rest.
+    function ring(share, mid, tips) {
+        const around = 2 * Math.PI * 43, [full, rest] = tips || [];
+        return '<div class="wg-rings"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="wg-ring-bg" cx="50" cy="50" r="43" stroke-width="9"' + tipAttr(rest) + '/>' +
+            (share > 0 ? '<circle class="wg-ring-fg" cx="50" cy="50" r="43" stroke-width="9" stroke-dasharray="' + f1(around) + '" stroke-dashoffset="' + f1(around * (1 - share / 100)) + '" transform="rotate(-90 50 50)"' + tipAttr(full) + '/>' : '') +
             '</svg><div class="wg-rings-mid">' + mid + '</div></div>';
     }
-    // rows: [label, colour name, value]; plain: no dot, the value takes the colour
-    const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
+    // rows: [label, colour name, value, the words of its tip]; plain: no dot, the value takes the colour
+    const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"' + tipAttr(r[3]) + '><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
     // unit: a small word after the number, like "days"
     const value = (v, unit) => '<div class="wg-value" data-count="' + count(v) + '">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
     // a word in the place of the number; a long one is drawn smaller so it fits a small widget
@@ -182,7 +187,13 @@ const dashboardWidgets = (function () {
         if (n <= picks) return parts.map(date);
         return Array.from({ length: picks }, (_, i) => date(parts[Math.round((i * (n - 1)) / (picks - 1))]));
     }
-    const dayRows = (data) => (data.labels || []).map((label, i) => ({ day: String(label).split('\n')[0], leaves: count((data.leafData || [])[i]), pledges: count((data.pledgeData || [])[i]) }));
+    // "Fri\nDec 4" as "Fri, Dec 4", for a tip
+    const dayLabel = (label) => String(label || '').replace('\n', ', ');
+    const many = (n, one, more) => num(n) + ' ' + (count(n) === 1 ? one : more);
+    // the tip of each day of a feedback trend
+    const trendTips = (data) => trendValues(data).map((v, i) => num(v) + ' feedback|' + dayLabel((data.labels || [])[i]));
+    const dayRows = (data) => (data.labels || []).map((label, i) => ({ day: String(label).split('\n')[0], date: dayLabel(label), leaves: count((data.leafData || [])[i]), pledges: count((data.pledgeData || [])[i]) }));
+    const bothTip = (r) => many(r.leaves, 'leaf', 'leaves') + ', ' + many(r.pledges, 'pledge', 'pledges') + '|' + r.date;
     const RANGES = [['week', 'Week'], ['month', 'Month'], ['year', 'Year']];
     // a medium Feedback trends widget has no period buttons and shows the week
     const rangeOf = (it) => (it.size !== 'M' && RANGES.some((r) => r[0] === it.range) ? it.range : 'week');
@@ -221,15 +232,15 @@ const dashboardWidgets = (function () {
             return svg('<path class="wg-stroke' + second + '" d="' + curve(pts) + '" vector-effect="non-scaling-stroke"/>') +
                 pts.map((p) => '<b class="wg-point' + second + '" style="left:' + f1(p[0]) + '%;top:' + f1(p[1]) + '%"></b>').join('');
         };
-        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day">' + one('pledges', ' is-second') + one('leaves', '') + '</div></div>' +
+        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day"' + tipsOf(rows.map(bothTip)) + '>' + one('pledges', ' is-second') + one('leaves', '') + guide(false) + '</div></div>' +
             '<div class="wg-xs is-days">' + rows.map((r) => '<span>' + esc(r.day) + '<b>' + num(r.leaves) + '</b><b class="is-second">' + num(r.pledges) + '</b></span>').join('') + '</div>';
     }
     // Leaves and Pledges: the total of the last 6 days over one bar per day
     function daysTotal(it, totalKey, rowKey) {
         const state = waiting('days');
         if (state) return instead(state, 'The leaves and pledges');
-        const data = got('days').value;
-        return stat(it.size, value(data[totalKey]), 'last 6 days', bars(dayRows(data).map((r) => [r.day, r[rowKey]])));
+        const data = got('days').value, one = rowKey === 'leaves' ? 'leaf' : 'pledge';
+        return stat(it.size, value(data[totalKey]), 'last 6 days', bars(dayRows(data).map((r) => [r.day, r[rowKey], undefined, many(r[rowKey], one, rowKey) + '|' + r.date])));
     }
 
     // ---------- Monitoring and Data ----------
@@ -321,13 +332,13 @@ const dashboardWidgets = (function () {
                 const today = count(got('stats').value.feedbackToday);
                 // The line is the last 7 days, which end with today. The note compares its last two days, today and
                 // yesterday. Without those daily numbers the widget shows the number alone.
-                const week = got('trends:week').status === 'ok' ? trendValues(got('trends:week').value) : [];
+                const weekData = got('trends:week').status === 'ok' ? got('trends:week').value : null, week = weekData ? trendValues(weekData) : [];
                 let note = 'feedback';
                 if (week.length >= 2) {
                     const more = week[week.length - 1] - week[week.length - 2];
                     note = more > 0 ? '<b class="wg-up">▲ ' + num(more) + '</b> more than yesterday' : more < 0 ? '<b class="wg-down">▼ ' + num(-more) + '</b> fewer than yesterday' : 'the same as yesterday';
                 }
-                return stat(it.size, value(today), note, week.length >= 2 ? line(week) : '');
+                return stat(it.size, value(today), note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
             }
         },
         month: {
@@ -337,8 +348,9 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The feedback numbers');
                 const stats = got('stats').value, now = sgtNow();
                 // the last 30 days end with today: the days of this month are the last ones of them
-                const days = got('trends:month').status === 'ok' ? trendValues(got('trends:month').value).slice(-now.getUTCDate()) : [];
-                return stat(it.size, value(stats.feedbackThisMonth ?? stats.feedbackSubmissions), 'feedback in ' + MONTHS[now.getUTCMonth()], days.length >= 2 ? line(days) : '');
+                const monthData = got('trends:month').status === 'ok' ? got('trends:month').value : null;
+                const days = monthData ? trendValues(monthData).slice(-now.getUTCDate()) : [];
+                return stat(it.size, value(stats.feedbackThisMonth ?? stats.feedbackSubmissions), 'feedback in ' + MONTHS[now.getUTCMonth()], days.length >= 2 ? line(days, 0, false, trendTips(monthData).slice(-days.length)) : '');
             }
         },
         trends: {
@@ -350,7 +362,7 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The feedback trend');
                 const data = got('trends:' + range).value, vals = trendValues(data);
                 if (vals.length < 2) return say('No feedback to show yet.');
-                return '<div class="wg-plot" role="img" aria-label="Feedback per day">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true) +
+                return '<div class="wg-plot" role="img" aria-label="Feedback per day">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true, trendTips(data)) +
                     (vals.some((v) => v > 0) ? '' : '<p class="wg-state is-over">No feedback in this period.</p>') + '</div>' +
                     '<div class="wg-xs">' + trendLabels(data.labels || [], range).map((label) => '<span>' + esc(label) + '</span>').join('') + '</div>';
             }
@@ -361,9 +373,11 @@ const dashboardWidgets = (function () {
                 const state = waiting('feedback');
                 if (state) return instead(state, 'The feedback breakdown');
                 const stats = got('feedback').value, withEmail = count(stats.withEmail), without = count(stats.withoutEmail), total = withEmail + without;
-                const drawing = ring(total ? (withEmail / total) * 100 : 0, '<strong>' + num(total) + '</strong><span>submissions</span>');
+                const share = (n) => (total ? Math.round((n / total) * 100) : 0) + '%';
+                const tips = [num(withEmail) + ' with email, ' + share(withEmail) + '|Feedback that left an email address', num(without) + ' without email, ' + share(without) + '|Feedback with no email address'];
+                const drawing = ring(total ? (withEmail / total) * 100 : 0, '<strong>' + num(total) + '</strong><span>submissions</span>', tips);
                 if (it.size === 'S') return '<div class="wg-row is-centre">' + drawing + '</div>';
-                return '<div class="wg-row">' + drawing + legend([['With email', 'tone', num(withEmail)], ['Without email', 'well', num(without)]]) + '</div>';
+                return '<div class="wg-row">' + drawing + legend([['With email', 'tone', num(withEmail), tips[0]], ['Without email', 'well', num(without), tips[1]]]) + '</div>';
             }
         },
         visitors: {
@@ -390,7 +404,7 @@ const dashboardWidgets = (function () {
                 const passport = got('passport').value, holders = count((passport.summary || {}).passportHolders);
                 if (!holders) return say("No visitor has a stamp yet. The first stamp comes with a visitor's first feedback.");
                 // one bar per stamp: how many of the visitors have it
-                const bar = (label, hint, n) => '<div title="' + esc(label + (hint ? ': ' + hint : '') + ', ' + num(n) + ' of ' + num(holders) + ' visitors') + '"><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
+                const bar = (label, hint, n) => '<div' + tipAttr(num(n) + ' of ' + num(holders) + ' visitors, ' + Math.round(Math.min(100, (n / holders) * 100)) + '%|' + label + (hint ? ': ' + hint : '')) + '><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
                 const stamps = (passport.stampBreakdown || []).map((s) => bar(s.label || 'Stamp', STAMP_HINTS[s.key] || '', count(s.count)));
                 if (it.size === 'M') return '<div class="wg-hbar">' + stamps.slice(0, rowsThatFit(box, 26, -9)).join('') + '</div>';
                 const topics = (passport.topicBreakdown || []).map((t) => bar(t.label || 'Topic', String(t.topic || '').replace(/-/g, ' '), count(t.count)));
@@ -410,7 +424,7 @@ const dashboardWidgets = (function () {
                 return '<table class="wg-table"><thead><tr><th scope="col">Visitor</th><th scope="col">Last seen</th><th scope="col">Stamps</th></tr></thead><tbody>' + top.slice(0, rowsThatFit(box, 32, 20)).map((v) => {
                     const names = [...(v.stamps || []), ...(v.topicBadges || [])].map((s) => s && s.label).filter(Boolean).join(', ');
                     const more = (names ? names + '. ' : '') + num(v.feedbackCount) + ' feedback, ' + num(v.pledgeCount) + ' pledges, ' + num(v.likedPledgeCount) + ' likes';
-                    return '<tr title="' + esc(more) + '"><td>' + esc(v.name || 'Anonymous visitor') + '</td><td>' + esc(shortDate(v.lastSeen)) + '</td><td>' + num(v.stampCount) + ' of ' + max + '</td></tr>';
+                    return '<tr' + tipAttr(num(v.stampCount) + ' of ' + max + ' stamps|' + more) + '><td>' + esc(v.name || 'Anonymous visitor') + '</td><td>' + esc(shortDate(v.lastSeen)) + '</td><td>' + num(v.stampCount) + ' of ' + max + '</td></tr>';
                 }).join('') + '</tbody></table>';
             }
         },
@@ -425,11 +439,12 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The leaves and pledges');
                 const rows = dayRows(got('days').value);
                 if (!rows.length || !rows.some((r) => r.leaves || r.pledges)) return say('No leaves or pledges in the last 6 days.');
-                if (it.size !== 'L') return '<div class="wg-fill is-first">' + bars(rows.map((r) => [r.day, r.leaves, r.pledges]), true) + '</div>';
+                const pairs = rows.map((r) => [r.day, r.leaves, r.pledges, bothTip(r)]);
+                if (it.size !== 'L') return '<div class="wg-fill is-first">' + bars(pairs, true) + '</div>';
                 // large: the number of each day on its bar (or under its name with lines), and the colour key under the chart
                 const key = '<div class="wg-key is-under"><span><i></i>Leaves</span><span><i></i>Pledges</span></div>';
                 if (dailyKind === 'line' && rows.length >= 2) return twoLines(rows) + key;
-                return '<div class="wg-fill is-first">' + bars(rows.map((r) => [r.day, r.leaves, r.pledges]), true, true) + '</div>' + key;
+                return '<div class="wg-fill is-first">' + bars(pairs, true, true) + '</div>' + key;
             }
         },
         kiosk: {
@@ -512,16 +527,17 @@ const dashboardWidgets = (function () {
                 const hour = it.size === 'L' && got('hwHour').status === 'ok' ? (got('hwHour').value.points || []) : [];
                 return '<div class="wg-hw wg-hw-' + it.size + '">' + hwParts(got('hwLive').value).map((p) => {
                     const n = p.v === null ? null : Math.round(p.v);
-                    const past = hour.map((pt) => pt[p.key]).filter((v) => typeof v === 'number');
+                    const read = hour.filter((pt) => typeof pt[p.key] === 'number'), past = read.map((pt) => pt[p.key]);
                     const note = p.key === 'cpu' ? (past.length ? 'Peak ' + Math.round(Math.max.apply(null, past)) + '% in the last hour' : '') : p.note;
-                    const tip = (n === null ? 'No reading' : n + '% in use · ' + HW_WORDS[p.level]) + '|' + p.tip + (it.size === 'L' || !note ? '' : ', ' + note);
+                    const tip = (n === null ? 'No reading' : n + '% in use · ' + HW_WORDS[p.level]) + '|' + p.tip + (note ? ', ' + note : '');
                     let tile = '<div class="wg-hw-tile hw-key-' + p.key + '" data-s="' + p.level + '" data-tip="' + esc(tip) + '"><div class="wg-hw-top"><span class="wg-hw-name">' + p.name + '</span>' +
                         (it.size === 'L' ? '<span class="wg-hw-pill">' + HW_WORDS[p.level] + '</span>' : it.size === 'M' ? '<i class="wg-hw-dot" aria-hidden="true"></i>' : '') + '</div>' +
                         '<div class="wg-hw-num hw-key-value">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>') + '</div>';
                     if (it.size !== 'S') tile += '<div class="wg-hw-bar"><u class="hw-c-' + p.key + '" style="width:' + (n || 0) + '%"></u></div>';
                     if (it.size === 'L') {
                         const top = Math.min(100, Math.max(10, Math.max.apply(null, past.concat(0)) * 1.25));
-                        tile += '<div class="wg-hw-spark hw-key-value">' + (past.length >= 2 ? line(past, top) : '') + '</div><div class="wg-hw-note" title="' + esc(note) + '">' + esc(note || HW_WORDS[p.level]) + '</div>';
+                        const tips = read.map((pt) => Math.round(pt[p.key]) + '% in use|' + p.name + ' at ' + clock(pt.t));
+                        tile += '<div class="wg-hw-spark hw-key-value">' + (past.length >= 2 ? line(past, top, false, tips) : '') + '</div><div class="wg-hw-note">' + esc(note || HW_WORDS[p.level]) + '</div>';
                     }
                     return tile + '</div>';
                 }).join('') + '</div>';
@@ -538,8 +554,9 @@ const dashboardWidgets = (function () {
                 const days = disk.daysUntilFull === null || disk.daysUntilFull === undefined ? null : Math.max(0, Math.round(Number(disk.daysUntilFull)));
                 const head = days === null ? word('Not growing') : days > 3650 ? word('10+ years') : value(days, days === 1 ? 'day' : 'days');
                 const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
-                const used = (series.points || []).map((p) => p.disk).filter((v) => typeof v === 'number');
-                return stat(it.size, head, days === null ? 'the disk is not filling up' : 'until the disk is full', used.length >= 2 ? line(used, 100) : '', esc(free));
+                const read = (series.points || []).filter((p) => typeof p.disk === 'number'), used = read.map((p) => p.disk);
+                const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
+                return stat(it.size, head, days === null ? 'the disk is not filling up' : 'until the disk is full', used.length >= 2 ? line(used, 100, false, tips) : '', esc(free));
             }
         },
         // the open incidents, the worst first, and the last one that was fixed

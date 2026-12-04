@@ -242,6 +242,8 @@ const dashboardBoard = (function () {
     // brings them
     function draw(st, quiet) {
         if (!st.box) return;
+        // the part the tip points at is about to be replaced
+        if (st === tipOn) { later.delete(st); hideTip(); }
         st.el.dataset.size = st.it.size;
         st.inner.innerHTML = W.html(st.it, st.box, types[st.it.type].name);
         const sig = Array.from(st.inner.querySelectorAll('[data-count]'), (n) => n.dataset.count).join(',');
@@ -258,11 +260,12 @@ const dashboardBoard = (function () {
     const arrive = (st) => { snap(st); st.sp.s.v = 0.7; st.sp.o.v = 0; paint(st); };
 
     // ---------- move a widget ----------
-    let press = null, drag = null, rs = null;
+    let press = null, drag = null, rs = null, tapped = null;
     const local = (e) => { const b = board.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
     // past an edge a held widget follows the pointer less and less, like a rubber band
     const band = (over, room) => (over * room * 0.55) / (room + 0.55 * Math.abs(over));
     board.addEventListener('pointerdown', (e) => {
+        tapped = null;
         if (e.button !== 0 || drag || rs) return;
         const el = e.target.closest('.wg');
         if (!el) return;
@@ -296,7 +299,10 @@ const dashboardBoard = (function () {
         clearTimeout(press.timer);
         st.el.classList.remove('is-pressed');
         press = null;
-        if (!editing && e.type === 'pointerup') openPage(W.types[st.it.type].page);
+        if (!editing && e.type === 'pointerup') {
+            // a finger opens the page on the click that follows, so that click cannot land on the page it opened
+            if (e.pointerType === 'mouse') openPage(W.types[st.it.type].page); else tapped = st;
+        }
     }
     window.addEventListener('pointerup', (e) => { release(e); drawLater(); });
     window.addEventListener('pointercancel', (e) => { release(e); drawLater(); });
@@ -488,6 +494,9 @@ const dashboardBoard = (function () {
             // a quick action for a page this role may not open answers the way that page's sidebar link would
             if (mayOpen(go.dataset.go)) showPage(go.dataset.go);
             else showNotification('Access denied. System Administrator privileges required.', 'error');
+        } else if (tapped === st) {
+            tapped = null;
+            openPage(W.types[st.it.type].page);
         }
         // the pressed button was drawn again: the focus goes to the new one
         const pressed = range ? '[data-range="' + st.it.range + '"]' : kind ? '[data-kind="' + kind.dataset.kind + '"]' : '';
@@ -523,6 +532,7 @@ const dashboardBoard = (function () {
         if (!st) return;
         e.preventDefault();
         closeMenu();
+        hideTip();
         const T = types[st.it.type];
         menu = document.createElement('div');
         menu.className = 'wg-menu';
@@ -576,6 +586,7 @@ const dashboardBoard = (function () {
     });
     function enterEdit() {
         if (editing || !ready) return;
+        hideTip();
         editing = true;
         board.classList.add('wg-editing');
         header();
@@ -706,17 +717,89 @@ const dashboardBoard = (function () {
         restartPoll();
     });
     // New numbers wait while the menu is open or a widget is held, so nothing changes under the pointer. They are
-    // drawn when it closes or is let go.
+    // drawn when it closes or is let go. The widget with a tip open keeps its numbers until the tip closes.
     const later = new Set();
     const busy = () => !!(menu || press || drag || rs);
     function redraw(st, quiet) {
-        if (quiet && busy()) later.add(st); else draw(st, quiet);
+        if (quiet && (busy() || st === tipOn)) later.add(st); else draw(st, quiet);
     }
     function drawLater() {
         if (busy() || !later.size) return;
-        later.forEach((st) => { if (live.get(st.id) === st) draw(st, true); });
-        later.clear();
+        later.forEach((st) => {
+            if (st === tipOn) return;
+            later.delete(st);
+            if (live.get(st.id) === st) draw(st, true);
+        });
     }
+
+    // ---------- the number under the pointer ----------
+    // A chart (data-tips) shows the point nearest the pointer; a bar, ring, strip block, row or tile (data-tip) shows
+    // its own. The words are "number|what it is". A finger shows it while it presses and can slide along a chart.
+    const tip = document.createElement('div');
+    tip.className = 'wg-tip';
+    tip.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(tip);
+    let tipOn = null, scrub = null; // the widget the tip belongs to, and the chart that shows its guide line
+    function showTip(st, text, x, y) {
+        if (tipOn && tipOn !== st) { tipOn = st; drawLater(); }
+        tipOn = st;
+        const parts = String(text).split('|');
+        tip.innerHTML = '<b>' + esc(parts[0]) + '</b>' + (parts[1] ? '<span>' + esc(parts[1]) + '</span>' : '');
+        // it stays inside the board, and inside the window when the board is taller than the window
+        const b = board.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+        const left = Math.max(b.left, 0) + 4, right = Math.min(b.right, window.innerWidth) - 4, top = Math.max(b.top, 0) + 4, bottom = Math.min(b.bottom, window.innerHeight) - 4;
+        let ty = y - h - 12;
+        if (ty < top) ty = y + 18;
+        tip.style.transform = 'translate(' + Math.round(Math.max(left, Math.min(right - w, x - w / 2))) + 'px,' + Math.round(Math.max(top, Math.min(bottom - h, ty))) + 'px)';
+        // a new tip appears where it is, it does not slide over from the last one
+        if (!tip.classList.contains('is-on')) { void tip.offsetWidth; tip.classList.add('is-on'); }
+    }
+    function hideTip() {
+        if (scrub) { scrub.classList.remove('is-scrub'); scrub = null; }
+        if (!tipOn) return;
+        tip.classList.remove('is-on');
+        tipOn = null;
+        drawLater();
+    }
+    function probe(e) {
+        // a finger stays tied to what it first touched, so look under it to slide from bar to bar
+        const at = e.pointerType === 'mouse' ? e.target : document.elementFromPoint(e.clientX, e.clientY) || e.target;
+        if (editing || drag || rs || menu || galleryOpen || !at.closest) { hideTip(); return; }
+        const el = at.closest('.wg'), st = el ? live.get(el.dataset.id) : null;
+        const chart = at.closest('.wg-chart[data-tips]'), spot = chart ? null : at.closest('[data-tip]');
+        if (scrub && scrub !== chart) { scrub.classList.remove('is-scrub'); scrub = null; }
+        if (!st || (!chart && !spot)) { hideTip(); return; }
+        if (chart) {
+            const tips = chart.tipList || (chart.tipList = JSON.parse(chart.dataset.tips)), n = tips.length, r = chart.getBoundingClientRect();
+            const i = n < 2 ? 0 : Math.max(0, Math.min(n - 1, Math.round(((e.clientX - r.left) / r.width) * (n - 1))));
+            const xp = n < 2 ? 100 : (i / (n - 1)) * 100;
+            let y = r.top;
+            chart.querySelector('.wg-guide').style.left = xp + '%';
+            const hit = chart.querySelector('.wg-hit');
+            if (hit) {
+                const yp = 98 - (Number(chart.dataset.vals.split(',')[i]) / Number(chart.dataset.top)) * 90;
+                hit.style.left = xp + '%';
+                hit.style.top = yp + '%';
+                y = r.top + (r.height * yp) / 100;
+            }
+            chart.classList.add('is-scrub');
+            scrub = chart;
+            showTip(st, tips[i] || '', r.left + (r.width * xp) / 100, y);
+        } else if (spot instanceof SVGElement) {
+            showTip(st, spot.dataset.tip, e.clientX, e.clientY - 6);
+        } else {
+            // above the taller bar of a day, else above the part itself
+            const r = spot.getBoundingClientRect(), tops = Array.from(spot.querySelectorAll('.wg-pair i'), (bar) => bar.getBoundingClientRect().top);
+            showTip(st, spot.dataset.tip, r.left + r.width / 2, tops.length ? Math.min.apply(null, tops) : r.top);
+        }
+    }
+    board.addEventListener('pointermove', probe);
+    board.addEventListener('pointerdown', probe);
+    board.addEventListener('pointerleave', hideTip);
+    window.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') hideTip(); });
+    window.addEventListener('pointercancel', hideTip);
+    document.addEventListener('scroll', hideTip, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', hideTip);
 
     // ---------- small things ----------
     let toastTimer = 0;
@@ -729,10 +812,11 @@ const dashboardBoard = (function () {
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => toastEl.classList.remove('is-on'), action ? 6000 : 2200);
     }
-    // Escape closes the menu, then the gallery, then edit mode (not while another page or a dialog is open)
+    // Escape closes a tip, then the menu, then the gallery, then edit mode (not while another page or a dialog is open)
     window.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape' || !page.classList.contains('active') || document.querySelector('dialog[open]')) return;
-        if (menu) {
+        if (tipOn) hideTip();
+        else if (menu) {
             const st = live.get(menu.dataset.widget);
             closeMenu();
             if (st) st.el.focus({ preventScroll: true });
