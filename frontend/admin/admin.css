@@ -10091,3 +10091,279 @@ html[data-theme="dark"] #tree-adjustment-page .wall-library .wall-search-setup a
 html[data-theme="dark"] .ctl-dialog-badge { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
 html[data-theme="dark"] .ctl-dialog-danger .ctl-dialog-badge { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
 /* <Jun Kai end> */
+
+/* <Jun Kai start> Dashboard widgets: one board of cards that each admin arranges. dashboardBoard.js places every
+   widget with a transform, so a move can be animated, and dashboardWidgets.js fills them. Every colour below is a
+   variable with a light and a dark value, and a widget is drawn with the kit's card variables, so Light, Dark and a
+   saved theme all reach the board. */
+:root {
+    --wg-blue: #2563eb; --wg-green: #059669; --wg-orange: #ea580c; --wg-red: #dc2626; --wg-amber: #d97706;
+    --wg-ink: var(--theme-text-color); --wg-soft: var(--color-dark-gray, #64748b);
+    --wg-line: color-mix(in srgb, var(--theme-text-color) 9%, transparent);
+    --wg-well: color-mix(in srgb, var(--theme-text-color) 5%, transparent);
+    --wg-hover: 0 14px 34px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+    --wg-lift: 0 26px 60px rgba(15, 23, 42, 0.24), 0 4px 14px rgba(15, 23, 42, 0.12);
+    --wg-drop: 0 2px 8px rgba(15, 23, 42, 0.25);
+    --wg-panel: rgba(255, 255, 255, 0.82);
+    --wg-panel-shadow: 0 -10px 50px rgba(15, 23, 42, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+    --wg-menu-shadow: 0 18px 50px rgba(15, 23, 42, 0.26);
+    --wg-toast: rgba(15, 23, 42, 0.92); --wg-toast-ink: #ffffff; --wg-toast-link: #93c5fd;
+    --wg-on-colour: #ffffff;
+}
+html[data-theme="dark"] {
+    --wg-blue: #6ba6ff; --wg-green: #3ddc97; --wg-orange: #fb9a4b; --wg-red: #f87171; --wg-amber: #fbbf24; --wg-soft: #a7b4c4;
+    --wg-hover: 0 14px 34px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --wg-lift: 0 26px 60px rgba(0, 0, 0, 0.55), 0 4px 14px rgba(0, 0, 0, 0.4);
+    --wg-drop: 0 2px 8px rgba(0, 0, 0, 0.5);
+    --wg-panel: rgba(17, 26, 43, 0.86);
+    --wg-panel-shadow: 0 -10px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --wg-menu-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+}
+
+/* a held widget may pass the edge of the page area, so that area does not cut it off */
+.page-content:has(> #dashboard-page.active) { overflow: visible; }
+.wg-header { align-items: center; margin-bottom: 18px; }
+.wg-head-actions { display: flex; align-items: center; gap: 10px; }
+.wg-refresh svg { transition: transform 0.9s ease; }
+.wg-refresh.is-spinning svg { transform: rotate(360deg); }
+/* the count of Needs you, in the header while that widget is not on the board */
+.wg-needs-pill { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--wg-red) 13%, transparent); color: var(--wg-red); font-size: 13px; font-weight: 650; white-space: nowrap; }
+.wg-seg button:focus-visible, .wg-acts button:focus-visible, .wg-remove:focus-visible, .wg-resize:focus-visible, .wg-add:focus-visible, .wg-cats button:focus-visible, .wg-menu button:focus-visible, .wg-toast button:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+
+/* the board: every widget is placed by script with a transform */
+.wg-board { position: relative; user-select: none; -webkit-user-select: none; transition: height 0.38s cubic-bezier(0.22, 1, 0.36, 1); }
+.wg-gallery-open .wg-board { margin-bottom: 47vh; }
+.wg { position: absolute; left: 0; top: 0; will-change: transform; outline: none; -webkit-tap-highlight-color: transparent; }
+.wg-inner { position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; padding: 14px 16px; overflow: hidden; border-radius: 22px; border: 1px solid var(--l3-card-edge); background: var(--l3-card); box-shadow: var(--l3-card-shadow); color: var(--wg-ink); cursor: pointer; transition: transform 0.16s ease-out, box-shadow 0.2s ease-out; }
+.wg[data-tone="blue"] { --tone: var(--wg-blue); }
+.wg[data-tone="green"] { --tone: var(--wg-green); }
+.wg[data-tone="orange"] { --tone: var(--wg-orange); }
+/* a widget that opens no page (it belongs to the Dashboard itself) does not look like a link */
+.wg-board:not(.wg-editing) .wg[data-still] .wg-inner { cursor: default; }
+@media (hover: hover) { .wg-board:not(.wg-editing) .wg:not([data-still]):hover .wg-inner { transform: translateY(-2px); box-shadow: var(--wg-hover); } }
+.wg-board:not(.wg-editing) .wg.is-pressed .wg-inner { transform: scale(0.975); transition-duration: 0.09s; }
+.wg:focus-visible .wg-inner { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.wg.is-dragging, .wg.is-resizing { z-index: 30; }
+.wg.is-dragging .wg-inner, .wg.is-resizing .wg-inner { background: var(--theme-card-bg); box-shadow: var(--wg-lift); cursor: grabbing; }
+.wg.is-dropping { z-index: 29; }
+.wg.is-flying { z-index: 80; }
+.wg-top { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; margin-bottom: 8px; }
+.wg-glyph { display: grid; place-items: center; flex: 0 0 auto; width: 26px; height: 26px; border-radius: 8px; background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); }
+.wg-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; font-weight: 650; color: var(--wg-soft); }
+.wg-top-end { display: flex; align-items: center; margin-left: auto; flex: 0 0 auto; }
+.wg-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; animation: wg-in 0.28s ease-out; }
+@keyframes wg-in { from { opacity: 0; } to { opacity: 1; } }
+/* what a widget says while its numbers load, when there is nothing to show, or when they could not be read */
+.wg-state { margin: auto 0; font-size: 13px; line-height: 1.45; color: var(--wg-soft); }
+.wg-state.is-error { color: var(--wg-red); }
+.wg-state.is-ok::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--wg-green); }
+.wg-state.is-over { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
+
+.wg-value { font-size: 40px; font-weight: 750; line-height: 1.02; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.wg-value.is-word { font-size: 30px; letter-spacing: -0.02em; }
+.wg-value.is-text { font-size: 20px; line-height: 1.2; letter-spacing: -0.01em; }
+.wg-note { margin-top: 5px; font-size: 12.5px; line-height: 1.35; color: var(--wg-soft); }
+.wg-note b { font-weight: 650; }
+.wg-up { color: var(--wg-green); }
+.wg-down { color: var(--wg-red); }
+.wg-fill { position: relative; flex: 1; min-height: 0; margin-top: 8px; }
+.wg-fill.is-first { margin-top: 0; }
+/* on a narrow board a small widget can have no room left under its number and its note: the small drawing is then
+   left out, not squeezed flat */
+.wg-fill { container-type: size; }
+@container (max-height: 6px) { .wg-fill > .wg-chart, .wg-fill > .wg-bars { display: none; } }
+.wg-row { display: flex; gap: 16px; flex: 1; min-height: 0; }
+.wg-row > * { min-width: 0; }
+.wg-row.is-centre { justify-content: center; }
+.wg-col { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.wg-col.is-lead { flex: 0 0 42%; }
+.wg-aside { font-size: 11.5px; white-space: nowrap; color: var(--wg-soft); }
+.wg-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); font-size: 12px; font-weight: 700; }
+.wg-tag { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 14%, transparent); color: var(--wg-green); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.wg-tag.is-amber { background: color-mix(in srgb, var(--wg-amber) 16%, transparent); color: var(--wg-amber); }
+.wg-tag.is-red { background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); }
+
+/* the small line under a number, and the big chart with its grid lines */
+.wg-chart { position: absolute; inset: 0; }
+/* the small line stops a little before the edge, so the dot on its last point stays inside the widget's body */
+.wg-fill > .wg-chart { right: 5px; }
+.wg-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.wg-chart .wg-area { fill: var(--tone); opacity: 0.2; }
+.wg-chart svg.wg-area-svg { -webkit-mask-image: linear-gradient(#000, transparent 96%); mask-image: linear-gradient(#000, transparent 96%); }
+.wg-chart .wg-stroke { fill: none; stroke: var(--tone); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.wg-chart .wg-stroke.is-second { stroke: color-mix(in srgb, var(--tone) 45%, transparent); }
+.wg-chart .wg-end { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 22%, transparent); }
+.wg-chart .wg-point { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: var(--tone); }
+.wg-chart .wg-point.is-second { background: color-mix(in srgb, var(--tone) 45%, var(--theme-card-bg)); }
+.wg-last { position: absolute; right: 12px; transform: translateY(-140%); font-size: 12px; font-weight: 750; color: var(--tone); font-variant-numeric: tabular-nums; pointer-events: none; }
+.wg-plot { position: relative; flex: 1; min-height: 0; margin: 6px 6px 0 0; }
+.wg-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--wg-line); }
+.wg-grid span { position: absolute; left: 0; top: -15px; font-style: normal; font-size: 10.5px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.wg-xs { display: flex; justify-content: space-between; margin: 7px 6px 0 0; font-size: 11px; line-height: 14px; color: var(--wg-soft); }
+.wg-xs.is-days span { display: grid; justify-items: center; }
+.wg-xs.is-days b { font-weight: 700; color: var(--tone); font-variant-numeric: tabular-nums; }
+.wg-xs.is-days b.is-second { color: color-mix(in srgb, var(--tone) 55%, var(--wg-soft)); }
+.wg-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--wg-well); }
+.wg-seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.wg-seg button.is-on { background: var(--theme-card-bg); color: var(--wg-ink); box-shadow: var(--wg-drop); }
+
+.wg-bars { display: flex; align-items: flex-end; gap: 8px; height: 100%; }
+.wg-bars > div { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; }
+.wg-pair { display: flex; align-items: flex-end; justify-content: center; gap: 3px; flex: 1; min-height: 0; }
+.wg-pair i { position: relative; display: block; width: 42%; max-width: 16px; min-height: 3px; border-radius: 5px 5px 2px 2px; background: var(--tone); transform-origin: bottom; animation: wg-grow 0.6s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-pair i + i { background: color-mix(in srgb, var(--tone) 38%, transparent); }
+.wg-pair i u { position: absolute; left: 50%; bottom: 100%; margin-bottom: 3px; transform: translateX(-50%); font-size: 10.5px; font-weight: 650; font-style: normal; text-decoration: none; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.wg[data-size="L"] .wg-pair { gap: 5px; }
+.wg[data-size="L"] .wg-pair i { max-width: 24px; }
+.wg-bars span { margin-top: 5px; overflow: hidden; text-align: center; white-space: nowrap; font-size: 10.5px; line-height: 14px; color: var(--wg-soft); }
+@keyframes wg-grow { from { transform: scaleY(0); } }
+.wg-key { display: flex; gap: 12px; font-size: 11.5px; color: var(--wg-soft); }
+.wg-key.is-under { justify-content: center; margin-top: 8px; line-height: 15px; }
+.wg-key i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 3px; background: var(--tone); }
+.wg-key span + span i { background: color-mix(in srgb, var(--tone) 38%, transparent); }
+
+.wg-rings { position: relative; flex: 0 0 auto; height: 100%; aspect-ratio: 1; max-height: 132px; align-self: center; }
+.wg-rings svg { display: block; width: 100%; height: 100%; }
+.wg-ring-bg { fill: none; stroke: var(--wg-well); }
+.wg-ring-fg { fill: none; stroke: var(--tone); stroke-linecap: round; transition: stroke-dashoffset 0.9s cubic-bezier(0.22, 1, 0.36, 1); }
+.wg-rings-mid { pointer-events: none; position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.wg-rings-mid strong { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.wg-rings-mid span { font-size: 10.5px; color: var(--wg-soft); }
+.wg-legend { display: grid; align-content: center; gap: 7px; flex: 1; min-width: 0; font-size: 12.5px; }
+.wg-legend div { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 17px; }
+.wg-legend i { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--wg-soft); }
+.wg-legend .is-tone i { background: var(--tone); }
+.wg-legend .is-well i { background: var(--wg-well); box-shadow: inset 0 0 0 1px var(--wg-line); }
+.wg-legend .is-green i { background: var(--wg-green); }
+.wg-legend .is-red i { background: var(--wg-red); }
+.wg-legend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
+.wg-legend b { margin-left: auto; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wg-legend.is-plain { flex: 0 0 auto; gap: 3px; margin-top: 8px; font-size: 11.5px; }
+.wg-legend.is-plain i { display: none; }
+.wg-legend.is-plain .is-green b { color: var(--wg-green); }
+.wg-legend.is-plain .is-red b { color: var(--wg-red); }
+
+.wg-list { display: grid; align-content: start; gap: 2px; flex: 1; min-height: 0; overflow: hidden; }
+.wg-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 0; border-top: 1px solid var(--wg-line); font-size: 13px; }
+.wg-item:first-child { border-top: 0; }
+.wg-item > i { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--wg-soft); }
+.wg-item > i.is-red { background: var(--wg-red); box-shadow: 0 0 0 4px color-mix(in srgb, var(--wg-red) 18%, transparent); }
+.wg-item > i.is-amber { background: var(--wg-amber); }
+.wg-item > i.is-green { background: var(--wg-green); }
+.wg-item div { min-width: 0; flex: 1; }
+.wg-item strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; line-height: 17px; }
+.wg-item span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; line-height: 15px; color: var(--wg-soft); }
+.wg-item span.wg-item-more, .wg-list.is-roomy .wg-item strong { display: -webkit-box; white-space: normal; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+.wg-item em { flex: 0 0 auto; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-style: normal; font-size: 12px; font-weight: 650; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.wg-hbar { display: grid; gap: 9px; align-content: center; flex: 1; min-height: 0; }
+.wg-hbar.is-tight { gap: 5px; flex: 0 0 auto; align-content: start; }
+.wg-hbar div { display: grid; grid-template-columns: 118px 1fr 34px; align-items: center; gap: 10px; font-size: 12.5px; line-height: 17px; }
+.wg-hbar.is-tight div { grid-template-columns: 156px 1fr 34px; }
+.wg-hbar span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
+.wg-hbar u { display: block; height: 8px; border-radius: 6px; background: var(--wg-well); overflow: hidden; }
+.wg-hbar u i { display: block; height: 100%; border-radius: 6px; background: var(--tone); transform-origin: left; animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+@keyframes wg-wide { from { transform: scaleX(0); } }
+.wg-hbar b { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wg-sub { margin: 10px 0 6px; font-size: 11px; font-weight: 650; line-height: 14px; letter-spacing: 0.02em; color: var(--wg-soft); }
+.wg-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; flex: 1; align-content: center; }
+.wg-stats div strong { display: block; font-size: 22px; font-weight: 750; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.wg-stats div span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; line-height: 15px; color: var(--wg-soft); }
+.wg-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: 1; min-height: 0; }
+.wg-acts.is-small { grid-template-columns: 1fr 1fr; }
+.wg-acts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 0; padding: 0 4px; border: 0; border-radius: 14px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: transform 0.1s ease-out, background 0.15s; }
+.wg-acts button:active { transform: scale(0.94); }
+.wg-acts button svg { flex: 0 0 auto; color: var(--tone); }
+.wg-acts button span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* the dot before the kiosk's state: green and beating while the kiosk page is open, red while the kiosk server is down */
+.wg-dot { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--wg-soft); vertical-align: 0.14em; }
+.wg-dot.is-on { background: var(--wg-green); box-shadow: 0 0 0 0 color-mix(in srgb, var(--wg-green) 50%, transparent); animation: wg-live 2.4s ease-out infinite; }
+.wg-dot.is-down { background: var(--wg-red); }
+@keyframes wg-live { 70% { box-shadow: 0 0 0 9px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.wg-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+.wg-table th { padding: 0 0 6px; border: 0; background: none; text-align: left; text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 650; line-height: 14px; color: var(--wg-soft); }
+.wg-table td { padding: 7px 0; border: 0; border-top: 1px solid var(--wg-line); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 17px; }
+.wg-table th:nth-child(2), .wg-table td:nth-child(2) { width: 92px; }
+.wg-table td:nth-child(2) { color: var(--wg-soft); }
+.wg-table th:last-child, .wg-table td:last-child { width: 64px; text-align: right; }
+.wg-table td:last-child { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* edit mode: the widgets wiggle, each one has a remove badge and a corner to pull */
+.wg-editing .wg { touch-action: none; }
+.wg-editing .wg-inner { cursor: grab; }
+.wg-editing .wg-inner > .wg-body, .wg-editing .wg-inner > .wg-top { pointer-events: none; }
+.wg-shake { position: absolute; inset: 0; }
+.wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: wg-wiggle 0.13s ease-in-out infinite alternate; }
+.wg-editing .wg:nth-child(2n) .wg-shake { animation-direction: alternate-reverse; animation-duration: 0.12s; }
+.wg-editing .wg:nth-child(3n) .wg-shake { animation-delay: -0.05s; animation-duration: 0.145s; }
+.wg[data-size="S"] { --wig: 1.5deg; }
+.wg[data-size="M"] { --wig: 0.95deg; }
+.wg[data-size="L"] { --wig: 0.6deg; }
+.wg[data-size="XL"] { --wig: 0.36deg; }
+@keyframes wg-wiggle { from { transform: translate(-0.4px, 0.3px) rotate(calc(var(--wig) * -1)); } to { transform: translate(0.4px, -0.3px) rotate(var(--wig)); } }
+/* hidden outside edit mode, also from the Tab key */
+.wg-remove, .wg-resize { position: absolute; z-index: 2; visibility: hidden; opacity: 0; transform: scale(0.4); transition: opacity 0.18s, transform 0.3s cubic-bezier(0.3, 1.5, 0.5, 1), visibility 0s 0.18s; }
+.wg-editing .wg-remove, .wg-editing .wg-resize { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+.wg-remove { left: -8px; top: -8px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--theme-text-color) 72%, transparent); color: var(--theme-card-bg); box-shadow: var(--wg-drop); cursor: pointer; }
+.wg-remove:hover { background: var(--wg-red); color: var(--wg-on-colour); }
+.wg-resize { right: -3px; bottom: -3px; width: 30px; height: 30px; border: 0; background: transparent; cursor: nwse-resize; touch-action: none; }
+.wg-resize::after { content: ""; position: absolute; right: 6px; bottom: 6px; width: 14px; height: 14px; border: solid color-mix(in srgb, var(--theme-text-color) 62%, transparent); border-width: 0 4px 4px 0; border-radius: 0 0 13px 0; }
+.wg-resize[hidden] { display: none; }
+.wg-empty { display: grid; place-items: center; gap: 12px; padding: 70px 20px; border: 2px dashed var(--wg-line); border-radius: 22px; text-align: center; color: var(--wg-soft); }
+.wg-empty[hidden] { display: none; }
+.wg-empty strong { font-size: 17px; color: var(--wg-ink); }
+
+/* the widget gallery: a panel that rises from the bottom, the board stays in view above it */
+.wg-gallery { position: fixed; z-index: 60; bottom: 14px; display: flex; flex-direction: column; box-sizing: border-box; height: min(45vh, 430px); border: 1px solid var(--l3-edge); border-radius: 24px; background: var(--wg-panel); box-shadow: var(--wg-panel-shadow); -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%); transform: translateY(calc(100% + 30px)); visibility: hidden; transition: transform 0.46s cubic-bezier(0.22, 1, 0.3, 1), visibility 0s 0.46s; color: var(--wg-ink); }
+.wg-gallery.is-open { transform: none; visibility: visible; transition-delay: 0s; }
+.wg-gallery-head { display: flex; align-items: center; gap: 14px; padding: 14px 18px 10px; }
+.wg-gallery-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--wg-ink); }
+.wg-gallery-head p { margin: 0; font-size: 12.5px; color: var(--wg-soft); }
+.wg-gallery-head input { box-sizing: border-box; width: 210px; height: 32px; margin: 0 0 0 auto; padding: 0 12px; border: 1px solid var(--l3-field-edge); border-radius: 9px; background: var(--l3-field); color: inherit; font: inherit; font-size: 13px; }
+.wg-gallery-head input:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 1px; }
+.wg-gallery-body { display: flex; flex: 1; min-height: 0; }
+.wg-cats { display: flex; flex-direction: column; gap: 2px; flex: 0 0 150px; padding: 2px 8px 12px 12px; overflow-y: auto; }
+.wg-cats button { display: flex; justify-content: space-between; align-items: center; flex: 0 0 auto; height: 32px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.wg-cats button em { font-style: normal; font-size: 11.5px; opacity: 0.75; }
+.wg-cats button.is-on { background: var(--wg-well); color: var(--wg-ink); }
+.wg-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); align-content: start; gap: 12px; flex: 1; padding: 2px 16px 16px 6px; overflow-y: auto; overscroll-behavior: contain; }
+.wg-tile { display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 18px; background: var(--wg-well); }
+.wg-prev { position: relative; height: 112px; }
+.wg-prev .wg { left: 50%; top: 50%; pointer-events: none; transform-origin: 0 0; }
+.wg-prev .wg-body, .wg-prev .wg-pair i, .wg-prev .wg-hbar u i { animation: none; }
+.wg-tile-foot { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wg-tile-foot div { min-width: 0; flex: 1; }
+.wg-tile-foot strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 650; }
+.wg-tile-foot span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; color: var(--wg-soft); }
+.wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: transform 0.1s ease-out; }
+.wg-add:active { transform: scale(0.94); }
+.wg-add.is-on { background: color-mix(in srgb, var(--wg-green) 16%, transparent); color: var(--wg-green); }
+.wg-none { grid-column: 1 / -1; padding: 30px; text-align: center; color: var(--wg-soft); font-size: 13px; }
+
+.wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+@keyframes wg-pop { from { opacity: 0; transform: scale(0.9); } }
+.wg-menu button { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.wg-menu button:hover { background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
+.wg-menu button svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.wg-menu-tick { display: inline-flex; width: 15px; }
+.wg-menu hr { height: 1px; margin: 5px 8px; border: 0; background: var(--wg-line); }
+.wg-menu button.is-danger { color: var(--wg-red); }
+.wg-menu button.is-danger:hover { background: var(--wg-red); color: var(--wg-on-colour); }
+
+.wg-toast { position: fixed; z-index: 95; left: 50%; bottom: 28px; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 999px; background: var(--wg-toast); color: var(--wg-toast-ink); font-size: 13px; box-shadow: var(--wg-menu-shadow); transform: translate(-50%, 80px); opacity: 0; visibility: hidden; transition: transform 0.4s cubic-bezier(0.22, 1, 0.3, 1), opacity 0.25s, visibility 0s 0.4s; }
+.wg-toast.is-on { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition-delay: 0s; }
+.wg-toast.is-high { bottom: calc(min(45vh, 430px) + 30px); }
+.wg-toast button { padding: 0; border: 0; background: transparent; color: var(--wg-toast-link); font: inherit; font-weight: 700; cursor: pointer; }
+
+@media (max-width: 720px) {
+    .wg-header { align-items: flex-start; flex-direction: column; }
+    .wg-gallery-head { flex-wrap: wrap; }
+    .wg-gallery-head input { width: 100%; margin: 0; order: 3; }
+    .wg-cats { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: none; }
+    .wg-editing .wg .wg-inner { outline: 2px dashed var(--wg-line); outline-offset: -2px; }
+    .wg-pair i, .wg-hbar u i, .wg-dot.is-on, .wg-body, .wg-menu { animation: none; }
+    .wg-gallery, .wg-toast, .wg-board { transition-duration: 0.01s; }
+}
+/* <Jun Kai end> */

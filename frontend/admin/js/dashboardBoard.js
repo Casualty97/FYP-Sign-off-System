@@ -1,0 +1,697 @@
+// Owner: Role 3, Jun Kai.
+// The Dashboard board: the widgets an admin put on the Dashboard, placed by script so that they can be dragged,
+// resized, added and removed. The layout belongs to the signed in admin and is kept on the server
+// (GET and PUT /api/admin/dashboard/layout). What a widget shows is dashboardWidgets.js, where it goes is
+// dashboardPack.js. No library: every widget is moved with a transform and a small spring, so a move can be caught
+// and changed half way.
+// <Jun Kai start>
+const dashboardBoard = (function () {
+    'use strict';
+    const P = dashboardPack, W = dashboardWidgets;
+    const GAP = P.GAP, SIZES = P.SIZES;
+    const SIZE_NAME = { S: 'Small', M: 'Medium', L: 'Large', XL: 'Extra large' };
+    const KEYS = ['x', 'y', 'w', 'h', 's', 'o'];
+    const LAYOUT_URL = '/api/admin/dashboard/layout';
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const esc = (value) => escapeHtmlSafe(value);
+    const icon = (name, size) => uiIcon(name, size || 16);
+
+    const page = document.getElementById('dashboard-page'), board = document.getElementById('wg-board');
+    const head = document.getElementById('wg-head-actions'), sub = document.getElementById('dashboard-updated');
+    const empty = document.getElementById('wg-empty'), failed = document.getElementById('wg-error');
+    const gallery = document.getElementById('wg-gallery'), tiles = document.getElementById('wg-tiles');
+    const cats = document.getElementById('wg-cats'), search = document.getElementById('wg-search');
+    const toastEl = document.getElementById('wg-toast');
+
+    // ---------- state ----------
+    const live = new Map();   // widget id -> its element, its springs and its place
+    let items = [];           // the widgets on the board in the admin's order: { id, type, size, range }
+    let types = Object.create(null); // type -> { name, group, sizes, defaultSize }: the server's list, for the types this page can draw
+    let groups = [], standard = [];
+    let ready = false, editing = false, galleryOpen = false, entered = false;
+    let uid = 1, updated = '';
+    const fresh = (type, size) => ({ id: 'w' + uid++, type: type, size: size || types[type].defaultSize });
+    // a layout as the server sends it, with only what this page can draw
+    function fromSaved(list) {
+        const seen = new Set(), kept = [];
+        (Array.isArray(list) ? list : []).forEach((r) => {
+            if (!r || !types[r.type] || !types[r.type].sizes.includes(r.size) || seen.has(r.type)) return;
+            seen.add(r.type);
+            kept.push(Object.assign(fresh(r.type, r.size), r.range ? { range: r.range } : {}));
+        });
+        return kept;
+    }
+
+    // ---------- loading and saving the layout ----------
+    let loading = null;
+    // Called every time the Dashboard opens. The first call gets this admin's layout, later calls load the numbers again.
+    function load() {
+        if (ready) return numbers(true);
+        if (!loading) loading = getLayout().finally(() => { loading = null; });
+        return loading;
+    }
+    async function getLayout() {
+        failed.hidden = true;
+        try {
+            const response = await fetch(LAYOUT_URL, { cache: 'no-store' });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'HTTP ' + response.status);
+            types = Object.create(null);
+            data.catalogue.types.forEach((entry) => {
+                if (Object.hasOwn(W.types, entry.type) && Array.isArray(entry.sizes) && entry.sizes.length && entry.sizes.every((size) => SIZES[size])) types[entry.type] = entry;
+            });
+            groups = data.catalogue.groups || [];
+            standard = data.standard || [];
+            items = fromSaved(data.layout);
+        } catch (error) {
+            console.error('Dashboard: could not load the layout:', error);
+            sub.textContent = 'The dashboard could not be loaded';
+            failed.hidden = false;
+            return;
+        }
+        ready = true;
+        items.forEach(mount);
+        header();
+        gallery.setAttribute('inert', '');
+        if (relayout(true)) enter();
+        numbers(false);
+    }
+
+    // the numbers of the widgets on the board (and of the gallery while it is open), and the alerts for the header
+    function numbers(again) {
+        const names = ['alerts'];
+        items.forEach((it) => names.push(...W.needsOf(it)));
+        if (galleryOpen) Object.keys(types).forEach((type) => names.push(...W.needsOf({ type: type, size: types[type].defaultSize })));
+        if (again) live.forEach((st) => { st.sig = ''; });
+        return W.load(names, again).then(() => {
+            // the time under the title is the time of a full load: the first one, Refresh, or the Dashboard opened again
+            if (!again && updated) return;
+            const now = new Date();
+            updated = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · updated ' +
+                now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            header();
+        });
+    }
+    W.onChange((name) => {
+        live.forEach((st) => { if (W.needsOf(st.it).includes(name)) draw(st); });
+        if (name === 'alerts') header();
+        if (galleryOpen) fillSoon();
+    });
+
+    // Every change is saved a moment later, one request at a time. A change made while a save is on its way is saved
+    // right after it, so the server always ends with the newest layout.
+    let saveTimer = 0, saving = false, saveAgain = false;
+    const layoutNow = () => JSON.stringify({ layout: items.map((it) => (it.range ? { type: it.type, size: it.size, range: it.range } : { type: it.type, size: it.size })) });
+    function saveSoon() {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(save, 500);
+    }
+    async function save() {
+        clearTimeout(saveTimer);
+        saveTimer = 0;
+        if (saving) { saveAgain = true; return; }
+        saving = true;
+        try {
+            const response = await fetch(LAYOUT_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: layoutNow() });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'HTTP ' + response.status);
+        } catch (error) {
+            console.error('Dashboard: could not save the layout:', error);
+            showNotification('Your dashboard could not be saved. It stays as it is on this screen, and your next change tries to save it again.', 'error');
+        }
+        saving = false;
+        if (saveAgain) { saveAgain = false; save(); }
+    }
+    // a change that is still waiting when the page is left (a refresh right after a move) is sent on the way out
+    window.addEventListener('pagehide', () => {
+        if (!saveTimer && !saveAgain) return;
+        clearTimeout(saveTimer);
+        saveTimer = 0;
+        fetch(LAYOUT_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: layoutNow(), keepalive: true }).catch(() => {});
+    });
+
+    // ---------- springs ----------
+    const spring = (v) => ({ v: v, t: v, vel: 0 });
+    let raf = 0, last = 0;
+    function kick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+    function frame(now) {
+        raf = 0;
+        const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+        last = now;
+        let busy = false;
+        live.forEach((st) => { if (step(st, dt)) busy = true; paint(st); });
+        if (drag) { dragTick(); busy = true; }
+        if (busy) raf = requestAnimationFrame(frame);
+    }
+    // st.r: how long one swing of the spring takes, in seconds. st.z: how fast it settles (1 = no bounce).
+    function step(st, dt) {
+        const k = Math.pow((2 * Math.PI) / st.r, 2), c = (4 * Math.PI * st.z) / st.r;
+        let busy = false;
+        for (let i = 0; i < KEYS.length; i++) {
+            const key = KEYS[i], s = st.sp[key];
+            if (st.hold && st.hold[key]) continue;
+            const unit = key === 's' || key === 'o' ? 0.001 : 0.12;
+            if (reduce || (Math.abs(s.t - s.v) < unit && Math.abs(s.vel) < unit * 25)) { s.v = s.t; s.vel = 0; continue; }
+            for (let left = dt; left > 0; left -= 0.004) {
+                const h = Math.min(0.004, left);
+                s.vel += (-k * (s.v - s.t) - c * s.vel) * h;
+                s.v += s.vel * h;
+            }
+            busy = true;
+        }
+        if (!busy && st.onRest) { const done = st.onRest; st.onRest = null; done(); }
+        return busy;
+    }
+    function paint(st) {
+        const p = st.sp, w = Math.max(24, p.w.v), h = Math.max(24, p.h.v);
+        st.el.style.transform = 'translate3d(' + p.x.v.toFixed(2) + 'px,' + p.y.v.toFixed(2) + 'px,0) scale(' + p.s.v.toFixed(4) + ')';
+        if (Math.abs(w - st.pw) > 0.2) { st.el.style.width = w.toFixed(1) + 'px'; st.pw = w; }
+        if (Math.abs(h - st.ph) > 0.2) { st.el.style.height = h.toFixed(1) + 'px'; st.ph = h; }
+        if (Math.abs(p.o.v - st.po) > 0.004) { st.el.style.opacity = p.o.v.toFixed(3); st.po = p.o.v; }
+    }
+    const feel = (st, r, z) => { st.r = r; st.z = z; };
+    const snap = (st) => { ['x', 'y', 'w', 'h'].forEach((k) => { st.sp[k].v = st.sp[k].t; st.sp[k].vel = 0; }); };
+
+    // ---------- layout ----------
+    // null while the Dashboard is not on screen: a hidden board has no width to lay out
+    function metrics() { const width = board.clientWidth; return width ? P.metrics(width) : null; }
+    const sizeBox = (size, m) => { const w = Math.min(SIZES[size][0], m.cols), h = SIZES[size][1]; return { w: w * m.cell + (w - 1) * GAP, h: h * m.cell + (h - 1) * GAP }; };
+    // Gives every widget its place. A widget is drawn again when its size on the board changed, because how many
+    // rows of a list fit depends on it. Returns false while the board is hidden.
+    function relayout(now) {
+        empty.hidden = !ready || items.length > 0;
+        const m = metrics();
+        if (!m) return false;
+        const p = P.pack(items, m.cols);
+        items.forEach((it) => {
+            const st = live.get(it.id);
+            if (!st) return;
+            st.cellSlot = p.slots.get(it.id);
+            st.slot = P.px(st.cellSlot, m);
+            if (!(st.hold && st.hold.x)) { st.sp.x.t = st.slot.x; st.sp.y.t = st.slot.y; }
+            if (!(st.hold && st.hold.w)) { st.sp.w.t = st.slot.w; st.sp.h.t = st.slot.h; }
+            if (now) snap(st);
+            if (!st.box || st.box.w !== st.slot.w || st.box.h !== st.slot.h) { st.box = { w: st.slot.w, h: st.slot.h }; draw(st); }
+        });
+        board.style.height = (p.rows ? p.rows * (m.cell + GAP) - GAP : 0) + 'px';
+        kick();
+        return true;
+    }
+    // the widgets come in one after another the first time the board is on screen
+    function enter() {
+        if (entered) return;
+        entered = true;
+        if (reduce) return;
+        Array.from(live.values()).forEach((st, i) => {
+            st.sp.s.v = st.sp.s.t = 0.9;
+            st.sp.o.v = st.sp.o.t = 0;
+            paint(st);
+            setTimeout(() => { st.sp.s.t = 1; st.sp.o.t = 1; kick(); }, 60 + i * 38);
+        });
+    }
+
+    // ---------- one widget ----------
+    function mount(it) {
+        const T = types[it.type], el = document.createElement('div');
+        el.className = 'wg';
+        el.dataset.id = it.id;
+        el.dataset.type = it.type;
+        el.dataset.tone = W.types[it.type].tone;
+        el.dataset.size = it.size;
+        // a widget that opens no page for this admin does not look like a link
+        if (!mayOpen(W.types[it.type].page)) el.dataset.still = '1';
+        el.tabIndex = 0;
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', T.name + ' widget');
+        el.innerHTML = '<div class="wg-shake"><div class="wg-inner"></div><button type="button" class="wg-remove" aria-label="Remove ' + esc(T.name) + '">' + icon('minus', 14) + '</button>' +
+            '<button type="button" class="wg-resize" aria-label="Resize ' + esc(T.name) + '"' + (T.sizes.length < 2 ? ' hidden' : '') + '></button></div>';
+        const st = { id: it.id, it: it, el: el, inner: el.querySelector('.wg-inner'), sp: {}, r: 0.42, z: 1, pw: -1, ph: -1, po: -1, box: null, sig: '' };
+        KEYS.forEach((k) => { st.sp[k] = spring(k === 's' || k === 'o' ? 1 : 0); });
+        board.appendChild(el);
+        live.set(it.id, st);
+        return st;
+    }
+    // fills a widget; its big numbers count up when they are new
+    function draw(st) {
+        if (!st.box) return;
+        st.el.dataset.size = st.it.size;
+        st.inner.innerHTML = W.html(st.it, st.box, types[st.it.type].name);
+        const sig = Array.from(st.inner.querySelectorAll('[data-count]'), (n) => n.dataset.count).join(',');
+        if (sig !== st.sig) { st.sig = sig; if (sig) W.countUp(st.inner); }
+    }
+    const leave = (st) => {
+        st.sp.s.t = 0.6;
+        st.sp.o.t = 0;
+        feel(st, 0.3, 1);
+        st.el.style.pointerEvents = 'none';
+        st.onRest = () => { st.el.remove(); live.delete(st.id); };
+    };
+    // a widget that was just put on the board starts at its place, small and clear, and grows in
+    const arrive = (st) => { snap(st); st.sp.s.v = 0.7; st.sp.o.v = 0; paint(st); };
+
+    // ---------- move a widget ----------
+    let press = null, drag = null, rs = null;
+    const local = (e) => { const b = board.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+    // past an edge a held widget follows the pointer less and less, like a rubber band
+    const band = (over, room) => (over * room * 0.55) / (room + 0.55 * Math.abs(over));
+    board.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || drag || rs) return;
+        const el = e.target.closest('.wg');
+        if (!el) return;
+        const st = live.get(el.dataset.id);
+        if (!st || e.target.closest('.wg-remove')) return;
+        if (e.target.closest('.wg-resize')) { startResize(e, st); return; }
+        if (!editing && e.target.closest('button')) return;
+        press = { st: st, x: e.clientX, y: e.clientY, pid: e.pointerId, e: e };
+        el.classList.add('is-pressed');
+        // a long press picks the widget up and starts edit mode
+        if (!editing) press.timer = setTimeout(() => { if (!press) return; enterEdit(); beginDrag(press.e); }, 480);
+    });
+    window.addEventListener('pointermove', (e) => {
+        if (rs) { moveResize(e); return; }
+        if (drag) { drag.e = e; track(e); kick(); return; }
+        if (!press) return;
+        press.e = e;
+        if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return;
+        press.st.el.classList.remove('is-pressed');
+        clearTimeout(press.timer);
+        // a mouse picks a widget up straight away (that also starts edit mode); a finger scrolls, so it needs the long press
+        if (!editing && e.pointerType !== 'mouse') { press = null; return; }
+        enterEdit();
+        beginDrag(e);
+    });
+    function release(e) {
+        if (rs) { endResize(); return; }
+        if (drag) { endDrag(); return; }
+        if (!press) return;
+        const st = press.st;
+        clearTimeout(press.timer);
+        st.el.classList.remove('is-pressed');
+        press = null;
+        if (!editing && e.type === 'pointerup') openPage(W.types[st.it.type].page);
+    }
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    function beginDrag(e) {
+        const st = press.st, p = local(e);
+        clearTimeout(press.timer);
+        st.el.classList.remove('is-pressed');
+        // the grip is taken from where the widget is right now, so one that is still moving is caught in the air
+        drag = { st: st, gx: p.x - st.sp.x.v, gy: p.y - st.sp.y.v, e: e, trail: [], pid: press.pid };
+        press = null;
+        closeMenu();
+        st.hold = { x: true, y: true };
+        st.onRest = null;
+        st.sp.s.t = 1.045;
+        feel(st, 0.3, 1);
+        st.el.classList.remove('is-dropping');
+        st.el.classList.add('is-dragging');
+        try { st.el.setPointerCapture(drag.pid); } catch { /* the pointer is already gone */ }
+        track(e);
+        kick();
+    }
+    // the last moments of the pointer's path give the widget its speed when it is let go
+    function track(e) {
+        const p = local(e), now = performance.now();
+        drag.trail.push({ t: now, x: p.x, y: p.y });
+        while (drag.trail.length > 2 && now - drag.trail[0].t > 110) drag.trail.shift();
+    }
+    function dragTick() {
+        const st = drag.st, e = drag.e, m = metrics();
+        if (!m) return;
+        // near the top or the bottom of the window the page scrolls along
+        const edge = 70, vh = window.innerHeight, roof = galleryOpen ? vh - gallery.offsetHeight - 14 : vh;
+        if (e.clientY > roof - edge) window.scrollBy(0, Math.min(18, (e.clientY - (roof - edge)) / 4));
+        else if (e.clientY < edge + 80) window.scrollBy(0, -Math.min(18, (edge + 80 - e.clientY) / 4));
+        const p = local(e);
+        let x = p.x - drag.gx, y = p.y - drag.gy;
+        const maxX = m.W - st.sp.w.v;
+        if (x < 0) x = -band(-x, 160); else if (x > maxX) x = maxX + band(x - maxX, 160);
+        if (y < 0) y = -band(-y, 160);
+        st.sp.x.v = st.sp.x.t = x;
+        st.sp.y.v = st.sp.y.t = y;
+        const next = P.reorder(items, st.id, x + st.sp.w.v / 2, y + st.sp.h.v / 2, m);
+        if (next) { items = next; relayout(); }
+    }
+    function endDrag() {
+        const st = drag.st, a = drag.trail[0], b = drag.trail[drag.trail.length - 1], dt = Math.max(0.016, (b.t - a.t) / 1000);
+        try { st.el.releasePointerCapture(drag.pid); } catch { /* already released */ }
+        drag = null;
+        st.hold = null;
+        st.sp.x.vel = (b.x - a.x) / dt;
+        st.sp.y.vel = (b.y - a.y) / dt;
+        st.sp.s.t = 1;
+        feel(st, 0.36, 0.8);
+        st.el.classList.remove('is-dragging');
+        st.el.classList.add('is-dropping');
+        st.onRest = () => { st.el.classList.remove('is-dropping'); feel(st, 0.42, 1); };
+        relayout();
+        saveSoon();
+    }
+
+    // ---------- resize by the corner ----------
+    function startResize(e, st) {
+        e.preventDefault();
+        const m = metrics();
+        if (!m) return;
+        rs = { st: st, x: e.clientX, y: e.clientY, w: st.sp.w.v, h: st.sp.h.v, m: m, pid: e.pointerId, from: st.it.size };
+        st.hold = { w: true, h: true };
+        st.onRest = null;
+        st.el.classList.add('is-resizing');
+        closeMenu();
+        try { st.el.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
+    }
+    function moveResize(e) {
+        const st = rs.st, m = rs.m, opts = types[st.it.type].sizes.map((size) => ({ size: size, box: sizeBox(size, m) }));
+        const lim = (v, lo, hi) => (v < lo ? lo - band(lo - v, 120) : v > hi ? hi + band(v - hi, 120) : v);
+        const w = lim(rs.w + e.clientX - rs.x, Math.min.apply(null, opts.map((o) => o.box.w)), Math.max.apply(null, opts.map((o) => o.box.w)));
+        const h = lim(rs.h + e.clientY - rs.y, Math.min.apply(null, opts.map((o) => o.box.h)), Math.max.apply(null, opts.map((o) => o.box.h)));
+        st.sp.w.v = st.sp.w.t = w;
+        st.sp.h.v = st.sp.h.t = h;
+        // the size whose frame is nearest to the pulled frame
+        const near = opts.slice().sort((a, b) => Math.hypot(w - a.box.w, h - a.box.h) - Math.hypot(w - b.box.w, h - b.box.h))[0];
+        if (near.size !== st.it.size) {
+            st.it.size = near.size;
+            st.box = near.box;
+            draw(st);
+            // the others make room at once when this widget stays where it is; if it has to move, they wait for the release
+            const next = P.pack(items, m.cols).slots.get(st.id);
+            if (next.c === st.cellSlot.c && next.r === st.cellSlot.r) relayout();
+        }
+        kick();
+    }
+    function endResize() {
+        const st = rs.st, was = rs.from;
+        try { st.el.releasePointerCapture(rs.pid); } catch { /* already released */ }
+        rs = null;
+        st.hold = null;
+        st.el.classList.remove('is-resizing');
+        st.el.classList.add('is-dropping');
+        feel(st, 0.36, 0.82);
+        st.onRest = () => { st.el.classList.remove('is-dropping'); feel(st, 0.42, 1); };
+        relayout();
+        if (st.it.size !== was) { numbers(false); saveSoon(); }
+    }
+    function setSize(st, size) {
+        if (st.it.size === size) return;
+        st.it.size = size;
+        relayout();
+        numbers(false);
+        saveSoon();
+    }
+
+    // ---------- add and remove ----------
+    // from: the frame of the gallery picture the widget flies out of
+    function add(type, from) {
+        const it = fresh(type);
+        items.push(it);
+        const st = mount(it);
+        relayout();
+        const b = board.getBoundingClientRect();
+        if (from) {
+            st.sp.x.v = from.left - b.left;
+            st.sp.y.v = from.top - b.top;
+            st.sp.w.v = from.width;
+            st.sp.h.v = from.height;
+            paint(st);
+        } else arrive(st);
+        feel(st, 0.5, 0.86);
+        st.el.classList.add('is-flying');
+        st.onRest = () => { st.el.classList.remove('is-flying'); feel(st, 0.42, 1); };
+        kick();
+        numbers(false);
+        saveSoon();
+        sync();
+        // the page scrolls so that the new widget's place is in view above the gallery
+        const bottom = b.top + st.slot.y + st.slot.h, roof = window.innerHeight - (galleryOpen ? gallery.offsetHeight + 34 : 20);
+        if (bottom > roof) window.scrollBy({ top: bottom - roof, behavior: reduce ? 'auto' : 'smooth' });
+        return st;
+    }
+    // quiet: no Undo message (the gallery's Added button puts the widget back just as fast)
+    function remove(st, quiet) {
+        const at = items.indexOf(st.it);
+        if (at < 0) return;
+        const name = types[st.it.type].name;
+        items.splice(at, 1);
+        leave(st);
+        relayout();
+        saveSoon();
+        sync();
+        if (quiet) return;
+        toast('Removed ' + name, 'Undo', () => {
+            if (items.some((i) => i.type === st.it.type)) return;
+            items.splice(Math.min(at, items.length), 0, st.it);
+            if (live.get(st.id) === st) {
+                // still fading out: it turns around
+                st.onRest = null;
+                st.el.style.pointerEvents = '';
+                st.sp.s.t = 1;
+                st.sp.o.t = 1;
+                feel(st, 0.42, 1);
+                relayout();
+            } else {
+                const again = mount(st.it);
+                relayout();
+                arrive(again);
+            }
+            numbers(false);
+            saveSoon();
+            sync();
+        });
+    }
+    board.addEventListener('click', (e) => {
+        const el = e.target.closest('.wg');
+        if (!el) return;
+        const st = live.get(el.dataset.id);
+        if (!st) return;
+        if (e.target.closest('.wg-remove')) { remove(st); return; }
+        if (editing) return;
+        const range = e.target.closest('[data-range]'), kind = e.target.closest('[data-kind]'), go = e.target.closest('[data-go]');
+        if (range) {
+            // the period of Feedback trends is part of the layout
+            st.it.range = range.dataset.range;
+            draw(st);
+            numbers(false);
+            saveSoon();
+        } else if (kind) {
+            W.setDailyKind(kind.dataset.kind);
+            draw(st);
+        } else if (go) {
+            // a quick action for a page this role may not open answers the way that page's sidebar link would
+            if (mayOpen(go.dataset.go)) showPage(go.dataset.go);
+            else showNotification('Access denied. System Administrator privileges required.', 'error');
+        }
+        // the pressed button was drawn again: the focus goes to the new one
+        const pressed = range ? '[data-range="' + st.it.range + '"]' : kind ? '[data-kind="' + kind.dataset.kind + '"]' : '';
+        const again = pressed ? st.inner.querySelector(pressed) : null;
+        if (again) again.focus({ preventScroll: true });
+    });
+    board.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || editing || !e.target.classList || !e.target.classList.contains('wg')) return;
+        const st = live.get(e.target.dataset.id);
+        if (st) openPage(W.types[st.it.type].page);
+    });
+    // May the signed in role open this admin page? The same rule the app uses for a page named in the address
+    // (adminPageFromAddress in navigation.js): the page exists, and a page only a System Admin may open (the list
+    // showPage refuses, or a sidebar link marked data-admin-only) is not for the other roles.
+    function mayOpen(key) {
+        const target = key ? document.getElementById(key + '-page') : null;
+        if (!target || !target.classList.contains('page')) return false;
+        if (sessionStorage.getItem('userRole') === 'system_admin') return true;
+        return !ADMIN_ONLY_PAGES.includes(key) && !document.querySelector('.nav-item[data-admin-only][onclick*="showPage(\'' + key + '\')"]');
+    }
+    // a click on a widget opens its page; a widget whose page this role may not open stays where it is
+    function openPage(key) {
+        if (mayOpen(key)) showPage(key);
+    }
+
+    // ---------- right click menu ----------
+    let menu = null;
+    function closeMenu() { if (menu) { menu.remove(); menu = null; } }
+    board.addEventListener('contextmenu', (e) => {
+        const el = e.target.closest('.wg');
+        const st = el ? live.get(el.dataset.id) : null;
+        if (!st) return;
+        e.preventDefault();
+        closeMenu();
+        const T = types[st.it.type];
+        menu = document.createElement('div');
+        menu.className = 'wg-menu';
+        menu.setAttribute('role', 'menu');
+        menu.innerHTML = T.sizes.map((size) => '<button type="button" role="menuitem" data-size="' + esc(size) + '"><span class="wg-menu-tick">' + (size === st.it.size ? icon('tick', 15) : '') + '</span>' + SIZE_NAME[size] + '</button>').join('') +
+            '<hr><button type="button" role="menuitem" data-act="edit"><span class="wg-menu-tick">' + icon('grid', 15) + '</span>' + (editing ? 'Done' : 'Edit widgets') + '</button>' +
+            '<button type="button" role="menuitem" class="is-danger" data-act="remove"><span class="wg-menu-tick">' + icon('trash', 15) + '</span>Remove widget</button>';
+        document.body.appendChild(menu);
+        const w = menu.offsetWidth, h = menu.offsetHeight, right = e.clientX + w > window.innerWidth - 8, low = e.clientY + h > window.innerHeight - 8;
+        menu.style.left = Math.max(8, right ? e.clientX - w : e.clientX) + 'px';
+        menu.style.top = Math.max(8, low ? e.clientY - h : e.clientY) + 'px';
+        menu.style.transformOrigin = (right ? 'right ' : 'left ') + (low ? 'bottom' : 'top');
+        menu.addEventListener('click', (ev) => {
+            const b = ev.target.closest('button');
+            if (!b) return;
+            if (b.dataset.size) setSize(st, b.dataset.size);
+            else if (b.dataset.act === 'remove') remove(st);
+            else if (editing) exitEdit(); else enterEdit();
+            closeMenu();
+        });
+        // the keyboard reaches the menu too (the menu key or Shift+F10 on a widget); Escape gives the focus back
+        menu.dataset.widget = st.id;
+        menu.querySelector('button').focus({ preventScroll: true });
+    });
+    window.addEventListener('pointerdown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
+
+    // ---------- edit mode and the page header ----------
+    let headSig = '';
+    function header() {
+        if (!ready) return;
+        // the count of Needs you moves to the header while that widget is not on the board
+        const needs = items.some((i) => i.type === 'needs') ? 0 : W.needsCount() || 0;
+        const sig = (editing ? 'edit' : 'view') + needs;
+        if (sig !== headSig) {
+            headSig = sig;
+            head.innerHTML = editing
+                ? '<button type="button" class="ui-btn ui-btn-secondary" id="wg-reset">Reset</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-add">' + icon('plus') + 'Add widgets</button><button type="button" class="ui-btn ui-btn-primary" id="wg-done">Done</button>'
+                : (needs ? '<span class="wg-needs-pill" id="wg-needs">' + icon('bell', 14) + needs + (needs === 1 ? ' needs you' : ' need you') + '</span>' : '') +
+                    '<button type="button" class="ui-btn ui-btn-secondary wg-refresh" id="dashboard-refresh-btn">' + icon('refresh') + 'Refresh</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-edit">' + icon('grid') + 'Edit widgets</button>';
+        }
+        sub.textContent = editing ? 'Drag a widget to move it, pull its corner to resize it, or right click it for more.' : updated || 'Loading...';
+    }
+    head.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.id === 'wg-edit') { enterEdit(); document.getElementById('wg-done').focus({ preventScroll: true }); }
+        else if (b.id === 'wg-done') { exitEdit(); document.getElementById('wg-edit').focus({ preventScroll: true }); }
+        else if (b.id === 'wg-add') openGallery();
+        else if (b.id === 'wg-reset') reset();
+        else if (b.id === 'dashboard-refresh-btn') refreshDashboard();
+    });
+    function enterEdit() {
+        if (editing || !ready) return;
+        editing = true;
+        board.classList.add('wg-editing');
+        header();
+    }
+    function exitEdit() {
+        if (!editing) return;
+        editing = false;
+        board.classList.remove('wg-editing');
+        closeGallery();
+        header();
+    }
+    // back to the standard board: widgets that stay keep their element, the others leave or come in
+    function reset() {
+        const keep = {};
+        live.forEach((st) => { if (items.includes(st.it)) keep[st.it.type] = st; });
+        items = fromSaved(standard).map((it) => {
+            const st = keep[it.type];
+            if (!st) return it;
+            delete keep[it.type];
+            st.it.size = it.size;
+            delete st.it.range;
+            st.box = null;
+            return st.it;
+        });
+        Object.keys(keep).forEach((type) => leave(keep[type]));
+        const added = items.filter((it) => !live.has(it.id)).map(mount);
+        relayout();
+        added.forEach(arrive);
+        kick();
+        numbers(false);
+        saveSoon();
+        sync();
+        toast('Back to the standard dashboard');
+    }
+    document.getElementById('wg-empty-add').addEventListener('click', () => { enterEdit(); openGallery(); });
+    document.getElementById('wg-error-retry').addEventListener('click', load);
+
+    // ---------- the gallery ----------
+    let cat = 'all', fillFrame = 0;
+    // the gallery is as wide as the board and sits at the bottom of the window
+    function place() { const b = board.getBoundingClientRect(); gallery.style.left = b.left - 8 + 'px'; gallery.style.width = b.width + 16 + 'px'; }
+    function openGallery() {
+        if (galleryOpen || !ready) return;
+        galleryOpen = true;
+        place();
+        fill();
+        gallery.classList.add('is-open');
+        page.classList.add('wg-gallery-open');
+        gallery.removeAttribute('inert');
+        numbers(false);
+    }
+    function closeGallery() {
+        if (!galleryOpen) return;
+        galleryOpen = false;
+        gallery.classList.remove('is-open');
+        page.classList.remove('wg-gallery-open');
+        gallery.setAttribute('inert', '');
+    }
+    function fill() {
+        const q = search.value.trim().toLowerCase(), on = {}, all = Object.keys(types);
+        items.forEach((i) => { on[i.type] = 1; });
+        const used = groups.filter((g) => all.some((t) => types[t].group === g.key));
+        cats.innerHTML = [{ key: 'all', label: 'All widgets' }].concat(used).map((g) => '<button type="button" data-cat="' + esc(g.key) + '"' + (cat === g.key ? ' class="is-on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + esc(g.label) +
+            '<em>' + all.filter((t) => g.key === 'all' || types[t].group === g.key).length + '</em></button>').join('');
+        const list = all.filter((t) => (cat === 'all' || types[t].group === cat) && (!q || String(types[t].name).toLowerCase().includes(q)));
+        tiles.innerHTML = list.map((t) => {
+            // each tile shows the widget itself with its real numbers, small
+            const T = types[t], size = T.defaultSize, w = SIZES[size][0] * 172 + (SIZES[size][0] - 1) * GAP, h = SIZES[size][1] * 172 + (SIZES[size][1] - 1) * GAP, k = Math.min(208 / w, 108 / h);
+            return '<div class="wg-tile" data-type="' + esc(t) + '"><div class="wg-prev" inert><div class="wg" data-tone="' + W.types[t].tone + '" data-size="' + esc(size) + '" style="width:' + w + 'px;height:' + h + 'px;transform:scale(' + k.toFixed(3) + ') translate(-50%,-50%)">' +
+                '<div class="wg-shake"><div class="wg-inner">' + W.html({ type: t, size: size }, { w: w, h: h }, T.name) + '</div></div></div></div>' +
+                '<div class="wg-tile-foot"><div><strong>' + esc(T.name) + '</strong><span>' + T.sizes.map((s) => SIZE_NAME[s]).join(', ') + '</span></div><button type="button" class="wg-add' + (on[t] ? ' is-on' : '') + '" aria-pressed="' + (on[t] ? 'true' : 'false') + '" aria-label="' +
+                esc((on[t] ? 'Remove ' : 'Add ') + T.name) + '">' + (on[t] ? icon('tick', 14) + 'Added' : icon('plus', 14) + 'Add') + '</button></div></div>';
+        }).join('') || '<p class="wg-none">No widget matches. Try another word.</p>';
+    }
+    // the tiles are drawn again when numbers arrive or the board changes, keeping the place the list was scrolled to
+    function fillSoon() {
+        cancelAnimationFrame(fillFrame);
+        fillFrame = requestAnimationFrame(() => { if (!galleryOpen) return; const top = tiles.scrollTop; fill(); tiles.scrollTop = top; });
+    }
+    function sync() { header(); if (galleryOpen) fillSoon(); }
+    cats.addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { cat = b.dataset.cat; fill(); tiles.scrollTop = 0; } });
+    search.addEventListener('input', fill);
+    tiles.addEventListener('click', (e) => {
+        const b = e.target.closest('.wg-add');
+        if (!b) return;
+        const tile = b.closest('.wg-tile'), type = tile.dataset.type, have = items.find((i) => i.type === type);
+        if (!types[type]) return;
+        if (have) remove(live.get(have.id), true); else add(type, tile.querySelector('.wg-prev .wg').getBoundingClientRect());
+    });
+    document.getElementById('wg-gallery-done').addEventListener('click', closeGallery);
+
+    // ---------- small things ----------
+    let toastTimer = 0;
+    // a short message at the bottom of the page; action and run give it one button (Undo)
+    function toast(text, action, run) {
+        toastEl.innerHTML = '<span>' + esc(text) + '</span>' + (action ? '<button type="button">' + esc(action) + '</button>' : '');
+        toastEl.classList.toggle('is-high', galleryOpen);
+        toastEl.classList.add('is-on');
+        if (action) toastEl.querySelector('button').addEventListener('click', () => { run(); toastEl.classList.remove('is-on'); });
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('is-on'), action ? 6000 : 2200);
+    }
+    // Escape closes the menu, then the gallery, then edit mode (not while another page or a dialog is open)
+    window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !page.classList.contains('active') || document.querySelector('dialog[open]')) return;
+        if (menu) {
+            const st = live.get(menu.dataset.widget);
+            closeMenu();
+            if (st) st.el.focus({ preventScroll: true });
+        } else if (galleryOpen) closeGallery();
+        else exitEdit();
+    });
+    // The board follows its own width: the window, the sidebar and the Dashboard being opened all change it.
+    let seenWidth = 0;
+    new ResizeObserver(() => {
+        const width = board.clientWidth;
+        if (width === seenWidth) return;
+        seenWidth = width;
+        if (!width || !ready) return;
+        relayout(true);
+        enter();
+        if (galleryOpen) place();
+    }).observe(board);
+    window.addEventListener('resize', () => { if (galleryOpen) place(); });
+
+    return { load: load };
+}());
+// <Jun Kai end>
