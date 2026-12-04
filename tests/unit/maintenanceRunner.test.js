@@ -1,0 +1,124 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the visitor path check runner (backend/features/maintenance/runner.js), with fake steps and a fake
+// clock. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createRunner, KEEP_RUNS_MS, DEFAULT_EVERY_SECONDS, STEP_GUARD_MS } = require('../../backend/features/maintenance/runner');
+
+const START = Date.parse('2026-12-05T02:00:00.000Z');
+const ok = (ms, summary = 'fine') => ({ state: 'ok', ms, summary, detail: null });
+
+// steps that answer what each test asks; calls counts how often each step ran
+function fakes({ answers = {}, settings = {}, stepGuardMs = 50 } = {}) {
+    let clock = START;
+    const calls = { start: 0, db: 0, questions: 0, mail: 0 };
+    const defaults = { start: ok(30), db: ok(12), questions: ok(40, '5 questions load'), mail: ok(null, 'Ready to send') };
+    const steps = Object.fromEntries(Object.keys(calls).map((key) => [key, async () => {
+        calls[key]++;
+        const answer = key in answers ? answers[key] : defaults[key];
+        return typeof answer === 'function' ? answer() : answer;
+    }]));
+    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, firstRunDelayMs: 0, stepGuardMs });
+    return { runner, calls, tick: (ms) => { clock += ms; } };
+}
+
+test('a run tries every step in order and the total time adds up the timed steps', async () => {
+    const { runner, calls } = fakes();
+    const run = await runner.runNow({ trigger: 'button', by: 'junkai' });
+    assert.deepEqual(run.steps.map((s) => s.key), ['start', 'db', 'questions', 'mail']);
+    assert.equal(run.state, 'ok');
+    assert.equal(run.totalMs, 30 + 12 + 40, 'mail has no time of its own, so it is not counted');
+    assert.equal(run.by, 'junkai');
+    assert.deepEqual(calls, { start: 1, db: 1, questions: 1, mail: 1 });
+});
+
+test('Check now during a run joins that run instead of starting a second one', async () => {
+    let release;
+    const slow = new Promise((resolve) => { release = resolve; });
+    const { runner, calls } = fakes({ answers: { start: () => slow.then(() => ok(5)) } });
+    const first = runner.runNow({ trigger: 'timer' });
+    const second = runner.runNow({ trigger: 'button', by: 'junkai' });
+    assert.equal(first, second);
+    release();
+    const run = await second;
+    assert.equal(run.trigger, 'timer');
+    assert.equal(calls.start, 1);
+});
+
+test('a database that is down skips the questions, so one outage shows as one problem', async () => {
+    const { runner, calls } = fakes({ answers: { db: { state: 'down', ms: 5000, summary: 'The database gave no answer in 5 s' } } });
+    const run = await runner.runNow();
+    const byKey = Object.fromEntries(run.steps.map((s) => [s.key, s]));
+    assert.equal(run.state, 'down');
+    assert.equal(byKey.questions.state, 'skipped');
+    assert.match(byKey.questions.summary, /needs the database/);
+    assert.equal(calls.questions, 0, 'the questions route is not asked (it prints an error when the database fails)');
+    assert.equal(byKey.mail.state, 'ok', 'mail does not need the database');
+});
+
+test('a step that throws or never answers counts as down, and later steps still run', async () => {
+    const { runner } = fakes({ answers: { start: () => { throw new Error('boom'); }, mail: () => new Promise(() => {}) } });
+    const run = await runner.runNow();
+    const byKey = Object.fromEntries(run.steps.map((s) => [s.key, s]));
+    assert.equal(byKey.start.state, 'down');
+    assert.match(byKey.start.summary, /boom/);
+    assert.equal(byKey.questions.state, 'skipped');
+    assert.equal(byKey.db.state, 'ok');
+    assert.equal(byKey.mail.state, 'down');
+    assert.equal(byKey.mail.summary, 'No answer in 0.05 s');
+});
+
+test('a warning makes the run a warning, and mail that is not set up does not', async () => {
+    const warned = fakes({ answers: { questions: { state: 'warn', ms: 9, summary: 'The feedback form has no questions to show' } } });
+    assert.equal((await warned.runner.runNow()).state, 'warn');
+    const noMail = fakes({ answers: { mail: { state: 'unknown', ms: null, summary: 'Mail is not set up' } } });
+    assert.equal((await noMail.runner.runNow()).state, 'ok');
+});
+
+test('status is unknown before the first run and when the last run is older than 3 intervals', async () => {
+    const { runner, tick } = fakes({ settings: { pathCheckEverySeconds: 60 } });
+    assert.equal(runner.status().state, 'unknown');
+    runner.start();
+    try {
+        assert.equal(runner.status().state, 'unknown');
+        assert.match(runner.status().note, /first check/);
+        await runner.runNow();
+        assert.equal(runner.status().state, 'ok');
+        assert.equal(runner.status().everySeconds, 60);
+        assert.deepEqual(runner.status().faults, []);
+        tick(3 * 60 * 1000 + 31 * 1000);
+        assert.equal(runner.status().state, 'unknown');
+        assert.match(runner.status().note, /Not checked since/);
+    } finally {
+        runner.stop();
+    }
+});
+
+test('the interval falls back to 5 minutes when the setting is missing or broken', () => {
+    assert.equal(STEP_GUARD_MS, 6000, 'the guard sits 1 s after the 5 s limit of each step');
+    assert.equal(fakes().runner.status().everySeconds, DEFAULT_EVERY_SECONDS);
+    assert.equal(fakes({ settings: { pathCheckEverySeconds: 'soon' } }).runner.status().everySeconds, DEFAULT_EVERY_SECONDS);
+});
+
+test('runs older than 24 hours leave the memory, and the overview shows the day in half-hour blocks', async () => {
+    const { runner, tick } = fakes();
+    await runner.runNow();
+    tick(KEEP_RUNS_MS + 60 * 1000);
+    await runner.runNow();
+    const overview = runner.overview();
+    assert.equal(overview.runCount, 1);
+    assert.equal(overview.strip.slots, 48);
+    assert.equal(overview.strip.checks.path.length, 48);
+    assert.equal(overview.strip.checks.path.slice(-1), 'o');
+    assert.deepEqual(overview.steps.map((s) => s.key), ['start', 'db', 'questions', 'mail']);
+    assert.ok(!('questions' in overview.strip.checks) || overview.strip.checks.questions.endsWith('o'));
+});
+
+test('runNow before the runner has its steps is refused', async () => {
+    const runner = createRunner({ now: () => START });
+    await assert.rejects(runner.runNow(), /has not started/);
+    assert.equal(runner.status().state, 'unknown');
+    assert.equal(runner.status().nextRunAt, null);
+});
+// <Jun Kai end>

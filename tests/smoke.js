@@ -402,6 +402,10 @@ async function archiveStep(cookie) {
     await expect('POST /api/admin/archive/update-status without a session is refused', `${BASE}/api/admin/archive/update-status`, (r) => r.status === 401, { method: 'POST' });
     await expect('GET /api/admin/aiops/status without a session is refused', `${BASE}/api/admin/aiops/status`, (r) => r.status === 401);
     await expect('POST /api/admin/aiops/test-incident without a session is refused', `${BASE}/api/admin/aiops/test-incident`, (r) => r.status === 401 || r.status === 403, { method: 'POST' });
+    // <Jun Kai start> the visitor path check of the Maintenance page
+    await expect('GET /api/admin/maintenance/status without a session is refused', `${BASE}/api/admin/maintenance/status`, (r) => r.status === 401);
+    await expect('POST /api/admin/maintenance/check-now without a session is refused', `${BASE}/api/admin/maintenance/check-now`, (r) => r.status === 401, { method: 'POST' });
+    // <Jun Kai end>
     await expect('PUT /api/admin/hardware/alert-lines without a session is refused', `${BASE}/api/admin/hardware/alert-lines`, (r) => r.status === 401 || r.status === 403, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     await expect('PUT /api/admin/health/settings without a session is refused', `${BASE}/api/admin/health/settings`, (r) => r.status === 401 || r.status === 403, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     // routes of the old admin router that answered without a sign-in until 19 Nov 2026 (all of them: the contract check "sign-in")
@@ -540,6 +544,14 @@ async function archiveStep(cookie) {
       await expect('GET /api/admin/aiops/status with the session', `${BASE}/api/admin/aiops/status`, (r) => r.body && r.body.success === true && !!r.body.status && Array.isArray(r.body.status.detectors) && r.body.status.detectors.length === 7 && typeof r.body.status.enabled === 'boolean' || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/aiops/settings with the session', `${BASE}/api/admin/aiops/settings`, (r) => r.body && r.body.success === true && !!r.body.settings && !!r.body.settings.detectors && !!r.body.settings.detectors.spike && typeof r.body.settings.detectors.spike.sensitivity === 'number' && Array.isArray(r.body.detectors) && r.body.detectors.length === 7 || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/aiops/incidents?status=all with the session', `${BASE}/api/admin/aiops/incidents?status=all`, (r) => r.body && r.body.success === true && Array.isArray(r.body.incidents) || r.text.slice(0, 160), { headers: { cookie } });
+      // <Jun Kai start> the visitor path check: its state, the page overview, and one real run of every step on this server
+      await expect('GET /api/admin/maintenance/status with the session', `${BASE}/api/admin/maintenance/status`, (r) => r.body && r.body.success === true && !!r.body.status && ['ok', 'warn', 'down', 'unknown'].includes(r.body.status.state) && r.body.status.everySeconds === 300 && Array.isArray(r.body.status.faults) || r.text.slice(0, 160), { headers: { cookie } });
+      await expect('GET /api/admin/maintenance/overview with the session', `${BASE}/api/admin/maintenance/overview`, (r) => r.body && r.body.success === true && !!r.body.overview && r.body.overview.steps.length === 4 && r.body.overview.strip.slots === 48 || r.text.slice(0, 160), { headers: { cookie } });
+      await expect('POST /api/admin/maintenance/check-now runs the start screen and the database steps', `${BASE}/api/admin/maintenance/check-now`, (r) => {
+        const steps = r.body && r.body.run && Array.isArray(r.body.run.steps) ? Object.fromEntries(r.body.run.steps.map((step) => [step.key, step])) : null;
+        return (r.body && r.body.success === true && steps && steps.start.state === 'ok' && steps.db.state === 'ok' && r.body.status.lastRun.at === r.body.run.at) || r.text.slice(0, 300);
+      }, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: '{}' });
+      // <Jun Kai end>
       // <Jun Kai end>
       await expect('GET /api/admin/server/automation with the session', `${BASE}/api/admin/server/automation`, (r) => r.body && r.body.success === true && r.body.automation && r.body.automation.enabled === false || `automation=${JSON.stringify(r.body && r.body.automation).slice(0, 120)}`, { headers: { cookie } });
       // <Jun Kai start> the History list: this start is in it, newest first, and the list is only as long as asked for

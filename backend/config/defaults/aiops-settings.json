@@ -2,6 +2,7 @@
   "enabled": true,
   "intervalSeconds": 60,
   "healthEverySeconds": 300,
+  "pathCheckEverySeconds": 300,
   "retentionDays": 30,
   "keepIncidentsDays": 90,
   "quietHours": true,
