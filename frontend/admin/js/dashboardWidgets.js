@@ -19,7 +19,7 @@ const dashboardWidgets = (function () {
 
     // ---------- the numbers ----------
     // One entry per request. A widget names the entries it needs; an entry is loaded when a widget on the board or in
-    // the gallery needs it, and again on Refresh.
+    // the gallery needs it, again on Refresh, and quietly every 30 seconds while the board is on screen (dashboardBoard.js).
     const trend = (range) => ({ url: '/api/admin/visitor-trends?range=' + range, pick: (d) => d.data });
     const SOURCES = {
         stats: { url: '/api/admin/dashboard', pick: (d) => d.stats },
@@ -45,12 +45,16 @@ const dashboardWidgets = (function () {
         archive: { url: '/api/admin/visitor-archive/overview', pick: (d) => d },
         audit: { url: '/api/admin/audit-logs?limit=8', pick: (d) => d.logs }
     };
-    const held = {}; // name -> { status: 'loading' | 'ok' | 'error', value, pending }
+    // name -> { status: 'loading' | 'ok' | 'error', value, pending, at: when it last came back, failed: the last try failed }
+    const held = {};
     let changed = () => {};
+    let signedOut = false;
 
     async function request(name) {
         const source = SOURCES[name];
         const response = await fetch(source.url, { cache: 'no-store' });
+        // the session is gone: core.js takes the page back to the sign in, and the board stops asking
+        if (response.status === 401) { signedOut = true; throw new Error('signed out'); }
         const data = await response.json();
         if (!source.anyStatus && (!response.ok || !data.success)) throw new Error(data.error || 'HTTP ' + response.status);
         const value = source.pick(data);
@@ -59,28 +63,39 @@ const dashboardWidgets = (function () {
     }
 
     // Loads the named entries that are not loaded yet, or all of them again with again = true. The board is told as
-    // each one arrives. While an entry loads again, the widgets keep showing the numbers they have.
-    function load(names, again) {
+    // each one arrives. While an entry loads again, the widgets keep showing the numbers they have. A quiet load (the
+    // refresh every 30 seconds) keeps the last numbers when it fails, and tells the board only about numbers that
+    // changed. Resolves to false when one of the loads failed.
+    function load(names, again, quiet) {
         const jobs = [];
         new Set(names).forEach((name) => {
             if (!SOURCES[name]) return;
-            const entry = held[name] || (held[name] = { status: 'loading', value: null, pending: null });
+            const entry = held[name] || (held[name] = { status: 'loading', value: null, pending: null, at: 0, failed: false });
             if (!entry.pending && (again || entry.status !== 'ok')) {
                 entry.pending = request(name).then((value) => {
+                    const same = quiet && entry.status === 'ok' && JSON.stringify(value) === JSON.stringify(entry.value);
                     entry.status = 'ok';
                     entry.value = value;
+                    entry.failed = false;
+                    return !same;
                 }, (error) => {
-                    console.error('Dashboard: could not load ' + name + ':', error);
+                    (quiet ? console.debug : console.error)('Dashboard: could not load ' + name + ':', error);
+                    entry.failed = true;
+                    // a quiet load leaves the widget as it is: the last numbers, or the sentence that they could not be loaded
+                    if (quiet && entry.status !== 'loading') return false;
                     entry.status = 'error';
                     entry.value = null;
-                }).then(() => {
+                    return true;
+                }).then((tell) => {
                     entry.pending = null;
-                    changed(name);
+                    entry.at = Date.now();
+                    if (tell) changed(name, quiet);
+                    return !entry.failed;
                 });
             }
             if (entry.pending) jobs.push(entry.pending);
         });
-        return Promise.all(jobs);
+        return Promise.all(jobs).then((done) => done.every(Boolean));
     }
 
     const got = (name) => held[name] || { status: 'loading', value: null };
@@ -239,7 +254,6 @@ const dashboardWidgets = (function () {
             return { key, name, tip, v, note: notes[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
         });
     }
-    const daysWords = (days) => (days > 3650 ? '10+ years' : days + (days === 1 ? ' day' : ' days'));
     const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
     // "5 min ago" in the words of the Incidents page
     const ago = (iso) => (typeof incidentAgoText === 'function' ? incidentAgoText(iso, Date.now()) : shortDate(iso));
@@ -642,6 +656,9 @@ const dashboardWidgets = (function () {
         types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, rangeOf: rangeOf,
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
         onChange: (fn) => { changed = fn; },
+        // how long ago an entry last came back (Infinity before its first load), and whether a load was answered 401
+        age: (name) => (held[name] && held[name].at ? Date.now() - held[name].at : Infinity),
+        signedOut: () => signedOut,
         setDailyKind: (kind) => { if (kind === 'bar' || kind === 'line') dailyKind = kind; },
         setMayOpen: (fn) => { mayOpen = fn; }
     };

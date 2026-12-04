@@ -46,7 +46,7 @@ const dashboardBoard = (function () {
     let loading = null;
     // Called every time the Dashboard opens. The first call gets this admin's layout, later calls load the numbers again.
     function load() {
-        if (ready) return numbers(true);
+        if (ready) { restartPoll(); return numbers(true); }
         if (!loading) loading = getLayout().finally(() => { loading = null; });
         return loading;
     }
@@ -75,6 +75,7 @@ const dashboardBoard = (function () {
         gallery.setAttribute('inert', '');
         if (relayout(true)) enter();
         numbers(false);
+        restartPoll();
     }
 
     // the numbers of the widgets on the board (and of the gallery while it is open), and the alerts for the header
@@ -84,16 +85,22 @@ const dashboardBoard = (function () {
         if (galleryOpen) offered().forEach((type) => names.push(...W.needsOf({ type: type, size: types[type].defaultSize })));
         if (again) live.forEach((st) => { st.sig = ''; });
         return W.load(names, again).then(() => {
-            // the time under the title is the time of a full load: the first one, Refresh, or the Dashboard opened again
+            lastLoad = Date.now();
+            // the time under the title is the time of a full load (the first one, Refresh, the Dashboard opened again)
+            // or of the last refresh every 30 seconds that worked
             if (!again && updated) return;
-            const now = new Date();
-            updated = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · updated ' +
-                now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            header();
+            stamp();
         });
     }
-    W.onChange((name) => {
-        live.forEach((st) => { if (W.needsOf(st.it).includes(name)) draw(st); });
+    function stamp() {
+        const now = new Date();
+        updated = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · updated ' +
+            now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        header();
+    }
+    // quiet: numbers from the refresh every 30 seconds
+    W.onChange((name, quiet) => {
+        live.forEach((st) => { if (W.needsOf(st.it).includes(name)) redraw(st, quiet); });
         if (name === 'alerts') header();
         if (galleryOpen) fillSoon();
     });
@@ -231,13 +238,14 @@ const dashboardBoard = (function () {
         live.set(it.id, st);
         return st;
     }
-    // fills a widget; its big numbers count up when they are new
-    function draw(st) {
+    // fills a widget; its big numbers count up when they are new, but not when the refresh every 30 seconds (quiet)
+    // brings them
+    function draw(st, quiet) {
         if (!st.box) return;
         st.el.dataset.size = st.it.size;
         st.inner.innerHTML = W.html(st.it, st.box, types[st.it.type].name);
         const sig = Array.from(st.inner.querySelectorAll('[data-count]'), (n) => n.dataset.count).join(',');
-        if (sig !== st.sig) { st.sig = sig; if (sig) W.countUp(st.inner); }
+        if (sig !== st.sig) { st.sig = sig; if (sig && !quiet) W.countUp(st.inner); }
     }
     const leave = (st) => {
         st.sp.s.t = 0.6;
@@ -290,8 +298,8 @@ const dashboardBoard = (function () {
         press = null;
         if (!editing && e.type === 'pointerup') openPage(W.types[st.it.type].page);
     }
-    window.addEventListener('pointerup', release);
-    window.addEventListener('pointercancel', release);
+    window.addEventListener('pointerup', (e) => { release(e); drawLater(); });
+    window.addEventListener('pointercancel', (e) => { release(e); drawLater(); });
     function beginDrag(e) {
         const st = press.st, p = local(e);
         clearTimeout(press.timer);
@@ -508,7 +516,7 @@ const dashboardBoard = (function () {
 
     // ---------- right click menu ----------
     let menu = null;
-    function closeMenu() { if (menu) { menu.remove(); menu = null; } }
+    function closeMenu() { if (menu) { menu.remove(); menu = null; drawLater(); } }
     board.addEventListener('contextmenu', (e) => {
         const el = e.target.closest('.wg');
         const st = el ? live.get(el.dataset.id) : null;
@@ -663,6 +671,52 @@ const dashboardBoard = (function () {
         if (have) remove(live.get(have.id), true); else add(type, tile.querySelector('.wg-prev .wg').getBoundingClientRect());
     });
     document.getElementById('wg-gallery-done').addEventListener('click', closeGallery);
+
+    // ---------- the numbers refresh by themselves ----------
+    // Every 30 seconds the widgets on the board load their numbers again (not the gallery's), but only while this tab
+    // is in front, the Dashboard is the page on screen, and the admin is not editing or holding a widget. The slow
+    // numbers (a year of feedback, 30 days of hardware, the archive, the audit log and two settings) load every 5
+    // minutes. A refresh that fails keeps the numbers on screen, and a 401 (signed out) stops it.
+    const EVERY = 30000, SLOW_EVERY = 300000;
+    const SLOW = ['trends:year', 'hwSeries', 'archive', 'audit', 'healthLayout', 'hwLines'];
+    let poll = 0, ticking = false, lastLoad = 0;
+    // the next tick comes a full 30 seconds after a load the admin started
+    function restartPoll() {
+        clearInterval(poll);
+        poll = W.signedOut() ? 0 : setInterval(tick, EVERY);
+    }
+    function tick() {
+        if (W.signedOut()) { clearInterval(poll); return; }
+        if (ticking || !ready || editing || galleryOpen || press || drag || rs || document.visibilityState !== 'visible' || !page.classList.contains('active')) return;
+        const names = ['alerts'];
+        items.forEach((it) => names.push(...W.needsOf(it)));
+        const due = names.filter((name) => !SLOW.includes(name) || W.age(name) > SLOW_EVERY - EVERY / 2);
+        ticking = true;
+        W.load(due, true, true).then((ok) => {
+            ticking = false;
+            lastLoad = Date.now();
+            if (W.signedOut()) clearInterval(poll);
+            else if (ok) stamp();
+        });
+    }
+    // back in this tab after a while: the numbers catch up once
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible' || !ready || Date.now() - lastLoad < EVERY) return;
+        tick();
+        restartPoll();
+    });
+    // New numbers wait while the menu is open or a widget is held, so nothing changes under the pointer. They are
+    // drawn when it closes or is let go.
+    const later = new Set();
+    const busy = () => !!(menu || press || drag || rs);
+    function redraw(st, quiet) {
+        if (quiet && busy()) later.add(st); else draw(st, quiet);
+    }
+    function drawLater() {
+        if (busy() || !later.size) return;
+        later.forEach((st) => { if (live.get(st.id) === st) draw(st, true); });
+        later.clear();
+    }
 
     // ---------- small things ----------
     let toastTimer = 0;
