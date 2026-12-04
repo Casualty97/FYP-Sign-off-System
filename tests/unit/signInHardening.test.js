@@ -87,7 +87,7 @@ test('/uploads: a file goes to a signed-in admin and to the browser that made it
     fs.writeFileSync(path.join(dir, 'photos', 'mine.png'), 'mine');
     fs.writeFileSync(path.join(dir, 'photos', 'other.png'), 'other');
     const app = express();
-    app.use(session({ secret: 'test', resave: true, saveUninitialized: false }));
+    app.use(session({ secret: 'test', resave: false, saveUninitialized: false })); // same as backend/server.js
     app.post('/visit', (req, res) => { uploadsGate.remember(req, 'photos/mine.png'); res.json({ ok: true }); }); // what save-photo does
     app.post('/login', (req, res) => { req.session.user = { id: 1, username: 'admin' }; res.json({ ok: true }); });
     app.use('/uploads', uploadsGate.gate, express.static(dir));

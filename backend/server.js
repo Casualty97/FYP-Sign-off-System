@@ -363,7 +363,10 @@ app.use((err, req, res, next) => {
 
 app.use(session({
     secret: process.env.SESSION_SECRET || 'your-secret-key-change-in-production',
-    resave: true,  
+    // <Jun Kai start> false: a request that did not change the session must not save it again. With true, a request
+    // still running at sign out saved the ended session back and the old cookie kept working
+    resave: false,
+    // <Jun Kai end>
     saveUninitialized: false,
     rolling: true,  
     cookie: { 
