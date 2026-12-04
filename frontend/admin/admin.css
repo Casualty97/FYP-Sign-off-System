@@ -9947,6 +9947,17 @@ button.treeadj-fold-toggle:focus-visible { outline: 2px solid var(--l3-focus, #2
 #tree-adjustment-page.treeadj-on-wall .treeadj-layout { grid-template-columns: minmax(0, 1fr); }
 #tree-adjustment-page.treeadj-on-wall .treeadj-preview { display: none; }
 #tree-adjustment-page.treeadj-on-wall .treeadj-savebar:has(#treeadj-bar-tag[hidden]) { display: none; }
+/* Ryan's Wall studio in dark mode: his two panels, buttons and fields take the page's dark colours. His light look
+   stays as it is, and the wall preview itself keeps the wall's own colours. */
+html[data-theme="dark"] #tree-adjustment-page .wall-layout-editor { color-scheme: dark; }
+html[data-theme="dark"] #tree-adjustment-page :is(.wall-workspace, .wall-library) { background: var(--theme-card-bg); border-color: var(--theme-border-color); color: var(--theme-text-color); }
+html[data-theme="dark"] #tree-adjustment-page :is(.wall-toolbar button, .wall-library button, .wall-inspector button) { background: var(--theme-btn-secondary-bg); border-color: var(--theme-border-color); color: var(--theme-btn-secondary-text); }
+html[data-theme="dark"] #tree-adjustment-page :is(.wall-toolbar, .wall-library, .wall-inspector) button:enabled:hover { background: var(--l3-btn-hover); border-color: #64748b; }
+html[data-theme="dark"] #tree-adjustment-page :is(.wall-library input, .wall-inspector select) { background: var(--theme-bg-color); border-color: var(--theme-border-color); color: var(--theme-text-color); }
+html[data-theme="dark"] #tree-adjustment-page :is(.wall-workspace .wall-hint, .wall-library h5) { color: var(--l3-head-muted); }
+html[data-theme="dark"] #tree-adjustment-page .wall-library details { border-top-color: var(--theme-border-color); }
+html[data-theme="dark"] #tree-adjustment-page .wall-choice::before { color: #6ee7b7; }
+html[data-theme="dark"] #tree-adjustment-page .wall-library .wall-search-setup a { color: var(--l3-link); }
 /* anything marked hidden on this page stays hidden (a kit display rule beat the attribute before, see #99) */
 #tree-adjustment-page [hidden] { display: none !important; }
 /* a tab's values on one line, cut with "..." */
