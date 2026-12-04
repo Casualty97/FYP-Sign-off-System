@@ -517,6 +517,14 @@ function incidentFacts(incident) {
             if (down) add(INCIDENT_SERVICE_LABEL[incident.subject] || incidentWords(incident.subject || 'service'), 'Down', '', 'bad');
             else if (incidentIsNumber(e.value)) add('Answer time', incidentWithUnit(e.value, unit || 'ms'));
             if (!down && incidentIsNumber(e.baseline)) add('Usually', incidentWithUnit(e.baseline, unit || 'ms'), spread);
+            // a database outage written when the database answered again (outage.js): how long, from when, until when
+            if (down && e.until) {
+                if (e.endKnown !== false && incidentIsNumber(e.minutes)) add('Down for', incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');
+                if (e.since) add('Since', incidentClock(e.since));
+                add(e.endKnown === false ? 'Last failed check' : 'Until', incidentClock(e.until));
+                if (e.endKnown === false && e.summary) add('Last answer', incidentText(e.summary));
+                break;
+            }
             if (!down && incidentIsNumber(e.z)) add('How far off', `${Math.abs(e.z) >= 10 ? Math.round(Math.abs(e.z)) : incidentNumber(Math.abs(e.z))}×`, 'its usual swing');
             if (incidentIsNumber(e.runs)) add(down ? 'Failed checks' : 'Slow checks', `${e.runs} in a row`);
             if (e.since) add('Since', incidentClock(e.since));
@@ -755,7 +763,9 @@ function incidentDoneHtml(events) {
         else if (event.type === 'fix') lines.push(d.automatic ? `The app ran "${fixText}" by itself at ${at} (Automatic in Settings).` : `${d.by || 'An admin'} approved "${fixText}" at ${at}.`);
         else if (event.type === 'fix-done') lines.push(d.test ? 'Test: nothing was run.' : d.ok ? `It worked: ${d.message || 'done'}.` : `It did not work: ${d.message || 'no reason given'}.`);
         else if (event.type === 'resolved') {
-            if (d.auto) lines.push(d.reason === 'detector-off' ? `Closed at ${at} because its detector was switched off.` : `Closed by itself at ${at}: the readings went back to normal.`);
+            if (d.auto) lines.push(d.reason === 'detector-off' ? `Closed at ${at} because its detector was switched off.`
+                : d.reason === 'database-back' ? `Closed by itself at ${at}: the database answered again.`
+                    : `Closed by itself at ${at}: the readings went back to normal.`);
             else lines.push(`Resolved by ${d.by || 'an admin'} at ${at}${d.note ? `: ${d.note}` : '.'}`);
         }
     }
@@ -838,14 +848,17 @@ function incidentTimelineHtml(events, unit, id) {
         let type = incidentWords(event.type || 'event');
         let text = '';
         switch (event.type) {
-            case 'opened': type = 'Opened'; text = d.test ? `${by || 'by an admin'} as a test` : detector; break;
-            case 'reopened': type = 'Reopened'; text = detector; break;
+            case 'opened': type = 'Opened'; text = d.test ? `${by || 'by an admin'} as a test` : d.past ? `${detector}, saved when the database answered again` : detector; break;
+            case 'reopened': type = 'Reopened'; text = d.past ? `${detector}, saved when the database answered again` : detector; break;
             case 'seen': type = 'Seen again'; text = `${incidentIsNumber(d.occurrences) ? `${d.occurrences} times so far` : ''}${incidentIsNumber(d.value) ? `, now ${incidentWithUnit(d.value, unit)}` : ''}`.replace(/^, /, ''); break;
             case 'severity': type = `Severity raised to ${label(d.to)}`; text = d.from ? `from ${label(d.from).toLowerCase()}` : ''; break;
             case 'acknowledged': type = 'Acknowledged'; text = by; break;
             case 'resolved':
                 type = 'Resolved';
-                if (d.auto) text = d.reason === 'detector-off' ? 'Closed because its detector was switched off' : 'Resolved itself: the readings went back to normal';
+                if (d.auto) {
+                    text = d.reason === 'detector-off' ? 'Closed because its detector was switched off'
+                        : d.reason === 'database-back' ? 'Resolved itself: the database answered again' : 'Resolved itself: the readings went back to normal';
+                }
                 else text = [by, d.note ? `note: ${d.note}` : ''].filter(Boolean).join(', ');
                 break;
             case 'verdict': type = `Marked ${(INCIDENT_VERDICT_LABEL[d.verdict] || d.verdict || '').toLowerCase()}`; text = by; break;

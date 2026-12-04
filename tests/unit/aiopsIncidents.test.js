@@ -608,4 +608,56 @@ test('sqlStore marks a missing table so the routes can answer 503', async () => 
     const other = incidents.sqlStore({ all(sql, params, cb) { cb(new Error('lost connection'), null); } });
     await assert.rejects(() => other.listOpen(), (error) => error.missingTable === undefined);
 });
+test('a database outage is saved as one incident that is already over, with the times it began and ended', async () => {
+    const s = setup();
+    const id = await s.engine.recordOutage({
+        since: START, until: START + 21 * MINUTE, lastFailedAt: START + 20 * MINUTE, failures: 21, code: 'ECONNREFUSED',
+        message: 'connect ECONNREFUSED 127.0.0.1:3306', endKnown: true, pathFailures: 4
+    });
+    const row = await s.store.get(id);
+    assert.equal(row.fingerprint, incidents.OUTAGE_FINGERPRINT);
+    assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'down', 'database', 'critical', 'resolved', 'auto', 1]);
+    assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(20 * MINUTE), at(21 * MINUTE)]);
+    assert.equal(row.title, 'Database down for 21 minutes');
+    assert.match(row.explanation, /from 10:00 to 10:21 Singapore time \(21 failed checks\)\./);
+    assert.match(row.explanation, /could not save its test row 4 times/);
+    assert.match(row.explanation, /Last error: connect ECONNREFUSED 127\.0\.0\.1:3306$/);
+    const e = row.evidence;
+    assert.deepEqual([e.status, e.runs, e.minutes, e.since, e.until, e.endKnown, e.pathFailures], ['down', 21, 21, at(0), at(21 * MINUTE), true, 4]);
+    assert.deepEqual((await s.store.events(id)).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['opened', at(0), true], ['resolved', at(21 * MINUTE), 'database-back']]);
+    assert.equal(s.calls.load, 0, 'no check ran for it');
+
+    // the PC went to sleep during the outage, so the time the database answered again is not known
+    const asleep = await s.store.get(await s.engine.recordOutage({ since: START + 2 * DAY, until: START + 2 * DAY + 5 * MINUTE, lastFailedAt: START + 2 * DAY + 5 * MINUTE, failures: 6, endKnown: false }));
+    assert.equal(asleep.title, 'Database down (last failed check 10:05)');
+    assert.match(asleep.explanation, /The last failed check was at 10:05, then the server stopped or the PC went to sleep/);
+    assert.doesNotMatch(asleep.explanation, /test row|Last error/, 'no path failures and no message, so no sentence for them');
+    assert.equal(await s.engine.recordOutage({ since: START, until: START - MINUTE }), null, 'an end before the start is refused');
+    assert.equal(await s.engine.recordOutage(null), null);
+});
+
+test('an outage soon after another reopens it, an open one is closed, and the same outage is never saved twice', async () => {
+    const s = setup();
+    const first = { since: START, until: START + 4 * MINUTE, lastFailedAt: START + 3 * MINUTE, failures: 4, endKnown: true };
+    const id = await s.engine.recordOutage(first);
+    assert.equal(await s.engine.recordOutage(first), id, 'saved already before a restart');
+    assert.equal((await s.store.events(id)).length, 2, 'and no new events for it');
+
+    assert.equal(await s.engine.recordOutage({ since: START + 14 * MINUTE, until: START + 20 * MINUTE, lastFailedAt: START + 19 * MINUTE, failures: 6, endKnown: true }), id, 'inside the 30 minute cooldown');
+    const row = await s.store.get(id);
+    assert.deepEqual([row.status, row.occurrences, row.opened_at, row.resolved_at, row.title], ['resolved', 2, at(0), at(20 * MINUTE), 'Database down for 6 minutes']);
+    assert.deepEqual((await s.store.events(id)).slice(2).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['reopened', at(14 * MINUTE), true], ['resolved', at(20 * MINUTE), 'database-back']]);
+    assert.equal((await s.store.list({ status: 'all' })).length, 1);
+
+    // the services detector opened it while the anomaly detection could still reach the database
+    const live = setup();
+    live.plant(anomaly({ detector: 'services', kind: 'down', subject: 'database', severity: 'critical', title: 'Database not answering' }));
+    await live.engine.tick();
+    const [open] = await live.store.listOpen();
+    assert.equal(open.fingerprint, incidents.OUTAGE_FINGERPRINT);
+    assert.equal(await live.engine.recordOutage({ since: START + MINUTE, until: START + 5 * MINUTE, failures: 4, endKnown: true }), open.id);
+    const closed = await live.store.get(open.id);
+    assert.deepEqual([closed.status, closed.occurrences, closed.opened_at, closed.resolved_at, closed.title], ['resolved', 2, at(0), at(5 * MINUTE), 'Database down for 4 minutes']);
+    assert.equal((await live.store.events(open.id)).at(-1).detail.reason, 'database-back');
+});
 // <Jun Kai end>

@@ -76,7 +76,7 @@ function sidePool(name, connectionLimit = 2) {
 // a power cut Windows can sign in while MySQL is still starting, so a MySQL that does not answer yet is waited for 5
 // minutes instead of 30 seconds. A MySQL that answers with an error (wrong password, no such database) will not get
 // better by waiting: that still ends after 6 tries.
-const NOT_ANSWERING = ['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST'];
+const { NOT_ANSWERING } = require('./dbErrors');
 const WAIT_FOR_MYSQL_MS = 5 * 60 * 1000;
 const firstTryAt = Date.now();
 // <Jun Kai end>
