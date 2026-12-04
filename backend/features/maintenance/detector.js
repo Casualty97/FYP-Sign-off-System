@@ -75,7 +75,8 @@ function finding(key, severity, title, means, streak, last) {
         severity,
         title: `${title} (${streak.runs} checks in a row)`,
         explanation: `${rule.what} failed the visitor path check ${streak.runs} times in a row since ${sgtTime(streak.since)} (Singapore time). ${means}${summary ? ` Last answer: ${summary}` : ''}`,
-        evidence: { step: key, state: last.state, runs: streak.runs, since: new Date(streak.since).toISOString(), summary }
+        // value: an open incident takes the new title and facts when the count goes up (incidents.js mergeIncident)
+        evidence: { step: key, state: last.state, runs: streak.runs, value: streak.runs, unit: 'checks in a row', since: new Date(streak.since).toISOString(), summary }
     };
 }
 

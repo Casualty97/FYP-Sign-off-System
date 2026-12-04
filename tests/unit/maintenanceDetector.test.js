@@ -56,7 +56,7 @@ test('two failed runs at least 60 s apart raise; two runs 10 s apart or an ok ru
     assert.equal(f.title, 'Kiosk start screen not loading (2 checks in a row)');
     assert.match(f.explanation, /2 times in a row since 14:39 \(Singapore time\)/);
     assert.match(f.explanation, /Last answer: No answer: ECONNREFUSED/);
-    assert.deepEqual(f.evidence, { step: 'start', state: 'down', runs: 2, since: new Date(NOW - 60 * SECOND).toISOString(), summary: 'No answer: ECONNREFUSED' });
+    assert.deepEqual(f.evidence, { step: 'start', state: 'down', runs: 2, value: 2, unit: 'checks in a row', since: new Date(NOW - 60 * SECOND).toISOString(), summary: 'No answer: ECONNREFUSED' });
 
     assert.deepEqual(detect([run(10, { start: 'down' }), run(0, { start: 'down' })]).findings, []);
     assert.deepEqual(detect([run(120, { start: 'down' }), run(60), run(0, { start: 'down' })]).findings, []);

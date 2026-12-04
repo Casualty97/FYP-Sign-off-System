@@ -64,5 +64,4 @@ The status route uses the same rules on the runs in memory and lists them as fau
 
 - The history is lost on a restart (memory only, by choice for this part).
 - The Maintenance page comes in the next part.
-- The title and the facts of a path incident keep the count of failed checks from when the incident opened (or last got worse), because an incident only takes a new title when its severity gets worse. The faults list in the status route always has the current count.
 - Path incidents have no suggested action of their own yet, so the advice says there is nothing to do yet.

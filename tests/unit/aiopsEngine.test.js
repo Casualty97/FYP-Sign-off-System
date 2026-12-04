@@ -151,6 +151,11 @@ test('server.js hands in the visitor path runs at start; a fault opens a path in
         const result = await s.minutes(1);
         assert.equal(result.states.path, 'ok');
         assert.deepEqual((await s.store.list()).map((i) => i.fingerprint), ['path:fault:start']);
+        // a longer streak gives the open incident the new count
+        runs.push({ at: new Date(START + 2 * MINUTE).toISOString(), trigger: 'timer', steps: step('down') });
+        await s.minutes(1);
+        const [incident] = await s.store.list();
+        assert.ok(incident.title.endsWith('(3 checks in a row)'), incident.title);
     } finally { console.log = original; s.cleanup(); }
 
     const broken = setup({}, { maintenance: () => { throw new Error('not started'); } });
