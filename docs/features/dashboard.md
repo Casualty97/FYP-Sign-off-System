@@ -4,30 +4,81 @@
 
 **Where the code is**
 
-- backend/features/dashboard/catalogue.js (the widget types, their sizes and the standard board), layout.js (each admin's board, backend/data/dashboard-layout.json, seeded from backend/config/defaults/dashboard-layout.json), routes.js (GET and PUT /api/admin/dashboard/layout)
-- frontend/admin/js/dashboardPack.js (where each widget goes on the board), dashboardWidgets.js (what each widget shows and where its numbers come from), dashboardBoard.js (the board: moving, resizing, the gallery, saving), the Dashboard section of admin.html and its block in admin.css
-- frontend/admin/js/dashboard.js keeps loadDashboardData and refreshDashboard (called by core.js, init.js and navigation.js) and the Feedback trends chart that Feedback Reports still uses
+- backend/features/dashboard/catalogue.js holds the widget types (sizes, gallery group, and the roles that may have a type) and the standard board of each role.
+- backend/features/dashboard/layout.js holds the role rule and each admin's board. The boards are kept in backend/data/dashboard-layout.json, which is seeded from backend/config/defaults/dashboard-layout.json.
+- backend/features/dashboard/routes.js answers GET and PUT /api/admin/dashboard/layout.
+- frontend/admin/js/dashboardPack.js works out where each widget goes on the board.
+- frontend/admin/js/dashboardWidgets.js draws each widget, says where its numbers come from and writes the words of each tip.
+- frontend/admin/js/dashboardBoard.js runs the board: moving, resizing, the gallery, saving, the refresh every 30 seconds and the tips. The page itself is the Dashboard section of admin.html and its block in admin.css.
+- frontend/admin/js/dashboard.js keeps loadDashboardData and refreshDashboard (called by core.js, init.js and navigation.js) and the Feedback trends chart that Feedback Reports still uses.
 
 **What it does**
 
-The Dashboard is one board of widgets. Each admin arranges their own board and it is saved for their account, so it is the same on any PC they sign in from. An admin who has not changed anything sees the standard board, which holds the cards the Dashboard Overview had before: Feedback today, This month, Leaves, Pledges, Kiosk, Feedback trends, Needs you, Daily leaves and pledges, Feedback breakdown and Quick actions. The cards of the old Visitors and System tabs (Visitors, Journey Passport, Most stamps, Intervention alerts, System status) are in the widget gallery, so nothing was lost when the tabs went.
+The Dashboard is one board of widgets. Each admin arranges their own board and it is saved for their account, so it is the same on any PC they sign in from. An admin who has not changed anything sees the standard board of their role (see below).
 
 - Sizes: Small (1 by 1), Medium (2 by 1), Large (2 by 2) and Extra large (4 by 2) on a board of 6 columns (4 and then 2 columns on narrower screens). Each widget type allows only the sizes that suit it.
-- Edit widgets (or a long press, or picking a widget up with the mouse) starts edit mode: drag a widget to move it and the others make room, pull its corner or right click it to change its size, use the minus badge to remove it (with Undo), Add widgets opens the gallery, Reset brings the standard board back. Escape or Done ends edit mode.
-- Outside edit mode a click on a widget opens its page, through the same role rule the address bar uses, so a widget never opens a page the signed in role may not see.
+- Edit widgets (or a long press, or picking a widget up with the mouse) starts edit mode: drag a widget to move it and the others make room, pull its corner or right click it to change its size, use the minus badge to remove it (with Undo), Add widgets opens the gallery, Reset brings the standard board of the role back. Escape or Done ends edit mode.
+- Outside edit mode a click or a tap on a widget opens its page. A tap opens the page on the click that follows the touch, so that click cannot land on a button of the page that just opened.
 - When Needs you is not on the board, its count is shown beside the page title, so an alert cannot be hidden by removing the widget.
-- The numbers come from the routes the Dashboard used before: /api/admin/dashboard, /visitor-trends, /leaf-pledge-trends, /feedback-stats, /journey-passport, /intervention-alerts, /server/status and /api/test-db. Every text from them is escaped before it is shown.
+- Every text from the server is escaped before it is shown.
 - A change is saved a moment after it is made. If the save fails, the page says so in plain words, keeps the change on the screen and saves it with the next change.
+
+**The widgets and where their numbers come from**
+
+Every widget reads the route its own page already uses, so the Dashboard and that page always show the same numbers.
+
+| Group | Widgets | Routes |
+|---|---|---|
+| Visitors | Feedback today, This month, Feedback trends, Feedback breakdown, Visitors, Journey Passport, Most stamps | /api/admin/dashboard, /api/admin/visitor-trends, /api/admin/feedback-stats, /api/admin/journey-passport |
+| Tree | Leaves, Pledges, Daily leaves and pledges | /api/admin/leaf-pledge-trends |
+| Kiosk | Kiosk, Needs you, Intervention alerts, System status | /api/admin/server/status, /api/admin/intervention-alerts, /api/test-db |
+| Monitoring | Hardware, Disk forecast, Incidents, System Health | /api/admin/hardware/live, /api/admin/hardware/settings, /api/admin/hardware/series, /api/admin/aiops/incidents, /api/admin/health/history, /api/admin/health/layout |
+| Data | Visitor Data Archive, Audit log (System Admin only) | /api/admin/visitor-archive/overview, /api/admin/audit-logs |
+| Shortcuts | Quick actions | none |
+
+The Hardware widget uses the colours of the Hardware page for each part (CPU, memory, disk, GPU). The System Health widget leaves out the checks the admin removed on the System Health page, so both pages count the same checks.
+
+**Roles**
+
+- A widget type can name the roles that may have it (roles in catalogue.js). Visitor Data Archive and Audit log are only for a System Admin, because their routes answer 403 to every other role.
+- The server leaves those types out of the board it sends, out of the gallery list and out of the standard board, and drops them when a board is saved. When a board is only opened, a widget the role may not have is left out of the answer but stays in the saved file, so opening a board never changes it.
+- The gallery and Quick actions also leave out widgets and buttons whose page the role may not open. This uses the same rule as a page named in the address bar (adminPageFromAddress in navigation.js). The Kiosk widget opens Operating Hours, a System Admin page, so IT Admin and IT Staff are not offered it.
+
+**The standard board of each role**
+
+- System Admin: the cards of the old Overview (Feedback today, This month, Leaves, Pledges, Kiosk, Feedback trends, Needs you, Daily leaves and pledges, Feedback breakdown, Quick actions), then System Health, Incidents, Hardware, Disk forecast, Visitor Data Archive and Audit log.
+- IT Admin and IT Staff: the old Overview with Incidents in the place of Kiosk, then System Health, Hardware and Disk forecast. The two roles share one board because IT Staff opens the same pages as IT Admin and only may not delete.
+- Any other role gets the old Overview.
+- Each standard board fills all its rows of 6 columns with no empty cell.
+
+**The numbers refresh by themselves**
+
+- Every 30 seconds the widgets on the board load their numbers again. This only happens while the tab is in front, the Dashboard is the page on screen, the gallery is closed and the admin is not editing, holding or resizing a widget.
+- The slow numbers (a year of feedback, 30 days of hardware readings, the archive, the audit log, and the hardware and health settings) load at most every 5 minutes.
+- A number that changed is drawn straight away, without the count up. A widget whose numbers did not change is not drawn again. New numbers wait while the right click menu is open, while a widget is held, or while the tip of that widget is open.
+- A refresh that fails keeps the numbers on the screen, and the "updated" time under the title stays at the last refresh that worked. An answer of 401 (signed out) stops the refresh for good.
+- Back in the tab after more than 30 seconds, the numbers catch up once and the 30 second timer starts again. The Refresh button loads every number and also starts the timer again.
+- The refresh does not keep an admin signed in. The sign out after no activity (core.js, set on User Management) counts only clicks, touches and key presses, so a Dashboard left open still signs out after the set minutes. The routes the refresh calls write no audit log rows and print nothing in the server terminal.
+- No refresh starts in the last 30 seconds before that sign out. The server keeps sessions with `resave: true` (backend/server.js), so a request that is still running when the page signs out saves the ended session again, and the server still accepts the admin's cookie afterwards. The pause keeps the Dashboard refresh out of the way at the sign out after no activity. It does not cover the Logout button pressed while a request is still running, or the requests of other pages. That part needs a change to the session setup in backend/server.js.
+
+**The exact number under the pointer**
+
+- Every chart, bar, ring, row, health block and hardware tile shows its exact number in a small tip, for example "12 feedback" over "Thu, Dec 3" on Feedback trends. A chart shows the point nearest the pointer with a guide line.
+- With a finger the tip shows while the finger presses, and sliding moves along the chart or from bar to bar. Holding still for about half a second still picks the widget up, and a tap still opens the page.
+- The tip stays inside the board. It closes on Escape, on scroll, when the pointer leaves the widget and in edit mode.
 
 **How a saved board is checked (layout.js)**
 
-The server keeps only what the catalogue allows: a widget whose type does not exist, whose size that type cannot take, or whose type is on the board already is dropped. A layout that is not a list, or that holds more than 40 widgets, is refused with nothing written. An empty board is kept as empty: only an admin with nothing saved gets the standard board.
+The server keeps only what the catalogue allows. A widget is dropped when its type does not exist, the role may not have it, that type cannot take its size, or its type is on the board already. A layout that is not a list, or that holds more than 40 widgets, is refused with nothing written. An empty board is kept as empty: only an admin with nothing saved gets the standard board of their role.
 
 | Method | Route | File |
 |---|---|---|
 | GET | `/api/admin/dashboard/layout` | backend/features/dashboard/routes.js |
 | PUT | `/api/admin/dashboard/layout` | backend/features/dashboard/routes.js |
 
+GET answers with the admin's board, the standard board of their role, the most widgets a board may hold and the widget types their role may choose from. PUT takes `{ layout: [{ type, size, range }] }` and answers with the board as it was saved.
+
 **Checks**
 
-- tests/unit/dashboardLayout.test.js (the checks of a saved board) and tests/unit/dashboardPack.test.js (where widgets go on the board).
+- tests/unit/dashboardLayout.test.js checks a saved board, the role rule and the standard board of each role.
+- tests/unit/dashboardPack.test.js checks where widgets go on the board, and that the standard board of each role has no empty cell.
