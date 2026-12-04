@@ -38,8 +38,9 @@ const INCIDENT_SEVERITY = { critical: { tone: 'down', label: 'Critical' }, warn:
 const INCIDENT_VERDICT_LABEL = { correct: 'Correct', 'not-useful': 'Not useful', 'false-alarm': 'False alarm' };
 const INCIDENT_DETECTOR_LABEL = {
     spike: 'Sudden spikes', timeOfDay: 'Unusual for the time of day', drift: 'Slow creep', disk: 'Disk filling up',
-    services: 'Services down or slow', tablets: 'Named tablets offline', logs: 'Server errors', test: 'Test'
+    services: 'Services down or slow', tablets: 'Named tablets offline', logs: 'Server errors', path: 'Visitor path check', test: 'Test'
 };
+const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questions: 'Questions' };
 const INCIDENT_LIKELY = { high: 'Most likely', medium: 'Possible', low: 'Less likely' };
 const INCIDENT_SENSITIVITY = ['Very low', 'Low', 'Normal', 'High', 'Very high'];
 const INCIDENT_METRIC_LABEL = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };
@@ -322,6 +323,7 @@ function incidentsWatchingText(status, namedTablets) {
         else parts.push(`${namedTablets} named tablet${namedTablets === 1 ? '' : 's'}`);
     }
     if (on.has('logs')) parts.push('the server logs');
+    if (on.has('path')) parts.push('the visitor path');
     if (!parts.length) return 'Every detector is switched off. Open Settings to choose what to watch.';
     return `Watching ${incidentJoin(parts)}.`;
 }
@@ -535,6 +537,12 @@ function incidentFacts(incident) {
             if (incidentIsNumber(e.baseline)) add('Usually', `about ${incidentNumber(e.baseline)}`);
             if (e.process) add('Logged by', INCIDENT_PROCESS_LABEL[e.process] || e.process);
             if (e.firstSeen) add('First seen', incidentStamp(e.firstSeen));
+            break;
+        case 'path':
+            add(INCIDENT_PATH_STEP_LABEL[incident.subject] || incidentWords(incident.subject || 'step'), e.state === 'warn' ? 'Warning' : 'Down', '', e.state === 'warn' ? '' : 'bad');
+            if (incidentIsNumber(e.runs)) add('Failed checks', `${e.runs} in a row`);
+            if (e.since) add('Since', incidentClock(e.since));
+            if (e.summary) add('Last answer', incidentText(e.summary));
             break;
         case 'test':
             // a test incident's numbers are made up, and the tiles say so

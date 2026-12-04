@@ -135,15 +135,41 @@ test('a missing heartbeat table means no tablets, not a failed check', async () 
         assert.equal(result.states.tablets, 'no-data');
         const status = s.runner.getStatus();
         assert.equal(status.lastError, null);
-        assert.equal(status.detectors.length, 7);
+        assert.equal(status.detectors.length, 8);
         assert.equal(status.detectors.find((d) => d.key === 'tablets').state, 'no-data');
     } finally { s.cleanup(); }
+});
+
+test('server.js hands in the visitor path runs at start; a fault opens a path incident and a failing read is only no data', async () => {
+    const step = (state) => [{ key: 'start', state, summary: 'No answer: ECONNREFUSED' }, { key: 'db', state: 'ok', summary: 'fine' }];
+    const runs = [{ at: new Date(START - 4 * MINUTE).toISOString(), trigger: 'timer', steps: step('down') }, { at: new Date(START + MINUTE).toISOString(), trigger: 'button', steps: step('down') }];
+    const s = setup();
+    const original = console.log;
+    console.log = () => {};
+    try {
+        s.runner.start({ maintenance: () => ({ runs, intervalSeconds: 300, lastRunAt: runs[1].at }) });
+        const result = await s.minutes(1);
+        assert.equal(result.states.path, 'ok');
+        assert.deepEqual((await s.store.list()).map((i) => i.fingerprint), ['path:fault:start']);
+        // a longer streak gives the open incident the new count
+        runs.push({ at: new Date(START + 2 * MINUTE).toISOString(), trigger: 'timer', steps: step('down') });
+        await s.minutes(1);
+        const [incident] = await s.store.list();
+        assert.ok(incident.title.endsWith('(3 checks in a row)'), incident.title);
+    } finally { console.log = original; s.cleanup(); }
+
+    const broken = setup({}, { maintenance: () => { throw new Error('not started'); } });
+    try {
+        const result = await broken.minutes(1);
+        assert.equal(result.states.path, 'no-data');
+        assert.equal(broken.runner.getStatus().lastError, null);
+    } finally { broken.cleanup(); }
 });
 
 test('before the first check every detector is waiting, and a failed check keeps its error for the status', async () => {
     const s = setup();
     try {
-        assert.deepEqual(s.runner.getStatus().detectors.map((d) => d.state), Array(7).fill('waiting'));
+        assert.deepEqual(s.runner.getStatus().detectors.map((d) => d.state), Array(8).fill('waiting'));
         s.world.samplesError = 'connection lost'; // the fake database now fails the sample queries
         const original = console.warn;
         console.warn = () => {};

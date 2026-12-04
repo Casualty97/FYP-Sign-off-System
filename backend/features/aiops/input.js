@@ -52,7 +52,7 @@ function spanHours(rows) {
 // kiosk meant to be on (both null when unknown).
 function assembleInput({
     now, intervalSeconds, rows, hourRows, memoryBuckets, diskBuckets, diskPoints, totalGb, percent,
-    runs, devices, events, known, historyHours, quiet, awakeSeconds, watchSeconds
+    runs, devices, events, known, historyHours, quiet, awakeSeconds, watchSeconds, path
 } = {}) {
     const at = toMs(now);
     return {
@@ -71,6 +71,8 @@ function assembleInput({
             known: known instanceof Set ? known : new Set(Array.isArray(known) ? known : []),
             historyHours: num(historyHours) || 0
         },
+        // the visitor path check's runs (maintenance/runner.js pathInput), null when it is not running here
+        path: path && Array.isArray(path.runs) ? path : null,
         quiet: quiet === true
     };
 }

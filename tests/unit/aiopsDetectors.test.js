@@ -465,6 +465,19 @@ test('runAll reports off, muted, no-data and a detector that crashed without thr
     assert.deepEqual(Object.keys(r.states).sort(), [...d.DETECTOR_KEYS].sort());
 });
 
+// visitor path check runs as maintenance/runner.js pathInput hands them in: the start screen in the given state
+const pathRun = (minutesAgo, start) => ({
+    at: new Date(NOW - minutesAgo * MINUTE).toISOString(),
+    trigger: 'timer',
+    steps: [
+        { key: 'start', state: start, summary: start === 'ok' ? 'The start screen loads' : 'No answer: ECONNREFUSED' },
+        { key: 'db', state: 'ok', summary: 'The database saves and reads' },
+        { key: 'questions', state: start === 'down' ? 'skipped' : 'ok', summary: start === 'down' ? 'Not checked: needs the start screen' : '5 questions load' },
+        { key: 'mail', state: 'ok', summary: 'Ready to send' }
+    ]
+});
+const pathOf = (runs) => ({ runs, intervalSeconds: 300, lastRunAt: runs[runs.length - 1].at });
+
 test('runAll collects anomalies and states from every detector', () => {
     const settings = { intervalSeconds: 60, detectors: Object.fromEntries(d.DETECTOR_KEYS.map((key) => [key, { enabled: true, sensitivity: 3 }])) };
     const cpu = minuteSeries(24 * 60, (ago) => (ago <= 5 ? 90 : 10));
@@ -477,6 +490,7 @@ test('runAll collects anomalies and states from every detector', () => {
         health: { runs: [run(5, [down('database')]), run(0, [down('database')])] },
         tablets: { devices: [{ device_id: 'a1', name: 'Lobby', seconds_ago: 840 }] },
         logs: { events: Array.from({ length: 7 }, (_, i) => event(1, 'error', `Fresh error ${i}`)), known: new Set(), historyHours: 48 },
+        path: pathOf([pathRun(5, 'down'), pathRun(0, 'down')]),
         quiet: false
     };
     const r = d.runAll(input, settings);
@@ -489,7 +503,8 @@ test('runAll collects anomalies and states from every detector', () => {
     assert.ok(fingerprints.includes('tablets:offline:a1'));
     assert.ok(fingerprints.includes('logs:burst:-'));
     assert.ok(fingerprints.some((f) => f.startsWith('logs:new:')));
-    assert.deepEqual(r.states, { spike: 'ok', timeOfDay: 'learning', drift: 'ok', disk: 'ok', services: 'ok', tablets: 'ok', logs: 'ok' });
+    assert.ok(fingerprints.includes('path:fault:start'));
+    assert.deepEqual(r.states, { spike: 'ok', timeOfDay: 'learning', drift: 'ok', disk: 'ok', services: 'ok', tablets: 'ok', logs: 'ok', path: 'ok' });
     assert.equal(r.notes.timeOfDay, 'CPU: Needs 3 days of samples for this hour (has 1)');
     assert.equal(r.notes.spike, undefined, 'nothing to say when a detector is fully working');
 });
@@ -499,25 +514,32 @@ test('runAll falls back to defaults when settings or input are missing', () => {
     assert.deepEqual(r.anomalies, []);
     for (const key of d.DETECTOR_KEYS) assert.equal(r.states[key], 'no-data', key);
     const bare = d.runAll(undefined, undefined);
-    assert.equal(Object.keys(bare.states).length, 7);
+    assert.equal(Object.keys(bare.states).length, 8);
+    assert.deepEqual(bare.held.filter((p) => p.startsWith('path')), ['path:'], 'no visitor path runs: open path incidents are held');
 });
 test('runAll says which incidents nothing looked at (held) and which belong to a switched-off detector (closed)', () => {
     const all = Object.fromEntries(d.DETECTOR_KEYS.map((key) => [key, { enabled: true, sensitivity: 3 }]));
     const twoRuns = { runs: [run(5, [ok('database'), ok('kiosk')]), run(0, [ok('database'), ok('kiosk')])] };
+    const path = pathOf([pathRun(5, 'ok'), pathRun(0, 'ok')]);
 
-    const normal = d.runAll({ now: NOW, health: twoRuns }, { detectors: all });
+    const normal = d.runAll({ now: NOW, health: twoRuns, path }, { detectors: all });
     assert.deepEqual(normal.held, []);
     assert.deepEqual(normal.closed, []);
 
-    const quiet = d.runAll({ now: NOW, health: twoRuns, quiet: true, tablets: { devices: [{ device_id: 'a1', name: 'Lobby', seconds_ago: 9999 }] } }, { detectors: all });
+    const quiet = d.runAll({ now: NOW, health: twoRuns, path, quiet: true, tablets: { devices: [{ device_id: 'a1', name: 'Lobby', seconds_ago: 9999 }] } }, { detectors: all });
     assert.deepEqual(quiet.held.sort(), ['services:down:kiosk', 'tablets:'], 'quiet hours: the kiosk check and the tablets are not looked at');
 
-    const fresh = d.runAll({ now: NOW, health: { runs: [run(0, [ok('database')])] } }, { detectors: all });
+    const fresh = d.runAll({ now: NOW, health: { runs: [run(0, [ok('database')])] }, path }, { detectors: all });
     assert.deepEqual(fresh.held, ['services:'], 'one health run is not enough to say a service is back');
 
-    const off = d.runAll({ now: NOW, health: twoRuns, hourSeries: { cpu: 'not a series' } }, { detectors: { ...all, spike: { enabled: false, sensitivity: 3 } } });
+    const off = d.runAll({ now: NOW, health: twoRuns, path, hourSeries: { cpu: 'not a series' } }, { detectors: { ...all, spike: { enabled: false, sensitivity: 3 } } });
     assert.deepEqual(off.closed, ['spike:']);
     assert.deepEqual(off.held, ['timeOfDay:'], 'a detector that failed keeps its incidents as they are');
+
+    const pathOff = d.runAll({ now: NOW, health: twoRuns, path: pathOf([pathRun(5, 'down'), pathRun(0, 'down')]) }, { detectors: { ...all, path: { enabled: false, sensitivity: 3 } } });
+    assert.deepEqual(pathOff.closed, ['path:'], 'switched off: its incidents close');
+    assert.equal(pathOff.states.path, 'off');
+    assert.ok(!pathOff.anomalies.some((a) => a.detector === 'path'));
 });
 
 test('runAll leaves the hardware readings to settle for 15 minutes after a start or a wake-up', () => {
@@ -556,7 +578,7 @@ test('tablets: only the time the kiosk has been watched counts, so a night in hi
     assert.equal(later.anomalies.length, 1);
 });
 
-test('levels() gives the settings page the real number behind each of the 5 sensitivity steps of all 7 detectors', () => {
+test('levels() gives the settings page the real number behind each of the 5 sensitivity steps of all 8 detectors', () => {
     const levels = d.levels();
     assert.deepEqual(Object.keys(levels), d.DETECTOR_KEYS);
     for (const [key, level] of Object.entries(levels)) {
@@ -570,5 +592,8 @@ test('levels() gives the settings page the real number behind each of the 5 sens
     assert.equal(levels.tablets.long[2], `${d.M[3]} minutes`);
     assert.equal(levels.logs.long[4], `${d.B[5]} errors`);
     assert.match(levels.spike.sentence, new RegExp(`CPU or GPU over ${d.FLOORS.cpu} %`));
+    assert.deepEqual(levels.path.short, ['4 in 3 min', '3 in 2 min', '2 in 1 min', '2 in 1 min', '2 in 30 s']);
+    assert.equal(levels.path.long[2], '2 checks in a row over at least 1 minute');
+    assert.equal(levels.path.long[4], '2 checks in a row over at least 30 seconds');
 });
 // <Jun Kai end>

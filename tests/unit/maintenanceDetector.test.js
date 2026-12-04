@@ -1,0 +1,143 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the faults of the visitor path check (backend/features/maintenance/detector.js), the rules behind the
+// 'path' detector of the anomaly detection. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { detectPath, STREAK, SPAN } = require('../../backend/features/maintenance/detector');
+const { MISSING_TABLE } = require('../../backend/features/maintenance/probes');
+
+const NOW = Date.parse('2026-12-05T06:40:00Z'); // 14:40 in Singapore
+const SECOND = 1000;
+const SUMMARY = { ok: 'fine', down: 'No answer: ECONNREFUSED', warn: 'The feedback form has no questions to show', skipped: 'Not checked: needs the database' };
+
+// one run secondsAgo before NOW; states: { start, db, questions, mail }, ok when left out
+function run(secondsAgo, states = {}, summaries = {}, trigger = 'timer') {
+    return {
+        at: new Date(NOW - secondsAgo * SECOND).toISOString(),
+        trigger,
+        steps: ['start', 'db', 'questions', 'mail'].map((key) => {
+            const state = states[key] || 'ok';
+            return { key, state, summary: summaries[key] || SUMMARY[state] };
+        })
+    };
+}
+const pathOf = (runs, intervalSeconds = 300) => ({ runs, intervalSeconds, lastRunAt: runs.length ? runs[runs.length - 1].at : null });
+const detect = (runs, extra = {}) => detectPath({ path: pathOf(runs), now: NOW, sensitivity: 3, ...extra });
+const prints = (result) => result.findings.map((f) => `path:fault:${f.step}`);
+const healthRun = (status) => ({ at: new Date(NOW).toISOString(), results: [{ key: 'kiosk', status: 'ok' }, { key: 'database', status, latencyMs: 3, summary: 'x' }] });
+
+test('no runs, a check that stopped running and a single run all hold the open path incidents', () => {
+    for (const empty of [detectPath(), detectPath({ path: null, now: NOW }), detectPath({ path: { runs: 'nope' }, now: NOW }), detect([])]) {
+        assert.deepEqual(empty, { findings: [], state: 'no-data', note: 'No visitor path check runs yet', held: ['path:'] });
+    }
+    // 3 intervals of 5 minutes plus 30 s
+    const stale = detect([run(1000, { start: 'down' }), run(931, { start: 'down' })]);
+    assert.equal(stale.state, 'no-data');
+    assert.match(stale.note, /has not run lately \(last at 14:24\)/);
+    assert.deepEqual(stale.held, ['path:']);
+    assert.deepEqual(stale.findings, []);
+    assert.equal(detect([run(1000, { start: 'down' }), run(929, { start: 'down' })]).state, 'ok', 'still fresh 929 s after the last run');
+
+    const learning = detect([run(0, { start: 'down' })]);
+    assert.equal(learning.state, 'learning');
+    assert.equal(learning.note, 'Needs 2 visitor path check runs (has 1)');
+    assert.deepEqual(learning.held, ['path:']);
+});
+
+test('two failed runs at least 60 s apart raise; two runs 10 s apart or an ok run between them do not', () => {
+    const r = detect([run(60, { start: 'down' }), run(0, { start: 'down' }, {}, 'button')]);
+    assert.equal(r.state, 'ok');
+    assert.deepEqual(r.held, []);
+    assert.equal(r.findings.length, 1, 'a timer run and a Check now run both count');
+    const [f] = r.findings;
+    assert.equal(f.step, 'start');
+    assert.equal(f.severity, 'critical');
+    assert.equal(f.title, 'Kiosk start screen not loading (2 checks in a row)');
+    assert.match(f.explanation, /2 times in a row since 14:39 \(Singapore time\)/);
+    assert.match(f.explanation, /Last answer: No answer: ECONNREFUSED/);
+    assert.deepEqual(f.evidence, { step: 'start', state: 'down', runs: 2, value: 2, unit: 'checks in a row', since: new Date(NOW - 60 * SECOND).toISOString(), summary: 'No answer: ECONNREFUSED' });
+
+    assert.deepEqual(detect([run(10, { start: 'down' }), run(0, { start: 'down' })]).findings, []);
+    assert.deepEqual(detect([run(120, { start: 'down' }), run(60), run(0, { start: 'down' })]).findings, []);
+    // the start screen's certificate warning only breaks a streak
+    assert.deepEqual(detect([run(120, { start: 'warn' }), run(0, { start: 'warn' })]).findings, []);
+
+    const long = 'x'.repeat(300);
+    const cut = detect([run(60, { start: 'down' }, { start: long }), run(0, { start: 'down' }, { start: long })]).findings[0];
+    assert.equal(cut.evidence.summary.length, 140);
+    assert.ok(cut.evidence.summary.endsWith('...'));
+});
+
+test('a skipped run in the middle neither breaks nor lengthens a streak', () => {
+    const across = detect([run(120, { questions: 'down' }), run(60, { questions: 'skipped' }), run(0, { questions: 'down' })]);
+    assert.deepEqual(prints(across), ['path:fault:questions']);
+    assert.equal(across.findings[0].evidence.runs, 2, 'the skipped run is not counted');
+
+    const short = detect([run(100, { questions: 'skipped' }), run(40, { questions: 'down' }), run(0, { questions: 'down' })]);
+    assert.deepEqual(short.findings, [], 'the span runs from the first to the last real run: 40 s');
+});
+
+test('a skipped latest run holds the questions incident instead of raising or closing it', () => {
+    const held = detect([run(120, { questions: 'down' }), run(60, { questions: 'down' }), run(0, { db: 'down', questions: 'skipped' })]);
+    assert.deepEqual(held.findings, []);
+    assert.deepEqual(held.held, ['path:fault:questions']);
+    assert.deepEqual(detect([run(60), run(0, { questions: 'skipped' })]).held, [], 'nothing to hold after a good run');
+});
+
+test('empty questions are one warning that turns critical under the same fingerprint', () => {
+    const warn = detect([run(60, { questions: 'warn' }), run(0, { questions: 'warn' })]);
+    assert.deepEqual(prints(warn), ['path:fault:questions']);
+    assert.equal(warn.findings[0].severity, 'warn');
+    assert.equal(warn.findings[0].title, 'Feedback questions not showing (2 checks in a row)');
+
+    const mixed = detect([run(120, { questions: 'warn' }), run(60, { questions: 'warn' }), run(0, { questions: 'down' })]);
+    assert.equal(mixed.findings[0].severity, 'warn', 'one failed run after the warnings is not critical yet');
+    assert.equal(mixed.findings[0].evidence.runs, 3);
+
+    const worse = detect([run(180, { questions: 'warn' }), run(120, { questions: 'warn' }), run(60, { questions: 'down' }), run(0, { questions: 'down' })]);
+    assert.deepEqual(prints(worse), ['path:fault:questions']);
+    assert.equal(worse.findings[0].severity, 'critical');
+    assert.equal(worse.findings[0].title, 'Feedback questions not loading (2 checks in a row)');
+});
+
+test('the database step stays quiet while the health check already reports the database down', () => {
+    const runs = [run(60, { db: 'down', questions: 'skipped' }), run(0, { db: 'down', questions: 'skipped' })];
+    assert.deepEqual(detect(runs, { health: [healthRun('down')] }).findings, []);
+    assert.deepEqual(detect(runs, { health: { runs: [healthRun('ok'), healthRun('down')] } }).findings, [], 'the latest health run decides');
+    const mailOnly = { at: new Date(NOW).toISOString(), results: [{ key: 'email', status: 'ok' }] };
+    assert.deepEqual(detect(runs, { health: [healthRun('down'), mailOnly] }).findings, [], 'a newer run without a database result changes nothing');
+    const raised = detect(runs, { health: [healthRun('ok')] });
+    assert.deepEqual(prints(raised), ['path:fault:db']);
+    assert.equal(raised.findings[0].severity, 'critical');
+    assert.equal(raised.findings[0].title, 'Feedback cannot be saved (2 checks in a row)');
+    assert.deepEqual(prints(detect(runs)), ['path:fault:db'], 'no health runs: the database step decides alone');
+});
+
+test('a missing check table is a warning that says to run the migration', () => {
+    const missing = detect([run(60, { db: 'warn' }, { db: MISSING_TABLE }), run(0, { db: 'warn' }, { db: MISSING_TABLE })]);
+    assert.deepEqual(prints(missing), ['path:fault:db']);
+    assert.equal(missing.findings[0].severity, 'warn');
+    assert.equal(missing.findings[0].title, 'Database table missing: run npm run db:migrate (2 checks in a row)');
+    assert.match(missing.findings[0].explanation, /Run npm run db:migrate/);
+    assert.deepEqual(detect([run(60, { db: 'warn' }, { db: 'odd' }), run(0, { db: 'warn' }, { db: 'odd' })]).findings, []);
+});
+
+test('mail never raises, however long it fails', () => {
+    const runs = [600, 480, 360, 240, 120, 0].map((ago, i) => run(ago, { mail: i % 2 ? 'down' : 'warn' }));
+    assert.deepEqual(detect(runs).findings, []);
+    assert.deepEqual(detect([600, 300, 0].map((ago) => run(ago, { mail: 'down' })), { sensitivity: 5 }).findings, []);
+});
+
+test('sensitivity changes only how many runs and how long: very low needs 4 runs over 3 minutes', () => {
+    assert.deepEqual(STREAK, { 1: 4, 2: 3, 3: 2, 4: 2, 5: 2 });
+    assert.deepEqual(SPAN, { 1: 180, 2: 120, 3: 60, 4: 60, 5: 30 });
+    const four = [run(180, { start: 'down' }), run(120, { start: 'down' }), run(60, { start: 'down' }), run(0, { start: 'down' })];
+    assert.deepEqual(prints(detect(four, { sensitivity: 1 })), ['path:fault:start']);
+    assert.deepEqual(detect(four.slice(1), { sensitivity: 1 }).findings, [], '3 runs are not enough at very low');
+    const quick = [run(30, { start: 'down' }), run(0, { start: 'down' })];
+    assert.deepEqual(prints(detect(quick, { sensitivity: 5 })), ['path:fault:start']);
+    assert.deepEqual(detect(quick, { sensitivity: undefined }).findings, [], 'the default is normal: 60 s');
+    for (const f of detect(four, { sensitivity: 1 }).findings) assert.ok(f.title.length <= 80);
+});
+// <Jun Kai end>
