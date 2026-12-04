@@ -46,6 +46,8 @@ Login, session timeout, navigation between the admin pages, the dashboard with i
 - Hardware usage graphs with statistical forecasting (no AI).
 - Policy-based hibernation, archive workflow, install and uninstall scripts, hide the email-pattern setting, set the sender address (see the archive, serverControl, email and parameters pages).
 
+**Dashboard** (since 4 Dec 2026 one board of widgets that each admin arranges, see docs/features/dashboard.md; the tabs below are gone, their cards are widgets now)
+
 **Dashboard, Visitors tab** (26 Nov 2026, Jun Kai; it replaces the old Visitors and Journey Passport tabs, so the Dashboard has three tabs: Overview, Visitors, System)
 
 - Four tiles: visitors who left feedback (from GET /api/admin/journey-passport), and of all feedback how much left an email, took a photo and was kept long term (from GET /api/admin/feedback-stats). The note under each says what it is counted against, for example "of 52 feedback".

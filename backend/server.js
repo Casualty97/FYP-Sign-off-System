@@ -427,6 +427,10 @@ setTreeDatabase(db);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/admin/health', healthRoutes);
 app.use('/api/health', healthPublicRoutes);
+// <Jun Kai start> the widgets each admin puts on the Dashboard (backend/features/dashboard)
+const dashboardRoutes = require('./features/dashboard/routes');
+app.use('/api/admin/dashboard', dashboardRoutes);
+// <Jun Kai end>
 // <Jun Kai start>
 app.use('/api/admin/hardware', hardwareRoutes);
 // <Jun Kai start>
