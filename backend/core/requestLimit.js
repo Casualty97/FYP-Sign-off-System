@@ -92,7 +92,15 @@ const resetChecks = rateLimit({
     limit: 40,
     message: answer('Too many tries from this address. Wait 15 minutes and try again.')
 });
+// Check now on the Maintenance page: each press runs the visitor path check once (a few seconds of requests and a
+// database write), so a held key or a script cannot keep it running
+const manualChecks = rateLimit({
+    ...common,
+    windowMs: 60 * 1000,
+    limit: 10,
+    message: answer('Too many checks from this address. Wait a minute and try again.')
+});
 // <Jun Kai end>
 
-module.exports = { EVERY_REQUEST, passwordChecks, heavyWork, kioskForms, visitorLookup, resetRequests, resetChecks };
+module.exports = { EVERY_REQUEST, passwordChecks, heavyWork, kioskForms, visitorLookup, resetRequests, resetChecks, manualChecks };
 // <Jun Kai end>

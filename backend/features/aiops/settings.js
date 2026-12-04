@@ -21,6 +21,8 @@ const DEFAULTS = {
     enabled: true,
     intervalSeconds: 60,
     healthEverySeconds: 300,
+    // <Jun Kai/> the visitor path check of the Maintenance page (features/maintenance/runner.js)
+    pathCheckEverySeconds: 300,
     retentionDays: 30,
     keepIncidentsDays: 90,
     quietHours: true,
@@ -53,6 +55,7 @@ const MODEL = /^[A-Za-z0-9._:/-]{1,80}$/;
 const LIMITS = {
     intervalSeconds: [30, 600],
     healthEverySeconds: [60, 3600],
+    pathCheckEverySeconds: [60, 3600],
     retentionDays: [1, 365],
     keepIncidentsDays: [7, 730],
     learnStreak: [2, 10],

@@ -1,0 +1,174 @@
+// Owner: Role 3, Jun Kai.
+// The visitor path check (server.js only): every pathCheckEverySeconds (AIOps settings, 5 minutes by default) the server
+// tries what a visitor's kiosk needs, in order: the start screen, a database write and read, the questions, and mail.
+// The last 24 hours of runs stay in memory for the Maintenance page. A run prints nothing and writes no audit row.
+// <Jun Kai start>
+const probes = require('./probes');
+const { slotsOf, SLOT_MS, SLOTS } = require('../health/history');
+
+const FIRST_RUN_DELAY_MS = 60 * 1000;
+const TIMER_MS = 30 * 1000;
+const KEEP_RUNS_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_EVERY_SECONDS = 300;
+// a step that has not finished well after its own 5 s limit counts as no answer
+const STEP_GUARD_MS = probes.STEP_TIMEOUT_MS + 1000;
+
+// in this order; a step whose part is down is skipped ("needs the database"), so it adds no second problem
+const STEPS = [
+    { key: 'start', label: 'Start screen', parts: ['server'], timed: true },
+    { key: 'db', label: 'Database', parts: ['database'], timed: true },
+    { key: 'questions', label: 'Questions', parts: ['server', 'database'], timed: true },
+    { key: 'mail', label: 'Mail', parts: ['mail'], timed: false }
+];
+const PART_NAME = { server: 'the start screen', database: 'the database', mail: 'mail' };
+const RANK = { ok: 0, unknown: 0, skipped: 0, warn: 1, down: 2 };
+
+const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 0) ? s : w), 'ok');
+
+// steps: { start, db, questions, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+    const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null };
+
+    const everySeconds = () => {
+        let value;
+        try { value = Number((getSettings() || {}).pathCheckEverySeconds); } catch { value = NaN; }
+        return Number.isFinite(value) && value > 0 ? value : DEFAULT_EVERY_SECONDS;
+    };
+    const dueAt = () => (state.lastStartAt === null ? state.firstAt : state.lastStartAt + everySeconds() * 1000);
+
+    function guarded(key) {
+        let timer;
+        const late = new Promise((resolve) => {
+            // not unref'd: it is cleared as soon as the step answers
+            timer = setTimeout(() => resolve({ state: 'down', ms: null, summary: `No answer in ${stepGuardMs / 1000} s`, detail: null }), stepGuardMs);
+        });
+        const step = Promise.resolve().then(() => state.steps[key]())
+            .catch((error) => ({ state: 'down', ms: null, summary: `The check itself failed: ${error.message}`, detail: null }));
+        return Promise.race([step, late]).finally(() => clearTimeout(timer));
+    }
+
+    async function doRun({ trigger, by }) {
+        const at = new Date(now()).toISOString();
+        const down = new Set();
+        const results = [];
+        for (const step of STEPS) {
+            const missing = step.parts.find((part) => down.has(part));
+            let r;
+            if (missing) r = { state: 'skipped', ms: null, summary: `Not checked: needs ${PART_NAME[missing]}`, detail: null };
+            else r = await guarded(step.key);
+            if (r.state === 'down') step.parts.forEach((part) => down.add(part));
+            results.push({ key: step.key, label: step.label, state: r.state, ms: Number.isFinite(r.ms) ? r.ms : null, summary: String(r.summary || ''), detail: r.detail === undefined ? null : r.detail });
+        }
+        const totalMs = results.filter((r, i) => STEPS[i].timed && r.ms !== null).reduce((sum, r) => sum + r.ms, 0);
+        const entry = { at, trigger, by: by || null, state: worst(results.map((r) => r.state)), totalMs, steps: results };
+        state.runs.push(entry);
+        const cutoff = now() - KEEP_RUNS_MS;
+        while (state.runs.length && Date.parse(state.runs[0].at) < cutoff) state.runs.shift();
+        return entry;
+    }
+
+    // a run that is still going is handed back instead of started again
+    function runNow({ trigger = 'button', by = null } = {}) {
+        if (!state.steps) return Promise.reject(new Error('the visitor path check has not started'));
+        if (!state.inFlight) {
+            state.lastStartAt = now();
+            state.inFlight = doRun({ trigger, by })
+                .catch((error) => {
+                    console.debug(`[maintenance] path check failed: ${error.message}`);
+                    return null;
+                })
+                .finally(() => { state.inFlight = null; });
+        }
+        return state.inFlight;
+    }
+
+    // the timer looks every 30 s whether a run is due, so a new interval in the settings applies within 30 s
+    function schedule() {
+        if (state.timer) clearTimeout(state.timer);
+        state.timer = setTimeout(tick, TIMER_MS);
+        if (state.timer.unref) state.timer.unref();
+    }
+    function tick() {
+        if (!state.inFlight && now() >= dueAt()) runNow({ trigger: 'timer' }).finally(schedule);
+        else schedule();
+    }
+
+    function start(nextSteps) {
+        if (state.started) return;
+        if (nextSteps) state.steps = nextSteps;
+        if (!state.steps) throw new Error('the visitor path check needs its steps');
+        state.started = true;
+        state.firstAt = now() + firstRunDelayMs;
+        schedule();
+        console.log(`[maintenance] visitor path check on: every ${everySeconds()} s, the first in ${Math.round(firstRunDelayMs / 1000)} s`);
+    }
+
+    function stop() {
+        if (state.timer) clearTimeout(state.timer);
+        state.timer = null;
+        state.started = false;
+    }
+
+    const lastRun = () => (state.runs.length ? state.runs[state.runs.length - 1] : null);
+
+    // ok, warn, down, or unknown when nothing was checked yet or the last run is older than 3 intervals
+    function status() {
+        const last = lastRun();
+        const every = everySeconds();
+        let current = 'unknown';
+        let note;
+        if (!state.started) note = 'The visitor path check is not running';
+        else if (!last) note = 'The first check has not run yet';
+        else if (now() - Date.parse(last.at) > 3 * every * 1000 + TIMER_MS) note = `Not checked since ${last.at}`;
+        else current = last.state;
+        return {
+            state: current,
+            note: note || null,
+            checking: !!state.inFlight,
+            everySeconds: every,
+            nextRunAt: state.started ? new Date(Math.max(dueAt(), now())).toISOString() : null,
+            lastRun: last,
+            // the faults come from the anomaly detection's incidents (next part); the list is here so the shape holds
+            faults: []
+        };
+    }
+
+    // for the page: the steps, and the last 24 hours in half-hour blocks like the System Health strips ('path' = the whole run)
+    function overview() {
+        const end = Math.ceil((now() + 1) / SLOT_MS) * SLOT_MS;
+        const from = end - SLOTS * SLOT_MS;
+        const rows = [];
+        for (const run of state.runs) {
+            const t = Date.parse(run.at);
+            rows.push({ key: 'path', t, status: run.state });
+            for (const step of run.steps) rows.push({ key: step.key, t, status: step.state });
+        }
+        return {
+            ...status(),
+            steps: STEPS.map(({ key, label, parts, timed }) => ({ key, label, parts, timed })),
+            runCount: state.runs.length,
+            strip: { from, slotMs: SLOT_MS, slots: SLOTS, checks: slotsOf(rows, { from }) }
+        };
+    }
+
+    return { start, stop, runNow, status, overview, lastRun, isStarted: () => state.started };
+}
+
+const runner = createRunner({ getSettings: () => require('../aiops/settings').read() });
+
+// server.js passes in how it listens; the steps then ask this server the way a kiosk would
+function startOnServer({ port, host, cert }) {
+    const request = probes.makeRequester({ port, host, cert });
+    const healthRecorder = require('../aiops/healthRecorder');
+    const openState = require('../serverControl/openState');
+    const db = require('../../core/db');
+    runner.start({
+        start: () => probes.startScreen({ request, openState: () => openState.current(), kioskCheck: healthRecorder.latest('kiosk') }),
+        db: () => probes.database({ pool: db.sidePool('maintenance', 1) }),
+        questions: () => probes.questions({ request }),
+        mail: () => probes.mail({ emailCheck: healthRecorder.latest('email') })
+    });
+}
+
+module.exports = { ...runner, startOnServer, createRunner, STEPS, FIRST_RUN_DELAY_MS, TIMER_MS, KEEP_RUNS_MS, DEFAULT_EVERY_SECONDS, STEP_GUARD_MS };
+// <Jun Kai end>

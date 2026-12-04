@@ -170,6 +170,8 @@ const visitorArchiveRoutes = require('./features/archive/visitorRoutes');
 const visitorArchiveScheduler = require('./features/archive/visitorScheduler');
 const aiopsRoutes = require('./features/aiops/routes');
 const aiopsEngine = require('./features/aiops/engine');
+const maintenanceRoutes = require('./features/maintenance/routes');
+const maintenanceRunner = require('./features/maintenance/runner');
 // <Jun Kai end>
 
 // Import QR code generation
@@ -441,6 +443,7 @@ app.use('/api/admin/email', emailAdminRoutes);
 // <Jun Kai end>
 app.use('/api/admin/visitor-archive', visitorArchiveRoutes);
 app.use('/api/admin/aiops', aiopsRoutes);
+app.use('/api/admin/maintenance', maintenanceRoutes);
 // <Jun Kai end>
 // <Jun Kai start> a forgotten admin password: a code and a link by email (backend/features/passwordReset). Open without a
 // sign-in, on this admin server only. The link starts with the PC's own address, never with the Host header.
@@ -728,6 +731,8 @@ function printServerInfo(isHttps) {
     hardwareSampler.start();
     aiopsEngine.start(); // anomaly detection: health recorder, log reader and the incident checks (System Health page)
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
+    // the visitor path check (Maintenance page) asks this server the way a kiosk would, on the address it listens on
+    maintenanceRunner.startOnServer({ port: PORT, host: bindHost, cert: sslOptions ? sslOptions.cert : null });
     // <Jun Kai end>
 }
 
