@@ -695,6 +695,9 @@ function showPage(pageName) {
         loadHealth();
         startHealthPolling();
     // <Jun Kai start>
+    } else if (pageName === 'maintenance') {
+        loadMaintenance();
+        startMaintenancePolling();
     } else if (pageName === 'incidents') {
         loadIncidentsPage();
         startIncidentsPolling();

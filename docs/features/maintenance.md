@@ -8,7 +8,8 @@
 - database/migrations/015_maintenance_probe.sql (the table the database step writes its test row into)
 - server.js mounts the routes at /api/admin/maintenance and starts the check after the anomaly detection starts. It also hands the anomaly detection a way to read the runs (runner.js pathInput), so the faults become incidents.
 - backend/features/aiops/detectors.js runs the fault rules as the detector "path", and frontend/admin/js/incidents.js shows the facts of a path incident on the System Health page
-- The Maintenance page itself comes in a later part. This part is the backend only.
+- frontend/admin/js/maintenance.js (the Maintenance page and the status button in the header) and maintenanceVerdict.js (the words and colours worked out from the status route, with no page parts in it, so the unit tests can try every case)
+- frontend/admin/admin.html (the sidebar item, the header button and the page), admin.css (the styles of the page), navigation.js (opening the page starts its refresh), core.js and init.js (the header button reads the status after sign in and after a reload)
 
 **What it does**
 
@@ -52,8 +53,25 @@ A step a visitor needs that keeps failing becomes a fault. The rules are in back
 
 The status route uses the same rules on the runs in memory and lists them as faults, at the level the detection learned from False alarm answers, the same level the incidents use. `alarms` is `on`, `detection-off` (Anomaly detection is switched off) or `detector-off` (its Visitor path check detector is switched off). When it is not `on` the list of faults is empty, because no incident opens either, but `state` still shows the last run, so a failed step never looks healthy. It has no System Health runs, so during a full database outage it still lists the database fault while the incident stays quiet.
 
+**The Maintenance page**
+
+The page is "Maintenance & Diagnostics" in the Monitoring group of the sidebar, above System Health. Every role that can sign in sees it and can press Check now, because a press only runs the check and changes no setting.
+
+- The header of the page has a pill with the state and the Check now button. While a run is going the button says Checking and cannot be pressed. When the server refuses a press (more than 10 in a minute, or the check has not started yet) the page shows the server's message and keeps the last state.
+- The band under it says in one sentence what a visitor meets now, for example "The start screen does not open.", then whether the fault is confirmed yet (or why it never opens an incident) and when the last and the next check are. For the database it promises nothing about an incident, because the System Health database incident can already cover the outage.
+- The map shows the parts of the kiosk as boxes. The four steps are numbered chips on the box they test: 1 Start screen on the kiosk server, 2 Saves and 3 Questions on the database and 4 Mail on email, each with its time or its failure. Tablets, Admin server and Local AI follow the System Health checks tablets, server and ollama. The server PC box shows CPU, memory, GPU and disk from the Hardware page's live route, and a click on it opens the Hardware page. Tree wall, Archive and Pledgeboard read the database, so they turn amber while the database step fails. The small box beside the tablets shows the time of steps 1 to 3 together, or the step that failed. The caption under the map says which step failed and which steps are fine, and pointing at a box explains what that box does.
+- Faults lists the faults of the status route. A click on a fault opens its incident on the Incidents page (the open incident called path:fault: plus the step), or the Incidents page itself when the incident cannot be found. All incidents opens the Incidents page. When the last check failed but the fault rules have not confirmed it yet (one failed check at the normal sensitivity), the empty list says so, instead of "No open faults" next to a red map.
+- Last 24 hours shows the whole run and each step in half hour blocks, with the same colours as the System Health strips.
+
+The colour comes from the last run only. Green needs a last run that passed and is not older than 3 intervals, so a failed step with the alarms switched off still shows red, and a check that stopped running shows grey with "No check since" and the time. A kiosk closed by Operating Hours is grey too, with the time it opens again.
+
+While the page is open it reads the hardware every 5 seconds, the status and the strips every 10 seconds and the System Health checks every 60 seconds. Each of the three can fail on its own. When the status cannot be read, the page says the server did not answer and tries again, and the boxes go back to grey instead of keeping old green.
+
+The header button next to Light/Dark shows the same state on every page, for example "All working" or "Fault: Database", and opens the page when clicked. It reads the status route after sign in, after a reload and then every 60 seconds while another page is open. A new fault makes its dot pulse once.
+
 **Tests**
 
+- tests/unit/maintenanceVerdict.test.js: the words and colours of the page (ok, fault, warning, closed by Operating Hours, never checked, stale, the server not answering, a run going), the alarm sentence, the chips with a skipped step, the boxes and their short words, the total and the caption.
 - tests/unit/maintenanceDetector.test.js: the fault rules (no data, a check that stopped running, learning, the streak and its time span, skipped runs, the held questions incident, a warning that turns critical, the database exception, the missing table, mail and the sensitivity steps).
 - tests/unit/aiopsDetectors.test.js and tests/unit/aiopsEngine.test.js: the path detector inside runAll (its state, the incident it opens, switched off) and the runs handed in by server.js.
 - tests/unit/maintenanceProbes.test.js: the steps against real local http and https servers (including a server with a different certificate, which is refused, and the redirect from /feedback to /feedback/), a fake database pool (missing table, no answer, refused, a row that cannot be read back) and the mail mapping.
@@ -63,5 +81,5 @@ The status route uses the same rules on the runs in memory and lists them as fau
 **Known issues**
 
 - The history is lost on a restart (memory only, by choice for this part).
-- The Maintenance page comes in the next part.
+- The incidents still open on the Incidents page. Showing them inside the Maintenance page comes in the next part.
 - Path incidents have no suggested action of their own yet, so the advice says there is nothing to do yet.

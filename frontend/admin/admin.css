@@ -10449,3 +10449,167 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
     .wg-gallery, .wg-toast, .wg-board, .wg-tip, .wg-tip.is-on { transition-duration: 0.01s; }
 }
 /* <Jun Kai end> */
+
+/* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the verdict, the map of the visitor path, the faults and
+   the last 24 hours, and the status button in the admin header. Colours follow the Dashboard board (--wg-*); a box is
+   neutral until a check says otherwise, and green only when it passed. */
+:root {
+    --mt-side-w: 336px;
+    --mt-n-h: 50px; --mt-n-ic: 28px; --mt-n-svg: 16px; --mt-tile-h: 56px; --mt-chip-h: 21px; --mt-chip-in: 10px; --mt-chip-f: 11px; --mt-chip-e: 9.5px;
+    --mt-chip-l: 3px; --mt-chip-r: 8.5px; --mt-chip-g: 4px; --mt-n-f: 13px; --mt-n-lh: 16px; --mt-l-f: 11.5px; --mt-l-lh: 14px;
+    --mt-hw-e: 10.5px; --mt-hw-b: 13px; --mt-hw-s: 9px; --mt-hw-i: 4px; --mt-tot-b: 15px; --mt-tot-s: 11px; --mt-tot-h: 50px; --mt-tot-w: 74px; --mt-lab-f: 10.5px; --mt-lab-h: 16px;
+    --mt-wa: 122px; --mt-wk: 156px; --mt-wt: 166px; --mt-wd: 134px; --mt-wo: 190px;
+    --mt-rail: color-mix(in srgb, var(--theme-text-color) 17%, transparent);
+    --mt-box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07);
+    /* the colours of the Hardware page */
+    --mt-hw-cpu: #1f6fd0; --mt-hw-mem: #14a88a; --mt-hw-gpu: #a0408f; --mt-hw-disk: #1e293b;
+}
+html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw-disk: #cbd5e1; }
+
+#maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-height: calc(100vh - 78px); padding: 30px 30px 14px; animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+.mt-card { box-sizing: border-box; border: 1px solid var(--l3-card-edge); border-radius: 20px; background: var(--l3-card); box-shadow: var(--l3-card-shadow); color: var(--wg-ink); }
+.mt-page h3 { margin: 0; font-size: 13.5px; font-weight: 650; line-height: 1.3; color: var(--wg-ink); }
+.mt-page svg { flex: 0 0 auto; }
+.mt-empty { margin: 4px 0 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
+
+.mt-header { align-items: center; gap: 18px; margin-bottom: 0; }
+.mt-title { min-width: 0; }
+.mt-header .mt-tagline { max-width: none; margin: 0 0 3px; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; color: var(--wg-blue); }
+.mt-header h2 { margin: 0; font-size: 23px; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
+.mt-header h2 .ui-info { margin-left: 9px; vertical-align: 3px; }
+.mt-head-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 10px; }
+.mt-pill { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); font-size: 13px; font-weight: 650; white-space: nowrap; transition: background 0.25s, color 0.25s; }
+.mt-pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.mt-pill[data-s="ok"], .mt-band[data-s="ok"] { --c: var(--wg-green); }
+.mt-pill[data-s="warn"], .mt-band[data-s="warn"] { --c: var(--wg-amber); }
+.mt-pill[data-s="fault"], .mt-band[data-s="fault"] { --c: var(--wg-red); }
+.mt-pill[data-s="checking"], .mt-band[data-s="checking"] { --c: var(--wg-blue); }
+.mt-pill[data-s="checking"] i { animation: mt-blink 0.9s ease-in-out infinite alternate; }
+@keyframes mt-blink { to { opacity: 0.25; } }
+#mt-check { min-width: 104px; justify-content: center; }
+
+.mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 12px; flex: 1; min-height: 0; }
+.mt-left, .mt-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+
+.mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 11px; height: 50px; padding: 0 12px 0 11px; transition: border-color 0.3s; }
+.mt-band[data-s="fault"] { border-color: color-mix(in srgb, var(--wg-red) 55%, transparent); }
+.mt-band[data-s="warn"] { border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
+.mt-band-ic { display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
+.mt-band-text { flex: 1; min-width: 0; }
+.mt-band-text strong { display: block; overflow: hidden; font-size: 14px; font-weight: 700; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
+.mt-band-text span { display: block; margin-top: 1px; overflow: hidden; font-size: 11.5px; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+
+/* the map: the parts of the kiosk as boxes, with the four steps of the visitor path on them as chips */
+.mt-path { display: flex; flex-direction: column; flex: 0 0 auto; padding: 10px 14px 9px; user-select: none; -webkit-user-select: none; }
+.mt-map { position: relative; height: clamp(290px, calc(100vh - 480px), 340px); }
+.mt-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mt-lines path { fill: none; stroke: var(--mt-rail); stroke-width: 2; stroke-linecap: round; }
+.mt-lines path.is-off { stroke-dasharray: 4 5; }
+.mt-frame { fill: var(--wg-well); stroke: color-mix(in srgb, var(--theme-text-color) 16%, transparent); stroke-width: 1.5; stroke-dasharray: 5 5; }
+.mt-pc-label { position: absolute; z-index: 1; left: 0; top: 0; padding: 0 7px; border-radius: 999px; background: var(--l3-card); font-size: var(--mt-lab-f); font-weight: 700; line-height: var(--mt-lab-h); letter-spacing: 0.07em; text-transform: uppercase; white-space: nowrap; color: var(--wg-soft); pointer-events: none; }
+.mt-map-title { position: absolute; z-index: 1; left: 0; top: -1px; }
+.mt-map-title span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-node { --c: var(--wg-graphite); --w: 140px; position: absolute; z-index: 2; left: 0; top: 0; display: grid; grid-template-columns: var(--mt-n-ic) minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; gap: 0 7px; box-sizing: border-box; width: var(--w); height: var(--mt-n-h); padding: 0 8px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); box-shadow: var(--mt-box-shadow); color: var(--wg-ink); font: inherit; text-align: left; cursor: default; transition: border-color 0.25s, box-shadow 0.25s; }
+.mt-node:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.mt-node.has-steps { padding-bottom: var(--mt-chip-in); }
+.mt-node[data-node="tablets"] { --w: var(--mt-wa); }
+.mt-node[data-node="admin"], .mt-node[data-node="kiosk"] { --w: var(--mt-wk); }
+.mt-node[data-node="ai"], .mt-node[data-node="database"], .mt-node[data-node="archive"] { --w: var(--mt-wd); }
+.mt-node[data-node="email"], .mt-node[data-node="tree"], .mt-node[data-node="pledge"] { --w: var(--mt-wo); }
+.mt-n-ic { position: relative; display: grid; place-items: center; grid-row: 1 / span 2; width: var(--mt-n-ic); height: var(--mt-n-ic); border-radius: calc(var(--mt-n-ic) / 3); background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
+.mt-n-ic svg { width: var(--mt-n-svg); height: var(--mt-n-svg); }
+.mt-node strong { align-self: end; min-width: 0; overflow: hidden; font-size: var(--mt-n-f); font-weight: 650; line-height: var(--mt-n-lh); white-space: nowrap; text-overflow: ellipsis; }
+.mt-n-line { align-self: start; min-width: 0; overflow: hidden; font-size: var(--mt-l-f); line-height: var(--mt-l-lh); white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-node[data-s="ok"] { --c: var(--wg-green); }
+.mt-node[data-s="warn"] { --c: var(--wg-amber); border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
+.mt-node[data-s="fail"] { --c: var(--wg-red); border-color: var(--wg-red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 16%, transparent); }
+.mt-node[data-s="fail"] .mt-n-line { font-weight: 650; color: var(--wg-red); }
+.mt-node.is-busy { --c: var(--wg-blue); border-color: color-mix(in srgb, var(--wg-blue) 65%, transparent); }
+.mt-node.is-busy .mt-n-ic::after { content: ""; position: absolute; inset: -3px; border: 2px solid color-mix(in srgb, var(--wg-blue) 24%, transparent); border-top-color: var(--wg-blue); border-radius: 50%; animation: mt-spin 0.7s linear infinite; }
+@keyframes mt-spin { to { transform: rotate(360deg); } }
+.mt-node.is-lit::after { content: ""; position: absolute; inset: -1px; border-radius: 12px; animation: mt-ring 0.75s ease-out; pointer-events: none; }
+@keyframes mt-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 60%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+/* the step chips hang half out of the bottom of their box, two of them one under the other */
+.mt-chips { position: absolute; z-index: 1; left: 0; top: calc(100% - var(--mt-chip-in)); display: flex; flex-direction: column; align-items: center; gap: var(--mt-chip-g); white-space: nowrap; }
+.mt-sc { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: var(--mt-chip-g); box-sizing: border-box; height: var(--mt-chip-h); padding: 0 var(--mt-chip-r) 0 var(--mt-chip-l); border: 1px solid color-mix(in srgb, var(--c) 34%, var(--theme-border-color)); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font-size: var(--mt-chip-f); line-height: 1; font-variant-numeric: tabular-nums; transition: border-color 0.25s; }
+.mt-sc em { display: grid; place-items: center; width: calc(var(--mt-chip-h) - 4px); height: calc(var(--mt-chip-h) - 4px); border-radius: 50%; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); font-style: normal; font-size: var(--mt-chip-e); font-weight: 800; }
+.mt-sc > span { font-weight: 600; }
+.mt-sc b { display: inline-flex; align-items: center; font-weight: 750; color: var(--c); }
+.mt-sc[data-s="idle"] b { font-weight: 600; color: var(--wg-soft); }
+.mt-sc[data-s="ok"] { --c: var(--wg-green); }
+.mt-sc[data-s="warn"] { --c: var(--wg-amber); border-color: var(--wg-amber); }
+.mt-sc[data-s="fail"] { --c: var(--wg-red); border-color: var(--wg-red); background: color-mix(in srgb, var(--wg-red) 9%, var(--theme-card-bg)); }
+.mt-sc[data-s="blocked"] { border-style: dashed; color: var(--wg-soft); }
+.mt-sc[data-s="closed"] > span { display: none; }
+.mt-sc[data-s="closed"] b { font-weight: 650; }
+.mt-sc.is-busy { --c: var(--wg-blue); border-color: color-mix(in srgb, var(--wg-blue) 60%, transparent); }
+.mt-sc.is-busy b { opacity: 0.35; }
+/* the server PC readings, 2 by 2, in the colours of the Hardware page */
+.mt-tile { grid-template-columns: 1fr 1fr; grid-template-rows: none; gap: 4px 8px; --w: var(--mt-wt); height: var(--mt-tile-h); padding: 0 7px; cursor: pointer; }
+.mt-tile[data-s="warn"] { border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
+.mt-tile[data-s="fail"] { border-color: var(--wg-red); }
+.mt-hw { --c: var(--mt-hw-cpu); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 3px; min-width: 0; }
+.mt-hw[data-k="mem"] { --c: var(--mt-hw-mem); }
+.mt-hw[data-k="gpu"] { --c: var(--mt-hw-gpu); }
+.mt-hw[data-k="disk"] { --c: var(--mt-hw-disk); }
+.mt-hw em { font-style: normal; font-size: var(--mt-hw-e); font-weight: 650; line-height: 1; color: var(--wg-soft); }
+.mt-hw b { font-size: var(--mt-hw-b); font-weight: 800; line-height: 1; color: var(--c); font-variant-numeric: tabular-nums; }
+.mt-hw b small { margin-left: 0.5px; font-size: var(--mt-hw-s); font-weight: 700; }
+.mt-hw i { grid-column: 1 / -1; height: var(--mt-hw-i); overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--c) 18%, transparent); }
+.mt-hw u { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--c); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.mt-total { --c: var(--wg-graphite); position: absolute; z-index: 1; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; min-width: var(--mt-tot-w); height: var(--mt-tot-h); padding: 0 9px; border-radius: 13px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
+.mt-total b { font-size: var(--mt-tot-b); font-weight: 800; line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mt-total span { font-size: var(--mt-tot-s); font-weight: 650; line-height: 1.2; white-space: nowrap; opacity: 0.85; }
+.mt-total[data-s="ok"] { --c: var(--wg-green); }
+.mt-total[data-s="warn"] { --c: var(--wg-amber); }
+.mt-total[data-s="fail"] { --c: var(--wg-red); }
+.mt-total[data-s="busy"] { --c: var(--wg-blue); }
+.mt-caption { min-height: 30px; margin: 0; font-size: 11.5px; line-height: 1.32; color: var(--wg-soft); text-wrap: pretty; }
+.mt-caption b { font-weight: 650; color: var(--wg-ink); }
+
+/* the side: the open faults, then the last 24 hours of each step */
+.mt-feed { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; padding: 10px 14px 6px; overflow: hidden; }
+.mt-feed-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.mt-feed-top .ui-link { margin-left: auto; padding: 0; font-size: 11.5px; white-space: nowrap; }
+.mt-feed-list { min-height: 0; overflow: auto; }
+.mt-row { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 0 8px; width: 100%; padding: 6px 0; border: 0; border-top: 1px solid var(--wg-line); background: none; color: var(--wg-ink); font: inherit; font-size: 12px; line-height: 1.35; text-align: left; cursor: pointer; }
+.mt-row:first-child { border-top: 0; }
+.mt-row:hover span { text-decoration: underline; }
+.mt-row:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.mt-row > i { width: 7px; height: 7px; margin: 5px 0 0 1px; border-radius: 50%; background: var(--wg-red); }
+.mt-row time { display: block; font-size: 10.5px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-strip { padding: 10px 14px 10px; }
+.mt-lane { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 6px; }
+.mt-lane > span { overflow: hidden; font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
+.mt-lane .health-hist { margin-top: 0; gap: 1px; }
+.mt-lane .health-hist span { height: 12px; }
+.mt-strip .health-hist-cap { margin-left: 100px; font-size: 10.5px; }
+
+/* the status of the visitor path in the admin header, on every page */
+.mt-status { --c: var(--wg-graphite); position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; height: 32px; padding: 0 12px 0 11px; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 999px; background: transparent; color: var(--l3-head-text); font: inherit; font-size: 12.5px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: border-color 0.25s, background 0.15s; }
+.mt-status[hidden] { display: none; }
+.mt-status:hover { background: rgba(148, 163, 184, 0.14); }
+.mt-status:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.mt-status > i { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--c); transition: background 0.25s; }
+.mt-status[data-s="ok"] { --c: var(--wg-green); }
+.mt-status[data-s="warn"] { --c: var(--wg-amber); border-color: color-mix(in srgb, var(--wg-amber) 55%, transparent); }
+.mt-status[data-s="fault"] { --c: var(--wg-red); border-color: color-mix(in srgb, var(--wg-red) 55%, transparent); }
+.mt-status.is-new > i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; animation: mt-status-ping 1.1s ease-out; }
+@keyframes mt-status-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--wg-red) 65%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
+.mt-status-tip { position: absolute; z-index: 5; right: 0; top: calc(100% + 8px); width: max-content; max-width: 320px; padding: 5px 9px; border-radius: 8px; background: var(--wg-tip); box-shadow: var(--wg-tip-shadow); color: var(--wg-tip-ink); font-size: 11.5px; font-weight: 600; line-height: 1.35; text-align: left; white-space: normal; opacity: 0; pointer-events: none; transform: translateY(-3px); transition: opacity 0.12s, transform 0.12s; }
+.mt-status:hover .mt-status-tip, .mt-status:focus-visible .mt-status-tip { opacity: 1; transform: none; }
+
+/* a narrow window: the side goes under the map, so the boxes of the map never run into each other */
+@media (max-width: 1340px) {
+    .mt-grid { grid-template-columns: minmax(0, 1fr); }
+    .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+}
+@media (min-height: 760px) {
+    #maintenance-page.mt-page.active, .mt-left, .mt-side { gap: 12px; }
+    .mt-band { height: 56px; }
+    .mt-path { padding: 13px 16px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after { animation: none; }
+}
+/* <Jun Kai end> */
