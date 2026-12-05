@@ -5,9 +5,10 @@
 // <Jun Kai start>
 const { MISSING_TABLE } = require('./probes');
 
-// failed runs in a row, and seconds from the first to the last of them, per sensitivity level
-const STREAK = { 1: 4, 2: 3, 3: 2, 4: 2, 5: 2 };
-const SPAN = { 1: 180, 2: 120, 3: 60, 4: 60, 5: 30 };
+// failed runs in a row, and seconds from the first to the last of them, per sensitivity level. High (4) takes 2 runs
+// with any gap, so a Check again right after a failed run confirms the fault; Very high (5) alarms at the first one
+const STREAK = { 1: 4, 2: 3, 3: 2, 4: 2, 5: 1 };
+const SPAN = { 1: 180, 2: 120, 3: 60, 4: 0, 5: 0 };
 const DEFAULT_EVERY_SECONDS = 300;
 const STALE_GRACE_MS = 30 * 1000;
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
@@ -78,13 +79,14 @@ function streakOf(list, states) {
 function finding(key, severity, title, means, streak, last) {
     const summary = cut(String(last.summary || ''), 140);
     const rule = RULES[key];
+    const one = streak.runs === 1; // Very high: the first failed run
     return {
         step: key,
         severity,
-        title: `${title} (${streak.runs} checks in a row)`,
-        explanation: `${rule.what} failed the visitor path check ${streak.runs} times in a row since ${sgtTime(streak.since)} (Singapore time). ${means}${summary ? ` Last answer: ${summary}` : ''}`,
+        title: `${title} (${one ? '1 failed check' : `${streak.runs} checks in a row`})`,
+        explanation: `${rule.what} failed the visitor path check ${one ? 'at' : `${streak.runs} times in a row since`} ${sgtTime(streak.since)} (Singapore time). ${means}${summary ? ` Last answer: ${summary}` : ''}`,
         // value: an open incident takes the new title and facts when the count goes up (incidents.js mergeIncident)
-        evidence: { step: key, state: last.state, runs: streak.runs, value: streak.runs, unit: 'checks in a row', since: new Date(streak.since).toISOString(), summary }
+        evidence: { step: key, state: last.state, runs: streak.runs, value: streak.runs, unit: one ? 'failed check' : 'checks in a row', since: new Date(streak.since).toISOString(), summary }
     };
 }
 

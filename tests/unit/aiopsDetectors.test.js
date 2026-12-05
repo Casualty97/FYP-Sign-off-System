@@ -592,8 +592,9 @@ test('levels() gives the settings page the real number behind each of the 5 sens
     assert.equal(levels.tablets.long[2], `${d.M[3]} minutes`);
     assert.equal(levels.logs.long[4], `${d.B[5]} errors`);
     assert.match(levels.spike.sentence, new RegExp(`CPU or GPU over ${d.FLOORS.cpu} %`));
-    assert.deepEqual(levels.path.short, ['4 in 3 min', '3 in 2 min', '2 in 1 min', '2 in 1 min', '2 in 30 s']);
+    assert.deepEqual(levels.path.short, ['4 in 3 min', '3 in 2 min', '2 in 1 min', '2 in a row', '1 check']);
     assert.equal(levels.path.long[2], '2 checks in a row over at least 1 minute');
-    assert.equal(levels.path.long[4], '2 checks in a row over at least 30 seconds');
+    assert.equal(levels.path.long[3], '2 checks in a row, even when Check again runs the second one at once');
+    assert.equal(levels.path.long[4], 'once (the first failed check)');
 });
 // <Jun Kai end>
