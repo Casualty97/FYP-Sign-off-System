@@ -1,0 +1,171 @@
+// <Jun Kai start> What the Maintenance page and the header dot say about the visitor path check. No page parts in
+// here, only words and states worked out from the status route, so the unit tests can try every case
+// (tests/unit/maintenanceVerdict.test.js). The colour comes from the last run only: green only when the run is fresh
+// and passed, never from the number of faults, so a failed step with the alarms off still shows red.
+const maintenanceVerdict = (() => {
+    const STEP = {
+        start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.', cap: 'the start screen does not open', part: 'the server' },
+        db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.', cap: 'the database gives no answer', part: 'the database' },
+        questions: { n: 3, label: 'Questions', chip: 'Questions', down: 'Not loading', look: 'No questions', fault: 'The feedback questions do not load.', warn: 'The feedback form has no questions to show.', cap: 'the feedback questions do not load' },
+        mail: { n: 4, label: 'Mail', chip: 'Mail', fault: 'The mail login fails.', warn: 'The mail login fails, so emails to visitors cannot be sent.', cap: 'the mail login fails' }
+    };
+    const ABOUT = {
+        start: 'The kiosk opens the start screen, the same page visitors see on the tablets.',
+        db: 'The kiosk saves a test record, reads it back and deletes it again. No visitor feedback is touched.',
+        questions: 'The kiosk loads the questions of the feedback form, the way a tablet does. They come from the database.',
+        mail: 'Sends visitors their email after feedback. This step reads what the System Health mail check saw when it last signed in. Not timed, because the email goes out after the visitor leaves.'
+    };
+    const toMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
+    const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+    const msText = (v) => (v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(2) + ' s');
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+    // today only the time, another day with its weekday in front
+    const when = (ms, now) => (new Date(ms).toDateString() === new Date(now).toDateString() ? clock(ms) : new Date(ms).toLocaleDateString('en-SG', { weekday: 'short' }) + ' ' + clock(ms));
+    function ago(ms, now) {
+        const mins = Math.round(Math.max(0, now - ms) / 60000);
+        if (mins < 1) return 'just now';
+        if (mins < 60) return mins + ' min ago';
+        return 'at ' + when(ms, now);
+    }
+    const list = (a) => (a.length < 2 ? String(a[0]) : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+    const stepsOf = (o) => (o && o.lastRun && Array.isArray(o.lastRun.steps) ? o.lastRun.steps : []);
+    const stepOf = (o, key) => stepsOf(o).find((x) => x && x.key === key) || null;
+    const closedNow = (o) => { const s = stepOf(o, 'start'); return !!(s && s.state === 'ok' && s.detail && s.detail.open === false); };
+    const opensAt = (o) => { const s = stepOf(o, 'start'), t = s && s.detail ? toMs(s.detail.opensAt) : NaN; return Number.isFinite(t) ? t : null; };
+    // the step the verdict is about: the first that failed, else the first that needs a look
+    const worstStep = (o) => stepsOf(o).find((x) => x.state === 'down') || stepsOf(o).find((x) => x.state === 'warn') || null;
+
+    function checkedPart(o, now) {
+        const at = toMs(o.lastRun.at), next = toMs(o.nextRunAt);
+        return 'Checked ' + ago(at, now) + (Number.isFinite(next) && next > now ? ', next check in ' + (next - now < 60000 ? 'under a minute' : plural(Math.round((next - now) / 60000), 'minute')) : '') + '.';
+    }
+    // whether the failed step opens an incident. Mail and a certificate warning never do; the database can already be an
+    // incident of the System Health check, so nothing is promised for it
+    function alarmPart(o, step) {
+        if (step.key === 'mail' || (step.key === 'start' && step.state === 'warn')) return 'This does not open an incident.';
+        if (o.alarms === 'detection-off') return 'Anomaly detection is off, so no incident opens.';
+        if (o.alarms === 'detector-off') return 'The Visitor path check alarm is off, so no incident opens.';
+        const fault = (o.faults || []).find((f) => f && f.step === step.key);
+        if (fault) return Number.isFinite(fault.runs) ? 'Confirmed after ' + plural(fault.runs, 'failed check') + '.' : 'Confirmed.';
+        return step.key === 'db' ? '' : 'Not confirmed yet.';
+    }
+
+    // s: ok, warn, fault, meant (closed on purpose), off (not known), or checking on top of ok, meant and off
+    function verdict(o, opts) {
+        const now = (opts && opts.now) || Date.now();
+        let v;
+        if (!o || (opts && opts.failed)) {
+            v = { s: 'off', pill: 'No answer', icon: 'alert', text: 'The server did not answer.', sub: (opts && opts.failedText) || 'The page tries again in a minute.', dot: 'Cannot reach the server' };
+        } else if (o.state === 'unknown' || !o.lastRun) {
+            const run = o.lastRun;
+            if (/not running/i.test(o.note || '')) v = { text: 'The visitor path check is not running.', sub: run ? 'Last check at ' + when(toMs(run.at), now) + '.' : 'It starts about a minute after the server starts.', dot: 'Not checked yet' };
+            else if (!run) v = { text: 'The first check has not run yet.', sub: 'Press Check now to run it.', dot: 'Not checked yet' };
+            else v = { text: 'No check since ' + when(toMs(run.at), now) + '.', sub: 'That check ' + ({ down: 'found a fault', warn: 'needed a look' }[run.state] || 'passed') + '. Press Check now to check again.', dot: 'Not checked lately' };
+            Object.assign(v, { s: 'off', pill: 'Not checked', icon: 'clock' });
+        } else if (o.state === 'down' || o.state === 'warn') {
+            const step = worstStep(o), info = step && STEP[step.key], down = o.state === 'down';
+            const text = info ? (step.state === 'down' ? info.fault : info.warn) : down ? 'The last check found a fault.' : 'The last check found something to look at.';
+            v = { s: down ? 'fault' : 'warn', pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
+        } else if (closedNow(o)) {
+            const at = opensAt(o);
+            v = { s: 'meant', pill: 'Closed', icon: 'clock', text: 'The kiosk is closed by Operating Hours.', sub: 'Visitors see the closed screen' + (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now), dot: 'Closed' };
+        } else {
+            v = { s: 'ok', pill: 'All working', icon: 'check', text: 'Everything a visitor needs is working.', sub: checkedPart(o, now) + (o.alarms && o.alarms !== 'on' ? ' Fault alarms are off.' : ''), dot: 'All working' };
+        }
+        v.base = v.s;
+        // a check going on never covers a fault or a warning
+        if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Walking the visitor path now.' });
+        return v;
+    }
+
+    // the chips on the map: one for each step, in order
+    function chips(o) {
+        return Object.keys(STEP).map((key) => {
+            const info = STEP[key], st = stepOf(o, key), out = { key, n: info.n, label: info.chip };
+            if (!st) return Object.assign(out, { s: 'idle', b: 'Not checked', title: 'Step ' + info.n + ', ' + info.label.toLowerCase() + ': not checked yet' });
+            const say = (b, s) => Object.assign(out, { s, b, title: 'Step ' + info.n + ', ' + info.label.toLowerCase() + ': ' + st.summary });
+            if (st.state === 'down') return say('Failed', 'fail');
+            if (st.state === 'warn') return say('Needs a look', 'warn');
+            if (st.state === 'skipped') return say('', 'blocked');
+            if (st.state === 'unknown') return say(/not set up/i.test(st.summary) ? 'Not set up' : 'Not checked', 'idle');
+            if (key === 'start' && closedNow(o)) return say('Closed by Operating Hours', 'closed');
+            if (key === 'mail') return say('Ready', 'ok');
+            return say(Number.isFinite(st.ms) ? msText(st.ms) : 'Passed', 'ok');
+        });
+    }
+
+    // the boxes: the ones with steps follow the run, the others the System Health checks (mail there can disagree, so
+    // the Email box follows its step only)
+    const TONE = { ok: 'ok', warn: 'warn', down: 'fail' };
+    function nodes(o, checks) {
+        const health = {};
+        (Array.isArray(checks) ? checks : []).forEach((c) => { if (c && c.key) health[c.key] = c; });
+        const fromHealth = (key, words) => {
+            const c = health[key];
+            if (!c) return { s: 'idle', line: 'Not checked', title: '' };
+            return { s: TONE[c.status] || 'idle', line: words[c.status] || 'Unknown', title: c.summary || '' };
+        };
+        const out = {
+            tablets: fromHealth('tablets', { ok: 'Online', warn: 'None online', down: 'Offline', off: 'Switched off' }),
+            admin: fromHealth('server', { ok: 'Running', warn: 'Needs a look', down: 'In trouble' }),
+            ai: fromHealth('ollama', { ok: 'Ready', warn: 'Needs a look', down: 'Not running', off: 'Switched off' }),
+            pc: fromHealth('disk', {})
+        };
+        const faults = o && Array.isArray(o.faults) ? o.faults.length : 0;
+        if (faults) out.admin.line = plural(faults, 'fault') + ' open';
+        const pick = (keys) => keys.map((k) => stepOf(o, k)).filter(Boolean);
+        const stepBox = (keys, okLine) => {
+            const st = pick(keys), bad = st.find((x) => x.state === 'down') || st.find((x) => x.state === 'warn');
+            // a short word in the box, the whole sentence of the server when the mouse is on it
+            if (bad) return { s: bad.state === 'down' ? 'fail' : 'warn', line: STEP[bad.key] ? STEP[bad.key][bad.state === 'down' ? 'down' : 'look'] : 'Needs a look', title: bad.summary };
+            if (st.length && st.every((x) => x.state === 'ok')) return { s: 'ok', line: okLine, title: '' };
+            return { s: 'idle', line: 'Not checked', title: '' };
+        };
+        out.kiosk = stepBox(['start'], 'Open now');
+        if (out.kiosk.s === 'ok' && closedNow(o)) { const at = opensAt(o); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, Date.now()) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, Date.now()) : 'Closed by Operating Hours' }; }
+        out.database = stepBox(['db', 'questions'], 'Running');
+        const mail = stepOf(o, 'mail');
+        out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
+        // these read the database, so while it is down they cannot work either
+        const db = stepOf(o, 'db'), dbDown = !!(db && db.state === 'down');
+        out.tree = dbDown ? { s: 'warn', line: 'Leaves cannot load', title: '' } : { s: 'idle', line: 'Shows the leaves', title: '' };
+        out.archive = dbDown ? { s: 'warn', line: 'Cannot open', title: '' } : { s: 'idle', line: 'Keeps old data', title: '' };
+        out.pledge = dbDown ? { s: 'warn', line: 'Pledges cannot load', title: '' } : { s: 'idle', line: 'Shows the pledges', title: '' };
+        return out;
+    }
+
+    // the small box beside the tablets: the time of steps 1 to 3, or the step that failed
+    function total(o, checking) {
+        if (checking) return { s: 'busy', b: 'Checking', small: 'now' };
+        if (!o || !o.lastRun) return { s: 'idle', b: 'No check', small: 'yet' };
+        const step = worstStep(o);
+        if (step && step.state === 'down') return { s: 'fail', b: 'Step ' + STEP[step.key].n, small: 'failed' };
+        if (step) return { s: 'warn', b: 'Step ' + STEP[step.key].n, small: 'needs a look' };
+        if (closedNow(o)) return { s: 'closed', b: 'Closed', small: 'Operating Hours' };
+        const ms = stepsOf(o).reduce((sum, x) => sum + (Number.isFinite(x.ms) ? x.ms : 0), 0);
+        return { s: 'ok', b: msText(ms), small: 'steps 1 to 3' };
+    }
+
+    // the sentence under the map: what the pointed box does, what failed, or what the check does
+    function caption(o, hover, about) {
+        if (hover) {
+            const keys = hover.steps || [];
+            if (keys.length) return '<b>' + (keys.length > 1 ? 'Steps ' : 'Step ') + list(keys.map((k) => STEP[k].n)) + ' on ' + hover.name + '.</b> ' + keys.map((k) => ABOUT[k]).join(' ');
+            return '<b>' + hover.name + '.</b> ' + (about || '');
+        }
+        if (o && o.checking) return '<b>Checking the visitor path now.</b> Each step is tried in turn.';
+        const steps = stepsOf(o), failed = steps.find((x) => x.state === 'down');
+        if (failed && STEP[failed.key]) {
+            const off = steps.filter((x) => x.state === 'skipped').map((x) => STEP[x.key].n), fine = steps.filter((x) => x.state === 'ok').map((x) => STEP[x.key].n);
+            return '<b>Step ' + STEP[failed.key].n + ' failed: ' + STEP[failed.key].cap + '.</b>' +
+                (off.length ? ' Step' + (off.length > 1 ? 's ' : ' ') + list(off) + (off.length > 1 ? ' were' : ' was') + ' not checked, because ' + (off.length > 1 ? 'they need ' : 'it needs ') + (STEP[failed.key].part || 'that part') + '.' : '') +
+                (fine.length ? ' Step' + (fine.length > 1 ? 's ' : ' ') + list(fine) + (fine.length > 1 ? ' are fine.' : ' is fine.') : '');
+        }
+        if (closedNow(o)) return '<b>Step 1 found the kiosk closed by Operating Hours,</b> so visitors see the closed screen. The page itself still loads, so the other steps were checked too.';
+        const mins = o && o.everySeconds ? Math.round(o.everySeconds / 60) : 0;
+        return (mins ? 'Every ' + plural(mins, 'minute') + ', and when you press Check now,' : 'When you press Check now,') + ' the kiosk tries the four things a visitor needs and times steps 1 to 3. It never creates real feedback or sends emails to visitors.';
+    }
+
+    return { STEP, ABOUT, verdict, chips, nodes, total, caption, msText, when };
+})();
+// <Jun Kai end>
