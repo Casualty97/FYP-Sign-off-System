@@ -177,4 +177,17 @@ test('the total and the caption', () => {
     assert.equal(mv.caption(overview(), { name: 'Pledgeboard', steps: [] }, 'The pledge screen.'), '<b>Pledgeboard.</b> The pledge screen.');
     assert.equal(mv.msText(1500), '1.50 s');
 });
+
+test('the note under an empty Faults list never says "No open faults" next to a failed check', () => {
+    const dbDown = withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' });
+    assert.match(mv.faultsNote(overview({ state: 'down', steps: dbDown })), /^The last check failed, but it is not confirmed yet\./);
+    assert.match(mv.faultsNote(overview({ state: 'warn', steps: withStep('questions', { state: 'warn', summary: 'No questions' }) })), /^The last check needed a look, but it is not confirmed yet\./);
+    assert.match(mv.faultsNote(overview({ state: 'warn', steps: withStep('start', { state: 'warn', summary: 'Certificate failed' }) })), /never opens an incident/);
+    assert.match(mv.faultsNote(overview({ state: 'down', steps: withStep('mail', { state: 'down', summary: 'Login failed' }) })), /never opens an incident/);
+    assert.match(mv.faultsNote(overview({ state: 'down', steps: dbDown, alarms: 'detector-off' })), /alarm is switched off/);
+    assert.match(mv.faultsNote(overview({ alarms: 'detection-off' })), /Anomaly detection is switched off/);
+    assert.equal(mv.faultsNote(overview()), 'No open faults on the visitor path.');
+    assert.equal(mv.faultsNote(overview({ state: 'unknown', note: 'Not checked since x' })), 'No open faults on the visitor path.');
+    assert.equal(mv.faultsNote(null), 'Faults show here once the page has the last check.');
+});
 // <Jun Kai end>

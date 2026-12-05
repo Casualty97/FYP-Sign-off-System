@@ -166,6 +166,17 @@ const maintenanceVerdict = (() => {
         return (mins ? 'Every ' + plural(mins, 'minute') + ', and when you press Check now,' : 'When you press Check now,') + ' the kiosk tries the four things a visitor needs and times steps 1 to 3. It never creates real feedback or sends emails to visitors.';
     }
 
-    return { STEP, ABOUT, verdict, chips, nodes, total, caption, msText, when };
+    // the words under Faults when the list is empty, so one failed check never sits next to "No open faults"
+    function faultsNote(o) {
+        if (!o) return 'Faults show here once the page has the last check.';
+        if (o.alarms === 'detection-off') return 'Fault alarms are off because Anomaly detection is switched off, so no incident opens. The map still shows each check.';
+        if (o.alarms === 'detector-off') return 'The Visitor path check alarm is switched off in the detection settings, so no incident opens. The map still shows each check.';
+        const step = (o.state === 'down' || o.state === 'warn') && worstStep(o);
+        if (step && (step.key === 'mail' || (step.key === 'start' && step.state === 'warn'))) return 'The last check found something that never opens an incident, so it is not listed here. The map shows it.';
+        if (step) return 'The last check ' + (step.state === 'down' ? 'failed' : 'needed a look') + ', but it is not confirmed yet. It is listed here once the next checks find it too.';
+        return 'No open faults on the visitor path.';
+    }
+
+    return { STEP, ABOUT, verdict, chips, nodes, total, caption, faultsNote, msText, when };
 })();
 // <Jun Kai end>

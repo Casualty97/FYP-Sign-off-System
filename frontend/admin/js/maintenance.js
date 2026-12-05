@@ -195,12 +195,8 @@ function mtPaintFaults(o) {
             const since = Date.parse(f.since), runs = Number.isFinite(f.runs) ? ', ' + f.runs + ' failed check' + (f.runs === 1 ? '' : 's') : '';
             return '<button type="button" class="mt-row" data-kind="bad" data-step="' + escapeHtml(f.step) + '"><i></i><span>' + escapeHtml(f.title) + '<time>' + (Number.isFinite(since) ? 'Since ' + maintenanceVerdict.when(since, Date.now()) : 'Open') + runs + '. Click to open the incident.</time></span></button>';
         }).join('');
-    } else if (o && o.alarms === 'detection-off') {
-        html = '<p class="mt-empty">Fault alarms are off because Anomaly detection is switched off, so no incident opens. The map still shows each check.</p>';
-    } else if (o && o.alarms === 'detector-off') {
-        html = '<p class="mt-empty">The Visitor path check alarm is switched off in the detection settings, so no incident opens. The map still shows each check.</p>';
     } else {
-        html = '<p class="mt-empty">' + (o ? 'No open faults on the visitor path.' : 'Faults show here once the page has the last check.') + '</p>';
+        html = '<p class="mt-empty">' + maintenanceVerdict.faultsNote(o) + '</p>';
     }
     if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
 }
