@@ -320,7 +320,7 @@ test('nothing runs while anomaly detection is off, and the settings are read aga
     const { engine, store, settings, calls, plant } = setup({ enabled: false });
     plant(anomaly());
     const result = await engine.tick();
-    assert.deepEqual(result, { skipped: 'disabled', at: at(0), anomalies: 0, opened: 0, merged: 0, resolved: 0, states: {}, notes: {} });
+    assert.deepEqual(result, { skipped: 'disabled', at: at(0), anomalies: 0, opened: 0, merged: 0, resolved: 0, quiet: 0, states: {}, notes: {} });
     assert.deepEqual(calls, { load: 0, detect: 0 });
     assert.equal((await store.list({ status: 'all' })).length, 0);
 
@@ -574,6 +574,11 @@ test('sqlStore writes Dates and JSON strings and reads ISO strings and objects b
     assert.equal(since.params[0], 'spike:cpu:-');
     assert.equal(since.params[1].getTime(), START);
 
+    assert.equal((await store.listQuiet(START)).length, 1);
+    const quietQuery = calls.pop();
+    assert.match(quietQuery.sql, /WHERE status = 'resolved' AND last_seen_at >= \? AND verdict = 'false-alarm' ORDER BY last_seen_at DESC, id DESC LIMIT \?$/);
+    assert.deepEqual([quietQuery.params[0].getTime(), quietQuery.params[1]], [START, 500]);
+
     assert.equal((await store.list({ status: 'all', limit: 9999 })).length, 2);
     const resolvedQuery = calls.pop();
     const openQuery = calls.pop();
@@ -659,5 +664,141 @@ test('an outage soon after another reopens it, an open one is closed, and the sa
     const closed = await live.store.get(open.id);
     assert.deepEqual([closed.status, closed.occurrences, closed.opened_at, closed.resolved_at, closed.title], ['resolved', 2, at(0), at(5 * MINUTE), 'Database down for 4 minutes']);
     assert.equal((await live.store.events(open.id)).at(-1).detail.reason, 'database-back');
+});
+
+// with no intervalSeconds in the test settings: 10 minutes of clearAfterMinutes plus two checks of 60 seconds
+const QUIET_MS = 12 * MINUTE;
+
+test('a false alarm on an open incident closes it, and its fault stays quiet while it keeps coming back', async () => {
+    const { engine, store, plant, advance, audits } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [opened] = await store.list();
+    advance(MINUTE);
+    const marked = await engine.setVerdict(opened.id, 'false-alarm', 'systemadmin');
+    assert.deepEqual([marked.status, marked.resolved_by, marked.resolved_at, marked.resolve_note, marked.verdict], ['resolved', 'systemadmin', at(MINUTE), null, 'false-alarm']);
+    assert.deepEqual((await store.events(opened.id)).slice(1).map((e) => [e.type, e.detail]), [
+        ['verdict', { by: 'systemadmin', verdict: 'false-alarm' }],
+        ['resolved', { by: 'systemadmin', reason: 'false-alarm' }]
+    ]);
+    assert.deepEqual(audits.map((a) => a.action), ['AIOPS_INCIDENT_VERDICT', 'AIOPS_INCIDENT_RESOLVE']);
+    assert.deepEqual(engine.quiet(), { 'spike:cpu:-': { id: opened.id, by: 'systemadmin', at: at(MINUTE) } });
+
+    // still there an hour later, past the 30 minute cooldown: no incident opens and the timeline stays as it is
+    for (let i = 0; i < 60; i++) {
+        advance(MINUTE);
+        const result = await engine.tick();
+        assert.deepEqual([result.opened, result.merged, result.quiet], [0, 0, 1]);
+    }
+    assert.equal((await store.list({ status: 'all' })).length, 1);
+    assert.equal((await store.events(opened.id)).length, 3);
+    const row = await store.get(opened.id);
+    assert.deepEqual([row.status, row.last_seen_at, row.occurrences], ['resolved', at(61 * MINUTE), 1]);
+    assert.deepEqual(Object.keys(engine.quiet()), ['spike:cpu:-']);
+});
+
+test('a false alarm fault that gets worse opens a new incident and the marked one is never reopened', async () => {
+    const { engine, store, plant, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    advance(MINUTE);
+    plant(anomaly({ severity: 'critical' }));
+    const result = await engine.tick();
+    assert.deepEqual([result.opened, result.quiet], [1, 0]);
+    const open = await store.list({ status: 'open' });
+    assert.equal(open.length, 1);
+    assert.notEqual(open[0].id, first.id);
+    assert.deepEqual([open[0].severity, open[0].verdict], ['critical', null]);
+    assert.deepEqual([(await store.get(first.id)).status, (await store.get(first.id)).verdict], ['resolved', 'false-alarm']);
+    assert.deepEqual(engine.quiet(), {}, 'the open incident takes over from the false alarm');
+    advance(MINUTE);
+    assert.deepEqual(await engine.tick().then((r) => [r.merged, r.quiet]), [1, 0]);
+});
+
+test('after the quiet ends the fault opens a new incident, even inside the cooldown', async () => {
+    const { engine, store, plant, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    plant();
+    advance(11 * MINUTE);
+    plant(anomaly());
+    assert.equal((await engine.tick()).quiet, 1, 'back after 11 minutes: still quiet');
+    plant();
+    advance(QUIET_MS + 1000);
+    await engine.tick();
+    assert.deepEqual(engine.quiet(), {});
+    plant(anomaly());
+    advance(MINUTE);
+    const result = await engine.tick();
+    assert.deepEqual([result.opened, result.quiet], [1, 0]);
+    const open = await store.list({ status: 'open' });
+    assert.notEqual(open[0].id, first.id, 'a new incident, though the false alarm closed 25 minutes ago');
+    assert.equal(open[0].verdict, null);
+    assert.equal((await store.get(first.id)).verdict, 'false-alarm');
+});
+
+test('a false alarm changed to another verdict ends the quiet, and the fault reopens the incident', async () => {
+    const { engine, store, plant, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    advance(MINUTE);
+    assert.equal((await engine.tick()).quiet, 1);
+    const changed = await engine.setVerdict(first.id, 'correct', 'systemadmin');
+    assert.equal(changed.status, 'resolved', 'a verdict other than false alarm never opens or closes anything');
+    assert.deepEqual(engine.quiet(), {});
+    advance(MINUTE);
+    const result = await engine.tick();
+    assert.deepEqual([result.opened, result.quiet], [1, 0]);
+    const reopened = await store.get(first.id);
+    assert.deepEqual([reopened.status, reopened.verdict], ['open', 'correct']);
+});
+
+test('a held false alarm stays quiet while nothing looks at it, a lapsed one leaves the quiet list', async () => {
+    const { engine, store, plant, also, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    plant();
+    also({ held: ['spike:'] });
+    for (let i = 0; i < 30; i++) { advance(MINUTE); await engine.tick(); }
+    assert.ok(engine.quiet()['spike:cpu:-'], 'held for half an hour, still quiet');
+    also({});
+    plant(anomaly());
+    advance(MINUTE);
+    assert.equal((await engine.tick()).quiet, 1);
+    assert.equal((await store.list({ status: 'all' })).length, 1);
+    plant();
+    advance(QUIET_MS + 1000);
+    await engine.tick();
+    assert.deepEqual(engine.quiet(), {}, 'not seen and not held: the quiet ends');
+});
+
+test('a false alarm on a test incident closes it but never keeps a fault quiet', async () => {
+    const { engine } = setup();
+    const opened = await engine.openTest('systemadmin');
+    const marked = await engine.setVerdict(opened.id, 'false-alarm', 'systemadmin');
+    assert.deepEqual([marked.status, marked.verdict], ['resolved', 'false-alarm']);
+    assert.deepEqual(engine.quiet(), {});
+    await engine.tick();
+    assert.deepEqual(engine.quiet(), {});
+});
+
+test('a database outage after a false alarm on the database incident is saved the way it always was', async () => {
+    const s = setup();
+    const id = await s.engine.recordOutage({ since: START, until: START + 4 * MINUTE, lastFailedAt: START + 3 * MINUTE, failures: 4, endKnown: true });
+    s.advance(5 * MINUTE);
+    await s.engine.setVerdict(id, 'false-alarm', 'systemadmin');
+    assert.deepEqual((await s.store.events(id)).map((e) => e.type), ['opened', 'resolved', 'verdict'], 'closed already: only the verdict is added');
+    assert.equal(await s.engine.recordOutage({ since: START + 14 * MINUTE, until: START + 20 * MINUTE, lastFailedAt: START + 19 * MINUTE, failures: 6, endKnown: true }), id);
+    const row = await s.store.get(id);
+    assert.deepEqual([row.status, row.occurrences, row.verdict, row.resolved_at], ['resolved', 2, 'false-alarm', at(20 * MINUTE)]);
+    assert.deepEqual((await s.store.events(id)).slice(3).map((e) => [e.type, e.detail.past || e.detail.reason]), [['reopened', true], ['resolved', 'database-back']]);
 });
 // <Jun Kai end>

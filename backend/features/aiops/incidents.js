@@ -169,10 +169,17 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     const startsWithAny = (prefixes, fingerprint) => prefixes.some((prefix) => typeof prefix === 'string' && prefix !== '' && String(fingerprint).startsWith(prefix));
 
+    // A false alarm stays quiet: while the same fault keeps coming back (seen within clearAfterMinutes plus two
+    // checks), no incident opens for it. Worse than the marked severity, or after the quiet ends, a new one opens.
+    const quiet = new Map(); // fingerprint -> { id, by, at } of the quiet incident, for the Maintenance page
+    const quietSince = (current, at) => ms(at) - minutesToMs(current.clearAfterMinutes, 10)
+        - 2 * 1000 * (Number(current.intervalSeconds) > 0 ? Number(current.intervalSeconds) : 60);
+    const quietEntry = (row) => ({ id: row.id, by: row.verdict_by || null, at: iso(row.verdict_at) });
+
     async function runTick() {
         const current = readSettings() || {};
         const at = iso(now());
-        const result = { skipped: null, at, anomalies: 0, opened: 0, merged: 0, resolved: 0, states: {}, notes: {} };
+        const result = { skipped: null, at, anomalies: 0, opened: 0, merged: 0, resolved: 0, quiet: 0, states: {}, notes: {} };
         if (current.enabled === false) return { ...result, skipped: 'disabled' };
         const input = await load();
         const detected = (await runDetect(input, current)) || {};
@@ -187,6 +194,11 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         const open = await store.listOpen();
         const openByFingerprint = new Map(open.map((incident) => [incident.fingerprint, incident]));
         const cooldownMs = minutesToMs(current.cooldownMinutes, 30);
+        const quietByFingerprint = new Map(); // the newest quiet false alarm per fingerprint
+        for (const row of await store.listQuiet(quietSince(current, at))) {
+            if (!isTest(row) && !quietByFingerprint.has(row.fingerprint)) quietByFingerprint.set(row.fingerprint, row);
+        }
+        const openedNow = new Set();
         for (const anomaly of wanted.values()) {
             const existing = openByFingerprint.get(anomaly.fingerprint);
             if (existing) {
@@ -194,9 +206,17 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
                 result.merged++;
                 continue;
             }
+            const marked = quietByFingerprint.get(anomaly.fingerprint);
+            if (marked && rank(anomaly.severity) <= rank(marked.severity)) {
+                await store.update(marked.id, { last_seen_at: at });
+                result.quiet++;
+                continue;
+            }
             const earlier = cooldownMs > 0 ? await store.findResolvedSince(anomaly.fingerprint, ms(at) - cooldownMs) : null;
-            if (earlier) await reopenIncident(earlier, anomaly, at);
+            // a false alarm is never reopened: its verdict would sit on a new problem
+            if (earlier && earlier.verdict !== 'false-alarm') await reopenIncident(earlier, anomaly, at);
             else await openIncident(anomaly, at);
+            openedNow.add(anomaly.fingerprint);
             result.opened++;
         }
         const clearMs = minutesToMs(current.clearAfterMinutes, 10);
@@ -204,6 +224,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // they stay as they are; closed: their detector is switched off, so they are closed at once
         const held = Array.isArray(detected.held) ? detected.held : [];
         const closed = Array.isArray(detected.closed) ? detected.closed : [];
+        quiet.clear();
+        for (const [fingerprint, row] of quietByFingerprint) {
+            if (openByFingerprint.has(fingerprint) || openedNow.has(fingerprint)) continue;
+            // a held false alarm stays quiet, like a held incident stays open
+            if (!wanted.has(fingerprint) && startsWithAny(held, fingerprint)) await store.update(row.id, { last_seen_at: at });
+            quiet.set(fingerprint, quietEntry(row));
+        }
         for (const incident of open) {
             if (wanted.has(incident.fingerprint)) continue;
             // a test incident closes 10 minutes after it opened, whatever its detector does
@@ -258,8 +285,24 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         await store.update(incident.id, { verdict, verdict_by: cut(by, MAX.name), verdict_at: at });
         await store.addEvent(incident.id, 'verdict', { by, verdict }, at);
         record('AIOPS_INCIDENT_VERDICT', by, incident.id);
-        return store.get(incident.id);
+        // a false alarm on an open incident also closes it, so nobody has to press Resolve as well
+        if (verdict === 'false-alarm' && isOpen(incident)) {
+            await store.update(incident.id, { status: 'resolved', resolved_at: at, resolved_by: cut(by, MAX.name), resolve_note: null });
+            await store.addEvent(incident.id, 'resolved', { by, reason: 'false-alarm' }, at);
+            seenAt.delete(incident.id);
+            record('AIOPS_INCIDENT_RESOLVE', by, incident.id);
+        }
+        const saved = await store.get(incident.id);
+        if (verdict !== 'false-alarm') {
+            if (quiet.has(saved.fingerprint) && quiet.get(saved.fingerprint).id === saved.id) quiet.delete(saved.fingerprint);
+        } else if (!isTest(saved) && saved.status === 'resolved' && ms(saved.last_seen_at) >= quietSince(readSettings() || {}, at)) {
+            quiet.set(saved.fingerprint, quietEntry(saved));
+        }
+        return saved;
     }
+
+    // the false alarms that keep their fault quiet now, as { fingerprint: { id, by, at } }
+    const quietList = () => Object.fromEntries(quiet);
 
     // Send test incident: one incident with made up numbers, of the kind the admin picked (testIncidents.js), with its real detector so
     // the page, the advisor and the steps treat it like the real thing; the tick closes it 10 minutes after it opened
@@ -313,11 +356,12 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return id;
     }
 
-    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage };
+    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, quiet: quietList };
 }
 
 // Both stores: insert(incident) -> id, update(id, fields) -> boolean, get(id), list({ status: 'open' | 'resolved' | 'all',
-// limit }), listOpen(), findResolvedSince(fingerprint, sinceMs), addEvent(id, type, detail, at) -> id, events(id),
+// limit }), listOpen(), findResolvedSince(fingerprint, sinceMs), listQuiet(sinceMs) (resolved false alarms seen since,
+// newest first), addEvent(id, type, detail, at) -> id, events(id),
 // examples(detector, limit, exceptId) (resolved, marked correct, newest first), latestEvents(ids, type) -> { id: event },
 // verdicts(detector, sinceMs) -> [{ verdict, verdict_at }] newest first, deleteByFingerprintPrefix(prefix) -> count,
 // countByFingerprintPrefix(prefix) -> count, prune(beforeMs) -> count. Test incidents (fingerprint "test:...", or the
@@ -367,6 +411,10 @@ function memoryStore() {
         async findResolvedSince(fingerprint, sinceMs) {
             const rows = incidents.filter((row) => row.fingerprint === fingerprint && row.status === 'resolved' && ms(row.resolved_at) >= sinceMs).sort(byResolved);
             return copy(rows[0] || null);
+        },
+        async listQuiet(sinceMs) {
+            return incidents.filter((row) => row.status === 'resolved' && row.verdict === 'false-alarm' && ms(row.last_seen_at) >= sinceMs)
+                .sort((a, b) => ms(b.last_seen_at) - ms(a.last_seen_at) || b.id - a.id).map(copy);
         },
         async addEvent(id, type, detail, at) {
             const incidentId = idOf(id);
@@ -479,6 +527,10 @@ function sqlStore(db) {
         },
         async findResolvedSince(fingerprint, sinceMs) {
             return fromRow(await get("SELECT * FROM incidents WHERE fingerprint = ? AND status = 'resolved' AND resolved_at >= ? ORDER BY resolved_at DESC LIMIT 1", [fingerprint, new Date(sinceMs)]));
+        },
+        async listQuiet(sinceMs) {
+            const rows = await all("SELECT * FROM incidents WHERE status = 'resolved' AND last_seen_at >= ? AND verdict = 'false-alarm' ORDER BY last_seen_at DESC, id DESC LIMIT ?", [new Date(sinceMs), LIST_MAX]);
+            return rows.map(fromRow);
         },
         async addEvent(id, type, detail, at) {
             const incidentId = idOf(id);

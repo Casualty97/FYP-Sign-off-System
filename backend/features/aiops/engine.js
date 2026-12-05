@@ -413,7 +413,7 @@ function createRunner(overrides = {}) {
     return {
         start, getStatus, runNow: runTick, applySettings, counts, store, advisor, fixer,
         acknowledge: engine.acknowledge, resolve: engine.resolve, setVerdict, openTest: engine.openTest, learnFrom,
-        runFix
+        runFix, quiet: engine.quiet
     };
 }
 

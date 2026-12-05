@@ -10,7 +10,7 @@ const START = Date.parse('2026-12-05T02:00:00.000Z');
 const ok = (ms, summary = 'fine') => ({ state: 'ok', ms, summary, detail: null });
 
 // steps that answer what each test asks; calls counts how often each step ran
-function fakes({ answers = {}, settings = {}, stepGuardMs = 50 } = {}) {
+function fakes({ answers = {}, settings = {}, stepGuardMs = 50, quiet = () => ({}) } = {}) {
     let clock = START;
     const calls = { start: 0, db: 0, questions: 0, mail: 0 };
     const defaults = { start: ok(30), db: ok(12), questions: ok(40, '5 questions load'), mail: ok(null, 'Ready to send') };
@@ -19,7 +19,7 @@ function fakes({ answers = {}, settings = {}, stepGuardMs = 50 } = {}) {
         const answer = key in answers ? answers[key] : defaults[key];
         return typeof answer === 'function' ? answer() : answer;
     }]));
-    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, firstRunDelayMs: 0, stepGuardMs });
+    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, getQuiet: quiet, firstRunDelayMs: 0, stepGuardMs });
     return { runner, calls, tick: (ms) => { clock += ms; } };
 }
 
@@ -132,6 +132,25 @@ test('pathInput hands the anomaly detection only what the fault rules need, and 
     // no health runs here: the page still shows the database fault while the health check reports it down
     assert.deepEqual(runner.status().faults, [{ step: 'db', severity: 'critical', title: 'Feedback cannot be saved (2 checks in a row)', since: input.runs[0].at, runs: 2 }]);
     assert.equal(runner.status().alarms, 'on');
+});
+
+test('a fault marked as a false alarm is listed as quiet with its incident, and a broken quiet list changes nothing', async () => {
+    const down = { state: 'down', ms: 5, summary: 'The database did not answer', detail: null };
+    let quiet = { 'path:fault:db': { id: 42, by: 'systemadmin', at: new Date(START).toISOString() }, 'spike:cpu:-': { id: 7 } };
+    const { runner, tick } = fakes({ answers: { db: down }, quiet: () => quiet });
+    await runner.runNow();
+    tick(60 * 1000);
+    await runner.runNow();
+    const [fault] = runner.status().faults;
+    assert.deepEqual([fault.step, fault.quiet, fault.incidentId], ['db', true, 42]);
+    quiet = null;
+    assert.equal(runner.status().faults[0].quiet, undefined, 'no quiet list: an ordinary fault');
+    const broken = fakes({ answers: { db: down }, quiet: () => { throw new Error('engine not ready'); } });
+    await broken.runner.runNow();
+    broken.tick(60 * 1000);
+    await broken.runner.runNow();
+    assert.equal(broken.runner.status().faults.length, 1, 'the fault still shows');
+    assert.equal(broken.runner.status().faults[0].quiet, undefined);
 });
 
 test('with the detection or its visitor path detector off, the page lists no faults but still shows the failed run', async () => {

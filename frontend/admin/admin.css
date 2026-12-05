@@ -7472,7 +7472,7 @@ input:checked + .slider:before {
 /* Incidents panel on the System Health page (incidents.js): the numbered list beside the chosen incident's story, the
    settings drawer and the approve dialog */
 #incidents-page .ui-page-header .inc-header-actions { flex-wrap: nowrap; flex-shrink: 0; }
-/* the count next to Incidents in the sidebar: amber, red while a critical incident is open */
+/* the count next to Maintenance & Diagnostics in the sidebar: amber, red while a critical incident is open */
 .inc-nav-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; margin-left: auto; padding: 0 6px; border-radius: 999px; background-color: #d97706; font-size: 11px; font-weight: 700; line-height: 1; color: #ffffff; font-variant-numeric: tabular-nums; }
 .inc-nav-badge.is-critical { background-color: #dc2626; }
 .inc-nav-badge[hidden] { display: none; }
@@ -10578,6 +10578,15 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-row:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-row > i { width: 7px; height: 7px; margin: 5px 0 0 1px; border-radius: 50%; background: var(--wg-red); }
 .mt-row time { display: block; font-size: 10.5px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+/* a fault marked as a false alarm: grey, it opens no incident */
+.mt-row[data-kind="quiet"] { color: var(--wg-soft); }
+.mt-row[data-kind="quiet"] > i { background: var(--wg-soft); }
+.mt-tag { margin-left: 4px; padding: 0 6px; border: 1px solid var(--wg-line); border-radius: 999px; font-size: 10px; font-style: normal; font-weight: 600; }
+/* the incidents under the map (incidents.js) keep the look they had as a page, without the page padding */
+#maintenance-page #incidents-page { min-height: 0; margin-top: 16px; padding: 0; scroll-margin-top: 16px; }
+#maintenance-page #incidents-page > .ui-page-header h2 { font-size: 19px; }
+/* only a System Admin answers "Was this right?", so the others get no empty row */
+.inc-verdict:empty { display: none; }
 .mt-strip { padding: 10px 14px 10px; }
 .mt-lane { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 6px; }
 .mt-lane > span { overflow: hidden; font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }

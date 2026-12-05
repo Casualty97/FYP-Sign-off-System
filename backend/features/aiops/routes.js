@@ -135,8 +135,9 @@ function action(what, run) {
 router.post('/incidents/:id/acknowledge', auth.requireAuth, action('acknowledge the incident', (id, req) => engine.acknowledge(id, who(req))));
 // POST /api/admin/aiops/incidents/:id/resolve  { note }
 router.post('/incidents/:id/resolve', auth.requireAuth, action('resolve the incident', (id, req) => engine.resolve(id, who(req), (req.body || {}).note)));
-// POST /api/admin/aiops/incidents/:id/verdict  { verdict: 'correct' | 'not-useful' | 'false-alarm' }
-router.post('/incidents/:id/verdict', auth.requireAuth, action('save the verdict', (id, req) => engine.setVerdict(id, (req.body || {}).verdict, who(req))));
+// POST /api/admin/aiops/incidents/:id/verdict  (system_admin) { verdict: 'correct' | 'not-useful' | 'false-alarm' }  a verdict
+// tunes the detectors, and a false alarm keeps its fault quiet
+router.post('/incidents/:id/verdict', auth.requireAdmin, action('save the verdict', (id, req) => engine.setVerdict(id, (req.body || {}).verdict, who(req))));
 
 // POST /api/admin/aiops/incidents/:id/fix  (system_admin) { fix }  starts the fix and answers at once; the result shows
 // on the timeline ('fix-done') within about 30 seconds
@@ -233,8 +234,8 @@ router.post('/run-now', auth.requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/aiops/test-incident  { kind }  one incident with made up numbers, of that kind (GET /settings lists the kinds; no
-// kind means CPU), so an admin sees how the page handles it; it closes by itself after 10 minutes
-router.post('/test-incident', auth.requireAuth, async (req, res) => {
+// kind means CPU), so an admin sees how the page handles it; it closes by itself after 10 minutes (system_admin)
+router.post('/test-incident', auth.requireAdmin, async (req, res) => {
     try {
         res.json({ success: true, incident: await engine.openTest(who(req), (req.body || {}).kind) });
     } catch (error) { fail(res, error, 'open the test incident'); }

@@ -49,10 +49,10 @@ window.addEventListener('DOMContentLoaded', function() {
         
         document.getElementById('login-page').style.display = 'none';
         document.getElementById('admin-dashboard').style.display = 'block';
-        // <Jun Kai start> the count of incidents that need a look, next to Incidents in the sidebar
+        // <Jun Kai start> the count of incidents that need a look, next to Maintenance & Diagnostics in the sidebar
         if (typeof refreshIncidentsBadge === 'function') refreshIncidentsBadge(true);
-        // the visitor path status in the header (maintenance.js)
-        if (typeof refreshMaintenanceDot === 'function') refreshMaintenanceDot(true);
+        // the visitor path status in the header (maintenance.js); an open fault opens Maintenance, but not on a refresh
+        if (typeof refreshMaintenanceDot === 'function') refreshMaintenanceDot(true, 'load');
         // a link that asks for the History of the Server Schedule (core.js)
         openAdminLinkTarget();
         // <Jun Kai end>
