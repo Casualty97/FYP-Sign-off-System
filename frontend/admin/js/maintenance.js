@@ -55,7 +55,11 @@ function mtBuild() {
     document.getElementById('mt-strip').innerHTML = '<div class="mt-feed-top"><h3>Last 24 hours</h3></div><div id="mt-strip-list"></div>';
     document.getElementById('mt-check').addEventListener('click', mtCheckNow);
     document.getElementById('mt-all-incidents').addEventListener('click', () => openIncidentsPage());
-    document.getElementById('mt-feed-list').addEventListener('click', (e) => { const row = e.target.closest('[data-step]'); if (row) mtOpenFault(row.dataset.step); });
+    document.getElementById('mt-feed-list').addEventListener('click', (e) => {
+        const row = e.target.closest('[data-step]');
+        if (row && row.dataset.incident) openIncidentsPage(row.dataset.incident);
+        else if (row) mtOpenFault(row.dataset.step);
+    });
     const openHardware = () => showPage('hardware');
     E.node.pc.addEventListener('click', openHardware);
     E.node.pc.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHardware(); } });
@@ -193,6 +197,8 @@ function mtPaintFaults(o) {
     if (faults.length) {
         html = faults.map((f) => {
             const since = Date.parse(f.since), runs = Number.isFinite(f.runs) ? ', ' + f.runs + ' failed check' + (f.runs === 1 ? '' : 's') : '';
+            // marked as a false alarm: grey, and a click opens the closed incident that keeps it quiet
+            if (f.quiet) return '<button type="button" class="mt-row" data-kind="quiet" data-step="' + escapeHtml(f.step) + '" data-incident="' + escapeHtml(String(f.incidentId)) + '"><i></i><span>' + escapeHtml(f.title) + ' <em class="mt-tag">False alarm</em><time>No incident opens while it keeps failing' + runs + '. Click to see the closed incident.</time></span></button>';
             return '<button type="button" class="mt-row" data-kind="bad" data-step="' + escapeHtml(f.step) + '"><i></i><span>' + escapeHtml(f.title) + '<time>' + (Number.isFinite(since) ? 'Since ' + maintenanceVerdict.when(since, Date.now()) : 'Open') + runs + '. Click to open the incident.</time></span></button>';
         }).join('');
     } else {
@@ -298,7 +304,7 @@ async function mtCheckNow() {
     }
 }
 
-// a fault opens its incident; when the incident cannot be found, the Incidents page opens on its list
+// a fault opens its incident; when the incident cannot be found, the incidents below open on their list
 async function mtOpenFault(step) {
     try {
         const data = await incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100');
@@ -322,7 +328,9 @@ function mtPaintDot(v) {
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 
-async function refreshMaintenanceDot(force) {
+// land is 'sign-in' (also a kept sign-in in a new tab), or 'load' when the admin address is opened again in the same
+// tab while still signed in: then an open fault takes every role to this page instead of the Dashboard (mtShouldLand)
+async function refreshMaintenanceDot(force, land) {
     if (!sessionStorage.getItem('loggedUser')) return;
     if (!mtDotTimer) mtDotTimer = setInterval(() => refreshMaintenanceDot(), 60000);
     // while the page is open, its own poll keeps the dot up to date
@@ -331,9 +339,20 @@ async function refreshMaintenanceDot(force) {
     try {
         const data = await incidentsFetch('/api/admin/maintenance/status');
         mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+        if (land && mtShouldLand(data.status, land)) showPage('maintenance');
     } catch (err) {
         if (err.status !== 401) mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
     }
+}
+
+// only while the Dashboard is still showing and the address names no page, never on a refresh (a refreshed Dashboard
+// stays), and a fault marked as a false alarm does not count
+function mtShouldLand(o, land) {
+    const visit = window.performance && performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+    if (land === 'load' && visit && visit.type === 'reload') return false;
+    const dashboard = document.getElementById('dashboard-page');
+    if (location.hash || !dashboard || !dashboard.classList.contains('active')) return false;
+    return !!(o && Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet));
 }
 
 (() => {

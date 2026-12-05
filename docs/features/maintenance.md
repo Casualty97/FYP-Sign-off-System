@@ -9,7 +9,8 @@
 - server.js mounts the routes at /api/admin/maintenance and starts the check after the anomaly detection starts. It also hands the anomaly detection a way to read the runs (runner.js pathInput), so the faults become incidents.
 - backend/features/aiops/detectors.js runs the fault rules as the detector "path", and frontend/admin/js/incidents.js shows the facts of a path incident on the System Health page
 - frontend/admin/js/maintenance.js (the Maintenance page and the status button in the header) and maintenanceVerdict.js (the words and colours worked out from the status route, with no page parts in it, so the unit tests can try every case)
-- frontend/admin/admin.html (the sidebar item, the header button and the page), admin.css (the styles of the page), navigation.js (opening the page starts its refresh), core.js and init.js (the header button reads the status after sign in and after a reload)
+- frontend/admin/admin.html (the sidebar item, the header button and the page, with the incidents at its bottom), admin.css (the styles of the page), navigation.js (opening the page starts its refresh and the incidents' refresh), core.js and init.js (the header button reads the status after sign in and after a reload, and an open fault opens this page)
+- frontend/admin/js/incidents.js (the incidents at the bottom of the page) and dashboardBoard.js (the Dashboard's Incidents widget and Quick action open the page at the incidents)
 
 **What it does**
 
@@ -60,7 +61,7 @@ The page is "Maintenance & Diagnostics" in the Monitoring group of the sidebar, 
 - The header of the page has a pill with the state and the Check now button. While a run is going the button says Checking and cannot be pressed. When the server refuses a press (more than 10 in a minute, or the check has not started yet) the page shows the server's message and keeps the last state.
 - The band under it says in one sentence what a visitor meets now, for example "The start screen does not open.", then whether the fault is confirmed yet (or why it never opens an incident) and when the last and the next check are. For the database it promises nothing about an incident, because the System Health database incident can already cover the outage.
 - The map shows the parts of the kiosk as boxes. The four steps are numbered chips on the box they test: 1 Start screen on the kiosk server, 2 Saves and 3 Questions on the database and 4 Mail on email, each with its time or its failure. Tablets, Admin server and Local AI follow the System Health checks tablets, server and ollama. The server PC box shows CPU, memory, GPU and disk from the Hardware page's live route, and a click on it opens the Hardware page. Tree wall, Archive and Pledgeboard read the database, so they turn amber while the database step fails. The small box beside the tablets shows the time of steps 1 to 3 together, or the step that failed. The caption under the map says which step failed and which steps are fine, and pointing at a box explains what that box does.
-- Faults lists the faults of the status route. A click on a fault opens its incident on the Incidents page (the open incident called path:fault: plus the step), or the Incidents page itself when the incident cannot be found. All incidents opens the Incidents page. When the last check failed but the fault rules have not confirmed it yet (one failed check at the normal sensitivity), the empty list says so, instead of "No open faults" next to a red map.
+- Faults lists the faults of the status route. A click on a fault opens its incident in the incidents at the bottom of the page (the open incident called path:fault: plus the step), or just scrolls down to the incidents when the incident cannot be found. A fault marked as a false alarm is grey with a False alarm tag, and a click opens the closed incident that keeps it quiet. All incidents scrolls down to the incidents. When the last check failed but the fault rules have not confirmed it yet (one failed check at the normal sensitivity), the empty list says so, instead of "No open faults" next to a red map.
 - Last 24 hours shows the whole run and each step in half hour blocks, with the same colours as the System Health strips.
 
 The colour comes from the last run only. Green needs a last run that passed and is not older than 3 intervals, so a failed step with the alarms switched off still shows red, and a check that stopped running shows grey with "No check since" and the time. A kiosk closed by Operating Hours is grey too, with the time it opens again.
@@ -69,17 +70,24 @@ While the page is open it reads the hardware every 5 seconds, the status and the
 
 The header button next to Light/Dark shows the same state on every page, for example "All working" or "Fault: Database", and opens the page when clicked. It reads the status route after sign in, after a reload and then every 60 seconds while another page is open. A new fault makes its dot pulse once.
 
+**The incidents at the bottom of the page (since 5 Dec 2026)**
+
+Under the map are the incidents of the anomaly detection, the part that used to be the Incidents page: the numbered list beside the chosen incident's story, the settings drawer and the approve dialog (incidents.js, described in aiops.md). The sidebar item of this page carries the count of incidents that need a look, and opening the page also loads the incidents and refreshes them every 30 seconds. System Health, the Hardware notice and the Dashboard open this page scrolled down to the incidents. Only a System Admin sees Was this right? and can send a test incident.
+
+**Landing on this page after sign in**
+
+When an admin of any role signs in (also when "Keep me signed in" signs them in by itself in a new tab), or opens the admin address again in the same tab while still signed in, and the visitor path has a fault that is not marked as a false alarm, the admin page opens on Maintenance & Diagnostics instead of the Dashboard (refreshMaintenanceDot in maintenance.js, called with 'sign-in' from core.js and with 'load' from init.js). It does not happen when the address already names a page, when the admin has already left the Dashboard, or on a refresh, so a refreshed Dashboard stays the Dashboard.
+
 **Tests**
 
-- tests/unit/maintenanceVerdict.test.js: the words and colours of the page (ok, fault, warning, closed by Operating Hours, never checked, stale, the server not answering, a run going), the alarm sentence, the chips with a skipped step, the boxes and their short words, the total and the caption.
+- tests/unit/maintenanceVerdict.test.js: the words and colours of the page (ok, fault, warning, closed by Operating Hours, never checked, stale, the server not answering, a run going), the alarm sentence, the chips with a skipped step, the boxes and their short words, the total and the caption, and a fault marked as a false alarm (still red, no incident, not counted as open).
 - tests/unit/maintenanceDetector.test.js: the fault rules (no data, a check that stopped running, learning, the streak and its time span, skipped runs, the held questions incident, a warning that turns critical, the database exception, the missing table, mail and the sensitivity steps).
 - tests/unit/aiopsDetectors.test.js and tests/unit/aiopsEngine.test.js: the path detector inside runAll (its state, the incident it opens, switched off) and the runs handed in by server.js.
 - tests/unit/maintenanceProbes.test.js: the steps against real local http and https servers (including a server with a different certificate, which is refused, and the redirect from /feedback to /feedback/), a fake database pool (missing table, no answer, refused, a row that cannot be read back) and the mail mapping.
-- tests/unit/maintenanceRunner.test.js: the order of the steps, a skipped step, a step that throws or never answers, joining a run, the state words, the stale state, the 24 hour memory, the overview strip, pathInput and the faults in the status.
+- tests/unit/maintenanceRunner.test.js: the order of the steps, a skipped step, a step that throws or never answers, joining a run, the state words, the stale state, the 24 hour memory, the overview strip, pathInput and the faults in the status, with a fault marked as a false alarm flagged quiet and given its incident.
 - tests/smoke.js: the three routes refuse a request without a session, and with a session one real run must pass the start screen and the database steps.
 
 **Known issues**
 
 - The history is lost on a restart (memory only, by choice for this part).
-- The incidents still open on the Incidents page. Showing them inside the Maintenance page comes in the next part.
 - Path incidents have no suggested action of their own yet, so the advice says there is nothing to do yet.

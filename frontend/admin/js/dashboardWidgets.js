@@ -266,7 +266,7 @@ const dashboardWidgets = (function () {
         });
     }
     const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
-    // "5 min ago" in the words of the Incidents page
+    // "5 min ago" in the words of the incidents list
     const ago = (iso) => (typeof incidentAgoText === 'function' ? incidentAgoText(iso, Date.now()) : shortDate(iso));
     const plainText = (text) => (typeof incidentText === 'function' ? incidentText(text) : String(text || ''));
     const INCIDENT_DOT = { critical: 'red', warn: 'amber' };
