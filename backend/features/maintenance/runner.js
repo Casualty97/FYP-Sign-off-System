@@ -129,6 +129,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
             everySeconds: every,
             nextRunAt: state.started ? new Date(Math.max(dueAt(), now())).toISOString() : null,
             lastRun: last,
+            alarms: alarms(),
             faults: faults()
         };
     }
@@ -143,8 +144,18 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
+    // off when Anomaly detection or its visitor path detector is switched off: then no fault opens an incident either
+    function alarms() {
+        let settings;
+        try { settings = getSettings() || {}; } catch { settings = {}; }
+        if (settings.enabled === false) return 'detection-off';
+        if ((((settings.detectors || {}).path) || {}).enabled === false) return 'detector-off';
+        return 'on';
+    }
+
     // the same rules as the incidents, worked out from memory, so the page shows them even while the database is down
     function faults() {
+        if (alarms() !== 'on') return [];
         let sensitivity;
         try { sensitivity = (((getSettings() || {}).detectors || {}).path || {}).sensitivity; } catch { sensitivity = undefined; }
         return detectPath({ path: pathInput(), health: null, now: now(), sensitivity }).findings
@@ -172,7 +183,13 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
     return { start, stop, runNow, status, overview, lastRun, pathInput, isStarted: () => state.started };
 }
 
-const runner = createRunner({ getSettings: () => require('../aiops/settings').read() });
+// with the level the detection learned from False alarm answers, the same one the incidents use (engine.js effective())
+const runner = createRunner({
+    getSettings: () => {
+        const learning = require('../aiops/learning');
+        return learning.apply(require('../aiops/settings').read(), learning.read());
+    }
+});
 
 // server.js passes in how it listens; the steps then ask this server the way a kiosk would
 function startOnServer({ port, host, cert }) {

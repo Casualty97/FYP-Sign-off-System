@@ -4233,6 +4233,18 @@
                                                 </select>
                                                 <span class="ui-fact-hint" id="incidents-health-every-hint">A service counts as down after 2 failed checks in a row, so a longer gap means a later alarm. They also fill the 24-hour strips on System Health.</span>
                                             </div>
+                                            <div class="inc-adv-row">
+                                                <label class="ui-label" for="incidents-path-every">Try the visitor path every</label>
+                                                <select class="ui-select" id="incidents-path-every" aria-describedby="incidents-path-every-hint">
+                                                    <option value="60">1 min</option>
+                                                    <option value="120">2 min</option>
+                                                    <option value="300">5 min</option>
+                                                    <option value="600">10 min</option>
+                                                    <option value="900">15 min</option>
+                                                    <option value="1800">30 min</option>
+                                                </select>
+                                                <span class="ui-fact-hint" id="incidents-path-every-hint">Opens the start screen, saves a test row and loads the questions like a kiosk would. At Normal a fault needs 2 failed checks at least a minute apart, so a longer gap means a later alarm.</span>
+                                            </div>
                                         </div>
                                         <div class="inc-adv-group">
                                             <div class="inc-adv-head">Fixes</div>

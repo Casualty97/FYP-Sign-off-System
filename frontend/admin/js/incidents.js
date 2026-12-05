@@ -56,12 +56,13 @@ const INCIDENT_MODE_SENTENCE = {
     auto: 'Runs by itself as soon as the incident opens, at most once every 10 minutes, and never while the policies keep the kiosk off.'
 };
 const INCIDENT_RANK = { critical: 0, warn: 1, info: 2 };
-const INCIDENT_FIELD_ID = { enabled: 'incidents-enabled', learnFromVerdicts: 'incidents-learn', offerFixes: 'incidents-offer-fixes', quietHours: 'incidents-quiet', intervalSeconds: 'incidents-interval', retentionDays: 'incidents-retention', keepIncidentsDays: 'incidents-keep', clearAfterMinutes: 'incidents-clear-after', cooldownMinutes: 'incidents-cooldown', healthEverySeconds: 'incidents-health-every', fixDelayMinutes: 'incidents-fix-delay', learnStreak: 'incidents-learn-streak', learnMaxSteps: 'incidents-learn-steps', learnWindowDays: 'incidents-learn-window' };
+const INCIDENT_FIELD_ID = { enabled: 'incidents-enabled', learnFromVerdicts: 'incidents-learn', offerFixes: 'incidents-offer-fixes', quietHours: 'incidents-quiet', intervalSeconds: 'incidents-interval', retentionDays: 'incidents-retention', keepIncidentsDays: 'incidents-keep', clearAfterMinutes: 'incidents-clear-after', cooldownMinutes: 'incidents-cooldown', healthEverySeconds: 'incidents-health-every', pathCheckEverySeconds: 'incidents-path-every', fixDelayMinutes: 'incidents-fix-delay', learnStreak: 'incidents-learn-streak', learnMaxSteps: 'incidents-learn-steps', learnWindowDays: 'incidents-learn-window' };
 // the Advanced fold: [settings key, its list, how a value reads when it is not one of the list's choices]
 const INCIDENT_ADVANCED = [
     ['clearAfterMinutes', 'incidents-clear-after', (v) => incidentWait(v)],
     ['cooldownMinutes', 'incidents-cooldown', (v) => (Number(v) === 0 ? 'Never' : incidentWait(v))],
     ['healthEverySeconds', 'incidents-health-every', (v) => (v % 60 ? `${v} s` : incidentWait(v / 60))],
+    ['pathCheckEverySeconds', 'incidents-path-every', (v) => (v % 60 ? `${v} s` : incidentWait(v / 60))],
     ['fixDelayMinutes', 'incidents-fix-delay', (v) => incidentWait(v)],
     ['learnStreak', 'incidents-learn-streak', (v) => `${v} answers`],
     ['learnMaxSteps', 'incidents-learn-steps', (v) => `${v} step${Number(v) === 1 ? '' : 's'}`],

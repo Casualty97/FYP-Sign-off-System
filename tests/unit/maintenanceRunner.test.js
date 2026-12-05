@@ -131,6 +131,30 @@ test('pathInput hands the anomaly detection only what the fault rules need, and 
     assert.equal(input.runs[0].steps.find((s) => s.key === 'questions').state, 'skipped');
     // no health runs here: the page still shows the database fault while the health check reports it down
     assert.deepEqual(runner.status().faults, [{ step: 'db', severity: 'critical', title: 'Feedback cannot be saved (2 checks in a row)', since: input.runs[0].at, runs: 2 }]);
+    assert.equal(runner.status().alarms, 'on');
+});
+
+test('with the detection or its visitor path detector off, the page lists no faults but still shows the failed run', async () => {
+    const down = { state: 'down', ms: 5, summary: 'The database did not answer: ECONNREFUSED', detail: null };
+    const settings = { detectors: { path: { enabled: false, sensitivity: 3 } } };
+    const { runner, tick } = fakes({ answers: { db: down }, settings });
+    runner.start();
+    try {
+        await runner.runNow();
+        tick(60 * 1000);
+        await runner.runNow();
+        assert.deepEqual(runner.status().faults, []);
+        assert.equal(runner.status().alarms, 'detector-off');
+        assert.equal(runner.status().state, 'down', 'not shown as healthy: the run itself still failed');
+        settings.detectors.path.enabled = true;
+        settings.enabled = false;
+        assert.equal(runner.status().alarms, 'detection-off');
+        assert.deepEqual(runner.status().faults, []);
+        settings.enabled = true;
+        assert.equal(runner.status().faults.length, 1);
+    } finally {
+        runner.stop();
+    }
 });
 
 test('runNow before the runner has its steps is refused', async () => {

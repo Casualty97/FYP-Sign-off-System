@@ -130,15 +130,25 @@ test('mail never raises, however long it fails', () => {
 });
 
 test('sensitivity changes only how many runs and how long: very low needs 4 runs over 3 minutes', () => {
-    assert.deepEqual(STREAK, { 1: 4, 2: 3, 3: 2, 4: 2, 5: 2 });
-    assert.deepEqual(SPAN, { 1: 180, 2: 120, 3: 60, 4: 60, 5: 30 });
+    assert.deepEqual(STREAK, { 1: 4, 2: 3, 3: 2, 4: 2, 5: 1 });
+    assert.deepEqual(SPAN, { 1: 180, 2: 120, 3: 60, 4: 0, 5: 0 });
     const four = [run(180, { start: 'down' }), run(120, { start: 'down' }), run(60, { start: 'down' }), run(0, { start: 'down' })];
     assert.deepEqual(prints(detect(four, { sensitivity: 1 })), ['path:fault:start']);
     assert.deepEqual(detect(four.slice(1), { sensitivity: 1 }).findings, [], '3 runs are not enough at very low');
-    const quick = [run(30, { start: 'down' }), run(0, { start: 'down' })];
-    assert.deepEqual(prints(detect(quick, { sensitivity: 5 })), ['path:fault:start']);
-    assert.deepEqual(detect(quick, { sensitivity: undefined }).findings, [], 'the default is normal: 60 s');
+    const quick = [run(10, { start: 'down' }), run(0, { start: 'down' })];
+    assert.deepEqual(detect(quick, { sensitivity: undefined }).findings, [], 'the default is normal: a Check again 10 s later is not enough');
+    assert.deepEqual(prints(detect(quick, { sensitivity: 4 })), ['path:fault:start'], 'high: a Check again right after confirms it');
     for (const f of detect(four, { sensitivity: 1 }).findings) assert.ok(f.title.length <= 80);
+});
+
+test('very high alarms at the first failed run, and says 1 failed check instead of a count', () => {
+    const runs = [run(300), run(0, { db: 'down' })];
+    assert.deepEqual(detect(runs, { sensitivity: 4 }).findings, [], 'high still needs a second run');
+    const [f] = detect(runs, { sensitivity: 5 }).findings;
+    assert.equal(f.title, 'Feedback cannot be saved (1 failed check)');
+    assert.match(f.explanation, /failed the visitor path check at \d\d:\d\d \(Singapore time\)/);
+    assert.equal(f.evidence.unit, 'failed check');
+    assert.deepEqual(detect([run(0, { db: 'down' })], { sensitivity: 5 }).findings, [], 'one run in memory is still learning');
 });
 test('the database step goes by the health run from the time of the path run, not by the newest one', () => {
     const runs = [run(60, { db: 'down', questions: 'skipped' }), run(0, { db: 'down', questions: 'skipped' })];

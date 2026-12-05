@@ -23,7 +23,7 @@ Each request of a step has 5 seconds. A step that has still not answered 6 secon
 
 The server asks itself on 127.0.0.1, or on the one address it listens on when an address is set. With https it accepts only its own certificate, compared by the certificate's fingerprint, so the check never switches certificate checks off.
 
-The check runs every pathCheckEverySeconds (an AIOps setting, 60 to 3600 seconds, 300 by default), the first time one minute after the server starts. A timer looks every 30 seconds whether a run is due, so a new interval applies within 30 seconds without a restart. Check now runs it at once, and the next timer run then comes one interval after that press. Pressing Check now while a run is going returns that run instead of starting a second one.
+The check runs every pathCheckEverySeconds (an AIOps setting, 60 to 3600 seconds, 300 by default, set in the Advanced part of the detection settings drawer as "Try the visitor path every"), the first time one minute after the server starts. A timer looks every 30 seconds whether a run is due, so a new interval applies within 30 seconds without a restart. Check now runs it at once, and the next timer run then comes one interval after that press. Pressing Check now while a run is going returns that run instead of starting a second one.
 
 The runs of the last 24 hours stay in memory only. A restart starts the history again. A run prints nothing in the terminal and writes no audit row. The server prints one line when the check starts.
 
@@ -31,7 +31,7 @@ The state is the worst step: down, then warn, then ok. Skipped steps and mail th
 
 **Routes** (all need a signed in admin)
 
-- GET /api/admin/maintenance/status: `{ state, note, checking, everySeconds, nextRunAt, lastRun, faults }`. lastRun is `{ at, trigger (timer or button), by, state, totalMs, steps: [{ key, label, state, ms, summary, detail }] }`. faults is a list of `{ step, severity, title, since, runs }`, worked out from the runs in memory with the same rules as the incidents (see Faults and incidents below), so the list still works while the database is down.
+- GET /api/admin/maintenance/status: `{ state, note, checking, everySeconds, nextRunAt, lastRun, alarms, faults }`. lastRun is `{ at, trigger (timer or button), by, state, totalMs, steps: [{ key, label, state, ms, summary, detail }] }`. faults is a list of `{ step, severity, title, since, runs }`, worked out from the runs in memory with the same rules as the incidents (see Faults and incidents below), so the list still works while the database is down.
 - GET /api/admin/maintenance/overview: the status plus the four steps and the last 24 hours in half-hour blocks, in the same letter format as the System Health strips (`o` ok, `w` warn, `d` down, `u` unknown, `-` nothing checked). The key `path` is the whole run, the other keys are the steps.
 - POST /api/admin/maintenance/check-now: one run now, answers `{ run, status }`. Limited to 10 presses a minute per address (requestLimit.manualChecks). Answers 503 in the first moment after a start, before the check has started.
 
@@ -40,7 +40,7 @@ The state is the worst step: down, then warn, then ok. Skipped steps and mail th
 A step a visitor needs that keeps failing becomes a fault. The rules are in backend/features/maintenance/detector.js. The anomaly detection runs them at each of its checks (once a minute) as its eighth detector, "Visitor path check" (key path), so a fault opens an incident on the System Health page like the other detectors do. The incident is called path:fault: plus the step, for example path:fault:start, and its title says how many checks failed, for example "Kiosk start screen not loading (2 checks in a row)". Its explanation gives the time of the first failed run in Singapore time and the last answer of the step.
 
 - A step raises only when it failed in 2 runs in a row and the first and the last of those runs are at least 60 seconds apart. Timer runs and Check now runs both count, so the 60 seconds stop two quick presses of Check now from opening an incident.
-- The sensitivity of the detector (AIOps settings) changes only these two numbers: very low needs 4 runs over 3 minutes, low 3 runs over 2 minutes, normal and high 2 runs over 1 minute, very high 2 runs over 30 seconds.
+- The sensitivity of the detector (AIOps settings) changes only these two numbers: very low needs 4 runs over 3 minutes, low 3 runs over 2 minutes, normal 2 runs over 1 minute, high 2 runs with any gap between them (so a Check again right after a failed run confirms the fault), and very high the first failed run (the title then says "1 failed check"). Before 5 Dec 2026 normal and high were the same, and with the 5 minute timer very high was too.
 - Start screen: down opens a critical incident. A warning (the server's own certificate failed the check) is not a fault.
 - Questions: down opens a critical incident. An empty list (warn) opens a warning, and when the questions then fail fully the same incident turns critical.
 - Database: down opens a critical incident, except while the System Health run from the time of that path run already reports the database down (the last run before it or one up to a minute after it, at most 15 minutes older). The System Health database incident covers that outage, so the visitor path check does not open a second one. Once the database answers again after an outage that the anomaly detection counted, the database step of the path runs from that outage counts as skipped, so those runs open nothing afterwards (see Database outages in docs/features/aiops.md). A missing check table is a warning that says to run npm run db:migrate.
@@ -50,7 +50,7 @@ A step a visitor needs that keeps failing becomes a fault. The rules are in back
 - With no runs, with only 1 run, or when the last run is older than 3 intervals plus 30 seconds, the detector reports no data or learning and keeps every open path incident as it is. Nothing is closed while the check has nothing new to say.
 - An incident closes by itself 10 minutes after the step passes again, like the incidents of the other detectors. Switching the detector off closes its open incidents.
 
-The status route uses the same rules on the runs in memory and lists them as faults. It has no System Health runs, so during a full database outage it still lists the database fault while the incident stays quiet.
+The status route uses the same rules on the runs in memory and lists them as faults, at the level the detection learned from False alarm answers, the same level the incidents use. `alarms` is `on`, `detection-off` (Anomaly detection is switched off) or `detector-off` (its Visitor path check detector is switched off). When it is not `on` the list of faults is empty, because no incident opens either, but `state` still shows the last run, so a failed step never looks healthy. It has no System Health runs, so during a full database outage it still lists the database fault while the incident stays quiet.
 
 **Tests**
 

@@ -613,8 +613,10 @@ function levels() {
         tablets: { short: steps.map((s) => `${M[s]} min`), long: steps.map((s) => `${M[s]} minutes`), sentence: 'Alarms when a named tablet has not reported for {v}.' },
         logs: { short: steps.map((s) => String(B[s])), long: steps.map((s) => `${B[s]} errors`), sentence: 'Alarms at {v} in 5 minutes (and 3 times the usual), and at any kind of error never seen before.' },
         path: {
-            short: steps.map((s) => `${STREAK[s]} in ${SPAN[s] < 60 ? `${SPAN[s]} s` : `${SPAN[s] / 60} min`}`),
-            long: steps.map((s) => `${STREAK[s]} checks in a row over at least ${SPAN[s] < 60 ? `${SPAN[s]} seconds` : SPAN[s] === 60 ? '1 minute' : `${SPAN[s] / 60} minutes`}`),
+            short: steps.map((s) => (STREAK[s] === 1 ? '1 check' : SPAN[s] ? `${STREAK[s]} in ${SPAN[s] / 60} min` : `${STREAK[s]} in a row`)),
+            long: steps.map((s) => (STREAK[s] === 1 ? 'once (the first failed check)' : SPAN[s]
+                ? `${STREAK[s]} checks in a row over at least ${SPAN[s] === 60 ? '1 minute' : `${SPAN[s] / 60} minutes`}`
+                : `${STREAK[s]} checks in a row, even when Check again runs the second one at once`)),
             sentence: 'Alarms when the start screen, the questions or saving feedback fails {v}. Mail is shown on the Maintenance page but never opens an incident.'
         }
     };
