@@ -6,6 +6,7 @@ const express = require('express');
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit');
 const runner = require('./runner');
+const checksLog = require('./checksLog');
 
 const router = express.Router();
 
@@ -14,9 +15,11 @@ router.get('/status', auth.requireAuth, (req, res) => {
     res.json({ success: true, status: runner.status() });
 });
 
-// GET /api/admin/maintenance/overview  the status plus the steps and the last 24 hours in half-hour blocks
-router.get('/overview', auth.requireAuth, (req, res) => {
-    res.json({ success: true, overview: runner.overview() });
+// GET /api/admin/maintenance/overview  the status plus the steps, the last 24 hours in half-hour blocks, and the
+// checks of the past 7 days (week is null while the database cannot answer, so the page shows no made-up number)
+router.get('/overview', auth.requireAuth, async (req, res) => {
+    const week = await checksLog.week().catch(() => null);
+    res.json({ success: true, overview: { ...runner.overview(), week } });
 });
 
 // POST /api/admin/maintenance/check-now  one run now (a run already going is joined, not started again)

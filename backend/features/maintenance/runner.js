@@ -1,7 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // The visitor path check (server.js only): every pathCheckEverySeconds (AIOps settings, 5 minutes by default) the server
 // tries what a visitor's kiosk needs, in order: the start screen, a database write and read, the questions, and mail.
-// The last 24 hours of runs stay in memory for the Maintenance page. A run prints nothing and writes no audit row.
+// The last 24 hours of runs stay in memory for the Maintenance page, and every run is also saved in maintenance_checks
+// (checksLog.js) for the week count. A run prints nothing and writes no audit row.
 // <Jun Kai start>
 const probes = require('./probes');
 const { detectPath } = require('./detector');
@@ -27,7 +28,8 @@ const RANK = { ok: 0, unknown: 0, skipped: 0, warn: 1, down: 2 };
 const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 0) ? s : w), 'ok');
 
 // steps: { start, db, questions, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+// onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), onRun = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null };
 
     const everySeconds = () => {
@@ -65,6 +67,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         state.runs.push(entry);
         const cutoff = now() - KEEP_RUNS_MS;
         while (state.runs.length && Date.parse(state.runs[0].at) < cutoff) state.runs.shift();
+        try { Promise.resolve(onRun(entry)).catch(() => {}); } catch { /* the run still counts */ }
         return entry;
     }
 
@@ -196,7 +199,8 @@ const runner = createRunner({
         const learning = require('../aiops/learning');
         return learning.apply(require('../aiops/settings').read(), learning.read());
     },
-    getQuiet: () => require('../aiops/engine').quiet()
+    getQuiet: () => require('../aiops/engine').quiet(),
+    onRun: (entry) => require('./checksLog').save(entry)
 });
 
 // server.js passes in how it listens; the steps then ask this server the way a kiosk would
