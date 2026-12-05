@@ -1,12 +1,13 @@
 // Owner: Role 3, Jun Kai.
 // Maintenance & Diagnostics API, mounted at /api/admin/maintenance (session required): the visitor path check's state
-// for the header dot, the page overview with the last 24 hours, and Check now.
+// for the header dot, the page overview with the last 24 hours, the incident file, and Check now.
 // <Jun Kai start>
 const express = require('express');
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit');
 const runner = require('./runner');
 const checksLog = require('./checksLog');
+const incidentFile = require('./incidentFile');
 
 const router = express.Router();
 
@@ -20,6 +21,25 @@ router.get('/status', auth.requireAuth, (req, res) => {
 router.get('/overview', auth.requireAuth, async (req, res) => {
     const week = await checksLog.week().catch(() => null);
     res.json({ success: true, overview: { ...runner.overview(), week } });
+});
+
+// GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the
+// 30 minutes before the incident opened, and the hardware reading at that moment
+router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
+    const id = /^\d{1,10}$/.test(String(req.params.id)) ? Number(req.params.id) : 0;
+    if (!id) return res.status(404).json({ success: false, error: 'Incident not found' });
+    try {
+        const engine = require('../aiops/engine');
+        const incident = await engine.store.get(id);
+        if (!incident) return res.status(404).json({ success: false, error: 'Incident not found' });
+        const fromMs = new Date(incident.opened_at).getTime() - incidentFile.BEFORE_MS;
+        // the engine keeps 7 days of log lines, so asking for more hours than that changes nothing
+        const hours = Math.min(7 * 24, Math.max(1, Math.ceil((Date.now() - fromMs) / 3600000) + 1));
+        res.json({ success: true, file: await incidentFile.fileFor(incident.opened_at, engine.logs(hours)) });
+    } catch (error) {
+        console.error('[maintenance] incident file failed:', error.message);
+        res.status(500).json({ success: false, error: 'The incident file could not be loaded. Try again.' });
+    }
 });
 
 // POST /api/admin/maintenance/check-now  one run now (a run already going is joined, not started again)
