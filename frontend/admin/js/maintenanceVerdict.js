@@ -97,7 +97,8 @@ const maintenanceVerdict = (() => {
     // the boxes: the ones with steps follow the run, the others the System Health checks (mail there can disagree, so
     // the Email box follows its step only)
     const TONE = { ok: 'ok', warn: 'warn', down: 'fail' };
-    function nodes(o, checks) {
+    // now: the time to count "today" from (the tests pass a fixed one)
+    function nodes(o, checks, now) {
         const health = {};
         (Array.isArray(checks) ? checks : []).forEach((c) => { if (c && c.key) health[c.key] = c; });
         const fromHealth = (key, words) => {
@@ -122,7 +123,7 @@ const maintenanceVerdict = (() => {
             return { s: 'idle', line: 'Not checked', title: '' };
         };
         out.kiosk = stepBox(['start'], 'Open now');
-        if (out.kiosk.s === 'ok' && closedNow(o)) { const at = opensAt(o); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, Date.now()) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, Date.now()) : 'Closed by Operating Hours' }; }
+        if (out.kiosk.s === 'ok' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, today) : 'Closed by Operating Hours' }; }
         out.database = stepBox(['db', 'questions'], 'Running');
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
