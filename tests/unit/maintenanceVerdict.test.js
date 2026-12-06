@@ -114,9 +114,13 @@ test('closed by Operating Hours is its own grey state with the opening time', ()
     assert.match(noTime.sub, /^Visitors see the closed screen\. Checked/);
     assert.equal(mv.chips(overview({ steps: closedSteps(null) }))[0].s, 'closed');
     assert.equal(mv.nodes(overview({ steps: closedSteps(null) }), []).kiosk.line, 'Closed now');
-    const kiosk = mv.nodes(overview({ steps: closedSteps(open.toISOString()) }), []).kiosk;
+    // the box counts "today" from the time it is given, so this test does not depend on the day it runs
+    const kiosk = mv.nodes(overview({ steps: closedSteps(open.toISOString()) }), [], NOW).kiosk;
     assert.match(kiosk.line, /^Opens \d/);
     assert.match(kiosk.title, /^Closed by Operating Hours until \d/);
+    // an opening time on another day gets its weekday in front
+    const later = mv.nodes(overview({ steps: closedSteps(new Date(NOW + 3 * 24 * 3600000).toISOString()) }), [], NOW).kiosk;
+    assert.match(later.line, /^Opens [A-Z][a-z]{2} \d/);
     assert.deepEqual(mv.total(overview({ steps: closedSteps(null) })), { s: 'closed', b: 'Closed', small: 'Operating Hours' });
 });
 
