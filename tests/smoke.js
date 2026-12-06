@@ -406,6 +406,7 @@ async function archiveStep(cookie) {
     await expect('GET /api/admin/maintenance/status without a session is refused', `${BASE}/api/admin/maintenance/status`, (r) => r.status === 401);
     await expect('GET /api/admin/maintenance/overview without a session is refused', `${BASE}/api/admin/maintenance/overview`, (r) => r.status === 401);
     await expect('POST /api/admin/maintenance/check-now without a session is refused', `${BASE}/api/admin/maintenance/check-now`, (r) => r.status === 401, { method: 'POST' });
+    await expect('GET /api/admin/maintenance/incident-file/1 without a session is refused', `${BASE}/api/admin/maintenance/incident-file/1`, (r) => r.status === 401);
     // <Jun Kai end>
     await expect('PUT /api/admin/hardware/alert-lines without a session is refused', `${BASE}/api/admin/hardware/alert-lines`, (r) => r.status === 401 || r.status === 403, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     await expect('PUT /api/admin/health/settings without a session is refused', `${BASE}/api/admin/health/settings`, (r) => r.status === 401 || r.status === 403, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -552,6 +553,9 @@ async function archiveStep(cookie) {
         const steps = r.body && r.body.run && Array.isArray(r.body.run.steps) ? Object.fromEntries(r.body.run.steps.map((step) => [step.key, step])) : null;
         return (r.body && r.body.success === true && steps && steps.start.state === 'ok' && steps.db.state === 'ok' && r.body.status.lastRun.at === r.body.run.at) || r.text.slice(0, 300);
       }, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: '{}' });
+      // the week count comes from the table of migration 016, and the kiosk server fault is null or an incident
+      await expect('GET /api/admin/maintenance/overview carries the week count and the kiosk server fault', `${BASE}/api/admin/maintenance/overview`, (r) => r.body && r.body.success === true && !!r.body.overview.week && typeof r.body.overview.week.checks === 'number' && r.body.overview.week.passed <= r.body.overview.week.checks && 'kioskDown' in r.body.overview && 'kioskQuiet' in r.body.overview || r.text.slice(0, 200), { headers: { cookie } });
+      await expect('GET /api/admin/maintenance/incident-file/0 with the session answers 404', `${BASE}/api/admin/maintenance/incident-file/0`, (r) => r.status === 404 && r.body && r.body.success === false || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai end>
       // <Jun Kai end>
       await expect('GET /api/admin/server/automation with the session', `${BASE}/api/admin/server/automation`, (r) => r.body && r.body.success === true && r.body.automation && r.body.automation.enabled === false || `automation=${JSON.stringify(r.body && r.body.automation).slice(0, 120)}`, { headers: { cookie } });

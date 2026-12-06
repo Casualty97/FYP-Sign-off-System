@@ -132,13 +132,19 @@ function mtPaint() {
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(v.icon, 16);
     // the band is read out when it changes, so it is only written when the words changed
     const said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
-    // while a fix runs the pill says so, in amber
+    // an open incident that the sentence does not name puts its own word in the pill, in amber
     const pill = document.getElementById('mt-pill');
     pill.dataset.s = said.pill ? 'warn' : v.s;
     document.getElementById('mt-pill-word').textContent = said.pill || v.pill;
     const head = document.getElementById('mt-verdict');
     if (head.textContent !== said.text) head.textContent = said.text;
-    if (mt.subHtml !== said.sub) { mt.subHtml = said.sub; document.getElementById('mt-verdict-sub').innerHTML = said.sub; }
+    if (mt.subHtml !== said.sub) {
+        mt.subHtml = said.sub;
+        const sub = document.getElementById('mt-verdict-sub');
+        sub.innerHTML = said.sub;
+        // a click on a link at its end can leave the old sentence scrolled
+        sub.scrollTop = sub.scrollLeft = 0;
+    }
     const btn = document.getElementById('mt-check');
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';

@@ -247,11 +247,50 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
     assert.equal(warned.s, 'fault');
     assert.doesNotMatch(warned.sub, /tablets still work/);
 
-    // a failed step of the path comes first, and a page that knows nothing says so
+    // a failed step of the path comes first
     const dbDown = mv.verdict(withKiosk(overview({ state: 'down', steps: withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }) })), { now: NOW });
     assert.equal(dbDown.s, 'fault');
     assert.notEqual(dbDown.text, mv.KIOSK_DOWN);
-    assert.equal(mv.verdict(withKiosk(overview({ state: 'unknown', note: 'The visitor path check is not running', run: false })), { now: NOW }).s, 'off');
+
+    // a path that was not checked yet still shows the open incident, without saying that the tablets work
+    const unchecked = mv.verdict(withKiosk(overview({ state: 'unknown', note: 'The visitor path check is not running', run: false })), { now: NOW });
+    assert.equal(unchecked.s, 'fault');
+    assert.equal(unchecked.text, mv.KIOSK_DOWN);
+    assert.equal(unchecked.dot, 'Fault: kiosk server');
+    assert.doesNotMatch(unchecked.sub, /tablets still work/);
+
+    // a page that could not reach the server knows nothing, and says so
     assert.equal(mv.verdict(withKiosk(overview()), { now: NOW, failed: true }).s, 'off');
+    assert.equal(mv.verdict(null, { now: NOW, kiosk: { id: 7 } }).s, 'off');
+});
+
+test('a kiosk server fault that was marked as a false alarm is still named while the path passes', () => {
+    const quiet = { id: 9, by: 'systemadmin', at: new Date(NOW - 600000).toISOString() };
+    const withQuiet = (o, more) => Object.assign(o, { kioskQuiet: quiet }, more);
+    const said = mv.verdict(withQuiet(overview()), { now: NOW });
+    assert.equal(said.s, 'ok');
+    assert.equal(said.pill, 'All working');
+    assert.equal(said.note, 'The kiosk server is still down. systemadmin marked it as a false alarm, so no incident opens.');
+    assert.match(said.sub, /^The kiosk server is still down\. systemadmin marked it as a false alarm, so no incident opens\. Checked /);
+    assert.match(mv.verdict(withQuiet(overview(), { kioskQuiet: { id: 9, by: null, at: null } }), { now: NOW }).sub, /^The kiosk server is still down\. It was marked as a false alarm/);
+
+    // nothing quiet: the sentence stays away
+    assert.equal(mv.verdict(overview(), { now: NOW }).note, undefined);
+    assert.equal(mv.verdict(withQuiet(overview(), { kioskQuiet: null }), { now: NOW }).note, undefined);
+
+    // an open incident, a path fault and a page that could not reach the server say their own thing
+    const open = mv.verdict(withQuiet(overview(), { kioskDown: { id: 10, since: quiet.at } }), { now: NOW });
+    assert.equal(open.s, 'fault');
+    assert.equal(open.note, undefined);
+    const dbDown = mv.verdict(withQuiet(overview({ state: 'down', steps: withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }) })), { now: NOW });
+    assert.equal(dbDown.note, undefined);
+    assert.doesNotMatch(dbDown.sub, /kiosk server is still down/);
+    assert.equal(mv.verdict(withQuiet(overview()), { now: NOW, failed: true }).note, undefined);
+
+    // a check going on keeps the note for the page, the line itself says that the check runs
+    const checking = mv.verdict(withQuiet(overview()), { now: NOW, checking: true });
+    assert.equal(checking.s, 'checking');
+    assert.equal(checking.base, 'ok');
+    assert.match(checking.note, /^The kiosk server is still down/);
 });
 // <Jun Kai end>

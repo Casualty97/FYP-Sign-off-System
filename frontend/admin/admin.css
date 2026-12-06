@@ -10503,13 +10503,14 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 /* the fault panel lies over the side */
 .mt-side { position: relative; }
 
-.mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 11px; height: 50px; padding: 0 6px 0 11px; transition: border-color 0.3s; }
+/* the band grows by one line when its small sentence needs two */
+.mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 11px; min-height: 50px; padding: 5px 6px 5px 11px; transition: border-color 0.3s; }
 .mt-band[data-s="fault"] { border-color: color-mix(in srgb, var(--wg-red) 55%, transparent); }
 .mt-band[data-s="warn"], .mt-band[data-s="fixing"] { border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
 .mt-band-ic { display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
 .mt-band-text { flex: 1; min-width: 0; }
 .mt-band-text strong { display: block; overflow: hidden; font-size: 14px; font-weight: 700; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
-.mt-band-text span { display: block; margin-top: 1px; overflow: hidden; font-size: 11.5px; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-band-text span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; margin-top: 1px; overflow: hidden; font-size: 11.5px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-band-text .ui-link { margin-left: 6px; font-size: 11.5px; }
 /* a link inside a small sentence keeps the size of the sentence */
 .mt-soft .ui-link { font-size: inherit; }
@@ -10807,7 +10808,7 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 }
 @media (min-height: 760px) {
     #maintenance-page.mt-page.active, .mt-left, .mt-side { gap: 12px; }
-    .mt-band { height: 56px; padding: 0 8px 0 13px; }
+    .mt-band { min-height: 56px; padding: 5px 8px 5px 13px; }
     .mt-path { padding: 13px 16px 12px; }
     .mt-fault { padding: 14px 16px 12px; }
     .mt-btns { margin-top: 8px; }

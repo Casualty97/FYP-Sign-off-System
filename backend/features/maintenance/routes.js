@@ -29,16 +29,28 @@ function kioskDown() {
     return Promise.race([find, giveUp]);
 }
 
+// A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps failing
+// (the detection keeps that fault quiet). The page then still says that the kiosk server is down and who marked it.
+// { id, by, at } of that incident, or null.
+function kioskQuiet() {
+    try {
+        const marked = require('../aiops/engine').quiet()['services:down:kiosk'];
+        return marked ? { id: marked.id, by: marked.by || null, at: marked.at || null } : null;
+    } catch {
+        return null;
+    }
+}
+
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run and when the next one is due
 router.get('/status', auth.requireAuth, async (req, res) => {
-    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown() } });
+    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the last 24 hours in half-hour blocks, and the
 // checks of the past 7 days (week is null while the database cannot answer, so the page shows no made-up number)
 router.get('/overview', auth.requireAuth, async (req, res) => {
     const [week, down] = await Promise.all([checksLog.week().catch(() => null), kioskDown()]);
-    res.json({ success: true, overview: { ...runner.overview(), week, kioskDown: down } });
+    res.json({ success: true, overview: { ...runner.overview(), week, kioskDown: down, kioskQuiet: kioskQuiet() } });
 });
 
 // GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the

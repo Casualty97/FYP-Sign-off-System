@@ -364,7 +364,7 @@ function miFixHtml(inc, data) {
         if (self && fix.mode === 'auto') say = 'It runs by itself within a minute.';
         else if (self && fix.mode === 'delayed') say = 'If nobody approves it, it runs by itself ' + fix.delay + ' minutes after the incident opened.';
         else say = admin ? 'Fixes need approval, so it waits for you.' : 'It waits for a System Admin to approve it.';
-        if (fix.test) say += ' This is a test incident, so approving it starts nothing.';
+        if (fix.test) say += admin ? ' This is a test incident, so approving it starts nothing.' : ' This is a test incident, so nothing is started.';
         if (fix.last && fix.last.at) say += ' The run ' + miAt(fix.last.at) + ' did not bring it back.';
         const approve = admin ? '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="approve">' + (fix.test ? 'Approve' : 'Approve and start') + '</button></div>' : '';
         return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + '</div>';
@@ -636,7 +636,8 @@ function mtBandExtra(v) {
         const recent = miRecentFalse(), back = recent ? null : miRecentEnd();
         if (recent) {
             text = 'The latest check passed.';
-            if (!busy) sub = 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
+            // v.note: the kiosk server is still down behind a false alarm, which says more than who marked it
+            if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
         } else if (back) {
             text = 'Everything a visitor needs is working again.';
             sub = miEsc(miEnding(back, null)[1] + '. ' + (v.sub || ''));
@@ -746,7 +747,7 @@ async function miLoadFile(id) {
     if (have && (have.file || have.loading)) return;
     mi.files.set(key, { loading: true });
     try {
-        const data = await incidentsFetch('/api/admin/maintenance/incident-file/' + encodeURIComponent(key));
+        const data = await incidentsFetch(`/api/admin/maintenance/incident-file/${encodeURIComponent(key)}`);
         mi.files.set(key, { file: data.file || {} });
     } catch (error) {
         mi.files.set(key, { error: true });

@@ -52,7 +52,8 @@ const maintenanceVerdict = (() => {
         return step.key === 'db' ? '' : 'Not confirmed yet.';
     }
 
-    // s: ok, warn, fault, meant (closed on purpose), off (not known), or checking on top of ok, meant and off
+    // s: ok, warn, fault, fixing (a fault whose fix runs), meant (closed on purpose), off (not known), or checking on top
+    // of ok, meant and off
     function verdict(o, opts) {
         const now = (opts && opts.now) || Date.now();
         let v;
@@ -78,10 +79,19 @@ const maintenanceVerdict = (() => {
         // while it is stopped, and its open incident is a fault of its own. opts.kiosk comes from the page ({ sub, pill,
         // fixing } with where the fix stands, or null once the incidents are read); o.kioskDown is the bare mark of the status.
         const kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : o && o.kioskDown;
-        if (kiosk && ['ok', 'warn', 'meant'].includes(v.s)) {
+        // a page that could not reach the server does not know whether the incident is still open
+        const reached = !!o && !(opts && opts.failed);
+        if (kiosk && reached && v.s !== 'fault') {
             // only a path check that passed shows that the tablets work
             const tablets = v.s === 'ok' ? 'The tablets still work. ' : '';
             v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
+        }
+        // A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps
+        // failing, so nothing above shows it. The band then still says that it is down (o.kioskQuiet: { id, by, at }).
+        const marked = o && o.kioskQuiet;
+        if (marked && !kiosk && reached && (v.s === 'ok' || v.s === 'meant')) {
+            v.note = 'The kiosk server is still down. ' + (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.';
+            v.sub = v.note + ' ' + v.sub;
         }
         v.base = v.s;
         // a check going on never covers a fault or a warning
