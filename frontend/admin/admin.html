@@ -4101,15 +4101,16 @@
                 </div>
                 <!-- <Jun Kai end> -->
 
-                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path check, the faults and the last 24 hours (maintenance.js), and under them the incidents (incidents.js) -->
+                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path map and the week record (maintenance.js), and the fault panel, the "Done by itself" list and the incident file (maintenanceIncidents.js) -->
                 <div id="maintenance-page" class="page mt-page">
                     <div class="ui-page-header mt-header">
                         <div class="mt-title">
                             <p class="mt-tagline">Predict. Diagnose. Prevent.</p>
-                            <h2>Maintenance &amp; Diagnostics<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How the visitor path check works" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How the visitor path check works"><div>Every few minutes, and when anyone presses Check now, the kiosk walks the path a visitor takes and times each step.</div><ul><li><b>1 Start screen:</b> the kiosk server opens the first screen, or says it is closed by Operating Hours.</li><li><b>2 Saves:</b> a test record is saved in the database, read back and deleted.</li><li><b>3 Questions:</b> the feedback questions load.</li><li><b>4 Mail:</b> the mail settings are read. Nothing is sent.</li><li>It never creates real feedback and never emails visitors.</li><li>A step that keeps failing opens an incident, unless Anomaly detection or its Visitor path check is switched off.</li></ul><div>The other boxes show what System Health saw last, and the Server PC readings are live.</div></template></span></h2>
+                            <h2>Intelligent Predictive Maintenance &amp; Autonomous Diagnostics<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: About this page" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="About this page"><div>This page shows whether visitors can use the kiosk right now, and keeps the history of every fault and fix.</div><div>Every few minutes, and whenever anyone presses Check now, the kiosk tries what a visitor does: it opens the start screen, saves and reads back a test record, and loads the questions. It also reads the mail settings. It never creates real feedback and never emails visitors.</div><div>Click a part of the map to see what is wrong with it, what the AI adviser thinks the cause is and the fix it suggests. Only a System Admin can approve a fix or change the settings. IT Admin and IT Staff can view the page and run the checks.</div><ul><li>Green means it works. Red means visitors are affected now. Amber means the part is running, but something it needs has failed, or it has a fault that is still open.</li><li>The other boxes show what System Health saw last, and the Server PC readings are live.</li><li>Incidents now live on this page, so there is no separate menu item for them. An old incident link opens this page with that incident selected.</li></ul></template></span></h2>
                         </div>
                         <div class="mt-head-actions">
                             <span class="mt-pill" id="mt-pill" role="status"><i></i><span id="mt-pill-word">Loading</span></span>
+                            <button type="button" class="mt-alerts-btn" id="mt-gear" onclick="openIncidentSettings()" aria-haspopup="dialog" aria-label="Detection settings" title="Detection settings" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
                             <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
                         </div>
                     </div>
@@ -4119,32 +4120,17 @@
                             <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
                         </div>
                         <aside class="mt-side" id="mt-side">
-                            <section class="mt-card mt-feed" id="mt-feed" aria-label="Faults"></section>
+                            <div class="mt-ahead" id="mt-ahead" hidden></div>
+                            <section class="mt-card mt-feed" id="mt-feed" aria-label="Done by itself"></section>
                             <section class="mt-card mt-strip" id="mt-strip" aria-label="Last 24 hours"></section>
+                            <div class="mt-fault" id="mt-fault" role="region" aria-labelledby="mt-f-title" hidden></div>
                         </aside>
                     </div>
-                    <!-- the incidents under the map: the list beside the chosen incident, the settings drawer and the approve dialog -->
+                    <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->
+                    <div class="mt-shade" id="mt-shade" hidden></div>
+                    <aside class="mt-file" id="mt-file" role="dialog" aria-modal="true" aria-labelledby="mt-file-title" hidden></aside>
+                    <!-- the detection settings drawer and the approve dialog (incidents.js) -->
                 <div id="incidents-page" class="mt-incidents">
-                    <div class="ui-page-header">
-                        <div>
-                            <h2>Incidents<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How incidents are found" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How incidents are found"><div>Every 60 seconds the admin server compares this PC's own numbers with their own past: CPU, memory, GPU, disk, the services, the named tablets and the server logs. This page refreshes every 30 seconds while it is open.</div><ul><li>It uses plain statistics, so every incident comes with a number and a sentence. Nothing leaves this PC.</li><li><b>Critical</b>, <b>Attention</b> or <b>Info</b> says how far from normal it is.</li><li>An incident closes by itself once things have been normal for 10 minutes.</li><li>With Quiet hours on, the kiosk server and the tablets are not watched while the policies say the kiosk is off.</li></ul><div>Each number can be changed under Settings.</div></template></span></h2>
-                            <p>Unusual behaviour of the server PC, its services, the tablets and the server logs, found by comparing each with its own past.</p>
-                        </div>
-                        <div class="ui-row inc-header-actions">
-                            <span class="inc-chips" id="incidents-chips"></span>
-                            <button type="button" class="ui-btn ui-btn-secondary" id="incidents-settings-btn" onclick="openIncidentSettings()" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>Settings</button>
-                        </div>
-                    </div>
-                    <div class="ui-card" id="incidents-card">
-                        <div class="inc-summary" id="incidents-summary"></div>
-                        <div class="ui-card-body inc-body">
-                            <div class="inc-note" id="incidents-note"></div>
-                            <div class="inc-layout" id="incidents-layout">
-                                <div class="inc-list" id="incidents-list" aria-label="Incidents"></div>
-                                <div class="inc-detail" id="incidents-detail"></div>
-                            </div>
-                        </div>
-                    </div>
                     <!-- the incident settings: a drawer from the right (a modal dialog: Esc closes it and discards the changes) -->
                     <dialog class="inc-drawer" id="incidents-drawer" aria-labelledby="incidents-drawer-title" aria-describedby="incidents-drawer-sub">
                         <div class="inc-drawer-inner">
@@ -5605,6 +5591,7 @@
     <script src="/admin/js/incidents.js"></script>
     <script src="/admin/js/maintenanceVerdict.js"></script>
     <script src="/admin/js/maintenance.js"></script>
+    <script src="/admin/js/maintenanceIncidents.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->
     <script src="/admin/js/hardware.js"></script>
     <script src="/admin/js/visitorArchive.js"></script>

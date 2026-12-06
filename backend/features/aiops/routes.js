@@ -52,7 +52,7 @@ function fixRun(fixEvent, doneEvent) {
     if (!doneEvent) return null;
     const done = doneEvent.detail || {};
     const fix = (fixEvent && fixEvent.detail) || {};
-    return { at: doneEvent.at, ok: !!done.ok, by: fix.by || null, automatic: !!fix.automatic, test: !!done.test };
+    return { at: doneEvent.at, ok: !!done.ok, by: fix.by || null, automatic: !!fix.automatic, test: !!done.test, dryRun: !!done.dryRun };
 }
 
 // The limit line on the chart of a CPU, memory, GPU or disk incident: below it that detector never alarms
@@ -90,7 +90,7 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
                 return {
                     ...i,
                     test: fixes.isTest(i),
-                    fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun } : null,
+                    fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
                     fixRun: fixRun(fixEvents[i.id], doneEvents[i.id]),
                     advice: advice[i.id] ? { at: advice[i.id].at, ...advice[i.id].detail } : null,
                     adviceBusy: engine.advisor.isBusy(i.id)

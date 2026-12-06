@@ -21,9 +21,22 @@ test('only the 30 minutes before count, oldest first, and sign ins or downloads 
     const rows = changesOf(audit, [{ at: at(10).toISOString(), level: 'error', message: 'Database query failed' }], FROM, TO);
     assert.deepEqual(rows.map((r) => [r.text, r.tag]), [
         ['Database query failed', 'Server logs'],
-        ['Health settings update by systemadmin', 'Admin actions']
+        ['Health settings were saved by systemadmin', 'Admin actions']
     ]);
     assert.equal(rows[1].at, at(20).toISOString());
+});
+
+test('an admin action reads as plain words, and a fix that ran by itself names no admin', () => {
+    const audit = [
+        { action: 'AIOPS_TEST_INCIDENT', admin_username: 'systemadmin', created_at: at(2) },
+        { action: 'AIOPS_INCIDENT_FIX_AUTO', admin_username: 'automatic (approved in Settings)', created_at: at(4) },
+        { action: 'SAVE_THEME', admin_username: null, created_at: at(6) }
+    ];
+    assert.deepEqual(changesOf(audit, [], FROM, TO).map((r) => r.text), [
+        'A test incident was sent by systemadmin',
+        'A fix ran by itself on an incident',
+        'Save theme by an admin'
+    ]);
 });
 
 test('the same log line many times is one row with its count, at its last time', () => {

@@ -1,9 +1,8 @@
 // Owner: Role 3, Jun Kai.
-// The incidents, the bottom part of the Maintenance & Diagnostics page: the incidents the anomaly detection opened, as a numbered list (needs a look, being handled,
-// resolved this week) beside the chosen incident's story: what happened, why it might be and what to do, with the fix
-// the app can run once a System Admin approves it, then "Was this right?" and its history. The settings open in a
-// drawer; a fix asks once more in a dialog. The page refreshes every 30 seconds while it is open, and every part is
-// patched in place, so the selection, the focus, an open history and the scroll position survive the refresh.
+// The incidents the anomaly detection opened: this file loads them, keeps the chosen incident's story fresh and sends
+// what an admin does (ask the AI adviser, approve a fix, false alarm). The Maintenance & Diagnostics page draws them
+// in its fault panel, its "Done by itself" list and the incident file (maintenanceIncidents.js). The settings open in
+// a drawer; a fix asks once more in a dialog. The list refreshes every 30 seconds while the page is open.
 // Elsewhere: the count in the sidebar (every page), a short summary under System Health's status line, and a notice
 // on Hardware while a CPU, memory, GPU or disk incident is open; each opens the page at that incident.
 // <Jun Kai start>
@@ -946,6 +945,8 @@ function incidentClearHtml() {
 // Zones are swapped only when their own HTML changed, so the buttons in the others keep focus; zones with buttons
 // carry clock times, never "x min ago", so they do not change every minute
 function renderIncidentDetail(nowMs) {
+    // the Maintenance page shows the chosen incident in its fault panel (maintenanceIncidents.js)
+    if (typeof mtIncidentsRepaint === 'function') mtIncidentsRepaint();
     const box = document.getElementById('incidents-detail');
     if (!box) return;
     const incident = incidentsSelected ? incidentFind(incidentsSelected) : null;
@@ -997,6 +998,7 @@ function renderIncidentDetail(nowMs) {
 }
 
 function renderIncidents() {
+    if (typeof mtIncidentsRepaint === 'function') mtIncidentsRepaint();
     if (!document.getElementById('incidents-list')) return;
     const nowMs = Date.now();
     incidentsPickSelection(incidentsGroups(nowMs));
@@ -1103,10 +1105,6 @@ async function loadIncidents(force) {
         incidentsLoadedAt = Date.now();
         incidentsLoading = false;
         renderIncidents();
-        if (incidentsScrollPending) {
-            incidentsScrollPending = false;
-            incidentsScrollIntoView();
-        }
         if (!incidentsError) renderIncidentsBadge(incidentsStatus);
         if (incidentsSelected && (!incidentsDetail.has(incidentsSelected) || incidentsDetailStale.has(incidentsSelected))) loadIncidentDetail(incidentsSelected);
         if (incidentsList.some((i) => i.adviceBusy)) incidentsWatchAdvice();
@@ -1170,22 +1168,11 @@ function startIncidentsPolling() {
     }, 30000);
 }
 
-// From the System Health summary, the Hardware notice or a button: the Maintenance page, scrolled down to the
-// incidents, at that incident when one is given. The list paints a moment later, so it scrolls once more then.
-let incidentsScrollPending = false;
+// From the System Health summary, the Hardware notice, the header button, the dashboard or a link: the Maintenance
+// page with that incident in its fault panel, or the worst open one when no incident is given
 function openIncidentsPage(id) {
-    if (id !== undefined && id !== null && id !== '') {
-        incidentsSelected = String(id);
-        incidentsBusiestFor.clear();
-    }
-    incidentsScrollPending = true;
     showPage('maintenance');
-    incidentsScrollIntoView();
-}
-
-function incidentsScrollIntoView() {
-    const section = document.getElementById('incidents-page');
-    if (section && incidentsPageOpen()) section.scrollIntoView({ block: 'start' });
+    if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 
 // The count in the sidebar: the incidents that need a look (the same number as the chip on the page), red while one of
@@ -1312,7 +1299,7 @@ function renderHardwareIncidentNote(data) {
     incidentsPut(box, html);
 }
 
-// a click on a summary row or on the Hardware notice opens the incidents on the Maintenance & Diagnostics page (at that incident)
+// a click on a summary row or on the Hardware notice opens that incident on the Maintenance & Diagnostics page
 document.addEventListener('click', (event) => {
     const el = event.target && event.target.closest ? event.target.closest('[data-open-incident]') : null;
     if (!el || !el.closest('#health-incidents-summary, #hardware-incidents-note')) return;
@@ -1907,7 +1894,8 @@ async function raiseTestIncident() {
         const data = await incidentsFetch('/api/admin/aiops/test-incident', { method: 'POST', body: JSON.stringify({ kind: select ? select.value : 'cpu' }) });
         const id = data.incident && data.incident.id;
         if (result) result.textContent = id ? `Test incident #${id} opened. Close this panel to see it; it closes by itself in 10 minutes.` : 'Test incident opened.';
-        if (id) incidentsSelected = String(id);
+        if (id && typeof mtShowIncident === 'function') mtShowIncident(id);
+        else if (id) incidentsSelected = String(id);
         await loadIncidents(true);
     } catch (error) {
         if (result) { result.textContent = error.message; result.classList.add('is-error'); }

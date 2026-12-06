@@ -13,9 +13,28 @@ const READING_MS = 15 * 60 * 1000;
 // sign ins, views, downloads and refused tries change nothing on the kiosk
 const NOISE = /^(LOGIN|LOGOUT|VIEW_|DOWNLOAD_|DATA_EXPORT_|PASSWORD_VERIFY)|_(DENIED|FAILED)$/;
 
-// "HEALTH_SETTINGS_UPDATE" -> "Health settings update"
+// the admin actions of this page in plain words; any other action keeps its own name
+const PLAIN = {
+    AIOPS_TEST_INCIDENT: 'A test incident was sent',
+    AIOPS_SETTINGS_UPDATE: 'Detection settings were saved',
+    AIOPS_FIXES_ON: 'Fixes were switched on',
+    AIOPS_FIXES_OFF: 'Fixes were switched off',
+    AIOPS_LOCAL_AI_ON: 'The AI adviser was switched on',
+    AIOPS_LOCAL_AI_OFF: 'The AI adviser was switched off',
+    AIOPS_INCIDENT_FIX: 'A fix was approved on an incident',
+    AIOPS_INCIDENT_FIX_AUTO: 'A fix ran by itself on an incident',
+    // the audit row does not say which answer it was
+    AIOPS_INCIDENT_VERDICT: 'An incident was marked real or a false alarm',
+    AIOPS_INCIDENT_RESOLVE: 'An incident was closed',
+    AIOPS_INCIDENT_ACKNOWLEDGE: 'An incident was acknowledged',
+    HEALTH_SETTINGS_UPDATE: 'Health settings were saved'
+};
+
+// "HEALTH_SETTINGS_UPDATE" -> "Health settings were saved", "SAVE_THEME" -> "Save theme"
 function words(action) {
-    const text = String(action || '').toLowerCase().replace(/_/g, ' ').trim();
+    const name = String(action || '');
+    if (Object.prototype.hasOwnProperty.call(PLAIN, name)) return PLAIN[name];
+    const text = name.toLowerCase().replace(/_/g, ' ').trim();
     return text ? text[0].toUpperCase() + text.slice(1) : 'An admin action';
 }
 
@@ -26,7 +45,9 @@ function changesOf(auditRows, logEvents, fromMs, toMs) {
     for (const row of auditRows || []) {
         const ms = new Date(row.created_at).getTime();
         if (!inside(ms) || NOISE.test(String(row.action || ''))) continue;
-        rows.push({ ms, text: `${words(row.action)} by ${row.admin_username || 'an admin'}`, tag: 'Admin actions', times: 1 });
+        // a fix the kiosk ran by itself has no admin behind it
+        const by = row.action === 'AIOPS_INCIDENT_FIX_AUTO' ? '' : ` by ${row.admin_username || 'an admin'}`;
+        rows.push({ ms, text: words(row.action) + by, tag: 'Admin actions', times: 1 });
     }
     const lines = new Map();
     for (const event of logEvents || []) {

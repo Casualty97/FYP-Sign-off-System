@@ -207,4 +207,51 @@ test('the note under an empty Faults list never says "No open faults" next to a 
     assert.equal(mv.faultsNote(overview({ state: 'unknown', note: 'Not checked since x' })), 'No open faults on the visitor path.');
     assert.equal(mv.faultsNote(null), 'Faults show here once the page has the last check.');
 });
+
+test('a kiosk server that is down is a fault even when the visitor path passes', () => {
+    const down = { id: 7, since: new Date(NOW - 600000).toISOString() };
+    const withKiosk = (o) => Object.assign(o, { kioskDown: down });
+
+    // the bare mark of the status route, as the header dot reads it on any page
+    const bare = mv.verdict(withKiosk(overview()), { now: NOW });
+    assert.equal(bare.s, 'fault');
+    assert.equal(bare.base, 'fault');
+    assert.equal(bare.text, mv.KIOSK_DOWN);
+    assert.equal(bare.dot, 'Fault: kiosk server');
+    assert.equal(bare.incidentId, 7);
+    assert.match(bare.sub, /^The tablets still work\. The wall screen/);
+
+    // the page knows where the fix stands
+    const waiting = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server waits for a System Admin to approve it.', pill: '', fixing: false } });
+    assert.equal(waiting.s, 'fault');
+    assert.equal(waiting.pill, 'Fault found');
+    assert.equal(waiting.sub, 'The tablets still work. Start the kiosk server waits for a System Admin to approve it.');
+    const fixing = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server is running by itself, about 30 seconds.', pill: 'Fixing by itself', fixing: true } });
+    assert.equal(fixing.s, 'fixing');
+    assert.equal(fixing.base, 'fixing');
+    assert.equal(fixing.pill, 'Fixing by itself');
+
+    // once the page has read the incidents, its answer wins over the mark of the status
+    assert.equal(mv.verdict(withKiosk(overview()), { now: NOW, kiosk: null }).s, 'ok');
+    assert.equal(mv.verdict(overview(), { now: NOW, kiosk: undefined }).s, 'ok');
+
+    // a check going on never covers it
+    assert.equal(mv.verdict(withKiosk(overview({ checking: true })), { now: NOW }).s, 'fault');
+    assert.equal(mv.verdict(withKiosk(overview()), { now: NOW, checking: true }).s, 'fault');
+
+    // only a path that passed says the tablets work
+    const closed = mv.verdict(withKiosk(overview({ steps: closedSteps(null) })), { now: NOW });
+    assert.equal(closed.s, 'fault');
+    assert.doesNotMatch(closed.sub, /tablets still work/);
+    const warned = mv.verdict(withKiosk(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: login failed' }) })), { now: NOW });
+    assert.equal(warned.s, 'fault');
+    assert.doesNotMatch(warned.sub, /tablets still work/);
+
+    // a failed step of the path comes first, and a page that knows nothing says so
+    const dbDown = mv.verdict(withKiosk(overview({ state: 'down', steps: withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }) })), { now: NOW });
+    assert.equal(dbDown.s, 'fault');
+    assert.notEqual(dbDown.text, mv.KIOSK_DOWN);
+    assert.equal(mv.verdict(withKiosk(overview({ state: 'unknown', note: 'The visitor path check is not running', run: false })), { now: NOW }).s, 'off');
+    assert.equal(mv.verdict(withKiosk(overview()), { now: NOW, failed: true }).s, 'off');
+});
 // <Jun Kai end>

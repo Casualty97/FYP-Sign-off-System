@@ -11,16 +11,34 @@ const incidentFile = require('./incidentFile');
 
 const router = express.Router();
 
+// The kiosk server only feeds the wall screen of this PC. The tablets use the main server, so the visitor path check
+// keeps passing while the kiosk server is stopped. Its open incident therefore rides along with the status, and the
+// page, the header button and the sign-in landing count it as a fault. null when there is none, when it is a test
+// incident, or when the incidents cannot be read within KIOSK_DOWN_WAIT_MS (the status must never wait on a database
+// that hangs).
+const KIOSK_DOWN_WAIT_MS = 1500;
+function kioskDown() {
+    const find = (async () => {
+        const engine = require('../aiops/engine');
+        const { isTest } = require('../aiops/fixes');
+        const open = await engine.store.list({ status: 'open', limit: 100 });
+        const incident = open.find((i) => i.detector === 'services' && i.kind === 'down' && i.subject === 'kiosk' && !isTest(i));
+        return incident ? { id: incident.id, since: incident.opened_at } : null;
+    })().catch(() => null);
+    const giveUp = new Promise((resolve) => { setTimeout(() => resolve(null), KIOSK_DOWN_WAIT_MS).unref(); });
+    return Promise.race([find, giveUp]);
+}
+
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run and when the next one is due
-router.get('/status', auth.requireAuth, (req, res) => {
-    res.json({ success: true, status: runner.status() });
+router.get('/status', auth.requireAuth, async (req, res) => {
+    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the last 24 hours in half-hour blocks, and the
 // checks of the past 7 days (week is null while the database cannot answer, so the page shows no made-up number)
 router.get('/overview', auth.requireAuth, async (req, res) => {
-    const week = await checksLog.week().catch(() => null);
-    res.json({ success: true, overview: { ...runner.overview(), week } });
+    const [week, down] = await Promise.all([checksLog.week().catch(() => null), kioskDown()]);
+    res.json({ success: true, overview: { ...runner.overview(), week, kioskDown: down } });
 });
 
 // GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the
