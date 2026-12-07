@@ -13,28 +13,10 @@ const children = [];
 // <Jun Kai start>
 // Why the programs stop is left in a small note for the next start (backend/core/stopNote.js), and why they started
 // is passed on to the servers: the logon shortcut that install.cmd makes runs "startAll.js --logon".
-const stopNote = require('./backend/core/stopNote');
 const passedOn = process.argv.includes('--logon') ? ['--logon'] : [];
-let stopping = false;
-let onPurpose = false; // stopped by Ctrl+C, a closed window or a stop request, not by a server that ended by itself
-let noted = false;
-// Windows gives this exit code (0xC000013A) to a program that a console event closed: Ctrl+C, and also a closed
-// window. The kiosk server has no handler for them, so it ends with that code, sometimes before this program gets
-// the same event. The code only says the stop was on purpose; the signal that follows says which one it was.
-const CONSOLE_EVENT_EXIT = 0xC000013A;
-
-// One plain line for a stop on purpose and "Stopped ..." per server, not exit codes. reason: the stop note's reason,
-// or null when the signal with the reason has not come yet.
-function beginStop(reason) {
-	if (!noted && typeof reason === 'string') {
-		noted = true;
-		stopNote.write(reason);
-	}
-	if (stopping) return;
-	stopping = true;
-	onPurpose = true;
-	console.log('Stopping both servers...');
-}
+// What happens when a server ends is decided in backend/core/starter.js: the kiosk server alone leaves the admin
+// server running, the admin server is started again a few times, and a stop on purpose stops both.
+const starter = require('./backend/core/starter').createStarter({ root: __dirname, restart: (scriptName) => startScript(scriptName) });
 // <Jun Kai end>
 
 function startScript(scriptName) {
@@ -46,16 +28,9 @@ function startScript(scriptName) {
 
 	child.on('exit', (code, signal) => {
 		// <Jun Kai start>
-		if (code === CONSOLE_EVENT_EXIT) beginStop(null);
-		if (onPurpose) {
-			console.log(`Stopped ${scriptName}`);
-		} else {
-			console.log(`Process ended: ${scriptName} ${signal ? `(${signal})` : `(code ${code})`}`);
-			// a server that ends by itself takes the other one with it: say which one it was
-			if (!stopping) stopNote.write('child-exit', `${scriptName} ended ${signal ? `(${signal})` : `(code ${code})`}, so startAll.js stopped the other server too.`);
-			noted = true;
-		}
-		stopping = true;
+		if (children.includes(child)) children.splice(children.indexOf(child), 1); // a server that ended is not a child any more
+		// true: the other server keeps running, so the lines below that stop it and set the exit code are skipped
+		if (starter.ended(scriptName, code, signal)) return;
 		// <Jun Kai end>
 
 		for (const otherChild of children) {
@@ -65,7 +40,7 @@ function startScript(scriptName) {
 		}
 
 		if (!process.exitCode) {
-			process.exitCode = onPurpose ? 0 : (code ?? 1); // <Jun Kai/> 0 when stopped on purpose
+			process.exitCode = starter.onPurpose() ? 0 : (code ?? 1); // <Jun Kai/> 0 when stopped on purpose
 		}
 	});
 
@@ -82,7 +57,7 @@ for (const scriptName of scripts) {
 }
 
 function shutdown(reason) {
-	beginStop(reason); // <Jun Kai/>
+	starter.beginStop(reason); // <Jun Kai/>
 	for (const child of children) {
 		if (!child.killed) {
 			child.kill();
