@@ -4101,7 +4101,7 @@
                 </div>
                 <!-- <Jun Kai end> -->
 
-                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path map and the week record (maintenance.js), and the fault panel, the "Done by itself" list and the incident file (maintenanceIncidents.js) -->
+                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path map and the week record (maintenance.js), the timeline and the disk prediction (maintenanceTimeline.js), and the fault panel, the "Done by itself" list and the incident file (maintenanceIncidents.js) -->
                 <div id="maintenance-page" class="page mt-page">
                     <div class="ui-page-header mt-header">
                         <div class="mt-title">
@@ -4118,11 +4118,11 @@
                         <div class="mt-left">
                             <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
                             <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
+                            <section class="mt-card mt-time" id="mt-time" aria-label="Timeline of the past 7 days"></section>
                         </div>
                         <aside class="mt-side" id="mt-side">
                             <div class="mt-ahead" id="mt-ahead" hidden></div>
                             <section class="mt-card mt-feed" id="mt-feed" aria-label="Done by itself"></section>
-                            <section class="mt-card mt-strip" id="mt-strip" aria-label="Last 24 hours"></section>
                             <div class="mt-fault" id="mt-fault" role="region" aria-labelledby="mt-f-title" hidden></div>
                         </aside>
                     </div>
@@ -5592,6 +5592,7 @@
     <script src="/admin/js/maintenanceVerdict.js"></script>
     <script src="/admin/js/maintenance.js"></script>
     <script src="/admin/js/maintenanceIncidents.js"></script>
+    <script src="/admin/js/maintenanceTimeline.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->
     <script src="/admin/js/hardware.js"></script>
     <script src="/admin/js/visitorArchive.js"></script>
