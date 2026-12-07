@@ -29,6 +29,11 @@ const cfg = {
   password: process.env.DB_PASSWORD || 'kiosk123',
   database: process.env.DB_NAME || 'dp_kiosk_db',
 };
+// <Jun Kai start>
+// mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
+const { isLocalDbHost } = require('../backend/core/dbHost');
+cfg.allowPublicKeyRetrieval = isLocalDbHost(cfg.host);
+// <Jun Kai end>
 const readLf = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -112,7 +117,7 @@ async function adminConnection() {
   const candidates = [process.env.MYSQL_ROOT_USER, 'root', 'runner', 'ODBC'].filter(Boolean);
   let lastError;
   for (const user of candidates) {
-    try { return await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: process.env.MYSQL_ROOT_PASSWORD || '', multipleStatements: true }); }
+    try { return await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: process.env.MYSQL_ROOT_PASSWORD || '', multipleStatements: true, allowPublicKeyRetrieval: cfg.allowPublicKeyRetrieval }); } // <Jun Kai/>
     catch (e) { lastError = e; }
   }
   throw new Error(`check needs an admin login (set MYSQL_ROOT_USER / MYSQL_ROOT_PASSWORD): ${lastError && lastError.message}`);

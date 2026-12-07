@@ -16,6 +16,7 @@ require('dotenv').config({ path: path.join(__dirname, '..', 'backend', '.env'), 
 const mysql = require('mysql2/promise');
 const auth = require('../backend/core/auth');
 const contact = require('../backend/features/lostFound/contact');
+const { isLocalDbHost } = require('../backend/core/dbHost');
 
 const apply = process.argv.includes('--apply');
 
@@ -26,6 +27,8 @@ const apply = process.argv.includes('--apply');
         user: process.env.DB_USER || 'kiosk_user',
         password: process.env.DB_PASSWORD || 'kiosk123',
         database: process.env.DB_NAME || 'dp_kiosk_db',
+        // mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only
+        allowPublicKeyRetrieval: isLocalDbHost(process.env.DB_HOST),
     });
     try {
         const [[where]] = await conn.query('SELECT DATABASE() AS db, @@hostname AS host, @@port AS port');

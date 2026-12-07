@@ -42,6 +42,9 @@ function loadMysql(load = require) {
         throw e;
     }
 }
+// mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
+const { isLocalDbHost } = require('../../backend/core/dbHost');
+const keyOption = (cfg) => ({ allowPublicKeyRetrieval: isLocalDbHost(cfg.host) });
 
 const randomHex = () => crypto.randomBytes(32).toString('hex');
 // package.json asks for Node.js 22.12 or newer ("engines")
@@ -139,7 +142,7 @@ async function inspect(cfg, mysql) {
     const stats = { reachable: false, appUser: false, databaseExists: false, tables: 0, admins: 0, encryptedEmails: 0, archives: 0, encryptedContacts: 0, plainContacts: 0, pending: [], error: null };
     let conn;
     try {
-        conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password });
+        conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, ...keyOption(cfg) });
     } catch (e) {
         if (e.code === 'ER_ACCESS_DENIED_ERROR') stats.reachable = true;
         else stats.error = ['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND'].includes(e.code) ? `MySQL does not answer on ${cfg.host} (is the MySQL service running?)` : e.message;
@@ -208,7 +211,7 @@ function rootPassword(opts) {
 }
 
 async function asRoot(cfg, mysql, password, work) {
-    const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: process.env.ESG_MYSQL_ROOT_USER || 'root', password });
+    const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: process.env.ESG_MYSQL_ROOT_USER || 'root', password, ...keyOption(cfg) });
     try { return await work(conn); } finally { await conn.end(); }
 }
 
@@ -297,7 +300,7 @@ async function install(opts) {
             reachable = true;
         } else {
             try {
-                const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password });
+                const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, ...keyOption(cfg) });
                 try { await conn.query('CREATE DATABASE IF NOT EXISTS ?? CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci', [cfg.database]); } finally { await conn.end(); }
                 reachable = true;
                 say.ok(`create the database ${cfg.database}`);
@@ -344,7 +347,7 @@ async function install(opts) {
     const fresh = !stats.databaseExists || stats.tables === 0;
     if (fresh && dry) say.would(`load database/schema.sql into the empty database ${cfg.database}`);
     else if (fresh) {
-        const conn = await mysql.createConnection({ ...cfg, multipleStatements: true });
+        const conn = await mysql.createConnection({ ...cfg, multipleStatements: true, ...keyOption(cfg) });
         try { await conn.query(fs.readFileSync(FILES.schema, 'utf8')); } finally { await conn.end(); }
         say.ok(`load database/schema.sql into the empty database ${cfg.database}`);
     } else {
@@ -425,7 +428,7 @@ async function removeData(opts) {
     const mysql = loadMysql();
     if (!mysql) { say.bad(`${NO_PACKAGES}; nothing removed`); return 1; }
     try {
-        const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password });
+        const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, ...keyOption(cfg) });
         try { await conn.query('DROP DATABASE IF EXISTS ??', [cfg.database]); } finally { await conn.end(); }
     } catch (e) {
         if (!/denied/i.test(e.message)) { say.bad(e.message); return 1; }
@@ -503,7 +506,7 @@ async function setAdmin() {
     if (!mysql) { say.bad(NO_PACKAGES); return 1; }
     const bcrypt = require('bcrypt');
     const cfg = dbConfig(parseEnv(readEnvFile() || ''));
-    const conn = await mysql.createConnection(cfg);
+    const conn = await mysql.createConnection({ ...cfg, ...keyOption(cfg) });
     try {
         const hash = await bcrypt.hash(password, 12);
         if (username === 'systemadmin') {
