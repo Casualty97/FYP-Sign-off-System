@@ -6223,6 +6223,19 @@ function normalizeContentSettings(contentSettings) {
 
   const normalized = { ...contentSettings };
 
+  if (Object.hasOwn(normalized, 'pledgeCategoryColours')) {
+    const colours = normalized.pledgeCategoryColours;
+    const categories = ['environmental', 'social', 'governance'];
+    if (!colours || typeof colours !== 'object' || Array.isArray(colours) || categories.some(category =>
+      !Object.hasOwn(colours, category) || typeof colours[category] !== 'string' || !/^#[0-9a-f]{6}$/i.test(colours[category])
+    )) {
+      const error = new Error('Choose a valid hex colour for each ESG pledge category');
+      error.statusCode = 400;
+      throw error;
+    }
+    normalized.pledgeCategoryColours = Object.fromEntries(categories.map(category => [category, colours[category].toLowerCase()]));
+  }
+
   if (Object.hasOwn(normalized, 'bearVoice') && !['chutki', 'lutz'].includes(normalized.bearVoice)) {
     const error = new Error('Invalid Beary voice');
     error.statusCode = 400;
