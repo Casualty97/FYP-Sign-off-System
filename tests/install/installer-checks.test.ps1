@@ -34,11 +34,13 @@ function Write-Checksums {
 try {
     # every command the package scripts call is a function of theirs or a real cmdlet (a missing helper only shows up
     # when its line runs, often in a failure path)
-    $scripts = @(Get-ChildItem $src -Filter '*.ps1') + @(Get-Item (Join-Path $repo 'scripts\install\get-kiosk.ps1'))
+    $scripts = @(Get-ChildItem $src -Filter '*.ps1') + @(Get-ChildItem (Join-Path $src 'app') -Filter '*.ps1') + @(Get-Item (Join-Path $repo 'scripts\install\get-kiosk.ps1'))
     $defined = @{}
     $calls = @()
     foreach ($s in $scripts) {
-        $ast = [Management.Automation.Language.Parser]::ParseFile($s.FullName, [ref]$null, [ref]$null)
+        $parseErrors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($s.FullName, [ref]$null, [ref]$parseErrors)
+        Test-That "$($s.Name) parses" ($parseErrors.Count -eq 0) ($parseErrors -join ', ')
         foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $defined[$f.Name] = $true }
         foreach ($c in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true)) {
             $name = $c.GetCommandName()
@@ -107,6 +109,17 @@ try {
 
     $r = Invoke-Installer (@('-Update') + $common)
     Test-That '-Update with nothing installed is refused (exit 3)' ($r.Code -eq 3 -and $r.Text -match 'nothing is installed') $r.Text
+
+    $r = Invoke-Installer (@('-OnlyNewer', '-DryRun') + $common)
+    Test-That 'automatic updates cannot create a fresh install' ($r.Code -eq 3 -and -not (Test-Path $root)) $r.Text
+
+    New-Item -ItemType Directory -Path (Join-Path $root 'app'), (Join-Path $root 'data') -Force | Out-Null
+    foreach ($installedBuild in @(5, 6)) {
+        @{ build = $installedBuild } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'data\install.json')
+        $r = Invoke-Installer (@('-OnlyNewer', '-DryRun') + $common)
+        Test-That "build $installedBuild skips a same or older package" ($r.Code -eq 0 -and $r.Text -match 'already current or newer') $r.Text
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force
 
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $root 'someone-else.txt') -Value 'x'

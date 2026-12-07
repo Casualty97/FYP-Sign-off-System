@@ -235,3 +235,24 @@ and a real restart of the Wall PC. These are for the test on the school VM.
 
 Hibernate and wake timers: Role 4's (Ryan) "server hibernation scheduling at the system level". The installer does
 not touch the power plan.
+
+
+## Automatic updates on centre PCs
+
+After installing a release that includes this feature, open **Windows PowerShell as administrator** on each PC while signed in to the Windows administrator account that runs the kiosk. From the installed `app` folder, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\auto-update.ps1 -At "23:00"
+```
+
+Replace `23:00` with a time after the centre closes. The task checks GitHub at that local time each day when the PC is on and the selected Windows account is signed in. A missed run is skipped so the kiosk does not restart when reopened during visitor hours.
+
+A newer official build is downloaded with its checksum and applied by the existing update installer. The installer keeps visitor data and settings, checks that the new app starts, and uses its existing rollback if the update fails. Up-to-date PCs skip the package download. Task Scheduler shows the last result. Install logs are available in the usual installer log folder.
+
+Run the same command with a different time to reschedule. To disable the task, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\auto-update.ps1 -Disable
+```
+
+Uninstalling the kiosk removes its update task. Run the uninstall from an elevated console if you enabled automatic updates. Installations using a custom package source can continue using the manual update command.
