@@ -1,12 +1,12 @@
 // Owner: Role 3, Jun Kai.
 // The visitor path check (server.js only): every pathCheckEverySeconds (AIOps settings, 5 minutes by default) the server
 // tries what a visitor's kiosk needs, in order: the start screen, a database write and read, the questions, and mail.
-// The last 24 hours of runs stay in memory for the Maintenance page, and every run is also saved in maintenance_checks
-// (checksLog.js) for the week count. A run prints nothing and writes no audit row.
+// The last 24 hours of runs stay in memory for the fault rules and the page's newest run, and every run is also saved
+// in maintenance_checks (checksLog.js) for the week count and the Health checks lane of the timeline. A run prints
+// nothing and writes no audit row.
 // <Jun Kai start>
 const probes = require('./probes');
 const { detectPath } = require('./detector');
-const { slotsOf, SLOT_MS, SLOTS } = require('../health/history');
 
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 const TIMER_MS = 30 * 1000;
@@ -172,21 +172,12 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
             });
     }
 
-    // for the page: the steps, and the last 24 hours in half-hour blocks like the System Health strips ('path' = the whole run)
+    // for the page: the steps and how many runs the last 24 hours hold (the timeline reads the saved runs, checksLog.js)
     function overview() {
-        const end = Math.ceil((now() + 1) / SLOT_MS) * SLOT_MS;
-        const from = end - SLOTS * SLOT_MS;
-        const rows = [];
-        for (const run of state.runs) {
-            const t = Date.parse(run.at);
-            rows.push({ key: 'path', t, status: run.state });
-            for (const step of run.steps) rows.push({ key: step.key, t, status: step.state });
-        }
         return {
             ...status(),
             steps: STEPS.map(({ key, label, parts, timed }) => ({ key, label, parts, timed })),
-            runCount: state.runs.length,
-            strip: { from, slotMs: SLOT_MS, slots: SLOTS, checks: slotsOf(rows, { from }) }
+            runCount: state.runs.length
         };
     }
 
