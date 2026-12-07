@@ -7727,6 +7727,18 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .inc-drawer-status { min-width: 0; font-size: 12.5px; line-height: 1.4; color: var(--color-dark-gray); }
 .inc-drawer-status.is-error { color: #b91c1c; }
 .inc-drawer-status.is-dirty { color: #b45309; }
+.inc-drawer-status.is-saved { color: #15803d; }
+/* Detection settings: two columns with the detectors on the right, Save and Close first and the state at the end */
+#incidents-drawer { width: min(860px, 100vw); }
+#incidents-drawer .inc-drawer-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; align-items: start; }
+#incidents-drawer .inc-drawer-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+#incidents-drawer .inc-drawer-foot > .ui-row { margin-left: 0; }
+#incidents-drawer .inc-drawer-status { margin-left: auto; }
+#incidents-drawer .inc-drawer-status.is-dirty, #incidents-drawer .inc-drawer-status.is-saved { font-weight: 600; }
+@media (max-width: 900px) {
+    #incidents-drawer .inc-drawer-cols { grid-template-columns: minmax(0, 1fr); }
+    #incidents-drawer .inc-drawer-col + .inc-drawer-col { margin-top: 8px; border-top: 1px solid var(--theme-border-color); }
+}
 
 /* the Advanced fold of the drawer: folded on every opening, its summary says how many values are not the default */
 .inc-advanced > summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; border-radius: 6px; }
