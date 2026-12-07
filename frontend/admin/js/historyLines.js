@@ -11,7 +11,7 @@ const HISTORY_STOPPED = {
     'window-closed': ['Stopped: window closed', 'warn'], 'ctrl-c': ['Stopped: Ctrl+C', 'warn'], terminated: ['Stopped: ended by a program', 'warn'],
     'restart-request': ['Stopped: Restart application', 'warn'], unknown: ['Stopped: cause not known', 'down']
 };
-const HISTORY_STARTED = { 'pc-start': 'Started: PC switched on', restart: 'Started: after a restart', logon: 'Started: Windows sign-in' };
+const HISTORY_STARTED = { 'pc-start': 'Started: PC switched on', restart: 'Started: after a restart', logon: 'Started: Windows sign-in', starter: 'Started: again by itself' };
 // type -> [label, dot, group]; group 'power' = starts and stops of the programs and the PC, 'schedule' = policies and mode
 const HISTORY_TYPES = {
     sleep: ['PC went to sleep', 'warn', 'power'], wake: ['PC woke up', 'ok', 'power'], pause: ['Programs paused', 'warn', 'power'],

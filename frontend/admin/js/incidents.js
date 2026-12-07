@@ -38,7 +38,7 @@ const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questi
 const INCIDENT_LIKELY = { high: 'Most likely', medium: 'Possible', low: 'Less likely' };
 const INCIDENT_SENSITIVITY = ['Very low', 'Low', 'Normal', 'High', 'Very high'];
 const INCIDENT_METRIC_LABEL = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };
-const INCIDENT_SERVICE_LABEL = { kiosk: 'Kiosk server', database: 'Database', email: 'Mail login' };
+const INCIDENT_SERVICE_LABEL = { kiosk: 'Kiosk server', database: 'Database', email: 'Mail login', admin: 'Admin server' };
 const INCIDENT_PROCESS_LABEL = { server: 'the admin server', kiosk: 'the kiosk server' };
 const INCIDENT_VALUE_LABEL = { seconds_ago: 'Offline for', template: 'Times seen', errors: 'Errors', disk: 'Used', database_latency: 'Answer time' };
 const INCIDENT_FIX_DONE = { 'start-kiosk': 'start the kiosk server' };
@@ -279,6 +279,14 @@ function incidentFacts(incident) {
             if (incidentIsNumber(e.totalGb) && incidentIsNumber(e.value) && unit === 'GB') add('Free', `${incidentNumber(e.totalGb - e.value)} GB`);
             break;
         case 'services': {
+            // the admin server ended by itself and startAll.js started it again (core/starter.js): how long it was gone
+            if (incident.kind === 'restarted') {
+                if (incidentIsNumber(e.seconds)) add('Admin server gone for', incidentShort(e.seconds));
+                if (e.since) add('Ended at', incidentClock(e.since));
+                add('Ended with', e.signal ? `signal ${incidentText(e.signal)}` : incidentIsNumber(e.code) ? `exit code ${e.code}` : '');
+                if (incidentIsNumber(e.attempts) && e.attempts > 1) add('Tries', e.attempts);
+                break;
+            }
             const down = incident.kind === 'down' || e.status === 'down';
             if (down) add(INCIDENT_SERVICE_LABEL[incident.subject] || incidentWords(incident.subject || 'service'), 'Down', '', 'bad');
             else if (incidentIsNumber(e.value)) add('Answer time', incidentWithUnit(e.value, unit || 'ms'));

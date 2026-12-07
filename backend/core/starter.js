@@ -23,7 +23,7 @@ const CONSOLE_EVENT_EXIT = 0xC000013A;
 const LOOKUP_MS = 3000; // Windows ends a program a few seconds after its window was closed, so the lookup is short
 const STOP_TEXT = { 'ctrl-c': 'with Ctrl+C', 'window-closed': 'by closing the server window', terminated: 'by another program' };
 
-const times = (n) => `${n} time${n === 1 ? '' : 's'}`;
+const times = (n) => (n === 1 ? 'once' : `${n} times`);
 
 // Name, start time and command line of one Windows process: callback(error, null when there is no such process, or
 // { name, createdAt, commandLine }). One PowerShell call, about one to two seconds.
