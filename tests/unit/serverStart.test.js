@@ -163,7 +163,8 @@ test('the History list is kept in time order, also when a stop is written down l
 
 // ---------------------------------------------------------------- startAll.js, with stand-ins for the two servers
 // Runs startAll.js in its own process. child_process.spawn gives back stand-in servers, and the stop note goes to a
-// temp file. `act` is run once both servers are "started".
+// temp file. `act` is run once both servers are "started"; the wait before a restart only ends when `act` calls
+// global.runTimers().
 function runStartAll(act, args = []) {
     const noteFile = path.join(tmp, `note-${Math.random().toString(16).slice(2)}.json`);
     const script = `
@@ -177,9 +178,16 @@ function runStartAll(act, args = []) {
             servers.push(server);
             return server;
         };
-        const stopNote = require(${JSON.stringify(path.join(ROOT, 'backend', 'core', 'stopNote.js'))});
-        const write = stopNote.write;
-        stopNote.write = (reason, detail) => write(reason, detail, { file: ${JSON.stringify(noteFile)} });
+        // the note and the kiosk server's process id file go to temp files, and no real process is ever looked up
+        const starter = require(${JSON.stringify(path.join(ROOT, 'backend', 'core', 'starter.js'))});
+        const create = starter.createStarter;
+        const waits = [];
+        global.runTimers = () => waits.splice(0).forEach((wait) => wait.fn());
+        const timers = {
+            set: (fn, ms) => { const wait = { fn, ms }; waits.push(wait); return wait; },
+            clear: (wait) => { if (waits.includes(wait)) waits.splice(waits.indexOf(wait), 1); }
+        };
+        starter.createStarter = (options) => create({ ...options, timers, noteFile: ${JSON.stringify(noteFile)}, pidFile: ${JSON.stringify(`${noteFile}.pid`)}, lookup: (target, callback) => callback(new Error('no lookup in this test')) });
         process.argv = [process.argv[0], ${JSON.stringify(path.join(ROOT, 'startAll.js'))}, ...${JSON.stringify(args)}];
         require(${JSON.stringify(path.join(ROOT, 'startAll.js'))});
         (${act.toString()})(servers);
@@ -201,13 +209,26 @@ test('startAll.js: Ctrl+C and a closed window leave their own stop note, and bot
     assert.deepEqual([closed.result.killed, closed.note.reason], [[true, true], 'window-closed'], closed.text.slice(-400));
 });
 
-test('startAll.js: a server that ends by itself is named in the note, and the other server is stopped', () => {
+test('startAll.js: a kiosk server that ends by itself leaves the admin server running, and nothing is noted yet', () => {
     const run = runStartAll((servers) => servers[1].emit('exit', 1, null));
-    assert.deepEqual(run.result.killed, [true, false], run.text.slice(-400));
-    assert.equal(run.note.reason, 'child-exit');
-    assert.match(run.note.detail, /^backend[\\/]kioskServer\.js ended \(code 1\), so startAll\.js stopped the other server too\.$/);
+    assert.deepEqual(run.result.killed, [false, false], run.text.slice(-400));
+    assert.equal(run.note, null, 'the programs did not stop, so there is no stop note');
+    assert.match(run.text, /Process ended: backend[\\/]kioskServer\.js \(code 1\)\. The admin server keeps running\./);
+    // a Ctrl+C later still stops the admin server and leaves its own reason
+    const later = runStartAll((servers) => { servers[1].emit('exit', 1, null); process.emit('SIGINT'); });
+    assert.deepEqual([later.result.killed[0], later.note.reason], [true, 'ctrl-c'], later.text.slice(-400));
+});
+
+test('startAll.js: an admin server that ends by itself is named in the note and started again; exit code 0 stops both', () => {
+    const run = runStartAll((servers) => servers[0].emit('exit', 1, null));
+    assert.deepEqual(run.result.killed, [false, false], `the kiosk server keeps running while startAll.js waits: ${run.text.slice(-400)}`);
+    assert.deepEqual([run.note.reason, run.note.detail], ['child-exit', 'backend/server.js ended (code 1).']);
+    assert.match(run.text, /Process ended: backend[\\/]server\.js \(code 1\)\. Starting it again in 3 seconds\./);
+    const zero = runStartAll((servers) => servers[0].emit('exit', 0, null));
+    assert.deepEqual(zero.result.killed, [false, true], zero.text.slice(-400));
+    assert.match(zero.note.detail, /^backend\/server\.js ended \(code 0\), so startAll\.js stopped the other server too\.$/);
     // the Ctrl+C that follows a server's own end does not replace the first reason
-    const both = runStartAll((servers) => { servers[0].emit('exit', 1, null); process.emit('SIGINT'); });
+    const both = runStartAll((servers) => { servers[0].emit('exit', 0, null); process.emit('SIGINT'); });
     assert.equal(both.note.reason, 'child-exit');
 });
 
@@ -243,14 +264,21 @@ test('startAll.js: Ctrl+C prints plain lines and exits cleanly, even when the ki
     assert.match(usual.text, /Stopped backend[\\/]server\.js\r?\nStopped backend[\\/]kioskServer\.js/);
     assert.doesNotMatch(usual.text, /Process ended|SIGTERM/);
     assert.match(usual.text, /EXITCODE 0/);
-    // a server that ends by itself still shows its exit code and gives a failing exit code
+    // an admin server that ends again right after its restart is not started a third time: startAll.js stops the
+    // kiosk server too, shows the exit code and gives a failing exit code
     const crash = runStartAll((servers) => {
         servers[0].emit('exit', 1, null);
-        servers[1].emit('exit', null, 'SIGTERM');
+        global.runTimers();
+        servers[2].emit('exit', 1, null);
         console.log('EXITCODE ' + process.exitCode);
     });
-    assert.match(crash.text, /Process ended: backend[\\/]server\.js \(code 1\)/);
+    assert.deepEqual(crash.result.scripts, ['server.js', 'kioskServer.js', 'server.js'], crash.text.slice(-600));
+    assert.deepEqual(crash.result.killed, [false, true, false]);
+    assert.match(crash.text, /Starting backend[\\/]server\.js again\./);
+    assert.match(crash.text, /Process ended: backend[\\/]server\.js \(code 1\)\. It is not started again, because it ended within 60 seconds of its start 2 times in a row\. Stopping the kiosk server too\./);
     assert.match(crash.text, /EXITCODE 1/);
+    assert.deepEqual([crash.note.reason, crash.note.restart], ['child-exit', null]);
+    assert.equal(crash.note.after, 'startAll.js started it again once, then stopped both servers, because it ended within 60 seconds of its start 2 times in a row.');
 });
 
 test('startAll.js --logon tells the servers that Windows sign-in started them', () => {

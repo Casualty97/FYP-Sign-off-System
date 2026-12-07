@@ -74,6 +74,7 @@ try {
         $r = Invoke-Installer (@('-DryRun') + $common)
         Test-That 'the dry run lists the steps and changes nothing' ($r.Code -eq 0 -and $r.Text -match 'would make' -and $r.Text -match 'Dry run finished' -and -not (Test-Path $root)) $r.Text
         Test-That 'the dry run says a laptop gets the Bluetooth asset scanner off' ($r.Text -match 'Bluetooth asset scanner is off') $r.Text
+        Test-That 'the dry run says it waits for the admin page and the kiosk screen server' ($r.Text -match 'the admin page and the kiosk screen server answer') $r.Text
         $r = Invoke-Installer (@('-DryRun', '-Bluetooth', 'on') + $common)
         Test-That 'the dry run with -Bluetooth on says the scanner is on' ($r.Code -eq 0 -and $r.Text -match 'Bluetooth asset scanner is on') $r.Text
     }
@@ -105,6 +106,39 @@ try {
         Test-That '-Bluetooth off on a new Wall PC: the scanner stays off' ($plan.Scanner -eq 'off' -and ($plan.Lines -join '|') -eq "BLUETOOTH_PYTHON=$packed") ($plan.Lines -join '|')
         $plan = Get-BluetoothPlan @{ BLUETOOTH_SCANNER = 'ON'; BLUETOOTH_PYTHON = $packed } $packed 'WallPC' 'WallPC' ''
         Test-That 'only the exact value "on" counts as on, as in the server' ($plan.Scanner -eq 'off') $plan.Scanner
+    }
+
+    # a stop ends startAll.js before its servers, because startAll.js starts the admin server again when that ends by
+    # itself. Made up processes: Get-CimInstance, Stop-Process and Start-Sleep are stand-ins inside these blocks only
+    & {
+        . (Join-Path $src 'KioskCommon.ps1')
+        $node = 'C:\RPXK\app\runtime\node\node.exe'
+        $fake = @(
+            [pscustomobject]@{ ProcessId = 11; ParentProcessId = 10; ExecutablePath = $node; CommandLine = "$node backend/server.js" },
+            [pscustomobject]@{ ProcessId = 12; ParentProcessId = 10; ExecutablePath = $node; CommandLine = "$node backend/kioskServer.js" },
+            [pscustomobject]@{ ProcessId = 10; ParentProcessId = 9; ExecutablePath = $node; CommandLine = "$node startAll.js" },
+            [pscustomobject]@{ ProcessId = 20; ParentProcessId = 1; ExecutablePath = 'C:\Program Files\nodejs\node.exe'; CommandLine = 'node other.js' }
+        )
+        $window = [pscustomobject]@{ ProcessId = 9; ParentProcessId = 1; ExecutablePath = 'C:\Windows\System32\cmd.exe'; CommandLine = 'cmd /k node startAll.js' }
+        $stopped = [Collections.Generic.List[int]]::new()
+        function Get-CimInstance($ClassName, $Filter, $ErrorAction) { if ($Filter -match 'node\.exe') { $fake } elseif ($Filter -match 'cmd\.exe') { $window } }
+        function Stop-Process($Id, [switch]$Force, $ErrorAction) { $stopped.Add($Id) }
+        function Start-Sleep($Seconds, $Milliseconds) { }
+        $count = Stop-KioskServers 'C:\RPXK\app'
+        Test-That 'a stop ends startAll.js first, then its two servers and their window, and no other node.exe' (($stopped -join ',') -eq '10,11,12,9' -and $count -eq 3) "stopped $($stopped -join ','), count $count"
+    }
+    & {
+        . (Join-Path $repo 'scripts\install\common.ps1')
+        $Root = 'C:\RPXK\app'
+        $fake = @(
+            [pscustomobject]@{ ProcessId = 11; ParentProcessId = 10; CommandLine = 'node C:\RPXK\app\backend\server.js' },
+            [pscustomobject]@{ ProcessId = 12; ParentProcessId = 10; CommandLine = 'node C:\RPXK\app\backend\kioskServer.js' },
+            [pscustomobject]@{ ProcessId = 10; ParentProcessId = 9; CommandLine = 'node startAll.js' },
+            [pscustomobject]@{ ProcessId = 20; ParentProcessId = 1; CommandLine = 'node startAll.js' }
+        )
+        function Get-CimInstance($ClassName, $Filter, $ErrorAction) { $fake }
+        $ids = (@(Get-KioskProcesses) | ForEach-Object { $_.ProcessId }) -join ','
+        Test-That 'the developer install lists startAll.js before its servers, and no startAll.js of another folder' ($ids -eq '10,11,12') $ids
     }
 
     $r = Invoke-Installer (@('-Update') + $common)
