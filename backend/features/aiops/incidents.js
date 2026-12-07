@@ -115,7 +115,7 @@ function restartAnomaly(record) {
     const stop = String(record.stop || '').trim().slice(0, 300);
     const parts = [
         `The admin server stopped by itself at ${clock(since)} Singapore time (${how}).`,
-        `startAll.js started it again ${plural(seconds, 'second')} later${attempts > 1 ? `, after ${attempts} tries` : ''}. The admin pages and the health checks were not available in that time.`,
+        `startAll.js started it again ${plural(seconds, 'second')} later${attempts > 1 ? `, after ${attempts} tries` : ''}. In that time the tablets could not reach it, so visitors could not give feedback, and the admin pages and the health checks were not available.`,
         held
             ? 'The admin server was still running a minute after that start, so the restart worked.'
             : 'It stopped again before a check could see it running for a minute, so this restart is not counted as a fix.'
