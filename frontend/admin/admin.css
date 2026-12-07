@@ -10689,6 +10689,9 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-inc[data-s="open"]:hover, .mt-inc[data-s="open"]:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 30%, transparent); }
 .mt-inc.has-fix::after { content: ""; position: absolute; right: -3px; top: -3px; width: 6px; height: 6px; border: 1.5px solid var(--theme-card-bg); border-radius: 50%; background: var(--wg-green); }
 .mt-inc[data-fix="failed"]::after { background: var(--wg-red); }
+.mt-marks.is-thin .mt-inc { border-radius: 3px; }
+.mt-marks.is-thin .mt-inc::before { inset: -1px -4px; }
+.mt-marks.is-thin .mt-inc.has-fix::after { right: -2px; top: -2px; width: 5px; height: 5px; border-width: 1px; }
 .mt-tip { max-width: 300px; }
 
 /* the disk prediction at the top of the side, in the colour of the Disk tile */
