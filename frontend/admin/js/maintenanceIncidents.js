@@ -128,11 +128,17 @@ function miStepOf(inc) {
 
 // "Kiosk server down" and its test copy
 const miIsKiosk = (inc) => !!inc && inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk';
+// The admin server ended by itself and startAll.js started it again. It is written when it is already over; held: the
+// new run was still up a minute later, so the restart worked.
+const miIsRestart = (inc) => !!inc && inc.detector === 'services' && inc.kind === 'restarted';
+const miRestartHeld = (inc) => miIsRestart(inc) && miEv(inc).held === true;
+const miRestartGap = (inc) => (incidentIsNumber(miEv(inc).seconds) ? incidentShort(miEv(inc).seconds) : '');
 
 // the box on the map an incident belongs to, or null
 function miPartOf(inc) {
     const step = miStepOf(inc);
     if (miIsKiosk(inc)) return 'kiosk';
+    if (miIsRestart(inc)) return 'admin';
     if (step) return step === 'start' ? 'kiosk' : step === 'mail' ? 'email' : 'database';
     if (inc.detector === 'tablets') return 'tablets';
     if (MI_PC.includes(inc.detector)) return 'pc';
@@ -190,6 +196,12 @@ function miEnding(inc, data) {
     const dur = sec >= 1 ? incidentShort(sec) : '';
     const run = inc.fixRun, reason = miReason(data);
     if (inc.verdict === 'false-alarm') return ['person', 'False alarm', (inc.verdict_by || 'A System Admin') + ' marked it as a false alarm ' + miAt(inc.verdict_at) + ', so the incident closed.'];
+    if (miIsRestart(inc)) {
+        const gap = miRestartGap(inc);
+        return miRestartHeld(inc)
+            ? ['itself', 'Started again by itself' + (gap ? ' after ' + gap : ''), 'startAll.js started the admin server again after it stopped by itself, and it was still running a minute later. No fix had to be run.']
+            : ['person', 'Restart did not last', 'startAll.js started the admin server again, but it stopped again before a check could see it running for a minute, so this restart is not counted as fixed. If it keeps happening, read the error in the server window.'];
+    }
     if (run && run.ok && !run.test && !run.dryRun) {
         return run.automatic
             ? ['itself', 'Fixed by itself' + (dur ? ' in ' + dur : ''), 'The kiosk ran the fix by itself, and the next checks saw it working again.']
@@ -205,6 +217,8 @@ function miEnding(inc, data) {
 function miEndedHow(inc) {
     const run = inc.fixRun;
     if (inc.verdict === 'false-alarm') return 'a false alarm';
+    // the title of a restart already says what happened
+    if (miIsRestart(inc)) return miRestartHeld(inc) ? 'the restart worked' : 'not counted as fixed';
     if (run && run.ok && !run.test && !run.dryRun) return run.automatic ? 'fixed by itself' : 'fixed after ' + (run.by || 'a System Admin') + ' approved';
     if (inc.resolved_by && inc.resolved_by !== 'auto') return 'closed by ' + inc.resolved_by;
     return 'it works again';
@@ -232,6 +246,10 @@ function miEffect(inc) {
     }
     if (d === 'services' && inc.kind === 'slow') return ['Saving feedback is slower than usual.', 'Saving feedback was slower than usual.'];
     if (miIsKiosk(inc)) return ['The wall screen on the server PC cannot load its pages.', 'The wall screen on the server PC could not load its pages.'];
+    if (miIsRestart(inc)) {
+        const gap = miRestartGap(inc);
+        return ['The tablets cannot reach the admin server, so visitors cannot give feedback.', 'The tablets could not reach the admin server' + (gap ? ' for ' + gap : '') + ', so visitors could not give feedback.'];
+    }
     if (step === 'start') return ['Visitors cannot start feedback on the tablets.', 'Visitors could not start feedback on the tablets.'];
     if (step === 'db') return ['Feedback from visitors cannot be saved.', 'Feedback from visitors could not be saved.'];
     if (step === 'questions') return ['The feedback form shows no questions.', 'The feedback form showed no questions.'];
@@ -284,6 +302,10 @@ function miFlag(inc) {
         const name = miLower(INCIDENT_SERVICE_LABEL[inc.subject] || 'The service');
         if (e.until && e.endKnown !== false && Number.isFinite(Number(e.minutes))) return name + ' did not answer for ' + incidentShort(Number(e.minutes) * 60) + ', until ' + miClock(e.until);
         return name + ' does not answer' + (runs > 1 ? ', ' + runs + ' failed checks in a row' : '');
+    }
+    if (miIsRestart(inc)) {
+        const how = e.signal ? 'signal ' + e.signal : incidentIsNumber(e.code) ? 'exit code ' + e.code : '', gap = miRestartGap(inc);
+        return 'the admin server stopped by itself' + (how ? ' with ' + how : '') + ', and startAll.js started it again' + (gap ? ' ' + gap + ' later' : '');
     }
     const tiles = incidentFacts(inc).slice(0, 2).map((t) => miLower(String(t.label)) + ' ' + String(t.value));
     return tiles.length ? tiles.join(', ') : miNoStop(incidentText(String(inc.title || '')));
@@ -371,7 +393,7 @@ function miFixHtml(inc, data) {
     }
     if (done) {
         const end = miEnding(inc, data);
-        const head = end[0] === 'itself' ? 'Nothing ran. Working again ' + miAt(inc.resolved_at) + '.' : end[1] + '.';
+        const head = miIsRestart(inc) ? end[1] + '.' : end[0] === 'itself' ? 'Nothing ran. Working again ' + miAt(inc.resolved_at) + '.' : end[1] + '.';
         return '<div class="mt-do" data-s="done"><p><b>' + miEsc(head) + '</b></p><p>' + miEsc(end[2]) + '</p></div>';
     }
     const steps = miStepsOf(data, false);
@@ -422,7 +444,8 @@ function miFaultView(fault) {
     let tag = 'Fault found';
     if (done) tag = inc.verdict === 'false-alarm' ? 'False alarm' : run && run.ok && !run.test && !run.dryRun ? (run.automatic ? 'Fixed by itself' : 'Fixed') : inc.resolved_by && inc.resolved_by !== 'auto' ? 'Closed' : 'Working again';
     else if (inc.test || inc.detector === 'test') tag = 'Test incident';
-    fault.dataset.tone = done ? 'green' : inc.severity === 'critical' ? 'red' : 'amber';
+    if (done && miIsRestart(inc) && inc.verdict !== 'false-alarm') tag = miRestartHeld(inc) ? 'Started again by itself' : 'Restart did not last';
+    fault.dataset.tone = done ? (miIsRestart(inc) && !miRestartHeld(inc) && inc.verdict !== 'false-alarm' ? 'amber' : 'green') : inc.severity === 'critical' ? 'red' : 'amber';
     fault.classList.toggle('is-failed', failed);
     miSet(P.tag, '<i></i>' + tag);
     miText(P.title, incidentText(String(inc.title || 'Incident #' + key)));
@@ -670,7 +693,9 @@ function mtPaintRecord() {
     if (!rec) return;
     const week = !mt.failed && mt.overview ? mt.overview.week : null;
     const from = week ? miMs(week.from) : null;
-    const byItself = (i) => i.fixRun && i.fixRun.ok && i.fixRun.automatic && !i.fixRun.test && !i.fixRun.dryRun && !i.test && (miMs(i.fixRun.at) || 0) >= from;
+    const byItself = (i) => (i.fixRun && i.fixRun.ok && i.fixRun.automatic && !i.fixRun.test && !i.fixRun.dryRun && !i.test && (miMs(i.fixRun.at) || 0) >= from) ||
+        // a restart by startAll.js that lasted, and its row says so ("Done by itself")
+        (miRestartHeld(i) && i.verdict !== 'false-alarm' && !i.test && (miMs(i.resolved_at) || 0) >= from);
     const counts = {
         passed: week && Number.isFinite(Number(week.passed)) ? Number(week.passed) : null,
         fixed: from === null || !incidentsLoadedAt ? null : incidentsList.filter(byItself).length
@@ -703,9 +728,12 @@ function miFeedRows() {
         const tail = done ? end[1] + '.'
             : inc.fix && inc.fix.state === 'offer' ? inc.fix.label + ' waits for approval.'
                 : inc.fix && inc.fix.state === 'running' ? inc.fix.label + ' is running.' : 'Still open.';
+        // the title of a restart already says how it ended, so its row says how long the server was gone instead
+        const restart = miIsRestart(inc) && inc.verdict !== 'false-alarm', gap = restart ? miRestartGap(inc) : '';
+        const after = restart ? (gap ? 'Gone for ' + gap + '.' : '') : tail;
         rows.push({
             ms, at, id: inc.id, kind: !done ? 'bad' : end[0] === 'itself' ? 'ok' : 'person',
-            text: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))) + (seen > 1 ? ', seen ' + miTimes(seen) : '') + '. ' + tail
+            text: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))) + (seen > 1 ? ', seen ' + miTimes(seen) : '') + '.' + (after ? ' ' + after : '')
         });
     }
     const o = mt.failed ? null : mt.overview, run = o && o.lastRun;
@@ -793,10 +821,10 @@ function miFileSteps(inc, data) {
         const d = (ev && ev.detail) || {};
         switch (ev && ev.type) {
             case 'opened':
-                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : 'Found it: ' + miNoStop(incidentText(String(inc.title || 'a fault')))]);
+                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : 'Found it: ' + miNoStop(incidentText(String(inc.title || 'a fault')))]);
                 break;
             case 'reopened':
-                out.push(['is-bad', ev.at, 'Found it again']);
+                out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : 'Found it again']);
                 break;
             case 'advice':
                 out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : '')]);
@@ -815,7 +843,8 @@ function miFileSteps(inc, data) {
                 if (d.reason === 'false-alarm') break;
                 out.push(['', ev.at, d.reason === 'detector-off' ? 'Closed, because its detector was switched off'
                     : d.reason === 'database-back' ? 'The database answered again, so the incident closed'
-                        : d.auto || !d.by ? 'The checks saw it working again, so the incident closed' : 'Closed by ' + d.by]);
+                        : d.reason === 'starter-restart' ? 'startAll.js started the admin server again'
+                            : d.auto || !d.by ? 'The checks saw it working again, so the incident closed' : 'Closed by ' + d.by]);
                 break;
             default:
         }

@@ -33,9 +33,37 @@ function write(reason, detail = '', { file = FILE, now = new Date() } = {}) {
     }
 }
 
+// Adds fields to the note and keeps when and why it was written. Without a note (a program ended by force leaves
+// none) a new one is made from `fallback` ({ at, reason, detail }), or nothing is written when there is no fallback.
+// startAll.js uses it for what it did after a server ended: `restart` when it started the admin server again,
+// `after` for a sentence about what it did.
+function merge(fields, { file = FILE, fallback = null } = {}) {
+    try {
+        const base = read(file) || (fallback && { at: new Date(fallback.at).toISOString(), reason: String(fallback.reason), detail: String(fallback.detail || '').slice(0, 300) });
+        if (!base) return false;
+        const extra = { ...fields };
+        if (typeof extra.after === 'string') extra.after = extra.after.slice(0, 400);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ ...base, ...extra }));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+// True while a stop on purpose is under way: a note of that kind that is younger than withinMs. notBefore: a note
+// written before that time (ms) belongs to an earlier stop, for example the restart that started the asking program.
+const ON_PURPOSE = ['ctrl-c', 'window-closed', 'terminated', 'restart-request'];
+function onPurpose({ file = FILE, now = new Date(), withinMs = 30000, notBefore = 0 } = {}) {
+    const note = read(file);
+    if (!note || !ON_PURPOSE.includes(note.reason)) return false;
+    const at = new Date(note.at).getTime();
+    return at >= notBefore && Math.abs(now.getTime() - at) < withinMs;
+}
+
 function clear(file = FILE) {
     try { fs.unlinkSync(file); } catch { /* nothing to clear */ }
 }
 
-module.exports = { FILE, FRESH_MS, read, write, clear };
+module.exports = { FILE, FRESH_MS, ON_PURPOSE, read, write, merge, onPurpose, clear };
 // <Jun Kai end>

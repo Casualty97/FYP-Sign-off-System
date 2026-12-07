@@ -24,13 +24,16 @@ const mtlPct = (ms) => (((ms - mtl.from) / MTL_SPAN) * 100).toFixed(3);
 const mtlLine = (o) => (o && o.line && typeof o.line.blocks === 'string' && miMs(o.line.from) !== null ? o.line : null);
 const mtlSaved = () => { try { return localStorage.getItem(MTL_KEY); } catch (err) { return null; } };
 const mtlDefault = () => { const s = mtlSaved(); return s === 'open' || s === 'shut' ? s === 'open' : window.innerHeight >= 820; };
-// a fix that really ran: tests and dry runs start nothing
-const mtlRan = (inc) => !inc.test && !!((inc.fix && ['started', 'failed'].includes(inc.fix.state) && !inc.fix.dryRun) || (inc.fixRun && !inc.fixRun.test && !inc.fixRun.dryRun));
-const mtlFailed = (inc) => !!((inc.fix && inc.fix.state === 'failed') || (inc.fixRun && inc.fixRun.ok === false));
+// a fix that really ran: tests and dry runs start nothing. A restart of the admin server by startAll.js counts as
+// one too (it worked when the admin server kept running), unless it was marked as a false alarm.
+const mtlRestart = (inc) => miIsRestart(inc) && inc.verdict !== 'false-alarm';
+const mtlRan = (inc) => !inc.test && !!((inc.fix && ['started', 'failed'].includes(inc.fix.state) && !inc.fix.dryRun) || (inc.fixRun && !inc.fixRun.test && !inc.fixRun.dryRun) || mtlRestart(inc));
+const mtlFailed = (inc) => (mtlRestart(inc) ? !miRestartHeld(inc) : !!((inc.fix && inc.fix.state === 'failed') || (inc.fixRun && inc.fixRun.ok === false)));
 const mtlEnd = (inc, now) => (miDone(inc) ? (miMs(inc.resolved_at) ?? miMs(inc.opened_at)) : now);
 
 // a fix that was still offered or waiting when the incident closed never ran
 function mtlFixWord(inc) {
+    if (mtlRestart(inc)) return miRestartHeld(inc) ? 'startAll.js restarted it, and it kept running' : 'startAll.js restarted it, but it stopped again';
     if (miDone(inc) && inc.fix && (inc.fix.state === 'offer' || inc.fix.state === 'running')) return 'No fix ran';
     return miFixResult(inc, null);
 }
@@ -263,8 +266,11 @@ function mtlIncTip(m) {
     const inc = miIncident(m.dataset.mtl);
     if (!inc) return;
     const seen = Number(inc.occurrences) || 1;
+    // the title of a restart already says how it ended, so the tip says how long the admin server was gone instead
+    const gap = mtlRestart(inc) ? miRestartGap(inc) : '';
+    const how = mtlRestart(inc) ? (gap ? 'Gone for ' + gap : '') : miNoStop(miEnding(inc, null)[1]);
     mtlShowTip(m.getBoundingClientRect(), `<b>${miEsc(miStamp(inc.opened_at))}${seen > 1 ? ', seen ' + miTimes(seen) : ''}</b>` +
-        `<span>${inc.test ? 'Test: ' : ''}${miEsc(miNoStop(incidentText(miStr(inc.title))))}. ${miEsc(miNoStop(miEnding(inc, null)[1]))}.</span>` +
+        `<span>${inc.test ? 'Test: ' : ''}${miEsc(miNoStop(incidentText(miStr(inc.title))))}.${how ? ' ' + miEsc(how) + '.' : ''}</span>` +
         `<span>${miEsc(miNoStop(mtlFixWord(inc)))}.</span><span>Click to open its file.</span>`);
 }
 

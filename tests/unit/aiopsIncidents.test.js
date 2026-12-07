@@ -801,4 +801,73 @@ test('a database outage after a false alarm on the database incident is saved th
     assert.deepEqual([row.status, row.occurrences, row.verdict, row.resolved_at], ['resolved', 2, 'false-alarm', at(20 * MINUTE)]);
     assert.deepEqual((await s.store.events(id)).slice(3).map((e) => [e.type, e.detail.past || e.detail.reason]), [['reopened', true], ['resolved', 'database-back']]);
 });
+
+// a restart of the admin server by startAll.js, as starterRestarts.js hands it over: it ended at START, the new run was up 3 seconds later
+const RESTARTED = { since: START, until: START + 3000, code: 1, signal: null, attempts: 1, stop: 'backend/server.js ended (code 1).', held: true };
+
+test('a restart by startAll.js is saved as one warning that is already over, in plain words, and never twice', async () => {
+    const s = setup();
+    const id = await s.engine.recordRestart(RESTARTED);
+    const row = await s.store.get(id);
+    assert.equal(row.fingerprint, incidents.RESTART_FINGERPRINT);
+    assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'restarted', 'admin', 'warn', 'resolved', 'auto', 1]);
+    assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(3000), at(3000)]);
+    assert.equal(row.title, 'Admin server stopped and was started again by itself');
+    assert.equal(row.explanation, 'The admin server stopped by itself at 10:00 Singapore time (exit code 1). startAll.js started it again 3 seconds later. '
+        + 'In that time the tablets could not reach it, so visitors could not give feedback, and the admin pages and the health checks were not available. '
+        + 'The admin server was still running a minute after that start, so the restart worked. How it stopped: backend/server.js ended (code 1).');
+    assert.deepEqual(row.evidence, {
+        metric: 'admin', status: 'restarted', since: at(0), until: at(3000), seconds: 3, value: 3, unit: 'seconds',
+        code: 1, signal: null, attempts: 1, held: true, summary: 'backend/server.js ended (code 1).'
+    });
+    assert.deepEqual((await s.store.events(id)).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['opened', at(0), true], ['resolved', at(3000), 'starter-restart']]);
+    assert.equal(s.calls.load, 0, 'no check ran for it');
+
+    assert.equal(await s.engine.recordRestart(RESTARTED), id, 'saved already before the server stopped again');
+    assert.equal((await s.store.events(id)).length, 2, 'and no new events for it');
+});
+
+test('a restart that did not last says so, the signal and the tries are named, and broken records are refused', async () => {
+    const s = setup();
+    const lost = await s.store.get(await s.engine.recordRestart({ since: START + 2 * DAY, until: START + 2 * DAY + 75 * 1000, code: null, signal: 'SIGKILL', attempts: 3, held: false }));
+    assert.equal(lost.title, 'Admin server stopped, and its restart did not last');
+    assert.match(lost.explanation, /^The admin server stopped by itself at 10:00 Singapore time \(signal SIGKILL\)\. startAll\.js started it again 75 seconds later, after 3 tries\. /);
+    assert.match(lost.explanation, /It stopped again before a check could see it running for a minute, so this restart is not counted as a fix\.$/);
+    assert.deepEqual([lost.evidence.held, lost.evidence.attempts, lost.evidence.signal, lost.evidence.code, lost.evidence.summary], [false, 3, 'SIGKILL', null, '']);
+
+    const quick = await s.store.get(await s.engine.recordRestart({ since: START + 3 * DAY, until: START + 3 * DAY + 1000 }));
+    assert.match(quick.explanation, /\(no exit code\)\. startAll\.js started it again 1 second later\. /);
+    assert.equal(quick.evidence.held, false, 'held only when it says so');
+
+    for (const broken of [null, 'restart', {}, { since: START }, { since: START, until: START - 1 }, { since: 'x', until: START }, { since: 0, until: START }]) {
+        assert.equal(await s.engine.recordRestart(broken), null);
+    }
+    assert.equal((await s.store.list({ status: 'all' })).length, 2);
+});
+
+test('a restart soon after another reopens that incident, never one marked a false alarm, and with no cooldown each restart is saved once', async () => {
+    const s = setup();
+    const id = await s.engine.recordRestart(RESTARTED);
+    const later = { since: START + 10 * MINUTE, until: START + 10 * MINUTE + 10000, code: 1, held: false };
+    assert.equal(await s.engine.recordRestart(later), id, 'inside the 30 minute cooldown');
+    const row = await s.store.get(id);
+    assert.deepEqual([row.status, row.occurrences, row.opened_at, row.resolved_at, row.title], ['resolved', 2, at(0), at(10 * MINUTE + 10000), 'Admin server stopped, and its restart did not last']);
+    assert.deepEqual((await s.store.events(id)).slice(2).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['reopened', at(10 * MINUTE), true], ['resolved', at(10 * MINUTE + 10000), 'starter-restart']]);
+    assert.equal(await s.engine.recordRestart(later), id, 'the newest restart is not counted twice either');
+    assert.equal((await s.store.get(id)).occurrences, 2);
+
+    const marked = setup();
+    const first = await marked.engine.recordRestart(RESTARTED);
+    marked.advance(5 * MINUTE);
+    await marked.engine.setVerdict(first, 'false-alarm', 'systemadmin');
+    assert.equal(await marked.engine.recordRestart(RESTARTED), first, 'the same restart again is still found');
+    const next = await marked.engine.recordRestart(later);
+    assert.notEqual(next, first, 'a restart never reopens a false alarm');
+    assert.deepEqual([(await marked.store.get(first)).occurrences, (await marked.store.get(next)).occurrences], [1, 1]);
+
+    const none = setup({ cooldownMinutes: 0 });
+    const once = await none.engine.recordRestart(RESTARTED);
+    assert.equal(await none.engine.recordRestart(RESTARTED), once, 'the same restart is saved once without a cooldown too');
+    assert.notEqual(await none.engine.recordRestart(later), once, 'and the next restart is its own incident');
+});
 // <Jun Kai end>

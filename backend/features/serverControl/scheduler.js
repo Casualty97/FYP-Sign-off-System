@@ -15,8 +15,9 @@ const openState = require('./openState');
 
 const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null };
 // startAll.js starts the kiosk server at the same moment as this server, and a cold start can take half a minute. A
-// second copy started from here in that time would fight it for port 3003, and when startAll.js's own copy loses,
-// startAll.js stops this server as well. So the first automatic start waits this long.
+// second copy started from here in that time would fight it for port 3003. The copy that loses ends with an error
+// that shows in the server window for no real reason (startAll.js keeps this server running when its own copy
+// ends). So the first automatic start waits this long.
 const STARTUP_GRACE_MS = 90 * 1000;
 
 function automationSetting() {

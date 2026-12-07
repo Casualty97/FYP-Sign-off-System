@@ -40,6 +40,7 @@ function createRunner(overrides = {}) {
         audit: (action, by, id) => require('../../core/audit').logAudit(action, by, 'incident', id, null),
         files: () => [log.eventFile('server'), log.eventFile('kiosk')],
         outage: () => outageTracker.createOutage(),
+        restarts: () => require('./starterRestarts').createRestarts(),
         now: () => new Date(),
         ...overrides
     };
@@ -214,7 +215,7 @@ function createRunner(overrides = {}) {
     // nothing is written. A Run now during the timer's check waits for the same write.
     let writing = null;
     function writeOutages(nowMs) {
-        if (!writing) writing = saveOutages(nowMs).finally(() => { writing = null; });
+        if (!writing) writing = saveOutages(nowMs).then(() => saveRestarts(nowMs)).finally(() => { writing = null; });
         return writing;
     }
     async function saveOutages(nowMs) {
@@ -235,6 +236,28 @@ function createRunner(overrides = {}) {
             }
             tracked.written(record);
             state.databaseBackAt = Math.max(state.databaseBackAt, record.until);
+        }
+    }
+
+    // Restarts of the admin server by startAll.js that the run log kept (starterRestarts.js), written the same way after
+    // the outages: the database not answering stops the check, another error drops the restart with one log line, and
+    // with the detection or its Services down or slow detector off nothing is written
+    async function saveRestarts(nowMs) {
+        const restarts = d.restarts();
+        if (!restarts.pending()) return;
+        const conf = current() || {};
+        const services = conf.detectors && conf.detectors.services;
+        const on = conf.enabled !== false && !(services && services.enabled === false);
+        for (const record of restarts.ready({ nowMs })) {
+            if (on) {
+                try {
+                    await engine.recordRestart(record);
+                } catch (error) {
+                    if (outageTracker.unreachable(error)) throw error;
+                    logOnce(`restart by startAll.js not saved: ${error.message}`);
+                }
+            }
+            restarts.written(record);
         }
     }
 

@@ -69,7 +69,8 @@ gets the matching step (the rule since 12 Nov 2026: keep the installer in step w
 ## What uninstall does, in order
 
 1. Stops the kiosk: only the `node.exe` processes whose command line names a file in this folder (and the
-   `startAll.js` parent of those). Never "every node.exe", never "whatever listens on port 3000".
+   `startAll.js` parent of those). Never "every node.exe", never "whatever listens on port 3000". startAll.js is
+   stopped first, because since 8 Dec 2026 it starts the admin server again when that ends by itself.
 2. Removes the Startup shortcut (only if it starts a copy in this folder) and the desktop link.
 3. As administrator: removes the firewall rule.
 4. With `-RemoveData` and the database name typed again: drops the database and deletes `backend\data` (except
