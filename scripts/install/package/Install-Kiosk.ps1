@@ -27,6 +27,7 @@ param(
     [switch]$NoFirewall,
     [switch]$NoStart,
     [switch]$Update,
+    [switch]$OnlyNewer,
     [switch]$AllowDowngrade,
     [switch]$Check,
     [switch]$DryRun,
@@ -736,6 +737,13 @@ function Invoke-Install {
         $info = $null
     }
     $action = Compare-Build $pkg $info
+    if ($OnlyNewer) {
+        if ($action -eq 'fresh') { Stop-Here 'no existing kiosk installation to update' $ExitRefused }
+        if ($action -in @('repair', 'older')) {
+            Write-Ok "build $($info.build) is already current or newer than build $($pkg.build)"
+            return $ExitOk
+        }
+    }
     if ($Update -and $action -eq 'fresh') { Stop-Here "nothing is installed in $root yet: run install.cmd (without -Update)" $ExitRefused }
     if ($ImportData -and $action -ne 'fresh') { Stop-Here "the kiosk is already installed in $root. Data from an old PC is only loaded into a new install: uninstall with -RemoveData first, or choose another -InstallDir." $ExitRefused }
     if ($action -eq 'older') {

@@ -5202,9 +5202,9 @@ textarea::placeholder {
     background: #64748b;
 }
 
-.pledge-preview-category.environmental { background: #15803d; }
-.pledge-preview-category.social { background: #b45309; }
-.pledge-preview-category.governance { background: #2563eb; }
+.pledge-preview-category.environmental { background: var(--pledge-environmental, #15803d); color: var(--pledge-environmental-ink, #fff); }
+.pledge-preview-category.social { background: var(--pledge-social, #b45309); color: var(--pledge-social-ink, #fff); }
+.pledge-preview-category.governance { background: var(--pledge-governance, #2563eb); color: var(--pledge-governance-ink, #fff); }
 
 .pledge-preview-text {
     margin: 10px 0 6px;
@@ -5247,9 +5247,18 @@ textarea::placeholder {
     transition: opacity 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
 }
 
-.pledge-esg-row.environmental { --esg-colour: #15803d; --esg-tint: #f0fdf4; }
-.pledge-esg-row.social { --esg-colour: #b45309; --esg-tint: #fff7ed; }
-.pledge-esg-row.governance { --esg-colour: #2563eb; --esg-tint: #eff6ff; }
+.pledge-esg-row.environmental {
+    --esg-colour: var(--pledge-environmental, #15803d);
+    --esg-tint: color-mix(in srgb, var(--esg-colour) 7%, #fff);
+}
+.pledge-esg-row.social {
+    --esg-colour: var(--pledge-social, #b45309);
+    --esg-tint: color-mix(in srgb, var(--esg-colour) 7%, #fff);
+}
+.pledge-esg-row.governance {
+    --esg-colour: var(--pledge-governance, #2563eb);
+    --esg-tint: color-mix(in srgb, var(--esg-colour) 7%, #fff);
+}
 
 .pledge-esg-label {
     font-size: 16px;
@@ -5406,7 +5415,7 @@ textarea::placeholder {
     outline-offset: 3px;
 }
 .pledge-esg-row { border-radius: 16px; }
-.pledge-esg-label { color: var(--esg-colour) !important; }
+.pledge-esg-label { color: color-mix(in srgb, var(--esg-colour) 55%, #13251c) !important; }
 .pledge-category-select { min-width: 0; min-height: 48px; }
 :is(.face-filter-card, .background-card, .overlay-option) { border-radius: 14px; }
 

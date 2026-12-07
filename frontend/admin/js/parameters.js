@@ -270,6 +270,12 @@ async function playBearVoicePreview() {
     }
 }
 
+const DEFAULT_PLEDGE_CATEGORY_COLOURS = {
+    environmental: '#15803d',
+    social: '#b45309',
+    governance: '#2563eb'
+};
+
 function getInputValue(id) {
     return document.getElementById(id)?.value.trim() || '';
 }
@@ -563,6 +569,9 @@ function populateParameterForm(config) {
     setInputValue('param-pledgePrompt', feedback.pledgePrompt);
 
     setInputValue('param-bearVoice', content.bearVoice === 'lutz' ? 'lutz' : 'chutki');
+    for (const [category, colour] of Object.entries(DEFAULT_PLEDGE_CATEGORY_COLOURS)) {
+        setInputValue('param-pledgeColour-' + category, content.pledgeCategoryColours?.[category] || colour);
+    }
     setInputValue('param-allowMultiplePledges', String(content.allowMultiplePledges === true));
     const pledgeExamples = Array.isArray(content.pledgeExamples) ? content.pledgeExamples : [];
     setInputValue('param-temporaryRetentionDays', content.temporaryRetentionDays || 7);
@@ -783,6 +792,9 @@ function collectParameterForm() {
         },
         contentSettings: {
             bearVoice: getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki',
+            pledgeCategoryColours: Object.fromEntries(Object.keys(DEFAULT_PLEDGE_CATEGORY_COLOURS).map(category =>
+                [category, getInputValue('param-pledgeColour-' + category)]
+            )),
             allowMultiplePledges: getInputValue('param-allowMultiplePledges') === 'true',
             temporaryRetentionDays: Math.min(365, Math.max(1, Number(getInputValue('param-temporaryRetentionDays')) || 7)),
             pledgeExamples: [

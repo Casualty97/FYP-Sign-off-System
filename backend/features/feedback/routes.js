@@ -82,6 +82,7 @@ const { analyzePledgeSentiment } = require('./pledgeSentiment');
 const lostFoundStore = require('../lostFound/store'); // changes made by nick
 // <Jun Kai start>
 const saveGate = require('../archive/saveGate');
+const { enqueueFeedbackSubmission } = require('./submissionQueue');
 const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 // <Jun Kai end>
@@ -682,7 +683,28 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         userData.pledgeTopics = normalizedPledgeTopics;
         userData.pledgeTopic = normalizedPledgeTopics[0] || '';
 
-        const dailyLimitCheck = await checkDailySubmissionLimit(userData.email, validationRules);
+        const badgeSummaries = emailService.getBadgeSummaries(userData);
+        const badgeSummary = badgeSummaries[0] || emailService.getBadgeSummary(userData);
+
+        const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
+            const saveDone = await saveGate.enterSave();
+            try {
+                const dailyLimitCheck = await checkDailySubmissionLimit(userData.email, validationRules);
+                if (!dailyLimitCheck.allowed) return { dailyLimitCheck };
+
+                const visitorNumber = await getActiveFeedbackCountForVisitorNumber();
+                const result = await new Promise((resolve, reject) => {
+                    db.withTransaction(
+                        (tx, finish) => saveFeedbackToDatabase(tx, userData, device, theme, normalizedRetention, finish),
+                        (error, saved) => error ? reject(error) : resolve(saved)
+                    );
+                });
+                return { dailyLimitCheck, visitorNumber, result };
+            } finally {
+                saveDone();
+            }
+        });
+
         if (!dailyLimitCheck.allowed) {
             return res.status(429).json({
                 success: false,
@@ -703,13 +725,6 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             retention: normalizedRetention
         });
 
-        const badgeSummaries = emailService.getBadgeSummaries(userData);
-        const badgeSummary = badgeSummaries[0] || emailService.getBadgeSummary(userData);
-
-        // Include visitor number for the thank-you milestone panel - changes made by nick
-        const visitorNumber = await getActiveFeedbackCountForVisitorNumber();
-
-        // 1. IMMEDIATELY send success response to user (within milliseconds)
         const responseData = {
             success: true, 
             message: 'Feedback submitted successfully',
@@ -740,99 +755,69 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             responseData.data.combinedEmailQueued = true;
         }
         
-        // Send the visitor response before background database and email work. (DONE BY CAEDEN)
+        // The save is committed before the kiosk shows success.
         res.json(responseData);
-        const responseTime = Date.now() - startTime;
-        console.debug(`✅ Response sent in ${responseTime}ms`);
-        
-        // 2. AFTER sending response, process database and background thank-you email
-        setTimeout(async () => {
-            console.debug('🔄 Background processing started...');
-            const bgStartTime = Date.now();
-            // <Jun Kai start>
-            // an archive deleting old visitors backs off until this save is done, so a returning visitor is never lost mid-save
-            const saveDone = await saveGate.enterSave();
-            // <Jun Kai end>
+        console.debug(`✅ Feedback saved and response sent in ${Date.now() - startTime}ms`);
+        try {
+            require('../tree/routes').nudgeTreeScreens();
+        } catch (error) {
+            console.warn('Tree screens not told of the new feedback:', error.message);
+        }
 
-            try {
-                saveFeedbackToDatabase(userData, device, theme, normalizedRetention, async (error, result) => {
-                    // <Jun Kai start>
-                    saveDone();
-                    // <Jun Kai end>
-                    if (error) {
-                        console.error('❌ Error saving to database:', error);
-                        return;
-                    }
-                    
-                    console.debug('✅ Feedback saved to database:', result);
-                    const bgTime = Date.now() - bgStartTime;
-                    console.debug(`🔄 Database completed in ${bgTime}ms`);
-                    
-                    // Send combined visitor email AFTER database is committed.
-                    if (shouldQueueEmail && result && result.feedbackId) {
-                        const photoToSend = plainName(userData.processedPhotoId) || plainName(userData.photoId) || null; // <Jun Kai/> never a path out of the uploads folder
-                        
-                        console.debug(`📧 Starting thank-you email for ${emailForLog(userData.email)}...`); // <Jun Kai/>
-                        
-                        setImmediate(async () => {
-                            try {
-                                const emailResult = await emailService.sendThankYouEmail(
-                                    userData.name,
-                                    userData.email,
-                                    photoToSend,
-                                    userData.pledge || '',
-                                    {
-                                        visitDate: new Date().toISOString(),
-                                        pledgeTopic: userData.pledgeTopic || '',
-                                        pledgeTopics: userData.pledgeTopics || [],
-                                        retention: normalizedRetention,
-                                        includeBadge: featureFlags.badgeEmailEnabled !== false,
-                                        badgeKey: badgeSummary.badgeKey,
-                                        badgeName: badgeSummary.badgeName,
-                                        badgeNames: badgeSummaries.map(badge => badge.badgeName).join(', '),
-                                        badgeColor: badgeSummary.badgeColor,
-                                        badgeKeys: badgeSummaries.map(badge => badge.badgeKey),
-                                        badges: badgeSummaries,
-                                        treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
-                                    }
-                                );
-                                
-                                if (emailResult.success) {
-                                    console.log(`✅ Thank-you email sent to ${emailForLog(userData.email)}`); // <Jun Kai/>
-                                    
-                                    // Update email flag (separate query, non-blocking)
-                                    db.run(
-                                        'UPDATE feedback SET email_sent = 1, email_sent_at = CURRENT_TIMESTAMP WHERE id = ?',
-                                        [result.feedbackId],
-                                        function(err) {
-                                            if (err) {
-                                                console.error(`⚠️ Email flag update failed:`, err.message);
-                                            } else {
-                                                console.debug(`✅ Email flag updated for feedback ${result.feedbackId}`);
-                                            }
-                                        }
-                                    );
+        // Send combined visitor email AFTER database is committed.
+        if (shouldQueueEmail && result && result.feedbackId) {
+            const photoToSend = plainName(userData.processedPhotoId) || plainName(userData.photoId) || null; // <Jun Kai/> never a path out of the uploads folder
+
+            console.debug(`📧 Starting thank-you email for ${emailForLog(userData.email)}...`); // <Jun Kai/>
+
+            setImmediate(async () => {
+                try {
+                    const emailResult = await emailService.sendThankYouEmail(
+                        userData.name,
+                        userData.email,
+                        photoToSend,
+                        userData.pledge || '',
+                        {
+                            visitDate: new Date().toISOString(),
+                            pledgeTopic: userData.pledgeTopic || '',
+                            pledgeTopics: userData.pledgeTopics || [],
+                            retention: normalizedRetention,
+                            includeBadge: featureFlags.badgeEmailEnabled !== false,
+                            badgeKey: badgeSummary.badgeKey,
+                            badgeName: badgeSummary.badgeName,
+                            badgeNames: badgeSummaries.map(badge => badge.badgeName).join(', '),
+                            badgeColor: badgeSummary.badgeColor,
+                            badgeKeys: badgeSummaries.map(badge => badge.badgeKey),
+                            badges: badgeSummaries,
+                            treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
+                        }
+                    );
+
+                    if (emailResult.success) {
+                        console.log(`✅ Thank-you email sent to ${emailForLog(userData.email)}`); // <Jun Kai/>
+
+                        // Update email flag (separate query, non-blocking)
+                        db.run(
+                            'UPDATE feedback SET email_sent = 1, email_sent_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            [result.feedbackId],
+                            function(err) {
+                                if (err) {
+                                    console.error(`⚠️ Email flag update failed:`, err.message);
                                 } else {
-                                    console.error(`❌ Thank-you email failed:`, emailResult.error);
+                                    console.debug(`✅ Email flag updated for feedback ${result.feedbackId}`);
                                 }
-                            } catch (emailError) {
-                                console.error(`❌ Thank-you email exception:`, emailError.message);
                             }
-                        });
+                        );
+                    } else {
+                        console.error(`❌ Thank-you email failed:`, emailResult.error);
                     }
-                });
-            } catch (err) {
-                // <Jun Kai start>
-                saveDone();
-                // <Jun Kai end>
-                console.error('❌ Background error:', err);
-            }
-        }, 0);
-
-        
+                } catch (emailError) {
+                    console.error(`❌ Thank-you email exception:`, emailError.message);
+                }
+            });
+        }
     } catch (error) {
         console.error('❌ Error in submit-feedback:', error);
-        // Even on error, return success to user quickly
         const errorResponseTime = Date.now() - startTime;
         console.log(`⚠️ Error response sent in ${errorResponseTime}ms`);
         
@@ -1253,7 +1238,7 @@ async function checkDailySubmissionLimit(email, validationRules = {}) {
 }
 
 // Save feedback to database with encrypted email
-function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
+function saveFeedbackToDatabase(tx, userData, device, theme, retention, callback) {
     console.debug('💾 Saving feedback with pledge and retention:', {
         userName: userData.name,
         hasEmail: !!userData.email,
@@ -1263,7 +1248,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
     });
     
     // Find user by email
-    db.all('SELECT * FROM users WHERE email_encrypted IS NOT NULL', [], (err, allUsers) => {
+    tx.all('SELECT * FROM users WHERE email_encrypted IS NOT NULL', [], (err, allUsers) => {
         if (err) {
             console.error('Error fetching users:', err);
             return callback(err);
@@ -1308,7 +1293,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                 }
             }
             
-            db.run(
+            tx.run(
                 'INSERT INTO users (name, email_encrypted, visit_count, last_visit) VALUES (?, ?, 1, CURRENT_TIMESTAMP)',
                 [userData.name, encryptedEmail],
                 function(err) {
@@ -1318,7 +1303,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                     }
                     const userId = this.lastID;
                     console.debug(`✅ Created new user with ID: ${userId}${encryptedEmail ? ' (email encrypted)' : ''}`);
-                    saveFeedbackRecord(userId);
+                    saveFeedbackRecord(userId).catch(callback);
                 }
             );
         } else {
@@ -1347,13 +1332,13 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                 params = [user.id];
             }
             
-            db.run(updateQuery, params, (err) => {
+            tx.run(updateQuery, params, (err) => {
                 if (err) {
                     console.error('Error updating user:', err);
                     return callback(err);
                 }
                 console.debug(`✅ Updated user ${user.id}, visit count: ${user.visit_count + 1}${!user.email_encrypted && encryptedEmail ? ' (email encrypted)' : ''}`);
-                saveFeedbackRecord(user.id);
+                saveFeedbackRecord(user.id).catch(callback);
             });
         }
     });
@@ -1398,7 +1383,7 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
         let processedPhotoPath = plainName(userData.processedPhotoId) ? `processed/${plainName(userData.processedPhotoId)}` : null;
         // <Jun Kai end>
         
-        db.run(
+        tx.run(
             `INSERT INTO feedback (user_id, comment, metadata, photo_path, processed_photo_path, data_retention, created_at) 
             VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
             [userId, userData.pledge, metadata, photoPath, processedPhotoPath, retention],
@@ -1414,14 +1399,10 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
                 console.debug(`Processed Photo Path: ${forLog(processedPhotoPath)}`); // <Jun Kai/>
                 
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
-                    if (error) {
-                        console.log('⚠️ Some answers could not be saved');
-                    }
+                    if (error) return callback(error);
                     console.debug(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
                     console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.substring(0, 50)) + '...' : 'None'}`); // <Jun Kai/>
                     console.debug(`📅 Retention: ${retention}`);
-                    // The tree screens show the new leaf at once (features/tree/liveEvents.js).
-                    try { require('../tree/routes').nudgeTreeScreens(); } catch (nudgeError) { console.warn('Tree screens not told of the new feedback:', nudgeError.message); }
                     callback(null, { userId, feedbackId });
                 });
             }
@@ -1433,20 +1414,18 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
         const getQuestionsQuery = 'SELECT id, question_type FROM questions WHERE is_active = 1';
         console.debug('📝 Saving answers for feedback:', feedbackId);
         
-        db.all(getQuestionsQuery, [], (err, questions) => {
-            if (err || !questions || questions.length === 0) {
-                console.log(err ? '❌ Error fetching questions' : '⚠️ No questions');
-                return callback(null);
-            }
+        tx.all(getQuestionsQuery, [], (err, questions) => {
+            if (err) return callback(err);
+            if (questions.length === 0) return callback(null);
             
             console.debug(`📋 Saving ${questions.length} answers in parallel...`);
             
             const insertPromises = questions.map(question => {
-                let answerValue = userData.answers?.[question.id] || userData[`q${question.id}`];
+                let answerValue = userData.answers?.[question.id] ?? userData[`q${question.id}`];
                 
                 if (answerValue !== undefined && answerValue !== null && answerValue !== '') {
                     return new Promise((resolve, reject) => {
-                        db.run(
+                        tx.run(
                             'INSERT INTO feedback_answers (feedback_id, question_id, answer_value, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)',
                             [feedbackId, question.id, String(answerValue)],
                             (err) => {
@@ -1465,9 +1444,8 @@ function saveFeedbackToDatabase(userData, device, theme, retention, callback) {
             });
             
             Promise.allSettled(insertPromises).then(results => {
-                const saved = results.filter(r => r.status === 'fulfilled').length;
-                console.debug(`📊 Saved ${saved}/${questions.length} answers`);
-                callback(null);
+                const failure = results.find(result => result.status === 'rejected');
+                callback(failure ? failure.reason : null);
             });
         });
     };

@@ -129,6 +129,8 @@ function Invoke-Uninstall {
         Write-Info 'nothing was removed'
         return $ExitRefused
     }
+    Remove-KioskAutoUpdateTask $root
+
     # the log stays in the temp folder when the whole install folder is deleted
     if (-not $RemoveData) { Move-KioskLog $root }
 
