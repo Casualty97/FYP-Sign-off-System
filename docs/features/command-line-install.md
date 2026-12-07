@@ -127,8 +127,10 @@ folder is private to that user.
    The account has no email yet: add it on Users after the first sign in, so "Forgot password?" on the login card can
    send it a reset code.
 9. `app.new` becomes `app`; on a Wall PC the Startup shortcut (`start-kiosk.cmd --logon`) and the desktop link.
-10. The kiosk is started and the installer waits until the admin page answers, then prints the admin and tablet
-    addresses.
+10. The kiosk is started and the installer waits until the admin page and the kiosk screen server (port 3003) both
+    answer, then prints the admin and tablet addresses. It waits for both since 8 Dec 2026, because startAll.js now
+    keeps the admin server running when the kiosk screen server stops, so an admin page that answers no longer
+    proves that both servers run.
 
 If any step fails, everything this run made is undone in reverse order (the administrator items with one more
 prompt), and data kept by an earlier uninstall goes back to `data\kept` first. If the PC is turned off in the
@@ -137,6 +139,8 @@ middle, `data\install-state.json` remembers the database login and whether kept 
 
 Stopping the kiosk (before an update or an uninstall) ends only the node.exe processes that run from the install
 folder and the console window they run in, for example the `cmd /k` window "Restart application" opens.
+startAll.js is ended first, before its two servers, because since 8 Dec 2026 it starts the admin server again
+when that ends by itself.
 
 ## Update, in order
 
@@ -191,7 +195,7 @@ tables, the old encryption key instead of a new one, and the admin accounts of t
 | backup before every update | `data\backups` |
 | one run at a time | a system wide lock |
 | unattended use | every question has an option; exit codes 0 done, 1 failed and undone, 2 an administrator step is missing, 3 refused |
-| health check | waits until the admin page answers |
+| health check | waits until the admin page and the kiosk screen server answer |
 | status | `app\kiosk-status.cmd` |
 | HTTPS certificate | `app\kiosk-cert.cmd show`, `trust`, `untrust` or `renew` (runs `scripts\cert.js` with the kiosk's own Node.js, because an installed PC has no npm); trust counts for the Windows user who runs it |
 
