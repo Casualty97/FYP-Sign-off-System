@@ -301,7 +301,7 @@ function mapRowsToVisitors(rows, vipSet) {
         const displayName = canShowName ? name : 'Anonymous visitor';
         const pledgeText = String(r.comment || metadata.pledge || '').trim();
         const pledgeSnippet = pledgeText.length > 140 ? `${pledgeText.slice(0, 137)}...` : pledgeText;
-        const isVip = canShowName && vipSet.has(name.toLowerCase());
+        const isVip = canShowName && (metadata.vipTablet === true || vipSet.has(name.toLowerCase()));
         // Every topic the visitor chose in the pledge form (several can be ticked), each its own badge. With more
         // than one badge the leaf is "Multiple pledges" (MULTI_PLEDGE_KEY), brown unless the admin sets another
         // colour (Owner: Role 2, Wei Jie); with one, that badge as before.

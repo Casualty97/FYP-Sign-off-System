@@ -268,7 +268,7 @@ app.use('/api/tree', treeRoutes);
 app.get('/api/parameters', async (req, res) => {
   try {
     // In Auto, the tree's growth stage follows its leaf count (features/parameters/treeStage.js).
-    const parameters = await withAutoTreeStage(parametersConfigStore.readParametersConfig(), countLiveTreeLeaves);
+    const parameters = await withAutoTreeStage(parametersConfigStore.readPublicParametersConfig(), countLiveTreeLeaves);
     res.json({ success: true, parameters });
   } catch (error) {
     console.error('Error loading public parameters:', error);
