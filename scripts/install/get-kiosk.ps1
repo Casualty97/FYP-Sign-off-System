@@ -16,6 +16,8 @@ param(
     [switch]$WithAiModel,
     [string]$InstallDir,
     [switch]$Update,
+    [switch]$OnlyNewer,
+    [switch]$NonInteractive,
     [switch]$KeepDownload,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$InstallArgs
 )
@@ -111,6 +113,8 @@ try {
     $passOn = @()
     if ($InstallDir) { $passOn += @('-InstallDir', $InstallDir) }
     if ($Update) { $passOn += '-Update' }
+    if ($OnlyNewer) { $passOn += '-OnlyNewer' }
+    if ($NonInteractive) { $passOn += '-NonInteractive' }
     if ($InstallArgs) { $passOn += $InstallArgs }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package 'installer\Install-Kiosk.ps1') @passOn
     $code = $LASTEXITCODE

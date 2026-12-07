@@ -588,6 +588,22 @@ function Compare-MySqlVersion([string]$A, [string]$B) {
     return ([version]$A).CompareTo([version]$B)
 }
 
+# Stable task name per install folder so updates and removal address the same task.
+function Get-KioskAutoUpdateTaskName([string]$Root) {
+    $path = [IO.Path]::GetFullPath($Root).TrimEnd('\').ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($path))).Replace('-', '') }
+    finally { $sha.Dispose() }
+    return 'RPXperienceKioskUpdate-' + $hash.Substring(0, 24)
+}
+
+function Remove-KioskAutoUpdateTask([string]$Root) {
+    $name = Get-KioskAutoUpdateTaskName $Root
+    if (Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskPath '\' -TaskName $name -Confirm:$false -ErrorAction Stop
+    }
+}
+
 # ---- one install at a time ----
 $script:InstallMutex = $null
 function Enter-InstallLock {
