@@ -629,8 +629,11 @@ function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
 // After the sign in: open the page that was open before the refresh, or leave the Dashboard (and a plain address)
 // when the address names no page this role may open. A password reset link (#reset=...) is left alone.
 function reopenAdminPageFromAddress() {
+    // a copied incident link (#incident=12) opens Maintenance & Diagnostics at that incident
+    const incident = /^#incident=(\d{1,10})$/.exec(location.hash);
+    if (incident && typeof openIncidentsPage === 'function') { openIncidentsPage(incident[1]); return; }
     const key = adminPageFromAddress();
-    // an old #incidents address scrolls down to the incidents (incidents.js)
+    // an old #incidents address opens the open incident on Maintenance & Diagnostics (incidents.js)
     if (key && location.hash === '#incidents' && typeof openIncidentsPage === 'function') openIncidentsPage();
     else if (key) showPage(key);
     else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');

@@ -3,6 +3,7 @@
 // (tests/unit/maintenanceVerdict.test.js). The colour comes from the last run only: green only when the run is fresh
 // and passed, never from the number of faults, so a failed step with the alarms off still shows red.
 const maintenanceVerdict = (() => {
+    const KIOSK_DOWN = 'The kiosk server does not answer.';
     const STEP = {
         start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.', cap: 'the start screen does not open', part: 'the server' },
         db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.', cap: 'the database gives no answer', part: 'the database' },
@@ -51,7 +52,8 @@ const maintenanceVerdict = (() => {
         return step.key === 'db' ? '' : 'Not confirmed yet.';
     }
 
-    // s: ok, warn, fault, meant (closed on purpose), off (not known), or checking on top of ok, meant and off
+    // s: ok, warn, fault, fixing (a fault whose fix runs), meant (closed on purpose), off (not known), or checking on top
+    // of ok, meant and off
     function verdict(o, opts) {
         const now = (opts && opts.now) || Date.now();
         let v;
@@ -72,6 +74,24 @@ const maintenanceVerdict = (() => {
             v = { s: 'meant', pill: 'Closed', icon: 'clock', text: 'The kiosk is closed by Operating Hours.', sub: 'Visitors see the closed screen' + (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now), dot: 'Closed' };
         } else {
             v = { s: 'ok', pill: 'All working', icon: 'check', text: 'Everything a visitor needs is working.', sub: checkedPart(o, now) + (o.alarms && o.alarms !== 'on' ? ' Fault alarms are off.' : ''), dot: 'All working' };
+        }
+        // The kiosk server only feeds the wall screen. The tablets use the main server, so the path above keeps passing
+        // while it is stopped, and its open incident is a fault of its own. opts.kiosk comes from the page ({ sub, pill,
+        // fixing } with where the fix stands, or null once the incidents are read); o.kioskDown is the bare mark of the status.
+        const kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : o && o.kioskDown;
+        // a page that could not reach the server does not know whether the incident is still open
+        const reached = !!o && !(opts && opts.failed);
+        if (kiosk && reached && v.s !== 'fault') {
+            // only a path check that passed shows that the tablets work
+            const tablets = v.s === 'ok' ? 'The tablets still work. ' : '';
+            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
+        }
+        // A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps
+        // failing, so nothing above shows it. The band then still says that it is down (o.kioskQuiet: { id, by, at }).
+        const marked = o && o.kioskQuiet;
+        if (marked && !kiosk && reached && (v.s === 'ok' || v.s === 'meant')) {
+            v.note = 'The kiosk server is still down. ' + (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.';
+            v.sub = v.note + ' ' + v.sub;
         }
         v.base = v.s;
         // a check going on never covers a fault or a warning
@@ -180,6 +200,6 @@ const maintenanceVerdict = (() => {
         return 'No open faults on the visitor path.';
     }
 
-    return { STEP, ABOUT, verdict, chips, nodes, total, caption, faultsNote, msText, when };
+    return { STEP, ABOUT, KIOSK_DOWN, verdict, chips, nodes, total, caption, faultsNote, msText, when };
 })();
 // <Jun Kai end>

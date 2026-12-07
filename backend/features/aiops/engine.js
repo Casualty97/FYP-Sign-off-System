@@ -413,7 +413,9 @@ function createRunner(overrides = {}) {
     return {
         start, getStatus, runNow: runTick, applySettings, counts, store, advisor, fixer,
         acknowledge: engine.acknowledge, resolve: engine.resolve, setVerdict, openTest: engine.openTest, learnFrom,
-        runFix, quiet: engine.quiet
+        runFix, quiet: engine.quiet,
+        // the saved warnings and errors of the past hours, for the incident file on the Maintenance page
+        logs: (hours) => reader.events(hours)
     };
 }
 

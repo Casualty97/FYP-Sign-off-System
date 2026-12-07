@@ -182,4 +182,19 @@ test('runNow before the runner has its steps is refused', async () => {
     assert.equal(runner.status().state, 'unknown');
     assert.equal(runner.status().nextRunAt, null);
 });
+
+test('every finished run is handed to onRun, and an onRun that throws or rejects does not stop the check', async () => {
+    const steps = { start: async () => ok(5), db: async () => ok(5), questions: async () => ok(5), mail: async () => ok(null) };
+    const saved = [];
+    const keeper = createRunner({ steps, now: () => START, onRun: (run) => { saved.push(run); }, firstRunDelayMs: 0 });
+    const run = await keeper.runNow({ trigger: 'button', by: 'junkai' });
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0], run);
+    for (const onRun of [() => { throw new Error('table missing'); }, () => Promise.reject(new Error('database down'))]) {
+        const broken = createRunner({ steps, now: () => START, onRun, firstRunDelayMs: 0 });
+        const next = await broken.runNow({ trigger: 'timer' });
+        assert.equal(next.state, 'ok');
+        assert.equal(broken.lastRun(), next);
+    }
+});
 // <Jun Kai end>

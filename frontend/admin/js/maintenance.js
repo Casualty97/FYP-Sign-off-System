@@ -1,15 +1,15 @@
 // <Jun Kai start> The Maintenance & Diagnostics page (Role 3): the visitor path check drawn on a map of the kiosk's
-// parts, the faults it found, its last 24 hours, Check now, and the small status button in the admin header. The words
-// and states come from maintenanceVerdict.js; this file only draws them. Every role can open the page and press
-// Check now. Each source loads and fails on its own: the check every 10 seconds, the PC readings every 5 seconds,
-// System Health every minute, and the incidents only when a fault is clicked.
+// parts, its last 24 hours, Check now, and the small status button in the admin header. The words and states come
+// from maintenanceVerdict.js; this file only draws them. The fault panel, the "Done by itself" list and the incident
+// file are in maintenanceIncidents.js. Every role can open the page and press Check now. Each source loads and fails
+// on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
     tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. Step 1 starts here, the way a visitor starts.' },
     admin: { name: 'Admin server', icon: 'server', col: 'k', row: 0, about: 'Runs these admin pages and keeps every fault the kiosk finds and what was done about it.' },
     ai: { name: 'Local AI', icon: 'brain', col: 'd', row: 0, about: 'Runs on the server PC and gives the AI adviser its suggestions. It needs no internet.' },
     kiosk: { name: 'Kiosk server', icon: 'monitor', col: 'k', row: 1, steps: ['start'] },
     database: { name: 'Database', icon: 'database', col: 'd', row: 1, steps: ['db', 'questions'] },
-    pc: { name: 'Server PC', col: 'k', row: 2, about: 'The PC that runs the kiosk. The readings are live, the same as on the Hardware page. Click to open it.' },
+    pc: { name: 'Server PC', col: 'k', row: 2, about: 'The PC that runs the kiosk. The readings are live, the same as on the Hardware page.' },
     archive: { name: 'Archive', icon: 'archive', col: 'd', row: 2, about: 'Old visitor data is saved to a zip file before it is deleted. The visitor path does not use it.' },
     email: { name: 'Email', icon: 'mail', col: 'o', row: 0, steps: ['mail'] },
     tree: { name: 'Tree wall', icon: 'tree', col: 'o', row: 1, about: 'Shows a leaf for each visitor. It reads the database, but the visitor path does not check it.' },
@@ -34,11 +34,12 @@ function mtBuild() {
     const band = document.getElementById('mt-band'), pathEl = document.getElementById('mt-path');
     if (!band || !pathEl) return;
     mt.built = true;
-    band.innerHTML = '<span class="mt-band-ic"></span><div class="mt-band-text"><strong id="mt-verdict"></strong><span id="mt-verdict-sub"></span></div>';
+    band.innerHTML = '<span class="mt-band-ic"></span><div class="mt-band-text"><strong id="mt-verdict"></strong><span id="mt-verdict-sub"></span></div>' +
+        '<div class="mt-record" hidden><span class="mt-record-cap">This week, by itself</span><div class="mt-stat" data-n="passed" hidden><b></b><span></span></div><div class="mt-stat" data-n="fixed" hidden><b></b><span></span></div></div>';
     const chip = (key) => { const st = maintenanceVerdict.STEP[key]; return '<span class="mt-sc" data-step="' + key + '"><em>' + st.n + '</em><span>' + st.chip + '</span><b></b></span>'; };
     const nodeHtml = (id) => {
         const N = MT_NODES[id];
-        if (id === 'pc') return '<div class="mt-node mt-tile" data-node="pc" tabindex="0" role="link" aria-label="Server PC: CPU, memory, GPU and disk. Open Hardware">' + MT_READ.map((r) => '<span class="mt-hw" data-k="' + r[0] + '"><em>' + r[1] + '</em><b></b><i><u></u></i></span>').join('') + '</div>';
+        if (id === 'pc') return '<div class="mt-node mt-tile" data-node="pc" tabindex="0" role="button" aria-label="Server PC: CPU, memory, GPU and disk">' + MT_READ.map((r) => '<span class="mt-hw" data-k="' + r[0] + '"><em>' + r[1] + '</em><b></b><i><u></u></i></span>').join('') + '</div>';
         return '<button type="button" class="mt-node' + (N.steps ? ' has-steps' : '') + '" data-node="' + id + '"><span class="mt-n-ic">' + uiIcon(N.icon, 16) + '</span><strong>' + N.name + '</strong><span class="mt-n-line"></span>' +
             (N.steps ? '<span class="mt-chips">' + N.steps.map(chip).join('') + '</span>' : '') + '</button>';
     };
@@ -51,18 +52,9 @@ function mtBuild() {
     MT_EDGES.forEach((k) => { E.edge[k] = mtQ('[data-e="' + k + '"]', E.svg); });
     Object.keys(maintenanceVerdict.STEP).forEach((k) => { E.chip[k] = mtQ('.mt-sc[data-step="' + k + '"]', map); });
     MT_READ.forEach((r) => { const el = mtQ('.mt-hw[data-k="' + r[0] + '"]', map); E.hw[r[0]] = { b: mtQ('b', el), u: mtQ('u', el) }; });
-    document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>Faults</h3><button type="button" class="ui-link" id="mt-all-incidents">All incidents</button></div><div class="mt-feed-list" id="mt-feed-list"></div>';
+    document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>Done by itself</h3></div><div class="mt-feed-list" id="mt-feed-list"></div>';
     document.getElementById('mt-strip').innerHTML = '<div class="mt-feed-top"><h3>Last 24 hours</h3></div><div id="mt-strip-list"></div>';
     document.getElementById('mt-check').addEventListener('click', mtCheckNow);
-    document.getElementById('mt-all-incidents').addEventListener('click', () => openIncidentsPage());
-    document.getElementById('mt-feed-list').addEventListener('click', (e) => {
-        const row = e.target.closest('[data-step]');
-        if (row && row.dataset.incident) openIncidentsPage(row.dataset.incident);
-        else if (row) mtOpenFault(row.dataset.step);
-    });
-    const openHardware = () => showPage('hardware');
-    E.node.pc.addEventListener('click', openHardware);
-    E.node.pc.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHardware(); } });
     const hoverOf = (t) => { const n = t.closest && t.closest('.mt-node'); return n ? n.dataset.node : null; };
     const setHover = (id) => { if (id !== mt.hover) { mt.hover = id; mtPaintCaption(); } };
     map.addEventListener('pointerover', (e) => setHover(hoverOf(e.target)));
@@ -128,19 +120,31 @@ function mtPlaceChips() {
 
 function mtVerdict() {
     if (!mt.loaded) return { s: 'off', base: 'off', pill: 'Loading', icon: 'clock', text: 'Reading the last check.', sub: '' };
-    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking });
+    // once the incidents are read, the page knows where the fix of a kiosk server that is down stands
+    const kiosk = typeof mtKioskDown === 'function' ? mtKioskDown() : undefined;
+    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk });
 }
 
 function mtPaint() {
     if (!mt.built) return;
     const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
-    const pill = document.getElementById('mt-pill');
-    pill.dataset.s = v.s;
-    document.getElementById('mt-pill-word').textContent = v.pill;
     E.band.dataset.s = v.s;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(v.icon, 16);
-    document.getElementById('mt-verdict').textContent = v.text;
-    document.getElementById('mt-verdict-sub').textContent = v.sub;
+    // the band is read out when it changes, so it is only written when the words changed
+    const said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
+    // an open incident that the sentence does not name puts its own word in the pill, in amber
+    const pill = document.getElementById('mt-pill');
+    pill.dataset.s = said.pill ? 'warn' : v.s;
+    document.getElementById('mt-pill-word').textContent = said.pill || v.pill;
+    const head = document.getElementById('mt-verdict');
+    if (head.textContent !== said.text) head.textContent = said.text;
+    if (mt.subHtml !== said.sub) {
+        mt.subHtml = said.sub;
+        const sub = document.getElementById('mt-verdict-sub');
+        sub.innerHTML = said.sub;
+        // a click on a link at its end can leave the old sentence scrolled
+        sub.scrollTop = sub.scrollLeft = 0;
+    }
     const btn = document.getElementById('mt-check');
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
@@ -155,11 +159,13 @@ function mtPaint() {
         el.classList.toggle('is-busy', mt.checking);
     });
     const nodes = maintenanceVerdict.nodes(o, mt.health);
+    // an open incident colours its part too
+    if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
     Object.keys(MT_NODES).forEach((id) => {
         const n = nodes[id], el = E.node[id];
         if (el.dataset.s !== n.s) el.dataset.s = n.s;
         el.classList.toggle('is-busy', mt.checking && !!MT_NODES[id].steps);
-        if (id === 'pc') { el.title = (n.title ? 'Disk: ' + n.title + '. ' : '') + 'Click to open Hardware.'; return; }
+        if (id === 'pc') { el.title = (n.title ? 'Disk: ' + n.title + '. ' : '') + 'Click to see the server PC.'; return; }
         if (E.line[id].textContent !== n.line) E.line[id].textContent = n.line;
         el.title = n.title;
         el.setAttribute('aria-label', MT_NODES[id].name + ': ' + n.line);
@@ -177,7 +183,7 @@ function mtPaint() {
     E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last check ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) + (run.trigger === 'button' ? ', by Check now' : '') : '';
     if (moved) mtPlaceChips();
     mtPaintCaption();
-    mtPaintFaults(o);
+    if (typeof miPaintAll === 'function') miPaintAll();
     mtPaintStrip(o);
     mtPaintLive();
     if (mt.loaded) mtPaintDot(v);
@@ -188,23 +194,6 @@ function mtPaintCaption() {
     const o = mt.failed ? null : mt.overview, N = mt.hover && MT_NODES[mt.hover];
     const html = maintenanceVerdict.caption(o && Object.assign({}, o, { checking: mt.checking || o.checking }), N ? { name: N.name, steps: N.steps || [] } : null, N ? N.about : '');
     if (mt.el.caption.innerHTML !== html) mt.el.caption.innerHTML = html;
-}
-
-function mtPaintFaults(o) {
-    const list = document.getElementById('mt-feed-list');
-    const faults = o && Array.isArray(o.faults) ? o.faults : [];
-    let html;
-    if (faults.length) {
-        html = faults.map((f) => {
-            const since = Date.parse(f.since), runs = Number.isFinite(f.runs) ? ', ' + f.runs + ' failed check' + (f.runs === 1 ? '' : 's') : '';
-            // marked as a false alarm: grey, and a click opens the closed incident that keeps it quiet
-            if (f.quiet) return '<button type="button" class="mt-row" data-kind="quiet" data-step="' + escapeHtml(f.step) + '" data-incident="' + escapeHtml(String(f.incidentId)) + '"><i></i><span>' + escapeHtml(f.title) + ' <em class="mt-tag">False alarm</em><time>No incident opens while it keeps failing' + runs + '. Click to see the closed incident.</time></span></button>';
-            return '<button type="button" class="mt-row" data-kind="bad" data-step="' + escapeHtml(f.step) + '"><i></i><span>' + escapeHtml(f.title) + '<time>' + (Number.isFinite(since) ? 'Since ' + maintenanceVerdict.when(since, Date.now()) : 'Open') + runs + '. Click to open the incident.</time></span></button>';
-        }).join('');
-    } else {
-        html = '<p class="mt-empty">' + maintenanceVerdict.faultsNote(o) + '</p>';
-    }
-    if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
 }
 
 function mtPaintStrip(o) {
@@ -304,27 +293,17 @@ async function mtCheckNow() {
     }
 }
 
-// a fault opens its incident; when the incident cannot be found, the incidents below open on their list
-async function mtOpenFault(step) {
-    try {
-        const data = await incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100');
-        const hit = (data.incidents || []).find((i) => i.fingerprint === 'path:fault:' + step);
-        openIncidentsPage(hit ? hit.id : undefined);
-    } catch {
-        openIncidentsPage();
-    }
-}
-
 // the small button in the admin header: the same verdict as the page, asked every minute on any page
 function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
-    const was = dot.dataset.s, s = v.base || v.s;
+    // a fault stays red in the header while its fix runs
+    const was = dot.dataset.s, s = v.base === 'fixing' ? 'fault' : v.base || v.s;
     dot.hidden = false;
     dot.dataset.s = s;
     document.getElementById('mt-status-word').textContent = v.dot || v.pill;
     document.getElementById('mt-status-tip').textContent = v.text + ' Click to open Maintenance & Diagnostics.';
-    dot.setAttribute('aria-label', 'Visitor path: ' + (v.dot || v.pill) + '. Open Maintenance & Diagnostics');
+    dot.setAttribute('aria-label', 'Maintenance: ' + (v.dot || v.pill) + '. Open Maintenance & Diagnostics');
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 
@@ -339,24 +318,25 @@ async function refreshMaintenanceDot(force, land) {
     try {
         const data = await incidentsFetch('/api/admin/maintenance/status');
         mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
-        if (land && mtShouldLand(data.status, land)) showPage('maintenance');
+        if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
         if (err.status !== 401) mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
     }
 }
 
 // only while the Dashboard is still showing and the address names no page, never on a refresh (a refreshed Dashboard
-// stays), and a fault marked as a false alarm does not count
+// stays), and a fault marked as a false alarm does not count. A kiosk server that is down counts: the path check
+// cannot see it, so it comes with the status as kioskDown.
 function mtShouldLand(o, land) {
     const visit = window.performance && performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
     if (land === 'load' && visit && visit.type === 'reload') return false;
     const dashboard = document.getElementById('dashboard-page');
     if (location.hash || !dashboard || !dashboard.classList.contains('active')) return false;
-    return !!(o && Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet));
+    return !!(o && (o.kioskDown || (Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet))));
 }
 
 (() => {
     const dot = document.getElementById('mt-status');
-    if (dot) dot.addEventListener('click', () => showPage('maintenance'));
+    if (dot) dot.addEventListener('click', () => openIncidentsPage());
 })();
 // <Jun Kai end>
