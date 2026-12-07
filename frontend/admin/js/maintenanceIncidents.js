@@ -651,8 +651,17 @@ function mtBandExtra(v) {
     }
     const named = v.incidentId === undefined || v.incidentId === null ? null : miIncident(v.incidentId);
     const first = named && !miDone(named) ? named : miOpen()[0];
-    if (first && mi.faultId !== String(first.id)) sub += ' <button type="button" class="ui-link" data-act="show-fault" data-inc="' + miEsc(first.id) + '">Show details</button>';
+    if (first && (mi.faultId !== String(first.id) || miPanelAway())) sub += ' <button type="button" class="ui-link" data-act="show-fault" data-inc="' + miEsc(first.id) + '">Show details</button>';
     return { text, sub, pill };
+}
+
+// In a narrow window the panel sits under the map. A panel that opened by itself does not move the page,
+// so it can end below the window's edge: the band then keeps its link, which brings the panel into view.
+function miPanelAway() {
+    const fault = document.getElementById('mt-fault');
+    if (!fault || fault.hidden || getComputedStyle(fault).position === 'absolute') return false;
+    const box = fault.getBoundingClientRect();
+    return box.bottom > window.innerHeight + 1 || box.top < 0;
 }
 
 // "This week, by itself": the path checks that passed and the faults the kiosk fixed without a person
