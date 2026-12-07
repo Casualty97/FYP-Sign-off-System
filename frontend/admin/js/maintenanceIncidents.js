@@ -200,7 +200,7 @@ function miEnding(inc, data) {
         const gap = miRestartGap(inc);
         return miRestartHeld(inc)
             ? ['itself', 'Started again by itself' + (gap ? ' after ' + gap : ''), 'startAll.js started the admin server again after it stopped by itself, and it was still running a minute later. No fix had to be run.']
-            : ['person', 'Restart did not last', 'startAll.js started the admin server again, but it stopped again within a minute, so this restart is not counted as fixed. If it keeps happening, read the error in the server window.'];
+            : ['person', 'Restart did not last', 'startAll.js started the admin server again, but it stopped again before a check could see it running for a minute, so this restart is not counted as fixed. If it keeps happening, read the error in the server window.'];
     }
     if (run && run.ok && !run.test && !run.dryRun) {
         return run.automatic
