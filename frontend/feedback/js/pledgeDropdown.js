@@ -61,17 +61,42 @@ function renderPledgeSelection() {
     updatePledgePreview();
 }
 
-// Colour the row that holds the choice and fade the other two
+// Dim other groups only when visitors may choose a single pledge.
 function updatePledgeRows() {
     const list = document.getElementById('pledge-esg-list');
     if (!list) return;
+    const selected = getSelectedPledgePresets();
     let anyChosen = false;
     list.querySelectorAll('.pledge-esg-row').forEach((row) => {
-        const isChosen = getSelectedPledgePresets().some(preset => preset.category === row.dataset.category);
+        const isChosen = selected.some(preset => preset.category === row.dataset.category);
         row.classList.toggle('chosen', isChosen);
         if (isChosen) anyChosen = true;
     });
-    list.classList.toggle('has-choice', anyChosen);
+    list.classList.toggle('has-choice', anyChosen && !allowsMultiplePledges());
+}
+
+function applyPledgeCategoryColours() {
+    const page = document.getElementById('pledge-page');
+    if (!page) return;
+
+    const colours = kioskParameters?.contentSettings?.pledgeCategoryColours;
+    for (const category of PLEDGE_CATEGORY_ORDER) {
+        const colour = colours?.[category];
+        const property = '--pledge-' + category;
+        if (typeof colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(colour)) {
+            page.style.removeProperty(property);
+            page.style.removeProperty(property + '-ink');
+            continue;
+        }
+
+        const channels = colour.slice(1).match(/../g).map(hex => parseInt(hex, 16) / 255);
+        const [red, green, blue] = channels.map(channel =>
+            channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+        );
+        const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        page.style.setProperty(property, colour);
+        page.style.setProperty(property + '-ink', luminance > 0.179 ? '#000' : '#fff');
+    }
 }
 
 // (Re)build the three dropdowns. Safe to call more than once: it keeps the current choice if it still exists.
@@ -79,6 +104,7 @@ function buildPledgeDropdown() {
     const list = document.getElementById('pledge-esg-list');
     if (!list) return;
 
+    applyPledgeCategoryColours();
     const presets = getPledgePresets();
     const multiple = allowsMultiplePledges();
     const available = new Set(presets.map(preset => preset.id));
