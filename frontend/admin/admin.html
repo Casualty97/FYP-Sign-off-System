@@ -332,16 +332,12 @@
                         <a href="#" onclick="showPage('maintenance')" class="nav-item">
                             <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg></span>
                             <span class="nav-label">Maintenance &amp; Diagnostics</span>
+                            <span class="inc-nav-badge" id="incidents-nav-badge" hidden></span>
                         </a>
                         <!-- <Jun Kai end> -->
                         <a href="#" onclick="showPage('health')" class="nav-item">
                             <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></span>
                             <span class="nav-label">System Health</span>
-                        </a>
-                        <a href="#" onclick="showPage('incidents')" class="nav-item">
-                            <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
-                            <span class="nav-label">Incidents</span>
-                            <span class="inc-nav-badge" id="incidents-nav-badge" hidden></span>
                         </a>
                         <a href="#" onclick="showPage('hardware')" class="nav-item">
                             <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="14" x2="23" y2="14"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="14" x2="4" y2="14"></line></svg></span>
@@ -3954,30 +3950,6 @@
                     </div>
                     <!-- <Jun Kai end> -->
                 </div>
-                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path check, the faults and the last 24 hours (maintenance.js) -->
-                <div id="maintenance-page" class="page mt-page">
-                    <div class="ui-page-header mt-header">
-                        <div class="mt-title">
-                            <p class="mt-tagline">Predict. Diagnose. Prevent.</p>
-                            <h2>Maintenance &amp; Diagnostics<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How the visitor path check works" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How the visitor path check works"><div>Every few minutes, and when anyone presses Check now, the kiosk walks the path a visitor takes and times each step.</div><ul><li><b>1 Start screen:</b> the kiosk server opens the first screen, or says it is closed by Operating Hours.</li><li><b>2 Saves:</b> a test record is saved in the database, read back and deleted.</li><li><b>3 Questions:</b> the feedback questions load.</li><li><b>4 Mail:</b> the mail settings are read. Nothing is sent.</li><li>It never creates real feedback and never emails visitors.</li><li>A step that keeps failing opens an incident, unless Anomaly detection or its Visitor path check is switched off.</li></ul><div>The other boxes show what System Health saw last, and the Server PC readings are live.</div></template></span></h2>
-                        </div>
-                        <div class="mt-head-actions">
-                            <span class="mt-pill" id="mt-pill" role="status"><i></i><span id="mt-pill-word">Loading</span></span>
-                            <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
-                        </div>
-                    </div>
-                    <div class="mt-grid">
-                        <div class="mt-left">
-                            <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
-                            <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
-                        </div>
-                        <aside class="mt-side" id="mt-side">
-                            <section class="mt-card mt-feed" id="mt-feed" aria-label="Faults"></section>
-                            <section class="mt-card mt-strip" id="mt-strip" aria-label="Last 24 hours"></section>
-                        </aside>
-                    </div>
-                </div>
-                <!-- <Jun Kai end> -->
 
                 <!-- Server Schedule Page (DONE BY BERNISSA) -->
                 <!-- System health (Role 3) -->
@@ -3986,7 +3958,7 @@
                         <div>
                             <h2>System Health<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How the checks work" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How the checks work"><div>The eight checks run side by side every 30 seconds while this page is open, and when you press Check now.</div><ul><li><b>Green</b> healthy, <b>amber</b> needs attention, <b>red</b> down, <b>grey</b> unknown or switched off.</li><li>The strip under a card is the last 24 hours: 48 blocks of half an hour, each showing the worst result in it.</li><li>The strips come from background checks, every 5 minutes unless changed under Incidents, Settings.</li><li>Customise hides checks for your account only.</li></ul></template></span></h2>
                             <!-- <Jun Kai start> -->
-                            <p>The checks the kiosk depends on, with the open incidents in short. The full list is on the Incidents page.</p>
+                            <p>The checks the kiosk depends on, with the open incidents in short. The full list is on the Maintenance &amp; Diagnostics page.</p>
                             <!-- <Jun Kai end> -->
                         </div>
                         <!-- <Jun Kai start> -->
@@ -4021,12 +3993,12 @@
                         <div class="health-status-counts" id="health-status-counts"></div>
                         <span class="health-status-time" id="health-checked-at"></span>
                     </div>
-                    <!-- the open incidents in short, right under the status line (which counts the checks only); the full list is on the Incidents page -->
+                    <!-- the open incidents in short, right under the status line (which counts the checks only); the full list is on the Maintenance &amp; Diagnostics page -->
                     <div class="ui-card inc-sum" id="health-incidents-summary" hidden>
                         <div class="inc-sum-head">
                             <span class="inc-sum-title">Incidents</span>
                             <span class="inc-chips" id="incidents-summary-chips"></span>
-                            <button type="button" class="health-card-link inc-sum-open" onclick="openIncidentsPage()">Open Incidents</button>
+                            <button type="button" class="health-card-link inc-sum-open" onclick="openIncidentsPage()">All incidents</button>
                         </div>
                         <div class="inc-sum-rows" id="incidents-summary-rows"></div>
                     </div>
@@ -4129,7 +4101,30 @@
                 </div>
                 <!-- <Jun Kai end> -->
 
-                <div id="incidents-page" class="page">
+                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path check, the faults and the last 24 hours (maintenance.js), and under them the incidents (incidents.js) -->
+                <div id="maintenance-page" class="page mt-page">
+                    <div class="ui-page-header mt-header">
+                        <div class="mt-title">
+                            <p class="mt-tagline">Predict. Diagnose. Prevent.</p>
+                            <h2>Maintenance &amp; Diagnostics<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How the visitor path check works" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How the visitor path check works"><div>Every few minutes, and when anyone presses Check now, the kiosk walks the path a visitor takes and times each step.</div><ul><li><b>1 Start screen:</b> the kiosk server opens the first screen, or says it is closed by Operating Hours.</li><li><b>2 Saves:</b> a test record is saved in the database, read back and deleted.</li><li><b>3 Questions:</b> the feedback questions load.</li><li><b>4 Mail:</b> the mail settings are read. Nothing is sent.</li><li>It never creates real feedback and never emails visitors.</li><li>A step that keeps failing opens an incident, unless Anomaly detection or its Visitor path check is switched off.</li></ul><div>The other boxes show what System Health saw last, and the Server PC readings are live.</div></template></span></h2>
+                        </div>
+                        <div class="mt-head-actions">
+                            <span class="mt-pill" id="mt-pill" role="status"><i></i><span id="mt-pill-word">Loading</span></span>
+                            <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
+                        </div>
+                    </div>
+                    <div class="mt-grid">
+                        <div class="mt-left">
+                            <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
+                            <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
+                        </div>
+                        <aside class="mt-side" id="mt-side">
+                            <section class="mt-card mt-feed" id="mt-feed" aria-label="Faults"></section>
+                            <section class="mt-card mt-strip" id="mt-strip" aria-label="Last 24 hours"></section>
+                        </aside>
+                    </div>
+                    <!-- the incidents under the map: the list beside the chosen incident, the settings drawer and the approve dialog -->
+                <div id="incidents-page" class="mt-incidents">
                     <div class="ui-page-header">
                         <div>
                             <h2>Incidents<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How incidents are found" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How incidents are found"><div>Every 60 seconds the admin server compares this PC's own numbers with their own past: CPU, memory, GPU, disk, the services, the named tablets and the server logs. This page refreshes every 30 seconds while it is open.</div><ul><li>It uses plain statistics, so every incident comes with a number and a sentence. Nothing leaves this PC.</li><li><b>Critical</b>, <b>Attention</b> or <b>Info</b> says how far from normal it is.</li><li>An incident closes by itself once things have been normal for 10 minutes.</li><li>With Quiet hours on, the kiosk server and the tablets are not watched while the policies say the kiosk is off.</li></ul><div>Each number can be changed under Settings.</div></template></span></h2>
@@ -4396,6 +4391,7 @@
                         </div>
                     </dialog>
                 </div>
+                </div>
                 <!-- <Jun Kai end> -->
 
                 <!-- <Jun Kai start> -->
@@ -4416,7 +4412,7 @@
                             <button class="ui-btn ui-btn-secondary" id="hardware-refresh-btn" onclick="loadHardware()">Refresh</button>
                         </div>
                     </div>
-                    <!-- the open CPU, memory, GPU or disk incident, or a quiet link to the Incidents page (incidents.js) -->
+                    <!-- the open CPU, memory, GPU or disk incident, or a quiet link to the incidents on the Maintenance &amp; Diagnostics page (incidents.js) -->
                     <div class="hw-inc" id="hardware-incidents-note" hidden></div>
                     <div class="hw-room">
                         <!-- <Jun Kai start> the cards' column: how fresh the numbers are, then the cards -->

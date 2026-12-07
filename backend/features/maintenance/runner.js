@@ -27,7 +27,7 @@ const RANK = { ok: 0, unknown: 0, skipped: 0, warn: 1, down: 2 };
 const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 0) ? s : w), 'ok');
 
 // steps: { start, db, questions, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null };
 
     const everySeconds = () => {
@@ -158,8 +158,15 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         if (alarms() !== 'on') return [];
         let sensitivity;
         try { sensitivity = (((getSettings() || {}).detectors || {}).path || {}).sensitivity; } catch { sensitivity = undefined; }
+        let quiet;
+        try { quiet = getQuiet() || {}; } catch { quiet = {}; }
         return detectPath({ path: pathInput(), health: null, now: now(), sensitivity }).findings
-            .map((f) => ({ step: f.step, severity: f.severity, title: f.title, since: f.evidence.since, runs: f.evidence.runs }));
+            .map((f) => {
+                const fault = { step: f.step, severity: f.severity, title: f.title, since: f.evidence.since, runs: f.evidence.runs };
+                // marked as a false alarm: the incidents keep it closed while it keeps failing
+                const marked = quiet[`path:fault:${f.step}`];
+                return marked ? { ...fault, quiet: true, incidentId: marked.id } : fault;
+            });
     }
 
     // for the page: the steps, and the last 24 hours in half-hour blocks like the System Health strips ('path' = the whole run)
@@ -188,7 +195,8 @@ const runner = createRunner({
     getSettings: () => {
         const learning = require('../aiops/learning');
         return learning.apply(require('../aiops/settings').read(), learning.read());
-    }
+    },
+    getQuiet: () => require('../aiops/engine').quiet()
 });
 
 // server.js passes in how it listens; the steps then ask this server the way a kiosk would

@@ -492,7 +492,7 @@ const dashboardBoard = (function () {
             draw(st);
         } else if (go) {
             // a quick action for a page this role may not open answers the way that page's sidebar link would
-            if (mayOpen(go.dataset.go)) showPage(go.dataset.go);
+            if (mayOpen(go.dataset.go)) openPage(go.dataset.go);
             else showNotification('Access denied. System Administrator privileges required.', 'error');
         } else if (tapped === st) {
             tapped = null;
@@ -511,7 +511,9 @@ const dashboardBoard = (function () {
     // May the signed in role open this admin page? The same rule the app uses for a page named in the address
     // (adminPageFromAddress in navigation.js): the page exists, and a page only a System Admin may open (the list
     // showPage refuses, or a sidebar link marked data-admin-only) is not for the other roles.
+    // 'incidents' is the bottom part of the Maintenance & Diagnostics page, so it follows that page's rule.
     function mayOpen(key) {
+        if (key === 'incidents') key = 'maintenance';
         const target = key ? document.getElementById(key + '-page') : null;
         if (!target || !target.classList.contains('page')) return false;
         if (sessionStorage.getItem('userRole') === 'system_admin') return true;
@@ -520,7 +522,10 @@ const dashboardBoard = (function () {
     W.setMayOpen(mayOpen);
     // a click on a widget opens its page; a widget whose page this role may not open stays where it is
     function openPage(key) {
-        if (mayOpen(key)) showPage(key);
+        if (!mayOpen(key)) return;
+        // the incidents open on Maintenance & Diagnostics, scrolled down to them (incidents.js)
+        if (key === 'incidents') openIncidentsPage();
+        else showPage(key);
     }
 
     // ---------- right click menu ----------

@@ -83,6 +83,19 @@ test('a failed step names the part that failed and says whether an incident is o
     assert.match(mv.verdict(down('db'), { now: NOW }).sub, /^Checked 2 min ago/);
 });
 
+test('a fault marked as a false alarm stays red but opens no incident and is not counted as open', () => {
+    const steps = () => withStep('start', { state: 'down', ms: null, summary: 'No answer: timeout' });
+    const quiet = Object.assign(fault('start'), { quiet: true, incidentId: 41 });
+    const marked = overview({ state: 'down', steps: steps(), faults: [quiet] });
+    const v = mv.verdict(marked, { now: NOW });
+    assert.equal(v.text, 'The start screen does not open.');
+    assert.equal(v.s, 'fault');
+    assert.match(v.sub, /^It was marked as a false alarm, so no incident opens while it keeps failing\./);
+    // the Admin server box counts open faults only, so it reads as with no fault at all
+    assert.equal(mv.nodes(marked, null).admin.line, mv.nodes(overview({ state: 'down', steps: steps() }), null).admin.line);
+    assert.equal(mv.nodes(overview({ state: 'down', steps: steps(), faults: [quiet, fault('questions')] }), null).admin.line, '1 fault open');
+});
+
 test('warnings that never open an incident say so', () => {
     const mail = mv.verdict(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: login failed' }) }), { now: NOW });
     assert.equal(mail.pill, 'Needs a look');

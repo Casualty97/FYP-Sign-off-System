@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // "Send test incident" in the incident settings: one incident with made up numbers, of the kind an admin picks, so they
-// can see how the Incidents page handles it: the chart, the advisor's answer, the steps to follow, the fix to approve (Kiosk
+// can see how the incidents on the Maintenance & Diagnostics page handle it: the chart, the advisor's answer, the steps to follow, the fix to approve (Kiosk
 // server down), Acknowledge, Resolve and the verdict. Its fingerprint starts with "test:" (fixes.TEST_PREFIX): it closes
 // by itself 10 minutes after it opened, never teaches the advisor, never tunes a detector, and its fix only goes on its
 // history. It replaced the seven Example incidents on 17 Nov 2026. Pure functions.

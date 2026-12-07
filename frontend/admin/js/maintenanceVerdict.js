@@ -46,6 +46,7 @@ const maintenanceVerdict = (() => {
         if (o.alarms === 'detection-off') return 'Anomaly detection is off, so no incident opens.';
         if (o.alarms === 'detector-off') return 'The Visitor path check alarm is off, so no incident opens.';
         const fault = (o.faults || []).find((f) => f && f.step === step.key);
+        if (fault && fault.quiet) return 'It was marked as a false alarm, so no incident opens while it keeps failing.';
         if (fault) return Number.isFinite(fault.runs) ? 'Confirmed after ' + plural(fault.runs, 'failed check') + '.' : 'Confirmed.';
         return step.key === 'db' ? '' : 'Not confirmed yet.';
     }
@@ -112,7 +113,8 @@ const maintenanceVerdict = (() => {
             ai: fromHealth('ollama', { ok: 'Ready', warn: 'Needs a look', down: 'Not running', off: 'Switched off' }),
             pc: fromHealth('disk', {})
         };
-        const faults = o && Array.isArray(o.faults) ? o.faults.length : 0;
+        // a fault marked as a false alarm is not open: its incident is closed
+        const faults = o && Array.isArray(o.faults) ? o.faults.filter((f) => f && !f.quiet).length : 0;
         if (faults) out.admin.line = plural(faults, 'fault') + ' open';
         const pick = (keys) => keys.map((k) => stepOf(o, k)).filter(Boolean);
         const stepBox = (keys, okLine) => {

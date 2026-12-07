@@ -3,7 +3,7 @@
 // The AI Settings page: one switch for every AI feature of the kiosk, and one switch per feature.
 //   all            off: no AI model runs and nothing is sent to an online AI service, whatever the rows say
 //   incidentAdvisor  the local AI that explains each incident (Ollama). Its switch is advisor.enabled in the incident
-//                  settings (aiops-settings.json), so the Incidents page and this page change the same value
+//                  settings (aiops-settings.json), so the incident settings (Maintenance & Diagnostics) and this page change the same value
 //   reportModels   the AI modes of Feedback Reports: Xenova on this PC, and Qwen, Gemma and LocalGPT through Ollama
 //   pledgeCheck    the check of each pledge when a visitor submits it (word rules first, then an online service or
 //                  Xenova, as PLEDGE_SENTIMENT_MODE in backend/.env says). Off: word rules only

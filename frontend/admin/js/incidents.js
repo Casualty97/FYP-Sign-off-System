@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// The Incidents page: the incidents the anomaly detection opened, as a numbered list (needs a look, being handled,
+// The incidents, the bottom part of the Maintenance & Diagnostics page: the incidents the anomaly detection opened, as a numbered list (needs a look, being handled,
 // resolved this week) beside the chosen incident's story: what happened, why it might be and what to do, with the fix
 // the app can run once a System Admin approves it, then "Was this right?" and its history. The settings open in a
 // drawer; a fix asks once more in a dialog. The page refreshes every 30 seconds while it is open, and every part is
@@ -84,7 +84,8 @@ const incidentIsOpen = (incident) => incident.status === 'open' || incident.stat
 const incidentMs = (iso) => { const t = new Date(iso || '').getTime(); return Number.isNaN(t) ? null : t; };
 const incidentDetectorOn = (d) => d.enabled !== false && d.state !== 'off';
 const incidentFind = (id) => incidentsList.find((i) => String(i.id) === String(id)) || null;
-const incidentsPageOpen = () => { const page = document.getElementById('incidents-page'); return !!(page && page.classList.contains('active')); };
+// the incidents are the bottom part of the Maintenance & Diagnostics page
+const incidentsPageOpen = () => { const page = document.getElementById('maintenance-page'); return !!(page && page.classList.contains('active')); };
 const incidentsNarrow = window.matchMedia ? window.matchMedia(INCIDENT_NARROW) : null;
 
 // ---- words and numbers ----
@@ -767,6 +768,7 @@ function incidentDoneHtml(events) {
             if (d.auto) lines.push(d.reason === 'detector-off' ? `Closed at ${at} because its detector was switched off.`
                 : d.reason === 'database-back' ? `Closed by itself at ${at}: the database answered again.`
                     : `Closed by itself at ${at}: the readings went back to normal.`);
+            else if (d.reason === 'false-alarm') lines.push(`Closed by ${d.by || 'an admin'} at ${at} as a false alarm.`);
             else lines.push(`Resolved by ${d.by || 'an admin'} at ${at}${d.note ? `: ${d.note}` : '.'}`);
         }
     }
@@ -816,16 +818,19 @@ const INCIDENT_NOTE_VERDICT = uiInfo('What your answer does',
     '<div>Your answer tunes the detector that raised this incident.</div>'
     + '<ul><li>3 answers in a row of False alarm or Not useful: that detector becomes one level less sensitive, at most 2 levels.</li>'
     + '<li>3 answers of Correct in a row: it goes one step back, never above the level set in Settings.</li>'
+    + '<li>False alarm also closes the incident. While the same fault keeps coming back, no new incident opens for it. A worse fault opens a new one, and so does the same fault once it has stayed away for longer than "Close an incident once it has been normal for" in Settings.</li>'
     + '<li>Incidents marked Correct are shown to the AI as examples.</li>'
     + '<li>Test incidents tune nothing.</li></ul>');
 // <Jun Kai end>
 
 function incidentVerdictHtml(incident) {
+    // the server takes an answer from a System Admin only; the others see the answer in the line under the title
+    if (!incidentsIsAdmin()) return '';
     const buttons = Object.entries(INCIDENT_VERDICT_LABEL).map(([key, label]) => {
         const chosen = incident.verdict === key;
         return `<button type="button" class="ui-btn ui-btn-secondary" data-act="verdict" data-id="${incident.id}" data-verdict="${key}" aria-pressed="${chosen}">${label}</button>`;
     }).join('');
-    let hint = 'Your answer tunes this detector';
+    let hint = '3 answers in a row tune this detector';
     if (incident.test) hint = 'A test incident tunes nothing';
     else if (incidentsStatus && incidentsStatus.learnFromVerdicts === false) hint = 'Your answer is kept with the incident';
     return `<span class="inc-verdict-label">Was this right?</span><span class="inc-verdict-btns" role="group" aria-label="Was this right?">${buttons}</span><span class="inc-verdict-hint">${hint}</span>${INCIDENT_NOTE_VERDICT}`;
@@ -860,6 +865,7 @@ function incidentTimelineHtml(events, unit, id) {
                     text = d.reason === 'detector-off' ? 'Closed because its detector was switched off'
                         : d.reason === 'database-back' ? 'Resolved itself: the database answered again' : 'Resolved itself: the readings went back to normal';
                 }
+                else if (d.reason === 'false-alarm') text = `${by || 'by an admin'}, marked as a false alarm`;
                 else text = [by, d.note ? `note: ${d.note}` : ''].filter(Boolean).join(', ');
                 break;
             case 'verdict': type = `Marked ${(INCIDENT_VERDICT_LABEL[d.verdict] || d.verdict || '').toLowerCase()}`; text = by; break;
@@ -1063,7 +1069,7 @@ function incidentsForgetGone() {
     for (const set of [incidentsHistoryOpen, incidentsTimelineFull, incidentsDetailStale]) for (const id of [...set]) if (!ids.has(id)) set.delete(id);
 }
 
-// Status and list in parallel; called when the Incidents page opens, on its 30-second cycle and after every action (force)
+// Status and list in parallel; called when the Maintenance page opens, on its 30-second cycle and after every action (force)
 async function loadIncidents(force) {
     if (!incidentsPageOpen()) return;
     if (incidentsLoading) {
@@ -1097,6 +1103,10 @@ async function loadIncidents(force) {
         incidentsLoadedAt = Date.now();
         incidentsLoading = false;
         renderIncidents();
+        if (incidentsScrollPending) {
+            incidentsScrollPending = false;
+            incidentsScrollIntoView();
+        }
         if (!incidentsError) renderIncidentsBadge(incidentsStatus);
         if (incidentsSelected && (!incidentsDetail.has(incidentsSelected) || incidentsDetailStale.has(incidentsSelected))) loadIncidentDetail(incidentsSelected);
         if (incidentsList.some((i) => i.adviceBusy)) incidentsWatchAdvice();
@@ -1148,7 +1158,7 @@ let incidentsQuickLoading = null;
 const INCIDENT_BADGE_MS = 60 * 1000;
 const incidentIsHardware = (i) => i.detector === 'disk' || (['spike', 'timeOfDay', 'drift'].includes(i.detector) && ['cpu', 'memory', 'gpu', 'disk'].includes(String(i.subject)));
 
-// showPage('incidents') loads the page at once; then every 30 seconds while it stays open
+// showPage('maintenance') loads the list at once; then every 30 seconds while the page stays open
 function loadIncidentsPage() {
     loadIncidents(true);
 }
@@ -1160,14 +1170,22 @@ function startIncidentsPolling() {
     }, 30000);
 }
 
-// From the System Health summary, the Hardware notice or a button: the Incidents page, at that incident when one is given
+// From the System Health summary, the Hardware notice or a button: the Maintenance page, scrolled down to the
+// incidents, at that incident when one is given. The list paints a moment later, so it scrolls once more then.
+let incidentsScrollPending = false;
 function openIncidentsPage(id) {
     if (id !== undefined && id !== null && id !== '') {
         incidentsSelected = String(id);
         incidentsBusiestFor.clear();
     }
-    showPage('incidents');
-    window.scrollTo(0, 0);
+    incidentsScrollPending = true;
+    showPage('maintenance');
+    incidentsScrollIntoView();
+}
+
+function incidentsScrollIntoView() {
+    const section = document.getElementById('incidents-page');
+    if (section && incidentsPageOpen()) section.scrollIntoView({ block: 'start' });
 }
 
 // The count in the sidebar: the incidents that need a look (the same number as the chip on the page), red while one of
@@ -1195,7 +1213,7 @@ async function refreshIncidentsBadge(force) {
     try {
         const data = await incidentsFetch('/api/admin/aiops/status');
         renderIncidentsBadge(data.status);
-    } catch { /* the count stays as it was; the Incidents page shows the error */ }
+    } catch { /* the count stays as it was; the incidents list shows the error */ }
 }
 
 // The status and the open incidents, asked once for the System Health summary and the Hardware notice together
@@ -1219,7 +1237,7 @@ async function incidentsQuick() {
     return incidentsQuickLoading;
 }
 
-// One line per incident in the System Health summary; a click opens it on the Incidents page
+// One line per incident in the System Health summary; a click opens it in the incidents on the Maintenance & Diagnostics page
 function incidentSummaryRow(incident, nowMs) {
     const tone = INCIDENT_SEVERITY[incident.severity] ? incident.severity : 'warn';
     const meta = [escapeHtmlSafe(incidentDetectorLabel(incident.detector)), escapeHtmlSafe(incidentAge(incident.opened_at, nowMs))];
@@ -1253,7 +1271,7 @@ function renderHealthIncidentsSummary(data) {
         const all = open.concat(handled);
         const nowMs = Date.now();
         rowsHtml = all.length
-            ? all.slice(0, 3).map((i) => incidentSummaryRow(i, nowMs)).join('') + (all.length > 3 ? `<div class="inc-sum-more">and ${all.length - 3} more on the Incidents page</div>` : '')
+            ? all.slice(0, 3).map((i) => incidentSummaryRow(i, nowMs)).join('') + (all.length > 3 ? `<div class="inc-sum-more">and ${all.length - 3} more under All incidents</div>` : '')
             : `<div class="inc-sum-empty">No open incidents. ${escapeHtmlSafe(incidentsWatchingText(data.status || {}, incidentsNamedTablets(data.status || {})))}</div>`;
     }
     incidentsPut(chips, chipsHtml);
@@ -1285,7 +1303,7 @@ function renderHardwareIncidentNote(data) {
                 + `${i.test ? '<span class="inc-tag-test">Test</span>' : ''}<span class="hw-inc-meta">${escapeHtmlSafe(when)}${hardware.length > 1 ? ` · and ${hardware.length - 1} more` : ''}</span>`
                 + `<button type="button" class="health-card-link hw-inc-open" data-open-incident="${i.id}">View incident</button>`;
         } else {
-            html = '<span>No open CPU, memory, GPU or disk incidents</span> · <button type="button" class="health-card-link" data-open-incident="">Open Incidents</button>';
+            html = '<span>No open CPU, memory, GPU or disk incidents</span> · <button type="button" class="health-card-link" data-open-incident="">All incidents</button>';
         }
     }
     const cls = `hw-inc is-${tone}`;
@@ -1294,7 +1312,7 @@ function renderHardwareIncidentNote(data) {
     incidentsPut(box, html);
 }
 
-// a click on a summary row or on the Hardware notice opens the Incidents page (at that incident)
+// a click on a summary row or on the Hardware notice opens the incidents on the Maintenance & Diagnostics page (at that incident)
 document.addEventListener('click', (event) => {
     const el = event.target && event.target.closest ? event.target.closest('[data-open-incident]') : null;
     if (!el || !el.closest('#health-incidents-summary, #hardware-incidents-note')) return;
@@ -1610,9 +1628,10 @@ function renderIncidentTestBox() {
     const chosen = select.value || 'cpu';
     select.innerHTML = kinds.map((k) => `<option value="${escapeHtmlSafe(k.key)}">${escapeHtmlSafe(k.label)}</option>`).join('');
     if (kinds.some((k) => k.key === chosen)) select.value = chosen;
-    // this admin may only be allowed to look at the settings below, but anyone signed in can send a test incident
-    select.disabled = !kinds.length;
-    button.disabled = !kinds.length;
+    // only a System Admin may send one (the server refuses the others)
+    const admin = incidentsIsAdmin();
+    select.disabled = !admin || !kinds.length;
+    button.disabled = !admin || !kinds.length;
 }
 
 function incidentsApplyFixesState() {

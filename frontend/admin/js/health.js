@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // System health page: GET /api/admin/health, a status line, the open incidents in short under it (incidents.js; the
-// full list is the Incidents page), one card per check (the ones that need a look first, each with its last 24 hours
+// full list is on the Maintenance & Diagnostics page), one card per check (the ones that need a look first, each with its last 24 hours
 // from GET /api/admin/health/history) and the tablets table.
 // <Jun Kai start>
 // Since supervisor meeting 03 (4 Nov 2026) each admin chooses which checks the page shows and runs
