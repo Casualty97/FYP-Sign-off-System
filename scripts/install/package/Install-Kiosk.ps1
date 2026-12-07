@@ -238,7 +238,8 @@ function Invoke-Setup([string]$App, [string[]]$SetupArgs, [string]$StdIn) {
 }
 function Wait-KioskReady([string]$App, [int]$ServerPort) {
     $node = Join-Path $App 'runtime\node\node.exe'
-    $code = Invoke-Native $node @((Join-Path $App 'scripts\install\wait-ready.js'), "$ServerPort", '180')
+    # the kiosk screen server too: startAll.js keeps the admin server running when that one stops
+    $code = Invoke-Native $node @((Join-Path $App 'scripts\install\wait-ready.js'), "$ServerPort", '180', "$KioskServerPort")
     return ($code -eq 0)
 }
 function Start-Kiosk([string]$App) {
@@ -609,7 +610,7 @@ function Install-Update($Plan, $Pkg, $Info) {
         if ($Plan.Role -eq 'WallPC') { Install-Shortcuts $Info $app }
         if (-not $NoStart) {
             Start-Kiosk $app
-            if (-not (Wait-KioskReady $app $Plan.Port)) { throw 'the new version did not answer on the admin page' }
+            if (-not (Wait-KioskReady $app $Plan.Port)) { throw 'the new version did not start both servers (the line above says which one did not answer)' }
             Test-Fail 'after-start'
         }
         [void](Remove-Tree $old)
@@ -829,7 +830,7 @@ function Invoke-Install {
             if ($Bluetooth) { Write-Would "turn the Bluetooth asset scanner $Bluetooth in backend\.env" }
             Write-Would 'switch to it; if anything fails, put the previous version and the database back'
         }
-        if (-not $NoStart) { Write-Would 'start the kiosk and wait until the admin page answers' }
+        if (-not $NoStart) { Write-Would 'start the kiosk and wait until the admin page and the kiosk screen server answer' }
         Write-Host ''
         Write-Host '   Dry run finished: nothing was changed.'
         return $ExitOk
@@ -848,8 +849,8 @@ function Invoke-Install {
         if (-not $NoStart) {
             Write-Step 'Start and check'
             Start-Kiosk (Join-Path $root 'app')
-            if (Wait-KioskReady (Join-Path $root 'app') $plan.Port) { $started = $true; Write-Ok 'the kiosk runs and the admin page answers' }
-            else { Write-Bad "the kiosk was installed but did not answer on https://localhost:$($plan.Port)/admin; run kiosk-status.cmd"; Show-Done $info $false; return $ExitFailed }
+            if (Wait-KioskReady (Join-Path $root 'app') $plan.Port) { $started = $true; Write-Ok 'the kiosk runs: the admin page and the kiosk screen server answer' }
+            else { Write-Bad "the kiosk was installed, but its servers did not both answer (https://localhost:$($plan.Port)/admin and port $KioskServerPort); run kiosk-status.cmd"; Show-Done $info $false; return $ExitFailed }
         }
         Show-Done $info $started
     } else {

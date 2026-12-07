@@ -315,7 +315,11 @@ function Stop-KioskServers([string]$Root) {
         # parent of one of these node processes is closed, never any other window
         $parents = @($nodes | ForEach-Object { $_.ParentProcessId })
         $windows = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $parents -contains $_.ProcessId })
-        foreach ($p in $nodes) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        # startAll.js first: it starts the admin server again when that ends by itself, and it must not see the
+        # servers stopped here as such an end
+        $starters = @($nodes | Where-Object { "$($_.CommandLine)" -match 'startAll\.js' })
+        $servers = @($nodes | Where-Object { "$($_.CommandLine)" -notmatch 'startAll\.js' })
+        foreach ($p in ($starters + $servers)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
         foreach ($w in $windows) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 2
     }
