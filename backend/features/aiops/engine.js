@@ -261,6 +261,17 @@ function createRunner(overrides = {}) {
         return step;
     }
 
+    // once an hour the detectors below the admin's level are looked at again, so a step can wear off without a new verdict
+    let lastRelearn = 0;
+    async function relearn(nowMs) {
+        if (nowMs - lastRelearn < PRUNE_EVERY_MS || current().learnFromVerdicts === false) return;
+        lastRelearn = nowMs;
+        const saved = learned.read() || {};
+        for (const detector of Object.keys(saved)) {
+            if (saved[detector] && Number(saved[detector].offset) < 0) await learnFrom(detector);
+        }
+    }
+
     async function setVerdict(id, verdict, by) {
         const incident = await engine.setVerdict(id, verdict, by);
         // a test incident's verdict is only recorded on it: it never tunes a detector
@@ -305,6 +316,7 @@ function createRunner(overrides = {}) {
             advisor.sweep().catch((error) => logOnce(`advisor: ${error.message}`));
             // fixes an admin made automatic in the settings (the kiosk start itself runs in the background)
             if (!result.skipped) await fixer.sweep().catch((error) => logOnce(`fixes: ${error.message}`));
+            if (!result.skipped) await relearn(nowMs).catch((error) => logOnce(`learning: ${error.message}`));
             await prune(now.getTime(), current());
             state.lastError = null;
             return result;
