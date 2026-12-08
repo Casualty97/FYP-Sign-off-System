@@ -1011,6 +1011,20 @@ function placeDots() {
     // in the way means closer than 3 px, and a move leaves 4 px, so rounding never finds the same box again
     const meets = (list, l, t, w, h) => list.find((p) => l < p.r + 3 && p.l < l + w + 3 && t < p.b + 3 && p.t < t + h + 3);
     const under = (l, t, w, h) => signs.reduce((s, p) => s + Math.max(0, Math.min(l + w, p.r) - Math.max(l, p.l)) * Math.max(0, Math.min(t + h, p.b) - Math.max(t, p.t)), 0);
+    // the closest place within reach of the dot at x, y that meets nothing in the list, on a 4 px grid; null when there
+    // is none. Only used when the 12 places all fail, so a chip covers a label only when no room is left within reach.
+    // Like the 12 places it stays 14 px from the dot, so the chip never hides its own dot
+    const nearestFree = (x, y, w, h, list) => {
+        let best = null;
+        for (let t = Math.max(4, y - DOT_REACH - h); t <= Math.min(H - h - 4, y + DOT_REACH); t += 4) {
+            for (let l = Math.max(4, x - DOT_REACH - w); l <= Math.min(W - w - 4, x + DOT_REACH); l += 4) {
+                const far = Math.hypot(Math.max(l - x, 0, x - l - w), Math.max(t - y, 0, y - t - h));
+                if (far < 14 || far > DOT_REACH || (best && far >= best.far) || meets(list, l, t, w, h)) continue;
+                best = { l, t, far };
+            }
+        }
+        return best;
+    };
     // lays out every chip in turn; with keepOff a resting chip first looks for a free place off the other parts too.
     // free turns false when a resting chip finds no free place within reach
     const lay = (keepOff) => {
@@ -1053,6 +1067,7 @@ function placeDots() {
                         }
                         if (at) break;
                     }
+                    if (!at) at = nearestFree(x, y, w, h, all);
                     if (!at) {
                         free = false;
                         let least = Infinity;
