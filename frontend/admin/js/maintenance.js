@@ -21,8 +21,10 @@ const MT_EDGES = ['ia', 'ke', 'dp', 'da', 'tk', 'kd', 'dt'];
 // the line each step travels: a line is dashed when every step on it could not be checked
 const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions'], ke: ['mail'] };
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
+const MT_TWIN_KEYS = [['green', 'Working'], ['amber', 'Needs a look'], ['red', 'Fault'], ['graphite', 'No signal'], ['cut', 'Cut off']];
 
-const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 } };
+const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
+    twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '' };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
 const mtClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const mtQ = (sel, root) => (root || document).querySelector(sel);
@@ -41,11 +43,19 @@ function mtBuild() {
         return '<button type="button" class="mt-node' + (N.steps ? ' has-steps' : '') + '" data-node="' + id + '"><span class="mt-n-ic">' + uiIcon(N.icon, 16) + '</span><strong>' + N.name + '</strong><span class="mt-n-line"></span>' +
             (N.steps ? '<span class="mt-chips">' + N.steps.map(chip).join('') + '</span>' : '') + '</button>';
     };
-    pathEl.innerHTML = '<div class="mt-map" id="mt-map"><svg class="mt-lines" aria-hidden="true"><rect class="mt-frame" rx="16"/>' + MT_EDGES.map((k) => '<path data-e="' + k + '"/>').join('') + '</svg>' +
-        '<span class="mt-pc-label">Server PC</span><div class="mt-map-title"><h3>The visitor path</h3><span id="mt-path-when"></span></div>' +
-        Object.keys(MT_NODES).map(nodeHtml).join('') + '<div class="mt-total" id="mt-total"><b></b><span></span></div></div><p class="mt-caption" id="mt-caption"></p>';
+    // the title and the Map | Live twin switch sit over the top left corner in both views; the live twin covers the map
+    // and its caption, so the card keeps its height when the view changes
+    pathEl.innerHTML = '<div class="mt-views" id="mt-views"><div class="mt-head"><div class="mt-map-title"><h3>The visitor path</h3><span id="mt-path-when"></span></div>' +
+        '<div class="mt-view" role="group" aria-label="Show the visitor path as"><button type="button" data-view="map" aria-pressed="true">Map</button><button type="button" data-view="twin" aria-pressed="false">Live twin</button></div></div>' +
+        '<div class="mt-map" id="mt-map"><svg class="mt-lines" aria-hidden="true"><rect class="mt-frame" rx="16"/>' + MT_EDGES.map((k) => '<path data-e="' + k + '"/>').join('') + '</svg>' +
+        '<span class="mt-pc-label">Server PC</span>' +
+        Object.keys(MT_NODES).map(nodeHtml).join('') + '<div class="mt-total" id="mt-total"><b></b><span></span></div></div><p class="mt-caption" id="mt-caption"></p>' +
+        '<div class="mt-twin" id="mt-twin" hidden><div class="mt-twin-stage" id="mt-twin-stage"><canvas id="mt-twin-canvas" aria-hidden="true"></canvas><div class="mt-twin-labels" id="mt-twin-labels"></div><p class="mt-twin-wait">Loading the live twin…</p></div>' +
+        '<div class="mt-twin-foot"><span class="mt-twin-legend">' + MT_TWIN_KEYS.map(([c, t]) => '<span class="mt-key" data-c="' + c + '"><i></i>' + t + '</span>').join('') + '</span><span>Drag to turn</span></div></div></div>' +
+        '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p>';
     const map = mtQ('#mt-map'), E = mt.el;
-    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), title: mtQ('.mt-map-title', map), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
+    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
+    pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
     Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); E.chips[id] = mtQ('.mt-chips', E.node[id]); });
     MT_EDGES.forEach((k) => { E.edge[k] = mtQ('[data-e="' + k + '"]', E.svg); });
     Object.keys(maintenanceVerdict.STEP).forEach((k) => { E.chip[k] = mtQ('.mt-sc[data-step="' + k + '"]', map); });
@@ -99,7 +109,7 @@ function mtLayout() {
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
     ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round([fl, ft, fr - fl, fb - ft][i])));
     E.pcLabel.style.transform = 'translate(' + Math.round(fl + 14) + 'px,' + Math.round(ft - lab) + 'px)';
-    E.title.style.maxWidth = Math.max(80, Math.round(fl - 8)) + 'px';
+    E.head.style.maxWidth = Math.max(80, Math.round(fl - 8)) + 'px';
     const tw = E.total.offsetWidth, th = E.total.offsetHeight;
     E.total.style.transform = 'translate(' + Math.round(mtClamp(G.x.tablets - tw / 2, 0, fl - tw - 6)) + 'px,' + Math.round(Math.min(H0 - th, (Bt('tablets') + Math.min(H0, fb + 1)) / 2 - th / 2)) + 'px)';
     mtPlaceChips();
@@ -146,7 +156,8 @@ function mtPaint() {
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
     let moved = false;
-    maintenanceVerdict.chips(o).forEach((c) => {
+    const chips = maintenanceVerdict.chips(o);
+    chips.forEach((c) => {
         const el = E.chip[c.key], key = c.s + '|' + c.b;
         if (el.dataset.key !== key) {
             el.dataset.key = key; el.dataset.s = c.s; moved = true;
@@ -183,6 +194,8 @@ function mtPaint() {
     if (typeof miPaintAll === 'function') miPaintAll();
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o);
     mtPaintLive();
+    mt.twinIn = { o, nodes, chips };
+    mtTwinRepaint();
     if (mt.loaded) mtPaintDot(v);
 }
 
@@ -195,6 +208,11 @@ function mtPaintCaption() {
 
 function mtPaintLive() {
     const l = mt.live, v = l ? { cpu: l.cpu, mem: l.memory && l.memory.percent, gpu: l.gpu && l.gpu.percent, disk: l.disk && l.disk.percent } : {};
+    // the twin's bars move only when a reading changed, so a steady reading draws no frames
+    mt.bars = v;
+    const key = JSON.stringify(v);
+    if (mt.twin && key !== mt.barsKey) mt.twin.setBars(v);
+    mt.barsKey = key;
     MT_READ.forEach(([k]) => {
         const el = mt.el.hw[k], x = Number.isFinite(v[k]) ? Math.round(mtClamp(v[k], 0, 100)) : null, text = x === null ? 'n/a' : x + '%';
         if (el.b.dataset.v === text) return;
@@ -312,6 +330,84 @@ function mtShouldLand(o, land) {
     const dashboard = document.getElementById('dashboard-page');
     if (location.hash || !dashboard || !dashboard.classList.contains('active')) return false;
     return !!(o && (o.kioskDown || (Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet))));
+}
+
+// Map | Live twin. The map is the first view on every visit. The 3D view loads the first time it is asked for, and a
+// browser that cannot draw it stays on the map with a note that says why.
+function mtSetView(view) {
+    const E = mt.el, twin = view === 'twin' && !mt.twinDead;
+    E.view.map.setAttribute('aria-pressed', String(!twin));
+    E.view.twin.setAttribute('aria-pressed', String(twin));
+    E.views.classList.toggle('is-twin', twin);
+    E.twin.hidden = !twin;
+    if (twin && !mt.twinLoad) mt.twinLoad = mtTwinLoad();
+}
+
+// asked on a spare canvas first, so a browser with 3D graphics switched off never downloads three.js
+function mtHasWebGL() {
+    try {
+        const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+        const spare = gl && gl.getExtension('WEBGL_lose_context');
+        if (spare) spare.loseContext();
+        return !!gl;
+    } catch {
+        return false;
+    }
+}
+
+async function mtTwinLoad() {
+    if (!mtHasWebGL()) return mtTwinFail('The live twin needs 3D graphics (WebGL), and this browser has them switched off. The map shows the same parts.');
+    let m;
+    try {
+        m = await import('/admin/js/twin/maintenanceTwin.js');
+    } catch {
+        return mtTwinFail('The live twin could not load in this browser. The map shows the same parts. Reload the page to try again.');
+    }
+    if (mt.twinDead) return;
+    const stage = document.getElementById('mt-twin-stage'), canvas = document.getElementById('mt-twin-canvas');
+    mt.twin = m;
+    mtQ('.mt-twin-wait', stage).hidden = true;
+    m.setBars(mt.bars || null, 0);
+    mtTwinRepaint();
+    // the graphics card can drop the 3D view (a driver update, too many tabs), so the map takes over until a reload
+    canvas.addEventListener('webglcontextlost', () => mtTwinFail('The 3D view stopped because the graphics card reset. The map shows the same parts. Reload the page to open the live twin again.'));
+    const theme = new MutationObserver(() => m.refreshTheme());
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    // the scene only draws while it is on screen: not behind the map, on another admin page or scrolled away
+    const seen = new IntersectionObserver((list) => { if (list[list.length - 1].isIntersecting) m.show(); else m.hide(); });
+    seen.observe(stage);
+    mt.twinStop = () => { theme.disconnect(); seen.disconnect(); m.hide(); };
+}
+
+function mtTwinFail(text) {
+    const E = mt.el;
+    mt.twinDead = true;
+    if (mt.twinStop) mt.twinStop();
+    mt.twin = null;
+    // a disabled button drops the keyboard focus, so it moves to Map
+    if (document.activeElement === E.view.twin) E.view.map.focus();
+    E.view.twin.disabled = true;
+    E.note.textContent = text;
+    E.note.hidden = false;
+    mtSetView('map');
+}
+
+// the twin draws the same data as the map: the check, the open incidents and System Health, plus the wall screens from
+// the Recent feedback card (maintenanceSubmissions.js), on the server's clock
+function mtTwinRepaint() {
+    if (!mt.twin || !mt.twinIn) return;
+    const w = typeof rf === 'object' && rf ? rf : null;
+    try {
+        mt.twin.paint(maintenanceTwinPlan.model(Object.assign({}, mt.twinIn, {
+            health: mt.health, failed: mt.failed,
+            walls: w && w.walls, display: w ? w.display : '', wallsLoaded: !!(w && w.loaded),
+            now: typeof rfNow === 'function' ? rfNow() : Date.now()
+        })));
+    } catch (err) {
+        // the map and the Recent feedback card keep working whatever goes wrong in the 3D view
+        console.error('Live twin:', err);
+        mtTwinFail('The live twin stopped because of an error. The map shows the same parts. Reload the page to open the live twin again.');
+    }
 }
 
 (() => {
