@@ -108,6 +108,10 @@ test('a kiosk server that is down cuts its rails, and both screens it serves say
     const blind = build({ o: overview({ kioskDown: { id: 7, since: new Date(NOW - 60000).toISOString() } }), health: checks({ kiosk: null }) });
     assert.deepEqual(blind.parts.kiosk, { s: 'bad', sub: 'Fault open' });
     assert.equal(blind.cut, true);
+    // a check that answers without a clear state counts as no answer, so the open fault still cuts the rails
+    const unclear = build({ o: overview({ kioskDown: { id: 7, since: new Date(NOW - 60000).toISOString() } }), health: checks({ kiosk: 'unknown' }) });
+    assert.deepEqual(unclear.parts.kiosk, { s: 'bad', sub: 'Fault open' });
+    assert.equal(unclear.cut, true);
     // never asked yet: graphite, and nothing is cut
     const unknown = build({ health: checks({ kiosk: null }) });
     assert.deepEqual(unknown.parts.kiosk, { s: 'off', sub: 'Not checked' });

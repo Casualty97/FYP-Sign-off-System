@@ -670,6 +670,24 @@ function placeOne(L) {
     L.y = (1 - _v.y) / 2 * H;
 }
 function placeLabels() { for (const L of LABELS.values()) placeOne(L); layout(); }
+// where each part sits on screen, as a box around its 3D body, so a label can stay off the parts it does not belong to
+const _bb = new THREE.Box3(), _c = new THREE.Vector3();
+function partRects() {
+    scene.updateMatrixWorld();
+    const out = {};
+    for (const [id, p] of Object.entries(PARTS)) {
+        _bb.setFromObject(p.g);
+        if (_bb.isEmpty()) continue;
+        let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+        for (let i = 0; i < 8; i++) {
+            _c.set(i & 1 ? _bb.max.x : _bb.min.x, i & 2 ? _bb.max.y : _bb.min.y, i & 4 ? _bb.max.z : _bb.min.z).project(camera);
+            const x = (_c.x + 1) / 2 * W, y = (1 - _c.y) / 2 * H;
+            l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y);
+        }
+        out[id] = { l, t, r, b, area: Math.max(1, (r - l) * (b - t)) };
+    }
+    return out;
+}
 let GAP = 11, sizesDirty = true, avoidEl = null;
 // a label's size changes only with its text or the compact style, so it is measured then and not on every frame of a turn
 function measureSizes() {
@@ -707,13 +725,15 @@ function slides(L, dir) {
 const ORDER = ['kiosk', 'admin', 'db', 'hw', 'tree', 'pledge', 'archive', 'email', 'ai', 't3', 't2', 't1'];
 // a cost this high means a label could only find a place past the edge of the view or on top of another label
 const BAD = 4000;
+// a label over more than a third of another part's box hides that part's state, so that place is not good either
+const COVER = 1 / 3;
 // one round: each label in turn takes its cheapest place; returns the summed cost and the label worst off
-function arrangeOnce(vis, head) {
+function arrangeOnce(vis, head, rects) {
     const taken = head ? [head] : [];
     const EDGE = 2, PAD = 4;
-    let total = 0, worst = null, worstCost = BAD;
+    let total = 0, worst = null, worstCost = 0;
     for (const L of vis) {
-        let best = null, bestCost = Infinity;
+        let best = null, bestCost = Infinity, bestCover = 0;
         L.dirs.forEach((dir, i) => {
             for (const out of OUT[dir]) {
                 for (const s of slides(L, dir)) {
@@ -728,14 +748,22 @@ function arrangeOnce(vis, head) {
                         if (ix > 0 && iy > 0) c += BAD + 1000 + ix * iy;
                     }
                     for (const M of vis) if (M !== L && M.x > b.l && M.x < b.r && M.y > b.t && M.y < b.b) c += 300;
-                    if (c < bestCost) { bestCost = c; best = b; }
+                    // covering another part hides its state, so the share of that part under the label costs too
+                    let cover = 0;
+                    for (const id in rects) {
+                        if (id === L.key) continue;
+                        const r = rects[id], ix = Math.min(b.r, r.r) - Math.max(b.l, r.l), iy = Math.min(b.b, r.b) - Math.max(b.t, r.t);
+                        if (ix > 0 && iy > 0) { const share = ix * iy / r.area; c += 600 * share; cover = Math.max(cover, share); }
+                    }
+                    if (c < bestCost) { bestCost = c; best = b; bestCover = cover; }
                 }
             }
         });
         L.box = best;
         taken.push(best);
         total += bestCost;
-        if (bestCost >= worstCost) { worst = L; worstCost = bestCost; }
+        const bad = bestCost >= BAD ? bestCost : bestCover > COVER ? BAD - 1 : 0;
+        if (bad && bad >= worstCost) { worst = L; worstCost = bad; }
     }
     return { total, worst };
 }
@@ -749,9 +777,11 @@ function arrange() {
     }
     let order = [...ORDER.map((k) => LABELS.get(k)), ...[...LABELS.values()].filter((L) => !ORDER.includes(L.key))].filter((L) => L && L.on);
     let keep = null;
+    const rects = partRects();
     for (let round = 0; round < 4; round++) {
-        const r = arrangeOnce(order, head);
-        if (!keep || r.total < keep.total) keep = { total: r.total, ok: !r.worst, boxes: order.map((L) => [L, L.box]) };
+        const r = arrangeOnce(order, head, rects), ok = !r.worst;
+        // a round where every label found a good place wins over one where some label did not, whatever the totals
+        if (!keep || (ok && !keep.ok) || (ok === keep.ok && r.total < keep.total)) keep = { total: r.total, ok, boxes: order.map((L) => [L, L.box]) };
         if (!r.worst) break;
         order = [r.worst, ...order.filter((L) => L !== r.worst)];
     }
@@ -791,6 +821,7 @@ function setAvoid(el) { avoidEl = el || null; queueLayout(); }
 function mkLabel(key, anchor, dirs, title, em = '') {
     const el = document.createElement('div');
     el.className = 'lab';
+    el.dataset.part = key;
     const b = document.createElement('b');
     b.append(document.createElement('i'));
     const t = document.createElement('span');
@@ -1143,5 +1174,5 @@ export function paint(model) {
     if (changed) queueLayout();
     invalidate();
 }
-export { setBars, refreshTheme, setAvoid };
+export { setBars, refreshTheme, setAvoid, partRects };
 // <Jun Kai end>

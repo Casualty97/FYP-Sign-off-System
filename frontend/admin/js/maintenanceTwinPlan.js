@@ -119,9 +119,10 @@ const maintenanceTwinPlan = (() => {
         const closed = !!(n.kiosk && n.kiosk.s === 'closed');
         const kiosk = kioskServer(checks.kiosk, !!(o && o.kioskDown));
         // The rails to the screens are cut only while the kiosk server is really not running: the check found it down,
-        // or there is no check and its fault is open. The fault stays open for a while after the server is back, until
+        // or no check answered and its fault is open. The fault stays open for a while after the server is back, until
         // the readings stay normal and it closes itself, and the screens work again in that time.
-        const kioskBad = checks.kiosk ? checks.kiosk.status === 'down' : kiosk.s === 'bad';
+        const running = !!checks.kiosk && (checks.kiosk.status === 'ok' || checks.kiosk.status === 'warn');
+        const kioskBad = kiosk.s === 'bad' && !running;
         const parts = Object.assign(stands(checks.tablets, closed, closedText(n.kiosk)), {
             admin: admin(n.admin, Array.isArray(chips) ? chips : [], failed),
             kiosk,
