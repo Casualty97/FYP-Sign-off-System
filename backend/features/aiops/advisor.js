@@ -1,7 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // AIOps part 2, the advisor. For an open incident it asks the local LLM (Ollama, JSON mode) for the likely causes and
 // ONE next step from a fixed list, using only that incident's own evidence: its numbers, its timeline and up to three
-// earlier incidents of the same kind that an admin marked "Correct" (how the advice learns from the verdicts). It
+// earlier resolved incidents of the same kind that no admin marked "False alarm" or "Not useful" (how the advice
+// learns from the verdicts). It
 // never runs anything: the step is a suggestion for the admin. When Ollama is off, too slow or answers nonsense,
 // rule-based advice is given instead. Each answer is kept as an 'advice' event on the incident's timeline.
 // Its own switch (advisor.enabled) in the incident settings; Anomaly detection off does not touch it. With Local AI
@@ -69,7 +70,7 @@ function buildPrompt(incident, events = [], examples = []) {
         },
         timeline: (Array.isArray(events) ? events : []).filter((e) => e && e.type !== 'advice').slice(-MAX.events)
             .map((e) => ({ at: e.at, type: e.type })),
-        earlierConfirmedIncidents: (Array.isArray(examples) ? examples : []).slice(0, MAX.examples).map((e) => ({
+        earlierIncidents: (Array.isArray(examples) ? examples : []).slice(0, MAX.examples).map((e) => ({
             title: cut(e.title, MAX.text), resolvedAt: e.resolved_at, resolvedBy: e.resolved_by === 'auto' ? 'by itself' : 'by an admin',
             note: e.resolve_note ? cut(e.resolve_note, MAX.text) : null
         }))
