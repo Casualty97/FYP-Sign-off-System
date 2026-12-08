@@ -539,7 +539,8 @@ function openIncidentsPage(id) {
     if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 
-// The count in the sidebar: the incidents that need a look, red while one of them is critical. Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
+// The count in the sidebar: the incidents that need a look, red while one of them is critical.
+// Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
 function renderIncidentsBadge(status) {
     const badge = document.getElementById('incidents-nav-badge');
     if (!badge || !status) return;
