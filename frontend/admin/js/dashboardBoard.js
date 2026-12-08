@@ -511,7 +511,7 @@ const dashboardBoard = (function () {
     // May the signed in role open this admin page? The same rule the app uses for a page named in the address
     // (adminPageFromAddress in navigation.js): the page exists, and a page only a System Admin may open (the list
     // showPage refuses, or a sidebar link marked data-admin-only) is not for the other roles.
-    // 'incidents' is the bottom part of the Maintenance & Diagnostics page, so it follows that page's rule.
+    // 'incidents' opens the Maintenance & Diagnostics page, so it follows that page's rule.
     function mayOpen(key) {
         if (key === 'incidents') key = 'maintenance';
         const target = key ? document.getElementById(key + '-page') : null;
@@ -523,7 +523,7 @@ const dashboardBoard = (function () {
     // a click on a widget opens its page; a widget whose page this role may not open stays where it is
     function openPage(key) {
         if (!mayOpen(key)) return;
-        // the incidents open on Maintenance & Diagnostics, scrolled down to them (incidents.js)
+        // the incidents open on Maintenance & Diagnostics with the worst open incident in the fault panel (incidents.js)
         if (key === 'incidents') openIncidentsPage();
         else showPage(key);
     }

@@ -70,7 +70,7 @@ const incidentIsOpen = (incident) => incident.status === 'open' || incident.stat
 const incidentMs = (iso) => { const t = new Date(iso || '').getTime(); return Number.isNaN(t) ? null : t; };
 const incidentDetectorOn = (d) => d.enabled !== false && d.state !== 'off';
 const incidentFind = (id) => incidentsList.find((i) => String(i.id) === String(id)) || null;
-// the incidents are the bottom part of the Maintenance & Diagnostics page
+// the incidents show on the Maintenance & Diagnostics page
 const incidentsPageOpen = () => { const page = document.getElementById('maintenance-page'); return !!(page && page.classList.contains('active')); };
 
 // ---- words and numbers ----
@@ -539,8 +539,7 @@ function openIncidentsPage(id) {
     if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 
-// The count in the sidebar: the incidents that need a look (the same number as the chip on the page), red while one of
-// them is critical. Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
+// The count in the sidebar: the incidents that need a look, red while one of them is critical. Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
 function renderIncidentsBadge(status) {
     const badge = document.getElementById('incidents-nav-badge');
     if (!badge || !status) return;
