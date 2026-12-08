@@ -488,11 +488,11 @@ function miPartView(fault) {
 function miPaintPanel() {
     const fault = miShell();
     if (!fault) return;
-    const feed = document.getElementById('mt-feed'), strip = document.getElementById('mt-strip'), side = fault.parentElement;
+    const feed = document.getElementById('mt-feed'), ahead = document.getElementById('mt-ahead'), side = fault.parentElement;
     if (!mi.faultId && !mi.part) {
         if (!fault.hidden) fault.hidden = true;
         side.classList.remove('has-fault');
-        [feed, strip].forEach((el) => { if (el && el.inert) el.inert = false; });
+        [feed, ahead].forEach((el) => { if (el && el.inert) el.inert = false; });
         return;
     }
     if (mi.faultId) miFaultView(fault); else miPartView(fault);
@@ -507,7 +507,7 @@ function miPaintPanel() {
     mi.auto = false;
     // what the panel covers must not take the keyboard, and is not shown under a panel that ends above it
     const covers = getComputedStyle(fault).position === 'absolute';
-    [feed, strip].forEach((el) => { if (el && el.inert !== covers) el.inert = covers; });
+    [feed, ahead].forEach((el) => { if (el && el.inert !== covers) el.inert = covers; });
     side.classList.toggle('has-fault', covers);
     miFitPanel(fault, covers);
     // in a narrow window the panel sits under the map, so a click on a part brings it into view

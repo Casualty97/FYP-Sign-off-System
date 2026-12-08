@@ -1,7 +1,7 @@
 // <Jun Kai start> The Maintenance & Diagnostics page (Role 3): the visitor path check drawn on a map of the kiosk's
-// parts, its last 24 hours, Check now, and the small status button in the admin header. The words and states come
-// from maintenanceVerdict.js; this file only draws them. The fault panel, the "Done by itself" list and the incident
-// file are in maintenanceIncidents.js. Every role can open the page and press Check now. Each source loads and fails
+// parts, Check now, and the small status button in the admin header. The words and states come from
+// maintenanceVerdict.js; this file only draws them. The fault panel, the "Done by itself" list and the incident file
+// are in maintenanceIncidents.js, and the timeline and the disk prediction are in maintenanceTimeline.js. Every role can open the page and press Check now. Each source loads and fails
 // on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
     tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. Step 1 starts here, the way a visitor starts.' },
@@ -21,8 +21,6 @@ const MT_EDGES = ['ia', 'ke', 'dp', 'da', 'tk', 'kd', 'dt'];
 // the line each step travels: a line is dashed when every step on it could not be checked
 const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions'], ke: ['mail'] };
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
-const MT_LANES = [['path', 'Whole path'], ['start', '1 Start screen'], ['db', '2 Saves'], ['questions', '3 Questions'], ['mail', '4 Mail']];
-const MT_BLOCK_WORD = { o: 'Passed', w: 'Needed a look', d: 'Failed', u: 'Unknown', '-': 'Not checked' };
 
 const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 } };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
@@ -53,7 +51,6 @@ function mtBuild() {
     Object.keys(maintenanceVerdict.STEP).forEach((k) => { E.chip[k] = mtQ('.mt-sc[data-step="' + k + '"]', map); });
     MT_READ.forEach((r) => { const el = mtQ('.mt-hw[data-k="' + r[0] + '"]', map); E.hw[r[0]] = { b: mtQ('b', el), u: mtQ('u', el) }; });
     document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>Done by itself</h3></div><div class="mt-feed-list" id="mt-feed-list"></div>';
-    document.getElementById('mt-strip').innerHTML = '<div class="mt-feed-top"><h3>Last 24 hours</h3></div><div id="mt-strip-list"></div>';
     document.getElementById('mt-check').addEventListener('click', mtCheckNow);
     const hoverOf = (t) => { const n = t.closest && t.closest('.mt-node'); return n ? n.dataset.node : null; };
     const setHover = (id) => { if (id !== mt.hover) { mt.hover = id; mtPaintCaption(); } };
@@ -184,7 +181,7 @@ function mtPaint() {
     if (moved) mtPlaceChips();
     mtPaintCaption();
     if (typeof miPaintAll === 'function') miPaintAll();
-    mtPaintStrip(o);
+    if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o);
     mtPaintLive();
     if (mt.loaded) mtPaintDot(v);
 }
@@ -194,24 +191,6 @@ function mtPaintCaption() {
     const o = mt.failed ? null : mt.overview, N = mt.hover && MT_NODES[mt.hover];
     const html = maintenanceVerdict.caption(o && Object.assign({}, o, { checking: mt.checking || o.checking }), N ? { name: N.name, steps: N.steps || [] } : null, N ? N.about : '');
     if (mt.el.caption.innerHTML !== html) mt.el.caption.innerHTML = html;
-}
-
-function mtPaintStrip(o) {
-    const box = document.getElementById('mt-strip-list'), strip = o && o.strip;
-    const key = strip ? strip.from + JSON.stringify(strip.checks) : 'none';
-    if (box.dataset.key === key) return;
-    box.dataset.key = key;
-    if (!strip || !strip.checks || !Object.keys(strip.checks).length) { box.innerHTML = '<p class="mt-empty">No check recorded in the last 24 hours.</p>'; return; }
-    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
-    box.innerHTML = MT_LANES.map(([k, label]) => {
-        const blocks = strip.checks[k] || '-'.repeat(strip.slots);
-        const spans = [...blocks].map((x, i) => {
-            const start = strip.from + i * strip.slotMs, letter = MT_BLOCK_WORD[x] ? x : 'u';
-            return '<span class="health-h-' + (letter === '-' ? 'n' : letter) + '" title="' + time(start) + ' to ' + time(start + strip.slotMs) + ': ' + MT_BLOCK_WORD[letter] + '"></span>';
-        }).join('');
-        const bad = [...blocks].filter((x) => x === 'd').length;
-        return '<div class="mt-lane"><span>' + label + '</span><div class="health-hist" role="img" aria-label="' + label + ', last 24 hours in half hours: ' + (bad ? bad + ' with a failed check' : 'no failed check') + '">' + spans + '</div></div>';
-    }).join('') + '<div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>';
 }
 
 function mtPaintLive() {
@@ -288,7 +267,7 @@ async function mtCheckNow() {
     }
     if (done) {
         ['kiosk', 'database', 'email'].forEach((id) => { const el = mt.el.node[id]; el.classList.remove('is-lit'); void el.offsetWidth; el.classList.add('is-lit'); });
-        // the 24 hour strip and the run count come with the overview only
+        // the timeline's health checks, the disk prediction and the run count come with the overview only
         mtLoad('overview');
     }
 }

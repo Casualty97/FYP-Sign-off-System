@@ -105,4 +105,56 @@ test('a third false alarm from the incidents panel tunes the detector, and the s
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('a step down wears off after a whole window with no False alarm or Not useful, and a newer one keeps it', () => {
+    const entry = { offset: -2, countedAt: NOW - 31 * DAY, reason: 'three false alarms' };
+    const worn = learning.learnStep([], entry, NOW);
+    assert.deepEqual([worn.changed, worn.offset, worn.countedAt], [true, -1, NOW]);
+    assert.match(worn.reason, /^one step wore off after 30 days/);
+    assert.equal(learning.learnStep([], worn, NOW + 29 * DAY).changed, false, 'the next step waits a whole window again');
+    assert.equal(learning.learnStep([], worn, NOW + 30 * DAY).offset, 0);
+    assert.equal(learning.learnStep([{ verdict: 'false-alarm', at: NOW - 10 * DAY }], entry, NOW).changed, false, 'a False alarm 10 days ago keeps the step');
+    assert.equal(learning.learnStep([{ verdict: 'correct', at: NOW - 10 * DAY }], entry, NOW).offset, -1, 'a Correct does not stop it');
+    assert.equal(learning.learnStep([], { offset: -1, countedAt: NOW - 29 * DAY }, NOW).changed, false, 'not a whole window yet');
+    assert.equal(learning.learnStep([], {}, NOW).changed, false, 'nothing learned, nothing to wear off');
+    assert.equal(learning.learnStep([], { offset: -1, countedAt: NOW - 8 * DAY }, NOW, learning.ruleOf({ learnWindowDays: 7 })).offset, 0, 'the window comes from the settings');
+});
+
+test('the hourly check takes back a step that wore off while the incidents closed by themselves, and leaves a recent step alone', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-relearn-'));
+    let t = NOW;
+    let state = { spike: { offset: -1, countedAt: NOW - 31 * DAY, reason: 'old' }, logs: { offset: -1, countedAt: NOW - 2 * DAY, reason: 'new' } };
+    const store = incidents.memoryStore();
+    const runner = createRunner({
+        db: () => ({ all: (sql, params, callback) => callback(null, []) }),
+        store: () => store,
+        recorder: () => ({ start() {}, runs: () => [], latest: () => null, getStatus: () => ({}) }),
+        hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }),
+        control: () => ({ readModeConfig: () => ({ mode: 'manual' }), readSchedulesConfig: () => ({ schedules: [] }) }),
+        policies: () => ({ status: () => ({ on: true }) }),
+        tabletNames: () => ({ all: () => ({}) }),
+        settings: () => settings.DEFAULTS,
+        audit: () => {},
+        files: () => [path.join(dir, 'a.jsonl')],
+        restarts: () => createRestarts({ file: path.join(dir, 'starter-restarts.json') }),
+        learning: { read: () => JSON.parse(JSON.stringify(state)), write: (next) => { state = next; } },
+        now: () => new Date(t)
+    });
+    try {
+        // a spike incident that closed by itself, with no verdict, does not keep the step
+        await store.insert({ fingerprint: 'spike:high:cpu:old', detector: 'spike', kind: 'high', subject: 'cpu', title: 'CPU spike', status: 'resolved', opened_at: new Date(NOW - 5 * DAY).toISOString(), last_seen_at: new Date(NOW - 5 * DAY).toISOString(), resolved_at: new Date(NOW - 5 * DAY).toISOString() });
+        await runner.runNow();
+        assert.equal(state.spike, undefined, 'a step from 31 days ago wore off');
+        assert.equal(state.logs.offset, -1, 'a step from 2 days ago stays');
+        state.logs.countedAt = NOW - 31 * DAY;
+        t += 60000;
+        await runner.runNow();
+        assert.equal(state.logs.offset, -1, 'looked at once an hour only');
+        t += 60 * 60000;
+        await runner.runNow();
+        assert.equal(state.logs, undefined);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
 // <Jun Kai end>
