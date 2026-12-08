@@ -1,7 +1,8 @@
 # Owner: Role 3, Jun Kai.
 # The whole life of an install, run by CI on a Windows runner (it adds a service, a firewall rule and shortcuts, so
-# never on a PC in use): a one command install from a download, a repair, an update, two failed updates that must
-# put everything back, a refused older package, an export, an uninstall that keeps the data, a reinstall that finds
+# never on a PC in use): a one command install from a download, a repair, an update, three failed updates that must
+# put everything back (the third fails the check of the visitor path), a nightly update that does not try that build
+# again, a refused older package, an export, an uninstall that keeps the data, a reinstall that finds
 # it again, an uninstall that deletes everything, a laptop install that loads the exported data, and a failed fresh
 # install that must leave nothing. After every uninstall it checks that nothing of the kiosk is left.
 #   powershell -File tests\install\package-flow.ps1 -Dist C:\rpkb\dist
@@ -190,7 +191,8 @@ try {
     $backups = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory -ErrorAction SilentlyContinue)
     Test-That 'a database backup was made before the update' ($backups.Count -ge 1 -and (Test-Path (Join-Path $backups[0].FullName 'database.sql'))) ($backups | ForEach-Object { $_.Name })
 
-    foreach ($point in @('after-migrations', 'after-start')) {
+    # check: the new version runs, but its start screen fails the visitor path check that the old version passed
+    foreach ($point in @('after-migrations', 'after-start', 'check')) {
         Write-Part "An update that fails ($point): everything must come back"
         $bad = Join-Path $work "bad-$point"
         New-PackageCopy $pkg $bad ($build + 2)
@@ -203,7 +205,19 @@ try {
         Test-That 'the record still says the build before' ([int](Get-Info $Root).build -eq $build + 1) (Get-Info $Root).build
         Test-That 'no half made folders are left' (-not (Test-Path (Join-Path $Root 'app.new')) -and -not (Test-Path (Join-Path $Root 'app.old')) -and (Test-Path (Join-Path $Root 'app\runtime\node\node.exe'))) 'leftovers'
         Test-That 'the previous version runs again with all its data' ((Test-Path (Join-Path $Root 'app\uploads\photos\ci-marker.txt')) -and (Test-Path (Join-Path $Root 'app\assets\backgrounds\ci-uploaded.png')) -and (Test-Marker $Root) -and (Get-Login $Root 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD') -eq '200') 'not back'
+        # the history the installer keeps for Maintenance and Diagnostics (the record of the put back itself may be
+        # filed as an incident by the running version at any moment, so only the history is checked here)
+        $saved = Read-JsonFile (Join-Path $Root 'app\backend\data\update-checks.json')
+        $last = $null
+        if ($saved) { $last = @($saved.entries) | Select-Object -Last 1 }
+        $wanted = 'not-run'
+        if ($point -eq 'check') { $wanted = 'regression' }
+        Test-That "the update history says this build was put back (check: $wanted)" ($last -and "$($last.outcome)" -eq 'put-back' -and "$($last.check)" -eq $wanted -and "$($last.to)" -eq "$($build + 2)" -and $last.tried -eq $true) ($last | ConvertTo-Json -Compress)
     }
+
+    Write-Part 'The nightly update (-OnlyNewer -NonInteractive) and the build that was just put back'
+    $code = Invoke-Ps (Join-Path $bad 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive', '-OnlyNewer')
+    Test-That 'the nightly update does not try that build again (exit 0) and the record still says the build before' ($code -eq 0 -and [int](Get-Info $Root).build -eq $build + 1) "exit $code, build $((Get-Info $Root).build)"
 
     Write-Part 'An older build is refused'
     $code = Invoke-Ps (Join-Path $pkg 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive')

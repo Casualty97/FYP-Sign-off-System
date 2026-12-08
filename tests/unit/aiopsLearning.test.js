@@ -12,6 +12,7 @@ const incidents = require('../../backend/features/aiops/incidents');
 const settings = require('../../backend/features/aiops/settings');
 const { createRunner } = require('../../backend/features/aiops/engine');
 const { createRestarts } = require('../../backend/features/aiops/starterRestarts');
+const { createPutBacks } = require('../../backend/features/aiops/updatePutBacks');
 
 const NOW = Date.parse('2026-11-12T06:00:00Z');
 const DAY = 86400000;
@@ -86,6 +87,7 @@ test('a third false alarm from the incidents panel tunes the detector, and the s
         audit: () => {},
         files: () => [path.join(dir, 'a.jsonl')],
         restarts: () => createRestarts({ file: path.join(dir, 'starter-restarts.json') }),
+        putBacks: () => createPutBacks({ file: path.join(dir, 'update-putbacks.json') }),
         learning: { read: () => JSON.parse(JSON.stringify(state)), write: (next) => { state = next; } },
         now: () => new Date(t)
     });
@@ -137,6 +139,7 @@ test('the hourly check takes back a step that wore off while the incidents close
         audit: () => {},
         files: () => [path.join(dir, 'a.jsonl')],
         restarts: () => createRestarts({ file: path.join(dir, 'starter-restarts.json') }),
+        putBacks: () => createPutBacks({ file: path.join(dir, 'update-putbacks.json') }),
         learning: { read: () => JSON.parse(JSON.stringify(state)), write: (next) => { state = next; } },
         now: () => new Date(t)
     });

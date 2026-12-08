@@ -132,6 +132,49 @@ function restartAnomaly(record) {
     };
 }
 
+// An update that the installer put back (Install-Kiosk.ps1), handed over through updatePutBacks.js, as a
+// services:put-back:update anomaly that is already over. record: { since, until, from, to, check, summary, reason,
+// tried, restored }, times in ms; check: what update-check.js found, where regression means the new version failed a
+// visitor path step that worked before the update; tried: the database changes had started
+const PUTBACK_FINGERPRINT = 'services:put-back:update';
+
+function putBackAnomaly(record) {
+    const { since, until } = record;
+    const minutes = Math.max(1, Math.round((until - since) / 60000));
+    const name = (value) => (value ? `build ${String(value).slice(0, 20)}` : null);
+    const from = name(record.from) || 'the previous build';
+    const to = name(record.to) || 'the new build';
+    const regression = record.check === 'regression';
+    const tried = record.tried === true;
+    const restored = record.restored === true;
+    const summary = String(record.summary || '').trim().replace(/\.$/, '').slice(0, 600);
+    const reason = String(record.reason || '').trim().replace(/\.$/, '').slice(0, 300);
+    const parts = [
+        `An update from ${from} to ${to} started at ${clock(since)} Singapore time.`,
+        regression
+            ? `The new version failed a visitor path step that worked before the update, so the installer put ${from} back at ${clock(until)}.`
+            : `The update did not finish, so the installer put ${from} back at ${clock(until)}.`
+    ];
+    if (regression && summary) parts.push(`${summary}.`);
+    else if (!regression && reason) parts.push(`What stopped it: ${reason}.`);
+    if (restored) parts.push('The database changes of the update were undone from the backup taken before it.');
+    else if (tried) parts.push('The database was not changed.');
+    parts.push('The kiosk was stopped while the update ran, so visitors could not give feedback in that time.');
+    parts.push(tried
+        ? `The nightly update (when it is on) does not try ${to} again. Run update.cmd on the server PC to try it by hand, or wait for a newer build.`
+        : 'The nightly update (when it is on) tries it again.');
+    return {
+        detector: 'services', kind: 'put-back', subject: 'update', fingerprint: PUTBACK_FINGERPRINT, severity: 'warn',
+        title: regression ? `Update to ${to} failed its check and was put back` : `Update to ${to} failed and was put back`,
+        explanation: parts.join(' '),
+        evidence: {
+            metric: 'update', status: 'put-back', since: iso(since), until: iso(until), minutes,
+            from: record.from ? String(record.from).slice(0, 20) : null, to: record.to ? String(record.to).slice(0, 20) : null,
+            check: typeof record.check === 'string' ? record.check.slice(0, 20) : null, tried, restored
+        }
+    };
+}
+
 // store: memoryStore() or sqlStore(db); settings() is read on every tick; load() builds the detectors' input;
 // audit(action, by, id) is the caller's logAudit; detect and settings default to the aiops modules, loaded on first use
 function createEngine({ store, detect, now = () => new Date(), settings, load, audit = () => {} } = {}) {
@@ -419,7 +462,28 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return id;
     }
 
-    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, recordRestart, quiet: quietList };
+    // the installer put an update back (updatePutBacks.js): one incident that is already over, opened when the update
+    // started and resolved when the previous version was back. Every put back is its own incident, because each one is
+    // a separate try of an update, and the same put back is never written twice
+    async function recordPutBack(record) {
+        if (!record || typeof record !== 'object') return null;
+        const since = Number(record.since);
+        const until = Number(record.until);
+        if (!record.since || !record.until || !Number.isFinite(since) || !Number.isFinite(until) || until < since) return null;
+        const anomaly = putBackAnomaly({ ...record, since, until });
+        const sinceAt = iso(since);
+        const untilAt = iso(until);
+        // written already: the server stopped after the incident was saved but before updatePutBacks.js heard about it
+        const earlier = await store.findResolvedSince(PUTBACK_FINGERPRINT, since);
+        if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
+        const closed = { status: 'resolved', resolved_at: untilAt, resolved_by: 'auto', resolve_note: null };
+        const id = await store.insert({ ...EMPTY_ROW, ...anomaly, ...closed, last_seen_at: untilAt, opened_at: sinceAt, occurrences: 1 });
+        await store.addEvent(id, 'opened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
+        await store.addEvent(id, 'resolved', { auto: true, reason: 'update-put-back' }, untilAt);
+        return id;
+    }
+
+    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, recordRestart, recordPutBack, quiet: quietList };
 }
 
 // Both stores: insert(incident) -> id, update(id, fields) -> boolean, get(id), list({ status: 'open' | 'resolved' | 'all',
@@ -646,5 +710,5 @@ function sqlStore(db) {
     };
 }
 
-module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, LIST_LIMIT, LIST_MAX };
+module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, LIST_LIMIT, LIST_MAX };
 // <Jun Kai end>
