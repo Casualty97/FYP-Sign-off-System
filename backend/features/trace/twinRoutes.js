@@ -13,6 +13,7 @@ const feed = twinFeed.createTwinFeed();
 // GET /api/admin/twin/traces?limit=50  the newest submissions of the past 7 days, newest first, with when each kind of
 // wall screen started being watched and last loaded the leaves
 router.get('/traces', auth.requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store'); // always fresh, and never kept by the browser after the admin signs out
     try {
         res.json({ success: true, ...(await twinFeed.recent(req.query.limit)) });
     } catch (error) {

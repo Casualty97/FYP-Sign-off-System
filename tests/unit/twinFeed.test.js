@@ -258,6 +258,7 @@ test('a signed in page gets the recent submissions, and a clear error when the d
         answer = (sql) => (/FROM twin_wall_screens/.test(sql) ? [{ kind: '2d', watching_since: '2026-12-08T09:00:00.000Z', last_load_at: '2026-12-08T09:59:50.000Z' }] : [{ id: 3, feedback_id: 41, outcome: 'saved', wall2d_ms: 812 }]);
         const ok = await fetch(`${site.base}/traces?limit=10`, { headers: { 'x-test-user': '1' } });
         assert.equal(ok.status, 200);
+        assert.equal(ok.headers.get('cache-control'), 'no-store');
         const body = await ok.json();
         assert.equal(body.success, true);
         assert.deepEqual(body.traces, [{ id: 3, feedback_id: 41, outcome: 'saved', wall2d_ms: 812 }]);
