@@ -142,6 +142,8 @@ function rfRow(t) {
 
 function rfPaint() {
     rfPaintLive();
+    // the live twin's tree wall follows the wall screens that came with the list
+    if (typeof mtTwinRepaint === 'function') mtTwinRepaint();
     const list = document.getElementById('mt-sign-list');
     if (!list) return;
     let html;
