@@ -175,7 +175,9 @@ function run(sql, params, callback) {
 // Runs work(tx, finish) on ONE pooled connection inside a real transaction (the old pool-level
 // START TRANSACTION / COMMIT went to random connections, so nothing was atomic).
 // tx.run/get/all behave like db.run/get/all; finish(err, result) commits, or rolls back when err is set.
+const traceContext = require('./traceContext'); // <Jun Kai/> a feedback submission's trace (backend/features/trace/submissionTrace.js)
 function withTransaction(work, done) {
+    const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
     pool.getConnection((connErr, connection) => {
         if (connErr) return done(connErr);
         let finished = false;
@@ -192,6 +194,7 @@ function withTransaction(work, done) {
             connection.commit((commitErr) => {
                 if (commitErr) return connection.rollback(() => { connection.release(); done(commitErr); });
                 connection.release();
+                traceContext.note(trace, 'committed', result); // <Jun Kai/> result.feedbackId is the saved feedback's id
                 done(null, result);
             });
         };

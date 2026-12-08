@@ -260,6 +260,7 @@ setTreeDatabase(db);
 // ==================== API ROUTES (KIOSK) ====================
 
 app.use('/api/health', require('./features/health/publicRoutes')); // tablet heartbeats
+app.use('/api/feedback', require('./features/trace/submissionTrace').watchSubmissions('kiosk')); // <Jun Kai/> live twin timing
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/pledgeboard', pledgeboardRoutes);
 app.use('/api/pulse', pulseRoutes);
