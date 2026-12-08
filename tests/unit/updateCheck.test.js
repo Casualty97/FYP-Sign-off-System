@@ -11,6 +11,7 @@ const path = require('path');
 const http = require('http');
 const { execFile } = require('child_process');
 const { decide, readArgs, REGRESSION_EXIT, HISTORY_FILE, PUTBACK_FILE, MAX_ENTRIES } = require('../../scripts/install/package/update-check');
+const { cleanRecord, FILE_NAME: APP_PUTBACK_FILE } = require('../../backend/features/aiops/updatePutBacks');
 
 const PROGRAM = path.join(__dirname, '..', '..', 'scripts', 'install', 'package', 'update-check.js');
 const check = (states, from = '7', to = '8') => ({
@@ -198,6 +199,10 @@ test('the program: note mode keeps the last updates and a record of each put bac
         const record = readJson(path.join(dataDir, PUTBACK_FILE)).records[0];
         assert.ok(record.until >= record.since && record.until - record.since >= 60000);
         assert.equal(record.restored, true);
+        // the app reads the record back with updatePutBacks.js, from the same file, and nothing in it is lost or changed there
+        assert.equal(PUTBACK_FILE, APP_PUTBACK_FILE);
+        assert.deepEqual(cleanRecord(record), record);
+        assert.equal(record.check, 'regression');
         for (let i = 0; i < MAX_ENTRIES + 2; i++) {
             fs.writeFileSync(input, JSON.stringify({ outcome: 'kept', from: 8, to: 9 + i, startedMs: Date.now(), reason: null, tried: true }));
             assert.equal((await run(['note', '--app', f.app, '--work', f.work, '--input', input])).code, 0);

@@ -870,4 +870,52 @@ test('a restart soon after another reopens that incident, never one marked a fal
     assert.equal(await none.engine.recordRestart(RESTARTED), once, 'the same restart is saved once without a cooldown too');
     assert.notEqual(await none.engine.recordRestart(later), once, 'and the next restart is its own incident');
 });
+
+// an update the installer put back, as updatePutBacks.js hands it over: it started at START, build 7 was back 4 minutes later
+const PUT_BACK = {
+    since: START, until: START + 4 * MINUTE, from: '7', to: '8', check: 'regression',
+    summary: 'The start screen worked before the update and failed after it (HTTP 500)', reason: 'the new version failed a visitor path step that worked before the update (see above)',
+    tried: true, restored: true
+};
+
+test('an update the installer put back is saved as one warning that is already over, in plain words, and never twice', async () => {
+    const s = setup();
+    const id = await s.engine.recordPutBack(PUT_BACK);
+    const row = await s.store.get(id);
+    assert.equal(row.fingerprint, incidents.PUTBACK_FINGERPRINT);
+    assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'put-back', 'update', 'warn', 'resolved', 'auto', 1]);
+    assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(4 * MINUTE), at(4 * MINUTE)]);
+    assert.equal(row.title, 'Update to build 8 failed its check and was put back');
+    assert.equal(row.explanation, 'An update from build 7 to build 8 started at 10:00 Singapore time. '
+        + 'The new version failed a visitor path step that worked before the update, so the installer put build 7 back at 10:04. '
+        + 'The start screen worked before the update and failed after it (HTTP 500). '
+        + 'The database changes of the update were undone from the backup taken before it. '
+        + 'The kiosk was stopped while the update ran, so visitors could not give feedback in that time. '
+        + 'The nightly update (when it is on) does not try build 8 again. Run update.cmd on the server PC to try it by hand, or wait for a newer build.');
+    assert.deepEqual(row.evidence, { metric: 'update', status: 'put-back', since: at(0), until: at(4 * MINUTE), minutes: 4, from: '7', to: '8', check: 'regression', tried: true, restored: true });
+    assert.deepEqual((await s.store.events(id)).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['opened', at(0), true], ['resolved', at(4 * MINUTE), 'update-put-back']]);
+    assert.equal(s.calls.load, 0, 'no check ran for it');
+    assert.equal(await s.engine.recordPutBack(PUT_BACK), id, 'saved already before the server stopped again');
+    assert.equal((await s.store.events(id)).length, 2, 'and no new events for it');
+});
+
+test('an update that stopped for another reason says why, each put back is its own incident, and broken records are refused', async () => {
+    const s = setup();
+    const first = await s.engine.recordPutBack(PUT_BACK);
+    const early = { since: START + 10 * MINUTE, until: START + 11 * MINUTE, from: '7', to: '9', check: 'not-run', reason: 'the kiosk server did not answer after the update', tried: false, restored: false };
+    const second = await s.engine.recordPutBack(early);
+    assert.notEqual(second, first, 'inside the cooldown, still its own incident');
+    const row = await s.store.get(second);
+    assert.equal(row.title, 'Update to build 9 failed and was put back');
+    assert.equal(row.explanation, 'An update from build 7 to build 9 started at 10:10 Singapore time. The update did not finish, so the installer put build 7 back at 10:11. '
+        + 'What stopped it: the kiosk server did not answer after the update. The kiosk was stopped while the update ran, so visitors could not give feedback in that time. '
+        + 'The nightly update (when it is on) tries it again.');
+    const kept = await s.store.get(await s.engine.recordPutBack({ ...early, since: START + DAY, until: START + DAY + 1000, check: 'kept-failing', tried: true, reason: null }));
+    assert.match(kept.explanation, /put build 7 back at 10:00\. The database was not changed\. /);
+    assert.deepEqual([kept.evidence.tried, kept.evidence.restored, kept.evidence.minutes], [true, false, 1]);
+    for (const broken of [null, 'put back', {}, { since: START }, { since: START, until: START - 1 }, { since: 'x', until: START }, { since: 0, until: START }]) {
+        assert.equal(await s.engine.recordPutBack(broken), null);
+    }
+    assert.equal((await s.store.list({ status: 'all' })).length, 3);
+});
 // <Jun Kai end>
