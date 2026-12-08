@@ -10501,11 +10501,9 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin .lab[data-s="bad"] { border-color: color-mix(in srgb, var(--tw-red) 50%, transparent); }
 .mt-twin .lab[data-s="bad"] .sub { color: var(--tw-red); font-weight: 600; }
 .mt-twin .lab[data-s="warn"] { border-color: color-mix(in srgb, var(--tw-amber) 50%, transparent); }
-.mt-twin .lab::after { content: ""; position: absolute; background: color-mix(in srgb, var(--c) 65%, var(--tw-soft)); }
-.mt-twin .lab.up { transform: translate(-50%, calc(-100% - var(--g) - var(--lift, 0px))); }
-.mt-twin .lab.up::after { left: 50%; top: 100%; width: 1.5px; height: calc(var(--g) + var(--lift, 0px)); margin-left: -0.75px; }
-.mt-twin .lab.down { transform: translate(-50%, calc(var(--g) + var(--lift, 0px))); }
-.mt-twin .lab.down::after { left: 50%; bottom: 100%; width: 1.5px; height: calc(var(--g) + var(--lift, 0px)); margin-left: -0.75px; }
+/* the line from each part to its label; the script places both, the lines sit under the labels */
+.mt-twin-labels .links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mt-twin-labels .links line { stroke: color-mix(in srgb, var(--c, var(--tw-green)) 65%, var(--tw-soft)); stroke-width: 1.5px; stroke-linecap: round; }
 .mt-twin .lab .hw { display: flex; gap: 8px; margin-top: 2px; font-size: 10.5px; color: var(--tw-soft); }
 .mt-twin .lab .hw s { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .mt-twin .lab .hw s::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--k); }

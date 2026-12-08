@@ -358,15 +358,24 @@ function mtHasWebGL() {
 async function mtTwinLoad() {
     if (!mtHasWebGL()) return mtTwinFail('The live twin needs 3D graphics (WebGL), and this browser has them switched off. The map shows the same parts.');
     let m;
+    // the shared 3D runtime file also holds a mesh decoder that starts WebAssembly as soon as the file loads. The admin
+    // page's security policy blocks WebAssembly and the twin never uses that decoder, so WebAssembly is hidden while the
+    // file loads (the decoder then switches itself off) and put back straight after. Nothing else on this page uses it
+    const wasm = window.WebAssembly;
     try {
+        window.WebAssembly = undefined;
         m = await import('/admin/js/twin/maintenanceTwin.js');
     } catch {
         return mtTwinFail('The live twin could not load in this browser. The map shows the same parts. Reload the page to try again.');
+    } finally {
+        window.WebAssembly = wasm;
     }
     if (mt.twinDead) return;
     const stage = document.getElementById('mt-twin-stage'), canvas = document.getElementById('mt-twin-canvas');
     mt.twin = m;
     mtQ('.mt-twin-wait', stage).hidden = true;
+    // the card title sits over the top left corner of the 3D view, so the labels keep out from under it
+    m.setAvoid(mt.el.head);
     m.setBars(mt.bars || null, 0);
     mtTwinRepaint();
     // the graphics card can drop the 3D view (a driver update, too many tabs), so the map takes over until a reload

@@ -654,67 +654,143 @@ function tween(ms, fn) {
     });
 }
 
-// labels: HTML chips pinned to points in the scene
+// labels: HTML chips pinned to points in the scene, each tied to its point by a thin line. A label tries the sides
+// listed for it, best first, and moves further out or slides along until it covers no other label, no other part's
+// point and not the card title; this runs again on every turn of the scene, so the labels never pile up
 const LABELS = new Map();
+const NS = 'http://www.w3.org/2000/svg';
+const linesEl = document.createElementNS(NS, 'svg');
+linesEl.setAttribute('class', 'links');
+linesEl.setAttribute('aria-hidden', 'true');
+labelsEl.appendChild(linesEl);
 const _v = new THREE.Vector3();
 function placeOne(L) {
     _v.copy(L.anchor).project(camera);
-    L.x = Math.round((_v.x + 1) / 2 * W);
-    L.y = Math.round((1 - _v.y) / 2 * H);
-    L.el.style.translate = L.x + 'px ' + L.y + 'px';
+    L.x = (_v.x + 1) / 2 * W;
+    L.y = (1 - _v.y) / 2 * H;
 }
-function placeLabels() { for (const L of LABELS.values()) placeOne(L); declutter(); }
-// labels never cover each other: tags and front labels stay, labels further back move up (or down) past them, also while the scene is turned
-let liftMode = 'on';
-function declutter() {
-    const sr = stage.getBoundingClientRect();
-    const rects = new Map();
+function placeLabels() { for (const L of LABELS.values()) placeOne(L); layout(); }
+let GAP = 11, sizesDirty = true, avoidEl = null;
+// a label's size changes only with its text or the compact style, so it is measured then and not on every frame of a turn
+function measureSizes() {
+    let first = null;
     for (const L of LABELS.values()) {
-        L.el.style.removeProperty('--lift');
-        if (!L.el.hidden && L.el.getClientRects().length) rects.set(L, null);
+        L.on = !L.el.hidden;
+        if (!L.on) continue;
+        L.w = L.el.offsetWidth;
+        L.h = L.el.offsetHeight;
+        first = first || L;
     }
-    if (liftMode === 'off') return;
-    for (const L of rects.keys()) {
-        const r = L.el.getBoundingClientRect();
-        rects.set(L, { l: r.left - sr.left, t: r.top - sr.top, r: r.right - sr.left, b: r.bottom - sr.top });
-    }
-    const GAP = 4;
-    const hit = (a, b) => a.l < b.r + GAP && b.l < a.r + GAP && a.t < b.b + GAP && b.t < a.b + GAP;
-    const isTag = (L) => L.el.classList.contains('tag');
-    const done = [...rects.keys()].filter((L) => L.mode !== 'up' && L.mode !== 'down');
-    const move = (L, dir) => {
-        const a = rects.get(L);
-        let lift = 0;
-        for (let n = 0; n < 10; n++) {
-            let need = 0;
-            for (const S of done) {
-                const b = rects.get(S);
-                if (hit(a, b)) need = Math.max(need, dir < 0 ? a.b - b.t + GAP : b.b - a.t + GAP);
+    if (first) GAP = parseFloat(getComputedStyle(first.el).getPropertyValue('--g')) || 10;
+    sizesDirty = false;
+}
+// how far out a label may move on each side, in px past the normal gap
+const OUT = { N: [0, 12, 24, 38, 54, 72, 92], S: [0, 12, 24, 38, 54], W: [0, 16, 32, 50], E: [0, 16, 32, 50], NW: [0, 14, 30], NE: [0, 14, 30], SW: [0, 14, 30], SE: [0, 14, 30] };
+// the box of a label on one side of its point, relative to that point
+function labelBox(L, dir, out, slide) {
+    const w = L.w, h = L.h, g = GAP + out, d = g * 0.7;
+    let x, y;
+    if (dir === 'N') { x = slide - w / 2; y = -g - h; }
+    else if (dir === 'S') { x = slide - w / 2; y = g; }
+    else if (dir === 'W') { x = -g - w; y = slide - h / 2; }
+    else if (dir === 'E') { x = g; y = slide - h / 2; }
+    else { x = dir[1] === 'W' ? -d - w : d; y = dir[0] === 'N' ? -d - h : d; }
+    return { l: x, t: y, r: x + w, b: y + h };
+}
+// a slid label keeps its point under (or beside) it, so the line stays short and straight
+function slides(L, dir) {
+    if (dir === 'N' || dir === 'S') { const s = Math.max(0, L.w / 2 - 14); return [0, -s / 2, s / 2, -s, s]; }
+    if (dir === 'W' || dir === 'E') { const s = Math.max(0, L.h / 2 - 8); return [0, -s, s]; }
+    return [0];
+}
+// the parts in the crowded middle choose first, the tablets and walls at the edges have room to move
+const ORDER = ['kiosk', 'admin', 'db', 'hw', 'tree', 'pledge', 'archive', 'email', 'ai', 't3', 't2', 't1'];
+// a cost this high means a label could only find a place past the edge of the view or on top of another label
+const BAD = 4000;
+// one round: each label in turn takes its cheapest place; returns the summed cost and the label worst off
+function arrangeOnce(vis, head) {
+    const taken = head ? [head] : [];
+    const EDGE = 2, PAD = 4;
+    let total = 0, worst = null, worstCost = BAD;
+    for (const L of vis) {
+        let best = null, bestCost = Infinity;
+        L.dirs.forEach((dir, i) => {
+            for (const out of OUT[dir]) {
+                for (const s of slides(L, dir)) {
+                    let c = i * 40 + out * 0.8 + Math.abs(s) * 0.35;
+                    if (c >= bestCost) continue;
+                    const b = labelBox(L, dir, out, s);
+                    b.l += L.x; b.r += L.x; b.t += L.y; b.b += L.y;
+                    const ox = Math.max(0, EDGE - b.l) + Math.max(0, b.r - W + EDGE), oy = Math.max(0, EDGE - b.t) + Math.max(0, b.b - H + EDGE);
+                    if (ox || oy) c += BAD + (ox + oy) * 40;
+                    for (const o of taken) {
+                        const ix = Math.min(b.r, o.r) - Math.max(b.l, o.l) + PAD, iy = Math.min(b.b, o.b) - Math.max(b.t, o.t) + PAD;
+                        if (ix > 0 && iy > 0) c += BAD + 1000 + ix * iy;
+                    }
+                    for (const M of vis) if (M !== L && M.x > b.l && M.x < b.r && M.y > b.t && M.y < b.b) c += 300;
+                    if (c < bestCost) { bestCost = c; best = b; }
+                }
             }
-            if (need <= 0) break;
-            // on screen a label never leaves the stage; while measuring it may, so the fit can make room
-            if (liftMode === 'on') need = Math.min(need, dir < 0 ? a.t - 2 : H - 2 - a.b);
-            if (need <= 0) break;
-            lift += need;
-            a.t += dir * need;
-            a.b += dir * need;
+        });
+        L.box = best;
+        taken.push(best);
+        total += bestCost;
+        if (bestCost >= worstCost) { worst = L; worstCost = bestCost; }
+    }
+    return { total, worst };
+}
+// picks a place for every label; a label left without a good place chooses first in the next round, and the best of
+// four rounds is kept. Returns true when every label found a good place
+function arrange() {
+    let head = null;
+    if (avoidEl) {
+        const sr = stage.getBoundingClientRect(), r = avoidEl.getBoundingClientRect();
+        if (r.width) head = { l: r.left - sr.left, t: r.top - sr.top, r: r.right - sr.left, b: r.bottom - sr.top };
+    }
+    let order = [...ORDER.map((k) => LABELS.get(k)), ...[...LABELS.values()].filter((L) => !ORDER.includes(L.key))].filter((L) => L && L.on);
+    let keep = null;
+    for (let round = 0; round < 4; round++) {
+        const r = arrangeOnce(order, head);
+        if (!keep || r.total < keep.total) keep = { total: r.total, ok: !r.worst, boxes: order.map((L) => [L, L.box]) };
+        if (!r.worst) break;
+        order = [r.worst, ...order.filter((L) => L !== r.worst)];
+    }
+    if (keep) for (const [L, b] of keep.boxes) L.box = b;
+    return !keep || keep.ok;
+}
+let rq = 0;
+function layout() {
+    if (!labelsEl.getClientRects().length) { sizesDirty = true; return; }
+    if (sizesDirty) {
+        measureSizes();
+        // a label that grew a lot since the fit (a longer state, a tablet that came back) fits the scene again
+        if (CAM && [...LABELS.values()].some((L) => L.on && (L.fw < 0 || L.w > L.fw + 24 || L.h > L.fh + 4)) && !rq) {
+            rq = setTimeout(() => { rq = 0; fitW = 0; refit(); }, 0);
         }
-        if (lift) L.el.style.setProperty('--lift', Math.round(lift) + 'px');
-        done.push(L);
-    };
-    // tags first (an event beats a name), front ones stay put
-    const order = (list) => [...list.filter((L) => L.mode === 'up').sort((a, b) => b.y - a.y).map((L) => [L, -1]), ...list.filter((L) => L.mode === 'down').sort((a, b) => a.y - b.y).map((L) => [L, 1])];
-    const free = [...rects.keys()].filter((L) => !done.includes(L));
-    for (const [L, dir] of order(free.filter(isTag))) move(L, dir);
-    for (const [L, dir] of order(free.filter((L) => !isTag(L)))) move(L, dir);
+    }
+    arrange();
+    for (const L of LABELS.values()) {
+        const b = L.on ? L.box : null;
+        L.line.style.display = b ? '' : 'none';
+        if (!b) continue;
+        L.el.style.translate = Math.round(b.l) + 'px ' + Math.round(b.t) + 'px';
+        // the line runs from the part to the nearest edge of its label, and ends just under the label
+        const ex = Math.min(Math.max(L.x, b.l + 1), b.r - 1), ey = Math.min(Math.max(L.y, b.t + 1), b.b - 1);
+        L.line.setAttribute('x1', L.x.toFixed(1));
+        L.line.setAttribute('y1', L.y.toFixed(1));
+        L.line.setAttribute('x2', ex.toFixed(1));
+        L.line.setAttribute('y2', ey.toFixed(1));
+    }
 }
 let dq = 0;
-function queueDeclutter() { if (!dq) dq = setTimeout(() => { dq = 0; declutter(); }, 0); }
+function queueLayout() { sizesDirty = true; if (!dq) dq = setTimeout(() => { dq = 0; layout(); }, 0); }
+// the card title sits over the top left corner of the scene, so no label may go under it
+function setAvoid(el) { avoidEl = el || null; queueLayout(); }
 // a label is a name, a short grey note and one line of state; every text goes in with textContent only, because a
 // tablet names itself when it reports
-function mkLabel(key, anchor, mode, title, em = '') {
+function mkLabel(key, anchor, dirs, title, em = '') {
     const el = document.createElement('div');
-    el.className = 'lab ' + mode;
+    el.className = 'lab';
     const b = document.createElement('b');
     b.append(document.createElement('i'));
     const t = document.createElement('span');
@@ -727,7 +803,8 @@ function mkLabel(key, anchor, mode, title, em = '') {
     s.className = 'sub';
     el.append(b, s);
     labelsEl.appendChild(el);
-    const L = { key, el, t, e, s, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), mode, x: 0, y: 0 };
+    const line = linesEl.appendChild(document.createElementNS(NS, 'line'));
+    const L = { key, el, t, e, s, line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: dirs.split(' '), x: 0, y: 0, on: false, w: 0, h: 0, fw: -1, fh: -1, box: null };
     LABELS.set(key, L);
     placeOne(L);
     return L;
@@ -748,14 +825,15 @@ function setLabel(key, v) {
 }
 const hwNums = {};
 function buildLabels() {
-    [-2.6, 0.4, 3.4].forEach((z, i) => mkLabel('t' + (i + 1), [-8.0, 1.42, z - 0.08], 'up', 'Tablet ' + (i + 1)));
-    mkLabel('admin', [-2.0, 1.36, 1.03], 'up', 'Admin server');
+    // the sides each label may use, best first: tablets look out to the left, the wall screens to the right
+    [-2.6, 0.4, 3.4].forEach((z, i) => mkLabel('t' + (i + 1), [-8.0, 1.42, z - 0.08], 'W NW SW N S', 'Tablet ' + (i + 1)));
+    mkLabel('admin', [-2.0, 1.36, 1.03], 'N NW NE W', 'Admin server');
     // below the kiosk server, so its links to the database and the wall screens stay in view
-    mkLabel('kiosk', [2.0, PT, 2.12], 'down', 'Kiosk server');
-    mkLabel('db', [0.3, 1.08, -1.9], 'up', 'Database', 'MySQL');
-    mkLabel('ai', [-3.0, PT + 0.26, -2.9], 'up', 'Local AI');
-    mkLabel('archive', [2.9, PT + 1.0, -2.2], 'up', 'Archive');
-    const hw = mkLabel('hw', [-2.85, PT, 2.95], 'down', 'Server PC load', 'every 5 s');
+    mkLabel('kiosk', [2.0, PT, 2.12], 'S SE SW E', 'Kiosk server');
+    mkLabel('db', [0.3, 1.08, -1.9], 'N NE NW', 'Database', 'MySQL');
+    mkLabel('ai', [-3.0, PT + 0.26, -2.9], 'N W NW SW', 'Local AI');
+    mkLabel('archive', [2.9, PT + 1.0, -2.2], 'N NE E', 'Archive');
+    const hw = mkLabel('hw', [-2.85, PT, 2.95], 'S SW SE W', 'Server PC load', 'every 5 s');
     hw.el.querySelector('b i').remove();
     const row = document.createElement('span');
     row.className = 'hw';
@@ -768,9 +846,9 @@ function buildLabels() {
         hwNums[k] = b;
     }
     hw.el.insertBefore(row, hw.s);
-    mkLabel('tree', [7.9, 2.76, -1.2], 'up', 'Tree wall');
-    mkLabel('pledge', [7.9, 0.02, 3.95], 'down', 'Pledgeboard', '/pledgeboard');
-    mkLabel('email', [6.6, 0.78, -5.0], 'up', 'Email');
+    mkLabel('tree', [7.9, 2.76, -1.2], 'N E NE NW', 'Tree wall');
+    mkLabel('pledge', [7.9, 0.02, 3.95], 'S E SE SW', 'Pledgeboard', '/pledgeboard');
+    mkLabel('email', [6.6, 0.78, -5.0], 'N NE E NW', 'Email');
 }
 
 function setStatus(id, s) {
@@ -787,7 +865,11 @@ function setStatus(id, s) {
     }
     for (const m of p.leds) m.color.set(p.ledsDark ? P.screen : col);
     const L = LABELS.get(id);
-    if (L) { L.el.dataset.s = s; L.el.style.setProperty('--c', 'var(--tw-' + key + ')'); }
+    if (L) {
+        L.el.dataset.s = s;
+        L.el.style.setProperty('--c', 'var(--tw-' + key + ')');
+        L.line.style.setProperty('--c', 'var(--tw-' + key + ')');
+    }
     invalidate();
 }
 
@@ -803,6 +885,7 @@ function setBars(vals, ms = 700) {
     const bars = PARTS.hw.bars;
     tween(ms, (e) => { for (const k of HW_KEYS) bars[k].scale.y = Math.max(0.01, (from[k] + (HWV[k] - from[k]) * e) / 100 * 1.18); });
     for (const k of HW_KEYS) hwNums[k].textContent = to[k] === null ? 'n/a' : Math.round(to[k]) + '%';
+    queueLayout();
 }
 
 function applyLights() {
@@ -827,7 +910,6 @@ function refreshTheme() {
 const CANDIDATES = [[-24, 36], [-16, 42], [-10, 48]];
 const BASE_T = new THREE.Vector3(0.4, 0.4, -0.8);
 const fitPts = [];
-const EXT = {};
 let CAM = null;
 const _p = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3();
 function collectFitPts() {
@@ -890,20 +972,18 @@ function solve(az, el) {
     }
     return { d, t };
 }
+// the room each label needs around the scene: its first choice of side, at the size its text has now
 function measureExtents() {
-    const sr = stage.getBoundingClientRect();
-    for (const mode of ['normal', 'compact']) {
-        stage.classList.toggle('compact', mode === 'compact');
-        placeLabels();
-        const list = [];
-        for (const L of LABELS.values()) {
-            if (!L.el.getClientRects().length) continue;
-            const r = L.el.getBoundingClientRect();
-            const x = r.left - sr.left - L.x, y = r.top - sr.top - L.y;
-            list.push({ anchor: L.anchor.clone(), dx0: x, dy0: y, dx1: x + r.width, dy1: y + r.height });
-        }
-        EXT[mode] = list;
+    measureSizes();
+    const list = [];
+    for (const L of LABELS.values()) {
+        L.fw = L.on ? L.w : -1;
+        L.fh = L.on ? L.h : -1;
+        if (!L.on) continue;
+        const b = labelBox(L, L.dirs[0], 0, 0);
+        list.push({ anchor: L.anchor, dx0: b.l, dy0: b.t, dx1: b.r, dy1: b.b });
     }
+    return list;
 }
 function sizeStage() {
     const r = stage.getBoundingClientRect();
@@ -914,11 +994,8 @@ function sizeStage() {
     camera.updateProjectionMatrix();
     stage.classList.toggle('compact', W < 820);
 }
-let maxD = Infinity;
-function fit() {
-    sizeStage();
+function fit(ext) {
     const compact = W < 820;
-    const ext = EXT[compact ? 'compact' : 'normal'] || [];
     const pad = compact ? 5 : 9, padTop = pad + 16;
     let best = null;
     for (const [az, el] of CANDIDATES) {
@@ -938,15 +1015,7 @@ function fit() {
             pan(t, d, dx, dy);
             if (Math.abs(k - 1) < 0.004 && Math.abs(dx) < 0.75 && Math.abs(dy) < 0.75) break;
         }
-        // lifted labels may ask for more room than is fair: the scene never shrinks by more than a quarter for them
-        if (d > maxD) {
-            d = maxD;
-            place(az, el, d, t);
-            const U3 = unionBox(sceneBox(), ext);
-            const dy = Math.max((U3.y0 + U3.y1) / 2 - (padTop + (H - padTop - pad) / 2), U3.y1 - (H - pad));
-            pan(t, d, (U3.x0 + U3.x1) / 2 - W / 2, dy);
-        }
-        // on a tie (both capped) the higher view wins, it spreads the labels further apart
+        // on a tie the higher view wins, it spreads the labels further apart
         if (!best || d < best.d - 0.01 || (d <= best.d + 0.01 && el > best.el)) best = { az, el, d, t };
     }
     CAM = best;
@@ -1008,32 +1077,18 @@ collectFitPts();
 applyLights();
 for (const id of STATUS_IDS) setStatus(id, 'off');
 
-// the camera is fitted to the widest texts a label can get, so a new state or a new tablet name never moves the view
-const WIDE = 'M'.repeat(48);
+// the camera is fitted to the labels as they read now; a label that later grows a lot fits it again (see layout)
 function fitAll() {
-    const saved = [...LABELS.values()].map((L) => [L, L.t.textContent, L.e.textContent, L.s.textContent, L.el.hidden]);
-    const nums = HW_KEYS.map((k) => hwNums[k].textContent);
-    for (const L of LABELS.values()) {
-        L.el.hidden = false;
-        if (L.key === 'hw') continue;
-        if (/^t\d$/.test(L.key)) L.t.textContent = WIDE;
-        if (L.key === 'tree') L.e.textContent = '/3dTree';
-        L.s.textContent = WIDE;
-    }
-    for (const k of HW_KEYS) hwNums[k].textContent = '100%';
     sizeStage();
     if (!CAM) place(CANDIDATES[0][0], CANDIDATES[0][1], 40, BASE_T);
-    // first fit to the labels at their own places, then to the lifted labels; the lifts depend on the view, so two rounds
-    maxD = Infinity;
-    liftMode = 'off';
-    measureExtents();
-    fit();
-    maxD = CAM.d * 1.25;
-    liftMode = 'measure';
-    for (let round = 0; round < 2; round++) { measureExtents(); fit(); }
-    liftMode = 'on';
-    for (const [L, t, e, s, hidden] of saved) { L.t.textContent = t; L.e.textContent = e; L.s.textContent = s; L.el.hidden = hidden; }
-    HW_KEYS.forEach((k, i) => { hwNums[k].textContent = nums[i]; });
+    fit(measureExtents());
+    // when some label still finds no good place in that view, the camera steps back a little, at most three times
+    for (let n = 0; n < 3 && !arrange(); n++) {
+        CAM.d *= 1.06;
+        place(CAM.az, CAM.el, CAM.d, CAM.t);
+        controls.update();
+        for (const L of LABELS.values()) placeOne(L);
+    }
     placeLabels();
     invalidate();
 }
@@ -1085,8 +1140,8 @@ export function paint(model) {
         RAILS['t' + n].material.opacity = v && v.hidden ? 0.35 : 1;
     }
     cut(!!model.cut);
-    if (changed) queueDeclutter();
+    if (changed) queueLayout();
     invalidate();
 }
-export { setBars, refreshTheme };
+export { setBars, refreshTheme, setAvoid };
 // <Jun Kai end>

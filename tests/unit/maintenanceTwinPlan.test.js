@@ -104,14 +104,24 @@ test('a kiosk server that is down cuts its rails, and both screens it serves say
     assert.equal(down.cut, true);
     assert.deepEqual(down.parts.tree, { s: 'warn', em: '/3dTree', sub: 'Kiosk server down' });
     assert.deepEqual(down.parts.pledge, { s: 'warn', sub: 'Kiosk server down' });
-    // the open fault counts before System Health asks again
-    const fault = build({ o: overview({ kioskDown: { id: 7, since: new Date(NOW - 60000).toISOString() } }) });
-    assert.deepEqual(fault.parts.kiosk, { s: 'bad', sub: 'Fault open' });
-    assert.equal(fault.cut, true);
+    // with no check at all, the open fault is the only sign, so it cuts the rails too
+    const blind = build({ o: overview({ kioskDown: { id: 7, since: new Date(NOW - 60000).toISOString() } }), health: checks({ kiosk: null }) });
+    assert.deepEqual(blind.parts.kiosk, { s: 'bad', sub: 'Fault open' });
+    assert.equal(blind.cut, true);
     // never asked yet: graphite, and nothing is cut
     const unknown = build({ health: checks({ kiosk: null }) });
     assert.deepEqual(unknown.parts.kiosk, { s: 'off', sub: 'Not checked' });
     assert.equal(unknown.cut, false);
+});
+
+test('a kiosk server that is back keeps its fault open but no longer cuts the screens', () => {
+    // the fault closes itself only after the readings stay normal for a while, and the check already found the server
+    // running again, so both screens follow their own state, the same as on the map
+    const back = build({ o: overview({ kioskDown: { id: 7, since: new Date(NOW - 5 * 60000).toISOString() } }) });
+    assert.deepEqual(back.parts.kiosk, { s: 'bad', sub: 'Fault open' });
+    assert.equal(back.cut, false);
+    assert.deepEqual(back.parts.tree, { s: 'ok', em: '/3dTree', sub: 'Screen open' });
+    assert.deepEqual(back.parts.pledge, { s: 'off', sub: 'Shows the pledges' });
 });
 
 test('the stands show online tablets first in the server order, with the battery only when it is a real reading', () => {

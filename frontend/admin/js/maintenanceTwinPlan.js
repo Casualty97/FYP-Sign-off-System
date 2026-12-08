@@ -76,8 +76,8 @@ const maintenanceTwinPlan = (() => {
         return out;
     }
 
-    // The kiosk server on port 3003 serves the wall screens and the pledgeboard. System Health asks it once a minute,
-    // and the open "Kiosk server down" fault comes with every check, so it counts before System Health asks again.
+    // The kiosk server on port 3003 serves the wall screens and the pledgeboard. Its box follows the System Health check,
+    // and an open "Kiosk server down" fault turns it red with the same words as the map.
     function kioskServer(check, down) {
         let s = 'off', sub = 'Not checked';
         if (check && check.status === 'ok') { s = 'ok'; sub = 'Running'; }
@@ -118,7 +118,10 @@ const maintenanceTwinPlan = (() => {
         const n = nodes || {};
         const closed = !!(n.kiosk && n.kiosk.s === 'closed');
         const kiosk = kioskServer(checks.kiosk, !!(o && o.kioskDown));
-        const kioskBad = kiosk.s === 'bad';
+        // The rails to the screens are cut only while the kiosk server is really not running: the check found it down,
+        // or there is no check and its fault is open. The fault stays open for a while after the server is back, until
+        // the readings stay normal and it closes itself, and the screens work again in that time.
+        const kioskBad = checks.kiosk ? checks.kiosk.status === 'down' : kiosk.s === 'bad';
         const parts = Object.assign(stands(checks.tablets, closed, closedText(n.kiosk)), {
             admin: admin(n.admin, Array.isArray(chips) ? chips : [], failed),
             kiosk,
