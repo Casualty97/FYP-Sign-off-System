@@ -9,7 +9,7 @@
 - backend/features/maintenance/predict.js (the disk prediction: when the disk will be full and the range it most likely falls in) and backend/features/hardware/diskPoints.js (the used disk space of the last 30 days, one average an hour, read by the prediction and by the Hardware page's disk forecast)
 - database/migrations/015_maintenance_probe.sql (the table the database step writes its test row into) and 016_maintenance_checks.sql (the table that keeps every check for 8 days)
 - server.js mounts the routes at /api/admin/maintenance and starts the check after the anomaly detection starts. It also hands the anomaly detection a way to read the runs (runner.js pathInput), so the faults become incidents.
-- backend/features/aiops/detectors.js runs the fault rules as the detector "path", and frontend/admin/js/incidents.js shows the facts of a path incident on the System Health page
+- backend/features/aiops/detectors.js runs the fault rules as the detector "path", and frontend/admin/js/maintenanceIncidents.js shows a path incident in the fault panel and the incident file on this page
 - frontend/admin/js/maintenance.js (the Maintenance page and the status button in the header) and maintenanceVerdict.js (the words and colours worked out from the status route, with no page parts in it, so the unit tests can try every case)
 - frontend/admin/js/maintenanceIncidents.js (the fault panel, the "Done by itself" list, the week record in the band and the incident file)
 - frontend/admin/js/maintenanceTimeline.js (the timeline under the map and the disk prediction card in the right column)
