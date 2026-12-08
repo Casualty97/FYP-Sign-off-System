@@ -94,7 +94,9 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   list (`ACTIONS`: nothing yet, close heavy programs, restart the kiosk server, check MySQL, free disk space, run an
   archive, check the mail account, check the tablet, read the server log).
 - Evidence only: the incident's numbers (the last 12 values of its line, not the whole list), its timeline, and up to
-  three earlier incidents of the same detector that an admin marked Correct, with their resolve notes. That is how the
+  three earlier resolved incidents of the same detector that no admin marked False alarm or Not useful, with their
+  resolve notes (since 8 Dec 2026; before that only incidents marked Correct counted, and the Maintenance and
+  Diagnostics page has not offered a Correct answer since 7 Dec 2026). That is how the
   verdicts teach it ("LLM/AI training" of task-sheet point 3, without fine-tuning on a kiosk PC). No visitor records go
   in, and nothing leaves the PC.
 - It never runs anything: the step is a suggestion on the page. The answer is checked (an unknown step becomes "none",
@@ -122,8 +124,8 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
 - The page shows it: "Tuned to Low by your verdicts: 3 incidents in a row were marked False alarm or Not useful" under
   the detector in Settings, and "1 tuned by your verdicts" in the summary line (`tuned` on each detector in
   `GET /api/admin/aiops/status`, `learned` in `GET /api/admin/aiops/settings`).
-- Together with the advisor's use of the Correct incidents as examples, this is the "training" of task-sheet point 3:
-  it adapts to the admins' feedback without fine-tuning a model on the kiosk PC.
+- Together with the advisor's use of the earlier incidents that nobody marked wrong as examples, this is the
+  "training" of task-sheet point 3: it adapts to the admins' feedback without fine-tuning a model on the kiosk PC.
 - Health recorder: switching Anomaly detection off stops the comparisons and new incidents; the background health
   checks keep running, because the 24-hour history strips of System Health are built from them.
 
