@@ -62,6 +62,12 @@ export default [
     files: ['frontend/3dTree/**/*.js'],
     languageOptions: { sourceType: 'module', ecmaVersion: 2024 },
   },
+  // <Jun Kai start> The live twin on the Maintenance page is an ES module too; it imports the same three.js bundle.
+  {
+    files: ['frontend/admin/js/twin/*.js'],
+    languageOptions: { sourceType: 'module', ecmaVersion: 2024 },
+  },
+  // <Jun Kai end>
   {
     files: ['frontend/feedback/js/*.js'],
     languageOptions: { globals: sharedPageGlobals('frontend/feedback/js') },
