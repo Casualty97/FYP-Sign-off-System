@@ -8418,7 +8418,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .admin-content { min-height: calc(100vh - 78px); }
 
 /* sidebar: stays in view while a long page scrolls, and scrolls by itself when every group is unfolded */
-.sidebar { position: sticky; top: 14px; align-self: flex-start; flex-shrink: 0; box-sizing: border-box; width: 248px; max-height: calc(100vh - 106px); margin: 14px 0 14px 14px; padding: 14px 0 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.45) transparent; border: 1px solid var(--l3-edge); border-radius: 20px; background: var(--l3-nav); box-shadow: var(--l3-shadow); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
+/* no overscroll-behavior: contain, because Chrome then stops the mouse wheel over a sidebar that has little or nothing to scroll, and the page behind stays put */
+.sidebar { position: sticky; top: 14px; align-self: flex-start; flex-shrink: 0; box-sizing: border-box; width: 248px; max-height: calc(100vh - 106px); margin: 14px 0 14px 14px; padding: 14px 0 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.45) transparent; border: 1px solid var(--l3-edge); border-radius: 20px; background: var(--l3-nav); box-shadow: var(--l3-shadow); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
 .sidebar-section { margin-bottom: 4px; }
 .sidebar-section[hidden], .sidebar-section.nav-section-miss { display: none; }
 #main-section { margin-bottom: 8px; }
@@ -8475,8 +8476,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .nav-search-empty[hidden] { display: none; }
 
 @media (max-width: 1024px) {
-    /* above the page the sidebar never scrolls on its own, so the mouse wheel over it has to scroll the page */
-    .sidebar { position: static; align-self: stretch; width: auto; max-height: none; margin: 14px 14px 0; overscroll-behavior: auto; }
+    .sidebar { position: static; align-self: stretch; width: auto; max-height: none; margin: 14px 14px 0; }
 }
 /* a phone: the name and role leave the top bar (the avatar stays), so Logout fits inside the window */
 @media (max-width: 520px) {
