@@ -1,0 +1,138 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// What the live twin view of the Maintenance page shows. It turns the same data as the flat map (the visitor path
+// check, System Health, the open incidents and the wall screens) into one plain model, and twin/maintenanceTwin.js
+// only draws that model. The rules live here, apart from the 3D scene, so the unit tests can check each of them.
+const maintenanceTwinPlan = (() => {
+    // the map's states in the scene's words: green, amber, red, or graphite for no signal
+    const TONE = { ok: 'ok', warn: 'warn', fail: 'bad', idle: 'off', closed: 'off' };
+    const tone = (s) => TONE[s] || 'off';
+    const RANK = { off: 0, ok: 1, warn: 2, bad: 3 };
+    const worse = (a, b) => (RANK[b] > RANK[a] ? b : a);
+    // a wall screen counts as open while it asked for the leaves in the last 3 minutes (AWAY_MS in wallWatch.js)
+    const WALL_AWAY_MS = 3 * 60 * 1000;
+    const STANDS = 3;
+
+    // "40 s ago", "5 min ago", "3 h ago", "2 d ago"
+    function ago(seconds) {
+        const s = Math.max(0, Math.round(Number(seconds) || 0));
+        if (s < 90) return s + ' s ago';
+        if (s < 3600) return Math.floor(s / 60) + ' min ago';
+        if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+        return Math.floor(s / 86400) + ' d ago';
+    }
+
+    // a battery reading counts only as a whole number from 0 to 100
+    function battery(d) {
+        const b = d.battery_level;
+        if (b === null || b === undefined || b === '') return null;
+        const n = Number(b);
+        return Number.isInteger(n) && n >= 0 && n <= 100 ? n : null;
+    }
+
+    const part = (node) => ({ s: tone(node && node.s), sub: (node && node.line) || '' });
+
+    // "Closed now", or "Closed, opens 8:00 am" from the line of the map's Kiosk server box
+    function closedText(node) {
+        const line = node && node.line;
+        if (!line || line === 'Closed now') return 'Closed now';
+        return 'Closed, ' + line.charAt(0).toLowerCase() + line.slice(1);
+    }
+
+    // The three stands show the tablets that report, online ones first, in the server's order (by name), so a name never
+    // jumps between stands. A stand with no tablet keeps its place, faded. While the kiosk is closed a tablet may be
+    // switched off, so every stand turns graphite then.
+    function stands(check, closed, closedSub) {
+        const out = {};
+        const devices = check && check.detail && Array.isArray(check.detail.devices) ? check.detail.devices.filter((d) => d && typeof d === 'object') : [];
+        const list = devices.slice().sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
+        for (let i = 0; i < STANDS; i++) {
+            const key = 't' + (i + 1), d = list[i];
+            if (!d) { out[key] = { s: 'off', title: 'Tablet ' + (i + 1), em: '', sub: '', hidden: true }; continue; }
+            const v = { s: 'ok', title: String(d.name || d.label || d.device_id || 'Tablet ' + (i + 1)), em: '', sub: '', hidden: false };
+            const b = battery(d), secs = d.seconds_ago === null || d.seconds_ago === undefined ? NaN : Number(d.seconds_ago);
+            if (closed) Object.assign(v, { s: 'off', sub: closedSub });
+            else if (d.online) v.sub = b === null ? 'Online' : 'Online · ' + b + '%' + (d.charging === true || Number(d.charging) === 1 ? ' charging' : '');
+            // amber like the map's "None online": the server cannot tell a fault from a tablet that was switched off
+            else Object.assign(v, { s: 'warn', sub: Number.isFinite(secs) ? 'Last seen ' + ago(secs) : 'Offline' });
+            out[key] = v;
+        }
+        if (!list.length) out.t1 = { s: 'off', title: 'Tablets', em: '', sub: check ? 'No tablet has reported yet' : 'Not checked', hidden: false };
+        if (list.length > STANDS) out['t' + STANDS].em = '+' + (list.length - STANDS) + ' more';
+        return out;
+    }
+
+    // Step 1 asks this server for the start screen, so a failed step 1 shows on the admin server. When the page cannot
+    // read the check at all, the admin server is the one not answering.
+    function admin(node, chips, failed) {
+        if (failed) return { s: 'bad', sub: 'Not answering' };
+        const out = part(node);
+        const start = chips.find((c) => c && c.key === 'start');
+        if (start && (start.s === 'fail' || start.s === 'warn')) {
+            const st = maintenanceVerdict.STEP.start;
+            out.s = worse(out.s, start.s === 'fail' ? 'bad' : 'warn');
+            out.sub = 'Start screen: ' + (start.s === 'fail' ? st.down : st.look);
+        }
+        return out;
+    }
+
+    // The kiosk server on port 3003 serves the wall screens and the pledgeboard. System Health asks it once a minute,
+    // and the open "Kiosk server down" fault comes with every check, so it counts before System Health asks again.
+    function kioskServer(check, down) {
+        let s = 'off', sub = 'Not checked';
+        if (check && check.status === 'ok') { s = 'ok'; sub = 'Running'; }
+        else if (check && check.status === 'down') { s = 'bad'; sub = 'Not running'; }
+        else if (check && check.status === 'warn') { s = 'warn'; sub = 'Needs a look'; }
+        if (down && s !== 'bad') { s = 'bad'; sub = 'Fault open'; }
+        return { s, sub };
+    }
+
+    // the wall whose screen asked for the leaves last, when the setting of the walls is not known
+    function fresher(walls) {
+        const at = (kind) => { const w = walls && walls[kind]; const ms = w ? Date.parse(w.last_load_at) : NaN; return Number.isFinite(ms) ? ms : -1; };
+        const a = at('2d'), b = at('3d');
+        if (a < 0 && b < 0) return '';
+        return b > a ? '3d' : '2d';
+    }
+
+    // Only one tree can open on the walls (Display 2D/3D Tree), so the label names that page and follows its screen.
+    function wall(node, walls, display, loaded, now, kioskBad) {
+        const kind = display === '2d' || display === '3d' ? display : fresher(walls);
+        const em = kind === '3d' ? '/3dTree' : '/tree';
+        if (kioskBad) return { s: 'warn', em, sub: 'Kiosk server down' };
+        if (node && (node.s === 'warn' || node.s === 'fail')) return { s: tone(node.s), em, sub: node.line || '' };
+        if (!loaded) return { s: 'off', em, sub: 'Checking the wall screens…' };
+        const screen = kind && walls ? walls[kind] : null;
+        const last = screen ? Date.parse(screen.last_load_at) : NaN;
+        if (Number.isFinite(last) && now - last <= WALL_AWAY_MS) return { s: 'ok', em, sub: 'Screen open' };
+        if (Number.isFinite(last)) return { s: 'off', em, sub: 'No screen since ' + maintenanceVerdict.when(last, now) };
+        return { s: 'off', em, sub: 'No screen seen yet' };
+    }
+
+    // o: the overview (null when it could not be read), nodes: the map's boxes after the open incidents coloured them,
+    // chips: the step chips, health: the System Health checks, walls and display: from the Recent feedback card,
+    // now: the server's clock
+    function model({ o = null, nodes = {}, chips = [], health = null, walls = null, display = '', wallsLoaded = false, now = Date.now(), failed = false } = {}) {
+        const checks = {};
+        (Array.isArray(health) ? health : []).forEach((c) => { if (c && c.key) checks[c.key] = c; });
+        const n = nodes || {};
+        const closed = !!(n.kiosk && n.kiosk.s === 'closed');
+        const kiosk = kioskServer(checks.kiosk, !!(o && o.kioskDown));
+        const kioskBad = kiosk.s === 'bad';
+        const parts = Object.assign(stands(checks.tablets, closed, closedText(n.kiosk)), {
+            admin: admin(n.admin, Array.isArray(chips) ? chips : [], failed),
+            kiosk,
+            db: Object.assign(part(n.database), { em: 'MySQL' }),
+            ai: part(n.ai),
+            archive: part(n.archive),
+            email: part(n.email),
+            // both screens come from the kiosk server, so they cannot load while it is down
+            pledge: kioskBad ? { s: 'warn', sub: 'Kiosk server down' } : part(n.pledge),
+            tree: wall(n.tree, walls, display, wallsLoaded, now, kioskBad)
+        });
+        return { parts, cut: kioskBad };
+    }
+
+    return { model, ago, WALL_AWAY_MS };
+})();
+// <Jun Kai end>
