@@ -11,7 +11,7 @@ const router = express.Router();
 const feed = twinFeed.createTwinFeed();
 
 // GET /api/admin/twin/traces?limit=50  the newest submissions of the past 7 days, newest first, with when each kind of
-// wall screen started being watched and last loaded the leaves
+// wall screen started being watched and last loaded the leaves, and which tree the walls are set to show
 router.get('/traces', auth.requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store'); // always fresh, and never kept by the browser after the admin signs out
     try {

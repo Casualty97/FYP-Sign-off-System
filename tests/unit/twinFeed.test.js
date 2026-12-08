@@ -74,20 +74,31 @@ test('the number of submissions asked for is kept between 1 and the most, and an
     for (const odd of ['abc', '-5', '2.5', '12345', ['1', '2'], '', ' 7']) assert.equal(listLimit(odd), LIST_DEFAULT, String(odd));
 });
 
-test('the recent submissions come with each kind of wall screen and the server time', async () => {
+test('the recent submissions come with each kind of wall screen, the tree the walls show and the server time', async () => {
     const asked = [];
     const run = async (sql, params) => {
         asked.push({ sql, params });
         if (/FROM twin_wall_screens/.test(sql)) return [{ kind: '3d', watching_since: 'w', last_load_at: 'l' }, { kind: 'odd', watching_since: 1, last_load_at: 2 }];
         return [{ id: 7, outcome: 'saved' }];
     };
-    const result = await recent('5', { run, now: () => Date.parse('2026-12-08T10:00:00.000Z') });
+    const result = await recent('5', { run, now: () => Date.parse('2026-12-08T10:00:00.000Z'), display: () => '3d' });
     assert.deepEqual(result, {
         at: '2026-12-08T10:00:00.000Z',
         traces: [{ id: 7, outcome: 'saved' }],
-        walls: { '2d': null, '3d': { watching_since: 'w', last_load_at: 'l' } }
+        walls: { '2d': null, '3d': { watching_since: 'w', last_load_at: 'l' } },
+        display: '3d'
     });
     assert.deepEqual(asked.find((q) => /FROM submission_traces/.test(q.sql)).params, [5]);
+});
+
+test('the tree the walls show is null when the setting cannot be read or holds something else', async () => {
+    const run = async () => [];
+    assert.equal((await recent('5', { run, display: () => '2d' })).display, '2d');
+    assert.equal((await recent('5', { run, display: () => 'odd' })).display, null);
+    assert.equal((await recent('5', { run, display: () => undefined })).display, null);
+    const broken = await recent('5', { run, display: () => { throw new Error('the settings file could not be read'); } });
+    assert.equal(broken.display, null);
+    assert.deepEqual(broken.walls, { '2d': null, '3d': null });
 });
 
 test('a page is told "traces" once when the submissions change, and nothing when nothing changed', async () => {
@@ -264,6 +275,7 @@ test('a signed in page gets the recent submissions, and a clear error when the d
         assert.deepEqual(body.traces, [{ id: 3, feedback_id: 41, outcome: 'saved', wall2d_ms: 812 }]);
         assert.equal(body.walls['2d'].last_load_at, '2026-12-08T09:59:50.000Z');
         assert.equal(body.walls['3d'], null);
+        assert.ok([null, '2d', '3d'].includes(body.display), String(body.display));
         assert.ok(!Number.isNaN(Date.parse(body.at)));
         assert.deepEqual(queries.find((q) => /FROM submission_traces/.test(q.sql)).params, [10]);
 

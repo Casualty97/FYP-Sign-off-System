@@ -69,15 +69,30 @@ function listLimit(asked) {
     return Math.min(LIST_MAX, Math.max(1, Number(asked)));
 }
 
-// The newest submissions, the wall screens' state and the server's time (the page works out how long ago things were
-// from it, not from the clock of the computer it runs on). run is swapped in by the tests.
-async function recent(asked, { run = query, now = Date.now } = {}) {
+// Which tree the wall screens are set to show now ('2d' or '3d', chosen in Digital Tree Adjustment > Display 2D/3D
+// Tree), so the page can say why the other wall gets no times. Only one tree's page opens on the walls, because the
+// other address sends the screen to the chosen one. null when the setting cannot be read.
+const chosenTree = () => require('../parameters/treeDisplay').activeTreeDisplayMode();
+
+function readDisplay(read) {
+    try {
+        const mode = read();
+        return mode === '2d' || mode === '3d' ? mode : null;
+    } catch {
+        return null;
+    }
+}
+
+// The newest submissions, the wall screens' state, the tree the walls show and the server's time (the page works out
+// how long ago things were from it, not from the clock of the computer it runs on). run and display are swapped in by
+// the tests.
+async function recent(asked, { run = query, now = Date.now, display = chosenTree } = {}) {
     const [traces, screens] = await Promise.all([run(LIST_SQL, [listLimit(asked)]), run(WALLS_SQL)]);
     const walls = { '2d': null, '3d': null };
     for (const screen of screens) {
         if (screen.kind === '2d' || screen.kind === '3d') walls[screen.kind] = { watching_since: screen.watching_since, last_load_at: screen.last_load_at };
     }
-    return { at: new Date(now()).toISOString(), traces, walls };
+    return { at: new Date(now()).toISOString(), traces, walls, display: readDisplay(display) };
 }
 
 async function readFingerprint() {
