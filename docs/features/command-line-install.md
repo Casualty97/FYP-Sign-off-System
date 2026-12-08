@@ -146,20 +146,38 @@ when that ends by itself.
 
 Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
 
-1. Stop the kiosk servers of this folder (only node.exe whose command line is inside it, never every node.exe).
-2. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
+1. Check the running version: the start screen, the database and the feedback questions, the way a visitor uses
+   them (`update-check.js before`, run with the old version's own Node.js). Skipped when the old version does not
+   answer on its port, or with `-NoStart`.
+2. Stop the kiosk servers of this folder (only node.exe whose command line is inside it, never every node.exe).
+3. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
    (the last five are kept).
-3. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
-4. The new build unpacked into `app.new`, then the app's data moved into it: `backend\.env`, `backend\data`,
+4. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
+5. The new build unpacked into `app.new`, then the app's data moved into it: `backend\.env`, `backend\data`,
    `backend\certs`, `backend\cache`, `uploads`, `logs`, the downloaded AI model, and pictures uploaded on the admin
    page (every file in `assets` that the old build did not ship, from its `.shipped-assets.txt`).
-5. The new database changes (`setup.js install` never drops a table).
-6. Swap: `app` becomes `app.old`, `app.new` becomes `app`; start and wait for the admin page.
-7. Delete `app.old`.
+6. The new database changes (`setup.js install` never drops a table).
+7. Swap: `app` becomes `app.old`, `app.new` becomes `app`; start and wait for the admin page.
+8. Check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
+   one more try puts the previous version back. A step that failed in step 1 too, or that the check could not run,
+   keeps the new version with a note, because the update did not break it.
+9. Delete `app.old`.
 
 If a step fails, the previous build comes back: the swap is undone, the data is moved back, and if the database
 changed, the backup is loaded back. A run that stopped half way (power cut) is finished first by the next
 `install.cmd`.
+
+Every update is written to `backend\data\update-checks.json` (the last 20, kept or put back, with the result of the
+check). A put back also leaves a record in `backend\data\update-putbacks.json`. The next check of the anomaly
+detection files it as a warning that is already over, so Maintenance and Diagnostics shows when the update ran, why
+the previous version came back and whether the database was restored. Like the other saved incidents, it is only
+filed while Anomaly detection and its Services down or slow detector are on.
+
+The nightly update (`-OnlyNewer -NonInteractive`, which the automatic update task below uses) does not try a build
+again when that build was put back after its database changes had started, because it would most likely fail the
+same way every night. It ends with exit code 0 and says why. A newer build is tried as usual, and `update.cmd`
+still tries the same build by hand. To rehearse a put back on a test PC, set `KIOSK_INSTALL_TEST_FAIL=check` before
+the update: the check then finds the new start screen down.
 
 ## Uninstall
 
@@ -191,6 +209,7 @@ tables, the old encryption key instead of a new one, and the admin accounts of t
 | a log of every run, never with a password or key | `data\logs` (before the folder exists: `%TEMP%\rp-xperience-kiosk`) |
 | dry run, `-DryRun` | prints the steps, changes nothing |
 | rollback | fresh install: undo in reverse; update: previous build and database back |
+| update check | the new version must pass the visitor path steps that the old version passed, or the old version comes back (steps 1 and 8 of the update) |
 | version check | build number, database changes, MySQL version |
 | backup before every update | `data\backups` |
 | one run at a time | a system wide lock |
@@ -221,14 +240,16 @@ build may be needed again.
 ## Tests
 
 CI job `package` (Windows runner): builds the package, runs `tests/install/kiosk-data.test.ps1` (the passphrase
-lock) and `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, and that every command
-the scripts call exists), then `tests/install/package-flow.ps1`: the one command install from a download, the MySQL
-service stopped and started again, a repair through the package's `install.cmd`, an update through its `update.cmd`
-with a "Restart application" window open, two failed updates that must put everything back, a refused older
-package, the installed `update.cmd` with another source, an export, an uninstall that keeps the data, a reinstall
-cut off half way and then finished, a full uninstall, a laptop install that loads the exported data, and a failed
-fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks that the zip
-holds the AI model. Unit tests: `tests/unit/installPackage.test.js`.
+lock) and `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a
+put back build, and that every command the scripts call exists), then `tests/install/package-flow.ps1`: the one
+command install from a download, the MySQL service stopped and started again, a repair through the package's
+`install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
+that must put everything back (the third fails the update check), a nightly run that does not try that build again,
+a refused older package, the installed `update.cmd` with another source, an export, an uninstall that keeps the
+data, a reinstall cut off half way and then finished, a full uninstall, a laptop install that loads the exported
+data, and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
+that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`, and `tests/unit/updateCheck.test.js`
+for the update check (the steps, the decision and the files it keeps).
 
 Not covered by CI (the runner is already an administrator and has the Visual C++ runtime): the real Windows prompt,
 answered by a different administrator account while a standard user installs, the questions when `install.cmd` is
