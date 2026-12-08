@@ -198,4 +198,56 @@ test('how long ago a tablet reported reads in plain units', () => {
     const cases = [[0, '0 s ago'], [89, '89 s ago'], [90, '1 min ago'], [3599, '59 min ago'], [3600, '1 h ago'], [86400, '1 d ago'], [-5, '0 s ago'], ['x', '0 s ago']];
     for (const [secs, text] of cases) assert.equal(plan.ago(secs), text);
 });
+
+// one new feedback as the Recent feedback card hands it over: the line, the gate and the save, then how it ended
+function item(id, { server = 'main', at = NOW - 2000, line = 1, gate = 0, save = 38, end = { kind: 'ok', saved: true, text: 'Saved · 41 ms' } } = {}) {
+    const stage = (name, ms) => ({ ms, text: ms === null ? name : name + ' · ' + ms + ' ms' });
+    return { id, server, receivedAt: at, stages: [stage('Line of saves', line), stage('Save gate', gate), stage('Save', save)], end };
+}
+const dots = (items, busy) => plan.signoffs(items, { now: NOW, busy });
+
+test('a new feedback runs from the server that took it to the database, with no waits on a quiet server', () => {
+    const [main] = dots([item(7)]);
+    assert.deepEqual(main, {
+        id: '7', from: 'admin', slot: 0, delay: 0,
+        steps: [{ move: true, ms: 900, text: 'Save · 38 ms' }],
+        end: { at: 'db', tone: 'ok', text: 'Saved · 41 ms' }
+    });
+    assert.equal(dots([item(8, { server: 'kiosk' })])[0].from, 'kiosk');
+});
+
+test('a wait is drawn only when it was long enough to matter, slowed down inside its limits', () => {
+    const steps = (line, gate, save) => dots([item(1, { line, gate, save })])[0].steps.map((s) => [s.move, s.ms]);
+    assert.deepEqual(steps(19, 0, 38), [[true, 900]]);
+    assert.deepEqual(steps(20, 0, 38), [[false, 450], [true, 900]]);
+    assert.deepEqual(steps(120, 5000, 150), [[false, 960], [false, 2000], [true, 1200]]);
+    assert.deepEqual(steps(0, 0, 900), [[true, 2600]]);
+});
+
+test('only a save that went through runs to the database', () => {
+    const one = (end, save) => dots([item(1, { save, end })])[0];
+    const limit = one({ kind: 'person', saved: false, text: 'Daily limit' }, 30);
+    assert.deepEqual(limit.steps, [{ move: false, ms: 450, text: 'Save · 30 ms' }]);
+    assert.deepEqual(limit.end, { at: 'server', tone: 'warn', text: 'Daily limit' });
+    assert.deepEqual(one({ kind: 'bad', saved: false, text: 'Error' }, null).end, { at: 'server', tone: 'bad', text: 'Error' });
+    assert.deepEqual(one({ kind: 'person', saved: null, text: 'Left early' }, 12).steps, []);
+    assert.equal(one({ kind: 'ok', saved: true, text: 'Saved' }, null).end.at, 'server');
+    assert.deepEqual(one({}, 5).end, { at: 'server', tone: 'off', text: 'Not known' });
+});
+
+test('only feedback from the last minute is replayed, at most the newest three, oldest first', () => {
+    const list = [item(1, { at: NOW - 61000 }), item(2, { at: NOW - 5000 }), item(3, { at: NOW - 1000 }), item(4, { at: NOW - 3000 }), item(5, { at: NOW - 4000 }), item(6, { at: NaN })];
+    const got = dots(list);
+    assert.deepEqual(got.map((d) => [d.id, d.slot, d.delay]), [['5', 0, 0], ['4', 1, 400], ['3', 2, 800]]);
+    assert.deepEqual(dots([]), []);
+    assert.deepEqual(plan.signoffs(null, { now: NOW }), []);
+});
+
+test('a new dot takes a free slot first, then the one whose dot started longest ago', () => {
+    const slots = (busy, n) => dots([1, 2, 3].slice(0, n).map((id) => item(id)), busy).map((d) => d.slot);
+    assert.deepEqual(slots([null, null, null], 3), [0, 1, 2]);
+    assert.deepEqual(slots([100, null, 50], 3), [1, 2, 0]);
+    assert.deepEqual(slots([100, 300, 200], 1), [0]);
+    assert.deepEqual(slots(undefined, 2), [0, 1]);
+});
 // <Jun Kai end>

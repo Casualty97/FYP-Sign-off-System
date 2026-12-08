@@ -140,6 +140,22 @@ function rfRow(t) {
         + '</button>';
 }
 
+// the new feedback as plain data for the live twin's dots (maintenanceTwinPlan.signoffs picks and times them): the
+// server that took it, when it arrived, the line, the gate and the save with their real times, and how it ended
+function rfDotItems(ids) {
+    return ids.map((id) => rf.traces.get(id)).filter(Boolean).map((t) => {
+        const o = rfOutcome(t), total = rfTotal(t);
+        return {
+            id: String(t.id), server: t.server, receivedAt: miMs(t.received_at),
+            stages: RF_STAGES.slice(0, 3).map(([, field, name]) => {
+                const ms = rfMs(t[field]);
+                return { ms, text: ms === null ? name : name + ' · ' + rfDur(ms) };
+            }),
+            end: { kind: o.kind, saved: o.saved, text: o.saved === true && total !== null ? o.pill + ' · ' + rfDur(total) : o.pill }
+        };
+    });
+}
+
 function rfPaint() {
     rfPaintLive();
     // the live twin's tree wall follows the wall screens that came with the list
@@ -160,6 +176,8 @@ function rfPaint() {
         const row = list.querySelector('[data-trace="' + CSS.escape(id) + '"]');
         if (row) row.classList.add('is-new');
     });
+    // each new feedback also runs as a dot in the live twin, and a click on its chip opens the same journey
+    if (rf.fresh.length && typeof mtTwinSignoffs === 'function') mtTwinSignoffs(rfDotItems(rf.fresh));
     rf.fresh = [];
     rfPaintSheet();
 }
