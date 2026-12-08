@@ -99,6 +99,82 @@ function outageAnomaly(record) {
     };
 }
 
+// A restart of the admin server by startAll.js (core/starter.js), handed over by the run log through
+// starterRestarts.js, as a services:restarted:admin anomaly that is already over. record: { since, until, code, signal,
+// attempts, stop, held }, times in ms; held: the admin server was still running a minute after that start
+const RESTART_FINGERPRINT = 'services:restarted:admin';
+
+function restartAnomaly(record) {
+    const { since, until } = record;
+    const seconds = Math.max(0, Math.round((until - since) / 1000));
+    const attempts = Math.max(1, count(record.attempts));
+    const code = Number.isInteger(record.code) ? record.code : null;
+    const signal = typeof record.signal === 'string' && record.signal ? record.signal.slice(0, 12) : null;
+    const how = signal ? `signal ${signal}` : code !== null ? `exit code ${code}` : 'no exit code';
+    const held = record.held === true;
+    const stop = String(record.stop || '').trim().slice(0, 300);
+    const parts = [
+        `The admin server stopped by itself at ${clock(since)} Singapore time (${how}).`,
+        `startAll.js started it again ${plural(seconds, 'second')} later${attempts > 1 ? `, after ${attempts} tries` : ''}. In that time the tablets could not reach it, so visitors could not give feedback, and the admin pages and the health checks were not available.`,
+        held
+            ? 'The admin server was still running a minute after that start, so the restart worked.'
+            : 'It stopped again before a check could see it running for a minute, so this restart is not counted as a fix.'
+    ];
+    if (stop) parts.push(`How it stopped: ${stop}`);
+    return {
+        detector: 'services', kind: 'restarted', subject: 'admin', fingerprint: RESTART_FINGERPRINT, severity: 'warn',
+        title: held ? 'Admin server stopped and was started again by itself' : 'Admin server stopped, and its restart did not last',
+        explanation: parts.join(' '),
+        evidence: {
+            metric: 'admin', status: 'restarted', since: iso(since), until: iso(until), seconds, value: seconds, unit: 'seconds',
+            code, signal, attempts, held, summary: stop
+        }
+    };
+}
+
+// An update that the installer put back (Install-Kiosk.ps1), handed over through updatePutBacks.js, as a
+// services:put-back:update anomaly that is already over. record: { since, until, from, to, check, summary, reason,
+// tried, restored }, times in ms; check: what update-check.js found, where regression means the new version failed a
+// visitor path step that worked before the update; tried: the database changes had started
+const PUTBACK_FINGERPRINT = 'services:put-back:update';
+
+function putBackAnomaly(record) {
+    const { since, until } = record;
+    const minutes = Math.max(1, Math.round((until - since) / 60000));
+    const name = (value) => (value ? `build ${String(value).slice(0, 20)}` : null);
+    const from = name(record.from) || 'the previous build';
+    const to = name(record.to) || 'the new build';
+    const regression = record.check === 'regression';
+    const tried = record.tried === true;
+    const restored = record.restored === true;
+    const summary = String(record.summary || '').trim().replace(/\.$/, '').slice(0, 600);
+    const reason = String(record.reason || '').trim().replace(/\.$/, '').slice(0, 300);
+    const parts = [
+        `An update from ${from} to ${to} started at ${clock(since)} Singapore time.`,
+        regression
+            ? `The new version failed a visitor path step that worked before the update, so the installer put ${from} back at ${clock(until)}.`
+            : `The update did not finish, so the installer put ${from} back at ${clock(until)}.`
+    ];
+    if (regression && summary) parts.push(`${summary}.`);
+    else if (!regression && reason) parts.push(`What stopped it: ${reason}.`);
+    if (restored) parts.push('The database changes of the update were undone from the backup taken before it.');
+    else if (tried) parts.push('The database was not changed.');
+    parts.push('The kiosk was stopped while the update ran, so visitors could not give feedback in that time.');
+    parts.push(tried
+        ? `The nightly update (when it is on) does not try ${to} again. Run update.cmd on the server PC to try it by hand, or wait for a newer build.`
+        : 'The nightly update (when it is on) tries it again.');
+    return {
+        detector: 'services', kind: 'put-back', subject: 'update', fingerprint: PUTBACK_FINGERPRINT, severity: 'warn',
+        title: regression ? `Update to ${to} failed its check and was put back` : `Update to ${to} failed and was put back`,
+        explanation: parts.join(' '),
+        evidence: {
+            metric: 'update', status: 'put-back', since: iso(since), until: iso(until), minutes,
+            from: record.from ? String(record.from).slice(0, 20) : null, to: record.to ? String(record.to).slice(0, 20) : null,
+            check: typeof record.check === 'string' ? record.check.slice(0, 20) : null, tried, restored
+        }
+    };
+}
+
 // store: memoryStore() or sqlStore(db); settings() is read on every tick; load() builds the detectors' input;
 // audit(action, by, id) is the caller's logAudit; detect and settings default to the aiops modules, loaded on first use
 function createEngine({ store, detect, now = () => new Date(), settings, load, audit = () => {} } = {}) {
@@ -356,13 +432,65 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return id;
     }
 
-    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, quiet: quietList };
+    // startAll.js started the admin server again (starterRestarts.js): one incident that is already over, opened when the
+    // server ended and resolved when the new run was up. The same restart is never written twice. One closed within the
+    // cooldown opens and closes again, unless it was marked a false alarm (the same episode rule as a tick)
+    async function recordRestart(record) {
+        if (!record || typeof record !== 'object') return null;
+        const since = Number(record.since);
+        const until = Number(record.until);
+        if (!record.since || !record.until || !Number.isFinite(since) || !Number.isFinite(until) || until < since) return null;
+        const anomaly = restartAnomaly({ ...record, since, until });
+        const sinceAt = iso(since);
+        const untilAt = iso(until);
+        const facts = { severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: untilAt };
+        const closed = { status: 'resolved', resolved_at: untilAt, resolved_by: 'auto', resolve_note: null };
+        const back = { auto: true, reason: 'starter-restart' };
+        const cooldownMs = minutesToMs((readSettings() || {}).cooldownMinutes, 30);
+        const earlier = await store.findResolvedSince(RESTART_FINGERPRINT, since - cooldownMs);
+        // written already: the server stopped after the incident was saved but before starterRestarts.js heard about it
+        if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
+        if (earlier && cooldownMs > 0 && earlier.verdict !== 'false-alarm') {
+            await store.update(earlier.id, { ...facts, ...closed, occurrences: (Number(earlier.occurrences) || 1) + 1, acknowledged_at: null, acknowledged_by: null });
+            await store.addEvent(earlier.id, 'reopened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
+            await store.addEvent(earlier.id, 'resolved', back, untilAt);
+            return earlier.id;
+        }
+        const id = await store.insert({ ...EMPTY_ROW, ...anomaly, ...facts, ...closed, opened_at: sinceAt, occurrences: 1 });
+        await store.addEvent(id, 'opened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
+        await store.addEvent(id, 'resolved', back, untilAt);
+        return id;
+    }
+
+    // the installer put an update back (updatePutBacks.js): one incident that is already over, opened when the update
+    // started and resolved when the previous version was back. Every put back is its own incident, because each one is
+    // a separate try of an update, and the same put back is never written twice
+    async function recordPutBack(record) {
+        if (!record || typeof record !== 'object') return null;
+        const since = Number(record.since);
+        const until = Number(record.until);
+        if (!record.since || !record.until || !Number.isFinite(since) || !Number.isFinite(until) || until < since) return null;
+        const anomaly = putBackAnomaly({ ...record, since, until });
+        const sinceAt = iso(since);
+        const untilAt = iso(until);
+        // written already: the server stopped after the incident was saved but before updatePutBacks.js heard about it
+        const earlier = await store.findResolvedSince(PUTBACK_FINGERPRINT, since);
+        if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
+        const closed = { status: 'resolved', resolved_at: untilAt, resolved_by: 'auto', resolve_note: null };
+        const id = await store.insert({ ...EMPTY_ROW, ...anomaly, ...closed, last_seen_at: untilAt, opened_at: sinceAt, occurrences: 1 });
+        await store.addEvent(id, 'opened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
+        await store.addEvent(id, 'resolved', { auto: true, reason: 'update-put-back' }, untilAt);
+        return id;
+    }
+
+    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, recordRestart, recordPutBack, quiet: quietList };
 }
 
 // Both stores: insert(incident) -> id, update(id, fields) -> boolean, get(id), list({ status: 'open' | 'resolved' | 'all',
 // limit }), listOpen(), findResolvedSince(fingerprint, sinceMs), listQuiet(sinceMs) (resolved false alarms seen since,
 // newest first), addEvent(id, type, detail, at) -> id, events(id),
-// examples(detector, limit, exceptId) (resolved, marked correct, newest first), latestEvents(ids, type) -> { id: event },
+// examples(detector, limit, exceptId) (resolved, no verdict or Correct, newest first: since 7 Dec 2026 the page only
+// offers False alarm, so "not marked wrong" stands in for Correct), latestEvents(ids, type) -> { id: event },
 // verdicts(detector, sinceMs) -> [{ verdict, verdict_at }] newest first, deleteByFingerprintPrefix(prefix) -> count,
 // countByFingerprintPrefix(prefix) -> count, prune(beforeMs) -> count. Test incidents (fingerprint "test:...", or the
 // detector 'test' of before 17 Nov 2026) never count for examples() and verdicts(), so they never teach the advisor or tune a detector. Dates in can be Dates or ISO strings; dates out are ISO strings; evidence and detail are objects.
@@ -427,7 +555,7 @@ function memoryStore() {
             return events.filter((event) => event.incident_id === idOf(id)).sort((a, b) => ms(a.at) - ms(b.at) || a.id - b.id).map(copy);
         },
         async examples(detector, limit = 3, exceptId = null) {
-            return incidents.filter((row) => row.detector === detector && row.verdict === 'correct' && row.status === 'resolved' && row.id !== idOf(exceptId) && !isTest(row))
+            return incidents.filter((row) => row.detector === detector && (row.verdict === null || row.verdict === 'correct') && row.status === 'resolved' && row.id !== idOf(exceptId) && !isTest(row))
                 .sort(byResolved).slice(0, limit).map(copy);
         },
         async verdicts(detector, sinceMs) {
@@ -544,7 +672,7 @@ function sqlStore(db) {
             return (await all('SELECT id, incident_id, at, type, detail FROM incident_events WHERE incident_id = ? ORDER BY at ASC, id ASC', [incidentId])).map(fromEvent);
         },
         async examples(detector, limit = 3, exceptId = null) {
-            const rows = await all("SELECT * FROM incidents WHERE detector = ? AND verdict = 'correct' AND status = 'resolved' AND id <> ? AND fingerprint NOT LIKE ? ORDER BY resolved_at DESC, id DESC LIMIT ?",
+            const rows = await all("SELECT * FROM incidents WHERE detector = ? AND (verdict IS NULL OR verdict = 'correct') AND status = 'resolved' AND id <> ? AND fingerprint NOT LIKE ? ORDER BY resolved_at DESC, id DESC LIMIT ?",
                 [String(detector || ''), idOf(exceptId) || 0, `${TEST_PREFIX}%`, Math.max(1, Math.min(10, Number(limit) || 3))]);
             return rows.map(fromRow);
         },
@@ -582,5 +710,5 @@ function sqlStore(db) {
     };
 }
 
-module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, LIST_LIMIT, LIST_MAX };
+module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, LIST_LIMIT, LIST_MAX };
 // <Jun Kai end>

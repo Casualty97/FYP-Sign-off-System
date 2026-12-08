@@ -70,7 +70,7 @@ const incidentIsOpen = (incident) => incident.status === 'open' || incident.stat
 const incidentMs = (iso) => { const t = new Date(iso || '').getTime(); return Number.isNaN(t) ? null : t; };
 const incidentDetectorOn = (d) => d.enabled !== false && d.state !== 'off';
 const incidentFind = (id) => incidentsList.find((i) => String(i.id) === String(id)) || null;
-// the incidents are the bottom part of the Maintenance & Diagnostics page
+// the incidents show on the Maintenance & Diagnostics page
 const incidentsPageOpen = () => { const page = document.getElementById('maintenance-page'); return !!(page && page.classList.contains('active')); };
 
 // ---- words and numbers ----
@@ -539,8 +539,8 @@ function openIncidentsPage(id) {
     if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 
-// The count in the sidebar: the incidents that need a look (the same number as the chip on the page), red while one of
-// them is critical. Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
+// The count in the sidebar: the incidents that need a look, red while one of them is critical.
+// Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
 function renderIncidentsBadge(status) {
     const badge = document.getElementById('incidents-nav-badge');
     if (!badge || !status) return;
@@ -774,8 +774,15 @@ function incidentsSettingsStatus(text, tone) {
     help.textContent = text;
     help.classList.toggle('is-error', tone === 'error');
     help.classList.toggle('is-dirty', tone === 'dirty');
+    help.classList.toggle('is-saved', tone === 'saved');
     if (tone === 'error') help.setAttribute('role', 'alert');
     else help.setAttribute('role', 'status');
+}
+
+// Save works only while something differs from the saved values
+function incidentsSaveButtonState() {
+    const save = document.getElementById('incidents-settings-save');
+    if (save) save.disabled = incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsDrawerDirty;
 }
 
 // unsaved only while the values differ from the loaded ones, so changing one back clears it
@@ -784,7 +791,8 @@ function incidentsUpdateDirty() {
     incidentsDrawerDirty = JSON.stringify(readIncidentSettings()) !== incidentsDrawerSnapshot;
     const help = document.getElementById('incidents-settings-help');
     if (incidentsDrawerDirty) incidentsSettingsStatus('Unsaved changes', 'dirty');
-    else if (help && help.classList.contains('is-dirty')) incidentsSettingsStatus('', '');
+    else if (help && (help.classList.contains('is-dirty') || help.classList.contains('is-saved'))) incidentsSettingsStatus('', '');
+    incidentsSaveButtonState();
 }
 
 function incidentLevelSentence(level, sensitivity) {
@@ -818,8 +826,9 @@ function incidentsAdvancedTexts() {
     const value = (id, fallback) => { const el = document.getElementById(id); const n = el ? Number(el.value) : NaN; return Number.isFinite(n) && n > 0 ? n : fallback; };
     const streak = value('incidents-learn-streak', 3);
     const steps = value('incidents-learn-steps', 2);
+    const days = value('incidents-learn-window', 30);
     const learn = document.getElementById('incidents-learn-text');
-    if (learn) learn.textContent = `${streak} false alarms in a row make a detector one step less sensitive (at most ${steps} step${steps === 1 ? '' : 's'}); ${streak} correct in a row bring it back.`;
+    if (learn) learn.textContent = `${streak} false alarms in a row make a detector one step less sensitive (at most ${steps} step${steps === 1 ? '' : 's'}); each step wears off after ${days} days with no false alarm.`;
     const wait = value('incidents-fix-delay', 5);
     document.querySelectorAll('#incidents-fixes input[value="delayed"]').forEach((input) => {
         const label = input.nextElementSibling;
@@ -831,9 +840,10 @@ function incidentsAdvancedTexts() {
         if (note) note.textContent = incidentModeText(INCIDENT_MODE_SENTENCE, 'delayed', wait);
     });
     const defaults = (incidentsSettingsData && incidentsSettingsData.defaults) || {};
+    // only the values inside the fold count (the visitor path interval sits in Detection)
     const differ = INCIDENT_ADVANCED.filter(([key, id]) => {
         const el = document.getElementById(id);
-        return el && defaults[key] !== undefined && Number(el.value) !== Number(defaults[key]);
+        return el && el.closest('#incidents-advanced') && defaults[key] !== undefined && Number(el.value) !== Number(defaults[key]);
     }).length;
     const state = document.getElementById('incidents-advanced-state');
     if (state) {
@@ -848,7 +858,10 @@ function incidentsAdvancedTexts() {
 function useIncidentAdvancedDefaults() {
     const defaults = (incidentsSettingsData && incidentsSettingsData.defaults) || {};
     if (!incidentsIsAdmin() || !incidentsSettingsData) return;
-    INCIDENT_ADVANCED.forEach(([key, id, show]) => { if (defaults[key] !== undefined) incidentsSelectValue(id, defaults[key], show(defaults[key])); });
+    INCIDENT_ADVANCED.forEach(([key, id, show]) => {
+        const el = document.getElementById(id);
+        if (el && el.closest('#incidents-advanced') && defaults[key] !== undefined) incidentsSelectValue(id, defaults[key], show(defaults[key]));
+    });
     incidentsAdvancedTexts();
     incidentsUpdateDirty();
     // the button greys out now, so the focus goes back to the fold's title
@@ -861,9 +874,11 @@ function renderIncidentDetectors(data, settings) {
     if (!box) return;
     const learned = settings.learnFromVerdicts === false ? {} : data.learned || {};
     const levels = data.levels || {};
-    const detectors = Array.isArray(data.detectors) && data.detectors.length
+    const list = Array.isArray(data.detectors) && data.detectors.length
         ? data.detectors
         : Object.keys(INCIDENT_DETECTOR_LABEL).filter((key) => key !== 'test').map((key) => ({ key, label: INCIDENT_DETECTOR_LABEL[key], description: '' }));
+    // the visitor path check comes first: it is the check this page is built around
+    const detectors = [...list].sort((a, b) => (b.key === 'path') - (a.key === 'path'));
     box.innerHTML = detectors.map((d) => {
         const conf = (settings.detectors && settings.detectors[d.key]) || {};
         const on = conf.enabled !== false;
@@ -989,7 +1004,7 @@ async function fillIncidentSettings() {
         incidentsAdvancedTexts();
         incidentsAiState();
         renderIncidentTestBox();
-        document.getElementById('incidents-settings-save').disabled = !admin;
+        incidentsSaveButtonState();
         if (loading) loading.hidden = true;
         await fillIncidentAdvisorModels(model);
         document.getElementById('incidents-advisor-model').disabled = !admin;
@@ -1049,7 +1064,7 @@ function incidentsAiState() {
 function bindIncidentsDrawer(drawer) {
     if (drawer.dataset.bound) return;
     drawer.dataset.bound = '1';
-    // Esc closes it like Cancel: the changes are discarded
+    // Esc closes it like Close: the unsaved changes are discarded
     drawer.addEventListener('cancel', (event) => { event.preventDefault(); closeIncidentSettings(); });
     // a click on the dimmed page beside the drawer closes it too
     drawer.addEventListener('click', (event) => { if (event.target === drawer) closeIncidentSettings(); });
@@ -1157,11 +1172,20 @@ async function saveIncidentSettings() {
     buttons.forEach((b) => { b.disabled = true; });
     document.querySelectorAll('#incidents-drawer [aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'));
     incidentsSettingsStatus('Saving', '');
+    let saved = false;
     try {
         await incidentsFetch('/api/admin/aiops/settings', { method: 'PUT', body: JSON.stringify(payload) });
-        closeIncidentSettings();
-        showNotification('Incident settings saved', 'success');
+        // the drawer stays open; a saved level resets what was learned, so the detector cards are drawn again
+        const fresh = await incidentsFetch('/api/admin/aiops/settings').catch(() => null);
+        if (fresh) {
+            incidentsSettingsData = fresh;
+            renderIncidentDetectors(fresh, fresh.settings || {});
+        }
+        incidentsDrawerSnapshot = JSON.stringify(readIncidentSettings());
+        incidentsDrawerDirty = false;
+        incidentsSettingsStatus('Saved', 'saved');
         loadIncidents(true);
+        saved = true;
     } catch (error) {
         // shown in the drawer itself: a toast would sit under it
         incidentsSettingsStatus(error.message, 'error');
@@ -1175,7 +1199,14 @@ async function saveIncidentSettings() {
         }
     } finally {
         incidentsSettingsBusy = false;
-        buttons.forEach((b) => { b.disabled = false; });
+        const close = document.getElementById('incidents-settings-cancel');
+        if (close) close.disabled = false;
+        incidentsSaveButtonState();
+    }
+    // Save greys out after a save, so the keyboard moves on to Close
+    if (saved) {
+        const close = document.getElementById('incidents-settings-cancel');
+        if (close) close.focus();
     }
 }
 

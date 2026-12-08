@@ -16,6 +16,8 @@ const settings = require('../../backend/features/aiops/settings');
 const playbooks = require('../../backend/features/aiops/playbooks');
 const { createAdvisor } = require('../../backend/features/aiops/advisor');
 const { createRunner } = require('../../backend/features/aiops/engine');
+const { createRestarts } = require('../../backend/features/aiops/starterRestarts');
+const { createPutBacks } = require('../../backend/features/aiops/updatePutBacks');
 
 const NOW = new Date('2026-11-17T06:00:00Z');
 const MINUTE = 60 * 1000;
@@ -159,6 +161,8 @@ test('through the runner: the old example incidents go at start, and a verdict o
             learning: { read: () => ({}), write: (state) => writes.push(state) },
             audit: () => {},
             files: () => [path.join(dir, 'a.jsonl'), path.join(dir, 'b.jsonl')],
+            restarts: () => createRestarts({ file: path.join(dir, 'starter-restarts.json') }),
+            putBacks: () => createPutBacks({ file: path.join(dir, 'update-putbacks.json') }),
             now: () => NOW
         });
         const original = console.log;

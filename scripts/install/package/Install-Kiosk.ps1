@@ -238,8 +238,59 @@ function Invoke-Setup([string]$App, [string[]]$SetupArgs, [string]$StdIn) {
 }
 function Wait-KioskReady([string]$App, [int]$ServerPort) {
     $node = Join-Path $App 'runtime\node\node.exe'
-    $code = Invoke-Native $node @((Join-Path $App 'scripts\install\wait-ready.js'), "$ServerPort", '180')
+    # the kiosk screen server too: startAll.js keeps the admin server running when that one stops
+    $code = Invoke-Native $node @((Join-Path $App 'scripts\install\wait-ready.js'), "$ServerPort", '180', "$KioskServerPort")
     return ($code -eq 0)
+}
+# The Safe Update check (update-check.js beside this script) with the given app's Node.js. Returns its exit code, or -1
+# when it could not start. Nothing here throws: only the regression code, confirmed by the work file, stops an update.
+$CheckRegressionExit = 21
+function Invoke-UpdateCheck([string]$App, [string[]]$CheckArgs) {
+    try {
+        $node = Join-Path $App 'runtime\node\node.exe'
+        $checkJs = Join-Path $PSScriptRoot 'update-check.js'
+        if (-not (Test-Path -LiteralPath $node) -or -not (Test-Path -LiteralPath $checkJs)) { Write-Note "the update check was skipped (update-check.js or the app's Node.js is missing)"; return -1 }
+        Push-Location $App
+        try {
+            $out = & $node $checkJs @CheckArgs 2>&1
+            $code = $LASTEXITCODE
+        } finally { Pop-Location }
+        foreach ($line in @($out)) {
+            $t = "$line"
+            if (-not $t.Trim()) { continue }
+            if ($t -match '^\s*(ok|note|error)\s+(.*)$') {
+                switch ($Matches[1]) { 'ok' { Write-Ok $Matches[2] } 'note' { Write-Note $Matches[2] } default { Write-Bad $Matches[2] } }
+            } else { Write-Info $t.Trim() }
+        }
+        return [int]$code
+    } catch { Write-Note "the update check could not run: $($_.Exception.Message)"; return -1 }
+}
+# True only when the work file says regression for this same update (the same from and to builds)
+function Test-CheckRegression([string]$Work, $From, $To) {
+    try {
+        $saved = Read-JsonFile $Work
+        if (-not $saved -or -not $saved.decision) { return $false }
+        return ("$($saved.decision.result)" -eq 'regression' -and "$($saved.from)" -eq "$From" -and "$($saved.to)" -eq "$To")
+    } catch { return $false }
+}
+# The note of this update in the app's backend\data (the last updates, and a record of a put back for Maintenance and
+# Diagnostics). A note that cannot be saved only says so: it must never hide what happened to the update itself.
+function Save-UpdateNote([string]$Root, [string]$App, [string]$Outcome, $From, $To, [long]$StartedMs, $Reason, [bool]$Tried, [bool]$Restored) {
+    try {
+        $noteFile = Join-Path $Root 'data\update-note.json'
+        Write-JsonFile $noteFile ([pscustomobject]@{ outcome = $Outcome; from = "$From"; to = "$To"; startedMs = $StartedMs; reason = $Reason; tried = $Tried; restored = $Restored })
+        [void](Invoke-UpdateCheck $App @('note', '--app', $App, '--work', (Join-Path $Root 'data\update-check.json'), '--input', $noteFile))
+    } catch { Write-Note "the note of this update could not be saved: $($_.Exception.Message)" }
+}
+# The time of the newest update note when it says this build was put back after its database changes had started
+function Get-LastPutBack([string]$Root, $Build) {
+    try {
+        $saved = Read-JsonFile (Join-Path $Root 'app\backend\data\update-checks.json')
+        if (-not $saved) { return $null }
+        $last = @($saved.entries) | Select-Object -Last 1
+        if ($last -and "$($last.outcome)" -eq 'put-back' -and $last.tried -eq $true -and "$($last.to)" -eq "$Build") { return "$($last.at)" }
+    } catch { }
+    return $null
 }
 function Start-Kiosk([string]$App) {
     Start-Process -FilePath (Join-Path $App 'start-kiosk.cmd') -WorkingDirectory $App -WindowStyle Minimized | Out-Null
@@ -560,8 +611,19 @@ function Install-Update($Plan, $Pkg, $Info) {
     $backupSql = $null
     $before = @()
     $bluetoothBefore = $null
+    $checkFrom = $Info.build
+    $checkStarted = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $checkWork = Join-Path $root 'data\update-check.json'
+    $checkRestored = $false
     Write-JsonFile (Join-Path $root 'data\install-state.json') ([pscustomobject]@{ action = 'update'; from = $Info.build; to = $Pkg.build; started = (Get-Date).ToString('s') })
     try {
+        # Safe Update: the running version is checked first, so the new version can be compared with it after the switch
+        Remove-Item -LiteralPath $checkWork -Force -ErrorAction SilentlyContinue
+        if (-not $NoStart) {
+            Write-Step 'Check the running version (start screen, database, feedback questions)'
+            if (Test-TcpOpen ([int]$Info.port)) { [void](Invoke-UpdateCheck $app @('before', '--app', $app, '--port', "$($Info.port)", '--work', $checkWork, '--from', "$checkFrom", '--to', "$($Pkg.build)")) }
+            else { Write-Note "the running version does not answer on port $($Info.port), so the new version will not be compared with it" }
+        }
         Write-Step 'Stop the kiosk and back up'
         $n = Stop-KioskServers $root
         if ($n) { Write-Ok "kiosk servers stopped ($n node process(es) of this folder)" } else { Write-Ok 'the kiosk servers were not running' }
@@ -609,8 +671,15 @@ function Install-Update($Plan, $Pkg, $Info) {
         if ($Plan.Role -eq 'WallPC') { Install-Shortcuts $Info $app }
         if (-not $NoStart) {
             Start-Kiosk $app
-            if (-not (Wait-KioskReady $app $Plan.Port)) { throw 'the new version did not answer on the admin page' }
+            if (-not (Wait-KioskReady $app $Plan.Port)) { throw 'the new version did not start both servers (the line above says which one did not answer)' }
             Test-Fail 'after-start'
+            # the old version is only deleted once the new one passes every step that worked before the update
+            Write-Step 'Check the new version (start screen, database, feedback questions)'
+            $checkCode = Invoke-UpdateCheck $app @('after', '--app', $app, '--port', "$($Plan.Port)", '--work', $checkWork, '--from', "$checkFrom", '--to', "$($Pkg.build)")
+            if ($checkCode -eq $CheckRegressionExit) {
+                if (Test-CheckRegression $checkWork $checkFrom $Pkg.build) { throw 'the new version failed a visitor path step that worked before the update (see above)' }
+                Write-Note 'the result file of the update check does not match this update, so the new version stays'
+            }
         }
         [void](Remove-Tree $old)
         $Info.build = $Pkg.build
@@ -624,6 +693,7 @@ function Install-Update($Plan, $Pkg, $Info) {
         if (@($Info.items | Where-Object { $_.id -eq 'app' }).Count -eq 0) { Add-Record $Info 'folder' 'app' "kiosk program files in $app" }
         Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
         Save-InstallInfo $root $Info
+        Save-UpdateNote $root $app 'kept' $checkFrom $Pkg.build $checkStarted $null $migrated $false
         $script:Started = -not $NoStart
         return $Info
     } catch {
@@ -641,10 +711,14 @@ function Install-Update($Plan, $Pkg, $Info) {
                 $after = @(Get-AppliedMigrations $root $app)
                 if (($after -join ',') -ne ($before -join ',')) {
                     Restore-KioskDatabase $root $app $backupSql
+                    $checkRestored = $true
                     Write-Ok 'the database is back as it was before the update (from the backup)'
                 } else { Write-Ok 'the database was not changed' }
             }
             Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
+            $checkReason = "$($err.Exception.Message)"
+            if ($checkReason -match '^STOP:') { $checkReason = 'the update was stopped (the install log has the reason)' }
+            Save-UpdateNote $root $app 'put-back' $checkFrom $Pkg.build $checkStarted $checkReason $migrated $checkRestored
             if (-not $NoStart) {
                 Start-Kiosk $app
                 if (Wait-KioskReady $app ([int]$Info.port)) { Write-Ok 'the previous version runs again' } else { Write-Note 'the previous version did not answer yet; run kiosk-status.cmd' }
@@ -744,6 +818,15 @@ function Invoke-Install {
             return $ExitOk
         }
     }
+    # the nightly update does not try again a build that was put back after its database changes had started: it would
+    # most likely fail the same way every night. A newer build is tried as usual, and update.cmd still tries this one.
+    if ($OnlyNewer -and $NonInteractive -and $action -eq 'update') {
+        $putBackAt = Get-LastPutBack $root $pkg.build
+        if ($putBackAt) {
+            Write-Note "build $($pkg.build) was put back after a failed update ($putBackAt), so the nightly update does not try it again; run update.cmd to try it by hand"
+            return $ExitOk
+        }
+    }
     if ($Update -and $action -eq 'fresh') { Stop-Here "nothing is installed in $root yet: run install.cmd (without -Update)" $ExitRefused }
     if ($ImportData -and $action -ne 'fresh') { Stop-Here "the kiosk is already installed in $root. Data from an old PC is only loaded into a new install: uninstall with -RemoveData first, or choose another -InstallDir." $ExitRefused }
     if ($action -eq 'older') {
@@ -829,7 +912,7 @@ function Invoke-Install {
             if ($Bluetooth) { Write-Would "turn the Bluetooth asset scanner $Bluetooth in backend\.env" }
             Write-Would 'switch to it; if anything fails, put the previous version and the database back'
         }
-        if (-not $NoStart) { Write-Would 'start the kiosk and wait until the admin page answers' }
+        if (-not $NoStart) { Write-Would 'start the kiosk and wait until the admin page and the kiosk screen server answer' }
         Write-Host ''
         Write-Host '   Dry run finished: nothing was changed.'
         return $ExitOk
@@ -848,8 +931,8 @@ function Invoke-Install {
         if (-not $NoStart) {
             Write-Step 'Start and check'
             Start-Kiosk (Join-Path $root 'app')
-            if (Wait-KioskReady (Join-Path $root 'app') $plan.Port) { $started = $true; Write-Ok 'the kiosk runs and the admin page answers' }
-            else { Write-Bad "the kiosk was installed but did not answer on https://localhost:$($plan.Port)/admin; run kiosk-status.cmd"; Show-Done $info $false; return $ExitFailed }
+            if (Wait-KioskReady (Join-Path $root 'app') $plan.Port) { $started = $true; Write-Ok 'the kiosk runs: the admin page and the kiosk screen server answer' }
+            else { Write-Bad "the kiosk was installed, but its servers did not both answer (https://localhost:$($plan.Port)/admin and port $KioskServerPort); run kiosk-status.cmd"; Show-Done $info $false; return $ExitFailed }
         }
         Show-Done $info $started
     } else {

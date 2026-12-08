@@ -101,18 +101,15 @@ test('the interval falls back to 5 minutes when the setting is missing or broken
     assert.equal(fakes({ settings: { pathCheckEverySeconds: 'soon' } }).runner.status().everySeconds, DEFAULT_EVERY_SECONDS);
 });
 
-test('runs older than 24 hours leave the memory, and the overview shows the day in half-hour blocks', async () => {
+test('runs older than 24 hours leave the memory, and the overview lists the steps without a strip', async () => {
     const { runner, tick } = fakes();
     await runner.runNow();
     tick(KEEP_RUNS_MS + 60 * 1000);
     await runner.runNow();
     const overview = runner.overview();
     assert.equal(overview.runCount, 1);
-    assert.equal(overview.strip.slots, 48);
-    assert.equal(overview.strip.checks.path.length, 48);
-    assert.equal(overview.strip.checks.path.slice(-1), 'o');
     assert.deepEqual(overview.steps.map((s) => s.key), ['start', 'db', 'questions', 'mail']);
-    assert.ok(!('questions' in overview.strip.checks) || overview.strip.checks.questions.endsWith('o'));
+    assert.equal('strip' in overview, false, 'the timeline reads the saved runs instead');
 });
 
 test('pathInput hands the anomaly detection only what the fault rules need, and status lists the faults from memory', async () => {

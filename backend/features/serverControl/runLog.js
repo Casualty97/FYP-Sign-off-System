@@ -9,6 +9,9 @@
 //    Windows wrote in its System event log (powerEvents.js: power lost, shut down, restarted), otherwise "the program
 //    was ended". The stop and the new start go into the History list of the Server Schedule page.
 //  - A "still alive" that comes much too late means the PC was asleep or hibernating in between: also recorded.
+//  - When startAll.js started the admin server again after it ended by itself (core/starter.js), the stop note says
+//    so. The new run records its start as a start by startAll.js and hands the restart to the anomaly detection
+//    (aiops/starterRestarts.js), which files it as an incident that is already over.
 //  - When the PC was off since the last run, the policies are checked once (recover): if the kiosk should run now, the
 //    kiosk server is made sure of and the History is opened in the default browser, on a page that needs no sign-in
 //    and shows nothing else (recoveryView.js).
@@ -51,6 +54,27 @@ function duration(millis) {
     const hours = Math.floor(minutes / 60);
     if (hours < 48) return `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
     return `${Math.round(hours / 24)} days`;
+}
+
+// The restart that startAll.js left in the stop note, or null. It counts for this run only when this program's parent
+// wrote it and this program was started at that moment: Windows gives the id of a program that ended to a new one
+// sooner or later, so the id alone proves nothing.
+const RESTART_BORN_MS = 30 * 1000;
+function ownRestart(note, { parentPid, bornMs }) {
+    const restart = note && note.restart;
+    if (!restart || typeof restart !== 'object' || restart.pid !== parentPid) return null;
+    if (!valid(restart.at) || !valid(restart.endedAt) || Math.abs(bornMs - ms(restart.at)) > RESTART_BORN_MS) return null;
+    return {
+        endedAt: new Date(restart.endedAt).toISOString(),
+        code: Number.isInteger(restart.code) ? restart.code : null,
+        signal: typeof restart.signal === 'string' && /^[A-Z0-9]{1,12}$/.test(restart.signal) ? restart.signal : null,
+        attempts: Math.max(1, Math.min(99, Math.floor(Number(restart.attempts)) || 1))
+    };
+}
+const endedHow = (restart) => (restart.signal ? `signal ${restart.signal}` : restart.code !== null ? `exit code ${restart.code}` : 'no exit code');
+function gapText(millis) {
+    const seconds = Math.max(0, Math.round(millis / 1000));
+    return seconds < 90 ? `${seconds} second${seconds === 1 ? '' : 's'}` : duration(millis);
 }
 
 // The record of the last run: { state } when it reads, { state: null } on a first start. A file that is there but
@@ -129,19 +153,29 @@ function classifyStop({ state, note = null, summary = null, bootMs = null }) {
         // no note, and the PC stayed on (or went off only long after). Without the events even that much is not known
         cause = summary || pcCause ? 'ended' : 'unknown';
     }
+    let detail = stopDetail(cause, { note: fresh, summary });
+    // what startAll.js did after that end (core/starter.js), for example that it stopped both servers
+    if (fresh && cause === fresh.reason && typeof fresh.after === 'string' && fresh.after.trim()) {
+        detail = `${/[.!?]$/.test(detail) ? detail : `${detail}.`} ${fresh.after.trim().slice(0, 400)}`;
+    }
     return {
         cause,
         at: new Date(stopMs).toISOString(),
-        detail: stopDetail(cause, { note: fresh, summary }),
+        detail,
         pcWasOff,
         kioskWasUp: typeof state.kioskUp === 'boolean' ? state.kioskUp : null
     };
 }
 
 // What started this run: { cause, detail }. stop: classifyStop's answer (null on a first start); startedBy: 'logon'
-// when the logon shortcut of install.cmd started it.
-function describeStart({ stop, summary = null, startedBy = '' }) {
+// when the logon shortcut of install.cmd started it; restart: ownRestart's answer; startedMs: when this run started.
+function describeStart({ stop, summary = null, startedBy = '', restart = null, startedMs = null }) {
     const atLogon = startedBy === 'logon';
+    if (restart && !(stop && stop.pcWasOff)) {
+        const gap = startedMs === null ? '' : ` ${gapText(startedMs - ms(restart.endedAt))}`;
+        const tries = restart.attempts > 1 ? ` startAll.js needed ${restart.attempts} tries to start it.` : '';
+        return { cause: 'starter', detail: `Started again by startAll.js${gap} after the admin server ended (${endedHow(restart)}).${tries}` };
+    }
     if (!stop) return { cause: 'first', detail: `First start on record${atLogon ? ', at Windows sign-in' : ''}.` };
     if (stop.pcWasOff) {
         const started = summary && summary.started;
@@ -315,6 +349,16 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
         openUrl,
         kioskOpen: () => openState.work({ env }).open,
         bootMs: () => Date.now() - os.uptime() * 1000, // when Windows started, by its uptime
+        parentPid: () => process.ppid,
+        bornMs: () => Date.now() - process.uptime() * 1000, // when this program started
+        // a restart by startAll.js becomes an incident that is already over; a failure there never stops the start
+        noteRestart: (record) => {
+            try {
+                require('../aiops/starterRestarts').createRestarts().add(record);
+            } catch (error) {
+                console.warn(`[runLog] the restart by startAll.js was not kept for the incident list: ${error.message}`);
+            }
+        },
         ...given
     };
     run.stateFile = given.stateFile || STATE_FILE;
@@ -322,6 +366,7 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
     const { state } = readState(run.stateFile);
     const note = stopNote.read(noteFile);
     stopNote.clear(noteFile);
+    const restart = ownRestart(note, { parentPid: deps.parentPid(), bornMs: deps.bornMs() });
     run.startedAt = deps.now();
     beat(deps);
     if (!given.noTimers) {
@@ -339,8 +384,14 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
         const summary = events ? powerEvents.summarize(events, afterMs) : null;
         const stop = classifyStop({ state, note, summary, bootMs: deps.bootMs() });
         if (stop) deps.record('stopped', stop.detail, false, { at: stop.at, cause: stop.cause });
-        const start = describeStart({ stop, summary, startedBy });
+        const start = describeStart({ stop, summary, startedBy, restart, startedMs: run.startedAt.getTime() });
         deps.record('started', start.detail, false, { at: run.startedAt.toISOString(), cause: start.cause });
+        if (start.cause === 'starter') {
+            deps.noteRestart({
+                since: ms(restart.endedAt), until: run.startedAt.getTime(), code: restart.code, signal: restart.signal,
+                attempts: restart.attempts, stop: stop ? stop.detail : null
+            });
+        }
         if (!stop || !stop.pcWasOff) return done({ stop, start, plan: null });
         recover({
             url: () => recoveryPage({ port, https, host }),
@@ -360,6 +411,6 @@ function reset() {
 
 module.exports = {
     STATE_FILE, BEAT_MS, GAP_MS, begin, beat, watchKiosk, reset, noteStop: stopNote.write, readState, classifyStop, describeStart, recoveryPlan, recover, recoveryPage, openUrl,
-    waitForKiosk, automationSetting, duration, stopDetail
+    waitForKiosk, automationSetting, duration, stopDetail, ownRestart
 };
 // <Jun Kai end>

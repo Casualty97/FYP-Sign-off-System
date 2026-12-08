@@ -30,7 +30,7 @@ async function idle(a) {
     throw new Error('the advisor did not finish');
 }
 
-test('the prompt holds only the incident: its numbers, the last values, its timeline and confirmed examples', () => {
+test('the prompt holds only the incident: its numbers, the last values, its timeline and earlier examples', () => {
     const incident = { detector: 'disk', kind: 'filling', subject: null, severity: 'warn', status: 'open', title: 'Disk full in 9 days', explanation: 'x',
         opened_at: iso(NOW), last_seen_at: iso(NOW), occurrences: 3,
         evidence: { metric: 'disk', value: 91, unit: '%', names: ['a', 'b'], points: Array.from({ length: 30 }, (_, i) => ({ t: i, v: i })) } };
@@ -42,7 +42,7 @@ test('the prompt holds only the incident: its numbers, the last values, its time
     assert.equal(facts.incident.evidence.points, undefined, 'the long point list stays out');
     assert.deepEqual(facts.incident.evidence.lastValues, [18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
     assert.deepEqual(facts.timeline.map((e) => e.type), ['opened'], 'earlier advice is not fed back');
-    assert.equal(facts.earlierConfirmedIncidents.length, 3);
+    assert.equal(facts.earlierIncidents.length, 3);
     for (const key of Object.keys(advisor.ACTIONS)) assert.ok(prompt.system.includes(`- ${key}:`), `the step list names ${key}`);
 });
 
@@ -171,13 +171,16 @@ test('with Local AI models off Ollama is never asked: the advice is rule-based a
     assert.equal(advisor.createAdvisor({ store, settings: ON, ask: async () => GOOD }).getStatus().localAi, true, 'on unless exactly false');
 });
 
-test('the stores hand the advisor confirmed examples and the newest advice per incident', async () => {
+test('the stores hand the advisor earlier examples nobody marked wrong and the newest advice per incident', async () => {
     const store = memoryStore();
-    const a = await store.insert({ fingerprint: 'disk:full:-', detector: 'disk', kind: 'full', title: 'A', status: 'resolved', resolved_at: iso(NOW - 2000), verdict: 'correct' });
+    const a = await store.insert({ fingerprint: 'disk:full:-', detector: 'disk', kind: 'full', title: 'A', status: 'resolved', resolved_at: iso(NOW - 2000) });
     const b = await store.insert({ fingerprint: 'disk:full:-', detector: 'disk', kind: 'full', title: 'B', status: 'resolved', resolved_at: iso(NOW - 1000), verdict: 'correct' });
     await store.insert({ fingerprint: 'disk:full:-', detector: 'disk', kind: 'full', title: 'C', status: 'resolved', resolved_at: iso(NOW), verdict: 'false-alarm' });
     await store.insert({ fingerprint: 'logs:burst:-', detector: 'logs', kind: 'burst', title: 'D', status: 'resolved', resolved_at: iso(NOW), verdict: 'correct' });
-    assert.deepEqual((await store.examples('disk', 3)).map((i) => i.title), ['B', 'A'], 'only correct ones of that detector, newest first');
+    await store.insert({ fingerprint: 'disk:full:-', detector: 'disk', kind: 'full', title: 'E', status: 'resolved', resolved_at: iso(NOW - 500), verdict: 'not-useful' });
+    await store.insert({ fingerprint: 'disk:full:-', detector: 'disk', kind: 'full', title: 'F', status: 'open', opened_at: iso(NOW) });
+    assert.deepEqual((await store.examples('disk', 3)).map((i) => i.title), ['B', 'A'],
+        'resolved ones of that detector with no verdict or an old Correct, newest first; False alarm, Not useful and open ones stay out');
     assert.deepEqual((await store.examples('disk', 3, b)).map((i) => i.title), ['A']);
     await store.addEvent(a, 'advice', { summary: 'first' }, iso(NOW - 500));
     await store.addEvent(a, 'advice', { summary: 'second' }, iso(NOW));
