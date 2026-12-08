@@ -140,6 +140,22 @@ try {
         $ids = (@(Get-KioskProcesses) | ForEach-Object { $_.ProcessId }) -join ','
         Test-That 'the developer install lists startAll.js before its servers, and no startAll.js of another folder' ($ids -eq '10,11,12') $ids
     }
+    # an update is put back only when the work file of the update check says regression for this same update
+    & {
+        . (Join-Path $src 'KioskCommon.ps1')
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install-Kiosk.ps1'), [ref]$null, [ref]$null)
+        . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-CheckRegression' }, $true).Extent.Text))
+        $file = Join-Path $work 'update-check.json'
+        [IO.File]::WriteAllText($file, '{"from":"7","to":"8","decision":{"result":"regression"}}')
+        $same = Test-CheckRegression $file 7 8
+        $other = Test-CheckRegression $file 7 9
+        [IO.File]::WriteAllText($file, '{"from":"7","to":"8","decision":{"result":"kept-failing"}}')
+        $kept = Test-CheckRegression $file 7 8
+        [IO.File]::WriteAllText($file, 'not json')
+        $bad = Test-CheckRegression $file 7 8
+        $missing = Test-CheckRegression (Join-Path $work 'none.json') 7 8
+        Test-That 'only a regression of this same update puts the previous version back' ($same -and -not $other -and -not $kept -and -not $bad -and -not $missing) "same $same, other $other, kept $kept, bad $bad, missing $missing"
+    }
 
     $r = Invoke-Installer (@('-Update') + $common)
     Test-That '-Update with nothing installed is refused (exit 3)' ($r.Code -eq 3 -and $r.Text -match 'nothing is installed') $r.Text
@@ -152,6 +168,23 @@ try {
         @{ build = $installedBuild } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'data\install.json')
         $r = Invoke-Installer (@('-OnlyNewer', '-DryRun') + $common)
         Test-That "build $installedBuild skips a same or older package" ($r.Code -eq 0 -and $r.Text -match 'already current or newer') $r.Text
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force
+
+    # the nightly update does not try again a build that was put back after its database changes had started (the
+    # history update-check.js keeps), and still tries one that failed before them
+    $history = Join-Path $root 'app\backend\data'
+    New-Item -ItemType Directory -Path $history, (Join-Path $root 'data') -Force | Out-Null
+    @{ build = 4 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'data\install.json')
+    foreach ($tried in @($true, $false)) {
+        $entries = @(
+            [pscustomobject]@{ at = '2026-12-01T01:00:00.000Z'; outcome = 'kept'; from = '3'; to = '4'; tried = $true },
+            [pscustomobject]@{ at = '2026-12-08T03:00:00.000Z'; outcome = 'put-back'; from = '4'; to = '5'; tried = $tried }
+        )
+        [IO.File]::WriteAllText((Join-Path $history 'update-checks.json'), ([pscustomobject]@{ entries = $entries } | ConvertTo-Json -Depth 4))
+        $r = Invoke-Installer (@('-OnlyNewer', '-DryRun') + $common)
+        if ($tried) { Test-That 'the nightly update skips a build that was put back (exit 0)' ($r.Code -eq 0 -and $r.Text -match 'does not try it again') $r.Text }
+        else { Test-That 'a build put back before its database changes is tried again' ($r.Text -match 'it is updated to build 5' -and $r.Text -notmatch 'does not try it again') $r.Text }
     }
     Remove-Item -LiteralPath $root -Recurse -Force
 

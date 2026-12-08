@@ -133,6 +133,9 @@ const miIsKiosk = (inc) => !!inc && inc.detector === 'services' && inc.kind === 
 const miIsRestart = (inc) => !!inc && inc.detector === 'services' && inc.kind === 'restarted';
 const miRestartHeld = (inc) => miIsRestart(inc) && miEv(inc).held === true;
 const miRestartGap = (inc) => (incidentIsNumber(miEv(inc).seconds) ? incidentShort(miEv(inc).seconds) : '');
+// An update that the installer put back (Install-Kiosk.ps1). It is also written when it is already over.
+const miIsPutBack = (inc) => !!inc && inc.detector === 'services' && inc.kind === 'put-back';
+const miBuild = (value, other) => (value ? 'build ' + String(value) : other);
 
 // the box on the map an incident belongs to, or null
 function miPartOf(inc) {
@@ -202,6 +205,8 @@ function miEnding(inc, data) {
             ? ['itself', 'Started again by itself' + (gap ? ' after ' + gap : ''), 'startAll.js started the admin server again after it stopped by itself, and it was still running a minute later. No fix had to be run.']
             : ['person', 'Restart did not last', 'startAll.js started the admin server again, but it stopped again before a check could see it running for a minute, so this restart is not counted as fixed. If it keeps happening, read the error in the server window.'];
     }
+    // the installer's own account: the step that failed, the database, and whether the nightly update tries it again
+    if (miIsPutBack(inc)) return ['itself', 'Previous version back' + (dur ? ' after ' + dur : ''), inc.explanation ? String(inc.explanation) : 'The installer put the previous version back.'];
     if (run && run.ok && !run.test && !run.dryRun) {
         return run.automatic
             ? ['itself', 'Fixed by itself' + (dur ? ' in ' + dur : ''), 'The kiosk ran the fix by itself, and the next checks saw it working again.']
@@ -219,6 +224,7 @@ function miEndedHow(inc) {
     if (inc.verdict === 'false-alarm') return 'a false alarm';
     // the title of a restart already says what happened
     if (miIsRestart(inc)) return miRestartHeld(inc) ? 'the restart worked' : 'not counted as fixed';
+    if (miIsPutBack(inc)) return 'the previous version is back';
     if (run && run.ok && !run.test && !run.dryRun) return run.automatic ? 'fixed by itself' : 'fixed after ' + (run.by || 'a System Admin') + ' approved';
     if (inc.resolved_by && inc.resolved_by !== 'auto') return 'closed by ' + inc.resolved_by;
     return 'it works again';
@@ -250,6 +256,7 @@ function miEffect(inc) {
         const gap = miRestartGap(inc);
         return ['The tablets cannot reach the admin server, so visitors cannot give feedback.', 'The tablets could not reach the admin server' + (gap ? ' for ' + gap : '') + ', so visitors could not give feedback.'];
     }
+    if (miIsPutBack(inc)) return ['The kiosk is stopped while the update runs, so visitors cannot give feedback.', 'The kiosk was stopped while the update ran, so visitors could not give feedback.'];
     if (step === 'start') return ['Visitors cannot start feedback on the tablets.', 'Visitors could not start feedback on the tablets.'];
     if (step === 'db') return ['Feedback from visitors cannot be saved.', 'Feedback from visitors could not be saved.'];
     if (step === 'questions') return ['The feedback form shows no questions.', 'The feedback form showed no questions.'];
@@ -393,7 +400,7 @@ function miFixHtml(inc, data) {
     }
     if (done) {
         const end = miEnding(inc, data);
-        const head = miIsRestart(inc) ? end[1] + '.' : end[0] === 'itself' ? 'Nothing ran. Working again ' + miAt(inc.resolved_at) + '.' : end[1] + '.';
+        const head = miIsRestart(inc) || miIsPutBack(inc) ? end[1] + '.' : end[0] === 'itself' ? 'Nothing ran. Working again ' + miAt(inc.resolved_at) + '.' : end[1] + '.';
         return '<div class="mt-do" data-s="done"><p><b>' + miEsc(head) + '</b></p><p>' + miEsc(end[2]) + '</p></div>';
     }
     const steps = miStepsOf(data, false);
@@ -445,6 +452,7 @@ function miFaultView(fault) {
     if (done) tag = inc.verdict === 'false-alarm' ? 'False alarm' : run && run.ok && !run.test && !run.dryRun ? (run.automatic ? 'Fixed by itself' : 'Fixed') : inc.resolved_by && inc.resolved_by !== 'auto' ? 'Closed' : 'Working again';
     else if (inc.test || inc.detector === 'test') tag = 'Test incident';
     if (done && miIsRestart(inc) && inc.verdict !== 'false-alarm') tag = miRestartHeld(inc) ? 'Started again by itself' : 'Restart did not last';
+    if (done && miIsPutBack(inc) && inc.verdict !== 'false-alarm') tag = 'Put back';
     fault.dataset.tone = done ? (miIsRestart(inc) && !miRestartHeld(inc) && inc.verdict !== 'false-alarm' ? 'amber' : 'green') : inc.severity === 'critical' ? 'red' : 'amber';
     fault.classList.toggle('is-failed', failed);
     miSet(P.tag, '<i></i>' + tag);
@@ -821,7 +829,7 @@ function miFileSteps(inc, data) {
         const d = (ev && ev.detail) || {};
         switch (ev && ev.type) {
             case 'opened':
-                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : 'Found it: ' + miNoStop(incidentText(String(inc.title || 'a fault')))]);
+                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : 'Found it: ' + miNoStop(incidentText(String(inc.title || 'a fault')))]);
                 break;
             case 'reopened':
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : 'Found it again']);
@@ -844,6 +852,7 @@ function miFileSteps(inc, data) {
                 out.push(['', ev.at, d.reason === 'detector-off' ? 'Closed, because its detector was switched off'
                     : d.reason === 'database-back' ? 'The database answered again, so the incident closed'
                         : d.reason === 'starter-restart' ? 'startAll.js started the admin server again'
+                            : d.reason === 'update-put-back' ? 'The installer put ' + miBuild(miEv(inc).from, 'the previous build') + ' back'
                             : d.auto || !d.by ? 'The checks saw it working again, so the incident closed' : 'Closed by ' + d.by]);
                 break;
             default:

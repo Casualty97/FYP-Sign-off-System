@@ -247,6 +247,20 @@ Limits:
 
 Tests: tests/unit/starterRestarts.test.js (the file: cleaning, held, oldest first, at most 10), tests/unit/aiopsIncidents.test.js (the incident, the wording, writing it twice, the cooldown and the false alarm) and tests/unit/aiopsEngine.test.js (when a restart is written, held or not held, the database not answering, the detection switched off, another error).
 
+## Updates that the installer put back, 8 Dec 2026
+
+An update runs while the kiosk is stopped, so no check of the anomaly detection can see it. When the installer puts the previous version back (see "Update, in order" in command-line-install.md), the put back is now written as one incident that is already over.
+
+- The installer (update-check.js beside it) leaves a record in `backend/data/update-putbacks.json`, which backend/features/aiops/updatePutBacks.js reads: when the update started and when the previous version was back, the two builds, the result of the update check, whether the database changes had started, whether the backup was loaded back, and the reason. At most 10 records are kept, oldest first.
+- The next check of the running version writes the record. The incident comes from the Services down or slow detector with the fingerprint `services:put-back:update` and the severity warn, because the previous version runs again. It opens at the time the update started and resolves at the time the previous version was back.
+- Its title is "Update to build N failed its check and was put back" when the new version failed a visitor path step that worked before the update, or "Update to build N failed and was put back" for any other failed step. The explanation names the failed step, says whether the database was restored, and says whether the nightly update tries that build again. The incident file on the Maintenance and Diagnostics page shows this explanation under "How it ended" (see maintenance.md).
+- Every put back is its own incident and is never merged into an earlier one, because each one is a separate try of an update. The same record is never written twice: when the server stopped after the incident was saved but before the file was updated, the next run finds that incident by the time the update started.
+- The put backs are saved after the restarts, with the same rules. While the database does not answer, a record stays in the file for a later check. With Anomaly detection or its Services down or slow detector switched off, a record is dropped. Any other error drops it with one log line.
+
+Limit: when the installer puts back a build from before this change, that build does not read the file, so the put back is only written once a later build runs.
+
+Tests: tests/unit/aiopsIncidents.test.js (the incident, its wording, writing it twice), tests/unit/aiopsEngine.test.js (when a record is written, the database not answering, the detection switched off) and tests/unit/updateCheck.test.js (the record the installer writes is read back by the app unchanged).
+
 ## Detection settings in two columns, and a learned step wears off, 8 Dec 2026
 
 - The settings drawer is now called Detection settings and is 860 pixels wide, in two columns. The left column holds Detection, the fixes, the local AI advisor, Timing and keeping, Advanced and the test incident. The right column holds the detectors and their sensitivity, with the Visitor path check first. Below 900 pixels the two columns become one.

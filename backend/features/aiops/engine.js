@@ -41,6 +41,7 @@ function createRunner(overrides = {}) {
         files: () => [log.eventFile('server'), log.eventFile('kiosk')],
         outage: () => outageTracker.createOutage(),
         restarts: () => require('./starterRestarts').createRestarts(),
+        putBacks: () => require('./updatePutBacks').createPutBacks(),
         now: () => new Date(),
         ...overrides
     };
@@ -215,7 +216,7 @@ function createRunner(overrides = {}) {
     // nothing is written. A Run now during the timer's check waits for the same write.
     let writing = null;
     function writeOutages(nowMs) {
-        if (!writing) writing = saveOutages(nowMs).then(() => saveRestarts(nowMs)).finally(() => { writing = null; });
+        if (!writing) writing = saveOutages(nowMs).then(() => saveRestarts(nowMs)).then(() => savePutBacks()).finally(() => { writing = null; });
         return writing;
     }
     async function saveOutages(nowMs) {
@@ -258,6 +259,26 @@ function createRunner(overrides = {}) {
                 }
             }
             restarts.written(record);
+        }
+    }
+
+    // Updates that the installer put back (updatePutBacks.js), written the same way after the restarts
+    async function savePutBacks() {
+        const putBacks = d.putBacks();
+        if (!putBacks.pending()) return;
+        const conf = current() || {};
+        const services = conf.detectors && conf.detectors.services;
+        const on = conf.enabled !== false && !(services && services.enabled === false);
+        for (const record of putBacks.read()) {
+            if (on) {
+                try {
+                    await engine.recordPutBack(record);
+                } catch (error) {
+                    if (outageTracker.unreachable(error)) throw error;
+                    logOnce(`update put back not saved: ${error.message}`);
+                }
+            }
+            putBacks.written(record);
         }
     }
 
