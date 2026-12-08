@@ -13,16 +13,17 @@ const dbPath = require.resolve('../../backend/core/db');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { pool: { promise: () => ({ query: async () => [[]] }) } } };
 
 const wallWatch = require('../../backend/features/trace/wallWatch');
-const { createWallWatch, wallKind, AWAY_MS } = wallWatch;
+const { createWallWatch, wallKind, AWAY_MS, FRESH_MS, SLACK_MS } = wallWatch;
 
 const WALL = 'http://127.0.0.1:3003';
 const asked = (page) => ({ headers: { referer: `${WALL}${page}` } });
 const leaf = (id, made = '2026-12-08T09:00:00.000Z', more = {}) => ({ id, created_at: new Date(made), ...more });
 
-// a wall watch with a fake store and clock; writes lists every write as [what, kind, ...]
+// a wall watch with a fake store and clock; writes lists every write as [what, kind, ...]. The clock starts an hour
+// after the leaves above were made, as on a real wall.
 function watcher({ watching = true, tracingOn } = {}) {
     const writes = [];
-    const clock = { at: 1000000 };
+    const clock = { at: Date.parse('2026-12-08T10:00:00.000Z') };
     const store = {
         wallSeen: (kind, id, createdAt) => { writes.push(['seen', kind, id, createdAt]); return Promise.resolve(); },
         wallScreen: (kind, restarted) => { writes.push(['screen', kind, restarted]); return Promise.resolve(); }
@@ -40,16 +41,18 @@ test('only the live 2D and 3D wall screens count, known by the address of the pa
         '/3dTree?embed=1': null, '/3dTree?EMBED=1': null, '/3dTree?viewEditor=1&clean=1': null, '/3dTree?capture2d=1': null,
         '/tree?tile=tree': null, '/tree?draft=1': null, '/tree?preview=1': null, '/tree?year=2025': null,
         '/tree-demo': null, '/tree-preview/2d?draft=1': null, '/tree/tree.html': null, '/3dTree/3dTree.html': null,
-        '/feedback': null, '/feedback/': null, '/admin': null, '/': null
+        '/feedback': null, '/feedback/': null, '/admin': null, '/': null,
+        '/constructor': null, '/__proto__': null, '/toString': null
     };
     for (const [page, kind] of Object.entries(kinds)) assert.equal(wallKind(asked(page)), kind, page);
     assert.equal(wallKind({ headers: { referrer: `${WALL}/3dTree` } }), '3d', 'the header spelled the other way');
-    for (const req of [{}, { headers: {} }, { headers: { referer: '' } }, { headers: { referer: 'not an address' } }, { headers: { referer: ['x'] } }]) {
+    const odd = ['', 'not an address', 'x:constructor', 'x:__proto__', 'x:toString'].map((referer) => ({ headers: { referer } }));
+    for (const req of [{}, { headers: {} }, ...odd, { headers: { referer: ['x'] } }]) {
         assert.equal(wallKind(req), null, JSON.stringify(req));
     }
 });
 
-test('the first load is where a screen starts; a leaf new to it is stamped once, for each kind of screen', () => {
+test('a screen\'s first load stamps none of the older leaves it gets; a leaf new to it is stamped once, for each kind of screen', () => {
     const { watch, writes, clock, seen } = watcher();
     watch.saw(asked('/tree'), [leaf(1), leaf(2)], true);
     assert.deepEqual(writes, [['screen', '2d', true]], 'a start, and no leaf: these were on the screen already');
@@ -146,6 +149,27 @@ test('a screen that stopped asking for longer than AWAY_MS starts again, without
     clock.at += 1000;
     watch.saw(asked('/tree'), [leaf(1), leaf(2), leaf(3), leaf(4)], true);
     assert.deepEqual(seen().map((write) => write[2]), [2, 4]);
+});
+
+test('a leaf made in the last 15 seconds is stamped even on a first load, since no screen can have shown it for long', () => {
+    const { watch, writes, clock, seen } = watcher();
+    const ago = (ms) => new Date(clock.at - ms).toISOString();
+    const first = [
+        leaf(1), leaf(2, ago(0)), leaf(3, ago(FRESH_MS)), leaf(4, ago(FRESH_MS + 1)), leaf(5, ago(-SLACK_MS)),
+        leaf(6, ago(-SLACK_MS - 1)), { id: 7 }, leaf(8, ago(1000), { archived: true })
+    ];
+    watch.saw(asked('/tree'), first, true);
+    assert.deepEqual(writes[0], ['screen', '2d', true]);
+    assert.deepEqual(seen().map((write) => write[2]), [2, 3, 5], 'made 0 to 15 seconds ago, or up to 2 seconds ahead');
+    assert.deepEqual(seen()[0], ['seen', '2d', 2, first[1].created_at]);
+    clock.at += 1000;
+    watch.saw(asked('/tree'), first, true);
+    assert.equal(seen().length, 3, 'not again on the next load');
+    // a screen that was away and is woken by the live update that brings a new leaf
+    clock.at += AWAY_MS + 1;
+    watch.saw(asked('/tree'), [...first, leaf(9, ago(1000))], true);
+    assert.deepEqual(seen().map((write) => write[2]), [2, 3, 5, 9]);
+    assert.equal(writes.filter((write) => write[0] === 'screen' && write[2] === true).length, 2);
 });
 
 test('a screen\'s last load is written at most every 10 seconds, for each kind', () => {
