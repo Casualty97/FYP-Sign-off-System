@@ -172,6 +172,7 @@ const aiopsRoutes = require('./features/aiops/routes');
 const aiopsEngine = require('./features/aiops/engine');
 const maintenanceRoutes = require('./features/maintenance/routes');
 const maintenanceRunner = require('./features/maintenance/runner');
+const twinRoutes = require('./features/trace/twinRoutes');
 // <Jun Kai end>
 
 // Import QR code generation
@@ -449,6 +450,7 @@ app.use('/api/admin/email', emailAdminRoutes);
 app.use('/api/admin/visitor-archive', visitorArchiveRoutes);
 app.use('/api/admin/aiops', aiopsRoutes);
 app.use('/api/admin/maintenance', maintenanceRoutes);
+app.use('/api/admin/twin', twinRoutes); // the recent feedback and its live stream on Maintenance and Diagnostics
 // <Jun Kai end>
 // <Jun Kai start> a forgotten admin password: a code and a link by email (backend/features/passwordReset). Open without a
 // sign-in, on this admin server only. The link starts with the PC's own address, never with the Host header.

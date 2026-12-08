@@ -1,0 +1,298 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Unit tests for the live twin's feed (backend/features/trace/twinFeed.js and twinRoutes.js): the recent submissions,
+// the live stream that tells an open Maintenance page when they change, and that both need a signed in session.
+// backend/core/db is replaced by a fake, so no database is used. Run: npm run test:unit
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('http');
+const express = require('express');
+const { EventEmitter } = require('events');
+
+// the fake database: queries lists every query run, answer(sql, params) gives its rows
+const queries = [];
+let answer = () => [];
+const dbPath = require.resolve('../../backend/core/db');
+require.cache[dbPath] = {
+    id: dbPath, filename: dbPath, loaded: true,
+    exports: { sidePool: () => ({ promise: () => ({ query: async (sql, params) => { queries.push({ sql, params }); return [await answer(sql, params)]; } }) }) }
+};
+
+const twinFeed = require('../../backend/features/trace/twinFeed');
+const { createTwinFeed, recent, listLimit, formatEvent, fingerprintKey, LIST_DEFAULT, LIST_MAX } = twinFeed;
+
+// warnings are kept here instead of being printed
+const warnings = [];
+console.warn = (...args) => warnings.push(args.join(' '));
+
+// A fake open stream: what was written, whether it was ended, and close() as when the page goes away
+function connection() {
+    const req = new EventEmitter();
+    const res = new EventEmitter();
+    res.written = [];
+    res.headers = null;
+    res.ended = false;
+    res.writeHead = (status, headers) => { res.statusCode = status; res.headers = headers; };
+    res.write = (chunk) => { res.written.push(chunk); return true; };
+    res.end = () => { res.ended = true; };
+    res.status = (code) => { res.statusCode = code; return res; };
+    res.json = (body) => { res.body = body; };
+    return { req, res, close: () => req.emit('close'), events: (type) => res.written.filter((chunk) => chunk.startsWith(`event: ${type}`)) };
+}
+
+// Timers run by hand: tick() runs every interval once and waits for the checks it starts, timeUp() runs the timeouts
+function manualTimers() {
+    const intervals = new Map();
+    const timeouts = new Map();
+    let next = 1;
+    return {
+        setInterval: (fn) => { const id = next++; intervals.set(id, fn); return id; },
+        clearInterval: (id) => intervals.delete(id),
+        setTimeout: (fn) => { const id = next++; timeouts.set(id, fn); return id; },
+        clearTimeout: (id) => timeouts.delete(id),
+        tick: () => Promise.all([...intervals.values()].map((fn) => fn())),
+        timeUp: () => { const due = [...timeouts.values()]; timeouts.clear(); due.forEach((fn) => fn()); },
+        intervals: () => intervals.size,
+        timeouts: () => timeouts.size
+    };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const print = (count, newest, checksum) => ({ row_count: count, newest_id: newest, checksum });
+
+test('a message is the event type and its JSON data, and the fingerprint is one string', () => {
+    assert.equal(formatEvent('traces', { at: 'x' }), 'event: traces\ndata: {"at":"x"}\n\n');
+    assert.equal(fingerprintKey(print(3, 41, '9000')), '3|41|9000');
+    assert.equal(fingerprintKey(null), null);
+});
+
+test('the number of submissions asked for is kept between 1 and the most, and anything else gets the default', () => {
+    assert.equal(listLimit(undefined), LIST_DEFAULT);
+    assert.equal(listLimit('20'), 20);
+    assert.equal(listLimit('0'), 1);
+    assert.equal(listLimit('9999'), LIST_MAX);
+    for (const odd of ['abc', '-5', '2.5', '12345', ['1', '2'], '', ' 7']) assert.equal(listLimit(odd), LIST_DEFAULT, String(odd));
+});
+
+test('the recent submissions come with each kind of wall screen and the server time', async () => {
+    const asked = [];
+    const run = async (sql, params) => {
+        asked.push({ sql, params });
+        if (/FROM twin_wall_screens/.test(sql)) return [{ kind: '3d', watching_since: 'w', last_load_at: 'l' }, { kind: 'odd', watching_since: 1, last_load_at: 2 }];
+        return [{ id: 7, outcome: 'saved' }];
+    };
+    const result = await recent('5', { run, now: () => Date.parse('2026-12-08T10:00:00.000Z') });
+    assert.deepEqual(result, {
+        at: '2026-12-08T10:00:00.000Z',
+        traces: [{ id: 7, outcome: 'saved' }],
+        walls: { '2d': null, '3d': { watching_since: 'w', last_load_at: 'l' } }
+    });
+    assert.deepEqual(asked.find((q) => /FROM submission_traces/.test(q.sql)).params, [5]);
+});
+
+test('a page is told "traces" once when the submissions change, and nothing when nothing changed', async () => {
+    const timers = manualTimers();
+    let current = print(5, 20, '100');
+    const feed = createTwinFeed({ read: async () => current, timers });
+    const page = connection();
+    feed.handler(page.req, page.res);
+    await settle();
+    assert.equal(page.res.statusCode, 200);
+    assert.equal(page.res.headers['Content-Type'], 'text/event-stream; charset=utf-8');
+    assert.equal(page.res.headers['Cache-Control'], 'no-cache, no-transform');
+    assert.ok(page.res.written[0].startsWith('retry: '));
+    assert.equal(page.events('ready').length, 1);
+    assert.equal(feed.clientCount(), 1);
+    await timers.tick();                    // nothing new
+    assert.equal(page.events('traces').length, 0);
+    current = print(5, 20, '177');          // the same rows, but an email ended or a wall loaded a leaf
+    await timers.tick();
+    assert.equal(page.events('traces').length, 1);
+    await timers.tick();                    // the same again: no repeat
+    assert.equal(page.events('traces').length, 1);
+    current = print(6, 21, '250');          // a new submission
+    await timers.tick();
+    assert.equal(page.events('traces').length, 2);
+    feed.stop();
+});
+
+test('one check runs at a time, and a check asked for meanwhile runs once straight after', async () => {
+    const timers = manualTimers();
+    let reads = 0;
+    let release;
+    const feed = createTwinFeed({ read: () => { reads++; return new Promise((resolve) => { release = resolve; }); }, timers });
+    const page = connection();
+    feed.handler(page.req, page.res);       // the starting check is now waiting for the database
+    assert.equal(reads, 1);
+    feed.check();
+    feed.check();
+    assert.equal(reads, 1, 'no second read while the first one waits');
+    release(print(1, 1, '1'));
+    await settle();
+    assert.equal(reads, 2, 'one more read straight after');
+    release(print(1, 1, '1'));
+    await settle();
+    assert.equal(reads, 2);
+    feed.stop();
+});
+
+test('a database that fails is reported once, and the next answer is compared with the last good one', async () => {
+    const timers = manualTimers();
+    let current = print(2, 9, '5');
+    let failing = false;
+    const feed = createTwinFeed({ read: async () => { if (failing) throw Object.assign(new Error('gone'), { code: 'ER_NO_SUCH_TABLE' }); return current; }, timers });
+    const page = connection();
+    warnings.length = 0;
+    feed.handler(page.req, page.res);
+    await settle();
+    failing = true;
+    await timers.tick();
+    await timers.tick();
+    assert.equal(warnings.length, 1, 'reported once');
+    assert.match(warnings[0], /ER_NO_SUCH_TABLE \(run npm run db:migrate\)/);
+    assert.equal(page.events('traces').length, 0);
+    failing = false;
+    current = print(3, 10, '6');
+    await timers.tick();
+    assert.equal(page.events('traces').length, 1);
+    feed.stop();
+});
+
+test('more pages than the most allowed are refused, and the checks stop when the last page goes', async () => {
+    const timers = manualTimers();
+    const feed = createTwinFeed({ read: async () => print(1, 1, '1'), timers, maxClients: 2 });
+    const one = connection();
+    const two = connection();
+    const three = connection();
+    feed.handler(one.req, one.res);
+    feed.handler(two.req, two.res);
+    feed.handler(three.req, three.res);
+    assert.equal(three.res.statusCode, 503);
+    assert.equal(three.res.body.success, false);
+    assert.equal(three.res.headers, null, 'no stream was opened');
+    assert.equal(feed.clientCount(), 2);
+    assert.equal(timers.intervals(), 2, 'the check and the keep alive line');
+    one.close();
+    assert.equal(timers.intervals(), 2);
+    two.close();
+    two.res.emit('close');                  // a page goes away only once, however many close events come
+    assert.equal(feed.clientCount(), 0);
+    assert.equal(timers.intervals(), 0, 'nothing runs while no page is open');
+    assert.equal(timers.timeouts(), 0);
+    await settle();
+});
+
+test('a page that comes back after all pages went is not told about changes from before', async () => {
+    const timers = manualTimers();
+    let current = print(1, 1, '1');
+    const feed = createTwinFeed({ read: async () => current, timers });
+    const first = connection();
+    feed.handler(first.req, first.res);
+    await settle();
+    first.close();
+    current = print(2, 2, '2');             // changed while no page was open
+    const again = connection();
+    feed.handler(again.req, again.res);
+    await settle();
+    await timers.tick();
+    assert.equal(again.events('traces').length, 0, 'the page fetched the list when it connected (ready)');
+    feed.stop();
+});
+
+test('a stream ends after its lifetime, so the browser connects again and the session is checked again', async () => {
+    const timers = manualTimers();
+    const feed = createTwinFeed({ read: async () => print(1, 1, '1'), timers });
+    const page = connection();
+    feed.handler(page.req, page.res);
+    await settle();
+    assert.equal(timers.timeouts(), 1);
+    timers.timeUp();
+    assert.equal(page.res.ended, true);
+    assert.equal(feed.clientCount(), 0);
+    assert.equal(timers.intervals(), 0);
+});
+
+test('a page that cannot be written to any more is dropped', async () => {
+    const timers = manualTimers();
+    let current = print(1, 1, '1');
+    const feed = createTwinFeed({ read: async () => current, timers });
+    const page = connection();
+    feed.handler(page.req, page.res);
+    await settle();
+    page.res.write = () => { throw new Error('socket closed'); };
+    current = print(2, 2, '2');
+    await timers.tick();
+    assert.equal(feed.clientCount(), 0);
+    feed.stop();
+});
+
+// The routes, served on a free port. A request that carries the test user header is signed in, as the session would be.
+async function serve() {
+    const app = express();
+    app.use((req, res, next) => {
+        req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: 'staff' } } : {};
+        next();
+    });
+    app.use('/api/admin/twin', require('../../backend/features/trace/twinRoutes'));
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return { base: `http://127.0.0.1:${server.address().port}/api/admin/twin`, close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }) };
+}
+
+test('the recent submissions and the live stream need a signed in session', async () => {
+    const site = await serve();
+    try {
+        for (const path of ['/traces', '/events']) {
+            const response = await fetch(site.base + path);
+            assert.equal(response.status, 401, path);
+        }
+    } finally {
+        await site.close();
+    }
+});
+
+test('a signed in page gets the recent submissions, and a clear error when the database cannot answer', async () => {
+    const site = await serve();
+    try {
+        queries.length = 0;
+        answer = (sql) => (/FROM twin_wall_screens/.test(sql) ? [{ kind: '2d', watching_since: '2026-12-08T09:00:00.000Z', last_load_at: '2026-12-08T09:59:50.000Z' }] : [{ id: 3, feedback_id: 41, outcome: 'saved', wall2d_ms: 812 }]);
+        const ok = await fetch(`${site.base}/traces?limit=10`, { headers: { 'x-test-user': '1' } });
+        assert.equal(ok.status, 200);
+        assert.equal(ok.headers.get('cache-control'), 'no-store');
+        const body = await ok.json();
+        assert.equal(body.success, true);
+        assert.deepEqual(body.traces, [{ id: 3, feedback_id: 41, outcome: 'saved', wall2d_ms: 812 }]);
+        assert.equal(body.walls['2d'].last_load_at, '2026-12-08T09:59:50.000Z');
+        assert.equal(body.walls['3d'], null);
+        assert.ok(!Number.isNaN(Date.parse(body.at)));
+        assert.deepEqual(queries.find((q) => /FROM submission_traces/.test(q.sql)).params, [10]);
+
+        answer = () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); };
+        const failed = await fetch(`${site.base}/traces`, { headers: { 'x-test-user': '1' } });
+        assert.equal(failed.status, 500);
+        assert.deepEqual(await failed.json(), { success: false, error: 'The recent feedback could not be loaded. Try again.' });
+    } finally {
+        answer = () => [];
+        await site.close();
+    }
+});
+
+test('a signed in page gets the live stream, starting with ready', async () => {
+    const site = await serve();
+    const stop = new AbortController();
+    try {
+        answer = () => [print(0, 0, '0')];
+        const response = await fetch(`${site.base}/events`, { headers: { 'x-test-user': '1' }, signal: stop.signal });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+        const reader = response.body.getReader();
+        let text = '';
+        while (!text.includes('event: ready')) text += new TextDecoder().decode((await reader.read()).value);
+        assert.match(text, /^retry: \d+\n\n/);
+    } finally {
+        stop.abort();
+        answer = () => [];
+        await site.close();
+    }
+});
+// <Jun Kai end>
