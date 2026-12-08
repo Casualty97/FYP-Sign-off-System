@@ -968,12 +968,15 @@ for (let i = 0; i < 3; i++) {
     b.append(document.createElement('i'), text);
     chip.append(b);
     labelsEl.appendChild(chip);
-    const d = { g, halo, core, chip, text, run: 0, since: null, tone: '', hover: false, id: '', pick: null, w: 0, h: 0 };
+    const d = { g, halo, core, chip, text, run: 0, since: null, tone: '', hover: false, id: '', pick: null, w: 0, h: 0, l: null, t: null };
     chip.addEventListener('click', () => { if (d.id && d.pick) d.pick(d.id); });
     chip.addEventListener('pointerenter', () => { d.hover = true; });
-    chip.addEventListener('pointerleave', () => { d.hover = false; });
+    chip.addEventListener('pointerleave', () => { d.hover = false; placeDots(); });
     DOTS.push(d);
 }
+// a dot is for what happens while someone watches: with the tab hidden its run would only pause, then finish an old
+// replay later, so the dots go at once
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearDots(); });
 function dotTone(d, tone) {
     const key = DOT_KEY[tone] || 'ink';
     d.core.material.color.set(P[key]);
@@ -984,23 +987,37 @@ function dotTone(d, tone) {
     invalidate();
 }
 function recolourDots() { for (const d of DOTS) if (d.since !== null) dotTone(d, d.tone); }
-// the chip sits above its dot, or below it when there is no room above, and always inside the stage
-function placeDot(d) {
-    if (d.since === null || d.chip.hidden) return;
-    _d.copy(d.g.position).project(camera);
-    const x = (_d.x + 1) / 2 * W, y = (1 - _d.y) / 2 * H;
-    let t = y - d.h - 14;
-    if (t < 4) t = y + 14;
-    const l = Math.max(4, Math.min(x - d.w / 2, W - d.w - 4));
-    d.chip.style.translate = Math.round(l) + 'px ' + Math.round(Math.max(4, Math.min(t, H - d.h - 4))) + 'px';
+// a chip sits above its dot, or below it when there is no room above, and always inside the stage. Dots that came
+// in together end at the same place, so a chip never covers an earlier one: it moves up past it instead, and the
+// chips stack like a short list. A chip under the pointer stays where it is, so a click does not miss.
+function placeDots() {
+    const placed = [];
+    const live = DOTS.filter((d) => d.since !== null && !d.chip.hidden).sort((a, b) => (b.hover - a.hover) || (a.since - b.since));
+    for (const d of live) {
+        let { l, t } = d;
+        if (!d.hover || l === null) {
+            _d.copy(d.g.position).project(camera);
+            const x = (_d.x + 1) / 2 * W, y = (1 - _d.y) / 2 * H;
+            l = Math.max(4, Math.min(x - d.w / 2, W - d.w - 4));
+            const hit = (top) => placed.find((p) => l < p.l + p.w + 4 && p.l < l + d.w + 4 && top < p.t + p.h + 4 && p.t < top + d.h + 4);
+            let p;
+            t = y - d.h - 14;
+            while ((p = hit(t))) t = p.t - d.h - 4;
+            if (t < 4) { t = y + 14; while ((p = hit(t))) t = p.t + p.h + 4; }
+            t = Math.max(4, Math.min(t, H - d.h - 4));
+        }
+        d.l = l;
+        d.t = t;
+        d.chip.style.translate = Math.round(l) + 'px ' + Math.round(t) + 'px';
+        placed.push({ l, t, w: d.w, h: d.h });
+    }
 }
-function placeDots() { for (const d of DOTS) placeDot(d); }
 function dotText(d, text) {
     d.text.textContent = text;
     d.chip.hidden = false;
     d.w = d.chip.offsetWidth;
     d.h = d.chip.offsetHeight;
-    placeDot(d);
+    placeDots();
 }
 function dotOff(d) {
     d.run++;
@@ -1008,6 +1025,8 @@ function dotOff(d) {
     d.id = '';
     d.pick = null;
     d.hover = false;
+    d.l = null;
+    d.t = null;
     d.g.visible = false;
     d.chip.hidden = true;
     d.chip.style.opacity = '';
@@ -1055,7 +1074,7 @@ async function playDot(d, run, p, pts, onPick) {
         for (const s of p.steps) {
             if (!on()) return;
             dotText(d, s.text);
-            if (s.move) await tween(s.ms, (e) => { d.g.position.copy(pointAt(pts, e * len, DOT_LIFT)); placeDot(d); });
+            if (s.move) await tween(s.ms, (e) => { d.g.position.copy(pointAt(pts, e * len, DOT_LIFT)); placeDots(); });
             else await wait(s.ms);
         }
         if (!on()) return;
