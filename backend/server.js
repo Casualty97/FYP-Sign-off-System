@@ -429,6 +429,11 @@ setTreeDatabase(db);
 
 // ==================== 5. API ROUTES ====================
 
+// <Jun Kai start>
+// times each feedback submission for the live twin (backend/features/trace/submissionTrace.js), so it comes first
+const submissionTrace = require('./features/trace/submissionTrace');
+app.use('/api/feedback', submissionTrace.watchSubmissions('main'));
+// <Jun Kai end>
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/admin/health', healthRoutes);
 app.use('/api/health', healthPublicRoutes);
@@ -650,6 +655,7 @@ function startServer() {
     server.listen(PORT, bindHost, () => {
         printServerInfo(!!sslOptions);
         bluetoothAssets.startBluetoothScanner();
+        submissionTrace.startCleanup(); // <Jun Kai/> deletes live twin rows older than 30 days
     });
 }
 

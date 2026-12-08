@@ -1,0 +1,180 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// The live twin's recorder. It follows each feedback submission (POST /api/feedback/submit-feedback) through the kiosk
+// and, once the reply has gone out, writes one row to submission_traces (traceStore.js) with how long each step took.
+// The code the submission passes through adds the steps, and finds this trace through backend/core/traceContext.js:
+//   line_left     the submission left the line of saves and asked the save gate (backend/features/archive/saveGate.js)
+//   gate_passed   the save gate let it through
+//   committed     the save's database transaction committed (backend/core/db.js), with the new feedback id
+//   released      the save step ended, saved or not, and the gate was released
+//   replied       the reply went out (the response's finish event, below)
+//   email_start, email_done   the thank you email (backend/features/email/service.js), which ends after the reply
+// Only the first time of each step counts. Recording never stops or slows a submission: the row is written after the
+// reply and any problem is reported once and ignored.
+const traceStore = require('./traceStore');
+const traceContext = require('../../core/traceContext');
+
+const RECENT_RELEASES = 64;           // release times kept to count how many submissions one waited behind
+const GONE_WAIT_MS = 60 * 1000;       // a submission whose tablet left is followed this long for its save to end
+const CLEAN_UP_EVERY_MS = 6 * 60 * 60 * 1000;
+const SUBMIT_PATH = /^\/submit-feedback\/?$/i;
+
+// wraps a recording step so a mistake in it is reported once instead of reaching the submission
+const guard = (step) => (...args) => {
+    try {
+        return step(...args);
+    } catch (error) {
+        traceStore.reportOnce(error);
+        return undefined;
+    }
+};
+
+// The outcome kept in the row, or null when the submission gets no row: it was turned away before it reached the line
+// of saves (a bad form, too many requests), so nothing about the save can be learned from it
+function outcomeFor(status, gone, reachedLine) {
+    let outcome = null;
+    if (status >= 200 && status < 300) outcome = 'saved';
+    else if (status === 429 && reachedLine) outcome = 'daily_limit';
+    else if (status >= 500) outcome = 'error';
+    if (!gone) return outcome;
+    // the tablet left before the reply reached it; feedback_id still shows whether the save went through
+    if (outcome || (status === null && reachedLine)) return 'client_gone';
+    return null;
+}
+
+// store and the options are swapped in by the tests
+function createTracer(store = traceStore.store, { now = Date.now, tracingOn = traceStore.tracingOn, goneWaitMs = GONE_WAIT_MS } = {}) {
+    const releases = [];
+
+    function newTrace(server, source) {
+        const steps = { received: now() };
+        let feedbackId = null;
+        let waitedBehind = null;
+        let finished = false;
+        let written = null;
+        let emailStartedAt = null;
+        let email = null;
+
+        const gap = (from, to) => (steps[from] === undefined || steps[to] === undefined ? null : Math.max(0, Math.round(steps[to] - steps[from])));
+
+        function emailStep(step, detail) {
+            if (step === 'email_start') {
+                if (emailStartedAt === null) emailStartedAt = now();
+                return;
+            }
+            if (emailStartedAt === null || email) return;
+            email = { state: detail && detail.success ? 'sent' : 'failed', ms: Math.max(0, Math.round(now() - emailStartedAt)) };
+            // before the row is written the email goes into it; after, it is added once that write is done
+            if (!finished || !written || !feedbackId) return;
+            const key = { feedbackId, receivedAt: new Date(steps.received) };
+            const result = email;
+            written.then((ok) => ok && traceStore.safely(() => store.setEmail(key, result)));
+        }
+
+        return {
+            mark(step, detail) {
+                if (step === 'email_start' || step === 'email_done') return emailStep(step, detail);
+                if (steps[step] !== undefined) return;
+                if (step === 'committed') {
+                    const id = detail && detail.feedbackId;
+                    if (!Number.isInteger(id) || id <= 0) return;
+                    if (!finished) feedbackId = id;
+                }
+                steps[step] = now();
+                if (step === 'line_left') waitedBehind = releases.filter((at) => at > steps.received).length;
+                if (step === 'released') {
+                    releases.push(steps.released);
+                    if (releases.length > RECENT_RELEASES) releases.shift();
+                }
+            },
+            finish(status, gone) {
+                if (finished) return;
+                finished = true;
+                const outcome = outcomeFor(status, gone, steps.line_left !== undefined);
+                if (!outcome) return;
+                written = traceStore.safely(() => store.addTrace({
+                    feedbackId,
+                    server,
+                    source,
+                    receivedAt: new Date(steps.received),
+                    lineMs: gap('received', 'line_left'),
+                    gateMs: gap('line_left', 'gate_passed'),
+                    saveMs: gap('gate_passed', steps.released === undefined ? 'committed' : 'released'),
+                    replyMs: gap('released', 'replied'),
+                    committedAt: steps.committed === undefined ? null : new Date(steps.committed),
+                    outcome,
+                    waitedBehind,
+                    emailState: email ? email.state : null,
+                    emailMs: email ? email.ms : null
+                }));
+            }
+        };
+    }
+
+    // Ends the trace when the reply has gone out. When the tablet leaves first, the save still runs, so the trace waits
+    // for the reply to be ended (or for goneWaitMs) to learn whether the save went through.
+    function follow(trace, res) {
+        let gone = false;
+        let timer = null;
+        const end = res.end;
+        res.end = function (...args) {
+            guard(() => {
+                if (!gone) return;
+                clearTimeout(timer);
+                trace.finish(res.statusCode, true);
+            })();
+            return end.apply(this, args);
+        };
+        res.on('finish', guard(() => {
+            trace.mark('replied');
+            trace.finish(res.statusCode, false);
+        }));
+        res.on('close', guard(() => {
+            if (res.writableFinished) return;
+            gone = true;
+            if (res.writableEnded) return trace.finish(res.statusCode, true);
+            timer = setTimeout(guard(() => trace.finish(null, true)), goneWaitMs);
+            if (timer.unref) timer.unref();
+        }));
+    }
+
+    // Mounted on /api/feedback by server.js ('main') and kioskServer.js ('kiosk'), after the body parsers
+    function watchSubmissions(server) {
+        return function submissionTrace(req, res, next) {
+            if (req.method !== 'POST' || !SUBMIT_PATH.test(req.path) || !tracingOn()) return next();
+            let trace;
+            try {
+                const device = req.body && req.body.device;
+                trace = newTrace(server, typeof device === 'string' && device ? device.slice(0, 16) : null);
+                follow(trace, res);
+            } catch (error) {
+                traceStore.reportOnce(error);
+                return next();
+            }
+            return traceContext.runWith(trace, next);
+        };
+    }
+
+    // Deletes rows older than traceStore.KEEP_DAYS days, a minute after start and then every 6 hours (main server only)
+    function startCleanup(everyMs = CLEAN_UP_EVERY_MS) {
+        const run = () => traceStore.safely(() => store.cleanUp());
+        const first = setTimeout(run, 60 * 1000);
+        const timer = setInterval(run, everyMs);
+        if (first.unref) first.unref();
+        if (timer.unref) timer.unref();
+        return () => { clearTimeout(first); clearInterval(timer); };
+    }
+
+    return { watchSubmissions, startCleanup, newTrace };
+}
+
+const tracer = createTracer();
+
+module.exports = {
+    watchSubmissions: tracer.watchSubmissions,
+    startCleanup: tracer.startCleanup,
+    createTracer,
+    outcomeFor,
+    GONE_WAIT_MS
+};
+// <Jun Kai end>

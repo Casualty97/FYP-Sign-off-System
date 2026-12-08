@@ -35,6 +35,7 @@ const { createTreeLiveEvents, FINGERPRINT_SQL } = require('./liveEvents');
 // <Jun Kai start>
 const deletedCounts = require('../archive/deletedCounts');
 const archivedLeaves = require('../archive/archivedLeaves');
+const wallWatch = require('../trace/wallWatch');
 // <Jun Kai end>
 
 let db;
@@ -135,8 +136,12 @@ router.get('/', (req, res) => {
 
             // <Jun Kai start>
             // leaves the Visitor Data Archive kept for this year (no name, no pledge, archived: true) are drawn with the
-            // live ones, in the same order: created_at, then id
-            return archivedLeaves.withKept(mapRowsToVisitors(visibleRows, vipSet), treeYear).then((leaves) => { res.json(leaves); });
+            // live ones, in the same order: created_at, then id. The live twin's wall watch then notes the leaves that
+            // are new to a wall screen (backend/features/trace/wallWatch.js).
+            return archivedLeaves.withKept(mapRowsToVisitors(visibleRows, vipSet), treeYear).then((leaves) => {
+                res.json(leaves);
+                wallWatch.saw(req, leaves, treeYear === getCurrentTreeYear());
+            });
             // <Jun Kai end>
         });
     });
