@@ -21,7 +21,7 @@ const MT_EDGES = ['ia', 'ke', 'dp', 'da', 'tk', 'kd', 'dt'];
 // the line each step travels: a line is dashed when every step on it could not be checked
 const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions'], ke: ['mail'] };
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
-const MT_TWIN_KEYS = [['green', 'Working'], ['amber', 'Needs a look'], ['red', 'Fault'], ['graphite', 'No signal'], ['cut', 'Cut off']];
+const MT_TWIN_KEYS = [['green', 'Working'], ['amber', 'Needs a look'], ['red', 'Fault'], ['graphite', 'No signal'], ['cut', 'Cut off'], ['dot', 'New feedback, replayed slower']];
 
 const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '' };
@@ -416,6 +416,18 @@ function mtTwinRepaint() {
         // the map and the Recent feedback card keep working whatever goes wrong in the 3D view
         console.error('Live twin:', err);
         mtTwinFail('The live twin stopped because of an error. The map shows the same parts. Reload the page to open the live twin again.');
+    }
+}
+
+// a dot in the live twin for each new feedback from the Recent feedback card; a click on its chip opens that journey
+function mtTwinSignoffs(items) {
+    if (!mt.twin || !mt.twin.pulse || !mt.twinIn) return;
+    try {
+        const plans = maintenanceTwinPlan.signoffs(items, { now: typeof rfNow === 'function' ? rfNow() : Date.now(), busy: mt.twin.dotsBusy() });
+        if (plans.length) mt.twin.pulse(plans, (id) => { if (typeof rfOpen === 'function') rfOpen(id); });
+    } catch (err) {
+        // a dot is extra: the twin and the card keep working without it
+        console.error('Live twin dots:', err);
     }
 }
 

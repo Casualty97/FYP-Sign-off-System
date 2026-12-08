@@ -13,7 +13,7 @@ const labelsEl = $('mt-twin-labels');
 const KEYS = {
     green: '--tw-green', red: '--tw-red', amber: '--tw-amber', graphite: '--tw-graphite',
     glass: '--tw-glass', plate: '--tw-plate', rail: '--tw-rail-line', edge: '--tw-edge3d', screen: '--tw-screen-body', dot: '--tw-dot', soft: '--tw-soft',
-    card: '--tw-card-solid', cpu: '--tw-hw-cpu', mem: '--tw-hw-mem', gpu: '--tw-hw-gpu', disk: '--tw-hw-disk'
+    card: '--tw-card-solid', cpu: '--tw-hw-cpu', mem: '--tw-hw-mem', gpu: '--tw-hw-gpu', disk: '--tw-hw-disk', ink: '--tw-ink'
 };
 const P = {};
 // the colours live on the stage, so they follow the admin theme
@@ -669,7 +669,7 @@ function placeOne(L) {
     L.x = (_v.x + 1) / 2 * W;
     L.y = (1 - _v.y) / 2 * H;
 }
-function placeLabels() { for (const L of LABELS.values()) placeOne(L); layout(); }
+function placeLabels() { for (const L of LABELS.values()) placeOne(L); layout(); placeDots(); }
 // where each part sits on screen, as a box around its 3D body, so a label can stay off the parts it does not belong to
 const _bb = new THREE.Box3(), _c = new THREE.Vector3();
 function partRects() {
@@ -933,6 +933,142 @@ function refreshTheme() {
     for (const r of redraws) r();
     applyLights();
     for (const id of STATUS_IDS) setStatus(id, PARTS[id].status);
+    recolourDots();
+    invalidate();
+}
+
+// New feedback: a dot from the server that took it to the database, with a chip that names each step and its real time
+// (the steps come from maintenanceTwinPlan.signoffs). The three dots are made once and reused. Each run of a dot has a
+// number; hiding the view, or a newer dot in the same slot, changes it, so the older run stops at its next step.
+const DOT_LIFT = 0.16;
+const DOT_HOLD_MS = 4000;     // the end chip stays this long, and longer while the pointer is on it
+const DOT_HALO = 0.4;
+const DOT_ROUTE = { admin: 'adminDb', kiosk: 'kioskDb' };
+const DOT_KEY = { ok: 'green', warn: 'amber', bad: 'red', off: 'graphite' };
+const DOTS = [];
+const _d = new THREE.Vector3();
+const dotMat = (map, opacity) => new THREE.SpriteMaterial({ map, transparent: true, opacity, depthTest: false, depthWrite: false });
+for (let i = 0; i < 3; i++) {
+    const halo = new THREE.Sprite(dotMat(GLOW, DOT_HALO));
+    const core = new THREE.Sprite(dotMat(SOFT, 1));
+    halo.renderOrder = 30;
+    core.renderOrder = 31;
+    const g = new THREE.Group();
+    g.add(halo, core);
+    g.visible = false;
+    scene.add(g);
+    const chip = document.createElement('div');
+    chip.className = 'lab sig';
+    chip.hidden = true;
+    // the rows of the Recent feedback card open the same journey from the keyboard
+    chip.setAttribute('aria-hidden', 'true');
+    const b = document.createElement('b');
+    const text = document.createElement('span');
+    text.className = 'tt';
+    b.append(document.createElement('i'), text);
+    chip.append(b);
+    labelsEl.appendChild(chip);
+    const d = { g, halo, core, chip, text, run: 0, since: null, tone: '', hover: false, id: '', pick: null, w: 0, h: 0 };
+    chip.addEventListener('click', () => { if (d.id && d.pick) d.pick(d.id); });
+    chip.addEventListener('pointerenter', () => { d.hover = true; });
+    chip.addEventListener('pointerleave', () => { d.hover = false; });
+    DOTS.push(d);
+}
+function dotTone(d, tone) {
+    const key = DOT_KEY[tone] || 'ink';
+    d.core.material.color.set(P[key]);
+    d.halo.material.color.set(P[key]);
+    d.chip.dataset.s = tone || '';
+    d.chip.style.setProperty('--c', 'var(--tw-' + key + ')');
+    d.tone = tone;
+    invalidate();
+}
+function recolourDots() { for (const d of DOTS) if (d.since !== null) dotTone(d, d.tone); }
+// the chip sits above its dot, or below it when there is no room above, and always inside the stage
+function placeDot(d) {
+    if (d.since === null || d.chip.hidden) return;
+    _d.copy(d.g.position).project(camera);
+    const x = (_d.x + 1) / 2 * W, y = (1 - _d.y) / 2 * H;
+    let t = y - d.h - 14;
+    if (t < 4) t = y + 14;
+    const l = Math.max(4, Math.min(x - d.w / 2, W - d.w - 4));
+    d.chip.style.translate = Math.round(l) + 'px ' + Math.round(Math.max(4, Math.min(t, H - d.h - 4))) + 'px';
+}
+function placeDots() { for (const d of DOTS) placeDot(d); }
+function dotText(d, text) {
+    d.text.textContent = text;
+    d.chip.hidden = false;
+    d.w = d.chip.offsetWidth;
+    d.h = d.chip.offsetHeight;
+    placeDot(d);
+}
+function dotOff(d) {
+    d.run++;
+    d.since = null;
+    d.id = '';
+    d.pick = null;
+    d.hover = false;
+    d.g.visible = false;
+    d.chip.hidden = true;
+    d.chip.style.opacity = '';
+}
+function clearDots() {
+    const any = DOTS.some((d) => d.since !== null);
+    DOTS.forEach(dotOff);
+    if (any) invalidate();
+}
+const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+// the start time of the dot in each slot, or null for a free slot
+export function dotsBusy() { return DOTS.map((d) => d.since); }
+export function pulse(plans, onPick) {
+    if (!shown || document.hidden || !Array.isArray(plans)) return;
+    for (const p of plans) {
+        const d = DOTS[p.slot];
+        const pts = LINKS[DOT_ROUTE[p.from]];
+        if (!d || !pts) continue;
+        dotOff(d);
+        d.since = performance.now() + p.delay;
+        playDot(d, d.run, p, pts, onPick);
+    }
+}
+async function playDot(d, run, p, pts, onPick) {
+    const on = () => d.run === run;
+    if (p.delay) await wait(p.delay);
+    if (!on()) return;
+    const len = pts.slice(1).reduce((s, [x, z], i) => s + Math.hypot(x - pts[i][0], z - pts[i][1]), 0);
+    d.id = p.id;
+    d.pick = onPick;
+    d.g.position.copy(pointAt(pts, 0, DOT_LIFT));
+    d.g.scale.setScalar(1);
+    d.halo.scale.setScalar(0.95);
+    d.core.scale.setScalar(0.34);
+    d.core.material.opacity = 1;
+    d.halo.material.opacity = DOT_HALO;
+    d.g.visible = true;
+    dotTone(d, '');
+    if (calm()) {
+        // reduced motion: only where it ended, for the same time
+        if (p.end.at === 'db') d.g.position.copy(pointAt(pts, len, DOT_LIFT));
+    } else {
+        dotText(d, 'New feedback');
+        await tween(350, (e) => { d.g.scale.setScalar(Math.max(0.01, e)); d.chip.style.opacity = String(e); });
+        for (const s of p.steps) {
+            if (!on()) return;
+            dotText(d, s.text);
+            if (s.move) await tween(s.ms, (e) => { d.g.position.copy(pointAt(pts, e * len, DOT_LIFT)); placeDot(d); });
+            else await wait(s.ms);
+        }
+        if (!on()) return;
+    }
+    dotTone(d, p.end.tone);
+    dotText(d, p.end.text);
+    d.chip.style.opacity = '';
+    await wait(DOT_HOLD_MS);
+    while (on() && d.hover) await wait(250);
+    if (!on()) return;
+    await tween(400, (e) => { d.core.material.opacity = 1 - e; d.halo.material.opacity = DOT_HALO * (1 - e); d.chip.style.opacity = String(1 - e); });
+    if (!on()) return;
+    dotOff(d);
     invalidate();
 }
 
@@ -1145,6 +1281,7 @@ export function show() {
 // nothing is drawn while the flat map is shown; a turned view and a running change jump to their end
 export function hide() {
     shown = false;
+    clearDots();
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     lastT = 0;
