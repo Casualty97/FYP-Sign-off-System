@@ -1,0 +1,1178 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// The live twin view of the Maintenance and Diagnostics page: the kiosk system as a small 3D scene. maintenance.js
+// builds the stage first, loads this file only when the view is opened, and passes the real states in with paint().
+import { THREE, OrbitControls } from '/3dTree/vendor/three-runtime.js';
+
+const root = document.documentElement;
+const $ = (id) => document.getElementById(id);
+const stage = $('mt-twin-stage');
+const canvas = $('mt-twin-canvas');
+const labelsEl = $('mt-twin-labels');
+
+const KEYS = {
+    green: '--tw-green', red: '--tw-red', amber: '--tw-amber', graphite: '--tw-graphite',
+    glass: '--tw-glass', plate: '--tw-plate', rail: '--tw-rail-line', edge: '--tw-edge3d', screen: '--tw-screen-body', dot: '--tw-dot', soft: '--tw-soft',
+    card: '--tw-card-solid', cpu: '--tw-hw-cpu', mem: '--tw-hw-mem', gpu: '--tw-hw-gpu', disk: '--tw-hw-disk'
+};
+const P = {};
+// the colours live on the stage, so they follow the admin theme
+function readPalette() {
+    const cs = getComputedStyle(stage);
+    for (const k in KEYS) P[k] = cs.getPropertyValue(KEYS[k]).trim();
+}
+readPalette();
+const isDark = () => root.dataset.theme === 'dark';
+
+// renderer, scene, soft studio light
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(24, 1, 2, 400);
+let W = 2, H = 2;
+
+function buildEnv() {
+    const env = new THREE.Scene();
+    const sky = new THREE.SphereGeometry(60, 48, 24);
+    const top = new THREE.Color('#ffffff'), mid = new THREE.Color('#e6edf6'), low = new THREE.Color('#7f8ea6');
+    const pos = sky.attributes.position, cols = [];
+    for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i) / 60;
+        const c = y >= 0 ? mid.clone().lerp(top, y) : mid.clone().lerp(low, Math.min(1, -y * 1.6));
+        cols.push(c.r, c.g, c.b);
+    }
+    sky.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    env.add(new THREE.Mesh(sky, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+    const boxMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.2, 2.2), side: THREE.DoubleSide });
+    for (const [w, h, x, y, z] of [[34, 14, -14, 34, 16], [22, 10, 30, 18, -12]]) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), boxMat);
+        m.position.set(x, y, z);
+        m.lookAt(0, 0, 0);
+        env.add(m);
+    }
+    const pm = new THREE.PMREMGenerator(renderer);
+    const tex = pm.fromScene(env, 0.035).texture;
+    pm.dispose();
+    env.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    return tex;
+}
+scene.environment = buildEnv();
+const hemi = new THREE.HemisphereLight(0xffffff, 0xaab6c8, 0.7);
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(-8, 16, 10);
+scene.add(hemi, sun);
+
+// materials that follow the light or dark theme
+const tinted = [];
+const glassMats = [];
+const solidMats = [];
+function tint(m, key) { m.userData.key = key; m.color.set(P[key]); tinted.push(m); return m; }
+function glassMat(op = 0.5, key = 'glass') {
+    const m = tint(new THREE.MeshPhysicalMaterial({ roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.1, transparent: true, opacity: op }), key);
+    m.userData.op = op;
+    glassMats.push(m);
+    return m;
+}
+function solidMat(key, rough = 0.6, metal = 0.05, fades = true) {
+    const m = tint(new THREE.MeshStandardMaterial({ roughness: rough, metalness: metal }), key);
+    if (fades) solidMats.push(m);
+    return m;
+}
+const EDGE = tint(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.55 }), 'edge');
+function withEdges(mesh, thr = 25) {
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, thr), EDGE);
+    e.renderOrder = 1;
+    mesh.add(e);
+    return mesh;
+}
+const box = (w, h, d, mat) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+
+// canvas textures
+const redraws = [];
+function canvasTex(w, h, draw, themed = false) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    tex.userData.redraw = () => { g.clearRect(0, 0, w, h); draw(g, w, h); tex.needsUpdate = true; };
+    tex.userData.redraw();
+    if (themed) redraws.push(tex.userData.redraw);
+    return tex;
+}
+function radial(stops) {
+    return canvasTex(128, 128, (g, w, h) => {
+        const r = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+        for (const [o, c] of stops) r.addColorStop(o, c);
+        g.fillStyle = r;
+        g.fillRect(0, 0, w, h);
+    });
+}
+const GLOW = radial([[0, 'rgba(255,255,255,1)'], [0.3, 'rgba(255,255,255,0.5)'], [1, 'rgba(255,255,255,0)']]);
+const SOFT = radial([[0, 'rgba(255,255,255,1)'], [0.55, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]);
+const SHADOW_MAT = new THREE.MeshBasicMaterial({ map: SOFT, color: 0x0f172a, transparent: true, opacity: 0.3, depthWrite: false });
+const rrPath = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+function rng(seed) {
+    return () => {
+        seed = (seed + 0x6D2B79F5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+// tree wall screen: a small picture of the tree, not the real leaves
+const LEAF_COLS = ['#34d399', '#10b981', '#6ee7b7', '#22c55e', '#a7f3d0', '#4ade80'];
+const LEAVES = (() => {
+    const r = rng(7), out = [];
+    for (let i = 0; i < 70; i++) {
+        const a = r() * Math.PI * 2, d = Math.sqrt(r());
+        out.push({ x: 0.5 + Math.cos(a) * d * 0.34, y: 0.4 + Math.sin(a) * d * 0.25, s: 0.011 + r() * 0.007, c: LEAF_COLS[Math.floor(r() * LEAF_COLS.length)] });
+    }
+    return out;
+})();
+const treeTex = canvasTex(640, 360, (g, w, h) => {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#11223d');
+    bg.addColorStop(1, '#0b1626');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(52,211,153,0.12)';
+    g.fillRect(0, h * 0.86, w, h * 0.14);
+    g.strokeStyle = '#8a6a52';
+    g.lineCap = 'round';
+    g.lineWidth = 14;
+    g.beginPath(); g.moveTo(w * 0.5, h * 0.88); g.lineTo(w * 0.5, h * 0.52); g.stroke();
+    g.lineWidth = 6;
+    for (const [x, y] of [[0.36, 0.36], [0.64, 0.34], [0.43, 0.22], [0.58, 0.21], [0.3, 0.5], [0.7, 0.5]]) {
+        g.beginPath(); g.moveTo(w * 0.5, h * 0.62); g.quadraticCurveTo(w * (0.5 + (x - 0.5) * 0.3), h * 0.45, w * x, h * y); g.stroke();
+    }
+    for (const L of LEAVES) {
+        g.fillStyle = L.c;
+        g.beginPath(); g.arc(L.x * w, L.y * h, L.s * w, 0, Math.PI * 2); g.fill();
+    }
+});
+
+const pledgeTex = canvasTex(480, 277, (g, w, h) => {
+    g.fillStyle = '#101b2f';
+    g.fillRect(0, 0, w, h);
+    const cols = ['#fde68a', '#bfdbfe', '#fbcfe8', '#bbf7d0', '#ddd6fe', '#fed7aa'];
+    const cw = (w - 50) / 4, ch = (h - 40) / 3;
+    let k = 0;
+    for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 4; c++, k++) {
+            const x = 10 + c * (cw + 10), y = 10 + r * (ch + 10);
+            g.fillStyle = cols[(k * 5) % cols.length];
+            rrPath(g, x, y, cw, ch, 8); g.fill();
+            g.fillStyle = 'rgba(15,23,42,0.26)';
+            for (let l = 0; l < 3; l++) g.fillRect(x + 10, y + 14 + l * 14, (cw - 20) * (l === 2 ? 0.55 : 0.9), 5);
+        }
+    }
+});
+
+const tabletTex = canvasTex(300, 190, (g, w, h) => {
+    g.fillStyle = '#f8fafc';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#e2e8f0';
+    g.fillRect(0, 0, w, 22);
+    g.fillStyle = '#cbd5e1';
+    rrPath(g, 70, 40, 160, 10, 5); g.fill();
+    ['#ef4444', '#f97316', '#facc15', '#84cc16', '#22c55e'].forEach((c, i) => {
+        const x = 46 + i * 52, y = 98;
+        g.fillStyle = c;
+        g.beginPath(); g.arc(x, y, 19, 0, Math.PI * 2); g.fill();
+        g.fillStyle = 'rgba(15,23,42,0.7)';
+        g.beginPath(); g.arc(x - 6, y - 4, 2.4, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(x + 6, y - 4, 2.4, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = 'rgba(15,23,42,0.7)';
+        g.lineWidth = 2;
+        const s = (i - 2) * 2.2;
+        g.beginPath(); g.moveTo(x - 7, y + 7 - s * 0.5); g.quadraticCurveTo(x, y + 7 + s, x + 7, y + 7 - s * 0.5); g.stroke();
+    });
+    g.fillStyle = '#2563eb';
+    rrPath(g, 100, 142, 100, 28, 14); g.fill();
+});
+
+const mailTex = canvasTex(200, 132, (g, w, h) => {
+    g.fillStyle = '#ffffff';
+    rrPath(g, 2, 2, w - 4, h - 4, 10); g.fill();
+    g.strokeStyle = '#94a3b8';
+    g.lineWidth = 5;
+    g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(14, 16); g.lineTo(w / 2, h * 0.6); g.lineTo(w - 14, 16); g.stroke();
+    g.fillStyle = '#2563eb';
+    rrPath(g, w - 46, h - 40, 28, 24, 4); g.fill();
+});
+
+const dotsTex = canvasTex(1024, 600, (g, w, h) => {
+    g.fillStyle = P.dot;
+    const step = 16;
+    for (let y = step / 2; y < h; y += step) {
+        for (let x = step / 2; x < w; x += step) {
+            const dx = (x - w / 2) / (w / 2), dy = (y - h / 2) / (h / 2);
+            const f = 1 - Math.sqrt(dx * dx + dy * dy);
+            if (f <= 0) continue;
+            g.globalAlpha = Math.min(1, f * 1.6);
+            g.beginPath(); g.arc(x, y, 1.4, 0, Math.PI * 2); g.fill();
+        }
+    }
+    g.globalAlpha = 1;
+}, true);
+
+// layout: the plate is the server PC, everything on it runs on that one PC
+const PT = 0.12;
+const PLATE = { cx: 0, cz: -0.25, w: 8.6, d: 7.1 };
+const onPlate = (x, z) => Math.abs(x - PLATE.cx) <= PLATE.w / 2 && Math.abs(z - PLATE.cz) <= PLATE.d / 2;
+const yAt = (x, z) => (onPlate(x, z) ? PT : 0);
+function rrShape(w, d, r) {
+    const s = new THREE.Shape(), x = -w / 2, y = -d / 2;
+    s.moveTo(x + r, y);
+    s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+    s.lineTo(x + w, y + d - r); s.quadraticCurveTo(x + w, y + d, x + w - r, y + d);
+    s.lineTo(x + r, y + d); s.quadraticCurveTo(x, y + d, x, y + d - r);
+    s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+    return s;
+}
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(34, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: dotsTex, transparent: true, depthWrite: false }));
+floor.position.set(0.5, 0, -0.8);
+floor.renderOrder = -10;
+scene.add(floor);
+
+const plateGeo = new THREE.ExtrudeGeometry(rrShape(PLATE.w, PLATE.d, 0.45), { depth: PT, bevelEnabled: false, curveSegments: 10 });
+plateGeo.rotateX(-Math.PI / 2);
+const plate = withEdges(new THREE.Mesh(plateGeo, solidMat('plate', 0.85, 0, false)));
+plate.position.set(PLATE.cx, 0, PLATE.cz);
+scene.add(plate);
+const plateShadow = new THREE.Mesh(new THREE.PlaneGeometry(PLATE.w + 2.4, PLATE.d + 2.4).rotateX(-Math.PI / 2), SHADOW_MAT);
+plateShadow.position.set(PLATE.cx, 0.002, PLATE.cz);
+plateShadow.renderOrder = -7;
+scene.add(plateShadow);
+
+const floorTexts = [];
+// len is the length of the written text on the floor, in scene units
+function floorText(text, x, z, len) {
+    const font = '700 64px "Segoe UI", system-ui, sans-serif', sp = 14, up = text.toUpperCase();
+    const g0 = document.createElement('canvas').getContext('2d');
+    g0.font = font;
+    g0.letterSpacing = sp + 'px';
+    const tw = Math.ceil(g0.measureText(up).width);
+    const cw = tw + 24, ch = 96;
+    const tex = canvasTex(cw, ch, (g) => {
+        g.fillStyle = P.soft;
+        g.font = font;
+        g.letterSpacing = sp + 'px';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(up, cw / 2 + sp / 2, ch / 2);
+    }, true);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(len * cw / tw, len * ch / tw).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    m.position.set(x, yAt(x, z) + 0.003, z);
+    m.renderOrder = -6;
+    scene.add(m);
+    floorTexts.push(m);
+    return m;
+}
+
+// parts
+const PARTS = {};
+function part(id, x, z) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    scene.add(g);
+    const p = { id, x, z, g, leds: [], status: 'ok', ledsDark: false };
+    PARTS[id] = p;
+    return p;
+}
+const ledMat = () => new THREE.MeshBasicMaterial({ color: P.green, toneMapped: false });
+
+function blades(id, x, z, n, w, d, h) {
+    const p = part(id, x, z), y0 = yAt(x, z);
+    const plinth = box(w + 0.16, 0.08, d + 0.16, solidMat('screen', 0.5, 0.2));
+    plinth.position.y = y0 + 0.04;
+    p.g.add(plinth);
+    const gap = 0.1, bw = (w - gap * (n - 1)) / n;
+    const shell = glassMat(0.5), core = solidMat('edge', 0.45, 0.1), vent = solidMat('edge', 0.5, 0.1);
+    for (let i = 0; i < n; i++) {
+        const bx = -w / 2 + bw / 2 + i * (bw + gap), by = y0 + 0.08 + h / 2;
+        const b = withEdges(box(bw, h, d, shell));
+        b.position.set(bx, by, 0);
+        p.g.add(b);
+        const c = box(bw * 0.42, h * 0.72, d * 0.72, core);
+        c.position.set(bx, by, 0);
+        p.g.add(c);
+        for (let v = 0; v < 2; v++) {
+            const s = box(bw * 0.62, 0.014, 0.006, vent);
+            s.position.set(bx, y0 + 0.08 + h * (0.42 - v * 0.12), d / 2 + 0.004);
+            p.g.add(s);
+        }
+        const lm = ledMat();
+        const led = box(bw * 0.5, 0.035, 0.012, lm);
+        led.position.set(bx, y0 + 0.08 + h - 0.12, d / 2 + 0.007);
+        p.g.add(led);
+        p.leds.push(lm);
+    }
+    return p;
+}
+
+function database(x, z) {
+    const p = part('db', x, z), y0 = yAt(x, z);
+    const shell = glassMat(0.55), core = solidMat('edge', 0.45, 0.1);
+    for (let i = 0; i < 3; i++) {
+        const y = y0 + 0.15 + i * 0.31;
+        const disc = withEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.26, 48), shell));
+        disc.position.y = y;
+        p.g.add(disc);
+        const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.2, 32), core);
+        inner.position.y = y;
+        p.g.add(inner);
+        const lm = ledMat();
+        lm.side = THREE.DoubleSide;
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.705, 0.705, 0.035, 48, 1, true), lm);
+        band.position.y = y + 0.05;
+        p.g.add(band);
+        p.leds.push(lm);
+    }
+    return p;
+}
+
+function aiChip(x, z) {
+    const p = part('ai', x, z), y0 = yAt(x, z);
+    const ped = withEdges(box(0.95, 0.12, 0.95, glassMat(0.5)));
+    ped.position.y = y0 + 0.06;
+    p.g.add(ped);
+    const body = box(0.72, 0.1, 0.72, solidMat('screen', 0.4, 0.3));
+    body.position.y = y0 + 0.17;
+    p.g.add(body);
+    const inlay = box(0.46, 0.012, 0.46, glassMat(0.75));
+    inlay.position.y = y0 + 0.226;
+    p.g.add(inlay);
+    const pins = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.03, 0.12), solidMat('edge', 0.35, 0.6), 20);
+    const m4 = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), axis = new THREE.Vector3(0, 1, 0);
+    let k = 0;
+    for (let s = 0; s < 4; s++) {
+        const q = new THREE.Quaternion().setFromAxisAngle(axis, s * Math.PI / 2);
+        for (let i = 0; i < 5; i++) {
+            const v = new THREE.Vector3(-0.24 + i * 0.12, y0 + 0.15, 0.41).applyQuaternion(q);
+            m4.compose(v, q, one);
+            pins.setMatrixAt(k++, m4);
+        }
+    }
+    p.g.add(pins);
+    const lm = ledMat();
+    const led = new THREE.Mesh(new THREE.CircleGeometry(0.05, 20).rotateX(-Math.PI / 2), lm);
+    led.position.set(0.24, y0 + 0.234, 0.24);
+    p.g.add(led);
+    p.leds.push(lm);
+    return p;
+}
+
+function archive(x, z) {
+    const p = part('archive', x, z), y0 = yAt(x, z);
+    const w = 0.9, h = 0.95, d = 0.8;
+    const shell = withEdges(box(w, h, d, glassMat(0.5)));
+    shell.position.y = y0 + h / 2;
+    p.g.add(shell);
+    const front = solidMat('card', 0.5, 0), handle = solidMat('edge', 0.4, 0.3);
+    for (let i = 0; i < 3; i++) {
+        const y = y0 + 0.17 + i * 0.3;
+        const f = withEdges(box(w * 0.82, 0.24, 0.02, front));
+        f.position.set(0, y, d / 2 + 0.012);
+        p.g.add(f);
+        const hd = box(0.22, 0.035, 0.03, handle);
+        hd.position.set(0, y + 0.03, d / 2 + 0.035);
+        p.g.add(hd);
+    }
+    const lm = ledMat();
+    const led = box(0.1, 0.03, 0.012, lm);
+    led.position.set(w * 0.3, y0 + h - 0.03, d / 2 + 0.024);
+    p.g.add(led);
+    p.leds.push(lm);
+    return p;
+}
+
+const HW_KEYS = ['cpu', 'mem', 'gpu', 'disk'];
+// empty until the first live reading arrives
+const HWV = { cpu: 0, mem: 0, gpu: 0, disk: 0 };
+function hardware(x, z) {
+    const p = part('hw', x, z), y0 = yAt(x, z);
+    p.bars = {};
+    HW_KEYS.forEach((k, i) => {
+        const bx = -0.45 + i * 0.3;
+        const tube = withEdges(box(0.2, 1.2, 0.2, glassMat(0.4)));
+        tube.position.set(bx, y0 + 0.6, 0);
+        p.g.add(tube);
+        const geo = new THREE.BoxGeometry(0.13, 1, 0.13);
+        geo.translate(0, 0.5, 0);
+        const mat = tint(new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0, emissiveIntensity: 0.35 }), k);
+        mat.userData.emit = true;
+        mat.emissive.set(P[k]);
+        const bar = new THREE.Mesh(geo, mat);
+        bar.position.set(bx, y0 + 0.01, 0);
+        bar.scale.y = 0.01;
+        p.g.add(bar);
+        p.bars[k] = bar;
+    });
+    return p;
+}
+
+function tablet(n, x, z) {
+    const p = part('t' + n, x, z);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.04, 32), solidMat('screen', 0.5, 0.3));
+    base.position.y = 0.02;
+    p.g.add(base);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.56, 12), solidMat('edge', 0.4, 0.5));
+    pole.position.y = 0.32;
+    p.g.add(pole);
+    const head = new THREE.Group();
+    head.position.y = 0.98;
+    head.rotation.x = -0.18;
+    p.g.add(head);
+    head.add(withEdges(box(1.3, 0.86, 0.06, solidMat('screen', 0.35, 0.2))));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.76), new THREE.MeshBasicMaterial({ map: tabletTex, toneMapped: false }));
+    scr.position.z = 0.031;
+    head.add(scr);
+    return p;
+}
+
+function wall(id, x, z, w, h, legs, tex) {
+    const p = part(id, x, z);
+    const legMat = solidMat('edge', 0.4, 0.5);
+    for (const sx of [-1, 1]) {
+        const leg = box(0.07, legs, 0.07, legMat);
+        leg.position.set(sx * (w / 2 - 0.4), legs / 2, 0);
+        p.g.add(leg);
+        const foot = box(0.08, 0.03, 0.5, legMat);
+        foot.position.set(sx * (w / 2 - 0.4), 0.015, 0);
+        p.g.add(foot);
+    }
+    const body = withEdges(box(w, h, 0.1, solidMat('screen', 0.35, 0.2)));
+    body.position.y = legs + h / 2;
+    p.g.add(body);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.16, h - 0.16), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    scr.position.set(0, legs + h / 2, 0.051);
+    p.g.add(scr);
+    return p;
+}
+
+function email(x, z) {
+    const p = part('email', x, z);
+    const base = box(0.6, 0.04, 0.3, solidMat('screen', 0.5, 0.3));
+    base.position.y = 0.02;
+    p.g.add(base);
+    const card = withEdges(box(1.0, 0.66, 0.03, solidMat('card', 0.4, 0)));
+    card.position.y = 0.39;
+    p.g.add(card);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.62), new THREE.MeshBasicMaterial({ map: mailTex, transparent: true, toneMapped: false }));
+    face.position.set(0, 0.39, 0.016);
+    p.g.add(face);
+    return p;
+}
+
+// status feet: ring + soft glow + soft shadow, the ring colour is the part's state
+const SC = { ok: 'green', bad: 'red', warn: 'amber', off: 'graphite' };
+function ringGeo(w, d, r, t) {
+    const s = rrShape(w, d, r);
+    s.holes.push(rrShape(w - 2 * t, d - 2 * t, Math.max(0.01, r - t)));
+    return new THREE.ShapeGeometry(s, 10).rotateX(-Math.PI / 2);
+}
+function feet(id, w, d, round = false, status = true) {
+    const p = PARTS[id], y0 = yAt(p.x, p.z);
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.25, d * 1.25 + 0.3).rotateX(-Math.PI / 2), SHADOW_MAT);
+    sh.position.set(p.x, y0 + 0.004, p.z);
+    sh.renderOrder = -6;
+    scene.add(sh);
+    if (!status) return;
+    const geo = round ? new THREE.RingGeometry(w / 2 - 0.05, w / 2, 64).rotateX(-Math.PI / 2) : ringGeo(w, d, Math.min(0.2, d / 3), 0.05);
+    p.ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: P.green, transparent: true, opacity: 0.9, depthWrite: false }));
+    p.ring.position.set(p.x, y0 + 0.012, p.z);
+    p.ring.renderOrder = -4;
+    scene.add(p.ring);
+    p.glow = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.7, d * 1.7).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: GLOW, color: P.green, transparent: true, opacity: 0.22, depthWrite: false }));
+    p.glow.position.set(p.x, y0 + 0.007, p.z);
+    p.glow.renderOrder = -5;
+    scene.add(p.glow);
+}
+
+const STATUS_IDS = ['t1', 't2', 't3', 'admin', 'kiosk', 'db', 'ai', 'archive', 'tree', 'pledge', 'email'];
+function buildParts() {
+    blades('admin', -2.0, 0.4, 4, 1.3, 1.25, 1.15);
+    blades('kiosk', 2.0, 1.2, 3, 1.1, 1.15, 1.05);
+    database(0.3, -1.9);
+    aiChip(-3.0, -2.9);
+    archive(2.9, -2.2);
+    hardware(-2.85, 2.55);
+    tablet(1, -8.0, -2.6);
+    tablet(2, -8.0, 0.4);
+    tablet(3, -8.0, 3.4);
+    wall('tree', 7.9, -1.2, 3.6, 2.1, 0.6, treeTex);
+    wall('pledge', 7.9, 3.6, 2.6, 1.5, 0.5, pledgeTex);
+    email(6.6, -5.0);
+    feet('admin', 1.9, 1.9);
+    feet('kiosk', 1.8, 1.8);
+    feet('db', 1.7, 1.7, true);
+    feet('ai', 1.2, 1.2);
+    feet('archive', 1.2, 1.1);
+    feet('hw', 1.25, 0.5, false, false);
+    for (const n of [1, 2, 3]) feet('t' + n, 1.5, 0.8);
+    feet('tree', 3.9, 0.7);
+    feet('pledge', 2.9, 0.7);
+    feet('email', 1.3, 0.6);
+    floorText('Visitor area', -7.0, 4.7, 2.5);
+    floorText('Server PC', -0.95, 1.74, 2.1);
+}
+
+// links between parts, drawn as flat rails on the floor
+const LINKS = {
+    t1: [[-7.35, -2.6], [-5.9, -2.6], [-5.9, 0.0], [-2.95, 0.0]],
+    t2: [[-7.35, 0.4], [-2.95, 0.4]],
+    t3: [[-7.35, 3.4], [-5.9, 3.4], [-5.9, 0.8], [-2.95, 0.8]],
+    adminDb: [[-1.6, -0.55], [-1.6, -1.9], [-0.55, -1.9]],
+    adminAi: [[-2.5, -0.55], [-2.5, -1.5], [-3.0, -1.5], [-3.0, -2.3]],
+    adminEmail: [[-1.25, -0.55], [-1.25, -3.35], [6.6, -3.35], [6.6, -4.6]],
+    adminKiosk: [[-1.05, 1.0], [1.1, 1.0]],
+    kioskDb: [[1.7, 0.3], [1.7, -0.6], [0.6, -0.6], [0.6, -1.1]],
+    dbArchive: [[1.15, -2.0], [2.3, -2.0]],
+    kioskTree: [[2.9, 1.0], [5.4, 1.0], [5.4, -1.2], [6.0, -1.2]],
+    kioskPledge: [[2.9, 1.6], [5.4, 1.6], [5.4, 3.6], [6.5, 3.6]]
+};
+
+function pointAt(pts, s, lift) {
+    for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+        const L = Math.hypot(bx - ax, bz - az);
+        if (s <= L || i === pts.length - 2) {
+            const f = L ? Math.min(1, Math.max(0, s / L)) : 0;
+            const x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+            return new THREE.Vector3(x, yAt(x, z) + lift, z);
+        }
+        s -= L;
+    }
+    const [x, z] = pts[pts.length - 1];
+    return new THREE.Vector3(x, yAt(x, z) + lift, z);
+}
+function ribbonMesh(pts, w, lift, key, op, opt = {}) {
+    const pos = [], uv = [], ends = [];
+    let total = 0, k = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+        const L = Math.hypot(bx - ax, bz - az);
+        if (L < 1e-6) continue;
+        const ux = (bx - ax) / L, uz = (bz - az) / L, nx = -uz * w / 2, nz = ux * w / 2;
+        const cnt = Math.max(1, Math.ceil(L / 0.08));
+        for (let j = 0; j < cnt; j++, k++) {
+            if (opt.dash && k % 5 >= 3) continue;
+            const s0 = (j / cnt) * L - (j === 0 && i > 0 ? w / 2 : 0);
+            const s1 = ((j + 1) / cnt) * L + (j === cnt - 1 && i < pts.length - 2 ? w / 2 : 0);
+            const x0 = ax + ux * s0, z0 = az + uz * s0, x1 = ax + ux * s1, z1 = az + uz * s1;
+            const y0 = yAt(x0, z0) + lift, y1 = yAt(x1, z1) + lift;
+            pos.push(x0 + nx, y0, z0 + nz, x0 - nx, y0, z0 - nz, x1 + nx, y1, z1 + nz, x0 - nx, y0, z0 - nz, x1 - nx, y1, z1 - nz, x1 + nx, y1, z1 + nz);
+            uv.push(0.5, 0, 0.5, 1, 0.5, 0, 0.5, 1, 0.5, 1, 0.5, 0);
+            ends.push(total + ((j + 1) / cnt) * L);
+        }
+        total += L;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    const mat = new THREE.MeshBasicMaterial({ color: P[key], map: opt.map || null, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false });
+    mat.userData.key = key;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData = {
+        op, total, pts,
+        setProgress(p) { const lim = p * total; let n = 0; while (n < ends.length && ends[n] <= lim + 1e-6) n++; geo.setDrawRange(0, n * 6); },
+        at(p) { return pointAt(pts, p * total, lift); }
+    };
+    return mesh;
+}
+
+const RAILS = {};
+const CUTS = {};
+function buildLinks() {
+    for (const [k, pts] of Object.entries(LINKS)) {
+        const m = ribbonMesh(pts, 0.075, 0.004, 'rail', 1);
+        m.renderOrder = -4;
+        tinted.push(m.material);
+        scene.add(m);
+        RAILS[k] = m;
+    }
+    for (const k of ['kioskDb', 'kioskTree', 'kioskPledge']) {
+        const m = ribbonMesh(LINKS[k], 0.1, 0.008, 'red', 0.95, { dash: true });
+        m.renderOrder = -3;
+        m.visible = false;
+        tinted.push(m.material);
+        scene.add(m);
+        CUTS[k] = m;
+    }
+}
+// the dashed red rails: the kiosk server is down, so the walls and its link to the database get nothing
+let cutOn = false;
+function cut(on) {
+    if (on === cutOn) return;
+    cutOn = on;
+    for (const k in CUTS) { CUTS[k].visible = on; RAILS[k].material.opacity = on ? 0.35 : 1; }
+    invalidate();
+}
+
+// render on demand: a frame is drawn only while something moves, never while the tab or the view is hidden
+let raf = 0, lastT = 0, clock = 0, shown = false;
+const anims = new Set();
+function invalidate() {
+    if (!raf && !document.hidden && shown) raf = requestAnimationFrame(frame);
+}
+function frame(t) {
+    raf = 0;
+    const dt = lastT ? Math.min(t - lastT, 50) : 16;
+    lastT = t;
+    clock += dt;
+    for (const a of [...anims]) if (!a(clock)) anims.delete(a);
+    renderer.render(scene, camera);
+    if (anims.size) invalidate();
+    else lastT = 0;
+}
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (raf) cancelAnimationFrame(raf); raf = 0; lastT = 0; } else invalidate();
+});
+const ease = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// with reduced motion, or while nothing is drawn, a change jumps to its end
+function tween(ms, fn) {
+    if (ms <= 0 || calm() || !shown || document.hidden) { fn(1, 1); invalidate(); return Promise.resolve(); }
+    return new Promise((res) => {
+        let t0 = null;
+        // end: the view was hidden, so the change jumps to its end
+        anims.add((c, end) => {
+            if (t0 === null) t0 = c;
+            const p = end ? 1 : Math.min(1, (c - t0) / ms);
+            fn(ease(p), p);
+            if (p >= 1) { res(); return false; }
+            return true;
+        });
+        invalidate();
+    });
+}
+
+// labels: HTML chips pinned to points in the scene, each tied to its point by a thin line. A label tries the sides
+// listed for it, best first, and moves further out or slides along until it covers no other label, no other part's
+// point and not the card title; this runs again on every turn of the scene, so the labels never pile up
+const LABELS = new Map();
+const NS = 'http://www.w3.org/2000/svg';
+const linesEl = document.createElementNS(NS, 'svg');
+linesEl.setAttribute('class', 'links');
+linesEl.setAttribute('aria-hidden', 'true');
+labelsEl.appendChild(linesEl);
+const _v = new THREE.Vector3();
+function placeOne(L) {
+    _v.copy(L.anchor).project(camera);
+    L.x = (_v.x + 1) / 2 * W;
+    L.y = (1 - _v.y) / 2 * H;
+}
+function placeLabels() { for (const L of LABELS.values()) placeOne(L); layout(); }
+// where each part sits on screen, as a box around its 3D body, so a label can stay off the parts it does not belong to
+const _bb = new THREE.Box3(), _c = new THREE.Vector3();
+function partRects() {
+    scene.updateMatrixWorld();
+    const out = {};
+    for (const [id, p] of Object.entries(PARTS)) {
+        _bb.setFromObject(p.g);
+        if (_bb.isEmpty()) continue;
+        let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+        for (let i = 0; i < 8; i++) {
+            _c.set(i & 1 ? _bb.max.x : _bb.min.x, i & 2 ? _bb.max.y : _bb.min.y, i & 4 ? _bb.max.z : _bb.min.z).project(camera);
+            const x = (_c.x + 1) / 2 * W, y = (1 - _c.y) / 2 * H;
+            l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y);
+        }
+        out[id] = { l, t, r, b, area: Math.max(1, (r - l) * (b - t)) };
+    }
+    return out;
+}
+let GAP = 11, sizesDirty = true, avoidEl = null;
+// a label's size changes only with its text or the compact style, so it is measured then and not on every frame of a turn
+function measureSizes() {
+    let first = null;
+    for (const L of LABELS.values()) {
+        L.on = !L.el.hidden;
+        if (!L.on) continue;
+        L.w = L.el.offsetWidth;
+        L.h = L.el.offsetHeight;
+        first = first || L;
+    }
+    if (first) GAP = parseFloat(getComputedStyle(first.el).getPropertyValue('--g')) || 10;
+    sizesDirty = false;
+}
+// how far out a label may move on each side, in px past the normal gap
+const OUT = { N: [0, 12, 24, 38, 54, 72, 92], S: [0, 12, 24, 38, 54], W: [0, 16, 32, 50], E: [0, 16, 32, 50], NW: [0, 14, 30], NE: [0, 14, 30], SW: [0, 14, 30], SE: [0, 14, 30] };
+// the box of a label on one side of its point, relative to that point
+function labelBox(L, dir, out, slide) {
+    const w = L.w, h = L.h, g = GAP + out, d = g * 0.7;
+    let x, y;
+    if (dir === 'N') { x = slide - w / 2; y = -g - h; }
+    else if (dir === 'S') { x = slide - w / 2; y = g; }
+    else if (dir === 'W') { x = -g - w; y = slide - h / 2; }
+    else if (dir === 'E') { x = g; y = slide - h / 2; }
+    else { x = dir[1] === 'W' ? -d - w : d; y = dir[0] === 'N' ? -d - h : d; }
+    return { l: x, t: y, r: x + w, b: y + h };
+}
+// a slid label keeps its point under (or beside) it, so the line stays short and straight
+function slides(L, dir) {
+    if (dir === 'N' || dir === 'S') { const s = Math.max(0, L.w / 2 - 14); return [0, -s / 2, s / 2, -s, s]; }
+    if (dir === 'W' || dir === 'E') { const s = Math.max(0, L.h / 2 - 8); return [0, -s, s]; }
+    return [0];
+}
+// the parts in the crowded middle choose first, the tablets and walls at the edges have room to move
+const ORDER = ['kiosk', 'admin', 'db', 'hw', 'tree', 'pledge', 'archive', 'email', 'ai', 't3', 't2', 't1'];
+// a cost this high means a label could only find a place past the edge of the view or on top of another label
+const BAD = 4000;
+// a label over more than a third of another part's box hides that part's state, so that place is not good either
+const COVER = 1 / 3;
+// one round: each label in turn takes its cheapest place; returns the summed cost and the label worst off
+function arrangeOnce(vis, head, rects) {
+    const taken = head ? [head] : [];
+    const EDGE = 2, PAD = 4;
+    let total = 0, worst = null, worstCost = 0;
+    for (const L of vis) {
+        let best = null, bestCost = Infinity, bestCover = 0;
+        L.dirs.forEach((dir, i) => {
+            for (const out of OUT[dir]) {
+                for (const s of slides(L, dir)) {
+                    let c = i * 40 + out * 0.8 + Math.abs(s) * 0.35;
+                    if (c >= bestCost) continue;
+                    const b = labelBox(L, dir, out, s);
+                    b.l += L.x; b.r += L.x; b.t += L.y; b.b += L.y;
+                    const ox = Math.max(0, EDGE - b.l) + Math.max(0, b.r - W + EDGE), oy = Math.max(0, EDGE - b.t) + Math.max(0, b.b - H + EDGE);
+                    if (ox || oy) c += BAD + (ox + oy) * 40;
+                    for (const o of taken) {
+                        const ix = Math.min(b.r, o.r) - Math.max(b.l, o.l) + PAD, iy = Math.min(b.b, o.b) - Math.max(b.t, o.t) + PAD;
+                        if (ix > 0 && iy > 0) c += BAD + 1000 + ix * iy;
+                    }
+                    for (const M of vis) if (M !== L && M.x > b.l && M.x < b.r && M.y > b.t && M.y < b.b) c += 300;
+                    // covering another part hides its state, so the share of that part under the label costs too
+                    let cover = 0;
+                    for (const id in rects) {
+                        if (id === L.key) continue;
+                        const r = rects[id], ix = Math.min(b.r, r.r) - Math.max(b.l, r.l), iy = Math.min(b.b, r.b) - Math.max(b.t, r.t);
+                        if (ix > 0 && iy > 0) { const share = ix * iy / r.area; c += 600 * share; cover = Math.max(cover, share); }
+                    }
+                    if (c < bestCost) { bestCost = c; best = b; bestCover = cover; }
+                }
+            }
+        });
+        L.box = best;
+        taken.push(best);
+        total += bestCost;
+        const bad = bestCost >= BAD ? bestCost : bestCover > COVER ? BAD - 1 : 0;
+        if (bad && bad >= worstCost) { worst = L; worstCost = bad; }
+    }
+    return { total, worst };
+}
+// picks a place for every label; a label left without a good place chooses first in the next round, and the best of
+// four rounds is kept. Returns true when every label found a good place
+function arrange() {
+    let head = null;
+    if (avoidEl) {
+        const sr = stage.getBoundingClientRect(), r = avoidEl.getBoundingClientRect();
+        if (r.width) head = { l: r.left - sr.left, t: r.top - sr.top, r: r.right - sr.left, b: r.bottom - sr.top };
+    }
+    let order = [...ORDER.map((k) => LABELS.get(k)), ...[...LABELS.values()].filter((L) => !ORDER.includes(L.key))].filter((L) => L && L.on);
+    let keep = null;
+    const rects = partRects();
+    for (let round = 0; round < 4; round++) {
+        const r = arrangeOnce(order, head, rects), ok = !r.worst;
+        // a round where every label found a good place wins over one where some label did not, whatever the totals
+        if (!keep || (ok && !keep.ok) || (ok === keep.ok && r.total < keep.total)) keep = { total: r.total, ok, boxes: order.map((L) => [L, L.box]) };
+        if (!r.worst) break;
+        order = [r.worst, ...order.filter((L) => L !== r.worst)];
+    }
+    if (keep) for (const [L, b] of keep.boxes) L.box = b;
+    return !keep || keep.ok;
+}
+let rq = 0;
+function layout() {
+    if (!labelsEl.getClientRects().length) { sizesDirty = true; return; }
+    if (sizesDirty) {
+        measureSizes();
+        // a label that grew a lot since the fit (a longer state, a tablet that came back) fits the scene again
+        if (CAM && [...LABELS.values()].some((L) => L.on && (L.fw < 0 || L.w > L.fw + 24 || L.h > L.fh + 4)) && !rq) {
+            rq = setTimeout(() => { rq = 0; fitW = 0; refit(); }, 0);
+        }
+    }
+    arrange();
+    for (const L of LABELS.values()) {
+        const b = L.on ? L.box : null;
+        L.line.style.display = b ? '' : 'none';
+        if (!b) continue;
+        L.el.style.translate = Math.round(b.l) + 'px ' + Math.round(b.t) + 'px';
+        // the line runs from the part to the nearest edge of its label, and ends just under the label
+        const ex = Math.min(Math.max(L.x, b.l + 1), b.r - 1), ey = Math.min(Math.max(L.y, b.t + 1), b.b - 1);
+        L.line.setAttribute('x1', L.x.toFixed(1));
+        L.line.setAttribute('y1', L.y.toFixed(1));
+        L.line.setAttribute('x2', ex.toFixed(1));
+        L.line.setAttribute('y2', ey.toFixed(1));
+    }
+}
+let dq = 0;
+function queueLayout() { sizesDirty = true; if (!dq) dq = setTimeout(() => { dq = 0; layout(); }, 0); }
+// the card title sits over the top left corner of the scene, so no label may go under it
+function setAvoid(el) { avoidEl = el || null; queueLayout(); }
+// a label is a name, a short grey note and one line of state; every text goes in with textContent only, because a
+// tablet names itself when it reports
+function mkLabel(key, anchor, dirs, title, em = '') {
+    const el = document.createElement('div');
+    el.className = 'lab';
+    el.dataset.part = key;
+    const b = document.createElement('b');
+    b.append(document.createElement('i'));
+    const t = document.createElement('span');
+    t.className = 'tt';
+    t.textContent = title;
+    const e = document.createElement('em');
+    e.textContent = em;
+    b.append(t, e);
+    const s = document.createElement('span');
+    s.className = 'sub';
+    el.append(b, s);
+    labelsEl.appendChild(el);
+    const line = linesEl.appendChild(document.createElementNS(NS, 'line'));
+    const L = { key, el, t, e, s, line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: dirs.split(' '), x: 0, y: 0, on: false, w: 0, h: 0, fw: -1, fh: -1, box: null };
+    LABELS.set(key, L);
+    placeOne(L);
+    return L;
+}
+// true when something on the label changed
+function setLabel(key, v) {
+    const L = LABELS.get(key);
+    let changed = false;
+    const put = (node, text) => {
+        const next = text === null || text === undefined ? '' : String(text);
+        if (node.textContent !== next) { node.textContent = next; changed = true; }
+    };
+    if (v.title !== undefined) put(L.t, v.title);
+    if (v.em !== undefined) put(L.e, v.em);
+    put(L.s, v.sub);
+    if (L.el.hidden !== !!v.hidden) { L.el.hidden = !!v.hidden; changed = true; }
+    return changed;
+}
+const hwNums = {};
+function buildLabels() {
+    // the sides each label may use, best first: tablets look out to the left, the wall screens to the right
+    [-2.6, 0.4, 3.4].forEach((z, i) => mkLabel('t' + (i + 1), [-8.0, 1.42, z - 0.08], 'W NW SW N S', 'Tablet ' + (i + 1)));
+    mkLabel('admin', [-2.0, 1.36, 1.03], 'N NW NE W', 'Admin server');
+    // below the kiosk server, so its links to the database and the wall screens stay in view
+    mkLabel('kiosk', [2.0, PT, 2.12], 'S SE SW E', 'Kiosk server');
+    mkLabel('db', [0.3, 1.08, -1.9], 'N NE NW', 'Database', 'MySQL');
+    mkLabel('ai', [-3.0, PT + 0.26, -2.9], 'N W NW SW', 'Local AI');
+    mkLabel('archive', [2.9, PT + 1.0, -2.2], 'N NE E', 'Archive');
+    const hw = mkLabel('hw', [-2.85, PT, 2.95], 'S SW SE W', 'Server PC load', 'every 5 s');
+    hw.el.querySelector('b i').remove();
+    const row = document.createElement('span');
+    row.className = 'hw';
+    for (const [k, name] of [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']]) {
+        const s = document.createElement('s');
+        s.style.setProperty('--k', 'var(--tw-hw-' + k + ')');
+        const b = document.createElement('b');
+        s.append(name + ' ', b);
+        row.append(s);
+        hwNums[k] = b;
+    }
+    hw.el.insertBefore(row, hw.s);
+    mkLabel('tree', [7.9, 2.76, -1.2], 'N E NE NW', 'Tree wall');
+    mkLabel('pledge', [7.9, 0.02, 3.95], 'S E SE SW', 'Pledgeboard', '/pledgeboard');
+    mkLabel('email', [6.6, 0.78, -5.0], 'N NE E NW', 'Email');
+}
+
+function setStatus(id, s) {
+    const p = PARTS[id];
+    p.status = s;
+    const key = SC[s], col = P[key], dark = isDark();
+    if (p.ring) p.ring.material.color.set(col);
+    if (p.glow) {
+        const m = p.glow.material, hi = s !== 'ok';
+        m.color.set(col);
+        m.opacity = dark ? (hi ? 0.6 : 0.35) : (hi ? 0.42 : 0.22);
+        const blend = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
+        if (m.blending !== blend) { m.blending = blend; m.needsUpdate = true; }
+    }
+    for (const m of p.leds) m.color.set(p.ledsDark ? P.screen : col);
+    const L = LABELS.get(id);
+    if (L) {
+        L.el.dataset.s = s;
+        L.el.style.setProperty('--c', 'var(--tw-' + key + ')');
+        L.line.style.setProperty('--c', 'var(--tw-' + key + ')');
+    }
+    invalidate();
+}
+
+// a missing reading shows n/a, like the flat map, and keeps its bar low
+function setBars(vals, ms = 700) {
+    const to = {};
+    for (const k of HW_KEYS) {
+        const v = vals ? vals[k] : null;
+        to[k] = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null;
+    }
+    const from = { ...HWV };
+    for (const k of HW_KEYS) HWV[k] = to[k] === null ? 0 : to[k];
+    const bars = PARTS.hw.bars;
+    tween(ms, (e) => { for (const k of HW_KEYS) bars[k].scale.y = Math.max(0.01, (from[k] + (HWV[k] - from[k]) * e) / 100 * 1.18); });
+    for (const k of HW_KEYS) hwNums[k].textContent = to[k] === null ? 'n/a' : Math.round(to[k]) + '%';
+    queueLayout();
+}
+
+function applyLights() {
+    const d = isDark();
+    hemi.intensity = d ? 0.45 : 0.7;
+    sun.intensity = d ? 0.7 : 1.1;
+    scene.environmentIntensity = d ? 0.45 : 0.9;
+    SHADOW_MAT.opacity = d ? 0.55 : 0.3;
+}
+// the admin theme changed: read the colours again and repaint every material and drawn screen
+function refreshTheme() {
+    readPalette();
+    for (const m of tinted) { m.color.set(P[m.userData.key]); if (m.userData.emit) m.emissive.set(P[m.userData.key]); }
+    for (const r of redraws) r();
+    applyLights();
+    for (const id of STATUS_IDS) setStatus(id, PARTS[id].status);
+    invalidate();
+}
+
+
+// camera: three left front three quarter views are tried, the tightest fit wins, labels included
+const CANDIDATES = [[-24, 36], [-16, 42], [-10, 48]];
+const BASE_T = new THREE.Vector3(0.4, 0.4, -0.8);
+const fitPts = [];
+let CAM = null;
+const _p = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3();
+function collectFitPts() {
+    fitPts.length = 0;
+    const b = new THREE.Box3();
+    const add = (o) => {
+        b.setFromObject(o);
+        for (let i = 0; i < 8; i++) fitPts.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z));
+    };
+    for (const id in PARTS) add(PARTS[id].g);
+    add(plate);
+    for (const m of floorTexts) add(m);
+}
+function place(az, el, d, t) {
+    const a = az * Math.PI / 180, e = el * Math.PI / 180;
+    camera.position.set(t.x + d * Math.sin(a) * Math.cos(e), t.y + d * Math.sin(e), t.z + d * Math.cos(a) * Math.cos(e));
+    camera.lookAt(t);
+    camera.updateMatrixWorld(true);
+}
+function toPx(v) { _p.copy(v).project(camera); return [(_p.x + 1) / 2 * W, (1 - _p.y) / 2 * H, _p.z]; }
+function sceneBox() {
+    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, bad: false };
+    for (const v of fitPts) {
+        const [x, y, z] = toPx(v);
+        if (z > 1 || z < -1) b.bad = true;
+        b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
+    }
+    return b;
+}
+function unionBox(S, ext) {
+    const U = { x0: S.x0, y0: S.y0, x1: S.x1, y1: S.y1 };
+    for (const e of ext) {
+        const [x, y] = toPx(e.anchor);
+        U.x0 = Math.min(U.x0, x + e.dx0, x); U.x1 = Math.max(U.x1, x + e.dx1, x);
+        U.y0 = Math.min(U.y0, y + e.dy0, y); U.y1 = Math.max(U.y1, y + e.dy1, y);
+    }
+    return U;
+}
+function pan(t, d, dx, dy) {
+    const wpp = 2 * Math.tan(camera.fov * Math.PI / 360) * d / H;
+    _r.setFromMatrixColumn(camera.matrixWorld, 0);
+    _u.setFromMatrixColumn(camera.matrixWorld, 1);
+    t.addScaledVector(_r, dx * wpp).addScaledVector(_u, -dy * wpp);
+}
+function solve(az, el) {
+    const t = BASE_T.clone();
+    let d = 40;
+    for (let pass = 0; pass < 3; pass++) {
+        let lo = 8, hi = 300;
+        for (let i = 0; i < 32; i++) {
+            const mid = (lo + hi) / 2;
+            place(az, el, mid, t);
+            const S = sceneBox();
+            if (!S.bad && S.x0 >= 0 && S.y0 >= 0 && S.x1 <= W && S.y1 <= H) hi = mid; else lo = mid;
+        }
+        d = hi;
+        place(az, el, d, t);
+        const S = sceneBox();
+        pan(t, d, (S.x0 + S.x1) / 2 - W / 2, (S.y0 + S.y1) / 2 - H / 2);
+    }
+    return { d, t };
+}
+// the room each label needs around the scene: its first choice of side, at the size its text has now
+function measureExtents() {
+    measureSizes();
+    const list = [];
+    for (const L of LABELS.values()) {
+        L.fw = L.on ? L.w : -1;
+        L.fh = L.on ? L.h : -1;
+        if (!L.on) continue;
+        const b = labelBox(L, L.dirs[0], 0, 0);
+        list.push({ anchor: L.anchor, dx0: b.l, dy0: b.t, dx1: b.r, dy1: b.b });
+    }
+    return list;
+}
+function sizeStage() {
+    const r = stage.getBoundingClientRect();
+    W = Math.max(2, Math.round(r.width));
+    H = Math.max(2, Math.round(r.height));
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+    camera.updateProjectionMatrix();
+    stage.classList.toggle('compact', W < 820);
+}
+function fit(ext) {
+    const compact = W < 820;
+    const pad = compact ? 5 : 9, padTop = pad + 16;
+    let best = null;
+    for (const [az, el] of CANDIDATES) {
+        const s = solve(az, el);
+        const t = s.t.clone();
+        let d = s.d;
+        for (let it = 0; it < 8; it++) {
+            place(az, el, d, t);
+            const S = sceneBox(), U = unionBox(S, ext);
+            const availW = W - 2 * pad - (S.x0 - U.x0) - (U.x1 - S.x1);
+            const availH = H - padTop - pad - (S.y0 - U.y0) - (U.y1 - S.y1);
+            const k = Math.max(0.3, Math.min(availW / (S.x1 - S.x0), availH / (S.y1 - S.y0)));
+            d /= k;
+            place(az, el, d, t);
+            const S2 = sceneBox(), U2 = unionBox(S2, ext);
+            const dx = (U2.x0 + U2.x1) / 2 - W / 2, dy = (U2.y0 + U2.y1) / 2 - (padTop + (H - padTop - pad) / 2);
+            pan(t, d, dx, dy);
+            if (Math.abs(k - 1) < 0.004 && Math.abs(dx) < 0.75 && Math.abs(dy) < 0.75) break;
+        }
+        // on a tie the higher view wins, it spreads the labels further apart
+        if (!best || d < best.d - 0.01 || (d <= best.d + 0.01 && el > best.el)) best = { az, el, d, t };
+    }
+    CAM = best;
+    place(best.az, best.el, best.d, best.t);
+    controls.target.copy(best.t);
+    const a = best.az * Math.PI / 180, pol = (90 - best.el) * Math.PI / 180;
+    controls.minAzimuthAngle = a - 0.5;
+    controls.maxAzimuthAngle = a + 0.5;
+    controls.minPolarAngle = Math.max(0.1, pol - 0.25);
+    controls.maxPolarAngle = Math.min(1.45, pol + 0.2);
+    controls.update();
+    placeLabels();
+    invalidate();
+}
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = false;
+controls.enableZoom = false;
+controls.enablePan = false;
+controls.rotateSpeed = 0.45;
+controls.addEventListener('change', () => { placeLabels(); invalidate(); });
+// a turned view eases back to the fitted one on release, because only the fitted view is checked to fit every label (also at 1280x650).
+// It runs on its own frames, so a new state painted in the middle does not leave the view turned
+let easeRaf = 0;
+function viewNow() {
+    _p.copy(camera.position).sub(controls.target);
+    const d = _p.length();
+    return { az: Math.atan2(_p.x, _p.z) * 180 / Math.PI, el: Math.asin(_p.y / d) * 180 / Math.PI, d };
+}
+function easeBack() {
+    if (!CAM) return;
+    cancelAnimationFrame(easeRaf);
+    const from = viewNow(), t0 = performance.now();
+    // a click without a turn has nothing to undo, so it costs no frames
+    if (Math.abs(from.az - CAM.az) < 0.05 && Math.abs(from.el - CAM.el) < 0.05 && Math.abs(from.d - CAM.d) < 0.01) return;
+    if (calm()) {
+        place(CAM.az, CAM.el, CAM.d, CAM.t);
+        placeLabels();
+        invalidate();
+        return;
+    }
+    const step = (now) => {
+        const p = Math.min(1, (now - t0) / 650), e = ease(p);
+        place(from.az + (CAM.az - from.az) * e, from.el + (CAM.el - from.el) * e, from.d + (CAM.d - from.d) * e, CAM.t);
+        placeLabels();
+        invalidate();
+        easeRaf = p < 1 ? requestAnimationFrame(step) : 0;
+    };
+    easeRaf = requestAnimationFrame(step);
+}
+controls.addEventListener('start', () => { cancelAnimationFrame(easeRaf); easeRaf = 0; });
+controls.addEventListener('end', easeBack);
+
+
+// boot: every part stays grey until the first paint brings the real states
+buildParts();
+buildLinks();
+buildLabels();
+collectFitPts();
+applyLights();
+for (const id of STATUS_IDS) setStatus(id, 'off');
+
+// the camera is fitted to the labels as they read now; a label that later grows a lot fits it again (see layout)
+function fitAll() {
+    sizeStage();
+    if (!CAM) place(CANDIDATES[0][0], CANDIDATES[0][1], 40, BASE_T);
+    fit(measureExtents());
+    // when some label still finds no good place in that view, the camera steps back a little, at most three times
+    for (let n = 0; n < 3 && !arrange(); n++) {
+        CAM.d *= 1.06;
+        place(CAM.az, CAM.el, CAM.d, CAM.t);
+        controls.update();
+        for (const L of LABELS.values()) placeOne(L);
+    }
+    placeLabels();
+    invalidate();
+}
+let fitW = 0, fitH = 0;
+function refit() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!shown || w < 2 || h < 2) return;
+    if (w !== fitW || h !== fitH) {
+        fitW = w;
+        fitH = h;
+        fitAll();
+    }
+    invalidate();
+}
+new ResizeObserver(refit).observe(stage);
+
+// the labels are placed again here, because a hidden view cannot measure them to keep them apart
+export function show() {
+    shown = true;
+    refit();
+    placeLabels();
+}
+// nothing is drawn while the flat map is shown; a turned view and a running change jump to their end
+export function hide() {
+    shown = false;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    lastT = 0;
+    cancelAnimationFrame(easeRaf);
+    easeRaf = 0;
+    for (const a of anims) a(0, true);
+    anims.clear();
+    if (CAM) place(CAM.az, CAM.el, CAM.d, CAM.t);
+}
+// model comes from maintenanceTwinPlan.model(): one entry per part with its state and its label texts, and cut when
+// the kiosk server is down
+export function paint(model) {
+    let changed = false;
+    for (const id of STATUS_IDS) {
+        const v = model.parts[id];
+        if (!v) continue;
+        const s = SC[v.s] ? v.s : 'off';
+        if (PARTS[id].status !== s) setStatus(id, s);
+        if (setLabel(id, v)) changed = true;
+    }
+    // a stand without a tablet keeps its place, faded
+    for (const n of [1, 2, 3]) {
+        const v = model.parts['t' + n];
+        RAILS['t' + n].material.opacity = v && v.hidden ? 0.35 : 1;
+    }
+    cut(!!model.cut);
+    if (changed) queueLayout();
+    invalidate();
+}
+export { setBars, refreshTheme, setAvoid, partRects };
+// <Jun Kai end>
