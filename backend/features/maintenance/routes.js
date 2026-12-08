@@ -1,12 +1,14 @@
 // Owner: Role 3, Jun Kai.
 // Maintenance & Diagnostics API, mounted at /api/admin/maintenance (session required): the visitor path check's state
-// for the header dot, the page overview with the last 24 hours, the incident file, and Check now.
+// for the header dot, the page overview with the timeline's health checks and the disk prediction, the incident file,
+// and Check now.
 // <Jun Kai start>
 const express = require('express');
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit');
 const runner = require('./runner');
 const checksLog = require('./checksLog');
+const predict = require('./predict');
 const incidentFile = require('./incidentFile');
 
 const router = express.Router();
@@ -46,11 +48,17 @@ router.get('/status', auth.requireAuth, async (req, res) => {
     res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet() } });
 });
 
-// GET /api/admin/maintenance/overview  the status plus the steps, the last 24 hours in half-hour blocks, and the
-// checks of the past 7 days (week is null while the database cannot answer, so the page shows no made-up number)
+// GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
+// in 3 hour blocks for the timeline (line) and the disk prediction (disk). Each is null while the database cannot
+// answer, so the page shows no made-up number.
 router.get('/overview', auth.requireAuth, async (req, res) => {
-    const [week, down] = await Promise.all([checksLog.week().catch(() => null), kioskDown()]);
-    res.json({ success: true, overview: { ...runner.overview(), week, kioskDown: down, kioskQuiet: kioskQuiet() } });
+    const [week, line, disk, down] = await Promise.all([
+        checksLog.week().catch(() => null),
+        checksLog.line().catch(() => null),
+        predict.current().catch(() => null),
+        kioskDown()
+    ]);
+    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, kioskDown: down, kioskQuiet: kioskQuiet() } });
 });
 
 // GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the
