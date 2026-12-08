@@ -1,0 +1,29 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// The live twin's feed API, mounted at /api/admin/twin on the main server (session required): the recent feedback
+// submissions for the Recent feedback card on Maintenance and Diagnostics, and the live stream that tells the page when
+// they change (twinFeed.js).
+const express = require('express');
+const auth = require('../../core/auth');
+const twinFeed = require('./twinFeed');
+
+const router = express.Router();
+const feed = twinFeed.createTwinFeed();
+
+// GET /api/admin/twin/traces?limit=50  the newest submissions of the past 7 days, newest first, with when each kind of
+// wall screen started being watched and last loaded the leaves, and which tree the walls are set to show
+router.get('/traces', auth.requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store'); // always fresh, and never kept by the browser after the admin signs out
+    try {
+        res.json({ success: true, ...(await twinFeed.recent(req.query.limit)) });
+    } catch (error) {
+        twinFeed.reportOnce(error);
+        res.status(500).json({ success: false, error: 'The recent feedback could not be loaded. Try again.' });
+    }
+});
+
+// GET /api/admin/twin/events  the live stream: "ready" on connecting, "traces" when the submissions change
+router.get('/events', auth.requireAuth, feed.handler);
+
+module.exports = router;
+// <Jun Kai end>
