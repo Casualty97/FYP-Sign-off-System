@@ -10368,8 +10368,10 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 
 .mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 12px; flex: 1; min-height: 0; }
 .mt-left, .mt-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
-/* the fault panel lies over the side */
-.mt-side { position: relative; }
+/* the fault panel lies over the side. The side takes the height of the map column and never makes the page taller: its
+   boxes share that height, and "Done by itself" shows only the rows that fit (size containment, so the side's own content
+   does not count when the height of the row is worked out) */
+.mt-side { position: relative; contain: size; }
 
 /* the band grows by one line when its small sentence needs two */
 .mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 11px; min-height: 50px; padding: 5px 6px 5px 11px; transition: border-color 0.3s; }
@@ -10480,6 +10482,29 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 @keyframes mt-new { from { opacity: 0; transform: translateY(-8px); } }
 /* the line shown while the list has no entry yet */
 .mt-feed-list > .mt-soft { margin: 4px 0 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
+/* the Recent feedback card (maintenanceSubmissions.js): the feedback of the past 7 days as the server timed it, newest
+   first. A row shows when it came, how it ended and the time until the answer, over a thin bar of the four steps on the
+   server in their real shares. The card keeps one height, so "Done by itself" under it never jumps when a row comes in */
+.mt-sign { display: flex; flex-direction: column; flex: 0 0 auto; height: 190px; padding: 10px 14px 4px; overflow: hidden; }
+.rf-live { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 11px; line-height: 1.3; white-space: nowrap; color: var(--wg-soft); }
+.rf-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--wg-green); }
+.rf-live.is-on i { animation: rf-live 2s ease-in-out infinite; }
+@keyframes rf-live { 50% { opacity: 0.3; } }
+/* the list reaches 6px into the padding of the card on each side, so the colour under a row has room around the text */
+.rf-list { min-height: 0; margin: 0 -6px; overflow-y: auto; }
+.rf-list > .mt-soft { margin: 4px 6px 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
+.rf-row { grid-template-columns: 10px minmax(0, 1fr) auto; margin: 0; padding: 6px; border: 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; font-family: inherit; cursor: pointer; }
+.rf-row:hover { background: color-mix(in srgb, var(--theme-text-color) 4%, transparent); }
+.rf-row:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: -2px; border-radius: 8px; }
+.rf-main { min-width: 0; }
+.rf-row > b { align-self: end; font-size: 11.5px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rf-bars { display: flex; grid-column: 2 / -1; gap: 1px; height: 3px; margin-top: 5px; overflow: hidden; border-radius: 2px; }
+.rf-bars u { flex: 0 0 0; min-width: 2px; background: var(--k); }
+/* one colour per step on the server, in the row bars and in the journey: the line of saves, the save gate, the save, the reply */
+.rf-bars > [data-k="line"], .rf-fall > [data-k="line"] { --k: var(--wg-graphite); }
+.rf-bars > [data-k="gate"], .rf-fall > [data-k="gate"] { --k: var(--wg-amber); }
+.rf-bars > [data-k="save"], .rf-fall > [data-k="save"] { --k: var(--wg-blue); }
+.rf-bars > [data-k="reply"], .rf-fall > [data-k="reply"] { --k: var(--wg-green); }
 /* the box under the map that holds the detection settings drawer and the approve dialog (incidents.js) */
 #maintenance-page #incidents-page { min-height: 0; margin-top: 16px; padding: 0; scroll-margin-top: 16px; }
 
@@ -10561,7 +10586,7 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 /* the fault panel: it opens over the side for one part of the map, with what is affected, the likely cause and the fix */
 .mt-fault { --c: var(--wg-red); position: absolute; z-index: 6; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; box-sizing: border-box; padding: 11px 14px 9px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--c) 45%, var(--theme-border-color)); border-radius: 20px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-sheet 0.3s cubic-bezier(0.22, 1, 0.3, 1); }
 /* a panel that ends above the bottom of the side leaves nothing showing under it */
-.mt-side.has-fault > .mt-feed, .mt-side.has-fault > .mt-ahead { visibility: hidden; }
+.mt-side.has-fault > .mt-feed, .mt-side.has-fault > .mt-ahead, .mt-side.has-fault > .mt-sign { visibility: hidden; }
 .mt-fault[data-tone="amber"] { --c: var(--wg-amber); }
 .mt-fault[data-tone="green"] { --c: var(--wg-green); }
 @keyframes mt-sheet { from { opacity: 0; transform: translateX(14px); } }
@@ -10688,6 +10713,35 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-log.is-steps li.is-bad i { border-color: var(--wg-red); background: var(--wg-red); }
 .mt-log.is-steps li.is-wait i { border-color: var(--wg-amber); background: var(--wg-amber); }
 .mt-log.is-steps li:not(:last-child)::before { content: ""; position: absolute; left: 5px; top: 16px; bottom: -8px; width: 1px; background: var(--wg-line); }
+/* a step that did not happen, or that nothing was recorded for: a hollow grey dot */
+.mt-log.is-steps li.is-none i { border-color: color-mix(in srgb, var(--wg-soft) 70%, transparent); background: var(--mt-sheet); }
+
+/* the journey of one feedback (maintenanceSubmissions.js): a sheet from the right like the incident file, over a dimmed
+   page. It is a modal dialog, so the keyboard stays inside it, Escape closes it, and the idle notice still opens above it.
+   The dimmed page uses plain colours, because the backdrop of a dialog does not see the page's colour variables in every
+   browser */
+dialog.rf-sheet { position: fixed; inset: 10px 10px 10px auto; box-sizing: border-box; width: min(520px, calc(100% - 20px)); max-width: none; height: auto; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); }
+dialog.rf-sheet[open] { display: flex; flex-direction: column; animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
+dialog.rf-sheet::backdrop { background: rgba(15, 23, 42, 0.32); animation: mt-fade 0.2s ease-out; }
+html[data-theme="dark"] dialog.rf-sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog.rf-sheet.is-closing { animation: rf-out 0.15s ease-in forwards; }
+dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forwards; }
+@keyframes rf-out { to { opacity: 0; transform: translateX(40px); } }
+@keyframes rf-fade-out { to { opacity: 0; } }
+.rf-sheet-in { flex: 1 1 auto; box-sizing: border-box; min-height: 0; padding: 12px 20px 14px; overflow: hidden auto; }
+.rf-sheet-in .mt-file-meta { margin-bottom: 10px; }
+/* the four steps on one time line: each bar starts where the step before it ended, so a long wait stands out at once */
+.rf-fall { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) max-content; gap: 8px 12px; margin: 2px 0 9px; padding: 0; list-style: none; }
+.rf-fall li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.rf-fall-name { min-width: 0; font-size: 12.5px; font-weight: 650; line-height: 1.3; }
+.rf-fall-name small { display: block; font-size: 11px; font-weight: 400; line-height: 1.3; color: var(--wg-soft); }
+.rf-fall-name em { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 9.5px; font-style: normal; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
+.rf-fall-track { position: relative; height: 8px; border-radius: 4px; background: var(--wg-well); }
+.rf-fall-track u { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 4px; background: var(--k); }
+.rf-fall b { font-size: 12px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rf-fall b.is-none { font-weight: 400; color: var(--wg-soft); }
+.rf-next em { font-size: 11.5px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
+.rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 11px; line-height: 1.4; color: var(--wg-soft); }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
 .mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }
@@ -10726,10 +10780,12 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 /* a narrow window: the side goes under the map, so the boxes of the map never run into each other */
 @media (max-width: 1340px) {
     .mt-grid { grid-template-columns: minmax(0, 1fr); }
-    .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+    .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; contain: none; }
     /* the fault panel takes the full width above the two side boxes, so it covers nothing and none of it is cut off */
-    .mt-fault { position: static; height: auto; grid-column: 1 / -1; order: -1; }
+    .mt-fault { position: static; height: auto; grid-column: 1 / -1; order: -2; }
     .mt-fault-body { overflow: visible; }
+    /* the Recent feedback card takes the full width under the fault panel, above the two side boxes */
+    .mt-sign { grid-column: 1 / -1; order: -1; }
 }
 @media (max-width: 1100px) {
     .mt-record-cap { display: none; }
@@ -10746,6 +10802,10 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
     .mt-btns { margin-top: 8px; }
     .mt-time { flex-basis: 172px; padding: 12px 16px 10px; }
     .mt-pred { padding: 12px 14px 13px; }
+    .mt-sign { height: 236px; }
+}
+@media (min-height: 1000px) {
+    .mt-sign { height: 300px; }
 }
 /* a low window: the fault panel and the timeline pack a little tighter */
 @media (max-height: 700px) {
@@ -10757,7 +10817,7 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
     .mt-time-top { margin-bottom: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
-    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-stat.is-bump b, .mt-sec, .mt-fault, .mt-shade, .mt-file { animation: none; }
+    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-stat.is-bump b, .mt-sec, .mt-fault, .mt-shade, .mt-file, .rf-live.is-on i, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }

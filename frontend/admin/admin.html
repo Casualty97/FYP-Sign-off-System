@@ -4099,7 +4099,7 @@
                 </div>
                 <!-- <Jun Kai end> -->
 
-                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path map and the week record (maintenance.js), the timeline and the disk prediction (maintenanceTimeline.js), and the fault panel, the "Done by itself" list and the incident file (maintenanceIncidents.js) -->
+                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path map and the week record (maintenance.js), the timeline and the disk prediction (maintenanceTimeline.js), the fault panel, the "Done by itself" list and the incident file (maintenanceIncidents.js), and the Recent feedback card with its journey sheet (maintenanceSubmissions.js) -->
                 <div id="maintenance-page" class="page mt-page">
                     <div class="ui-page-header mt-header">
                         <div class="mt-title">
@@ -4120,6 +4120,11 @@
                         </div>
                         <aside class="mt-side" id="mt-side">
                             <div class="mt-ahead" id="mt-ahead" hidden></div>
+                            <!-- the feedback of the past 7 days as the server timed it; a click opens its journey -->
+                            <section class="mt-card mt-sign" id="mt-sign" aria-labelledby="mt-sign-title">
+                                <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span></div>
+                                <div class="rf-list" id="mt-sign-list"><p class="mt-soft">Loading the recent feedback…</p></div>
+                            </section>
                             <section class="mt-card mt-feed" id="mt-feed" aria-label="Done by itself"></section>
                             <div class="mt-fault" id="mt-fault" role="region" aria-labelledby="mt-f-title" hidden></div>
                         </aside>
@@ -4127,6 +4132,8 @@
                     <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->
                     <div class="mt-shade" id="mt-shade" hidden></div>
                     <aside class="mt-file" id="mt-file" role="dialog" aria-modal="true" aria-labelledby="mt-file-title" hidden></aside>
+                    <!-- the journey of one feedback: each step on the server with its time, then the visitor's screen, the email and the walls -->
+                    <dialog class="rf-sheet" id="mt-journey" aria-labelledby="mt-journey-title"><div class="rf-sheet-in" id="mt-journey-in"></div></dialog>
                     <!-- the detection settings drawer and the approve dialog (incidents.js) -->
                 <div id="incidents-page" class="mt-incidents">
                     <!-- the detection settings: a drawer from the right in two columns (a modal dialog: Esc or Close discards the unsaved changes) -->
@@ -5596,6 +5603,7 @@
     <script src="/admin/js/maintenance.js"></script>
     <script src="/admin/js/maintenanceIncidents.js"></script>
     <script src="/admin/js/maintenanceTimeline.js"></script>
+    <script src="/admin/js/maintenanceSubmissions.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->
     <script src="/admin/js/hardware.js"></script>
     <script src="/admin/js/visitorArchive.js"></script>
