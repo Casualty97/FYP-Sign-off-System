@@ -108,6 +108,7 @@ async function archiveStep(cookie) {
   const os = require('os');
   const mysql = require('mysql2/promise');
   const writer = require('../backend/features/archive/visitorWriter');
+  const { isLocalDbHost } = require('../backend/core/dbHost');
   const API = `${BASE}/api/admin/visitor-archive`;
   const dbName = process.env.DB_NAME || 'dp_kiosk_db';
   const send = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body) });
@@ -125,7 +126,7 @@ async function archiveStep(cookie) {
   const serverDb = testDb.body && testDb.body.database;
   if (serverDb !== dbName) return fail(`visitor archive step skipped: the server uses database ${serverDb} but DB_NAME here is ${dbName}`);
 
-  const conn = await mysql.createConnection({ host: process.env.DB_HOST || '127.0.0.1', user: process.env.DB_USER || 'kiosk_user', password: process.env.DB_PASSWORD || 'kiosk123', database: dbName, timezone: 'Z' });
+  const conn = await mysql.createConnection({ host: process.env.DB_HOST || '127.0.0.1', user: process.env.DB_USER || 'kiosk_user', password: process.env.DB_PASSWORD || 'kiosk123', database: dbName, timezone: 'Z', allowPublicKeyRetrieval: isLocalDbHost(process.env.DB_HOST || '127.0.0.1') });
   try {
     await conn.query("SET time_zone = '+00:00'");
     const stamp = Date.now();

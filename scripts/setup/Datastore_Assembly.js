@@ -46,6 +46,12 @@ const readline = require('readline');
 // Load environment variables from .env file
 require('dotenv').config({ path: require('path').join(__dirname, '..', '..', 'backend', '.env'), quiet: true });
 
+// <Jun Kai start>
+// mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
+const { isLocalDbHost } = require('../../backend/core/dbHost');
+const DB_HOST = 'localhost';
+// <Jun Kai end>
+
 // Readline interface instance for prompting user input
 const rl = readline.createInterface({
     input: process.stdin,
@@ -88,9 +94,10 @@ async function setup() {
         // Connect to MySQL as root user
         console.log('📡 [1/9] Connecting to MySQL as root...');
         const rootConnection = await mysql.createConnection({
-            host: 'localhost',
+            host: DB_HOST, // <Jun Kai/>
             user: 'root',
             password: rootPassword,
+            allowPublicKeyRetrieval: isLocalDbHost(DB_HOST), // <Jun Kai/>
             multipleStatements: true
         });
         console.log('    ✅ Connected successfully!\n');
@@ -138,10 +145,11 @@ async function setup() {
         // Load and execute schema.sql statements safely
         console.log('📋 [5/9] Loading database schema...');
         const userConnection = await mysql.createConnection({
-            host: 'localhost',
+            host: DB_HOST, // <Jun Kai/>
             user: 'kiosk_user',
             password: 'kiosk123',
             database: 'dp_kiosk_db',
+            allowPublicKeyRetrieval: isLocalDbHost(DB_HOST), // <Jun Kai/>
             multipleStatements: true
         });
 

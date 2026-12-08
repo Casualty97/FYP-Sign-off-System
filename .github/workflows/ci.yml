@@ -53,6 +53,7 @@ jobs:
               - 'tests/install/**'
               - 'database/**'
               - 'backend/core/db.js'
+              - 'backend/core/dbHost.js'
               - 'package.json'
               - 'package-lock.json'
               - '.nvmrc'

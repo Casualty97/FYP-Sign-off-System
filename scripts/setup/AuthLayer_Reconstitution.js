@@ -54,6 +54,11 @@ const DB_CONFIG = {
     password: 'kiosk123',
     database: 'dp_kiosk_db'
 };
+// <Jun Kai start>
+// mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
+const { isLocalDbHost } = require('../../backend/core/dbHost');
+DB_CONFIG.allowPublicKeyRetrieval = isLocalDbHost(DB_CONFIG.host);
+// <Jun Kai end>
 
 // AES-256 encryption key for email encryption (must match .env file)
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
