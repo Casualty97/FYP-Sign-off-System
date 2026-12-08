@@ -21,7 +21,7 @@ const RF_STAGES = [
 ];
 
 const rf = {
-    traces: new Map(), order: [], walls: {}, at: 0, atLocal: 0, seen: new Set(), fresh: [], loaded: false, failed: false,
+    traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Set(), fresh: [], loaded: false, failed: false,
     busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false
 };
@@ -114,6 +114,7 @@ function rfTake(data) {
     rf.traces = traces;
     rf.order = Array.from(traces.keys());
     rf.walls = data.walls && typeof data.walls === 'object' ? data.walls : {};
+    rf.display = data.display === '2d' || data.display === '3d' ? data.display : '';
     const at = miMs(data.at);
     if (at !== null) {
         rf.at = at;
@@ -312,18 +313,20 @@ function rfEmail(t, since, saved) {
     return ['is-none', 'Email', 'No thank you email. The visitor left no email address, or the email is switched off in settings.'];
 }
 
-// how long after the save each wall loaded the leaf, or the plain reason it was not timed
+// how long after the save each wall loaded the leaf, or the plain reason it was not timed. The walls show one tree at a
+// time (Display 2D/3D Tree), so the line of the tree that is not chosen says which one is, instead of waiting for it
 function rfWall(t, kind, since) {
     const name = kind === '2d' ? '2D wall' : '3D wall';
     const ms = rfMs(t['wall' + kind + '_ms']);
     if (ms !== null) return ['', name, 'The ' + name + ' loaded it ' + rfDur(ms) + ' after the save.'];
+    const other = rf.display && rf.display !== kind ? ' The walls are set to show the ' + rf.display.toUpperCase() + ' tree.' : '';
     const screen = rf.walls[kind];
-    if (!screen) return ['is-none', name, 'No ' + name + ' screen has been seen yet.'];
+    if (!screen) return ['is-none', name, 'No ' + name + ' screen has been seen yet.' + other];
     const saved = miMs(t.committed_at), last = miMs(screen.last_load_at), watching = miMs(screen.watching_since);
     if (saved === null) return ['is-none', name, 'Not timed, because the save time was not recorded.'];
     if (last === null || last < saved) {
-        return since < RF_WALL_WAIT_MS ? ['is-wait', name, 'Waiting for the ' + name + ' to load it.']
-            : ['is-none', name, 'No ' + name + ' screen has asked for the leaves since the save.'];
+        return since < RF_WALL_WAIT_MS && !other ? ['is-wait', name, 'Waiting for the ' + name + ' to load it.']
+            : ['is-none', name, 'No ' + name + ' screen has asked for the leaves since the save.' + other];
     }
     if (watching !== null && watching > saved + RF_FRESH_MS) return ['is-none', name, 'The ' + name + ' screen opened after the save, so this leaf was not timed.'];
     return ['is-none', name, 'The ' + name + ' has loaded the leaves since the save, but this leaf was not in its list.'];
