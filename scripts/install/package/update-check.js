@@ -106,7 +106,9 @@ function setup(app, port, probes) {
     }
     try {
         const certFile = path.join(app, 'backend', 'certs', 'selfsigned.pem');
-        const cert = fs.existsSync(certFile) ? fs.readFileSync(certFile) : null;
+        // read it straight away, not after an exists check, so the file cannot change in between. No file means http
+        let cert = null;
+        try { cert = fs.readFileSync(certFile); } catch (error) { if (error.code !== 'ENOENT') throw error; }
         ctx.request = probes.makeRequester({ port, host: process.env.BIND_HOST, cert });
     } catch (error) {
         ctx.requestProblem = { state: 'unknown', summary: `The check could not read the server's certificate: ${error.message}` };
