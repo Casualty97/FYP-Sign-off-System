@@ -15,8 +15,10 @@
 // the admin pages are left out.
 const traceStore = require('./traceStore');
 
-// a Map, so an address such as x:constructor finds nothing instead of a built in property of a plain object
-const WALL_PAGES = new Map([['/tree', '2d'], ['/3dtree', '3d']]);
+// a Map, so an address such as x:constructor finds nothing instead of a built in property of a plain object. Each wall
+// is listed with and without the slash at the end, because the server sends /tree on to /tree/ (frontend/tree is a
+// folder) and the browser then names /tree/ as the page.
+const WALL_PAGES = new Map([['/tree', '2d'], ['/tree/', '2d'], ['/3dtree', '3d'], ['/3dtree/', '3d']]);
 // address options of copies that are not the live wall (the demos, the admin's previews, captures and dashboard tile);
 // the 3D tree's quality, orbit, weather and clean options are used on the real wall, so a page with those still counts.
 // The admin's previews and captures also load other addresses (/tree-preview/..., /3dTree/3dTree.html), which never count.
@@ -45,7 +47,7 @@ function wallKind(req) {
     for (const option of page.searchParams.keys()) {
         if (NOT_LIVE_OPTIONS.includes(option.toLowerCase())) return null;
     }
-    return WALL_PAGES.get(page.pathname.replace(/\/+$/, '').toLowerCase()) || null;
+    return WALL_PAGES.get(page.pathname.toLowerCase()) || null;
 }
 
 // A leaf is known by its feedback id and when it was made: ids start over when the feedback table is emptied
