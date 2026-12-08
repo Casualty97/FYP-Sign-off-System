@@ -63,7 +63,9 @@ function Get-KioskProcesses {
     $mine = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($needle) })
     $ids = @($mine | ForEach-Object { $_.ProcessId })
     $parents = @($all | Where-Object { ($ids -contains $_.ProcessId) -eq $false -and $_.CommandLine -match 'startAll\.js' -and (@($mine | Where-Object ParentProcessId -eq $_.ProcessId).Count -gt 0) })
-    return @($mine + $parents)
+    # startAll.js first, so a stop ends it before its servers: it starts the admin server again when that ends by itself
+    $list = @($mine + $parents)
+    return @(@($list | Where-Object { "$($_.CommandLine)" -match 'startAll\.js' }) + @($list | Where-Object { "$($_.CommandLine)" -notmatch 'startAll\.js' }))
 }
 
 function Get-FirewallRules {

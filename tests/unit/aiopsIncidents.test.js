@@ -320,7 +320,7 @@ test('nothing runs while anomaly detection is off, and the settings are read aga
     const { engine, store, settings, calls, plant } = setup({ enabled: false });
     plant(anomaly());
     const result = await engine.tick();
-    assert.deepEqual(result, { skipped: 'disabled', at: at(0), anomalies: 0, opened: 0, merged: 0, resolved: 0, states: {}, notes: {} });
+    assert.deepEqual(result, { skipped: 'disabled', at: at(0), anomalies: 0, opened: 0, merged: 0, resolved: 0, quiet: 0, states: {}, notes: {} });
     assert.deepEqual(calls, { load: 0, detect: 0 });
     assert.equal((await store.list({ status: 'all' })).length, 0);
 
@@ -574,6 +574,11 @@ test('sqlStore writes Dates and JSON strings and reads ISO strings and objects b
     assert.equal(since.params[0], 'spike:cpu:-');
     assert.equal(since.params[1].getTime(), START);
 
+    assert.equal((await store.listQuiet(START)).length, 1);
+    const quietQuery = calls.pop();
+    assert.match(quietQuery.sql, /WHERE status = 'resolved' AND last_seen_at >= \? AND verdict = 'false-alarm' ORDER BY last_seen_at DESC, id DESC LIMIT \?$/);
+    assert.deepEqual([quietQuery.params[0].getTime(), quietQuery.params[1]], [START, 500]);
+
     assert.equal((await store.list({ status: 'all', limit: 9999 })).length, 2);
     const resolvedQuery = calls.pop();
     const openQuery = calls.pop();
@@ -659,5 +664,258 @@ test('an outage soon after another reopens it, an open one is closed, and the sa
     const closed = await live.store.get(open.id);
     assert.deepEqual([closed.status, closed.occurrences, closed.opened_at, closed.resolved_at, closed.title], ['resolved', 2, at(0), at(5 * MINUTE), 'Database down for 4 minutes']);
     assert.equal((await live.store.events(open.id)).at(-1).detail.reason, 'database-back');
+});
+
+// with no intervalSeconds in the test settings: 10 minutes of clearAfterMinutes plus two checks of 60 seconds
+const QUIET_MS = 12 * MINUTE;
+
+test('a false alarm on an open incident closes it, and its fault stays quiet while it keeps coming back', async () => {
+    const { engine, store, plant, advance, audits } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [opened] = await store.list();
+    advance(MINUTE);
+    const marked = await engine.setVerdict(opened.id, 'false-alarm', 'systemadmin');
+    assert.deepEqual([marked.status, marked.resolved_by, marked.resolved_at, marked.resolve_note, marked.verdict], ['resolved', 'systemadmin', at(MINUTE), null, 'false-alarm']);
+    assert.deepEqual((await store.events(opened.id)).slice(1).map((e) => [e.type, e.detail]), [
+        ['verdict', { by: 'systemadmin', verdict: 'false-alarm' }],
+        ['resolved', { by: 'systemadmin', reason: 'false-alarm' }]
+    ]);
+    assert.deepEqual(audits.map((a) => a.action), ['AIOPS_INCIDENT_VERDICT', 'AIOPS_INCIDENT_RESOLVE']);
+    assert.deepEqual(engine.quiet(), { 'spike:cpu:-': { id: opened.id, by: 'systemadmin', at: at(MINUTE) } });
+
+    // still there an hour later, past the 30 minute cooldown: no incident opens and the timeline stays as it is
+    for (let i = 0; i < 60; i++) {
+        advance(MINUTE);
+        const result = await engine.tick();
+        assert.deepEqual([result.opened, result.merged, result.quiet], [0, 0, 1]);
+    }
+    assert.equal((await store.list({ status: 'all' })).length, 1);
+    assert.equal((await store.events(opened.id)).length, 3);
+    const row = await store.get(opened.id);
+    assert.deepEqual([row.status, row.last_seen_at, row.occurrences], ['resolved', at(61 * MINUTE), 1]);
+    assert.deepEqual(Object.keys(engine.quiet()), ['spike:cpu:-']);
+});
+
+test('a false alarm fault that gets worse opens a new incident and the marked one is never reopened', async () => {
+    const { engine, store, plant, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    advance(MINUTE);
+    plant(anomaly({ severity: 'critical' }));
+    const result = await engine.tick();
+    assert.deepEqual([result.opened, result.quiet], [1, 0]);
+    const open = await store.list({ status: 'open' });
+    assert.equal(open.length, 1);
+    assert.notEqual(open[0].id, first.id);
+    assert.deepEqual([open[0].severity, open[0].verdict], ['critical', null]);
+    assert.deepEqual([(await store.get(first.id)).status, (await store.get(first.id)).verdict], ['resolved', 'false-alarm']);
+    assert.deepEqual(engine.quiet(), {}, 'the open incident takes over from the false alarm');
+    advance(MINUTE);
+    assert.deepEqual(await engine.tick().then((r) => [r.merged, r.quiet]), [1, 0]);
+});
+
+test('after the quiet ends the fault opens a new incident, even inside the cooldown', async () => {
+    const { engine, store, plant, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    plant();
+    advance(11 * MINUTE);
+    plant(anomaly());
+    assert.equal((await engine.tick()).quiet, 1, 'back after 11 minutes: still quiet');
+    plant();
+    advance(QUIET_MS + 1000);
+    await engine.tick();
+    assert.deepEqual(engine.quiet(), {});
+    plant(anomaly());
+    advance(MINUTE);
+    const result = await engine.tick();
+    assert.deepEqual([result.opened, result.quiet], [1, 0]);
+    const open = await store.list({ status: 'open' });
+    assert.notEqual(open[0].id, first.id, 'a new incident, though the false alarm closed 25 minutes ago');
+    assert.equal(open[0].verdict, null);
+    assert.equal((await store.get(first.id)).verdict, 'false-alarm');
+});
+
+test('a false alarm changed to another verdict ends the quiet, and the fault reopens the incident', async () => {
+    const { engine, store, plant, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    advance(MINUTE);
+    assert.equal((await engine.tick()).quiet, 1);
+    const changed = await engine.setVerdict(first.id, 'correct', 'systemadmin');
+    assert.equal(changed.status, 'resolved', 'a verdict other than false alarm never opens or closes anything');
+    assert.deepEqual(engine.quiet(), {});
+    advance(MINUTE);
+    const result = await engine.tick();
+    assert.deepEqual([result.opened, result.quiet], [1, 0]);
+    const reopened = await store.get(first.id);
+    assert.deepEqual([reopened.status, reopened.verdict], ['open', 'correct']);
+});
+
+test('a held false alarm stays quiet while nothing looks at it, a lapsed one leaves the quiet list', async () => {
+    const { engine, store, plant, also, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    plant();
+    also({ held: ['spike:'] });
+    for (let i = 0; i < 30; i++) { advance(MINUTE); await engine.tick(); }
+    assert.ok(engine.quiet()['spike:cpu:-'], 'held for half an hour, still quiet');
+    also({});
+    plant(anomaly());
+    advance(MINUTE);
+    assert.equal((await engine.tick()).quiet, 1);
+    assert.equal((await store.list({ status: 'all' })).length, 1);
+    plant();
+    advance(QUIET_MS + 1000);
+    await engine.tick();
+    assert.deepEqual(engine.quiet(), {}, 'not seen and not held: the quiet ends');
+});
+
+test('a false alarm on a test incident closes it but never keeps a fault quiet', async () => {
+    const { engine } = setup();
+    const opened = await engine.openTest('systemadmin');
+    const marked = await engine.setVerdict(opened.id, 'false-alarm', 'systemadmin');
+    assert.deepEqual([marked.status, marked.verdict], ['resolved', 'false-alarm']);
+    assert.deepEqual(engine.quiet(), {});
+    await engine.tick();
+    assert.deepEqual(engine.quiet(), {});
+});
+
+test('a database outage after a false alarm on the database incident is saved the way it always was', async () => {
+    const s = setup();
+    const id = await s.engine.recordOutage({ since: START, until: START + 4 * MINUTE, lastFailedAt: START + 3 * MINUTE, failures: 4, endKnown: true });
+    s.advance(5 * MINUTE);
+    await s.engine.setVerdict(id, 'false-alarm', 'systemadmin');
+    assert.deepEqual((await s.store.events(id)).map((e) => e.type), ['opened', 'resolved', 'verdict'], 'closed already: only the verdict is added');
+    assert.equal(await s.engine.recordOutage({ since: START + 14 * MINUTE, until: START + 20 * MINUTE, lastFailedAt: START + 19 * MINUTE, failures: 6, endKnown: true }), id);
+    const row = await s.store.get(id);
+    assert.deepEqual([row.status, row.occurrences, row.verdict, row.resolved_at], ['resolved', 2, 'false-alarm', at(20 * MINUTE)]);
+    assert.deepEqual((await s.store.events(id)).slice(3).map((e) => [e.type, e.detail.past || e.detail.reason]), [['reopened', true], ['resolved', 'database-back']]);
+});
+
+// a restart of the admin server by startAll.js, as starterRestarts.js hands it over: it ended at START, the new run was up 3 seconds later
+const RESTARTED = { since: START, until: START + 3000, code: 1, signal: null, attempts: 1, stop: 'backend/server.js ended (code 1).', held: true };
+
+test('a restart by startAll.js is saved as one warning that is already over, in plain words, and never twice', async () => {
+    const s = setup();
+    const id = await s.engine.recordRestart(RESTARTED);
+    const row = await s.store.get(id);
+    assert.equal(row.fingerprint, incidents.RESTART_FINGERPRINT);
+    assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'restarted', 'admin', 'warn', 'resolved', 'auto', 1]);
+    assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(3000), at(3000)]);
+    assert.equal(row.title, 'Admin server stopped and was started again by itself');
+    assert.equal(row.explanation, 'The admin server stopped by itself at 10:00 Singapore time (exit code 1). startAll.js started it again 3 seconds later. '
+        + 'In that time the tablets could not reach it, so visitors could not give feedback, and the admin pages and the health checks were not available. '
+        + 'The admin server was still running a minute after that start, so the restart worked. How it stopped: backend/server.js ended (code 1).');
+    assert.deepEqual(row.evidence, {
+        metric: 'admin', status: 'restarted', since: at(0), until: at(3000), seconds: 3, value: 3, unit: 'seconds',
+        code: 1, signal: null, attempts: 1, held: true, summary: 'backend/server.js ended (code 1).'
+    });
+    assert.deepEqual((await s.store.events(id)).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['opened', at(0), true], ['resolved', at(3000), 'starter-restart']]);
+    assert.equal(s.calls.load, 0, 'no check ran for it');
+
+    assert.equal(await s.engine.recordRestart(RESTARTED), id, 'saved already before the server stopped again');
+    assert.equal((await s.store.events(id)).length, 2, 'and no new events for it');
+});
+
+test('a restart that did not last says so, the signal and the tries are named, and broken records are refused', async () => {
+    const s = setup();
+    const lost = await s.store.get(await s.engine.recordRestart({ since: START + 2 * DAY, until: START + 2 * DAY + 75 * 1000, code: null, signal: 'SIGKILL', attempts: 3, held: false }));
+    assert.equal(lost.title, 'Admin server stopped, and its restart did not last');
+    assert.match(lost.explanation, /^The admin server stopped by itself at 10:00 Singapore time \(signal SIGKILL\)\. startAll\.js started it again 75 seconds later, after 3 tries\. /);
+    assert.match(lost.explanation, /It stopped again before a check could see it running for a minute, so this restart is not counted as a fix\.$/);
+    assert.deepEqual([lost.evidence.held, lost.evidence.attempts, lost.evidence.signal, lost.evidence.code, lost.evidence.summary], [false, 3, 'SIGKILL', null, '']);
+
+    const quick = await s.store.get(await s.engine.recordRestart({ since: START + 3 * DAY, until: START + 3 * DAY + 1000 }));
+    assert.match(quick.explanation, /\(no exit code\)\. startAll\.js started it again 1 second later\. /);
+    assert.equal(quick.evidence.held, false, 'held only when it says so');
+
+    for (const broken of [null, 'restart', {}, { since: START }, { since: START, until: START - 1 }, { since: 'x', until: START }, { since: 0, until: START }]) {
+        assert.equal(await s.engine.recordRestart(broken), null);
+    }
+    assert.equal((await s.store.list({ status: 'all' })).length, 2);
+});
+
+test('a restart soon after another reopens that incident, never one marked a false alarm, and with no cooldown each restart is saved once', async () => {
+    const s = setup();
+    const id = await s.engine.recordRestart(RESTARTED);
+    const later = { since: START + 10 * MINUTE, until: START + 10 * MINUTE + 10000, code: 1, held: false };
+    assert.equal(await s.engine.recordRestart(later), id, 'inside the 30 minute cooldown');
+    const row = await s.store.get(id);
+    assert.deepEqual([row.status, row.occurrences, row.opened_at, row.resolved_at, row.title], ['resolved', 2, at(0), at(10 * MINUTE + 10000), 'Admin server stopped, and its restart did not last']);
+    assert.deepEqual((await s.store.events(id)).slice(2).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['reopened', at(10 * MINUTE), true], ['resolved', at(10 * MINUTE + 10000), 'starter-restart']]);
+    assert.equal(await s.engine.recordRestart(later), id, 'the newest restart is not counted twice either');
+    assert.equal((await s.store.get(id)).occurrences, 2);
+
+    const marked = setup();
+    const first = await marked.engine.recordRestart(RESTARTED);
+    marked.advance(5 * MINUTE);
+    await marked.engine.setVerdict(first, 'false-alarm', 'systemadmin');
+    assert.equal(await marked.engine.recordRestart(RESTARTED), first, 'the same restart again is still found');
+    const next = await marked.engine.recordRestart(later);
+    assert.notEqual(next, first, 'a restart never reopens a false alarm');
+    assert.deepEqual([(await marked.store.get(first)).occurrences, (await marked.store.get(next)).occurrences], [1, 1]);
+
+    const none = setup({ cooldownMinutes: 0 });
+    const once = await none.engine.recordRestart(RESTARTED);
+    assert.equal(await none.engine.recordRestart(RESTARTED), once, 'the same restart is saved once without a cooldown too');
+    assert.notEqual(await none.engine.recordRestart(later), once, 'and the next restart is its own incident');
+});
+
+// an update the installer put back, as updatePutBacks.js hands it over: it started at START, build 7 was back 4 minutes later
+const PUT_BACK = {
+    since: START, until: START + 4 * MINUTE, from: '7', to: '8', check: 'regression',
+    summary: 'The start screen worked before the update and failed after it (HTTP 500)', reason: 'the new version failed a visitor path step that worked before the update (see above)',
+    tried: true, restored: true
+};
+
+test('an update the installer put back is saved as one warning that is already over, in plain words, and never twice', async () => {
+    const s = setup();
+    const id = await s.engine.recordPutBack(PUT_BACK);
+    const row = await s.store.get(id);
+    assert.equal(row.fingerprint, incidents.PUTBACK_FINGERPRINT);
+    assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'put-back', 'update', 'warn', 'resolved', 'auto', 1]);
+    assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(4 * MINUTE), at(4 * MINUTE)]);
+    assert.equal(row.title, 'Update to build 8 failed its check and was put back');
+    assert.equal(row.explanation, 'An update from build 7 to build 8 started at 10:00 Singapore time. '
+        + 'The new version failed a visitor path step that worked before the update, so the installer put build 7 back at 10:04. '
+        + 'The start screen worked before the update and failed after it (HTTP 500). '
+        + 'The database changes of the update were undone from the backup taken before it. '
+        + 'The kiosk was stopped while the update ran, so visitors could not give feedback in that time. '
+        + 'The nightly update (when it is on) does not try build 8 again. Run update.cmd on the server PC to try it by hand, or wait for a newer build.');
+    assert.deepEqual(row.evidence, { metric: 'update', status: 'put-back', since: at(0), until: at(4 * MINUTE), minutes: 4, from: '7', to: '8', check: 'regression', tried: true, restored: true });
+    assert.deepEqual((await s.store.events(id)).map((ev) => [ev.type, ev.at, ev.detail.past || ev.detail.reason]), [['opened', at(0), true], ['resolved', at(4 * MINUTE), 'update-put-back']]);
+    assert.equal(s.calls.load, 0, 'no check ran for it');
+    assert.equal(await s.engine.recordPutBack(PUT_BACK), id, 'saved already before the server stopped again');
+    assert.equal((await s.store.events(id)).length, 2, 'and no new events for it');
+});
+
+test('an update that stopped for another reason says why, each put back is its own incident, and broken records are refused', async () => {
+    const s = setup();
+    const first = await s.engine.recordPutBack(PUT_BACK);
+    const early = { since: START + 10 * MINUTE, until: START + 11 * MINUTE, from: '7', to: '9', check: 'not-run', reason: 'the kiosk server did not answer after the update', tried: false, restored: false };
+    const second = await s.engine.recordPutBack(early);
+    assert.notEqual(second, first, 'inside the cooldown, still its own incident');
+    const row = await s.store.get(second);
+    assert.equal(row.title, 'Update to build 9 failed and was put back');
+    assert.equal(row.explanation, 'An update from build 7 to build 9 started at 10:10 Singapore time. The update did not finish, so the installer put build 7 back at 10:11. '
+        + 'What stopped it: the kiosk server did not answer after the update. The kiosk was stopped while the update ran, so visitors could not give feedback in that time. '
+        + 'The nightly update (when it is on) tries it again.');
+    const kept = await s.store.get(await s.engine.recordPutBack({ ...early, since: START + DAY, until: START + DAY + 1000, check: 'kept-failing', tried: true, reason: null }));
+    assert.match(kept.explanation, /put build 7 back at 10:00\. The database was not changed\. /);
+    assert.deepEqual([kept.evidence.tried, kept.evidence.restored, kept.evidence.minutes], [true, false, 1]);
+    for (const broken of [null, 'put back', {}, { since: START }, { since: START, until: START - 1 }, { since: 'x', until: START }, { since: 0, until: START }]) {
+        assert.equal(await s.engine.recordPutBack(broken), null);
+    }
+    assert.equal((await s.store.list({ status: 'all' })).length, 3);
 });
 // <Jun Kai end>

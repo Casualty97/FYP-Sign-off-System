@@ -488,4 +488,71 @@ test('the kiosk server as the main server sees it: only a change is written down
     assert.equal(JSON.parse(fs.readFileSync(started.stateFile, 'utf8')).kioskUp, false, 'the next "still alive" keeps it for the check after a stop');
     runLog.reset();
 });
+
+// the stop note that startAll.js (core/starter.js) left when it started the admin server again 3 seconds after its end.
+// AT: when the stand-ins say this run started
+const AT = 10 * 60 * MIN;
+const STARTER_NOTE = {
+    at: iso(AT - 3000), reason: 'child-exit', detail: 'backend/server.js ended (code 1).',
+    restart: { pid: 777, endedAt: iso(AT - 3000), code: 1, signal: null, attempts: 1, at: iso(AT - 200) }
+};
+const starterDeps = (restarts, over = {}) => ({ parentPid: () => 777, bornMs: () => T0 + AT - 150, noteRestart: (record) => restarts.push(record), ...over });
+
+test('a start by startAll.js after the admin server ended: History says so, and the restart is kept for the incident list', async () => {
+    const restarts = [];
+    const previous = state({ aliveAt: iso(AT - 20000) });
+    const started = await beginWith({ previous, note: STARTER_NOTE, events: [], over: { deps: starterDeps(restarts) } });
+    assert.deepEqual(started.calls.record.map((r) => [r.type, r.cause]), [['stopped', 'child-exit'], ['started', 'starter']]);
+    assert.equal(started.calls.record[0].detail, 'backend/server.js ended (code 1).');
+    assert.equal(started.calls.record[1].detail, 'Started again by startAll.js 3 seconds after the admin server ended (exit code 1).');
+    assert.deepEqual(restarts, [{ since: T0 + AT - 3000, until: T0 + AT, code: 1, signal: null, attempts: 1, stop: 'backend/server.js ended (code 1).' }]);
+    assert.deepEqual([started.calls.opened.length, started.plan], [0, null], 'the PC stayed on: no check after the stop');
+
+    // the same note, read by a program that another startAll.js started, or that started long after the note
+    for (const deps of [{ parentPid: () => 778 }, { bornMs: () => T0 + AT + 40 * 1000 }]) {
+        const other = [];
+        const result = await beginWith({ previous, note: STARTER_NOTE, events: [], over: { deps: starterDeps(other, deps) } });
+        assert.deepEqual(result.calls.record.map((r) => r.cause), ['child-exit', 'manual']);
+        assert.deepEqual(other, [], 'nothing is kept for the incident list');
+    }
+    const off = [];
+    const afterOff = await beginWith({ previous: state(), note: STARTER_NOTE, events: null, over: { bootMs: T0 + 5 * MIN, deps: starterDeps(off) } });
+    assert.deepEqual(afterOff.calls.record.slice(0, 2).map((r) => [r.type, r.cause]), [['stopped', 'pc-off'], ['started', 'pc-start']], 'Windows started in between: the PC start is what History shows');
+    assert.deepEqual(off, []);
+    runLog.reset();
+});
+
+test('ownRestart believes the note only from its own startAll.js and only at the moment it was started', () => {
+    const at = { parentPid: 777, bornMs: T0 + AT - 150 };
+    assert.deepEqual(runLog.ownRestart(STARTER_NOTE, at), { endedAt: iso(AT - 3000), code: 1, signal: null, attempts: 1 });
+    assert.equal(runLog.ownRestart(STARTER_NOTE, { ...at, parentPid: 778 }), null, 'another startAll.js');
+    assert.equal(runLog.ownRestart(STARTER_NOTE, { ...at, bornMs: T0 + AT + 31 * 1000 }), null, 'started more than 30 seconds after the note');
+    assert.equal(runLog.ownRestart({ ...STARTER_NOTE, restart: { ...STARTER_NOTE.restart, at: 'soon' } }, at), null);
+    assert.equal(runLog.ownRestart({ ...STARTER_NOTE, restart: null }, at), null);
+    assert.equal(runLog.ownRestart(null, at), null);
+    const odd = (restart) => runLog.ownRestart({ restart: { ...STARTER_NOTE.restart, ...restart } }, at);
+    assert.deepEqual([odd({ code: null, signal: 'SIGTERM' }).signal, odd({ signal: 'kill -9; rm' }).signal, odd({ code: '1' }).code], ['SIGTERM', null, null]);
+    assert.deepEqual([odd({ attempts: 0 }).attempts, odd({ attempts: 500 }).attempts, odd({ attempts: 'x' }).attempts, odd({ attempts: 2.7 }).attempts], [1, 99, 1, 2]);
+});
+
+test('describeStart for a start by startAll.js: the wait, how the server ended and how many tries it took', () => {
+    const restart = { endedAt: iso(0), code: null, signal: 'SIGTERM', attempts: 2 };
+    const stop = { cause: 'child-exit', pcWasOff: false };
+    assert.deepEqual(runLog.describeStart({ stop, restart, startedMs: T0 + 1000 }), {
+        cause: 'starter', detail: 'Started again by startAll.js 1 second after the admin server ended (signal SIGTERM). startAll.js needed 2 tries to start it.'
+    });
+    assert.equal(runLog.describeStart({ stop, restart: { ...restart, signal: null, code: 1, attempts: 1 }, startedMs: T0 + 3 * MIN }).detail, 'Started again by startAll.js 3 min after the admin server ended (exit code 1).');
+    assert.equal(runLog.describeStart({ stop: null, restart: { ...restart, signal: null, attempts: 1 } }).detail, 'Started again by startAll.js after the admin server ended (no exit code).');
+    assert.equal(runLog.describeStart({ stop: { ...stop, pcWasOff: true }, restart }).cause, 'pc-start', 'a PC that was off is the bigger news');
+});
+
+test('classifyStop adds what startAll.js did after the end, but only to the end that the note is about', () => {
+    const after = 'startAll.js stopped both servers, because it ended within 60 seconds of its start 2 times in a row.';
+    const note = { at: iso(4000), reason: 'child-exit', detail: 'backend/server.js ended (code 1).', after };
+    const stop = runLog.classifyStop({ state: state(), note, summary: summaryOf([]) });
+    assert.deepEqual([stop.cause, stop.detail], ['child-exit', `backend/server.js ended (code 1). ${after}`]);
+    const restart = runLog.classifyStop({ state: state(), note: { ...note, at: iso(MIN) }, summary: summaryOf(RESTART) });
+    assert.equal(restart.cause, 'pc-restart', 'Windows restarted at that same moment');
+    assert.ok(!restart.detail.includes(after), restart.detail);
+});
 // <Jun Kai end>

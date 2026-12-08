@@ -1,0 +1,341 @@
+// <Jun Kai start> The timeline and the disk prediction of the Maintenance & Diagnostics page (Role 3). The timeline
+// shows the past 7 days in two lanes: the visitor path check in blocks of 3 hours (Health checks, from the overview's
+// line) and every incident with how its fix went (Incidents, from the list that incidents.js loads). A click on an
+// incident opens its file (maintenanceIncidents.js). The timeline closes to a slim bar and this browser keeps the
+// choice. maintenance.js calls mtPaintTimeline every time it paints the page.
+
+const MTL_KEY = 'mtTimeLine';
+const MTL_DAY = 86400000;
+const MTL_SPAN = 7 * MTL_DAY;
+const MTL_MAX = 100; // incidents.js loads the newest 100 incidents
+const MTL_ROWS = 3, MTL_H = 11, MTL_GAP = 3, MTL_THIN = 6;
+const MTL_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MTL_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MTL_BLOCK = { o: 'Every check passed', w: 'A check needed a look', d: 'A check failed' };
+const MTL_STATES = ['learning', 'steady', 'filling', 'far'];
+const MTL_CHEV = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+const mtl = { built: false, ready: false, open: true, f: 'all', key: '', marks: '', tipHtml: '', timer: 0, o: null, from: 0, blockMs: 3 * 3600000, el: {}, tip: null };
+
+const mtlDay = (ms) => { const d = new Date(ms); return MTL_DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MTL_MON[d.getMonth()]; };
+const mtlDays = (n) => (n > 3650 ? '10+ years' : n + (n === 1 ? ' day' : ' days'));
+const mtlGb = (x) => { const a = Math.abs(x); return (a >= 100 ? String(Math.round(x)) : a >= 1 ? x.toFixed(1) : x.toFixed(2)) + ' GB'; };
+const mtlNum = (x) => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
+const mtlPct = (ms) => (((ms - mtl.from) / MTL_SPAN) * 100).toFixed(3);
+const mtlLine = (o) => (o && o.line && typeof o.line.blocks === 'string' && miMs(o.line.from) !== null ? o.line : null);
+const mtlSaved = () => { try { return localStorage.getItem(MTL_KEY); } catch (err) { return null; } };
+const mtlDefault = () => { const s = mtlSaved(); return s === 'open' || s === 'shut' ? s === 'open' : window.innerHeight >= 820; };
+// a fix that really ran: tests and dry runs start nothing. A restart of the admin server by startAll.js counts as
+// one too (it worked when the admin server kept running), unless it was marked as a false alarm.
+const mtlRestart = (inc) => miIsRestart(inc) && inc.verdict !== 'false-alarm';
+const mtlRan = (inc) => !inc.test && !!((inc.fix && ['started', 'failed'].includes(inc.fix.state) && !inc.fix.dryRun) || (inc.fixRun && !inc.fixRun.test && !inc.fixRun.dryRun) || mtlRestart(inc));
+const mtlFailed = (inc) => (mtlRestart(inc) ? !miRestartHeld(inc) : !!((inc.fix && inc.fix.state === 'failed') || (inc.fixRun && inc.fixRun.ok === false)));
+const mtlEnd = (inc, now) => (miDone(inc) ? (miMs(inc.resolved_at) ?? miMs(inc.opened_at)) : now);
+
+// a fix that was still offered or waiting when the incident closed never ran
+function mtlFixWord(inc) {
+    if (mtlRestart(inc)) return miRestartHeld(inc) ? 'startAll.js restarted it, and it kept running' : 'startAll.js restarted it, but it stopped again';
+    if (miDone(inc) && inc.fix && (inc.fix.state === 'offer' || inc.fix.state === 'running')) return 'No fix ran';
+    return miFixResult(inc, null);
+}
+
+// "Mon 14 to Thu 17 Dec"
+function mtlRange(low, high, now) {
+    const a = new Date(now + low * MTL_DAY), b = new Date(now + high * MTL_DAY);
+    const same = a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
+    return (same ? MTL_DOW[a.getDay()] + ' ' + a.getDate() : mtlDay(a.getTime())) + ' to ' + mtlDay(b.getTime());
+}
+
+function mtlBuild() {
+    if (mtl.built) return;
+    const box = document.getElementById('mt-time');
+    if (!box) return;
+    box.innerHTML = '<div class="mt-time-top"><div class="mt-time-say"><h3>Timeline</h3><span class="mt-time-sum"></span></div>' +
+        '<div class="mt-time-acts"><span class="mt-filter" role="group" aria-label="Show on the timeline">' +
+        '<button type="button" data-f="all" class="is-on" aria-pressed="true">All</button>' +
+        '<button type="button" data-f="faults" aria-pressed="false">Faults</button>' +
+        '<button type="button" data-f="fixes" aria-pressed="false">Fixes</button></span>' +
+        '<button type="button" class="mt-time-tog" aria-controls="mt-lanes" aria-expanded="true"><span>Hide timeline</span>' + MTL_CHEV + '</button></div></div>' +
+        '<div class="mt-lanes" id="mt-lanes">' +
+        '<span></span><div class="mt-caps"><span></span></div>' +
+        '<span class="mt-name"><b>Health checks</b></span><div class="mt-track" data-k="health" role="img"></div>' +
+        '<span class="mt-name"><b>Incidents</b><em hidden title="The page loads the newest 100 incidents. Older incidents of these 7 days are not drawn.">newest 100</em></span><div class="mt-track" data-k="inc"></div>' +
+        '<span></span><div class="mt-axis"></div>' +
+        '<div class="mt-over mt-marks"></div></div>';
+    const q = (sel) => box.querySelector(sel);
+    const E = { box, sum: q('.mt-time-sum'), tog: q('.mt-time-tog'), filter: q('.mt-filter'), lanes: q('.mt-lanes'), cap: q('.mt-caps span'), health: q('[data-k="health"]'), inc: q('[data-k="inc"]'), cut: q('.mt-name em'), axis: q('.mt-axis'), marks: q('.mt-marks') };
+    mtl.el = E;
+    E.tog.addEventListener('click', () => mtlSet(!mtl.open, true, true));
+    // the closed bar opens with a click anywhere on it
+    box.addEventListener('click', (event) => { if (!mtl.open && !event.target.closest('button')) mtlSet(true, true, true); });
+    E.filter.addEventListener('click', (event) => {
+        const b = event.target.closest('button[data-f]');
+        if (!b || b.dataset.f === mtl.f) return;
+        mtl.f = b.dataset.f;
+        E.filter.querySelectorAll('button').forEach((x) => { x.classList.toggle('is-on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+        mtlPaint(true);
+    });
+    E.marks.addEventListener('click', (event) => {
+        const m = event.target.closest('[data-mtl]');
+        if (!m) return;
+        mtlHideTip();
+        miOpenFile(m.dataset.mtl);
+    });
+    E.marks.addEventListener('pointerover', (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m); });
+    E.marks.addEventListener('pointerout', (event) => { const m = event.target.closest('[data-mtl]'); if (m && !m.contains(event.relatedTarget)) mtlHideTip(); });
+    E.marks.addEventListener('focusin', (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m); });
+    E.marks.addEventListener('focusout', mtlHideTip);
+    E.health.addEventListener('pointermove', (event) => mtlHealthTip(event.clientX));
+    E.health.addEventListener('pointerleave', mtlHideTip);
+    window.addEventListener('scroll', mtlHideTip, { capture: true, passive: true });
+    // with no choice saved, a window that becomes short or tall gets its own default
+    window.addEventListener('resize', () => { const s = mtlSaved(); if (s !== 'open' && s !== 'shut' && mtlDefault() !== mtl.open) mtlSet(mtlDefault(), false, false); });
+    if (window.ResizeObserver) new ResizeObserver(() => { if (mtl.open && !box.classList.contains('is-moving')) mtlMarks(); }).observe(E.lanes);
+    mtl.built = true;
+    mtlSet(mtlDefault(), false, false);
+}
+
+function mtlSet(open, anim, save) {
+    if (save) { try { localStorage.setItem(MTL_KEY, open ? 'open' : 'shut'); } catch (err) { /* kept for this visit only */ } }
+    if (open === mtl.open && mtl.ready) return;
+    mtl.ready = true;
+    mtl.open = open;
+    clearTimeout(mtl.timer);
+    const E = mtl.el, still = !anim || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mtlHideTip();
+    E.box.classList.toggle('is-instant', still);
+    if (open && E.lanes.hidden) {
+        E.lanes.hidden = false;
+        // the lanes start see-through, so they fade in while the bar opens
+        if (!still) void E.lanes.offsetWidth;
+    }
+    E.box.classList.add('is-moving');
+    E.box.classList.toggle('is-shut', !open);
+    E.tog.setAttribute('aria-expanded', String(open));
+    E.tog.firstElementChild.textContent = open ? 'Hide timeline' : 'Show timeline';
+    const done = () => {
+        E.box.classList.remove('is-moving');
+        if (mtl.open) mtlPaint(true); else E.lanes.hidden = true;
+        // the side column changes height with the timeline in a narrow window
+        if (incidentsPageOpen()) { miPaintPanel(); mtFitFeed(); }
+    };
+    if (still) done(); else mtl.timer = setTimeout(done, 340);
+}
+
+// the incidents that overlap the past 7 days, oldest first; one that began earlier is drawn from the left edge
+function mtlShown(now, f) {
+    const list = Array.isArray(incidentsList) ? incidentsList : [];
+    return list.filter((inc) => {
+        const a = miMs(inc.opened_at);
+        if (a === null || a > now || mtlEnd(inc, now) < mtl.from) return false;
+        return f !== 'fixes' || mtlRan(inc);
+    }).sort((x, y) => miMs(x.opened_at) - miMs(y.opened_at));
+}
+
+function mtPaintTimeline(o) {
+    mtlBuild();
+    if (!mtl.built) return;
+    if (o) mtl.o = o;
+    mtPaintAhead(mtl.o);
+    mtlPaint(false);
+}
+
+function mtlPaint(force) {
+    const E = mtl.el, now = Date.now(), o = mtl.o, line = mtlLine(o);
+    const list = Array.isArray(incidentsList) ? incidentsList : [];
+    const sig = list.map((inc) => JSON.stringify([inc.id, inc.status, inc.opened_at, inc.resolved_at, inc.title, inc.test, inc.fix, inc.fixRun, inc.occurrences, inc.verdict, inc.resolved_by])).join('|');
+    const key = [line ? line.from + line.blocks + line.since : o && o.line === null ? 'none' : 'wait', mtl.f, incidentsLoadedAt ? 1 : 0, incidentsError ? 1 : 0, Math.floor(now / 60000), sig].join('~');
+    if (!force && key === mtl.key) return;
+    mtl.key = key;
+    mtl.blockMs = line && line.blockMs > 0 ? line.blockMs : 3 * 3600000;
+    mtl.from = line ? miMs(line.from) : Math.ceil((now + 1) / mtl.blockMs) * mtl.blockMs - MTL_SPAN;
+
+    // the Health checks lane: one bar per block, nothing where no check was saved
+    const since = line && line.since ? miMs(line.since) : null;
+    const rec0 = since !== null && since - mtl.from >= mtl.blockMs ? since : mtl.from;
+    miSet(E.cap, rec0 > mtl.from ? 'Recorded since ' + mtlDay(rec0) : 'Past 7 days, recorded');
+    let bars = '', bad = 0, warn = 0;
+    if (line) {
+        const inset = mtl.blockMs / 30;
+        Array.from(line.blocks).forEach((s, i) => {
+            const b = mtl.from + i * mtl.blockMs;
+            if (!MTL_BLOCK[s] || b >= now) return;
+            const l = b + inset, r = Math.min(b + mtl.blockMs, now) - inset;
+            if (r <= l) return;
+            if (s === 'd') bad++;
+            if (s === 'w') warn++;
+            bars += `<b${s === 'd' ? ' class="is-bad"' : s === 'w' ? ' class="is-warn"' : ''} style="left:${mtlPct(l)}%;width:${(((r - l) / MTL_SPAN) * 100).toFixed(3)}%"></b>`;
+        });
+    }
+    const healthNote = line ? 'No check recorded yet' : o && o.line === null ? 'Could not be read just now' : 'Loading';
+    miSet(E.health, bars || `<span class="mt-lane-note">${healthNote}</span>`);
+    const hours = Math.round(mtl.blockMs / 3600000);
+    E.health.setAttribute('aria-label', line
+        ? `Health checks of the past 7 days in ${hours} hour blocks: ${bad ? bad + (bad === 1 ? ' block' : ' blocks') + ' with a failed check' : 'no failed check'}${warn ? ', ' + warn + ' that needed a look' : ''}`
+        : 'Health checks of the past 7 days: ' + healthNote);
+
+    // one day name at noon of each day
+    let axis = '';
+    for (let d = 0; d <= 8; d++) {
+        const day = new Date(mtl.from);
+        day.setDate(day.getDate() + d);
+        day.setHours(12, 0, 0, 0);
+        const p = ((day.getTime() - mtl.from) / MTL_SPAN) * 100, today = day.toDateString() === new Date(now).toDateString();
+        if (p > 2.5 && p < 97.5) axis += `<span${today ? ' class="is-today"' : ''} style="left:${p.toFixed(3)}%">${today ? 'Today' : MTL_DOW[day.getDay()] + ' ' + day.getDate()}</span>`;
+    }
+    miSet(E.axis, axis);
+
+    // the list holds the open incidents and the most recently closed ones, 100 in all, so a full list says from when it is complete
+    // a failed load with nothing loaded before must not read as "0 incidents"
+    const st = incidentsError && !list.length ? 'error' : !incidentsLoadedAt ? 'wait' : 'ok';
+    const all = mtlShown(now, 'all'), open = all.filter((inc) => !miDone(inc)).length;
+    const cutAt = st === 'ok' && list.length >= MTL_MAX ? Math.min(...list.map((inc) => mtlEnd(inc, now) ?? Infinity)) : null;
+    const cut = cutAt !== null && Number.isFinite(cutAt) && cutAt > mtl.from;
+    E.cut.hidden = !cut;
+    let sum;
+    if (st === 'error') sum = 'Incidents could not be loaded just now';
+    else if (st === 'wait') sum = 'Loading incidents';
+    else sum = `<span><b>${all.length} ${all.length === 1 ? 'incident' : 'incidents'}</b> ${cut ? 'since ' + mtlDay(cutAt) : 'in the last 7 days'}</span>${open ? `<em>${open} open</em>` : ''}`;
+    miSet(E.sum, sum);
+    const shown = mtl.f === 'all' ? all : mtlShown(now, mtl.f);
+    let incNote = '';
+    if (st === 'error') incNote = 'Incidents could not be loaded just now';
+    else if (st === 'wait') incNote = 'Loading';
+    else if (!shown.length) incNote = mtl.f === 'fixes' ? 'No fix ran in the past 7 days' : 'No incidents in the past 7 days';
+    miSet(E.inc, incNote ? `<span class="mt-lane-note">${incNote}</span>` : '');
+    mtlMarks();
+}
+
+// one mark per incident, packed into rows so overlapping incidents stay apart. Three rows of 11px; when one problem
+// trips several detectors at once the rows get thinner (down to 6px) before two marks share a spot
+function mtlMarks() {
+    const E = mtl.el;
+    if (!mtl.built || !mtl.open || E.lanes.hidden) return;
+    const W = E.marks.clientWidth, laneH = E.inc.offsetHeight;
+    if (!W) return;
+    const most = Math.max(MTL_ROWS, Math.floor((laneH + 2) / (MTL_THIN + 2)));
+    const now = Date.now(), ends = [], put = [];
+    (incidentsLoadedAt ? mtlShown(now, mtl.f) : []).forEach((inc) => {
+        const a = Math.max(miMs(inc.opened_at), mtl.from), b = Math.max(a, Math.min(mtlEnd(inc, now), now));
+        const w = Math.min(W, Math.max(MTL_H, ((b - a) / MTL_SPAN) * W)), x = Math.min(((a - mtl.from) / MTL_SPAN) * W, W - w);
+        let r = ends.findIndex((end) => end + MTL_GAP <= x);
+        // no row left: the one that frees up first, and the tip says how many marks this one covers
+        if (r < 0) r = ends.length < most ? ends.length : ends.indexOf(Math.min(...ends));
+        const more = put.filter((p) => p.r === r && p.x < x + w && x < p.x + p.w).length;
+        ends[r] = Math.max(ends[r] || 0, x + w);
+        put.push({ inc, r, x, w, more });
+    });
+    const n = Math.max(1, ends.length), thin = n > MTL_ROWS;
+    const gap = thin ? 2 : MTL_GAP, h = thin ? Math.max(MTL_THIN, Math.floor((laneH - (n - 1) * gap) / n)) : MTL_H;
+    const top0 = E.inc.offsetTop - E.marks.offsetTop + Math.max(0, (laneH - (n * h + (n - 1) * gap)) / 2);
+    const html = put.map(({ inc, r, x, w, more }) => {
+        const fix = mtl.f !== 'faults' && mtlRan(inc);
+        const what = (inc.test ? 'Test: ' : '') + miNoStop(incidentText(miStr(inc.title)));
+        const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + miNoStop(mtlFixWord(inc)) + '. Open its file.';
+        return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${mtlFailed(inc) ? 'failed' : 'started'}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${Math.round(top0 + r * (h + gap))}px;width:${((w / W) * 100).toFixed(3)}%${thin ? `;height:${Number(h)}px` : ''}" aria-label="${miEsc(label)}"></button>`;
+    }).join('');
+    E.marks.classList.toggle('is-thin', thin);
+    if (html === mtl.marks) return;
+    // the mark that has the keyboard, and the one the incident file goes back to, survive the repaint
+    const act = document.activeElement;
+    const held = act && E.marks.contains(act) ? act.dataset.mtl : null;
+    const back = mi.fileFrom && E.marks.contains(mi.fileFrom) ? mi.fileFrom.dataset.mtl : null;
+    mtl.marks = html;
+    E.marks.innerHTML = html;
+    const find = (id) => E.marks.querySelector(`[data-mtl="${Number(id)}"]`);
+    if (held && find(held)) find(held).focus({ preventScroll: true });
+    if (back && find(back)) mi.fileFrom = find(back);
+}
+
+function mtlShowTip(rect, html) {
+    if (!mtl.tip) {
+        mtl.tip = document.createElement('div');
+        mtl.tip.className = 'wg-tip mt-tip';
+        mtl.tip.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(mtl.tip);
+    }
+    const t = mtl.tip;
+    if (mtl.tipHtml !== html) { t.innerHTML = html; mtl.tipHtml = html; }
+    const tw = t.offsetWidth, th = t.offsetHeight;
+    const x = mtClamp(rect.left + rect.width / 2 - tw / 2, 8, window.innerWidth - tw - 8);
+    let y = rect.top - th - 9;
+    if (y < 8) y = rect.bottom + 9;
+    t.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    void t.offsetWidth;
+    t.classList.add('is-on');
+}
+
+function mtlHideTip() {
+    if (mtl.tip) mtl.tip.classList.remove('is-on');
+}
+
+function mtlIncTip(m) {
+    const inc = miIncident(m.dataset.mtl);
+    if (!inc) return;
+    const seen = Number(inc.occurrences) || 1, more = Number(m.dataset.more) || 0;
+    // the title of a restart already says how it ended, so the tip says how long the admin server was gone instead
+    const gap = mtlRestart(inc) ? miRestartGap(inc) : '';
+    const how = mtlRestart(inc) ? (gap ? 'Gone for ' + gap : '') : miNoStop(miEnding(inc, null)[1]);
+    mtlShowTip(m.getBoundingClientRect(), `<b>${miEsc(miStamp(inc.opened_at))}${seen > 1 ? ', seen ' + miTimes(seen) : ''}</b>` +
+        `<span>${inc.test ? 'Test: ' : ''}${miEsc(miNoStop(incidentText(miStr(inc.title))))}.${how ? ' ' + miEsc(how) + '.' : ''}</span>` +
+        `<span>${miEsc(miNoStop(mtlFixWord(inc)))}.</span>` +
+        (more ? `<span>${more === 1 ? '1 more incident from about this time is' : more + ' more incidents from about this time are'} under this mark.</span>` : '') +
+        '<span>Click to open its file.</span>');
+}
+
+function mtlHealthTip(clientX) {
+    const r = mtl.el.health.getBoundingClientRect(), now = Date.now(), line = mtlLine(mtl.o);
+    if (!r.width) return;
+    const t = mtl.from + ((clientX - r.left) / r.width) * MTL_SPAN;
+    if (t < mtl.from || t > now) { mtlHideTip(); return; }
+    const i = Math.floor((t - mtl.from) / mtl.blockMs), b = mtl.from + i * mtl.blockMs, e = Math.min(b + mtl.blockMs, now);
+    const s = line ? line.blocks.charAt(i) : '', when = maintenanceVerdict.when;
+    mtlShowTip({ left: clientX, width: 0, top: r.top, bottom: r.bottom },
+        `<b>${miEsc(mtlDay(b) + ', ' + when(b, b) + ' to ' + (e >= now ? 'now' : when(e, e)))}</b><span>${MTL_BLOCK[s] || 'No check recorded'}</span>`);
+}
+
+// ---- the disk prediction ----
+
+function mtPaintAhead(o) {
+    const box = document.getElementById('mt-ahead');
+    if (!box || !o || o.disk === undefined) return;
+    const d = o.disk, learning = !!d && d.state === 'learning';
+    const say = learning ? 'needs ' + mtlDays(mtlNum(d.readyDays) || 6) + ' of readings' : 'looks ' + mtlDays(mtlNum(d && d.aheadDays) || 14) + ' ahead';
+    const html = `<div class="mt-ahead-top"><h3>Predicted</h3><span>${say}</span></div>` + mtlPred(d, Date.now());
+    if (miSet(box, html) || box.hidden) {
+        box.hidden = false;
+        mtFitFeed();
+    }
+}
+
+function mtlPred(d, now) {
+    const card = (head, body) => `<article class="mt-card mt-pred" data-k="disk"><div class="mt-pred-head"><span class="mt-pred-ic">${uiIcon('disk', 14)}</span><strong>${head}</strong></div>${body}</article>`;
+    if (!d || !MTL_STATES.includes(d.state)) return card('Disk: forecast not available', '<p class="mt-why">The disk readings could not be read just now. The page asks again in a moment.</p>');
+    const span = mtlDays(Math.max(1, Math.round(mtlNum(d.spanDays) || 0))), free = mtlGb(mtlNum(d.freeGb) || 0);
+    if (d.state === 'learning') {
+        const need = mtlNum(d.readyDays) || 6, have = mtClamp(Math.floor(mtlNum(d.recorded) || 0), 0, need), more = Math.max(1, need - have);
+        let dots = '';
+        for (let i = 0; i < need; i++) dots += `<i${i < have ? ' class="is-on"' : ''}></i>`;
+        return card('Disk: forecast not ready', `<p class="mt-range">Needs <b>${more} more ${more === 1 ? 'day' : 'days'}</b> of readings. ${have} of ${need} days recorded so far.</p>` +
+            `<div class="mt-ready" aria-hidden="true">${dots}</div><p class="mt-why">Until then nothing is predicted here. The &quot;Disk filling up&quot; detector still warns when the disk is 90% full.</p>`);
+    }
+    if (d.state === 'steady') {
+        const net = mtlNum(d.netGb) || 0;
+        const why = net < 0 ? 'used space went down by ' + mtlGb(-net) : net > 0 ? 'used space went up by only ' + mtlGb(net) : 'used space stayed at ' + mtlGb(mtlNum(d.usedGb) || 0);
+        return card('Disk: not growing', `<p class="mt-why">Why: ${why} over the last ${span}. ${free} is free.</p>`);
+    }
+    const days = Math.max(0, mtlNum(d.days) || 0), low = mtlNum(d.daysLow), high = mtlNum(d.daysHigh);
+    const why = `<p class="mt-why">Why: it grew ${mtlGb(mtlNum(d.gbPerDay) || 0)} a day over the last ${span}. ${free} is free.</p>`;
+    const between = (a, b) => (b > 3650 ? mtlDays(a) + ' and ' + mtlDays(b) : a + ' and ' + mtlDays(b));
+    if (d.state === 'filling') {
+        let range = '';
+        if (low !== null && high !== null && low === high) range = `Most likely in <b>${mtlDays(low)}</b>: ${mtlDay(now + low * MTL_DAY)}`;
+        else if (low !== null && high !== null && high <= 3650) range = `Most likely between <b>${between(low, high)}</b>: ${mtlRange(low, high, now)}`;
+        else if (low !== null) range = `Most likely not before <b>${mtlDays(low)}</b>: ${mtlDay(now + low * MTL_DAY)} at the earliest. The growth is too uneven to give a latest day.`;
+        return card(days < 1 ? 'Disk full within a day' : 'Disk full in about ' + mtlDays(Math.round(days)), (range ? `<p class="mt-range">${range}</p>` : '') + why);
+    }
+    let far = `Full in about <b>${mtlDays(Math.round(days))}</b>`;
+    if (low !== null && high !== null && low !== high) far += ', most likely between ' + between(low, high);
+    else if (low !== null && high === null) far += ', most likely not before ' + mtlDays(low);
+    return card('Disk: not expected to fill within ' + mtlDays(mtlNum(d.aheadDays) || 14), `<p class="mt-range">${far}.</p>` + why);
+}
+// <Jun Kai end>

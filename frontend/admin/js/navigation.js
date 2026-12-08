@@ -614,7 +614,8 @@ document.addEventListener('click', (event) => {
 // The page named in the address, when the signed in role may open it; otherwise null. A page only a System Admin
 // may open is shown in the sidebar with data-admin-only, and showPage refuses ADMIN_ONLY_PAGES.
 function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
-    const key = location.hash.slice(1);
+    // #incidents is an old address: the incidents are part of Maintenance & Diagnostics now
+    const key = location.hash === '#incidents' ? 'maintenance' : location.hash.slice(1);
     if (!/^[A-Za-z0-9-]{1,60}$/.test(key) || key === 'dashboard') return null;
     const page = document.getElementById(`${key}-page`);
     if (!page || !page.classList.contains('page')) return null;
@@ -628,8 +629,13 @@ function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
 // After the sign in: open the page that was open before the refresh, or leave the Dashboard (and a plain address)
 // when the address names no page this role may open. A password reset link (#reset=...) is left alone.
 function reopenAdminPageFromAddress() {
+    // a copied incident link (#incident=12) opens Maintenance & Diagnostics at that incident
+    const incident = /^#incident=(\d{1,10})$/.exec(location.hash);
+    if (incident && typeof openIncidentsPage === 'function') { openIncidentsPage(incident[1]); return; }
     const key = adminPageFromAddress();
-    if (key) showPage(key);
+    // an old #incidents address opens the open incident on Maintenance & Diagnostics (incidents.js)
+    if (key && location.hash === '#incidents' && typeof openIncidentsPage === 'function') openIncidentsPage();
+    else if (key) showPage(key);
     else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');
 }
 // <Jun Kai end>
@@ -673,7 +679,7 @@ function showPage(pageName) {
     const clickedNav = event && event.target && event.target.closest ? event.target.closest('.nav-item') : null;
     const navItem = clickedNav || document.querySelector(`.nav-item[onclick*="showPage('${pageName}')"]`);
     if (navItem) navItem.classList.add('active');
-    // <Jun Kai start> the count of incidents that need a look, next to Incidents in the sidebar, stays current on every page
+    // <Jun Kai start> the count of incidents that need a look, next to Maintenance & Diagnostics in the sidebar, stays current on every page
     if (typeof refreshIncidentsBadge === 'function') refreshIncidentsBadge();
     // <Jun Kai end>
 
@@ -698,7 +704,7 @@ function showPage(pageName) {
     } else if (pageName === 'maintenance') {
         loadMaintenance();
         startMaintenancePolling();
-    } else if (pageName === 'incidents') {
+        // the incidents are the bottom part of this page
         loadIncidentsPage();
         startIncidentsPolling();
     } else if (pageName === 'hardware') {

@@ -10,7 +10,7 @@ const START = Date.parse('2026-12-05T02:00:00.000Z');
 const ok = (ms, summary = 'fine') => ({ state: 'ok', ms, summary, detail: null });
 
 // steps that answer what each test asks; calls counts how often each step ran
-function fakes({ answers = {}, settings = {}, stepGuardMs = 50 } = {}) {
+function fakes({ answers = {}, settings = {}, stepGuardMs = 50, quiet = () => ({}) } = {}) {
     let clock = START;
     const calls = { start: 0, db: 0, questions: 0, mail: 0 };
     const defaults = { start: ok(30), db: ok(12), questions: ok(40, '5 questions load'), mail: ok(null, 'Ready to send') };
@@ -19,7 +19,7 @@ function fakes({ answers = {}, settings = {}, stepGuardMs = 50 } = {}) {
         const answer = key in answers ? answers[key] : defaults[key];
         return typeof answer === 'function' ? answer() : answer;
     }]));
-    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, firstRunDelayMs: 0, stepGuardMs });
+    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, getQuiet: quiet, firstRunDelayMs: 0, stepGuardMs });
     return { runner, calls, tick: (ms) => { clock += ms; } };
 }
 
@@ -101,18 +101,15 @@ test('the interval falls back to 5 minutes when the setting is missing or broken
     assert.equal(fakes({ settings: { pathCheckEverySeconds: 'soon' } }).runner.status().everySeconds, DEFAULT_EVERY_SECONDS);
 });
 
-test('runs older than 24 hours leave the memory, and the overview shows the day in half-hour blocks', async () => {
+test('runs older than 24 hours leave the memory, and the overview lists the steps without a strip', async () => {
     const { runner, tick } = fakes();
     await runner.runNow();
     tick(KEEP_RUNS_MS + 60 * 1000);
     await runner.runNow();
     const overview = runner.overview();
     assert.equal(overview.runCount, 1);
-    assert.equal(overview.strip.slots, 48);
-    assert.equal(overview.strip.checks.path.length, 48);
-    assert.equal(overview.strip.checks.path.slice(-1), 'o');
     assert.deepEqual(overview.steps.map((s) => s.key), ['start', 'db', 'questions', 'mail']);
-    assert.ok(!('questions' in overview.strip.checks) || overview.strip.checks.questions.endsWith('o'));
+    assert.equal('strip' in overview, false, 'the timeline reads the saved runs instead');
 });
 
 test('pathInput hands the anomaly detection only what the fault rules need, and status lists the faults from memory', async () => {
@@ -132,6 +129,25 @@ test('pathInput hands the anomaly detection only what the fault rules need, and 
     // no health runs here: the page still shows the database fault while the health check reports it down
     assert.deepEqual(runner.status().faults, [{ step: 'db', severity: 'critical', title: 'Feedback cannot be saved (2 checks in a row)', since: input.runs[0].at, runs: 2 }]);
     assert.equal(runner.status().alarms, 'on');
+});
+
+test('a fault marked as a false alarm is listed as quiet with its incident, and a broken quiet list changes nothing', async () => {
+    const down = { state: 'down', ms: 5, summary: 'The database did not answer', detail: null };
+    let quiet = { 'path:fault:db': { id: 42, by: 'systemadmin', at: new Date(START).toISOString() }, 'spike:cpu:-': { id: 7 } };
+    const { runner, tick } = fakes({ answers: { db: down }, quiet: () => quiet });
+    await runner.runNow();
+    tick(60 * 1000);
+    await runner.runNow();
+    const [fault] = runner.status().faults;
+    assert.deepEqual([fault.step, fault.quiet, fault.incidentId], ['db', true, 42]);
+    quiet = null;
+    assert.equal(runner.status().faults[0].quiet, undefined, 'no quiet list: an ordinary fault');
+    const broken = fakes({ answers: { db: down }, quiet: () => { throw new Error('engine not ready'); } });
+    await broken.runner.runNow();
+    broken.tick(60 * 1000);
+    await broken.runner.runNow();
+    assert.equal(broken.runner.status().faults.length, 1, 'the fault still shows');
+    assert.equal(broken.runner.status().faults[0].quiet, undefined);
 });
 
 test('with the detection or its visitor path detector off, the page lists no faults but still shows the failed run', async () => {
@@ -162,5 +178,20 @@ test('runNow before the runner has its steps is refused', async () => {
     await assert.rejects(runner.runNow(), /has not started/);
     assert.equal(runner.status().state, 'unknown');
     assert.equal(runner.status().nextRunAt, null);
+});
+
+test('every finished run is handed to onRun, and an onRun that throws or rejects does not stop the check', async () => {
+    const steps = { start: async () => ok(5), db: async () => ok(5), questions: async () => ok(5), mail: async () => ok(null) };
+    const saved = [];
+    const keeper = createRunner({ steps, now: () => START, onRun: (run) => { saved.push(run); }, firstRunDelayMs: 0 });
+    const run = await keeper.runNow({ trigger: 'button', by: 'junkai' });
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0], run);
+    for (const onRun of [() => { throw new Error('table missing'); }, () => Promise.reject(new Error('database down'))]) {
+        const broken = createRunner({ steps, now: () => START, onRun, firstRunDelayMs: 0 });
+        const next = await broken.runNow({ trigger: 'timer' });
+        assert.equal(next.state, 'ok');
+        assert.equal(broken.lastRun(), next);
+    }
 });
 // <Jun Kai end>

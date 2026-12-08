@@ -1,22 +1,83 @@
 // Owner: Role 3, Jun Kai.
 // Maintenance & Diagnostics API, mounted at /api/admin/maintenance (session required): the visitor path check's state
-// for the header dot, the page overview with the last 24 hours, and Check now.
+// for the header dot, the page overview with the timeline's health checks and the disk prediction, the incident file,
+// and Check now.
 // <Jun Kai start>
 const express = require('express');
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit');
 const runner = require('./runner');
+const checksLog = require('./checksLog');
+const predict = require('./predict');
+const incidentFile = require('./incidentFile');
 
 const router = express.Router();
 
+// The kiosk server only feeds the wall screen of this PC. The tablets use the main server, so the visitor path check
+// keeps passing while the kiosk server is stopped. Its open incident therefore rides along with the status, and the
+// page, the header button and the sign-in landing count it as a fault. null when there is none, when it is a test
+// incident, or when the incidents cannot be read within KIOSK_DOWN_WAIT_MS (the status must never wait on a database
+// that hangs).
+const KIOSK_DOWN_WAIT_MS = 1500;
+function kioskDown() {
+    const find = (async () => {
+        const engine = require('../aiops/engine');
+        const { isTest } = require('../aiops/fixes');
+        const open = await engine.store.list({ status: 'open', limit: 100 });
+        const incident = open.find((i) => i.detector === 'services' && i.kind === 'down' && i.subject === 'kiosk' && !isTest(i));
+        return incident ? { id: incident.id, since: incident.opened_at } : null;
+    })().catch(() => null);
+    const giveUp = new Promise((resolve) => { setTimeout(() => resolve(null), KIOSK_DOWN_WAIT_MS).unref(); });
+    return Promise.race([find, giveUp]);
+}
+
+// A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps failing
+// (the detection keeps that fault quiet). The page then still says that the kiosk server is down and who marked it.
+// { id, by, at } of that incident, or null.
+function kioskQuiet() {
+    try {
+        const marked = require('../aiops/engine').quiet()['services:down:kiosk'];
+        return marked ? { id: marked.id, by: marked.by || null, at: marked.at || null } : null;
+    } catch {
+        return null;
+    }
+}
+
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run and when the next one is due
-router.get('/status', auth.requireAuth, (req, res) => {
-    res.json({ success: true, status: runner.status() });
+router.get('/status', auth.requireAuth, async (req, res) => {
+    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet() } });
 });
 
-// GET /api/admin/maintenance/overview  the status plus the steps and the last 24 hours in half-hour blocks
-router.get('/overview', auth.requireAuth, (req, res) => {
-    res.json({ success: true, overview: runner.overview() });
+// GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
+// in 3 hour blocks for the timeline (line) and the disk prediction (disk). Each is null while the database cannot
+// answer, so the page shows no made-up number.
+router.get('/overview', auth.requireAuth, async (req, res) => {
+    const [week, line, disk, down] = await Promise.all([
+        checksLog.week().catch(() => null),
+        checksLog.line().catch(() => null),
+        predict.current().catch(() => null),
+        kioskDown()
+    ]);
+    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, kioskDown: down, kioskQuiet: kioskQuiet() } });
+});
+
+// GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the
+// 30 minutes before the incident opened, and the hardware reading at that moment
+router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
+    const id = /^\d{1,10}$/.test(String(req.params.id)) ? Number(req.params.id) : 0;
+    if (!id) return res.status(404).json({ success: false, error: 'Incident not found' });
+    try {
+        const engine = require('../aiops/engine');
+        const incident = await engine.store.get(id);
+        if (!incident) return res.status(404).json({ success: false, error: 'Incident not found' });
+        const fromMs = new Date(incident.opened_at).getTime() - incidentFile.BEFORE_MS;
+        // the engine keeps 7 days of log lines, so asking for more hours than that changes nothing
+        const hours = Math.min(7 * 24, Math.max(1, Math.ceil((Date.now() - fromMs) / 3600000) + 1));
+        res.json({ success: true, file: await incidentFile.fileFor(incident.opened_at, engine.logs(hours)) });
+    } catch (error) {
+        console.error('[maintenance] incident file failed:', error.message);
+        res.status(500).json({ success: false, error: 'The incident file could not be loaded. Try again.' });
+    }
 });
 
 // POST /api/admin/maintenance/check-now  one run now (a run already going is joined, not started again)

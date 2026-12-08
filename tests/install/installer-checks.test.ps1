@@ -74,6 +74,7 @@ try {
         $r = Invoke-Installer (@('-DryRun') + $common)
         Test-That 'the dry run lists the steps and changes nothing' ($r.Code -eq 0 -and $r.Text -match 'would make' -and $r.Text -match 'Dry run finished' -and -not (Test-Path $root)) $r.Text
         Test-That 'the dry run says a laptop gets the Bluetooth asset scanner off' ($r.Text -match 'Bluetooth asset scanner is off') $r.Text
+        Test-That 'the dry run says it waits for the admin page and the kiosk screen server' ($r.Text -match 'the admin page and the kiosk screen server answer') $r.Text
         $r = Invoke-Installer (@('-DryRun', '-Bluetooth', 'on') + $common)
         Test-That 'the dry run with -Bluetooth on says the scanner is on' ($r.Code -eq 0 -and $r.Text -match 'Bluetooth asset scanner is on') $r.Text
     }
@@ -107,6 +108,55 @@ try {
         Test-That 'only the exact value "on" counts as on, as in the server' ($plan.Scanner -eq 'off') $plan.Scanner
     }
 
+    # a stop ends startAll.js before its servers, because startAll.js starts the admin server again when that ends by
+    # itself. Made up processes: Get-CimInstance, Stop-Process and Start-Sleep are stand-ins inside these blocks only
+    & {
+        . (Join-Path $src 'KioskCommon.ps1')
+        $node = 'C:\RPXK\app\runtime\node\node.exe'
+        $fake = @(
+            [pscustomobject]@{ ProcessId = 11; ParentProcessId = 10; ExecutablePath = $node; CommandLine = "$node backend/server.js" },
+            [pscustomobject]@{ ProcessId = 12; ParentProcessId = 10; ExecutablePath = $node; CommandLine = "$node backend/kioskServer.js" },
+            [pscustomobject]@{ ProcessId = 10; ParentProcessId = 9; ExecutablePath = $node; CommandLine = "$node startAll.js" },
+            [pscustomobject]@{ ProcessId = 20; ParentProcessId = 1; ExecutablePath = 'C:\Program Files\nodejs\node.exe'; CommandLine = 'node other.js' }
+        )
+        $window = [pscustomobject]@{ ProcessId = 9; ParentProcessId = 1; ExecutablePath = 'C:\Windows\System32\cmd.exe'; CommandLine = 'cmd /k node startAll.js' }
+        $stopped = [Collections.Generic.List[int]]::new()
+        function Get-CimInstance($ClassName, $Filter, $ErrorAction) { if ($Filter -match 'node\.exe') { $fake } elseif ($Filter -match 'cmd\.exe') { $window } }
+        function Stop-Process($Id, [switch]$Force, $ErrorAction) { $stopped.Add($Id) }
+        function Start-Sleep($Seconds, $Milliseconds) { }
+        $count = Stop-KioskServers 'C:\RPXK\app'
+        Test-That 'a stop ends startAll.js first, then its two servers and their window, and no other node.exe' (($stopped -join ',') -eq '10,11,12,9' -and $count -eq 3) "stopped $($stopped -join ','), count $count"
+    }
+    & {
+        . (Join-Path $repo 'scripts\install\common.ps1')
+        $Root = 'C:\RPXK\app'
+        $fake = @(
+            [pscustomobject]@{ ProcessId = 11; ParentProcessId = 10; CommandLine = 'node C:\RPXK\app\backend\server.js' },
+            [pscustomobject]@{ ProcessId = 12; ParentProcessId = 10; CommandLine = 'node C:\RPXK\app\backend\kioskServer.js' },
+            [pscustomobject]@{ ProcessId = 10; ParentProcessId = 9; CommandLine = 'node startAll.js' },
+            [pscustomobject]@{ ProcessId = 20; ParentProcessId = 1; CommandLine = 'node startAll.js' }
+        )
+        function Get-CimInstance($ClassName, $Filter, $ErrorAction) { $fake }
+        $ids = (@(Get-KioskProcesses) | ForEach-Object { $_.ProcessId }) -join ','
+        Test-That 'the developer install lists startAll.js before its servers, and no startAll.js of another folder' ($ids -eq '10,11,12') $ids
+    }
+    # an update is put back only when the work file of the update check says regression for this same update
+    & {
+        . (Join-Path $src 'KioskCommon.ps1')
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install-Kiosk.ps1'), [ref]$null, [ref]$null)
+        . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-CheckRegression' }, $true).Extent.Text))
+        $file = Join-Path $work 'update-check.json'
+        [IO.File]::WriteAllText($file, '{"from":"7","to":"8","decision":{"result":"regression"}}')
+        $same = Test-CheckRegression $file 7 8
+        $other = Test-CheckRegression $file 7 9
+        [IO.File]::WriteAllText($file, '{"from":"7","to":"8","decision":{"result":"kept-failing"}}')
+        $kept = Test-CheckRegression $file 7 8
+        [IO.File]::WriteAllText($file, 'not json')
+        $bad = Test-CheckRegression $file 7 8
+        $missing = Test-CheckRegression (Join-Path $work 'none.json') 7 8
+        Test-That 'only a regression of this same update puts the previous version back' ($same -and -not $other -and -not $kept -and -not $bad -and -not $missing) "same $same, other $other, kept $kept, bad $bad, missing $missing"
+    }
+
     $r = Invoke-Installer (@('-Update') + $common)
     Test-That '-Update with nothing installed is refused (exit 3)' ($r.Code -eq 3 -and $r.Text -match 'nothing is installed') $r.Text
 
@@ -118,6 +168,23 @@ try {
         @{ build = $installedBuild } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'data\install.json')
         $r = Invoke-Installer (@('-OnlyNewer', '-DryRun') + $common)
         Test-That "build $installedBuild skips a same or older package" ($r.Code -eq 0 -and $r.Text -match 'already current or newer') $r.Text
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force
+
+    # the nightly update does not try again a build that was put back after its database changes had started (the
+    # history update-check.js keeps), and still tries one that failed before them
+    $history = Join-Path $root 'app\backend\data'
+    New-Item -ItemType Directory -Path $history, (Join-Path $root 'data') -Force | Out-Null
+    @{ build = 4 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'data\install.json')
+    foreach ($tried in @($true, $false)) {
+        $entries = @(
+            [pscustomobject]@{ at = '2026-12-01T01:00:00.000Z'; outcome = 'kept'; from = '3'; to = '4'; tried = $true },
+            [pscustomobject]@{ at = '2026-12-08T03:00:00.000Z'; outcome = 'put-back'; from = '4'; to = '5'; tried = $tried }
+        )
+        [IO.File]::WriteAllText((Join-Path $history 'update-checks.json'), ([pscustomobject]@{ entries = $entries } | ConvertTo-Json -Depth 4))
+        $r = Invoke-Installer (@('-OnlyNewer', '-DryRun') + $common)
+        if ($tried) { Test-That 'the nightly update skips a build that was put back (exit 0)' ($r.Code -eq 0 -and $r.Text -match 'does not try it again') $r.Text }
+        else { Test-That 'a build put back before its database changes is tried again' ($r.Text -match 'it is updated to build 5' -and $r.Text -notmatch 'does not try it again') $r.Text }
     }
     Remove-Item -LiteralPath $root -Recurse -Force
 

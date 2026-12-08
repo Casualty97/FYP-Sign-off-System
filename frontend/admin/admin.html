@@ -332,16 +332,12 @@
                         <a href="#" onclick="showPage('maintenance')" class="nav-item">
                             <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg></span>
                             <span class="nav-label">Maintenance &amp; Diagnostics</span>
+                            <span class="inc-nav-badge" id="incidents-nav-badge" hidden></span>
                         </a>
                         <!-- <Jun Kai end> -->
                         <a href="#" onclick="showPage('health')" class="nav-item">
                             <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></span>
                             <span class="nav-label">System Health</span>
-                        </a>
-                        <a href="#" onclick="showPage('incidents')" class="nav-item">
-                            <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
-                            <span class="nav-label">Incidents</span>
-                            <span class="inc-nav-badge" id="incidents-nav-badge" hidden></span>
                         </a>
                         <a href="#" onclick="showPage('hardware')" class="nav-item">
                             <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="14" x2="23" y2="14"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="14" x2="4" y2="14"></line></svg></span>
@@ -3959,30 +3955,6 @@
                     </div>
                     <!-- <Jun Kai end> -->
                 </div>
-                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path check, the faults and the last 24 hours (maintenance.js) -->
-                <div id="maintenance-page" class="page mt-page">
-                    <div class="ui-page-header mt-header">
-                        <div class="mt-title">
-                            <p class="mt-tagline">Predict. Diagnose. Prevent.</p>
-                            <h2>Maintenance &amp; Diagnostics<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How the visitor path check works" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How the visitor path check works"><div>Every few minutes, and when anyone presses Check now, the kiosk walks the path a visitor takes and times each step.</div><ul><li><b>1 Start screen:</b> the kiosk server opens the first screen, or says it is closed by Operating Hours.</li><li><b>2 Saves:</b> a test record is saved in the database, read back and deleted.</li><li><b>3 Questions:</b> the feedback questions load.</li><li><b>4 Mail:</b> the mail settings are read. Nothing is sent.</li><li>It never creates real feedback and never emails visitors.</li><li>A step that keeps failing opens an incident, unless Anomaly detection or its Visitor path check is switched off.</li></ul><div>The other boxes show what System Health saw last, and the Server PC readings are live.</div></template></span></h2>
-                        </div>
-                        <div class="mt-head-actions">
-                            <span class="mt-pill" id="mt-pill" role="status"><i></i><span id="mt-pill-word">Loading</span></span>
-                            <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
-                        </div>
-                    </div>
-                    <div class="mt-grid">
-                        <div class="mt-left">
-                            <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
-                            <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
-                        </div>
-                        <aside class="mt-side" id="mt-side">
-                            <section class="mt-card mt-feed" id="mt-feed" aria-label="Faults"></section>
-                            <section class="mt-card mt-strip" id="mt-strip" aria-label="Last 24 hours"></section>
-                        </aside>
-                    </div>
-                </div>
-                <!-- <Jun Kai end> -->
 
                 <!-- Server Schedule Page (DONE BY BERNISSA) -->
                 <!-- System health (Role 3) -->
@@ -3991,7 +3963,7 @@
                         <div>
                             <h2>System Health<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How the checks work" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How the checks work"><div>The eight checks run side by side every 30 seconds while this page is open, and when you press Check now.</div><ul><li><b>Green</b> healthy, <b>amber</b> needs attention, <b>red</b> down, <b>grey</b> unknown or switched off.</li><li>The strip under a card is the last 24 hours: 48 blocks of half an hour, each showing the worst result in it.</li><li>The strips come from background checks, every 5 minutes unless changed under Incidents, Settings.</li><li>Customise hides checks for your account only.</li></ul></template></span></h2>
                             <!-- <Jun Kai start> -->
-                            <p>The checks the kiosk depends on, with the open incidents in short. The full list is on the Incidents page.</p>
+                            <p>The checks the kiosk depends on, with the open incidents in short. The full list is on the Maintenance &amp; Diagnostics page.</p>
                             <!-- <Jun Kai end> -->
                         </div>
                         <!-- <Jun Kai start> -->
@@ -4026,12 +3998,12 @@
                         <div class="health-status-counts" id="health-status-counts"></div>
                         <span class="health-status-time" id="health-checked-at"></span>
                     </div>
-                    <!-- the open incidents in short, right under the status line (which counts the checks only); the full list is on the Incidents page -->
+                    <!-- the open incidents in short, right under the status line (which counts the checks only); the full list is on the Maintenance &amp; Diagnostics page -->
                     <div class="ui-card inc-sum" id="health-incidents-summary" hidden>
                         <div class="inc-sum-head">
                             <span class="inc-sum-title">Incidents</span>
                             <span class="inc-chips" id="incidents-summary-chips"></span>
-                            <button type="button" class="health-card-link inc-sum-open" onclick="openIncidentsPage()">Open Incidents</button>
+                            <button type="button" class="health-card-link inc-sum-open" onclick="openIncidentsPage()">All incidents</button>
                         </div>
                         <div class="inc-sum-rows" id="incidents-summary-rows"></div>
                     </div>
@@ -4102,8 +4074,6 @@
                     </div>
                 </div>
 
-                <!-- <Jun Kai start> -->
-                <!-- Incidents (Role 3): what the anomaly detection found, on a page of their own (they were a panel on System Health) -->
                 <!-- <Jun Kai start> AI Settings: one switch for every AI feature and one per feature (js/aiSettings.js) -->
                 <div id="ai-settings-page" class="page">
                     <div class="ui-page-header">
@@ -4134,33 +4104,42 @@
                 </div>
                 <!-- <Jun Kai end> -->
 
-                <div id="incidents-page" class="page">
-                    <div class="ui-page-header">
-                        <div>
-                            <h2>Incidents<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: How incidents are found" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="How incidents are found"><div>Every 60 seconds the admin server compares this PC's own numbers with their own past: CPU, memory, GPU, disk, the services, the named tablets and the server logs. This page refreshes every 30 seconds while it is open.</div><ul><li>It uses plain statistics, so every incident comes with a number and a sentence. Nothing leaves this PC.</li><li><b>Critical</b>, <b>Attention</b> or <b>Info</b> says how far from normal it is.</li><li>An incident closes by itself once things have been normal for 10 minutes.</li><li>With Quiet hours on, the kiosk server and the tablets are not watched while the policies say the kiosk is off.</li></ul><div>Each number can be changed under Settings.</div></template></span></h2>
-                            <p>Unusual behaviour of the server PC, its services, the tablets and the server logs, found by comparing each with its own past.</p>
+                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path map and the week record (maintenance.js), the timeline and the disk prediction (maintenanceTimeline.js), and the fault panel, the "Done by itself" list and the incident file (maintenanceIncidents.js) -->
+                <div id="maintenance-page" class="page mt-page">
+                    <div class="ui-page-header mt-header">
+                        <div class="mt-title">
+                            <p class="mt-tagline">Predict. Diagnose. Prevent.</p>
+                            <h2>Intelligent Predictive Maintenance &amp; Autonomous Diagnostics<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: About this page" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="About this page"><div>This page shows whether visitors can use the kiosk right now, and keeps the history of every fault and fix.</div><div>Every few minutes, and whenever anyone presses Check now, the kiosk tries what a visitor does: it opens the start screen, saves and reads back a test record, and loads the questions. It also reads the mail settings. It never creates real feedback and never emails visitors.</div><div>Click a part of the map to see what is wrong with it, what the AI adviser thinks the cause is and the fix it suggests. Only a System Admin can approve a fix or change the settings. IT Admin and IT Staff can view the page and run the checks.</div><ul><li>Green means it works. Red means visitors are affected now. Amber means the part is running, but something it needs has failed, or it has a fault that is still open.</li><li>The other boxes show what System Health saw last, and the Server PC readings are live.</li><li>Incidents now live on this page, so there is no separate menu item for them. An old incident link opens this page with that incident selected.</li></ul></template></span></h2>
                         </div>
-                        <div class="ui-row inc-header-actions">
-                            <span class="inc-chips" id="incidents-chips"></span>
-                            <button type="button" class="ui-btn ui-btn-secondary" id="incidents-settings-btn" onclick="openIncidentSettings()" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>Settings</button>
-                        </div>
-                    </div>
-                    <div class="ui-card" id="incidents-card">
-                        <div class="inc-summary" id="incidents-summary"></div>
-                        <div class="ui-card-body inc-body">
-                            <div class="inc-note" id="incidents-note"></div>
-                            <div class="inc-layout" id="incidents-layout">
-                                <div class="inc-list" id="incidents-list" aria-label="Incidents"></div>
-                                <div class="inc-detail" id="incidents-detail"></div>
-                            </div>
+                        <div class="mt-head-actions">
+                            <span class="mt-pill" id="mt-pill" role="status"><i></i><span id="mt-pill-word">Loading</span></span>
+                            <button type="button" class="mt-alerts-btn" id="mt-gear" onclick="openIncidentSettings()" aria-haspopup="dialog" aria-label="Detection settings" title="Detection settings" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
+                            <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
                         </div>
                     </div>
-                    <!-- the incident settings: a drawer from the right (a modal dialog: Esc closes it and discards the changes) -->
+                    <div class="mt-grid">
+                        <div class="mt-left">
+                            <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
+                            <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
+                            <section class="mt-card mt-time" id="mt-time" aria-label="Timeline of the past 7 days"></section>
+                        </div>
+                        <aside class="mt-side" id="mt-side">
+                            <div class="mt-ahead" id="mt-ahead" hidden></div>
+                            <section class="mt-card mt-feed" id="mt-feed" aria-label="Done by itself"></section>
+                            <div class="mt-fault" id="mt-fault" role="region" aria-labelledby="mt-f-title" hidden></div>
+                        </aside>
+                    </div>
+                    <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->
+                    <div class="mt-shade" id="mt-shade" hidden></div>
+                    <aside class="mt-file" id="mt-file" role="dialog" aria-modal="true" aria-labelledby="mt-file-title" hidden></aside>
+                    <!-- the detection settings drawer and the approve dialog (incidents.js) -->
+                <div id="incidents-page" class="mt-incidents">
+                    <!-- the detection settings: a drawer from the right in two columns (a modal dialog: Esc or Close discards the unsaved changes) -->
                     <dialog class="inc-drawer" id="incidents-drawer" aria-labelledby="incidents-drawer-title" aria-describedby="incidents-drawer-sub">
                         <div class="inc-drawer-inner">
                             <div class="inc-drawer-head">
                                 <div>
-                                    <h3 id="incidents-drawer-title">Incident settings</h3>
+                                    <h3 id="incidents-drawer-title">Detection settings</h3>
                                     <div class="inc-drawer-sub" id="incidents-drawer-sub">Higher sensitivity finds smaller problems sooner, with more false alarms.</div>
                                 </div>
                                 <button type="button" class="ui-btn ui-btn-icon inc-drawer-close" onclick="closeIncidentSettings()" aria-label="Close" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
@@ -4168,6 +4147,8 @@
                             <div class="inc-drawer-body" id="incidents-drawer-body">
                                 <div class="inc-drawer-loading" id="incidents-drawer-loading" role="status">Loading the saved settings</div>
                                 <div class="inc-drawer-admin" id="incidents-drawer-admin" hidden>Only a System Admin can change these settings.</div>
+                                <!-- two columns: the switches and timings on the left, the detectors on the right -->
+                                <div class="inc-drawer-cols"><div class="inc-drawer-col">
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Detection</div>
                                     <label class="inc-toggle-row">
@@ -4176,8 +4157,21 @@
                                     </label>
                                     <label class="inc-toggle-row">
                                         <span class="ui-switch"><input type="checkbox" id="incidents-learn"><span class="ui-switch-track"></span></span>
-                                        <span class="inc-toggle-text"><strong>Learn from your answers</strong><small id="incidents-learn-text">3 false alarms in a row make a detector one step less sensitive (at most 2 steps); 3 correct in a row bring it back.</small></span>
+                                        <span class="inc-toggle-text"><strong>Learn from your answers</strong><small id="incidents-learn-text">3 false alarms in a row make a detector one step less sensitive (at most 2 steps); each step wears off after 30 days with no false alarm.</small></span>
                                     </label>
+                                    <div class="inc-adv-row">
+                                        <label class="ui-label" for="incidents-path-every">Check the visitor path every</label>
+                                        <select class="ui-select" id="incidents-path-every" aria-describedby="incidents-path-every-hint">
+                                            <option value="60">1 min</option>
+                                            <option value="120">2 min</option>
+                                            <option value="300">5 min</option>
+                                            <option value="600">10 min</option>
+                                            <option value="900">15 min</option>
+                                            <option value="1800">30 min</option>
+                                            <option value="3600">1 h</option>
+                                        </select>
+                                        <span class="ui-fact-hint" id="incidents-path-every-hint">Opens the start screen, saves a test row and loads the questions like a kiosk would. At Normal a fault needs 2 failed checks at least a minute apart, so a longer gap means a later alarm.</span>
+                                    </div>
                                 </section>
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Fixes the app can do itself</div>
@@ -4187,10 +4181,6 @@
                                     </label>
                                     <div class="inc-drawer-callout" id="incidents-fixes-note" hidden></div>
                                     <div class="inc-fixes" id="incidents-fixes"></div>
-                                </section>
-                                <section class="inc-drawer-section">
-                                    <div class="inc-drawer-title">Detectors and sensitivity</div>
-                                    <div class="inc-dets" id="incidents-detectors"></div>
                                 </section>
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Local AI advisor</div>
@@ -4289,18 +4279,6 @@
                                                 </select>
                                                 <span class="ui-fact-hint" id="incidents-health-every-hint">A service counts as down after 2 failed checks in a row, so a longer gap means a later alarm. They also fill the 24-hour strips on System Health.</span>
                                             </div>
-                                            <div class="inc-adv-row">
-                                                <label class="ui-label" for="incidents-path-every">Try the visitor path every</label>
-                                                <select class="ui-select" id="incidents-path-every" aria-describedby="incidents-path-every-hint">
-                                                    <option value="60">1 min</option>
-                                                    <option value="120">2 min</option>
-                                                    <option value="300">5 min</option>
-                                                    <option value="600">10 min</option>
-                                                    <option value="900">15 min</option>
-                                                    <option value="1800">30 min</option>
-                                                </select>
-                                                <span class="ui-fact-hint" id="incidents-path-every-hint">Opens the start screen, saves a test row and loads the questions like a kiosk would. At Normal a fault needs 2 failed checks at least a minute apart, so a longer gap means a later alarm.</span>
-                                            </div>
                                         </div>
                                         <div class="inc-adv-group">
                                             <div class="inc-adv-head">Fixes</div>
@@ -4328,7 +4306,7 @@
                                                     <option value="4">4 answers</option>
                                                     <option value="5">5 answers</option>
                                                 </select>
-                                                <span class="ui-fact-hint" id="incidents-learn-streak-hint">False alarm or Not useful make a detector less sensitive; Correct brings it back.</span>
+                                                <span class="ui-fact-hint" id="incidents-learn-streak-hint">How many false alarms in a row make a detector one step less sensitive.</span>
                                             </div>
                                             <div class="inc-adv-row">
                                                 <label class="ui-label" for="incidents-learn-steps">At most, below your level</label>
@@ -4349,7 +4327,7 @@
                                                     <option value="60">60 days</option>
                                                     <option value="90">90 days</option>
                                                 </select>
-                                                <span class="ui-fact-hint" id="incidents-learn-window-hint">Older answers are left out.</span>
+                                                <span class="ui-fact-hint" id="incidents-learn-window-hint">Older answers are left out. A step also wears off after this long with no false alarm.</span>
                                             </div>
                                         </div>
                                         <div class="inc-adv-foot">
@@ -4370,13 +4348,19 @@
                                     </div>
                                     <div class="inc-drawer-result" id="incidents-test-result" role="status"></div>
                                 </section>
+                                </div><div class="inc-drawer-col">
+                                <section class="inc-drawer-section">
+                                    <div class="inc-drawer-title">Detectors and sensitivity</div>
+                                    <div class="inc-dets" id="incidents-detectors"></div>
+                                </section>
+                                </div></div>
                             </div>
                             <div class="inc-drawer-foot">
-                                <span class="inc-drawer-status" id="incidents-settings-help" role="status"></span>
                                 <div class="ui-row">
-                                    <button type="button" class="ui-btn ui-btn-secondary" id="incidents-settings-cancel" onclick="closeIncidentSettings()">Cancel</button>
                                     <button type="button" class="ui-btn ui-btn-primary" id="incidents-settings-save" onclick="saveIncidentSettings()">Save</button>
+                                    <button type="button" class="ui-btn ui-btn-secondary" id="incidents-settings-cancel" onclick="closeIncidentSettings()">Close</button>
                                 </div>
+                                <span class="inc-drawer-status" id="incidents-settings-help" role="status"></span>
                             </div>
                         </div>
                     </dialog>
@@ -4401,6 +4385,7 @@
                         </div>
                     </dialog>
                 </div>
+                </div>
                 <!-- <Jun Kai end> -->
 
                 <!-- <Jun Kai start> -->
@@ -4421,7 +4406,7 @@
                             <button class="ui-btn ui-btn-secondary" id="hardware-refresh-btn" onclick="loadHardware()">Refresh</button>
                         </div>
                     </div>
-                    <!-- the open CPU, memory, GPU or disk incident, or a quiet link to the Incidents page (incidents.js) -->
+                    <!-- the open CPU, memory, GPU or disk incident, or a quiet link to the incidents on the Maintenance &amp; Diagnostics page (incidents.js) -->
                     <div class="hw-inc" id="hardware-incidents-note" hidden></div>
                     <div class="hw-room">
                         <!-- <Jun Kai start> the cards' column: how fresh the numbers are, then the cards -->
@@ -5614,6 +5599,8 @@
     <script src="/admin/js/incidents.js"></script>
     <script src="/admin/js/maintenanceVerdict.js"></script>
     <script src="/admin/js/maintenance.js"></script>
+    <script src="/admin/js/maintenanceIncidents.js"></script>
+    <script src="/admin/js/maintenanceTimeline.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->
     <script src="/admin/js/hardware.js"></script>
     <script src="/admin/js/visitorArchive.js"></script>

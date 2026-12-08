@@ -1,0 +1,81 @@
+// Owner: Role 3, Jun Kai.
+// Keeps every visitor path check in the table maintenance_checks (migration 016), so the Maintenance page can say how
+// many checks passed this week and draw the Health checks lane of its timeline. The runner itself keeps only the last
+// 24 hours in memory. Rows older than 8 days go.
+// rowOf, weekFrom, lineFrom and blocksOf are pure and unit-tested in tests/unit/maintenanceChecksLog.test.js.
+// <Jun Kai start>
+const { slotsOf } = require('../health/history');
+// loaded on first use, so the unit tests run without a database
+const db = () => require('../../core/db');
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const KEEP_DAYS = 8;
+// the timeline: the past 7 days in blocks of 3 hours, each one coloured by the worst check in it
+const BLOCK_MS = 3 * 60 * 60 * 1000;
+const BLOCKS = WEEK_MS / BLOCK_MS;
+const RANK_STATE = ['ok', 'warn', 'down'];
+const PRUNE_EVERY_MS = 60 * 60 * 1000;
+let lastPrune = 0;
+let warned = false;
+
+// a run from runner.js -> [checked_at, state, run_trigger, steps], steps like "start:ok,db:ok,questions:ok,mail:warn"
+function rowOf(run) {
+    const steps = (run.steps || []).map((step) => `${step.key}:${step.state}`).join(',').slice(0, 255);
+    return [new Date(run.at), String(run.state || 'unknown').slice(0, 10), String(run.trigger || 'timer').slice(0, 10), steps];
+}
+
+// "this week" on the page is the past 7 days, the same 7 days as its time line
+const weekFrom = (now = Date.now()) => now - WEEK_MS;
+
+const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
+const get = (sql, params) => new Promise((resolve, reject) => db().get(sql, params, (err, row) => (err ? reject(err) : resolve(row))));
+const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
+
+// the first block starts on a 3 hour mark, so a block keeps its place between two polls; the last one holds now
+const lineFrom = (now = Date.now()) => Math.ceil((now + 1) / BLOCK_MS) * BLOCK_MS - BLOCKS * BLOCK_MS;
+
+// rows of { b: block number, w: 0 ok, 1 warn, 2 down } -> one letter a block, '-' where no check ran (like the health strips)
+function blocksOf(rows, from) {
+    const list = (rows || []).map((row) => ({ key: 'path', t: from + Number(row.b) * BLOCK_MS, status: RANK_STATE[Number(row.w)] || 'ok' }));
+    return slotsOf(list, { from, slotMs: BLOCK_MS, slots: BLOCKS }).path || '-'.repeat(BLOCKS);
+}
+
+// a missing table is said once; a database that is down is already shown on the page, so it stays quiet
+function report(error) {
+    if (error.code === 'ER_NO_SUCH_TABLE' && !warned) {
+        warned = true;
+        console.warn('[maintenance] table maintenance_checks is missing: run npm run db:migrate');
+        return;
+    }
+    console.debug(`[maintenance] path check not saved: ${error.code || error.message}`);
+}
+
+async function save(entry) {
+    try {
+        await run('INSERT INTO maintenance_checks (checked_at, state, run_trigger, steps) VALUES (?, ?, ?, ?)', rowOf(entry));
+        if (Date.now() - lastPrune >= PRUNE_EVERY_MS) {
+            lastPrune = Date.now();
+            await run('DELETE FROM maintenance_checks WHERE checked_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [KEEP_DAYS]);
+        }
+    } catch (error) {
+        report(error);
+    }
+}
+
+// { from, passed, checks }: the checks of the past 7 days, and how many of them passed every step
+async function week(now = Date.now()) {
+    const from = weekFrom(now);
+    const row = await get('SELECT COUNT(*) AS checks, COALESCE(SUM(state = \'ok\'), 0) AS passed FROM maintenance_checks WHERE checked_at >= ?', [new Date(from)]);
+    return { from: new Date(from).toISOString(), passed: Number((row || {}).passed) || 0, checks: Number((row || {}).checks) || 0 };
+}
+
+// { from, blockMs, blocks, since }: the Health checks lane, and when the oldest saved check ran (the lane is empty before it)
+async function line(now = Date.now()) {
+    const from = lineFrom(now);
+    const rows = await all('SELECT FLOOR(TIMESTAMPDIFF(SECOND, ?, checked_at) / ?) AS b, MAX(CASE state WHEN \'down\' THEN 2 WHEN \'warn\' THEN 1 ELSE 0 END) AS w, MIN(checked_at) AS first FROM maintenance_checks WHERE checked_at >= ? GROUP BY b', [new Date(from), BLOCK_MS / 1000, new Date(from)]);
+    const first = (rows || []).reduce((m, row) => Math.min(m, new Date(row.first).getTime() || Infinity), Infinity);
+    return { from: new Date(from).toISOString(), blockMs: BLOCK_MS, blocks: blocksOf(rows, from), since: Number.isFinite(first) ? new Date(first).toISOString() : null };
+}
+
+module.exports = { save, week, line, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS };
+// <Jun Kai end>

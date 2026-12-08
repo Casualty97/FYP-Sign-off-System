@@ -7469,10 +7469,9 @@ input:checked + .slider:before {
 /* <Jun Kai end> */
 
 /* <Jun Kai start> */
-/* Incidents panel on the System Health page (incidents.js): the numbered list beside the chosen incident's story, the
-   settings drawer and the approve dialog */
-#incidents-page .ui-page-header .inc-header-actions { flex-wrap: nowrap; flex-shrink: 0; }
-/* the count next to Incidents in the sidebar: amber, red while a critical incident is open */
+/* Incidents (incidents.js): the sidebar count, the summary on System Health, the notice on Hardware, the steps of an
+   incident, the detection settings drawer and the approve dialog */
+/* the count next to Maintenance & Diagnostics in the sidebar: amber, red while a critical incident is open */
 .inc-nav-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; margin-left: auto; padding: 0 6px; border-radius: 999px; background-color: #d97706; font-size: 11px; font-weight: 700; line-height: 1; color: #ffffff; font-variant-numeric: tabular-nums; }
 .inc-nav-badge.is-critical { background-color: #dc2626; }
 .inc-nav-badge[hidden] { display: none; }
@@ -7507,147 +7506,26 @@ input:checked + .slider:before {
 .hw-inc strong { font-weight: 600; }
 .hw-inc .health-card-link { font-size: inherit; }
 .hw-inc-open { margin-left: auto; }
-.inc-header-actions { gap: 10px; align-items: center; }
+/* the counts beside "Incidents" in the System Health summary */
 .inc-chips { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .inc-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 11px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inc-chip.is-warn { background: #fef3c7; color: #92400e; }
 .inc-chip.is-down { background: #fee2e2; color: #b91c1c; }
 .inc-chip.is-muted { background: #f1f5f9; color: #475569; }
-#incidents-settings-btn { gap: 7px; }
-.inc-summary { padding: 10px 22px 0; font-size: 12px; line-height: 1.5; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
-.inc-summary:empty { display: none; }
-.inc-body { padding-top: 14px; }
-.inc-note:empty { display: none; }
-.inc-note .ui-note { margin: 0 0 14px; }
-.inc-muted { font-size: 13px; line-height: 1.5; color: var(--color-dark-gray); }
-.inc-loading { font-size: 13px; color: var(--color-muted); }
-
-/* the list */
-.inc-layout { display: grid; grid-template-columns: minmax(250px, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
-.inc-layout.is-empty { grid-template-columns: minmax(0, 1fr); }
-.inc-layout.is-empty > .inc-list { display: none; }
-.inc-group + .inc-group { margin-top: 18px; }
-.inc-group-title { margin: 4px 10px 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-dark-gray); }
-.inc-group-rows { display: flex; flex-direction: column; gap: 2px; }
-.inc-group-empty { padding: 6px 10px; font-size: 13px; color: var(--color-muted); }
-.inc-group-more { margin: 6px 10px 0; font-size: 13px; }
-.inc-item { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 12px; align-items: start; width: 100%; margin: 0; padding: 9px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; font: inherit; text-align: left; color: inherit; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease; }
-.inc-item:hover { background: #f8fafc; }
-.inc-item[aria-current="true"] { background: #fffbeb; border-color: #fcd34d; }
-.inc-item:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 1px; }
+/* one incident line: the coloured dot, its number and its tags (System Health summary, Hardware notice, dashboard widget) */
 .inc-dot { width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background-color: #d97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18); }
-.inc-item.is-critical .inc-dot { background-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.18); }
-.inc-item.is-info .inc-dot { background-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16); }
-.inc-item.is-resolved .inc-dot { background-color: #94a3b8; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.22); }
-.inc-item-text { min-width: 0; }
-.inc-item-title { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: var(--theme-text-color); overflow-wrap: anywhere; }
 .inc-num { margin-right: 6px; font-weight: 500; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
-.inc-item-meta { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--color-dark-gray); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.inc-item-meta strong { font-weight: 600; color: var(--theme-card-text); }
 .inc-tag-fix { font-weight: 600; color: #1d4ed8; }
-.inc-tag-ok { font-weight: 600; color: #15803d; }
-.inc-tag-bad { font-weight: 600; color: #b91c1c; }
 .inc-tag-test { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 16px; color: #475569; vertical-align: 1px; }
 
-/* the chosen incident */
-.inc-detail { min-width: 0; padding: 20px 22px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); }
-.inc-detail.is-clear { padding: 0; }
-.inc-group-rows > .inc-detail { margin: 6px 0 12px; }
-.inc-d-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.inc-d-head > [data-zone="title"] { min-width: 0; }
-.inc-d-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
-.inc-idchip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; background: #f1f5f9; font-size: 12px; font-weight: 600; color: #475569; font-variant-numeric: tabular-nums; }
-.inc-d-chips .inc-tag-test { margin-right: 0; line-height: 20px; }
-.inc-d-title { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.35; color: var(--theme-text-color); overflow-wrap: anywhere; }
-.inc-d-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
-.inc-d-actions:empty { display: none; }
-.inc-d-meta { margin: 8px 0 16px; font-size: 12.5px; line-height: 1.5; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
-.inc-sec { padding: 14px 16px 16px; border: 1px solid var(--theme-border-color); border-radius: 10px; background: #fbfcfe; }
-.inc-sec + .inc-sec { margin-top: 12px; }
-.inc-sec-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 12px; font-weight: 700; line-height: 1.4; letter-spacing: 0.05em; text-transform: uppercase; color: var(--theme-card-text); }
-.inc-sec-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #e2e8f0; font-size: 11px; font-weight: 700; letter-spacing: 0; color: #334155; }
-.inc-story { font-size: 13.5px; line-height: 1.55; color: var(--theme-text-color); overflow-wrap: anywhere; }
-.inc-chart { margin-top: 14px; }
-.inc-chart-plot { position: relative; height: 120px; }
-.inc-chart-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.inc-chart-line { fill: none; stroke: #2563eb; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.inc-chart-band { fill: rgba(22, 163, 74, 0.12); }
-.inc-chart-floor { stroke: #94a3b8; stroke-width: 1; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
-.inc-chart-tag { position: absolute; padding-bottom: 2px; font-size: 11px; line-height: 1.2; white-space: nowrap; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; transform: translateY(-100%); pointer-events: none; }
-.inc-chart-tag.is-band { left: 4px; color: #15803d; }
-.inc-chart-tag.is-floor { right: 0; }
-.inc-chart-tag.is-floor.is-below { padding: 2px 0 0; transform: none; }
-.inc-chart-dot { position: absolute; right: 0; width: 10px; height: 10px; border: 2px solid #fbfcfe; border-radius: 50%; background-color: #2563eb; transform: translate(50%, -50%); }
-.inc-chart-axis { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
-.inc-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 14px; }
-.inc-facts-caption { margin-top: 14px; font-size: 11.5px; font-weight: 600; color: var(--color-dark-gray); }
-.inc-facts-caption + .inc-facts { margin-top: 6px; }
-.inc-fact { min-width: 0; padding: 10px 12px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); }
-.inc-fact-label { font-size: 11.5px; line-height: 1.4; color: var(--color-dark-gray); }
-.inc-fact-value { margin-top: 3px; font-size: 18px; font-weight: 700; line-height: 1.25; color: var(--theme-text-color); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.inc-fact.is-bad .inc-fact-value { color: #b91c1c; }
-.inc-fact-hint { margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--color-muted); }
-.inc-kv { margin-top: 12px; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 20px; }
-.inc-quote { margin-top: 12px; font-size: 12px; color: var(--color-dark-gray); }
-.inc-quote code { display: block; margin-top: 4px; padding: 8px 10px; border-radius: 6px; background: #f1f5f9; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; color: #334155; white-space: pre-wrap; overflow-wrap: anywhere; }
-.inc-causes { display: grid; gap: 8px; margin-top: 10px; }
-.inc-cause { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: baseline; font-size: 13.5px; line-height: 1.45; color: var(--theme-text-color); }
-.inc-likely { justify-self: start; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; font-size: 11.5px; font-weight: 600; white-space: nowrap; color: #475569; }
-.inc-likely.is-high { background: #fef3c7; color: #92400e; }
-.inc-source { margin-top: 12px; font-size: 12px; line-height: 1.5; color: var(--color-dark-gray); }
-.inc-source .health-card-link, .inc-muted .health-card-link { font-size: inherit; }
-.inc-fixcard { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; }
-.inc-fixcard.is-done { border-color: #bbf7d0; background: #f0fdf4; }
-.inc-fixcard.is-bad { border-color: #fecaca; background: #fef2f2; }
-.inc-fixcard-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px; background: #dbeafe; color: #1d4ed8; }
-.inc-fixcard.is-done .inc-fixcard-icon { background: #dcfce7; color: #15803d; }
-.inc-fixcard.is-bad .inc-fixcard-icon { background: #fee2e2; color: #b91c1c; }
-.inc-fixcard-text { min-width: 0; }
-.inc-fixcard-text strong { display: block; font-size: 14px; font-weight: 700; line-height: 1.4; color: #1e3a8a; }
-.inc-fixcard-text span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: #1e40af; }
-.inc-fixcard.is-done .inc-fixcard-text strong { color: #14532d; }
-.inc-fixcard.is-done .inc-fixcard-text span { color: #166534; }
-.inc-fixcard.is-bad .inc-fixcard-text strong { color: #7f1d1d; }
-.inc-fixcard.is-bad .inc-fixcard-text span { color: #991b1b; }
-.inc-spinner { width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: incSpin 0.8s linear infinite; }
-@keyframes incSpin { to { transform: rotate(360deg); } }
-.inc-fix-notes { margin-top: 10px; font-size: 12.5px; line-height: 1.5; color: var(--color-dark-gray); }
-.inc-fix-notes div + div { margin-top: 3px; }
-[data-zone="fix"]:not(:empty) + [data-zone="steps"]:not(:empty) { margin-top: 14px; }
+/* the steps of an incident (What to try), in the fault panel on Maintenance & Diagnostics */
 .inc-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; font-size: 13.5px; line-height: 1.6; color: var(--theme-text-color); }
 .inc-steps li { padding-left: 2px; }
 .inc-steps li::marker { font-weight: 600; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
 .inc-steps strong { font-weight: 700; color: var(--theme-text-color); }
 .inc-steps kbd { display: inline-block; min-width: 24px; margin: 0 1px; padding: 0 7px; border: 1px solid #cbd5e1; border-bottom-width: 2px; border-radius: 5px; background: #ffffff; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 20px; text-align: center; color: #334155; }
-.inc-steps-sub { margin: 14px 0 8px; font-size: 12.5px; font-weight: 700; color: var(--theme-card-text); }
-[data-zone="steps"] > .inc-steps-sub:first-child { margin-top: 0; }
-.inc-steps-foot { margin-top: 12px; font-size: 12px; line-height: 1.5; color: var(--color-muted); }
 .inc-checking { color: var(--color-muted); }
 .inc-step-refresh { margin-left: 4px; font-size: 12px; }
-.inc-done { display: grid; gap: 6px; margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.5; color: var(--theme-text-color); }
-.inc-next { margin-top: 12px; }
-.inc-next summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--l3-link, var(--theme-btn-primary-bg)); }
-.inc-next[open] summary { margin-bottom: 10px; }
-.inc-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 16px; }
-.inc-verdict-label { font-size: 13px; font-weight: 600; color: var(--theme-text-color); }
-.inc-verdict-btns { display: flex; flex-wrap: wrap; gap: 8px; }
-.inc-verdict-btns .ui-btn { height: 34px; padding: 0 14px; }
-.inc-verdict-btns .ui-btn[aria-pressed="true"] { border-color: var(--theme-btn-primary-bg); background: #eff6ff; color: #1d4ed8; }
-.inc-verdict-hint { font-size: 12px; color: var(--color-muted); }
-.inc-history { margin-top: 10px; }
-.inc-history-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--color-dark-gray); cursor: pointer; }
-.inc-history-btn:hover { color: var(--theme-text-color); }
-.inc-history-btn:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 2px; border-radius: 4px; }
-.inc-history-btn svg { transition: transform 0.2s ease; }
-.inc-history-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
-.inc-history .ui-events { margin-top: 4px; }
-.inc-history .ui-events li { grid-template-columns: 96px 150px minmax(0, 1fr); gap: 10px; padding: 8px 0; }
-.inc-history .ui-events li.inc-timeline-more { display: block; font-size: 13px; }
-.inc-clear { display: grid; justify-items: center; gap: 6px; padding: 40px 20px; text-align: center; }
-.inc-clear-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 50%; background: #dcfce7; color: #15803d; }
-.inc-clear-title { font-size: 15px; font-weight: 600; color: var(--theme-text-color); }
-.inc-clear-text { max-width: 56ch; font-size: 13px; line-height: 1.5; color: var(--color-dark-gray); }
-.inc-clear .ui-btn { margin-top: 8px; }
 #incidents-page .ui-btn:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 2px; }
 
 /* the settings drawer: a modal dialog from the right */
@@ -7727,6 +7605,18 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .inc-drawer-status { min-width: 0; font-size: 12.5px; line-height: 1.4; color: var(--color-dark-gray); }
 .inc-drawer-status.is-error { color: #b91c1c; }
 .inc-drawer-status.is-dirty { color: #b45309; }
+.inc-drawer-status.is-saved { color: #15803d; }
+/* Detection settings: two columns with the detectors on the right, Save and Close first and the state at the end */
+#incidents-drawer { width: min(860px, 100vw); }
+#incidents-drawer .inc-drawer-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; align-items: start; }
+#incidents-drawer .inc-drawer-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+#incidents-drawer .inc-drawer-foot > .ui-row { margin-left: 0; }
+#incidents-drawer .inc-drawer-status { margin-left: auto; }
+#incidents-drawer .inc-drawer-status.is-dirty, #incidents-drawer .inc-drawer-status.is-saved { font-weight: 600; }
+@media (max-width: 900px) {
+    #incidents-drawer .inc-drawer-cols { grid-template-columns: minmax(0, 1fr); }
+    #incidents-drawer .inc-drawer-col + .inc-drawer-col { margin-top: 8px; border-top: 1px solid var(--theme-border-color); }
+}
 
 /* the Advanced fold of the drawer: folded on every opening, its summary says how many values are not the default */
 .inc-advanced > summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; border-radius: 6px; }
@@ -7758,33 +7648,11 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .inc-approve-kv dd { margin: 0; color: var(--theme-text-color); }
 .inc-approve-error { margin-top: 14px; padding: 10px 12px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; font-size: 13px; line-height: 1.45; color: #991b1b; }
 
-/* dark mode: the chart keeps clear fills on the dark surface */
-html[data-theme="dark"] #incidents-card .inc-chart-band { fill: rgba(74, 222, 128, 0.14); }
-html[data-theme="dark"] #incidents-card .inc-chart-line { stroke: #60a5fa; }
-html[data-theme="dark"] #incidents-card .inc-chart-dot { background-color: #60a5fa; }
-html[data-theme="dark"] #incidents-card .inc-chart-floor { stroke: #64748b; }
-html[data-theme="dark"] #incidents-card .inc-chart-tag.is-band { color: #4ade80; }
-
-@media (max-width: 960px) {
-    .inc-layout { grid-template-columns: minmax(0, 1fr); }
-    .inc-layout > .inc-detail { margin-top: 4px; }
-}
 @media (max-width: 640px) {
-    #incidents-page .ui-page-header .inc-header-actions { flex-wrap: wrap; }
     .inc-sum-row { grid-template-columns: 12px auto minmax(0, 1fr); }
     .inc-sum-meta { grid-column: 3; white-space: normal; }
     .hw-inc-open { margin-left: 0; }
     .inc-chips { justify-content: flex-start; }
-    .inc-summary { padding: 10px 16px 0; }
-    .inc-detail { padding: 16px; }
-    .inc-d-head { flex-direction: column; }
-    .inc-d-actions { justify-content: flex-start; }
-    .inc-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .inc-fact-value { font-size: 16px; }
-    .inc-fixcard { grid-template-columns: 36px minmax(0, 1fr); }
-    .inc-fixcard > .ui-btn { grid-column: 1 / -1; justify-self: start; }
-    .inc-cause { grid-template-columns: 1fr; gap: 4px; }
-    .inc-history .ui-events li { grid-template-columns: 1fr; gap: 2px; }
     .inc-drawer-grid { grid-template-columns: 1fr; }
     .inc-adv-row { grid-template-columns: 1fr; gap: 6px; }
     .inc-adv-row .ui-select { grid-column: 1; grid-row: auto; }
@@ -7794,9 +7662,8 @@ html[data-theme="dark"] #incidents-card .inc-chart-tag.is-band { color: #4ade80;
     .inc-drawer-foot { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .inc-item, .inc-history-btn svg, .inc-mode span, .inc-level span, .inc-advanced > summary::before { transition: none; }
+    .inc-mode span, .inc-level span, .inc-advanced > summary::before { transition: none; }
     .inc-drawer[open], .inc-drawer[open]::backdrop, .inc-drawer.is-closing, .inc-drawer.is-closing::backdrop { animation: none; }
-    .inc-spinner { animation-duration: 2.4s; }
 }
 /* <Jun Kai end> */
 
@@ -7888,7 +7755,7 @@ html[data-theme="dark"] #incidents-card .inc-chart-tag.is-band { color: #4ade80;
 /* the subtitle under a page title is left to the theme, which only paints it when it can be read on the page colour */
 #health-page .ui-card-header p, #hardware-page .ui-card-header p, #server-schedule-page .ui-card-header p, #visitor-archive-page .ui-card-header p,
 #server-schedule-page .ui-section-title, #server-schedule-page .policy-preview-note { color: var(--color-dark-gray) !important; }
-#health-page p.ui-help, #incidents-page p.ui-help, #hardware-page p.ui-help, #schedule-modal p.ui-help, #visitor-archive-page p.ui-help { color: var(--color-muted) !important; }
+#health-page p.ui-help, #hardware-page p.ui-help, #schedule-modal p.ui-help, #visitor-archive-page p.ui-help { color: var(--color-muted) !important; }
 /* Operating Hours puts its help on a tinted area, where the muted grey was 4.3:1 */
 #server-schedule-page p.ui-help { color: var(--color-dark-gray) !important; }
 #hardware-page p.ui-help.is-error, #schedule-modal p.ui-help.is-error, #visitor-archive-page p.ui-help.is-error { color: #b91c1c !important; }
@@ -7897,7 +7764,7 @@ html[data-theme="dark"] #incidents-card .inc-chart-tag.is-band { color: #4ade80;
 #schedule-modal p.policy-summary { color: var(--theme-text-color) !important; }
 #schedule-modal p.policy-summary.is-error { color: #b91c1c !important; }
 #server-schedule-page .policy-empty p { margin: 0 0 12px; color: var(--color-dark-gray) !important; }
-#health-page .ui-page-header p, #incidents-page .ui-page-header p, #hardware-page .ui-page-header p, #server-schedule-page .ui-page-header p, #visitor-archive-page .ui-page-header p,
+#health-page .ui-page-header p, #hardware-page .ui-page-header p, #server-schedule-page .ui-page-header p, #visitor-archive-page .ui-page-header p,
 #health-page .ui-card-header p, #hardware-page .ui-card-header p, #server-schedule-page .ui-card-header p, #visitor-archive-page .ui-card-header p { text-wrap: pretty; }
 
 #health-page .health-card-summary, #health-page .health-card-detail { overflow-wrap: anywhere; }
@@ -7921,9 +7788,9 @@ html[data-theme="dark"] #incidents-card .inc-chart-tag.is-band { color: #4ade80;
 
 /* the page settles in once when it opens; the 30 and 60 second refreshes never animate */
 @keyframes uiPageIn { from { opacity: 0; transform: translateY(4px); } }
-#health-page.active, #incidents-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+#health-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
 @media (prefers-reduced-motion: reduce) {
-    #health-page.active, #incidents-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: none; }
+    #health-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: none; }
     .health-card, .policy-rules-more summary::before { transition: none; }
 }
 /* <Jun Kai end> */
@@ -8551,7 +8418,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .admin-content { min-height: calc(100vh - 78px); }
 
 /* sidebar: stays in view while a long page scrolls, and scrolls by itself when every group is unfolded */
-.sidebar { position: sticky; top: 14px; align-self: flex-start; flex-shrink: 0; box-sizing: border-box; width: 248px; max-height: calc(100vh - 106px); margin: 14px 0 14px 14px; padding: 14px 0 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.45) transparent; border: 1px solid var(--l3-edge); border-radius: 20px; background: var(--l3-nav); box-shadow: var(--l3-shadow); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
+/* no overscroll-behavior: contain, because Chrome then stops the mouse wheel over a sidebar that has little or nothing to scroll, and the page behind stays put */
+.sidebar { position: sticky; top: 14px; align-self: flex-start; flex-shrink: 0; box-sizing: border-box; width: 248px; max-height: calc(100vh - 106px); margin: 14px 0 14px 14px; padding: 14px 0 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.45) transparent; border: 1px solid var(--l3-edge); border-radius: 20px; background: var(--l3-nav); box-shadow: var(--l3-shadow); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
 .sidebar-section { margin-bottom: 4px; }
 .sidebar-section[hidden], .sidebar-section.nav-section-miss { display: none; }
 #main-section { margin-bottom: 8px; }
@@ -8628,8 +8496,6 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .ui-info { display: inline-flex; flex-shrink: 0; margin-left: 8px; vertical-align: middle; }
 /* in a row that already spaces its items */
 .ui-info-flush { margin-left: 0; }
-/* the step headings and the answer row of an incident space their items already */
-.inc-sec-title > .ui-info, .inc-verdict > .ui-info { margin-left: 0; }
 /* a field label with its "i" beside it */
 .ui-label-row { display: flex; align-items: center; }
 .ui-info-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--theme-border-color); border-radius: 50%; background: var(--theme-card-bg); color: var(--color-dark-gray); cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
@@ -10450,9 +10316,10 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 }
 /* <Jun Kai end> */
 
-/* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the verdict, the map of the visitor path, the faults and
-   the last 24 hours, and the status button in the admin header. Colours follow the Dashboard board (--wg-*); a box is
-   neutral until a check says otherwise, and green only when it passed. */
+/* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the verdict, the map of the visitor path and the status
+   button in the admin header. The fault panel, the "Done by itself" list and the incident file come from
+   maintenanceIncidents.js, and the timeline and the disk prediction from maintenanceTimeline.js. Colours follow the Dashboard board (--wg-*); a box is neutral until a check says otherwise,
+   and green only when it passed. */
 :root {
     --mt-side-w: 336px;
     --mt-n-h: 50px; --mt-n-ic: 28px; --mt-n-svg: 16px; --mt-tile-h: 56px; --mt-chip-h: 21px; --mt-chip-in: 10px; --mt-chip-f: 11px; --mt-chip-e: 9.5px;
@@ -10461,16 +10328,23 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
     --mt-wa: 122px; --mt-wk: 156px; --mt-wt: 166px; --mt-wd: 134px; --mt-wo: 190px;
     --mt-rail: color-mix(in srgb, var(--theme-text-color) 17%, transparent);
     --mt-box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07);
+    /* the fault panel and the incident file lie over the page */
+    --mt-sheet: var(--theme-card-bg); --mt-shade: rgba(15, 23, 42, 0.32);
+    --mt-sheet-shadow: 0 18px 50px rgba(15, 23, 42, 0.2), 0 2px 8px rgba(15, 23, 42, 0.08);
     /* the colours of the Hardware page */
     --mt-hw-cpu: #1f6fd0; --mt-hw-mem: #14a88a; --mt-hw-gpu: #a0408f; --mt-hw-disk: #1e293b;
+    /* the names in front of the timeline's lanes */
+    --mt-name-w: 96px;
 }
-html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw-disk: #cbd5e1; }
+@media (min-width: 1400px) { :root { --mt-name-w: 100px; } }
+html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw-disk: #cbd5e1; --mt-shade: rgba(0, 0, 0, 0.55); --mt-sheet-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); }
 
 #maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-height: calc(100vh - 78px); padding: 30px 30px 14px; animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
 .mt-card { box-sizing: border-box; border: 1px solid var(--l3-card-edge); border-radius: 20px; background: var(--l3-card); box-shadow: var(--l3-card-shadow); color: var(--wg-ink); }
 .mt-page h3 { margin: 0; font-size: 13.5px; font-weight: 650; line-height: 1.3; color: var(--wg-ink); }
 .mt-page svg { flex: 0 0 auto; }
-.mt-empty { margin: 4px 0 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
+/* the rules of this page set display, which would beat the hidden attribute */
+.mt-page [hidden], .mt-file[hidden], .mt-shade[hidden] { display: none !important; }
 
 .mt-header { align-items: center; gap: 18px; margin-bottom: 0; }
 .mt-title { min-width: 0; }
@@ -10481,23 +10355,41 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-pill { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); font-size: 13px; font-weight: 650; white-space: nowrap; transition: background 0.25s, color 0.25s; }
 .mt-pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .mt-pill[data-s="ok"], .mt-band[data-s="ok"] { --c: var(--wg-green); }
-.mt-pill[data-s="warn"], .mt-band[data-s="warn"] { --c: var(--wg-amber); }
+.mt-pill[data-s="warn"], .mt-band[data-s="warn"], .mt-pill[data-s="fixing"], .mt-band[data-s="fixing"] { --c: var(--wg-amber); }
 .mt-pill[data-s="fault"], .mt-band[data-s="fault"] { --c: var(--wg-red); }
 .mt-pill[data-s="checking"], .mt-band[data-s="checking"] { --c: var(--wg-blue); }
-.mt-pill[data-s="checking"] i { animation: mt-blink 0.9s ease-in-out infinite alternate; }
+.mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i { animation: mt-blink 0.9s ease-in-out infinite alternate; }
 @keyframes mt-blink { to { opacity: 0.25; } }
+/* the gear that opens the detection settings */
+.mt-alerts-btn { display: inline-grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; padding: 0; border: 1px solid var(--theme-border-color); border-radius: 10px; background: var(--theme-card-bg); color: var(--wg-ink); cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+.mt-alerts-btn:hover, .mt-alerts-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); color: var(--wg-blue); }
+.mt-alerts-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 #mt-check { min-width: 104px; justify-content: center; }
 
 .mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 12px; flex: 1; min-height: 0; }
 .mt-left, .mt-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+/* the fault panel lies over the side */
+.mt-side { position: relative; }
 
-.mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 11px; height: 50px; padding: 0 12px 0 11px; transition: border-color 0.3s; }
+/* the band grows by one line when its small sentence needs two */
+.mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 11px; min-height: 50px; padding: 5px 6px 5px 11px; transition: border-color 0.3s; }
 .mt-band[data-s="fault"] { border-color: color-mix(in srgb, var(--wg-red) 55%, transparent); }
-.mt-band[data-s="warn"] { border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
+.mt-band[data-s="warn"], .mt-band[data-s="fixing"] { border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
 .mt-band-ic { display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
 .mt-band-text { flex: 1; min-width: 0; }
 .mt-band-text strong { display: block; overflow: hidden; font-size: 14px; font-weight: 700; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
-.mt-band-text span { display: block; margin-top: 1px; overflow: hidden; font-size: 11.5px; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-band-text span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; margin-top: 1px; overflow: hidden; font-size: 11.5px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-band-text .ui-link { margin-left: 6px; font-size: 11.5px; }
+/* a link inside a small sentence keeps the size of the sentence */
+.mt-soft .ui-link { font-size: inherit; }
+/* the record of the week at the right of the band: one number per kind of ending */
+.mt-record { display: flex; align-items: stretch; flex: 0 0 auto; gap: 0; }
+.mt-record-cap { align-self: center; width: 66px; margin-right: 8px; font-size: 9.5px; font-weight: 700; line-height: 1.25; letter-spacing: 0.06em; text-align: right; text-transform: uppercase; color: var(--wg-soft); }
+.mt-stat { display: flex; flex-direction: column; justify-content: center; padding: 0 10px; border-left: 1px solid var(--wg-line); }
+.mt-stat b { font-size: 16.5px; font-weight: 750; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.mt-stat span { font-size: 10px; line-height: 1.25; white-space: nowrap; color: var(--wg-soft); }
+.mt-stat.is-bump b { animation: mt-count 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+@keyframes mt-count { 0% { transform: translateY(7px); opacity: 0.2; color: var(--wg-green); } 60% { color: var(--wg-green); } }
 
 /* the map: the parts of the kiosk as boxes, with the four steps of the visitor path on them as chips */
 .mt-path { display: flex; flex-direction: column; flex: 0 0 auto; padding: 10px 14px 9px; user-select: none; -webkit-user-select: none; }
@@ -10567,23 +10459,255 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-caption { min-height: 30px; margin: 0; font-size: 11.5px; line-height: 1.32; color: var(--wg-soft); text-wrap: pretty; }
 .mt-caption b { font-weight: 650; color: var(--wg-ink); }
 
-/* the side: the open faults, then the last 24 hours of each step */
-.mt-feed { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; padding: 10px 14px 6px; overflow: hidden; }
-.mt-feed-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
-.mt-feed-top .ui-link { margin-left: auto; padding: 0; font-size: 11.5px; white-space: nowrap; }
+/* the side: the disk prediction, then what the kiosk did by itself */
+.mt-feed { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; padding: 10px 14px 4px; overflow: hidden; }
+.mt-feed-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
+.mt-feed-top .ui-link { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 0; font-size: 11.5px; white-space: nowrap; }
 .mt-feed-list { min-height: 0; overflow: auto; }
-.mt-row { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 0 8px; width: 100%; padding: 6px 0; border: 0; border-top: 1px solid var(--wg-line); background: none; color: var(--wg-ink); font: inherit; font-size: 12px; line-height: 1.35; text-align: left; cursor: pointer; }
+/* one entry of the list: the dot shows what kind it is. An entry that belongs to an incident opens its incident file
+   on a click anywhere on the row */
+.mt-row { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 0 8px; width: 100%; padding: 6px 0; border-top: 1px solid var(--wg-line); color: var(--wg-ink); font-size: 12px; line-height: 1.35; text-align: left; }
 .mt-row:first-child { border-top: 0; }
-.mt-row:hover span { text-decoration: underline; }
-.mt-row:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
-.mt-row > i { width: 7px; height: 7px; margin: 5px 0 0 1px; border-radius: 50%; background: var(--wg-red); }
+.mt-row[data-inc] { cursor: pointer; }
+.mt-row > i { width: 7px; height: 7px; margin: 5px 0 0 1px; border-radius: 50%; background: var(--wg-green); }
+.mt-row[data-kind="bad"] > i { background: var(--wg-red); }
+.mt-row[data-kind="person"] > i { background: var(--wg-amber); }
+.mt-row[data-kind="fix"] > i { background: var(--wg-blue); }
+.mt-row[data-kind="look"] > i { background: var(--wg-violet); }
 .mt-row time { display: block; font-size: 10.5px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-strip { padding: 10px 14px 10px; }
-.mt-lane { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 6px; }
-.mt-lane > span { overflow: hidden; font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
-.mt-lane .health-hist { margin-top: 0; gap: 1px; }
-.mt-lane .health-hist span { height: 12px; }
-.mt-strip .health-hist-cap { margin-left: 100px; font-size: 10.5px; }
+.mt-row .ui-link { padding: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mt-row.is-new { animation: mt-new 0.45s cubic-bezier(0.2, 0.9, 0.3, 1); }
+@keyframes mt-new { from { opacity: 0; transform: translateY(-8px); } }
+/* the line shown while the list has no entry yet */
+.mt-feed-list > .mt-soft { margin: 4px 0 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
+/* the box under the map that holds the detection settings drawer and the approve dialog (incidents.js) */
+#maintenance-page #incidents-page { min-height: 0; margin-top: 16px; padding: 0; scroll-margin-top: 16px; }
+
+/* the timeline under the map: the past 7 days in two lanes, Health checks (blocks of 3 hours) and Incidents. It closes
+   to a slim bar with the count of the week, and keeps one height so the map above it never moves */
+.mt-time { display: flex; flex-direction: column; flex: 0 0 156px; min-height: 0; padding: 9px 14px 8px; user-select: none; -webkit-user-select: none; transition: flex-basis 0.3s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.mt-time-top { display: flex; align-items: center; gap: 12px; min-height: 22px; margin-bottom: 5px; }
+.mt-time-say { display: flex; align-items: baseline; flex: 1; gap: 10px; min-width: 0; }
+.mt-time-say h3 { flex: 0 0 auto; }
+.mt-time-acts { display: flex; align-items: center; flex: 0 0 auto; gap: 14px; margin-left: auto; }
+.mt-time-tog { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 22px; padding: 0 8px 0 10px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 0.15s, transform 0.1s ease-out; }
+.mt-time-tog:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
+.mt-time-tog:active { transform: scale(0.96); }
+.mt-time-tog:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
+.mt-time-tog svg { color: var(--wg-soft); transform: rotate(180deg); transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+/* the closed bar says how many incidents the week had, and how many are still open */
+.mt-time-sum { display: none; align-items: baseline; min-width: 0; font-size: 11.5px; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-time-sum > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mt-time-sum b { font-weight: 650; color: var(--wg-ink); }
+.mt-time-sum em { margin-left: 6px; font-style: normal; font-weight: 650; color: var(--wg-red); }
+.mt-time .mt-lanes { transition: opacity 0.2s ease-out 0.08s; }
+.mt-time.is-shut { flex: 0 0 44px; padding-top: 10px; padding-bottom: 10px; overflow: hidden; cursor: pointer; }
+.mt-time.is-moving { overflow: hidden; }
+.mt-time.is-shut .mt-time-sum { display: flex; }
+.mt-time.is-shut .mt-time-tog svg { transform: none; }
+.mt-time.is-shut .mt-lanes { opacity: 0; transition: opacity 0.12s ease-out; }
+.mt-time.is-instant, .mt-time.is-instant .mt-lanes, .mt-time.is-instant .mt-time-tog svg { transition: none; }
+.mt-filter { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); }
+.mt-filter button { height: 18px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.mt-filter button.is-on { background: var(--wg-well); color: var(--wg-ink); }
+.mt-filter button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 1px; }
+.mt-time.is-shut .mt-filter { display: none; }
+.mt-lanes { position: relative; display: grid; grid-template-columns: var(--mt-name-w) minmax(0, 1fr); grid-template-rows: 12px 22px minmax(0, 1fr) 12px; gap: 4px 8px; flex: 1; min-height: 0; align-items: stretch; }
+.mt-name { display: flex; flex-direction: column; justify-content: center; min-width: 0; font-size: 10.5px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
+.mt-name b { font-size: 11px; font-weight: 650; color: var(--wg-ink); }
+.mt-name em { font-size: 9.5px; font-style: normal; color: var(--wg-soft); }
+.mt-caps { position: relative; grid-column: 2; font-size: 9.5px; font-weight: 700; line-height: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
+.mt-caps span { position: absolute; top: 0; left: 0; white-space: nowrap; }
+.mt-track { position: relative; min-width: 0; overflow: hidden; border-radius: 5px; background: var(--wg-well); }
+/* one bar per block of 3 hours: green when every check passed, amber when one needed a look, red when one failed */
+.mt-track b { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; background: var(--wg-green); opacity: 0.75; }
+.mt-track b.is-bad { background: var(--wg-red); opacity: 1; }
+.mt-track b.is-warn { background: var(--wg-amber); opacity: 1; }
+.mt-lane-note { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 10.5px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
+.mt-axis { position: relative; grid-column: 2; font-size: 9.5px; line-height: 12px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-axis span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.mt-axis span.is-today { font-weight: 700; color: var(--wg-ink); }
+/* the incident marks lie over the Incidents lane: amber when closed, red while open; the small dot shows a fix that
+   ran (green) or failed (red) */
+.mt-over { position: absolute; left: calc(var(--mt-name-w) + 8px); right: 0; top: 16px; bottom: 16px; }
+.mt-marks { z-index: 4; pointer-events: none; }
+.mt-inc { position: absolute; left: 0; box-sizing: border-box; min-width: 11px; height: 11px; padding: 0; border: 0; border-radius: 4px; background: var(--wg-amber); cursor: pointer; pointer-events: auto; transition: box-shadow 0.15s; }
+.mt-inc::before { content: ""; position: absolute; inset: -5px -4px; }
+.mt-inc:hover, .mt-inc:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-amber) 35%, transparent); }
+.mt-inc[data-s="open"] { background: var(--wg-red); }
+.mt-inc[data-s="open"]:hover, .mt-inc[data-s="open"]:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 30%, transparent); }
+.mt-inc.has-fix::after { content: ""; position: absolute; right: -3px; top: -3px; width: 6px; height: 6px; border: 1.5px solid var(--theme-card-bg); border-radius: 50%; background: var(--wg-green); }
+.mt-inc[data-fix="failed"]::after { background: var(--wg-red); }
+.mt-marks.is-thin .mt-inc { border-radius: 3px; }
+.mt-marks.is-thin .mt-inc::before { inset: -1px -4px; }
+.mt-marks.is-thin .mt-inc.has-fix::after { right: -2px; top: -2px; width: 5px; height: 5px; border-width: 1px; }
+.mt-tip { max-width: 300px; }
+
+/* the disk prediction at the top of the side, in the colour of the Disk tile */
+.mt-ahead { display: flex; flex-direction: column; flex: 0 0 auto; gap: 7px; min-height: 0; }
+.mt-ahead-top { display: flex; align-items: baseline; gap: 8px; padding: 0 4px; }
+.mt-ahead-top span { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
+.mt-pred { --c: var(--mt-hw-disk); padding: 8px 12px 9px; }
+.mt-pred-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mt-pred-ic { display: grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 7px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); }
+.mt-pred-head strong { min-width: 0; font-size: 13px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
+.mt-range { margin: 2px 0 0; font-size: 11px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-range b { font-weight: 650; color: var(--wg-ink); }
+.mt-why { margin: 0; font-size: 11px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-ready { display: flex; gap: 3px; margin: 7px 0 5px; }
+.mt-ready i { flex: 1; height: 6px; border-radius: 3px; background: var(--wg-well); }
+.mt-ready i.is-on { background: var(--c); }
+
+/* the fault panel: it opens over the side for one part of the map, with what is affected, the likely cause and the fix */
+.mt-fault { --c: var(--wg-red); position: absolute; z-index: 6; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; box-sizing: border-box; padding: 11px 14px 9px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--c) 45%, var(--theme-border-color)); border-radius: 20px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-sheet 0.3s cubic-bezier(0.22, 1, 0.3, 1); }
+/* a panel that ends above the bottom of the side leaves nothing showing under it */
+.mt-side.has-fault > .mt-feed, .mt-side.has-fault > .mt-ahead { visibility: hidden; }
+.mt-fault[data-tone="amber"] { --c: var(--wg-amber); }
+.mt-fault[data-tone="green"] { --c: var(--wg-green); }
+@keyframes mt-sheet { from { opacity: 0; transform: translateX(14px); } }
+.mt-fault-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; align-items: start; }
+.mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c); }
+.mt-fault-tag i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+/* the round close button of the fault panel and of the incident file */
+.mt-x { display: grid; place-items: center; grid-row: 1 / span 2; grid-column: 2; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
+.mt-x:hover { background: color-mix(in srgb, var(--theme-text-color) 11%, transparent); }
+.mt-x:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.mt-fault-head strong { font-size: 14.5px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
+.mt-fault-sub { grid-column: 1 / -1; margin-top: 1px; font-size: 11px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-fault-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.mt-fault-foot { display: flex; flex-direction: column; align-items: flex-start; flex: 0 0 auto; gap: 3px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--wg-line); }
+.mt-fault-foot:empty { display: none; }
+.mt-fault-foot > .ui-link { padding: 0; font-size: 12px; white-space: nowrap; }
+.mt-foot-links { display: flex; align-items: center; gap: 14px; width: 100%; }
+.mt-foot-links .ui-link { padding: 0; font-size: 12px; white-space: nowrap; }
+.mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
+.mt-foot-links .mt-false:hover { color: var(--wg-ink); }
+/* a section of the fault panel; the incident file has the same heading with a number in front */
+.mt-sec { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--wg-line); animation: mt-new 0.4s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.mt-sec h4, .mt-fsec h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 3px; font-size: 10.5px; font-weight: 700; line-height: 1.2; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
+.mt-sec h4 i, .mt-fsec h4 i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); font-style: normal; font-size: 10px; letter-spacing: 0; }
+.mt-sec p { margin: 0; font-size: 12px; line-height: 1.38; text-wrap: pretty; }
+.mt-sec p + p { margin-top: 3px; }
+.mt-sec .mt-soft { font-size: 11px; color: var(--wg-soft); }
+/* what the fault means for visitors: one line each, with a mark for broken, switched off or still working */
+.mt-eff { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.35; }
+.mt-eff li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 6px; }
+.mt-eff svg { margin-top: 2px; }
+.mt-eff .is-bad svg { color: var(--wg-red); }
+.mt-eff .is-off svg { color: var(--wg-graphite); }
+.mt-eff .is-ok svg { color: var(--wg-green); }
+.mt-flag { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 6px 6px 6px 9px; border-radius: 10px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.mt-flag b { font-weight: 700; color: var(--c); }
+.mt-flag .mt-btn { flex: 0 0 auto; }
+.mt-gap { margin-top: 7px !important; }
+.mt-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.mt-btn { height: 23px; padding: 0 10px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s ease-out; }
+.mt-btn:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
+.mt-btn:active { transform: scale(0.96); }
+.mt-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.mt-btn.is-main { border-color: transparent; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
+.mt-btn.is-quiet { border-color: transparent; background: transparent; color: var(--wg-soft); }
+.mt-btn.is-on { border-color: var(--wg-blue); color: var(--wg-blue); }
+.mt-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* a fix that is running: the bar fills by itself in about 30 seconds */
+.mt-bar { height: 5px; margin-top: 6px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--wg-blue) 16%, transparent); }
+.mt-bar u { display: block; width: 100%; height: 100%; border-radius: 4px; background: var(--wg-blue); transform: scaleX(0); transform-origin: left; animation: mt-bar 30s linear forwards; }
+@keyframes mt-bar { to { transform: scaleX(1); } }
+/* the AI adviser: its likely causes, or a line that it is still looking */
+.mt-adv { margin-top: 6px; padding: 7px 9px 8px; border: 1px solid color-mix(in srgb, var(--wg-violet) 28%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--wg-violet) 6%, transparent); }
+.mt-fault .mt-adv > p { margin: 2px 0 5px; font-size: 12px; line-height: 1.38; }
+.mt-adv-head { display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-violet); }
+.mt-adv-head .ui-link { margin-left: auto; padding: 0; font-size: 11.5px; letter-spacing: 0; text-transform: none; }
+.mt-looking { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--wg-soft); }
+.mt-looking i { width: 12px; height: 12px; border: 2px solid color-mix(in srgb, var(--wg-blue) 24%, transparent); border-top-color: var(--wg-blue); border-radius: 50%; animation: mt-spin 0.7s linear infinite; }
+.mt-cause { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 8px; align-items: start; font-size: 12px; line-height: 1.36; }
+.mt-cause + .mt-cause { margin-top: 6px; }
+.mt-fault .mt-cause + .mt-cause { margin-top: 4px; }
+.mt-likely { margin-top: 1px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--wg-amber) 17%, transparent); color: var(--wg-amber); font-size: 10px; font-weight: 700; line-height: 1.45; white-space: nowrap; }
+.mt-likely.is-low { background: var(--wg-well); color: var(--wg-soft); }
+.mt-cause small { grid-column: 2; font-size: 11px; line-height: 1.32; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-fault.is-failed .mt-cause small { display: none; }
+.mt-none { padding: 7px 9px; border: 1px dashed color-mix(in srgb, var(--theme-text-color) 24%, transparent); border-radius: 11px; }
+.mt-none b { display: block; font-size: 12.5px; font-weight: 700; line-height: 1.3; }
+.mt-none span { display: block; margin-top: 2px; font-size: 11px; line-height: 1.35; color: var(--wg-soft); }
+/* the fix: what it would do, how it went (green when it worked, red when it failed), and what to do by hand after a failed one */
+.mt-do { margin-top: 6px; padding: 7px 9px 8px; border-radius: 12px; background: var(--wg-well); }
+.mt-do b { font-weight: 700; }
+.mt-do > p { margin: 0; font-size: 12px; line-height: 1.38; }
+.mt-do > p + p { margin-top: 3px; }
+.mt-do[data-s="done"] { background: color-mix(in srgb, var(--wg-green) 11%, transparent); }
+.mt-do[data-s="done"] b { color: var(--wg-green); }
+.mt-do[data-s="bad"] { background: color-mix(in srgb, var(--wg-red) 10%, transparent); }
+.mt-do[data-s="bad"] b { color: var(--wg-red); }
+.mt-do > .mt-btns:first-child { align-items: center; margin-top: 0; }
+.mt-ran { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 2px; font-size: 10.5px; font-weight: 700; color: var(--wg-soft); }
+.mt-next { margin-top: 8px; padding: 7px 9px 8px; border-radius: 12px; background: var(--wg-well); }
+.mt-next h5 { margin: 0 0 3px; font-size: 12px; font-weight: 700; }
+.mt-next ol { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.38; }
+/* the steps list of an incident keeps its numbers, in the small size of the panel */
+.mt-next ol.inc-steps { gap: 3px; padding-left: 18px; font-size: 12px; line-height: 1.38; color: inherit; }
+.mt-next ol.inc-steps kbd { min-width: 18px; padding: 0 5px; font-size: 10.5px; line-height: 15px; }
+.mt-do .mt-next { margin: 5px 0 0; padding: 5px 0 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; }
+
+/* the incident file: a sheet from the right with what changed before the incident, the readings at that moment and how it ended */
+.mt-shade { position: fixed; z-index: 70; inset: 0; background: var(--mt-shade); animation: mt-fade 0.2s ease-out; }
+@keyframes mt-fade { from { opacity: 0; } }
+.mt-file { position: fixed; z-index: 71; top: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 20px)); padding: 12px 20px 14px; overflow: hidden auto; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
+@keyframes mt-file { from { opacity: 0; transform: translateX(40px); } }
+.mt-file-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+.mt-file-kicker { font-size: 10.5px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
+.mt-file-head h3 { grid-column: 1; margin: 0; font-size: 19px; font-weight: 700; line-height: 1.22; letter-spacing: -0.012em; color: var(--wg-ink); }
+.mt-file-head .mt-x { width: 28px; height: 28px; }
+.mt-file-meta { display: flex; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; gap: 6px 10px; margin-top: 5px; font-size: 12px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+/* how the incident ended: green when the kiosk fixed it by itself, amber when a person did, red while it is still open */
+.mt-end { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 13%, transparent); color: var(--wg-green); font-size: 11.5px; font-weight: 650; }
+.mt-end[data-s="person"] { background: color-mix(in srgb, var(--wg-amber) 15%, transparent); color: var(--wg-amber); }
+.mt-end[data-s="open"] { background: color-mix(in srgb, var(--wg-red) 12%, transparent); color: var(--wg-red); }
+/* a dot sits before every fact, and the left edge is cut off, so a fact that starts a line shows no dot */
+.mt-file-who { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 2px 0; margin: 4px 0 0 -14px; font-size: 11.5px; line-height: 1.35; color: var(--wg-soft); clip-path: inset(0 0 0 14px); }
+.mt-file-who span { position: relative; padding-left: 14px; }
+.mt-file-who span::before { content: ""; position: absolute; top: 6px; left: 5px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+.mt-file-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
+/* the line shown while the incident is still being read, or when it cannot be found */
+.mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 12.5px; line-height: 1.36; color: var(--wg-soft); }
+.mt-fsec { margin-bottom: 8px; padding-top: 8px; border-top: 1px solid var(--wg-line); }
+.mt-fsec h4 { margin-bottom: 5px; }
+.mt-fsec p { margin: 0; font-size: 12.5px; line-height: 1.36; text-wrap: pretty; }
+.mt-fsec p + p { margin-top: 4px; }
+.mt-fsec .mt-soft { font-size: 11.5px; color: var(--wg-soft); }
+/* every row shares the list's columns, so a long time such as "25 Nov, 12:05 pm" widens the time column for all rows */
+.mt-log { display: grid; grid-template-columns: minmax(76px, max-content) minmax(0, 1fr); gap: 5px 8px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.38; }
+.mt-log li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.mt-log time { font-size: 11.5px; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-log small { display: block; font-size: 11px; color: var(--wg-soft); }
+.mt-fsec .mt-log .ui-link { padding: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+/* the steps of the incident in order, joined by a line: a green dot for a normal step, red for a failed one, amber for a wait */
+.mt-log.is-steps { grid-template-columns: 13px minmax(76px, max-content) minmax(0, 1fr); }
+.mt-log.is-steps li { position: relative; }
+.mt-log.is-steps li i { box-sizing: border-box; width: 11px; height: 11px; margin-top: 4px; border: 2px solid var(--wg-green); border-radius: 50%; background: var(--wg-green); box-shadow: inset 0 0 0 2px var(--mt-sheet); }
+.mt-log.is-steps li.is-bad i { border-color: var(--wg-red); background: var(--wg-red); }
+.mt-log.is-steps li.is-wait i { border-color: var(--wg-amber); background: var(--wg-amber); }
+.mt-log.is-steps li:not(:last-child)::before { content: ""; position: absolute; left: 5px; top: 16px; bottom: -8px; width: 1px; background: var(--wg-line); }
+/* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
+   in a row, and four in a row once the section is wide enough to give each box 80px */
+.mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }
+.mt-reads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+@container mt-reads (min-width: 338px) {
+    .mt-reads { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.mt-read { --c: var(--mt-hw-cpu); min-width: 0; padding: 5px 9px 6px; border-radius: 12px; background: color-mix(in srgb, var(--c) 9%, transparent); }
+.mt-read[data-k="memory"] { --c: var(--mt-hw-mem); }
+.mt-read[data-k="gpu"] { --c: var(--mt-hw-gpu); }
+.mt-read[data-k="disk"] { --c: var(--mt-hw-disk); }
+.mt-read span { display: block; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.mt-read b { display: block; margin-top: 1px; font-size: 16px; font-weight: 800; line-height: 1.05; letter-spacing: -0.03em; white-space: nowrap; color: var(--c); font-variant-numeric: tabular-nums; }
+.mt-read b small { margin-left: 1px; font-size: 10.5px; font-weight: 700; letter-spacing: 0; }
+.mt-read u { display: block; height: 4px; margin-top: 4px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--c) 17%, transparent); }
+.mt-read u i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--c); }
+.mt-file-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--wg-line); }
+.mt-file-foot > span { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
+/* the field used to copy the incident link where the browser gives no clipboard: it is never seen and must not scroll the page */
+.mt-copy-field { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
 /* the status of the visitor path in the admin header, on every page */
 .mt-status { --c: var(--wg-graphite); position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; height: 32px; padding: 0 12px 0 11px; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 999px; background: transparent; color: var(--l3-head-text); font: inherit; font-size: 12.5px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: border-color 0.25s, background 0.15s; }
@@ -10603,13 +10727,48 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 @media (max-width: 1340px) {
     .mt-grid { grid-template-columns: minmax(0, 1fr); }
     .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+    /* the fault panel takes the full width above the two side boxes, so it covers nothing and none of it is cut off */
+    .mt-fault { position: static; height: auto; grid-column: 1 / -1; order: -1; }
+    .mt-fault-body { overflow: visible; }
+}
+@media (max-width: 1100px) {
+    .mt-record-cap { display: none; }
+}
+/* a narrow window: the two columns of the incident file go under each other */
+@media (max-width: 720px) {
+    .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
 @media (min-height: 760px) {
     #maintenance-page.mt-page.active, .mt-left, .mt-side { gap: 12px; }
-    .mt-band { height: 56px; }
+    .mt-band { min-height: 56px; padding: 5px 8px 5px 13px; }
     .mt-path { padding: 13px 16px 12px; }
+    .mt-fault { padding: 14px 16px 12px; }
+    .mt-btns { margin-top: 8px; }
+    .mt-time { flex-basis: 172px; padding: 12px 16px 10px; }
+    .mt-pred { padding: 12px 14px 13px; }
+}
+/* a low window: the fault panel and the timeline pack a little tighter */
+@media (max-height: 700px) {
+    .mt-fault { padding: 10px 13px 8px; }
+    .mt-eff { gap: 2px; line-height: 1.32; }
+    .mt-sec > p { line-height: 1.34; }
+    .mt-do { padding: 6px 9px 7px; }
+    .mt-time { flex-basis: 148px; padding: 8px 14px 7px; }
+    .mt-time-top { margin-bottom: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
-    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after { animation: none; }
+    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-stat.is-bump b, .mt-sec, .mt-fault, .mt-shade, .mt-file { animation: none; }
+    .mt-looking i { animation-duration: 2s; }
+    .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
+}
+/* printing an incident file: while the print runs the page carries the class mt-print-file, and then only the file is
+   printed, over the full width of the paper, in black on white, without its buttons */
+@media print {
+    html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; }
+    html.mt-print-file #mt-file .mt-x, html.mt-print-file #mt-file .mt-file-foot { display: none !important; }
+    html.mt-print-file, html.mt-print-file :has(#mt-file) { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; border: 0 !important; background: #fff !important; box-shadow: none !important; transform: none !important; animation: none !important; color-scheme: light !important; }
+    /* the colours of the light theme, so a file opened in the dark theme prints the same */
+    html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; animation: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html.mt-print-file #mt-file .mt-fsec { break-inside: avoid; }
 }
 /* <Jun Kai end> */

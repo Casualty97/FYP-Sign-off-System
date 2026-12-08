@@ -40,6 +40,8 @@ function createRunner(overrides = {}) {
         audit: (action, by, id) => require('../../core/audit').logAudit(action, by, 'incident', id, null),
         files: () => [log.eventFile('server'), log.eventFile('kiosk')],
         outage: () => outageTracker.createOutage(),
+        restarts: () => require('./starterRestarts').createRestarts(),
+        putBacks: () => require('./updatePutBacks').createPutBacks(),
         now: () => new Date(),
         ...overrides
     };
@@ -214,7 +216,7 @@ function createRunner(overrides = {}) {
     // nothing is written. A Run now during the timer's check waits for the same write.
     let writing = null;
     function writeOutages(nowMs) {
-        if (!writing) writing = saveOutages(nowMs).finally(() => { writing = null; });
+        if (!writing) writing = saveOutages(nowMs).then(() => saveRestarts(nowMs)).then(() => savePutBacks()).finally(() => { writing = null; });
         return writing;
     }
     async function saveOutages(nowMs) {
@@ -235,6 +237,48 @@ function createRunner(overrides = {}) {
             }
             tracked.written(record);
             state.databaseBackAt = Math.max(state.databaseBackAt, record.until);
+        }
+    }
+
+    // Restarts of the admin server by startAll.js that the run log kept (starterRestarts.js), written the same way after
+    // the outages: the database not answering stops the check, another error drops the restart with one log line, and
+    // with the detection or its Services down or slow detector off nothing is written
+    async function saveRestarts(nowMs) {
+        const restarts = d.restarts();
+        if (!restarts.pending()) return;
+        const conf = current() || {};
+        const services = conf.detectors && conf.detectors.services;
+        const on = conf.enabled !== false && !(services && services.enabled === false);
+        for (const record of restarts.ready({ nowMs })) {
+            if (on) {
+                try {
+                    await engine.recordRestart(record);
+                } catch (error) {
+                    if (outageTracker.unreachable(error)) throw error;
+                    logOnce(`restart by startAll.js not saved: ${error.message}`);
+                }
+            }
+            restarts.written(record);
+        }
+    }
+
+    // Updates that the installer put back (updatePutBacks.js), written the same way after the restarts
+    async function savePutBacks() {
+        const putBacks = d.putBacks();
+        if (!putBacks.pending()) return;
+        const conf = current() || {};
+        const services = conf.detectors && conf.detectors.services;
+        const on = conf.enabled !== false && !(services && services.enabled === false);
+        for (const record of putBacks.read()) {
+            if (on) {
+                try {
+                    await engine.recordPutBack(record);
+                } catch (error) {
+                    if (outageTracker.unreachable(error)) throw error;
+                    logOnce(`update put back not saved: ${error.message}`);
+                }
+            }
+            putBacks.written(record);
         }
     }
 
@@ -259,6 +303,17 @@ function createRunner(overrides = {}) {
         const label = settings.DETECTORS.find((x) => x.key === detector).label;
         console.log(`[aiops] learning: "${label}" is now ${step.offset < ((before && before.offset) || 0) ? 'less' : 'more'} sensitive (${step.reason})`);
         return step;
+    }
+
+    // once an hour the detectors below the admin's level are looked at again, so a step can wear off without a new verdict
+    let lastRelearn = 0;
+    async function relearn(nowMs) {
+        if (nowMs - lastRelearn < PRUNE_EVERY_MS || current().learnFromVerdicts === false) return;
+        lastRelearn = nowMs;
+        const saved = learned.read() || {};
+        for (const detector of Object.keys(saved)) {
+            if (saved[detector] && Number(saved[detector].offset) < 0) await learnFrom(detector);
+        }
     }
 
     async function setVerdict(id, verdict, by) {
@@ -305,6 +360,7 @@ function createRunner(overrides = {}) {
             advisor.sweep().catch((error) => logOnce(`advisor: ${error.message}`));
             // fixes an admin made automatic in the settings (the kiosk start itself runs in the background)
             if (!result.skipped) await fixer.sweep().catch((error) => logOnce(`fixes: ${error.message}`));
+            if (!result.skipped) await relearn(nowMs).catch((error) => logOnce(`learning: ${error.message}`));
             await prune(now.getTime(), current());
             state.lastError = null;
             return result;
@@ -413,7 +469,9 @@ function createRunner(overrides = {}) {
     return {
         start, getStatus, runNow: runTick, applySettings, counts, store, advisor, fixer,
         acknowledge: engine.acknowledge, resolve: engine.resolve, setVerdict, openTest: engine.openTest, learnFrom,
-        runFix
+        runFix, quiet: engine.quiet,
+        // the saved warnings and errors of the past hours, for the incident file on the Maintenance page
+        logs: (hours) => reader.events(hours)
     };
 }
 

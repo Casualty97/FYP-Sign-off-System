@@ -12,6 +12,8 @@ const incidents = require('../../backend/features/aiops/incidents');
 const settings = require('../../backend/features/aiops/settings');
 const { createRunner } = require('../../backend/features/aiops/engine');
 const { createOutage } = require('../../backend/features/aiops/outage');
+const { createRestarts } = require('../../backend/features/aiops/starterRestarts');
+const { createPutBacks } = require('../../backend/features/aiops/updatePutBacks');
 
 const START = Date.parse('2026-11-11T02:00:00Z'); // 10:00 in Singapore
 const MINUTE = 60 * 1000;
@@ -26,6 +28,8 @@ function setup(world = {}, overrides = {}, from = START) {
     const w = { devices: [], names: {}, mode: 'manual', kioskOn: true, heartbeatsMissing: false, samplesError: null, dbDown: false, healthRuns: [], ...world };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-engine-'));
     const outageFile = path.join(dir, 'aiops-outage.json');
+    const restartsFile = path.join(dir, 'starter-restarts.json');
+    const putBacksFile = path.join(dir, 'update-putbacks.json');
     const store = incidents.memoryStore();
     const reachable = new Proxy(store, {
         get(target, key) {
@@ -57,10 +61,15 @@ function setup(world = {}, overrides = {}, from = START) {
         files: () => [path.join(dir, 'app-events-server.jsonl'), path.join(dir, 'app-events-kiosk.jsonl')],
         now: () => new Date(t),
         outage: () => createOutage({ file: outageFile }),
+        // the restarts by startAll.js, in a temp file; this server started at from
+        restarts: () => { const kept = createRestarts({ file: restartsFile }); return { ...kept, ready: (o) => kept.ready({ bornMs: from, ...o }) }; },
+        // the updates the installer put back, in a temp file
+        putBacks: () => createPutBacks({ file: putBacksFile }),
         ...overrides
     });
     return {
         runner, store, world: w, outageFile,
+        restartsFile, putBacksFile,
         now: () => t,
         advance: (ms) => { t += ms; },
         // one check a minute, like the timer
@@ -324,5 +333,138 @@ test('an outage counted before a restart is written by the new server, but dropp
             } finally { quiet.cleanup(); }
         });
     } finally { before.cleanup(); }
+});
+
+// restarts of the admin server by startAll.js, kept by the run log (starterRestarts.js) in the temp file of setup()
+const restartsOf = (s) => createRestarts({ file: s.restartsFile });
+const RESTART = { code: 1, signal: null, attempts: 1, stop: 'backend/server.js ended (code 1).' };
+const OTHER_PID = { pid: process.pid + 1 }; // added by an earlier server
+
+test('a restart by startAll.js from before this server started is written at the first check, as one that did not last', async () => {
+    const s = setup();
+    try {
+        restartsOf(s).add({ ...RESTART, since: START - 10 * MINUTE, until: START - 10 * MINUTE + 3000 }, OTHER_PID);
+        await quietly(() => s.minutes(1));
+        const list = await s.store.list({ status: 'all' });
+        assert.deepEqual(list.map((i) => [i.fingerprint, i.status, i.severity, i.opened_at, i.resolved_at, i.title]),
+            [['services:restarted:admin', 'resolved', 'warn', iso(START - 10 * MINUTE), iso(START - 10 * MINUTE + 3000), 'Admin server stopped, and its restart did not last']]);
+        assert.equal(restartsOf(s).pending(), false, 'written once, then gone from the file');
+        await quietly(() => s.minutes(1));
+        assert.equal((await s.store.list({ status: 'all' })).length, 1);
+    } finally { s.cleanup(); }
+});
+
+test('the restart this server came from is written once the server has run for a minute, as one that worked', async () => {
+    const s = setup();
+    try {
+        restartsOf(s).add({ ...RESTART, since: START - 3000, until: START + 1000 });
+        await quietly(() => s.minutes(1));
+        assert.deepEqual(await s.store.list({ status: 'all' }), [], 'up for 59 seconds: not yet');
+        assert.equal(restartsOf(s).read()[0].held, false);
+        await quietly(() => s.minutes(1));
+        const [incident] = await s.store.list({ status: 'all' });
+        assert.equal(incident.title, 'Admin server stopped and was started again by itself');
+        assert.equal(incident.evidence.held, true);
+        assert.equal(restartsOf(s).pending(), false);
+    } finally { s.cleanup(); }
+});
+
+test('a restart waits in the file while the database does not answer, and the next check that reaches it writes it', async () => {
+    const s = setup();
+    try {
+        restartsOf(s).add({ ...RESTART, since: START - HOUR, until: START - HOUR + 3000 }, OTHER_PID);
+        s.world.dbDown = true;
+        await quietly(() => failMinutes(s, 1));
+        assert.equal(restartsOf(s).pending(), true, 'kept for later');
+        s.world.dbDown = false;
+        await quietly(() => s.minutes(1));
+        assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => i.fingerprint), ['services:restarted:admin']);
+        assert.equal(restartsOf(s).pending(), false);
+    } finally { s.cleanup(); }
+});
+
+test('with the anomaly detection or its Services down or slow detector off, a restart is dropped, not kept for later', async () => {
+    for (const turnOff of [(conf) => { conf.enabled = false; }, (conf) => { conf.detectors.services.enabled = false; }]) {
+        const off = structuredClone(settings.DEFAULTS);
+        turnOff(off);
+        const s = setup({}, { settings: () => off });
+        try {
+            restartsOf(s).add({ ...RESTART, since: START - HOUR, until: START - HOUR + 3000 }, OTHER_PID);
+            await quietly(() => s.minutes(1));
+            assert.deepEqual(await s.store.list({ status: 'all' }), []);
+            assert.equal(restartsOf(s).pending(), false);
+        } finally { s.cleanup(); }
+    }
+});
+
+test('a restart that cannot be saved for another reason is dropped with one log line, and the check goes on', async () => {
+    const broken = incidents.memoryStore();
+    broken.findResolvedSince = async () => { throw new Error('bad row'); };
+    const s = setup({}, { store: () => broken });
+    try {
+        restartsOf(s).add({ ...RESTART, since: START - HOUR, until: START - HOUR + 3000 }, OTHER_PID);
+        restartsOf(s).add({ ...RESTART, since: START - HOUR + MINUTE, until: START - HOUR + MINUTE + 3000 }, OTHER_PID);
+        const warned = [];
+        const { warn, log } = console;
+        console.warn = (line) => warned.push(String(line));
+        console.log = () => {};
+        try { await s.minutes(1); } finally { console.warn = warn; console.log = log; }
+        assert.deepEqual(warned.filter((line) => /startAll\.js/.test(line)), ['[aiops] check failed: restart by startAll.js not saved: bad row']);
+        assert.equal(restartsOf(s).pending(), false, 'dropped, so it does not stop the next checks');
+        assert.equal(s.runner.getStatus().lastError, null);
+    } finally { s.cleanup(); }
+});
+
+// updates the installer put back, as update-check.js keeps them, in the temp file of setup()
+const putBacksOf = (s) => createPutBacks({ file: s.putBacksFile });
+const keepPutBacks = (s, ...records) => fs.writeFileSync(s.putBacksFile, JSON.stringify({ records }));
+const PUT_BACK = { from: '7', to: '8', check: 'regression', summary: 'The start screen worked before the update and failed after it (HTTP 500)', reason: 'x', tried: true, restored: true };
+
+test('an update the installer put back is written at the next check as an incident that is already over, once', async () => {
+    const s = setup();
+    try {
+        keepPutBacks(s, { ...PUT_BACK, since: START - 10 * MINUTE, until: START - 6 * MINUTE });
+        await quietly(() => s.minutes(1));
+        const list = await s.store.list({ status: 'all' });
+        assert.deepEqual(list.map((i) => [i.fingerprint, i.status, i.opened_at, i.resolved_at, i.title]),
+            [['services:put-back:update', 'resolved', iso(START - 10 * MINUTE), iso(START - 6 * MINUTE), 'Update to build 8 failed its check and was put back']]);
+        assert.equal(putBacksOf(s).pending(), false, 'written once, then gone from the file');
+        await quietly(() => s.minutes(1));
+        assert.equal((await s.store.list({ status: 'all' })).length, 1);
+    } finally { s.cleanup(); }
+});
+
+test('a put back waits in the file while the database does not answer, and is dropped with the detection off', async () => {
+    const s = setup();
+    try {
+        keepPutBacks(s, { ...PUT_BACK, since: START - HOUR, until: START - HOUR + 3000 });
+        s.world.dbDown = true;
+        await quietly(() => failMinutes(s, 1));
+        assert.equal(putBacksOf(s).pending(), true, 'kept for later');
+        s.world.dbDown = false;
+        await quietly(() => s.minutes(1));
+        assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => i.fingerprint), ['services:put-back:update']);
+    } finally { s.cleanup(); }
+    const off = structuredClone(settings.DEFAULTS);
+    off.detectors.services.enabled = false;
+    const quiet = setup({}, { settings: () => off });
+    try {
+        keepPutBacks(quiet, { ...PUT_BACK, since: START - HOUR, until: START - HOUR + 3000 });
+        await quietly(() => quiet.minutes(1));
+        assert.deepEqual(await quiet.store.list({ status: 'all' }), []);
+        assert.equal(putBacksOf(quiet).pending(), false);
+    } finally { quiet.cleanup(); }
+});
+
+test('a broken put back record is never written and never stops the checks, and the file keeps only what it could not write', async () => {
+    const s = setup();
+    try {
+        keepPutBacks(s, { since: 'x', until: START }, { ...PUT_BACK, since: START - HOUR, until: START - HOUR + 3000 });
+        await quietly(() => s.minutes(1));
+        assert.equal((await s.store.list({ status: 'all' })).length, 1);
+        assert.equal(putBacksOf(s).pending(), false);
+        assert.equal(JSON.parse(fs.readFileSync(s.putBacksFile, 'utf8')).records.length, 1, 'the broken one is left, capped by the installer');
+        assert.equal(s.runner.getStatus().lastError, null);
+    } finally { s.cleanup(); }
 });
 // <Jun Kai end>

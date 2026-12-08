@@ -10,14 +10,14 @@ const FILE = paths.dataFile('health-layout.json');
 
 const OPTIONS = [
     { key: 'database', label: 'MySQL database', description: 'Answers, version and response time' },
-    { key: 'kiosk', label: 'Kiosk server (:3003)', description: 'The tablet server is reachable' },
+    { key: 'kiosk', label: 'Kiosk server (:3003)', description: 'The wall screen on this PC can load its pages' },
     { key: 'ollama', label: 'Ollama (local LLM)', description: 'The local language model and its models' },
     { key: 'email', label: 'Email (SMTP)', description: 'The saved mail account can log in' },
     { key: 'disk', label: 'Disk space', description: 'Free space on the project drive' },
     { key: 'server', label: 'Server PC', description: 'CPU and memory load, uptime, app memory' },
     { key: 'automation', label: 'Schedules', description: 'Policies and the next stop and start' },
     { key: 'tablets', label: 'Tablets', description: 'Which kiosk screens report in, and the tablets panel' },
-    { key: 'incidents', label: 'Incidents summary', description: 'The open incidents in short, under the status line; the full list is on the Incidents page' }
+    { key: 'incidents', label: 'Incidents summary', description: 'The open incidents in short, under the status line; the full list is on the Maintenance & Diagnostics page' }
 ];
 const KEYS = OPTIONS.map((o) => o.key);
 

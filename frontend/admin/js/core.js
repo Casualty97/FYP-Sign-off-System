@@ -1026,10 +1026,10 @@ async function finishAdminSignIn(user, rememberUntil) {
     await loadDashboardData();
     document.getElementById('login-page').style.display = 'none';
     document.getElementById('admin-dashboard').style.display = 'block';
-    // the count of incidents that need a look, next to Incidents in the sidebar (incidents.js)
+    // the count of incidents that need a look, next to Maintenance & Diagnostics in the sidebar (incidents.js)
     if (typeof refreshIncidentsBadge === 'function') refreshIncidentsBadge(true);
-    // the visitor path status in the header (maintenance.js)
-    if (typeof refreshMaintenanceDot === 'function') refreshMaintenanceDot(true);
+    // the visitor path status in the header (maintenance.js); an open fault opens Maintenance instead of the Dashboard
+    if (typeof refreshMaintenanceDot === 'function') refreshMaintenanceDot(true, 'sign-in');
     openAdminLinkTarget();
 }
 
