@@ -425,7 +425,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 // Both stores: insert(incident) -> id, update(id, fields) -> boolean, get(id), list({ status: 'open' | 'resolved' | 'all',
 // limit }), listOpen(), findResolvedSince(fingerprint, sinceMs), listQuiet(sinceMs) (resolved false alarms seen since,
 // newest first), addEvent(id, type, detail, at) -> id, events(id),
-// examples(detector, limit, exceptId) (resolved, marked correct, newest first), latestEvents(ids, type) -> { id: event },
+// examples(detector, limit, exceptId) (resolved, no verdict or Correct, newest first: since 7 Dec 2026 the page only
+// offers False alarm, so "not marked wrong" stands in for Correct), latestEvents(ids, type) -> { id: event },
 // verdicts(detector, sinceMs) -> [{ verdict, verdict_at }] newest first, deleteByFingerprintPrefix(prefix) -> count,
 // countByFingerprintPrefix(prefix) -> count, prune(beforeMs) -> count. Test incidents (fingerprint "test:...", or the
 // detector 'test' of before 17 Nov 2026) never count for examples() and verdicts(), so they never teach the advisor or tune a detector. Dates in can be Dates or ISO strings; dates out are ISO strings; evidence and detail are objects.
@@ -490,7 +491,7 @@ function memoryStore() {
             return events.filter((event) => event.incident_id === idOf(id)).sort((a, b) => ms(a.at) - ms(b.at) || a.id - b.id).map(copy);
         },
         async examples(detector, limit = 3, exceptId = null) {
-            return incidents.filter((row) => row.detector === detector && row.verdict === 'correct' && row.status === 'resolved' && row.id !== idOf(exceptId) && !isTest(row))
+            return incidents.filter((row) => row.detector === detector && (row.verdict === null || row.verdict === 'correct') && row.status === 'resolved' && row.id !== idOf(exceptId) && !isTest(row))
                 .sort(byResolved).slice(0, limit).map(copy);
         },
         async verdicts(detector, sinceMs) {
@@ -607,7 +608,7 @@ function sqlStore(db) {
             return (await all('SELECT id, incident_id, at, type, detail FROM incident_events WHERE incident_id = ? ORDER BY at ASC, id ASC', [incidentId])).map(fromEvent);
         },
         async examples(detector, limit = 3, exceptId = null) {
-            const rows = await all("SELECT * FROM incidents WHERE detector = ? AND verdict = 'correct' AND status = 'resolved' AND id <> ? AND fingerprint NOT LIKE ? ORDER BY resolved_at DESC, id DESC LIMIT ?",
+            const rows = await all("SELECT * FROM incidents WHERE detector = ? AND (verdict IS NULL OR verdict = 'correct') AND status = 'resolved' AND id <> ? AND fingerprint NOT LIKE ? ORDER BY resolved_at DESC, id DESC LIMIT ?",
                 [String(detector || ''), idOf(exceptId) || 0, `${TEST_PREFIX}%`, Math.max(1, Math.min(10, Number(limit) || 3))]);
             return rows.map(fromRow);
         },
