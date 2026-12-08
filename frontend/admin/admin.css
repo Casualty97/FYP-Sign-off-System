@@ -10520,6 +10520,11 @@ html[data-theme="dark"] .mt-twin {
 .mt-key[data-c="amber"] { --c: var(--tw-amber); }
 .mt-key[data-c="red"] { --c: var(--tw-red); }
 .mt-key[data-c="cut"] i { background: repeating-linear-gradient(90deg, var(--tw-red) 0 4px, transparent 4px 7px); }
+.mt-key[data-c="dot"] i { width: 7px; height: 7px; border-radius: 50%; background: var(--tw-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tw-ink) 18%, transparent); }
+/* the chip of a new feedback dot: it takes the pointer (the other labels let it through to the 3D view) and a click
+   opens that feedback's journey */
+.mt-twin .lab.sig { pointer-events: auto; cursor: pointer; z-index: 3; }
+.mt-twin .lab.sig:hover { border-color: color-mix(in srgb, var(--c) 60%, transparent); }
 .mt-twin-note { margin: 4px 0 0; font-size: 11.5px; line-height: 1.32; color: var(--wg-soft); }
 
 /* the side: the disk prediction, then what the kiosk did by itself */

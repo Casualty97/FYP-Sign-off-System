@@ -13,7 +13,7 @@ const labelsEl = $('mt-twin-labels');
 const KEYS = {
     green: '--tw-green', red: '--tw-red', amber: '--tw-amber', graphite: '--tw-graphite',
     glass: '--tw-glass', plate: '--tw-plate', rail: '--tw-rail-line', edge: '--tw-edge3d', screen: '--tw-screen-body', dot: '--tw-dot', soft: '--tw-soft',
-    card: '--tw-card-solid', cpu: '--tw-hw-cpu', mem: '--tw-hw-mem', gpu: '--tw-hw-gpu', disk: '--tw-hw-disk'
+    card: '--tw-card-solid', cpu: '--tw-hw-cpu', mem: '--tw-hw-mem', gpu: '--tw-hw-gpu', disk: '--tw-hw-disk', ink: '--tw-ink'
 };
 const P = {};
 // the colours live on the stage, so they follow the admin theme
@@ -811,6 +811,8 @@ function layout() {
         L.line.setAttribute('x2', ex.toFixed(1));
         L.line.setAttribute('y2', ey.toFixed(1));
     }
+    // the feedback chips keep off the labels, so they move when a label moves
+    placeDots();
 }
 let dq = 0;
 function queueLayout() { sizesDirty = true; if (!dq) dq = setTimeout(() => { dq = 0; layout(); }, 0); }
@@ -933,6 +935,254 @@ function refreshTheme() {
     for (const r of redraws) r();
     applyLights();
     for (const id of STATUS_IDS) setStatus(id, PARTS[id].status);
+    recolourDots();
+    invalidate();
+}
+
+// New feedback: a dot from the server that took it to the database, with a chip that names each step and its real time
+// (the steps come from maintenanceTwinPlan.signoffs). The three dots are made once and reused. Each run of a dot has a
+// number; hiding the view, or a newer dot in the same slot, changes it, so the older run stops at its next step and its
+// animation stops writing to the dot at once.
+const DOT_LIFT = 0.16;
+const DOT_HOLD_MS = 4000;     // the end chip stays this long, and longer while the pointer is on it
+const DOT_HALO = 0.4;
+const DOT_ROUTE = { admin: 'adminDb', kiosk: 'kioskDb' };
+const DOT_KEY = { ok: 'green', warn: 'amber', bad: 'red', off: 'graphite' };
+const DOTS = [];
+const _d = new THREE.Vector3();
+const dotMat = (map, opacity) => new THREE.SpriteMaterial({ map, transparent: true, opacity, depthTest: false, depthWrite: false });
+for (let i = 0; i < 3; i++) {
+    const halo = new THREE.Sprite(dotMat(GLOW, DOT_HALO));
+    const core = new THREE.Sprite(dotMat(SOFT, 1));
+    halo.renderOrder = 30;
+    core.renderOrder = 31;
+    const g = new THREE.Group();
+    g.add(halo, core);
+    g.visible = false;
+    scene.add(g);
+    const chip = document.createElement('div');
+    chip.className = 'lab sig';
+    chip.hidden = true;
+    // the rows of the Recent feedback card open the same journey from the keyboard
+    chip.setAttribute('aria-hidden', 'true');
+    const b = document.createElement('b');
+    const text = document.createElement('span');
+    text.className = 'tt';
+    b.append(document.createElement('i'), text);
+    chip.append(b);
+    labelsEl.appendChild(chip);
+    const d = { g, halo, core, chip, text, run: 0, since: null, tone: '', hover: false, moving: false, id: '', pick: null, w: 0, h: 0, l: null, t: null };
+    chip.addEventListener('click', () => { if (d.id && d.pick) d.pick(d.id); });
+    chip.addEventListener('pointerenter', () => { d.hover = true; });
+    chip.addEventListener('pointerleave', () => { d.hover = false; placeDots(); });
+    DOTS.push(d);
+}
+// a dot is for what happens while someone watches: with the tab hidden its run would only pause, then finish an old
+// replay later, so the dots go at once
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearDots(); });
+function dotTone(d, tone) {
+    const key = DOT_KEY[tone] || 'ink';
+    d.core.material.color.set(P[key]);
+    d.halo.material.color.set(P[key]);
+    d.chip.dataset.s = tone || '';
+    d.chip.style.setProperty('--c', 'var(--tw-' + key + ')');
+    d.tone = tone;
+    invalidate();
+}
+function recolourDots() { for (const d of DOTS) if (d.since !== null) dotTone(d, d.tone); }
+// a chip sits next to its dot and always inside the stage. While its dot runs, the chip rides straight above it. While
+// its dot rests (waiting, or at its end) the chip takes the nearest free place within reach: above, beside or below
+// the dot, moved on past any label or chip in the way. A place is free when it covers no part label, not the card title
+// and no chip placed before it, so a held chip does not hide the state of a part. A place that also keeps off the other
+// parts comes first, so a "Daily limit" chip is not drawn on the database it never reached, but only while every chip
+// still finds a free place that way, because the labels show the state and the parts do not. When nothing within
+// reach is free, the chip takes the place beside its dot that covers the least of the labels, rather than drift away
+// from its dot. A chip under the pointer stays where it is, so a click does not miss.
+const DOT_REACH = 96;
+function placeDots() {
+    const live = DOTS.filter((d) => d.since !== null && !d.chip.hidden).sort((a, b) => (b.hover - a.hover) || (a.since - b.since));
+    if (!live.length) return;
+    const signs = [...LABELS.values()].filter((L) => L.on && L.box).map((L) => L.box);
+    if (avoidEl) {
+        const sr = stage.getBoundingClientRect(), r = avoidEl.getBoundingClientRect();
+        if (r.width) signs.push({ l: r.left - sr.left, t: r.top - sr.top, r: r.right - sr.left, b: r.bottom - sr.top });
+    }
+    let parts = null;
+    // in the way means closer than 3 px, and a move leaves 4 px, so rounding never finds the same box again
+    const meets = (list, l, t, w, h) => list.find((p) => l < p.r + 3 && p.l < l + w + 3 && t < p.b + 3 && p.t < t + h + 3);
+    const under = (l, t, w, h) => signs.reduce((s, p) => s + Math.max(0, Math.min(l + w, p.r) - Math.max(l, p.l)) * Math.max(0, Math.min(t + h, p.b) - Math.max(t, p.t)), 0);
+    // the closest place within reach of the dot at x, y that meets nothing in the list, on a 4 px grid; null when there
+    // is none. Only used when the 12 places all fail, so a chip covers a label only when no room is left within reach.
+    // Like the 12 places it stays 14 px from the dot, so the chip never hides its own dot
+    const nearestFree = (x, y, w, h, list) => {
+        let best = null;
+        for (let t = Math.max(4, y - DOT_REACH - h); t <= Math.min(H - h - 4, y + DOT_REACH); t += 4) {
+            for (let l = Math.max(4, x - DOT_REACH - w); l <= Math.min(W - w - 4, x + DOT_REACH); l += 4) {
+                const far = Math.hypot(Math.max(l - x, 0, x - l - w), Math.max(t - y, 0, y - t - h));
+                if (far < 14 || far > DOT_REACH || (best && far >= best.far) || meets(list, l, t, w, h)) continue;
+                best = { l, t, far };
+            }
+        }
+        return best;
+    };
+    // lays out every chip in turn; with keepOff a resting chip first looks for a free place off the other parts too.
+    // free turns false when a resting chip finds no free place within reach
+    const lay = (keepOff) => {
+        const chips = [];
+        let free = true;
+        for (const d of live) {
+            let { l, t } = d;
+            if (!d.hover || l === null) {
+                _d.copy(d.g.position).project(camera);
+                const x = (_d.x + 1) / 2 * W, y = (1 - _d.y) / 2 * H, w = d.w, h = d.h;
+                // a place on one side of the dot, slid along by s, moved on past everything in the list; null when it
+                // leaves the stage. far is the gap between the dot and the nearest edge of the chip
+                const spot = (dir, s, list) => {
+                    const side = dir === 'right' || dir === 'left';
+                    let sl = dir === 'right' ? x + 14 : dir === 'left' ? x - w - 14 : Math.max(4, Math.min(x - w / 2 + s, W - w - 4));
+                    let st = dir === 'up' ? y - h - 14 : dir === 'down' ? y + 14 : y - h / 2, p, n = list.length + 1;
+                    while ((p = meets(list, sl, st, w, h)) && n-- > 0) {
+                        if (dir === 'up') st = p.t - h - 4;
+                        else if (dir === 'down') st = p.b + 4;
+                        else if (dir === 'right') sl = p.r + 4;
+                        else sl = p.l - w - 4;
+                    }
+                    if (p || st < 4 || st > H - h - 4 || (side && (sl < 4 || sl > W - w - 4))) return null;
+                    return { l: sl, t: st, far: Math.hypot(Math.max(sl - x, 0, x - sl - w), Math.max(st - y, 0, y - st - h)) };
+                };
+                const tries = [['up', 0], ['up', w / 2], ['up', -w / 2], ['right', 0], ['left', 0], ['down', 0], ['down', w / 2], ['down', -w / 2], ['up', w], ['up', -w], ['down', w], ['down', -w]];
+                let at = null;
+                if (d.moving) at = spot('up', 0, chips) || spot('down', 0, chips);
+                else {
+                    const all = chips.concat(signs);
+                    const lists = [all];
+                    if (keepOff) {
+                        parts = parts || Object.values(partRects());
+                        lists.unshift(all.concat(parts.filter((p) => x < p.l || x > p.r || y < p.t || y > p.b)));
+                    }
+                    for (const list of lists) {
+                        for (const [dir, s] of tries) {
+                            const c = spot(dir, s, list);
+                            if (c && c.far <= DOT_REACH && (!at || c.far < at.far)) at = c;
+                        }
+                        if (at) break;
+                    }
+                    if (!at) at = nearestFree(x, y, w, h, all);
+                    if (!at) {
+                        free = false;
+                        let least = Infinity;
+                        for (const [dir, s] of tries) {
+                            const c = spot(dir, s, chips);
+                            const u = c && c.far <= DOT_REACH ? under(c.l, c.t, w, h) : Infinity;
+                            if (u < least) { least = u; at = c; }
+                        }
+                    }
+                }
+                at = at || { l: Math.max(4, Math.min(x - w / 2, W - w - 4)), t: Math.max(4, Math.min(y - h - 14, H - h - 4)) };
+                l = at.l;
+                t = at.t;
+            }
+            chips.push({ l, t, r: l + d.w, b: t + d.h });
+        }
+        return { chips, free };
+    };
+    let res = lay(true);
+    if (!res.free) res = lay(false);
+    live.forEach((d, i) => {
+        const c = res.chips[i];
+        d.l = c.l;
+        d.t = c.t;
+        d.chip.style.translate = Math.round(c.l) + 'px ' + Math.round(c.t) + 'px';
+    });
+}
+function dotText(d, text) {
+    d.text.textContent = text;
+    d.chip.hidden = false;
+    d.w = d.chip.offsetWidth;
+    d.h = d.chip.offsetHeight;
+    placeDots();
+}
+function dotOff(d) {
+    d.run++;
+    d.since = null;
+    d.id = '';
+    d.pick = null;
+    d.hover = false;
+    d.moving = false;
+    d.l = null;
+    d.t = null;
+    d.g.visible = false;
+    d.chip.hidden = true;
+    d.chip.style.opacity = '';
+}
+function clearDots() {
+    const any = DOTS.some((d) => d.since !== null);
+    DOTS.forEach(dotOff);
+    if (any) invalidate();
+}
+const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+// the start time of the dot in each slot, or null for a free slot
+export function dotsBusy() { return DOTS.map((d) => d.since); }
+// where each shown dot sits on the stage now and how strongly its core shows (null for a slot with no dot in view), so
+// a check can tell which part a dot is at, how far its chip is from it and whether it faded
+export function dotSpots() {
+    return DOTS.map((d) => {
+        if (d.since === null || !d.g.visible) return null;
+        const [x, y] = toPx(d.g.position);
+        return { x, y, a: d.core.material.opacity };
+    });
+}
+export function pulse(plans, onPick) {
+    if (!shown || document.hidden || !Array.isArray(plans)) return;
+    for (const p of plans) {
+        const d = DOTS[p.slot];
+        const pts = LINKS[DOT_ROUTE[p.from]];
+        if (!d || !pts) continue;
+        dotOff(d);
+        d.since = performance.now() + p.delay;
+        playDot(d, d.run, p, pts, onPick);
+    }
+}
+async function playDot(d, run, p, pts, onPick) {
+    const on = () => d.run === run;
+    if (p.delay) await wait(p.delay);
+    if (!on()) return;
+    const len = pts.slice(1).reduce((s, [x, z], i) => s + Math.hypot(x - pts[i][0], z - pts[i][1]), 0);
+    d.id = p.id;
+    d.pick = onPick;
+    d.g.position.copy(pointAt(pts, 0, DOT_LIFT));
+    d.g.scale.setScalar(1);
+    d.halo.scale.setScalar(0.95);
+    d.core.scale.setScalar(0.34);
+    d.core.material.opacity = 1;
+    d.halo.material.opacity = DOT_HALO;
+    d.g.visible = true;
+    dotTone(d, '');
+    if (calm()) {
+        // reduced motion: only where it ended, for the same time
+        if (p.end.at === 'db') d.g.position.copy(pointAt(pts, len, DOT_LIFT));
+    } else {
+        dotText(d, 'New feedback');
+        await tween(350, (e) => { if (!on()) return; d.g.scale.setScalar(Math.max(0.01, e)); d.chip.style.opacity = String(e); });
+        for (const s of p.steps) {
+            if (!on()) return;
+            d.moving = !!s.move;
+            dotText(d, s.text);
+            if (s.move) await tween(s.ms, (e) => { if (!on()) return; d.g.position.copy(pointAt(pts, e * len, DOT_LIFT)); placeDots(); });
+            else await wait(s.ms);
+        }
+        if (!on()) return;
+        d.moving = false;
+    }
+    dotTone(d, p.end.tone);
+    dotText(d, p.end.text);
+    d.chip.style.opacity = '';
+    await wait(DOT_HOLD_MS);
+    while (on() && d.hover) await wait(250);
+    if (!on()) return;
+    await tween(400, (e) => { if (!on()) return; d.core.material.opacity = 1 - e; d.halo.material.opacity = DOT_HALO * (1 - e); d.chip.style.opacity = String(1 - e); });
+    if (!on()) return;
+    dotOff(d);
     invalidate();
 }
 
@@ -1145,6 +1395,7 @@ export function show() {
 // nothing is drawn while the flat map is shown; a turned view and a running change jump to their end
 export function hide() {
     shown = false;
+    clearDots();
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     lastT = 0;
