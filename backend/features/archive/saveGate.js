@@ -20,6 +20,8 @@ const KIOSK_BUSY_MESSAGE = 'Visitors kept submitting at the kiosk while the arch
 // queries waiting on those locks must never leave it without a connection. Loaded on first use, so the logic below
 // can be tested without a database.
 const query = async (sql, params) => (await require('../../core/db').sidePool('visitor-save-gate', 3).promise().query(sql, params))[0];
+// the live twin's trace of the feedback submission being saved (backend/features/trace/submissionTrace.js)
+const traceContext = require('../../core/traceContext');
 
 const sqlStore = {
     async add(holder, ttlMs) {
@@ -69,6 +71,9 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
     // Kiosk side: await it before the save, then call the returned function once the save is done or has failed.
     // Never throws: when the gate is unavailable the save simply goes ahead.
     async function enterSave() {
+        // the submission left the line of saves (it is saved here, one at a time) and now asks the gate
+        const trace = traceContext.current();
+        traceContext.note(trace, 'line_left');
         let id = null;
         let stopRenewing = () => {};
         try {
@@ -79,10 +84,13 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
         } catch (error) {
             reportOnce(error);
         }
+        traceContext.note(trace, 'gate_passed');
         let released = false;
         return () => {
-            if (released || id === null) return;
+            if (released) return;
             released = true;
+            traceContext.note(trace, 'released');
+            if (id === null) return;
             stopRenewing();
             Promise.resolve().then(() => store.remove(id)).catch(reportOnce);
         };
