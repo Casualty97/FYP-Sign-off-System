@@ -8475,7 +8475,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .nav-search-empty[hidden] { display: none; }
 
 @media (max-width: 1024px) {
-    .sidebar { position: static; align-self: stretch; width: auto; max-height: none; margin: 14px 14px 0; }
+    /* above the page the sidebar never scrolls on its own, so the mouse wheel over it has to scroll the page */
+    .sidebar { position: static; align-self: stretch; width: auto; max-height: none; margin: 14px 14px 0; overscroll-behavior: auto; }
 }
 /* a phone: the name and role leave the top bar (the avatar stays), so Logout fits inside the window */
 @media (max-width: 520px) {
