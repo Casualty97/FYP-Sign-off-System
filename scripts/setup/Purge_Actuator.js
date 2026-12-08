@@ -50,11 +50,16 @@ const mysql = require('mysql2');
 const readline = require('readline');
 
 // Database connection instance using environment variables
+// <Jun Kai start>
+// mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
+const { isLocalDbHost } = require('../../backend/core/dbHost');
+// <Jun Kai end>
 const db = mysql.createConnection({
     host: process.env.DB_HOST || 'localhost',
     user: process.env.DB_USER || 'kiosk_user',
     password: process.env.DB_PASSWORD || 'kiosk123',
-    database: process.env.DB_NAME || 'dp_kiosk_db'
+    database: process.env.DB_NAME || 'dp_kiosk_db',
+    allowPublicKeyRetrieval: isLocalDbHost(process.env.DB_HOST) // <Jun Kai/>
 });
 
 // Readline interface instance for user input
