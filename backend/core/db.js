@@ -46,6 +46,9 @@ const POOL_OPTIONS = {
     timezone: 'Z' // matches the UTC session below, so JS Dates round-trip as the right instant
 // <Jun Kai start>
 };
+// mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (dbHost.js)
+const { isLocalDbHost } = require('./dbHost');
+POOL_OPTIONS.allowPublicKeyRetrieval = isLocalDbHost(POOL_OPTIONS.host);
 const pool = mysql.createPool(POOL_OPTIONS);
 // <Jun Kai end>
 

@@ -14,13 +14,18 @@ const DB = process.env.DB_NAME || 'dp_kiosk_db';
 const USER = process.env.DB_USER || 'kiosk_user';
 const PASS = process.env.DB_PASSWORD || 'kiosk123';
 const HOST = process.env.DB_HOST || '127.0.0.1';
+// <Jun Kai start>
+// mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
+const { isLocalDbHost } = require('../backend/core/dbHost');
+const KEY_OPTION = { allowPublicKeyRetrieval: isLocalDbHost(HOST) };
+// <Jun Kai end>
 
 // The admin account differs per runner image (ankane/setup-mysql: root on Windows/Mac, runner on Linux).
 async function connectAsAdmin() {
   const candidates = [process.env.MYSQL_ROOT_USER, 'root', 'runner', 'ODBC'].filter(Boolean);
   let lastError;
   for (const user of candidates) {
-    try { return await mysql.createConnection({ host: HOST, user, password: rootPassword, multipleStatements: true }); }
+    try { return await mysql.createConnection({ host: HOST, user, password: rootPassword, multipleStatements: true, ...KEY_OPTION }); } // <Jun Kai/>
     catch (e) { lastError = e; }
   }
   throw new Error(`could not connect as any of ${candidates.join(', ')}: ${lastError && lastError.message}`);
@@ -37,7 +42,7 @@ async function connectAsAdmin() {
   await root.end();
 
   const schema = fs.readFileSync(path.join(ROOT, 'database', 'schema.sql'), 'utf8');
-  const conn = await mysql.createConnection({ host: HOST, user: USER, password: PASS, database: DB, multipleStatements: true });
+  const conn = await mysql.createConnection({ host: HOST, user: USER, password: PASS, database: DB, multipleStatements: true, ...KEY_OPTION }); // <Jun Kai/>
   for (const pass of [1, 2]) {
     await conn.query(schema);
     console.log(`schema.sql applied (pass ${pass})`);

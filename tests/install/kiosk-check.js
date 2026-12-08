@@ -8,6 +8,8 @@
 const https = require('https');
 const path = require('path');
 const fs = require('fs');
+// from this repo, not the installed copy: an older installed version has no dbHost.js
+const { isLocalDbHost } = require('../../backend/core/dbHost');
 
 function login(port, username, envName) {
     const body = JSON.stringify({ username, password: process.env[envName] || '' });
@@ -56,7 +58,7 @@ async function marker(action, appDir) {
         const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
         if (m) env[m[1]] = m[2].trim().replace(/^(['"])(.*)\1$/, '$2');
     }
-    const conn = await mysql.createConnection({ host: env.DB_HOST, port: Number(env.DB_PORT), user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME });
+    const conn = await mysql.createConnection({ host: env.DB_HOST, port: Number(env.DB_PORT), user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME, allowPublicKeyRetrieval: isLocalDbHost(env.DB_HOST) });
     try {
         if (action === 'add') {
             await conn.query("INSERT INTO users (name, visit_count, last_visit) VALUES ('CI marker', 1, CURRENT_TIMESTAMP)");
