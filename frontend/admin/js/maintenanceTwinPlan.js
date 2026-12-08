@@ -137,6 +137,57 @@ const maintenanceTwinPlan = (() => {
         return { parts, cut: kioskBad };
     }
 
-    return { model, ago, WALL_AWAY_MS };
+    // New feedback is drawn as a dot that runs from the server that took it to the database. The server writes the
+    // timing row after it has answered the visitor's screen, so a dot always replays what already happened. It is drawn
+    // slower than real so the eye can follow it, and its chip keeps the real time of each step. The first time the
+    // server knows of a submission is when it arrives, so a dot starts at the server and never at a tablet.
+    const DOTS = 3;              // dots on screen at once
+    const DOT_GAP_MS = 400;      // between the dots of one batch
+    const DOT_FRESH_MS = 60000;  // older feedback is not replayed, for example a list that comes back after a failed load
+    const WAIT_MIN_MS = 20;      // a wait shorter than this is not drawn, so a quiet server shows no waits
+    const SLOWER = 8;            // a step is drawn this many times slower than real, inside the limits of its kind
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    const END_TONE = { ok: 'ok', person: 'warn', bad: 'bad' };
+
+    // The steps of one dot. item.stages holds the line, the gate and the save, each as { ms, text }, and item.end how it
+    // ended ({ kind, saved, text } from the journey). Only a save that went through runs to the database.
+    function dotRun(item) {
+        const stages = Array.isArray(item.stages) ? item.stages : [];
+        const ms = (s) => (s && Number.isFinite(s.ms) && s.ms >= 0 ? s.ms : null);
+        const end = item.end || {};
+        const save = stages[2];
+        const toDb = end.saved === true && ms(save) !== null;
+        const steps = [];
+        const wait = (s) => { if (ms(s) !== null && ms(s) >= WAIT_MIN_MS) steps.push({ move: false, ms: clamp(ms(s) * SLOWER, 450, 2000), text: s.text }); };
+        stages.slice(0, 2).forEach(wait);
+        if (toDb) steps.push({ move: true, ms: clamp(ms(save) * SLOWER, 900, 2600), text: save.text });
+        else wait(save);
+        return {
+            id: String(item.id),
+            from: item.server === 'kiosk' ? 'kiosk' : 'admin',
+            steps,
+            end: { at: toDb ? 'db' : 'server', tone: END_TONE[end.kind] || 'off', text: end.text || 'Not known' }
+        };
+    }
+
+    // Which slot each new dot takes: a free one first, then the one whose dot started longest ago (that dot ends at
+    // once). busy holds the start time of the dot in each slot, or null for a free slot.
+    function dotSlots(busy, n) {
+        const key = (i) => (Number.isFinite(busy[i]) ? busy[i] : -Infinity);
+        return [...Array(DOTS).keys()].sort((a, b) => key(a) - key(b) || a - b).slice(0, Math.min(n, DOTS));
+    }
+
+    // the dots for the feedback that just arrived: only what arrived in the last minute by the server's clock, and at
+    // most the newest three, played oldest first
+    function signoffs(items, { now, busy = [] } = {}) {
+        const recent = (Array.isArray(items) ? items : [])
+            .filter((it) => it && Number.isFinite(it.receivedAt) && Math.abs(now - it.receivedAt) <= DOT_FRESH_MS)
+            .sort((a, b) => a.receivedAt - b.receivedAt)
+            .slice(-DOTS);
+        const slots = dotSlots(Array.isArray(busy) ? busy : [], recent.length);
+        return recent.map((it, i) => Object.assign(dotRun(it), { slot: slots[i], delay: i * DOT_GAP_MS }));
+    }
+
+    return { model, ago, signoffs, WALL_AWAY_MS };
 })();
 // <Jun Kai end>
