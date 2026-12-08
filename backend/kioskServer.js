@@ -261,6 +261,7 @@ setTreeDatabase(db);
 
 app.use('/api/health', require('./features/health/publicRoutes')); // tablet heartbeats
 app.use('/api/feedback', require('./features/trace/submissionTrace').watchSubmissions('kiosk')); // <Jun Kai/> live twin timing
+require('./features/trace/wallWatch').watch(); // <Jun Kai/> the wall screens load their leaves from this server
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/pledgeboard', pledgeboardRoutes);
 app.use('/api/pulse', pulseRoutes);
