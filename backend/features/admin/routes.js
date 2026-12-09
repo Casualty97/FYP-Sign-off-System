@@ -7817,6 +7817,8 @@ const { readSchedulesConfig, writeSchedulesConfig, readModeConfig, writeModeConf
 // The rules live in features/serverControl/policies.js.
 const schedulePolicies = require('../serverControl/policies');
 const kioskOpenState = require('../serverControl/openState'); // whether the kiosk page is open now (Close kiosk, policies)
+// every save below is recorded before and after, so Maintenance & Diagnostics can undo a save that closed the kiosk
+router.use('/server-schedules', require('../serverControl/policyChanges').middleware);
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
