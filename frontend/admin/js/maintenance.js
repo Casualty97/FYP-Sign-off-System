@@ -403,6 +403,9 @@ function mtHasWebGL() {
     }
 }
 
+// the 3D view's part names against the map's box names
+const MT_TWIN_PART = { admin: 'admin', kiosk: 'kiosk', db: 'database', ai: 'ai', archive: 'archive', hw: 'pc', tree: 'tree', pledge: 'pledge', email: 'email' };
+
 async function mtTwinLoad() {
     if (!mtHasWebGL()) return mtTwinFail('The live twin needs 3D graphics (WebGL), and this browser has them switched off. The map shows the same parts.');
     let m;
@@ -424,6 +427,11 @@ async function mtTwinLoad() {
     mtQ('.mt-twin-wait', stage).hidden = true;
     // the labels keep out from under the "Drag to turn." note in the top right corner of the stage
     m.setAvoid(mt.el.turn);
+    // a click on a part in the 3D view opens the same card as its box on the map
+    m.setPick((id) => {
+        const node = MT_TWIN_PART[id] || (/^t\d$/.test(id) ? 'tablets' : null);
+        if (node && typeof miShowPart === 'function') miShowPart(node);
+    });
     m.setBars(mt.bars || null, 0);
     mtTwinRepaint();
     // the graphics card can drop the 3D view (a driver update, too many tabs), so the map takes over until a reload

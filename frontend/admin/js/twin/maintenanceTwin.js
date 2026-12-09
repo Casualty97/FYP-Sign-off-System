@@ -1523,6 +1523,47 @@ function easeBack() {
 controls.addEventListener('start', () => { cancelAnimationFrame(easeRaf); easeRaf = 0; });
 controls.addEventListener('end', easeBack);
 
+// A click on a part or on its label (not a drag, which turns the view) asks the page to show that part's card, the same
+// as a box on the map. The labels stay see-through to the pointer, so a drag that starts on a label still turns the view;
+// the click is matched to a label by its box instead.
+let pickFn = null;
+export function setPick(fn) { pickFn = typeof fn === 'function' ? fn : null; }
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+export function partAt(x, y) {
+    // a label is drawn over the scene and can sit in front of another part, so the labels go first
+    for (const L of LABELS.values()) {
+        if (!L.on || L.el.hidden) continue;
+        const r = L.el.getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return L.key;
+    }
+    const r = canvas.getBoundingClientRect();
+    if (!r.width || !r.height || x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+    ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const groups = new Map(Object.values(PARTS).map((p) => [p.g, p.id]));
+    const hit = ray.intersectObjects([...groups.keys()], true)[0];
+    for (let o = hit && hit.object; o; o = o.parent) if (groups.has(o)) return groups.get(o);
+    return null;
+}
+let pressed = null;
+canvas.addEventListener('pointerdown', (e) => { pressed = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null; });
+canvas.addEventListener('pointerup', (e) => {
+    const p = pressed;
+    pressed = null;
+    if (!p || !pickFn || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5 || performance.now() - p.t > 700) return;
+    const id = partAt(e.clientX, e.clientY);
+    if (id) pickFn(id);
+});
+// the pointer shows a hand over anything that opens a card, checked once a frame at most
+let hoverRaf = 0, hoverX = 0, hoverY = 0;
+canvas.addEventListener('pointermove', (e) => {
+    if (e.buttons || !pickFn || e.pointerType === 'touch') return;
+    hoverX = e.clientX; hoverY = e.clientY;
+    if (hoverRaf) return;
+    hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; canvas.style.cursor = partAt(hoverX, hoverY) ? 'pointer' : ''; });
+});
+canvas.addEventListener('pointerleave', () => { canvas.style.cursor = ''; });
+
 
 // boot: every part stays grey until the first paint brings the real states
 buildParts();
