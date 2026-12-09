@@ -50,7 +50,7 @@ const INCIDENT_MODE_SENTENCE = {
     auto: 'Runs by itself as soon as the incident opens, at most once every 10 minutes, and never while the policies keep the kiosk off.'
 };
 const INCIDENT_RANK = { critical: 0, warn: 1, info: 2 };
-const INCIDENT_FIELD_ID = { enabled: 'incidents-enabled', learnFromVerdicts: 'incidents-learn', offerFixes: 'incidents-offer-fixes', quietHours: 'incidents-quiet', intervalSeconds: 'incidents-interval', retentionDays: 'incidents-retention', keepIncidentsDays: 'incidents-keep', clearAfterMinutes: 'incidents-clear-after', cooldownMinutes: 'incidents-cooldown', healthEverySeconds: 'incidents-health-every', pathCheckEverySeconds: 'incidents-path-every', fixDelayMinutes: 'incidents-fix-delay', learnStreak: 'incidents-learn-streak', learnMaxSteps: 'incidents-learn-steps', learnWindowDays: 'incidents-learn-window' };
+const INCIDENT_FIELD_ID = { enabled: 'incidents-enabled', learnFromVerdicts: 'incidents-learn', offerFixes: 'incidents-offer-fixes', faultEmails: 'incidents-fault-emails', quietHours: 'incidents-quiet', intervalSeconds: 'incidents-interval', retentionDays: 'incidents-retention', keepIncidentsDays: 'incidents-keep', clearAfterMinutes: 'incidents-clear-after', cooldownMinutes: 'incidents-cooldown', healthEverySeconds: 'incidents-health-every', pathCheckEverySeconds: 'incidents-path-every', fixDelayMinutes: 'incidents-fix-delay', learnStreak: 'incidents-learn-streak', learnMaxSteps: 'incidents-learn-steps', learnWindowDays: 'incidents-learn-window' };
 // the Advanced fold: [settings key, its list, how a value reads when it is not one of the list's choices]
 const INCIDENT_ADVANCED = [
     ['clearAfterMinutes', 'incidents-clear-after', (v) => incidentWait(v)],
@@ -971,6 +971,7 @@ async function fillIncidentSettings() {
         document.getElementById('incidents-enabled').checked = settings.enabled !== false;
         document.getElementById('incidents-learn').checked = settings.learnFromVerdicts !== false;
         document.getElementById('incidents-offer-fixes').checked = settings.offerFixes !== false;
+        document.getElementById('incidents-fault-emails').checked = settings.faultEmails === true;
         document.getElementById('incidents-quiet').checked = settings.quietHours !== false;
         document.getElementById('incidents-advisor').checked = !settings.advisor || settings.advisor.enabled !== false;
         await incidentsLoadAiAll(); // <Jun Kai/> the switch for all AI features (AI Settings page)
@@ -1141,6 +1142,7 @@ function readIncidentSettings() {
         enabled: checked('incidents-enabled'),
         learnFromVerdicts: checked('incidents-learn'),
         offerFixes: checked('incidents-offer-fixes'),
+        faultEmails: checked('incidents-fault-emails'),
         fixes,
         detectors,
         advisor: { enabled: checked('incidents-advisor'), model: (document.getElementById('incidents-advisor-model') || {}).value || 'qwen2.5:3b' },
