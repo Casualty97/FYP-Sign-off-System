@@ -1160,14 +1160,15 @@ function trailOff(d) {
     for (const m of d.trail) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
     d.trail = null;
 }
-// a chip sits next to its dot and always inside the stage. While its dot runs, the chip rides straight above it. While
+// a chip sits next to its dot and always inside the stage. While its dot runs, the chip rides straight above it, or
+// below it when other running chips would push it out of reach. While
 // its dot rests (waiting, or at its end) the chip takes the nearest free place within reach: above, beside or below
 // the dot, moved on past any label or chip in the way. A place is free when it covers no part label, not the card title
 // and no chip placed before it, so a held chip does not hide the state of a part. A place that also keeps off the other
 // parts comes first, so a "Daily limit" chip is not drawn on the database it never reached, but only while every chip
 // still finds a free place that way, because the labels show the state and the parts do not. When nothing within
 // reach is free, the chip takes the place beside its dot that covers the least of the labels, rather than drift away
-// from its dot. A chip under the pointer stays where it is, so a click does not miss.
+// from its dot. A chip under the pointer stays where it is, so a click does not miss, until a label moves under it.
 const DOT_REACH = 96;
 function placeDots() {
     const live = DOTS.filter((d) => d.since !== null && !d.chip.hidden).sort((a, b) => (b.hover - a.hover) || (a.since - b.since));
@@ -1179,17 +1180,19 @@ function placeDots() {
     }
     let parts = null;
     // in the way means closer than 3 px, and a move leaves 4 px, so rounding never finds the same box again
-    const meets = (list, l, t, w, h) => list.find((p) => l < p.r + 3 && p.l < l + w + 3 && t < p.b + 3 && p.t < t + h + 3);
+    const meets = (list, l, t, w, h, gap = 3) => list.find((p) => l < p.r + gap && p.l < l + w + gap && t < p.b + gap && p.t < t + h + gap);
     const under = (l, t, w, h) => signs.reduce((s, p) => s + Math.max(0, Math.min(l + w, p.r) - Math.max(l, p.l)) * Math.max(0, Math.min(t + h, p.b) - Math.max(t, p.t)), 0);
-    // the closest place within reach of the dot at x, y that meets nothing in the list, on a 4 px grid; null when there
+    // the closest place within reach of the dot at x, y that meets nothing in the list, on a 4 px grid (2 px with no gap); null when there
     // is none. Only used when the 12 places all fail, so a chip covers a label only when no room is left within reach.
-    // Like the 12 places it stays 14 px from the dot, so the chip never hides its own dot
-    const nearestFree = (x, y, w, h, list) => {
+    // Like the 12 places it stays 14 px from the dot, so the chip never hides its own dot. A gap of 0 lets the chip touch
+    // a label without covering it, for a short stage where the 3 px gap leaves no room
+    const nearestFree = (x, y, w, h, list, gap = 3) => {
         let best = null;
-        for (let t = Math.max(4, y - DOT_REACH - h); t <= Math.min(H - h - 4, y + DOT_REACH); t += 4) {
-            for (let l = Math.max(4, x - DOT_REACH - w); l <= Math.min(W - w - 4, x + DOT_REACH); l += 4) {
+        const step = gap ? 4 : 2;
+        for (let t = Math.max(4, y - DOT_REACH - h); t <= Math.min(H - h - 4, y + DOT_REACH); t += step) {
+            for (let l = Math.max(4, x - DOT_REACH - w); l <= Math.min(W - w - 4, x + DOT_REACH); l += step) {
                 const far = Math.hypot(Math.max(l - x, 0, x - l - w), Math.max(t - y, 0, y - t - h));
-                if (far < 14 || far > DOT_REACH || (best && far >= best.far) || meets(list, l, t, w, h)) continue;
+                if (far < 14 || far > DOT_REACH || (best && far >= best.far) || meets(list, l, t, w, h, gap)) continue;
                 best = { l, t, far };
             }
         }
@@ -1202,7 +1205,9 @@ function placeDots() {
         let free = true;
         for (const d of live) {
             let { l, t } = d;
-            if (!d.hover || l === null) {
+            // a chip under the pointer keeps its place, unless a label has moved under it (the camera easing back
+            // after a drag that ended on the chip)
+            if (!d.hover || l === null || meets(signs, l, t, d.w, d.h, 0)) {
                 _d.copy(d.g.position).project(camera);
                 const x = (_d.x + 1) / 2 * W, y = (1 - _d.y) / 2 * H, w = d.w, h = d.h;
                 // a place on one side of the dot, slid along by s, moved on past everything in the list; null when it
@@ -1222,7 +1227,17 @@ function placeDots() {
                 };
                 const tries = [['up', 0], ['up', w / 2], ['up', -w / 2], ['right', 0], ['left', 0], ['down', 0], ['down', w / 2], ['down', -w / 2], ['up', w], ['up', -w], ['down', w], ['down', -w]];
                 let at = null;
-                if (d.moving) at = spot('up', 0, chips) || spot('down', 0, chips);
+                if (d.moving) {
+                    // above the dot, else below it; when chips running beside it push both past the reach, the
+                    // nearest of the other places that is still within reach
+                    const near = (c) => c && c.far <= DOT_REACH;
+                    at = [spot('up', 0, chips), spot('down', 0, chips)].find(near);
+                    for (const [dir, s] of at ? [] : tries) {
+                        const c = spot(dir, s, chips);
+                        if (near(c) && (!at || c.far < at.far)) at = c;
+                    }
+                    at = at || nearestFree(x, y, w, h, chips) || spot('up', 0, chips) || spot('down', 0, chips);
+                }
                 else {
                     const all = chips.concat(signs);
                     const lists = [all];
@@ -1237,7 +1252,7 @@ function placeDots() {
                         }
                         if (at) break;
                     }
-                    if (!at) at = nearestFree(x, y, w, h, all);
+                    if (!at) at = nearestFree(x, y, w, h, all) || nearestFree(x, y, w, h, all, 0);
                     if (!at) {
                         free = false;
                         let least = Infinity;
