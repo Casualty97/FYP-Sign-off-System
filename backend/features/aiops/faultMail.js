@@ -153,8 +153,14 @@ function createFaultMail(overrides = {}) {
 
     // one email per admin; true when it reached every one of them (or the test outbox)
     // returns how many admins were emailed (0 = not sent, so it is tried again at the next check)
+    let warnedNobody = false;
     async function deliver(kind, subject, lines, list, id) {
-        if (!list.length) return 0;
+        if (!list.length) {
+            if (!warnedNobody) console.warn('[fault emails] a fault is waiting, but no active admin has an email address (Admin Users page)');
+            warnedNobody = true;
+            return 0;
+        }
+        warnedNobody = false;
         const link = () => linkTo(id);
         const text = `${lines.join('\n\n')}${link() ? `\n\nOpen the Maintenance page: ${link()}` : ''}\n\nRP Xperience Centre Sign-Off`;
         const html = frame(subject, lines, link());
@@ -274,7 +280,7 @@ function createFaultMail(overrides = {}) {
             const lines = [
                 `${row.title}: fixed.`,
                 howFixed(row, events, rec.episodeAt),
-                `It was found at ${sgtTime(rec.episodeAt)} and fixed at ${sgtTime(row.resolved_at)} (Singapore time), ${minutesText(resolvedMs - ms(rec.episodeAt))} later. It has stayed fixed for 10 minutes.`
+                `It was found at ${sgtTime(rec.episodeAt)} and fixed at ${sgtTime(row.resolved_at)} (Singapore time), ${minutesText(Math.floor(resolvedMs / MINUTE) * MINUTE - Math.floor(ms(rec.episodeAt) / MINUTE) * MINUTE)} later. It has stayed fixed for 10 minutes.`
             ];
             const count = await deliver('fixed', `Fixed: ${row.title}${late}`, lines, await who(), row.id);
             if (count) {

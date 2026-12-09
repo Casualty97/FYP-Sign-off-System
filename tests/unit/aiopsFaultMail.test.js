@@ -158,6 +158,37 @@ test('fixed: sent once it stayed fixed for 10 minutes; back inside the 10 minute
     assert.match(s.world.sent[1].text, /It fixed itself/);
 });
 
+test('no admin with an email: one warning in the terminal, kept waiting, sent once an address is added', async () => {
+    const s = setup({ emails: [] });
+    await primed(s);
+    await s.open();
+    const warnings = [];
+    const keep = console.warn;
+    console.warn = (text) => warnings.push(String(text));
+    try {
+        await s.mail.sweep();
+        await s.mail.sweep();
+    } finally { console.warn = keep; }
+    assert.equal(warnings.filter((w) => /no active admin has an email address/.test(w)).length, 1);
+    assert.equal(s.world.sent.length, 0);
+    s.world.emails = ['a@example.com'];
+    await s.mail.sweep();
+    assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)']);
+});
+
+test('fixed: the minutes it was down match the two times printed in the email', async () => {
+    const s = setup({ emails: ['a@example.com'] });
+    s.world.t = Math.floor(s.world.t / MINUTE) * MINUTE + 2000; // found at hh:mm:02
+    await primed(s);
+    const id = await s.open();
+    await s.mail.sweep();
+    s.world.t += 3 * MINUTE + 38000; // fixed at hh:mm+3:40, which rounds to 4 minutes
+    await s.resolve(id);
+    s.later(10);
+    await s.mail.sweep();
+    assert.match(s.world.sent[1].text, / 3 minutes later\./);
+});
+
 test('back after the fixed email: a new fault, mailed again, but not sooner than an hour after the last found email', async () => {
     const s = setup({ emails: ['a@example.com'] });
     await primed(s);
