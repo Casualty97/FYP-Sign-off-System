@@ -140,7 +140,15 @@ test('the stands show online tablets first in the server order, with the battery
     assert.deepEqual(parts.t1, { s: 'ok', title: 'Tablet A', em: '', sub: 'Online · 86% charging', hidden: false });
     assert.deepEqual(parts.t2, { s: 'ok', title: 'Tablet C', em: '', sub: 'Online', hidden: false });
     // a name is passed on as it is: the scene writes it as text, never as HTML
-    assert.deepEqual(parts.t3, { s: 'ok', title: '<b>Tablet D</b>', em: '+2 more', sub: 'Online · 40%', hidden: false });
+    assert.deepEqual(parts.t3, { s: 'ok', title: '<b>Tablet D</b>', em: '+2 offline', sub: 'Online · 40%', hidden: false });
+});
+
+test('the last stand counts the tablets without a stand, the ones still reporting apart from the quiet ones', () => {
+    const on = Array.from({ length: 10 }, (_, i) => tablet('On ' + i, true));
+    const off = Array.from({ length: 40 }, (_, i) => tablet('Off ' + i, false, { seconds_ago: 90000 }));
+    assert.equal(build({ health: checks({ devices: off.concat(on) }) }).parts.t3.em, '+7 more, 40 offline');
+    assert.equal(build({ health: checks({ devices: on }) }).parts.t3.em, '+7 more');
+    assert.equal(build({ health: checks({ devices: on.slice(0, 3) }) }).parts.t3.em, '');
 });
 
 test('a tablet that stopped reporting is amber and says when it was last seen', () => {
@@ -249,5 +257,62 @@ test('a new dot takes a free slot first, then the one whose dot started longest 
     assert.deepEqual(slots([100, null, 50], 3), [1, 2, 0]);
     assert.deepEqual(slots([100, 300, 200], 1), [0]);
     assert.deepEqual(slots(undefined, 2), [0, 1]);
+});
+
+// the coloured lines: only real events, each played once
+const AT = '2026-12-05T06:00:00.000Z', AT2 = '2026-12-05T06:01:00.000Z';
+const dev = (id, online, secs) => ({ device_id: id, online, seconds_ago: secs });
+const healthOf = (devices, email = 'ok') => [
+    { key: 'database', status: 'ok' }, { key: 'kiosk', status: 'down' }, { key: 'email', status: email },
+    { key: 'tablets', status: 'ok', detail: { devices } }
+];
+
+test('events: the view opening plays the newest walk, health check and heartbeats once, one after another', () => {
+    const r = plan.events(null, { run: { at: AT, steps: okSteps() }, checkedAt: AT, checks: healthOf([dev('a', true, 20), dev('b', false, 900), dev('c', true, 5)]) });
+    const kinds = r.list.map((e) => e.kind);
+    assert.deepEqual(kinds, ['path', 'health', 'beat', 'beat']);
+    assert.deepEqual(r.list[0].steps.map((s) => s.key + ':' + s.tone), ['start:violet', 'db:violet', 'questions:violet', 'mail:violet']);
+    // a check that found a part down draws its line red
+    assert.deepEqual(r.list[1].legs, [{ path: 'adminDb', tone: 'graphite' }, { path: 'adminKiosk', tone: 'red' }, { path: 'adminEmail', tone: 'graphite' }]);
+    // the offline tablet sends no beat; the online ones land on the stands that show them (online first)
+    assert.deepEqual(r.list.filter((e) => e.kind === 'beat').map((e) => e.stand), ['t1', 't2']);
+    assert.ok(r.list[1].delay > 0 && r.list[2].delay > r.list[1].delay && r.list[3].delay > r.list[2].delay);
+    // nothing new: nothing plays again
+    assert.deepEqual(plan.events(r.seen, { run: { at: AT, steps: okSteps() }, checkedAt: AT, checks: healthOf([dev('a', true, 20)]) }).list, []);
+});
+
+test('events: skipped steps and checks that did not run draw no line', () => {
+    const steps = okSteps().map((s) => (s.key === 'mail' ? Object.assign({}, s, { state: 'skipped' }) : s.key === 'db' ? Object.assign({}, s, { state: 'down' }) : s));
+    const r = plan.events(null, { run: { at: AT, steps }, checkedAt: AT, checks: healthOf([], 'unknown') });
+    assert.deepEqual(r.list[0].steps.map((s) => s.key + ':' + s.tone), ['start:violet', 'db:red', 'questions:violet']);
+    assert.deepEqual(r.list[1].legs.map((l) => l.path), ['adminDb', 'adminKiosk']);
+    assert.deepEqual(plan.events(null, {}).list, []);
+    // a mail account that is not set up reports 'down' on System Health, but has nothing to watch: no red line to Email
+    const noMail = healthOf([]).map((c) => (c.key === 'email' ? { key: 'email', status: 'down', summary: 'Cannot log in to the mail server', detail: { sender: null } } : c));
+    assert.deepEqual(plan.events(null, { checkedAt: AT, checks: noMail }).list[0].legs.map((l) => l.path), ['adminDb', 'adminKiosk']);
+    const broken = noMail.map((c) => (c.key === 'email' ? Object.assign({}, c, { detail: { sender: 'kiosk@example.com' } }) : c));
+    assert.deepEqual(plan.events(null, { checkedAt: AT, checks: broken }).list[0].legs.pop(), { path: 'adminEmail', tone: 'red' });
+});
+
+test('events: a heartbeat is new only when the report moved on, and plays at its real place in the minute', () => {
+    const one = plan.events(null, { checkedAt: AT, checks: healthOf([dev('a', true, 20)]) });
+    // a minute later the tablet reported 50 s ago: 10 s after the last check, so it plays 10 s into the next minute
+    const two = plan.events(one.seen, { checkedAt: AT2, checks: healthOf([dev('a', true, 50)]) });
+    const beat = two.list.find((e) => e.kind === 'beat');
+    assert.equal(beat.stand, 't1');
+    assert.equal(beat.delay, 10000);
+    // rounding moves seconds_ago by a second or two: not a new report
+    const three = plan.events(one.seen, { checkedAt: AT2, checks: healthOf([dev('a', true, 79)]) });
+    assert.equal(three.list.filter((e) => e.kind === 'beat').length, 0);
+    // a tablet past the third stand beats on the third stand, where its "+N more" is shown
+    const four = plan.events(null, { checkedAt: AT, checks: healthOf([dev('a', true, 1), dev('b', true, 2), dev('c', true, 3), dev('d', true, 4)]) });
+    assert.deepEqual(four.list.filter((e) => e.kind === 'beat').map((e) => e.stand), ['t1', 't2', 't3', 't3']);
+});
+
+test('events: a new walk plays at once and keeps the beats it already played', () => {
+    const one = plan.events(null, { run: { at: AT, steps: okSteps() }, checkedAt: AT, checks: healthOf([dev('a', true, 20)]) });
+    const two = plan.events(one.seen, { run: { at: AT2, steps: okSteps() }, checkedAt: AT, checks: healthOf([dev('a', true, 20)]) });
+    assert.deepEqual(two.list.map((e) => e.kind + ':' + e.delay), ['path:0']);
+    assert.equal(two.seen.beats.a, one.seen.beats.a);
 });
 // <Jun Kai end>

@@ -21,7 +21,7 @@ const MT_EDGES = ['ia', 'ke', 'dp', 'da', 'tk', 'kd', 'dt'];
 // the line each step travels: a line is dashed when every step on it could not be checked
 const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions'], ke: ['mail'] };
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
-const MT_TWIN_KEYS = [['green', 'Working'], ['amber', 'Needs a look'], ['red', 'Fault'], ['graphite', 'No signal'], ['cut', 'Cut off'], ['dot', 'New feedback, replayed slower']];
+const MT_TWIN_KEYS = [['blue', 'Sign off'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
 const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '' };
@@ -43,22 +43,23 @@ function mtBuild() {
         return '<button type="button" class="mt-node' + (N.steps ? ' has-steps' : '') + '" data-node="' + id + '"><span class="mt-n-ic">' + uiIcon(N.icon, 16) + '</span><strong>' + N.name + '</strong><span class="mt-n-line"></span>' +
             (N.steps ? '<span class="mt-chips">' + N.steps.map(chip).join('') + '</span>' : '') + '</button>';
     };
-    // the title and the Map | Live twin switch sit over the top left corner in both views; the live twin covers the map
-    // and its caption, so the card keeps its height when the view changes
+    // one header row over both views: the title on the left, the Map | Live twin switch on the right, and in the live twin
+    // the path check steps beside the switch. The live twin covers the map and its caption, so the card keeps its height
     pathEl.innerHTML = '<div class="mt-views" id="mt-views"><div class="mt-head"><div class="mt-map-title"><h3>The visitor path</h3><span id="mt-path-when"></span></div>' +
+        '<div class="mt-steps" id="mt-steps"><span class="mt-steps-cap"></span><span class="mt-steps-row">' + Object.keys(maintenanceVerdict.STEP).map((k) => '<span class="mt-step" data-step="' + k + '"><i>' + maintenanceVerdict.STEP[k].n + '</i>' + maintenanceVerdict.STEP[k].chip + '<em></em></span>').join('') + '</span></div>' +
         '<div class="mt-view" role="group" aria-label="Show the visitor path as"><button type="button" data-view="map" aria-pressed="true">Map</button><button type="button" data-view="twin" aria-pressed="false">Live twin</button></div></div>' +
         '<div class="mt-map" id="mt-map"><svg class="mt-lines" aria-hidden="true"><rect class="mt-frame" rx="16"/>' + MT_EDGES.map((k) => '<path data-e="' + k + '"/>').join('') + '</svg>' +
         '<span class="mt-pc-label">Server PC</span>' +
         Object.keys(MT_NODES).map(nodeHtml).join('') + '<div class="mt-total" id="mt-total"><b></b><span></span></div></div><p class="mt-caption" id="mt-caption"></p>' +
-        '<div class="mt-twin" id="mt-twin" hidden><div class="mt-twin-stage" id="mt-twin-stage"><canvas id="mt-twin-canvas" aria-hidden="true"></canvas><div class="mt-twin-labels" id="mt-twin-labels"></div><p class="mt-twin-wait">Loading the live twin…</p></div>' +
-        '<div class="mt-twin-foot"><span class="mt-twin-legend">' + MT_TWIN_KEYS.map(([c, t]) => '<span class="mt-key" data-c="' + c + '"><i></i>' + t + '</span>').join('') + '</span><span>Drag to turn</span></div></div></div>' +
+        '<div class="mt-twin" id="mt-twin" hidden><div class="mt-twin-stage" id="mt-twin-stage"><canvas id="mt-twin-canvas" aria-hidden="true"></canvas><div class="mt-twin-labels" id="mt-twin-labels"></div><p class="mt-twin-wait">Loading the live twin…</p><span class="mt-twin-turn">Drag to turn.</span></div>' +
+        '<div class="mt-twin-foot"><span class="mt-twin-legend"><span class="mt-twin-legend-cap">Moves only on real events:</span>' + MT_TWIN_KEYS.map(([c, t]) => '<span class="mt-key" data-c="' + c + '"><i></i>' + t + '</span>').join('') + '</span></div></div></div>' +
         '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p>';
     const map = mtQ('#mt-map'), E = mt.el;
-    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
+    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), steps: mtQ('#mt-steps'), stepsCap: mtQ('.mt-steps-cap', pathEl), step: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
     pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
     Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); E.chips[id] = mtQ('.mt-chips', E.node[id]); });
     MT_EDGES.forEach((k) => { E.edge[k] = mtQ('[data-e="' + k + '"]', E.svg); });
-    Object.keys(maintenanceVerdict.STEP).forEach((k) => { E.chip[k] = mtQ('.mt-sc[data-step="' + k + '"]', map); });
+    Object.keys(maintenanceVerdict.STEP).forEach((k) => { E.chip[k] = mtQ('.mt-sc[data-step="' + k + '"]', map); E.step[k] = mtQ('.mt-step[data-step="' + k + '"]', E.steps); });
     MT_READ.forEach((r) => { const el = mtQ('.mt-hw[data-k="' + r[0] + '"]', map); E.hw[r[0]] = { b: mtQ('b', el), u: mtQ('u', el) }; });
     document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>Done by itself</h3></div><div class="mt-feed-list" id="mt-feed-list"></div>';
     document.getElementById('mt-check').addEventListener('click', mtCheckNow);
@@ -85,7 +86,11 @@ function mtLayout() {
     cx.k = fl + fx + cw.k / 2; cx.d = cx.k + cw.k / 2 + spare * 0.38 + cw.d / 2;
     const fr = cx.d + cw.d / 2 + fx; cx.o = W0 - e0 - cw.o / 2;
     // the rows never drift far apart on a tall map: the spare height goes above and below the frame instead
-    const fpT = lab + 5, fpB = 7, used = rh[0] + rb[0] + rh[1] + rb[1] + rh[2], free = (H0 - lab - fpT - fpB - 1 - used) / 2, g = mtClamp(free, 3, 40), ft = lab + Math.max(0, free - g);
+    const fpT = lab + 5, fpB = 7, used = rh[0] + rb[0] + rh[1] + rb[1] + rh[2], free = (H0 - lab - fpT - fpB - 1 - used) / 2;
+    let g = mtClamp(free, 3, 40), ft = lab + Math.max(0, free - g);
+    // the top row starts under the Map | Live twin switch, which sits over the top right corner
+    const under = E.switcher.offsetTop + E.switcher.offsetHeight + 6 - fpT;
+    if (ft < under) { ft = under; g = mtClamp((H0 - ft - fpT - fpB - 1 - used) / 2, 3, 40); }
     const cy = [ft + fpT + rh[0] / 2]; cy[1] = cy[0] + rh[0] / 2 + rb[0] + g + rh[1] / 2; cy[2] = cy[1] + rh[1] / 2 + rb[1] + g + rh[2] / 2;
     const fb = cy[2] + rh[2] / 2 + fpB;
     Object.keys(MT_NODES).forEach((id) => {
@@ -109,10 +114,47 @@ function mtLayout() {
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
     ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round([fl, ft, fr - fl, fb - ft][i])));
     E.pcLabel.style.transform = 'translate(' + Math.round(fl + 14) + 'px,' + Math.round(ft - lab) + 'px)';
-    E.head.style.maxWidth = Math.max(80, Math.round(fl - 8)) + 'px';
+    mt.titleMax = Math.max(80, Math.round(fl - 8)) + 'px';
+    mtFitHead();
     const tw = E.total.offsetWidth, th = E.total.offsetHeight;
     E.total.style.transform = 'translate(' + Math.round(mtClamp(G.x.tablets - tw / 2, 0, fl - tw - 6)) + 'px,' + Math.round(Math.min(H0 - th, (Bt('tablets') + Math.min(H0, fb + 1)) / 2 - th / 2)) + 'px)';
     mtPlaceChips();
+}
+// the header row in the live twin: the steps lose their caption first and then go, so they never push into the title.
+// The 3D stage starts under the row
+function mtFitHead() {
+    const E = mt.el;
+    if (!E.head) return;
+    const twin = E.views.classList.contains('is-twin');
+    // the map keeps the title clear of its left column; the twin stage starts under the header, so the title needs no limit there
+    E.title.style.maxWidth = twin ? '' : mt.titleMax || '';
+    E.steps.classList.remove('no-cap', 'no-ms', 'no-room');
+    if (twin) {
+        const over = () => E.title.offsetWidth + E.steps.offsetWidth + E.switcher.offsetWidth + 24 > E.head.clientWidth;
+        for (const c of ['no-cap', 'no-ms', 'no-room']) if (over()) E.steps.classList.add(c);
+    }
+    E.views.style.setProperty('--mt-head-b', Math.ceil(E.head.offsetTop + E.head.offsetHeight + 8) + 'px');
+}
+// the four path check steps in the live twin header, in the same states as the chips on the map
+function mtPaintSteps(chips, o) {
+    const E = mt.el, mins = o && o.everySeconds ? Math.round(o.everySeconds / 60) : 0;
+    const cap = mins ? 'Path check,<br>every ' + (mins === 1 ? 'minute' : mins + ' min') : 'Path check';
+    if (E.stepsCap.innerHTML !== cap) E.stepsCap.innerHTML = cap;
+    chips.forEach((c) => {
+        const el = E.step[c.key];
+        if (!el) return;
+        el.dataset.s = c.s;
+        el.title = c.title;
+        const em = el.lastChild, text = c.s === 'blocked' || c.s === 'idle' ? '' : c.b;
+        if (em.textContent !== text) em.textContent = text;
+    });
+}
+// the walk of a path check in the 3D view lights the header steps one by one, the way the mock does
+function mtTwinStep(key, state) {
+    const E = mt.el, all = Object.values(E.step);
+    if (state === 'begin') all.forEach((el) => { el.classList.remove('is-now'); el.classList.add('is-wait'); });
+    else if (state === 'end') all.forEach((el) => el.classList.remove('is-wait', 'is-now'));
+    else if (E.step[key]) { E.step[key].classList.remove('is-wait'); E.step[key].classList.toggle('is-now', state === 'now'); }
 }
 // the chips hang under their box; at the edge of the map they move in so nothing is cut
 function mtPlaceChips() {
@@ -166,6 +208,7 @@ function mtPaint() {
         el.title = c.title;
         el.classList.toggle('is-busy', mt.checking);
     });
+    mtPaintSteps(chips, o);
     const nodes = maintenanceVerdict.nodes(o, mt.health);
     // an open incident colours its part too
     if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
@@ -188,7 +231,9 @@ function mtPaint() {
     E.total.firstChild.textContent = t.b;
     E.total.lastChild.textContent = t.small;
     const run = o && o.lastRun;
-    E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last check ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) + (run.trigger === 'button' ? ', by Check now' : '') : '';
+    // one short line under the title; who started the walk is in the tip
+    E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last walk ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';
+    E.when.title = !mt.checking && run && run.trigger === 'button' ? 'Started by Check now' : '';
     if (moved) mtPlaceChips();
     mtPaintCaption();
     if (typeof miPaintAll === 'function') miPaintAll();
@@ -232,6 +277,7 @@ async function mtLoad(source) {
         } else if (source === 'health') {
             const data = await incidentsFetch('/api/admin/health?all=1');
             mt.health = data.health && data.health.checks;
+            mt.healthAt = data.health ? data.health.checkedAt || null : null;
         } else {
             const data = await incidentsFetch('/api/admin/hardware/live');
             mt.live = data.live;
@@ -340,6 +386,8 @@ function mtSetView(view) {
     E.view.twin.setAttribute('aria-pressed', String(twin));
     E.views.classList.toggle('is-twin', twin);
     E.twin.hidden = !twin;
+    mtTwinStep(null, 'end');
+    mtFitHead();
     if (twin && !mt.twinLoad) mt.twinLoad = mtTwinLoad();
 }
 
@@ -374,8 +422,8 @@ async function mtTwinLoad() {
     const stage = document.getElementById('mt-twin-stage'), canvas = document.getElementById('mt-twin-canvas');
     mt.twin = m;
     mtQ('.mt-twin-wait', stage).hidden = true;
-    // the card title sits over the top left corner of the 3D view, so the labels keep out from under it
-    m.setAvoid(mt.el.head);
+    // the labels keep out from under the "Drag to turn." note in the top right corner of the stage
+    m.setAvoid(mt.el.turn);
     m.setBars(mt.bars || null, 0);
     mtTwinRepaint();
     // the graphics card can drop the 3D view (a driver update, too many tabs), so the map takes over until a reload
@@ -383,7 +431,10 @@ async function mtTwinLoad() {
     const theme = new MutationObserver(() => m.refreshTheme());
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     // the scene only draws while it is on screen: not behind the map, on another admin page or scrolled away
-    const seen = new IntersectionObserver((list) => { if (list[list.length - 1].isIntersecting) m.show(); else m.hide(); });
+    // each time the 3D view comes on screen it plays the newest real events once, so a visitor sees the lines move
+    const seen = new IntersectionObserver((list) => {
+        if (list[list.length - 1].isIntersecting) { m.show(); mt.twinSeen = null; mtTwinEvents(); } else { m.hide(); mtTwinStep(null, 'end'); }
+    });
     seen.observe(stage);
     mt.twinStop = () => { theme.disconnect(); seen.disconnect(); m.hide(); };
 }
@@ -416,6 +467,22 @@ function mtTwinRepaint() {
         // the map and the Recent feedback card keep working whatever goes wrong in the 3D view
         console.error('Live twin:', err);
         mtTwinFail('The live twin stopped because of an error. The map shows the same parts. Reload the page to open the live twin again.');
+        return;
+    }
+    mtTwinEvents();
+}
+
+// the coloured lines: a new path check walk, a new System Health round and each tablet heartbeat since the last look.
+// What was seen moves on while the 3D view is hidden too, so coming back plays only what is new
+function mtTwinEvents() {
+    if (!mt.twin || !mt.twin.play || !mt.twinIn) return;
+    try {
+        const r = maintenanceTwinPlan.events(mt.twinSeen || null, { run: mt.twinIn.o && mt.twinIn.o.lastRun, checkedAt: mt.healthAt || null, checks: mt.health });
+        mt.twinSeen = r.seen;
+        if (r.list.length && !mt.el.twin.hidden) mt.twin.play(r.list, mtTwinStep);
+    } catch (err) {
+        // the lines are extra: the twin and the map keep working without them
+        console.error('Live twin lines:', err);
     }
 }
 

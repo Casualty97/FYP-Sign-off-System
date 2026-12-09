@@ -58,7 +58,10 @@ const maintenanceTwinPlan = (() => {
             out[key] = v;
         }
         if (!list.length) out.t1 = { s: 'off', title: 'Tablets', em: '', sub: check ? 'No tablet has reported yet' : 'Not checked', hidden: false };
-        if (list.length > STANDS) out['t' + STANDS].em = '+' + (list.length - STANDS) + ' more';
+        // the tablets without a stand: the ones still reporting apart from the ones that went quiet, because the server
+        // keeps every tablet it ever saw and a count of both together reads like tablets that are working
+        const rest = list.slice(STANDS), on = rest.filter((d) => d.online).length, off = rest.length - on;
+        if (rest.length) out['t' + STANDS].em = on && off ? '+' + on + ' more, ' + off + ' offline' : on ? '+' + on + ' more' : '+' + off + ' offline';
         return out;
     }
 
@@ -188,6 +191,62 @@ const maintenanceTwinPlan = (() => {
         return recent.map((it, i) => Object.assign(dotRun(it), { slot: slots[i], delay: i * DOT_GAP_MS }));
     }
 
-    return { model, ago, signoffs, WALL_AWAY_MS };
+    // The coloured lines of the live twin move only on real events. events() compares what the page has now with what
+    // was already played (seen) and returns the new events: a path check walk when the last walk time changed, a health
+    // check when its check time changed (one line to each part it really asked), and a heartbeat for each tablet whose
+    // last report moved on by at least BEAT_STEP_MS (seconds_ago is rounded, so smaller moves are not new reports).
+    // seen null means the view just opened: the newest events play once, one after another, so the view shows motion
+    // at once. Heartbeats after a health check play at their real place inside the minute between the two checks.
+    const BEAT_STEP_MS = 30000;
+    const HEALTH_LEG = { database: 'adminDb', kiosk: 'adminKiosk', email: 'adminEmail' };
+    const RAN = { ok: 'graphite', warn: 'amber', down: 'red' };
+    const STEP_KEY = { ok: 'violet', warn: 'amber', down: 'red' };
+    function events(seen, { run = null, checkedAt = null, checks = null } = {}) {
+        const first = !seen;
+        const was = seen || { run: null, health: null, beats: {} };
+        const next = { run: was.run, health: was.health, beats: Object.assign({}, was.beats) };
+        const list = [];
+        let t = 0;
+        const runAt = run && run.at ? String(run.at) : null;
+        if (runAt && runAt !== was.run) {
+            next.run = runAt;
+            const steps = (Array.isArray(run.steps) ? run.steps : [])
+                .filter((s) => s && STEP_KEY[s.state])
+                .map((s) => ({ key: String(s.key), tone: STEP_KEY[s.state] }));
+            if (steps.length) { list.push({ kind: 'path', delay: 0, steps }); t = first ? 2800 : 0; }
+        }
+        const at = Date.parse(checkedAt);
+        if (Number.isFinite(at) && String(checkedAt) !== was.health) {
+            const prev = Date.parse(was.health);
+            next.health = String(checkedAt);
+            const byKey = {};
+            (Array.isArray(checks) ? checks : []).forEach((c) => { if (c && c.key) byKey[c.key] = c; });
+            // a mail account that is not set up has nothing to watch (the same rule as healthRecorder.js): no red line to it
+            const mail = byKey.email;
+            if (mail && ((mail.detail && !mail.detail.sender) || /not set up/i.test(mail.summary || ''))) delete byKey.email;
+            const legs = Object.keys(HEALTH_LEG).filter((k) => byKey[k] && RAN[byKey[k].status]).map((k) => ({ path: HEALTH_LEG[k], tone: RAN[byKey[k].status] }));
+            if (legs.length) list.push({ kind: 'health', delay: t, legs });
+            const tab = byKey.tablets;
+            const devices = tab && tab.detail && Array.isArray(tab.detail.devices) ? tab.detail.devices.filter((d) => d && typeof d === 'object') : [];
+            // the same order as the stands: online first, so a beat lands on the stand that shows its tablet
+            const order = devices.slice().sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
+            const span = Number.isFinite(prev) ? Math.max(0, Math.min(60000, at - prev)) : 0;
+            let n = 0;
+            order.forEach((d, i) => {
+                const secs = Number(d.seconds_ago), id = String(d.device_id || '');
+                if (!id || !d.online || d.seconds_ago === null || d.seconds_ago === undefined || !Number.isFinite(secs)) return;
+                const beat = at - secs * 1000, last = was.beats[id];
+                if (Number.isFinite(last) && beat - last < BEAT_STEP_MS) return;
+                next.beats[id] = beat;
+                const stand = 't' + Math.min(i + 1, STANDS);
+                const real = first || !Number.isFinite(prev) ? 0 : Math.max(0, Math.min(span, beat - prev));
+                list.push({ kind: 'beat', stand, delay: Math.max(t + 900 + n * 350, real) });
+                n++;
+            });
+        }
+        return { seen: next, list };
+    }
+
+    return { model, ago, signoffs, events, WALL_AWAY_MS };
 })();
 // <Jun Kai end>

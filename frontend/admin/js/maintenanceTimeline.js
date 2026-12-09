@@ -8,7 +8,7 @@ const MTL_KEY = 'mtTimeLine';
 const MTL_DAY = 86400000;
 const MTL_SPAN = 7 * MTL_DAY;
 const MTL_MAX = 100; // incidents.js loads the newest 100 incidents
-const MTL_ROWS = 3, MTL_H = 11, MTL_GAP = 3, MTL_THIN = 6;
+const MTL_H = 11;
 const MTL_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MTL_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MTL_BLOCK = { o: 'Every check passed', w: 'A check needed a look', d: 'A check failed' };
@@ -205,35 +205,27 @@ function mtlPaint(force) {
     mtlMarks();
 }
 
-// one mark per incident, packed into rows so overlapping incidents stay apart. Three rows of 11px; when one problem
-// trips several detectors at once the rows get thinner (down to 6px) before two marks share a spot
+// one mark per incident, all in one row across the middle of the lane. Marks that overlap sit on top of each other,
+// and the tip of the top one says how many it covers
 function mtlMarks() {
     const E = mtl.el;
     if (!mtl.built || !mtl.open || E.lanes.hidden) return;
     const W = E.marks.clientWidth, laneH = E.inc.offsetHeight;
     if (!W) return;
-    const most = Math.max(MTL_ROWS, Math.floor((laneH + 2) / (MTL_THIN + 2)));
-    const now = Date.now(), ends = [], put = [];
+    const now = Date.now(), put = [];
     (incidentsLoadedAt ? mtlShown(now, mtl.f) : []).forEach((inc) => {
         const a = Math.max(miMs(inc.opened_at), mtl.from), b = Math.max(a, Math.min(mtlEnd(inc, now), now));
         const w = Math.min(W, Math.max(MTL_H, ((b - a) / MTL_SPAN) * W)), x = Math.min(((a - mtl.from) / MTL_SPAN) * W, W - w);
-        let r = ends.findIndex((end) => end + MTL_GAP <= x);
-        // no row left: the one that frees up first, and the tip says how many marks this one covers
-        if (r < 0) r = ends.length < most ? ends.length : ends.indexOf(Math.min(...ends));
-        const more = put.filter((p) => p.r === r && p.x < x + w && x < p.x + p.w).length;
-        ends[r] = Math.max(ends[r] || 0, x + w);
-        put.push({ inc, r, x, w, more });
+        const more = put.filter((p) => p.x < x + w && x < p.x + p.w).length;
+        put.push({ inc, x, w, more });
     });
-    const n = Math.max(1, ends.length), thin = n > MTL_ROWS;
-    const gap = thin ? 2 : MTL_GAP, h = thin ? Math.max(MTL_THIN, Math.floor((laneH - (n - 1) * gap) / n)) : MTL_H;
-    const top0 = E.inc.offsetTop - E.marks.offsetTop + Math.max(0, (laneH - (n * h + (n - 1) * gap)) / 2);
-    const html = put.map(({ inc, r, x, w, more }) => {
+    const top = Math.round(E.inc.offsetTop - E.marks.offsetTop + Math.max(0, (laneH - MTL_H) / 2));
+    const html = put.map(({ inc, x, w, more }) => {
         const fix = mtl.f !== 'faults' && mtlRan(inc);
         const what = (inc.test ? 'Test: ' : '') + miNoStop(incidentText(miStr(inc.title)));
         const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + miNoStop(mtlFixWord(inc)) + '. Open its file.';
-        return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${mtlFailed(inc) ? 'failed' : 'started'}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${Math.round(top0 + r * (h + gap))}px;width:${((w / W) * 100).toFixed(3)}%${thin ? `;height:${Number(h)}px` : ''}" aria-label="${miEsc(label)}"></button>`;
+        return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${mtlFailed(inc) ? 'failed' : 'started'}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${top}px;width:${((w / W) * 100).toFixed(3)}%" aria-label="${miEsc(label)}"></button>`;
     }).join('');
-    E.marks.classList.toggle('is-thin', thin);
     if (html === mtl.marks) return;
     // the mark that has the keyboard, and the one the incident file goes back to, survive the repaint
     const act = document.activeElement;

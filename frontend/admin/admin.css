@@ -10401,9 +10401,37 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-lines path.is-off { stroke-dasharray: 4 5; }
 .mt-frame { fill: var(--wg-well); stroke: color-mix(in srgb, var(--theme-text-color) 16%, transparent); stroke-width: 1.5; stroke-dasharray: 5 5; }
 .mt-pc-label { position: absolute; z-index: 1; left: 0; top: 0; padding: 0 7px; border-radius: 999px; background: var(--l3-card); font-size: var(--mt-lab-f); font-weight: 700; line-height: var(--mt-lab-h); letter-spacing: 0.07em; text-transform: uppercase; white-space: nowrap; color: var(--wg-soft); pointer-events: none; }
-/* the title and the Map | Live twin switch sit over the top left corner of both views, so neither moves when the view changes */
+/* one header row over both views: the title on the left and the Map | Live twin switch on the right, at the same spot in
+   both views; in the live twin the path check steps sit beside the switch */
 .mt-views { position: relative; }
-.mt-head { position: absolute; z-index: 3; left: 0; top: -1px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; pointer-events: none; }
+.mt-head { position: absolute; z-index: 3; left: 0; right: 0; top: -1px; display: flex; align-items: center; gap: 12px; min-width: 0; pointer-events: none; }
+.mt-head .mt-view { margin-left: auto; }
+.mt-steps { display: none; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
+.mt-views.is-twin .mt-steps { display: flex; }
+.mt-views.is-twin .mt-head .mt-view { margin-left: 0; }
+.mt-steps.no-room { visibility: hidden; position: absolute; }
+.mt-steps-cap { margin-right: 3px; font-size: 10.5px; line-height: 1.15; color: var(--wg-soft); text-align: right; white-space: nowrap; }
+.mt-steps.no-cap .mt-steps-cap { display: none; }
+.mt-steps.no-ms .mt-step em { display: none; }
+.mt-views.is-twin .mt-map-title { flex: 0 0 auto; white-space: nowrap; }
+.mt-views.is-twin .mt-steps { flex: 0 0 auto; }
+.mt-steps-row { display: flex; gap: 4px; }
+.mt-step { --c: var(--wg-soft); display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 24px; padding: 0 8px 0 4px; border-radius: 999px; border: 1px solid var(--tw-chip-edge, var(--wg-line)); background: var(--theme-card-bg); font-size: 11px; white-space: nowrap; color: var(--wg-ink); transition: border-color 0.2s, box-shadow 0.2s; }
+.mt-step > i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-size: 9.5px; font-style: normal; font-weight: 750; background: var(--wg-well); color: var(--wg-soft); transition: background 0.2s, color 0.2s; }
+.mt-step em { font-style: normal; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-step em:empty { display: none; }
+.mt-step[data-s="ok"] > i { background: var(--wg-green); color: #fff; }
+.mt-step[data-s="warn"] { border-color: var(--wg-amber); }
+.mt-step[data-s="warn"] > i { background: var(--wg-amber); color: #fff; }
+.mt-step[data-s="warn"] em { color: var(--wg-amber); font-weight: 650; }
+.mt-step[data-s="fail"] { border-color: var(--wg-red); }
+.mt-step[data-s="fail"] > i { background: var(--wg-red); color: #fff; }
+.mt-step[data-s="fail"] em { color: var(--wg-red); font-weight: 650; }
+.mt-step[data-s="blocked"] { border-style: dashed; color: var(--wg-soft); }
+.mt-step.is-wait > i { background: var(--wg-well); color: var(--wg-soft); }
+.mt-step.is-wait em { visibility: hidden; }
+.mt-step.is-now { border-color: color-mix(in srgb, var(--tw-violet, #7c3aed) 55%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tw-violet, #7c3aed) 14%, transparent); }
+.mt-step.is-now > i { background: var(--tw-violet, #7c3aed); color: #fff; }
 .mt-map-title span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-node { --c: var(--wg-graphite); --w: 140px; position: absolute; z-index: 2; left: 0; top: 0; display: grid; grid-template-columns: var(--mt-n-ic) minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; gap: 0 7px; box-sizing: border-box; width: var(--w); height: var(--mt-n-h); padding: 0 8px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); box-shadow: var(--mt-box-shadow); color: var(--wg-ink); font: inherit; text-align: left; cursor: default; transition: border-color 0.25s, box-shadow 0.25s; }
 .mt-node:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
@@ -10471,13 +10499,19 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-view button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 1px; }
 .mt-view button:disabled { cursor: not-allowed; opacity: 0.5; }
 .mt-views.is-twin > .mt-map, .mt-views.is-twin > .mt-caption { visibility: hidden; }
+.mt-views {
+    --tw-blue: #2563eb; --tw-violet: #7c3aed;
+}
+html[data-theme="dark"] .mt-views {
+    --tw-blue: #6ba6ff; --tw-violet: #b09cff;
+}
 .mt-twin {
     --tw-green: #059669; --tw-red: #dc2626; --tw-amber: #d97706; --tw-graphite: #475569;
     --tw-hw-cpu: #1f6fd0; --tw-hw-mem: #14a88a; --tw-hw-gpu: #a0408f; --tw-hw-disk: #1e293b;
     --tw-glass: #e3ebf6; --tw-plate: #edf2f8; --tw-rail-line: #b9c5d6; --tw-edge3d: #8e9db3; --tw-screen-body: #1e293b;
     --tw-dot: rgba(15, 23, 42, 0.22); --tw-card-solid: #fbfcfe; --tw-soft: #64748b; --tw-ink: #0f172a;
     --tw-chip: rgba(255, 255, 255, 0.9); --tw-chip-edge: rgba(15, 23, 42, 0.1);
-    position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column;
+    position: absolute; inset: var(--mt-head-b, 44px) 0 0; z-index: 2; display: flex; flex-direction: column;
 }
 html[data-theme="dark"] .mt-twin {
     --tw-green: #3ddc97; --tw-red: #f87171; --tw-amber: #fbbf24; --tw-graphite: #a7b4c4; --tw-hw-disk: #cbd5e1;
@@ -10489,6 +10523,8 @@ html[data-theme="dark"] .mt-twin {
 #mt-twin-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: grab; }
 #mt-twin-canvas:active { cursor: grabbing; }
 .mt-twin-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.mt-twin-turn { position: absolute; top: 6px; right: 8px; z-index: 2; font-size: 10.5px; color: var(--wg-soft); pointer-events: none; }
+.mt-twin-stage.compact .mt-twin-turn { top: auto; bottom: 6px; }
 .mt-twin-wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: 12px; color: var(--wg-soft); pointer-events: none; }
 .mt-twin .lab { --g: 11px; --c: var(--tw-green); position: absolute; left: 0; top: 0; padding: 4px 8px 5px; border-radius: 10px; background: var(--tw-chip); border: 1px solid var(--tw-chip-edge); box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); font-size: 11.5px; line-height: 1.25; white-space: nowrap; color: var(--tw-ink); }
 .mt-twin .lab > b { display: flex; align-items: center; gap: 5px; font-weight: 650; }
@@ -10512,15 +10548,15 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 10.5px; }
 .mt-twin-stage.compact .lab .hw { font-size: 9.5px; }
 .mt-twin-stage.compact .lab .sub { display: none; }
-.mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 14px; min-height: 30px; font-size: 10.5px; color: var(--wg-soft); }
+.mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 30px; font-size: 10.5px; color: var(--wg-soft); }
 .mt-twin-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 11px; white-space: nowrap; }
+.mt-twin-legend-cap { font-weight: 650; color: var(--wg-ink); opacity: 0.75; }
 .mt-key { --c: var(--tw-graphite); display: inline-flex; align-items: center; gap: 5px; }
 .mt-key i { width: 15px; height: 3px; border-radius: 2px; background: var(--c); }
+.mt-key[data-c="blue"] { --c: var(--tw-blue); }
+.mt-key[data-c="violet"] { --c: var(--tw-violet); }
 .mt-key[data-c="green"] { --c: var(--tw-green); }
-.mt-key[data-c="amber"] { --c: var(--tw-amber); }
-.mt-key[data-c="red"] { --c: var(--tw-red); }
 .mt-key[data-c="cut"] i { background: repeating-linear-gradient(90deg, var(--tw-red) 0 4px, transparent 4px 7px); }
-.mt-key[data-c="dot"] i { width: 7px; height: 7px; border-radius: 50%; background: var(--tw-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tw-ink) 18%, transparent); }
 /* the chip of a new feedback dot: it takes the pointer (the other labels let it through to the 3D view) and a click
    opens that feedback's journey */
 .mt-twin .lab.sig { pointer-events: auto; cursor: pointer; z-index: 3; }
@@ -10629,9 +10665,6 @@ html[data-theme="dark"] .mt-twin {
 .mt-inc[data-s="open"]:hover, .mt-inc[data-s="open"]:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 30%, transparent); }
 .mt-inc.has-fix::after { content: ""; position: absolute; right: -3px; top: -3px; width: 6px; height: 6px; border: 1.5px solid var(--theme-card-bg); border-radius: 50%; background: var(--wg-green); }
 .mt-inc[data-fix="failed"]::after { background: var(--wg-red); }
-.mt-marks.is-thin .mt-inc { border-radius: 3px; }
-.mt-marks.is-thin .mt-inc::before { inset: -1px -4px; }
-.mt-marks.is-thin .mt-inc.has-fix::after { right: -2px; top: -2px; width: 5px; height: 5px; border-width: 1px; }
 .mt-tip { max-width: 300px; }
 
 /* the disk prediction at the top of the side, in the colour of the Disk tile */
@@ -10850,8 +10883,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     /* the fault panel takes the full width above the two side boxes, so it covers nothing and none of it is cut off */
     .mt-fault { position: static; height: auto; grid-column: 1 / -1; order: -2; }
     .mt-fault-body { overflow: visible; }
-    /* the Recent feedback card takes the full width under the fault panel, above the two side boxes */
-    .mt-sign { grid-column: 1 / -1; order: -1; }
+    /* the Recent feedback card takes the full width under the two side boxes, the same order as the wide layout */
+    .mt-sign { grid-column: 1 / -1; }
 }
 @media (max-width: 1100px) {
     .mt-record-cap { display: none; }

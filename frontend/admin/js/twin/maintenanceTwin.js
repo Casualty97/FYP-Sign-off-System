@@ -13,7 +13,7 @@ const labelsEl = $('mt-twin-labels');
 const KEYS = {
     green: '--tw-green', red: '--tw-red', amber: '--tw-amber', graphite: '--tw-graphite',
     glass: '--tw-glass', plate: '--tw-plate', rail: '--tw-rail-line', edge: '--tw-edge3d', screen: '--tw-screen-body', dot: '--tw-dot', soft: '--tw-soft',
-    card: '--tw-card-solid', cpu: '--tw-hw-cpu', mem: '--tw-hw-mem', gpu: '--tw-hw-gpu', disk: '--tw-hw-disk', ink: '--tw-ink'
+    blue: '--tw-blue', violet: '--tw-violet', card: '--tw-card-solid', cpu: '--tw-hw-cpu', mem: '--tw-hw-mem', gpu: '--tw-hw-gpu', disk: '--tw-hw-disk', ink: '--tw-ink'
 };
 const P = {};
 // the colours live on the stage, so they follow the admin theme
@@ -654,6 +654,160 @@ function tween(ms, fn) {
     });
 }
 
+// The coloured lines: each real event (maintenanceTwinPlan.events) draws a line that grows along its links with a
+// glowing head and a ring where it arrives, in the legend's colours, then fades. Every line belongs to the view's run
+// number; hiding the view changes it, so an older run stops at its next step and all its lines go at once.
+const NODE = {
+    t1: { x: -8, z: -2.6, r: 0.75 }, t2: { x: -8, z: 0.4, r: 0.75 }, t3: { x: -8, z: 3.4, r: 0.75 },
+    admin: { x: -2, z: 0.4, r: 1.05 }, kiosk: { x: 2, z: 1.2, r: 1 }, db: { x: 0.3, z: -1.9, r: 0.85 },
+    tree: { x: 7.9, z: -1.2, r: 1 }, email: { x: 6.6, z: -5, r: 0.7 }
+};
+// where each link arrives, for its ring
+const LINK_END = { t1: 'admin', t2: 'admin', t3: 'admin', adminDb: 'db', adminKiosk: 'kiosk', adminEmail: 'email' };
+const TRACE_SPEED = 9;    // scene units a second
+const BANDTEX = canvasTex(4, 64, (g, w, h) => {
+    const r = g.createLinearGradient(0, 0, 0, h);
+    r.addColorStop(0, 'rgba(255,255,255,0)');
+    r.addColorStop(0.5, 'rgba(255,255,255,1)');
+    r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, w, h);
+});
+let traceRun = 0;
+const traces = new Set();
+function offsetPts(pts, off) {
+    const n = pts.length, out = [];
+    const norm = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1; return [-dz / L, dx / L]; };
+    for (let i = 0; i < n; i++) {
+        let nx, nz;
+        if (i === 0) [nx, nz] = norm(pts[0], pts[1]);
+        else if (i === n - 1) [nx, nz] = norm(pts[n - 2], pts[n - 1]);
+        else { const a = norm(pts[i - 1], pts[i]), b = norm(pts[i], pts[i + 1]); nx = a[0] + b[0]; nz = a[1] + b[1]; }
+        out.push([pts[i][0] + nx * off, pts[i][1] + nz * off]);
+    }
+    return out;
+}
+function dropTrace(tr) {
+    if (!traces.has(tr)) return;
+    for (const it of tr.items) {
+        scene.remove(it);
+        // sprites share one geometry, so only the meshes free theirs
+        if (!it.isSprite) it.geometry.dispose();
+        it.material.dispose();
+    }
+    tr.items.length = 0;
+    traces.delete(tr);
+    invalidate();
+}
+function clearTraces() {
+    traceRun++;
+    for (const tr of [...traces]) dropTrace(tr);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearTraces(); });
+function recolourTraces() { for (const tr of traces) for (const it of tr.items) it.material.color.set(P[it.material.userData.key]); }
+function ringPulse(id, key, ms = 750) {
+    const n = NODE[id];
+    if (!n || calm()) return Promise.resolve();
+    const my = traceRun;
+    const m = new THREE.Mesh(new THREE.RingGeometry(n.r, n.r + 0.08, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: P[key], transparent: true, opacity: 0.9, depthWrite: false }));
+    m.material.userData.key = key;
+    m.position.set(n.x, yAt(n.x, n.z) + 0.02, n.z);
+    m.renderOrder = -2;
+    const tr = { items: [m], key, path: 'ring:' + id, p: 0 };
+    traces.add(tr);
+    scene.add(m);
+    return tween(ms, (e, p) => {
+        if (my !== traceRun) return;
+        const s = 1 + 0.55 * p;
+        m.scale.set(s, s, s);
+        m.material.opacity = 0.9 * (1 - p);
+        tr.p = p;
+    }).then(() => dropTrace(tr));
+}
+// legs: [{ path, rev }] along LINKS, one after another. o.thin draws the narrow line, o.off moves it beside the rail
+// (two lines on the same link), o.noRing leaves out the arrival ring, o.hold is how long the full line stays
+function trace(legs, key, o = {}) {
+    const my = traceRun;
+    const tr = { items: [], key, path: '', p: 0 };
+    traces.add(tr);
+    const w = o.thin ? 0.085 : 0.13;
+    return (async () => {
+        for (const leg of legs) {
+            if (my !== traceRun) return;
+            let pts = LINKS[leg.path];
+            if (!pts) continue;
+            if (leg.rev) pts = [...pts].reverse();
+            if (o.off) pts = offsetPts(pts, o.off);
+            const halo = ribbonMesh(pts, w * 3.4, 0.01, key, isDark() ? 0.45 : 0.3, { map: BANDTEX });
+            const core = ribbonMesh(pts, w, 0.014, key, 0.95);
+            halo.renderOrder = -3;
+            core.renderOrder = -2;
+            halo.userData.setProgress(0);
+            core.userData.setProgress(0);
+            const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: P[key], transparent: true, depthWrite: false, blending: isDark() ? THREE.AdditiveBlending : THREE.NormalBlending }));
+            head.material.userData.key = key;
+            head.scale.setScalar(0.55);
+            head.renderOrder = -1;
+            head.visible = !calm();
+            scene.add(halo, core, head);
+            tr.items.push(halo, core, head);
+            tr.path = leg.path;
+            await tween(Math.max(220, core.userData.total / TRACE_SPEED * 1000), (e, p) => {
+                if (my !== traceRun) return;
+                core.userData.setProgress(e);
+                halo.userData.setProgress(e);
+                const at = core.userData.at(e);
+                head.position.set(at.x, at.y + 0.14, at.z);
+                tr.p = p;
+            });
+            if (my !== traceRun) return;
+            scene.remove(head);
+            head.material.dispose();
+            tr.items.splice(tr.items.indexOf(head), 1);
+            if (!o.noRing && LINK_END[leg.path]) ringPulse(leg.rev ? null : LINK_END[leg.path], key);
+        }
+        if (my !== traceRun) return;
+        await wait(calm() ? 1500 : o.hold ?? 1500);
+        if (my !== traceRun) return;
+        const ops = tr.items.map((it) => it.material.opacity);
+        await tween(420, (e) => { if (my === traceRun) tr.items.forEach((it, i) => { it.material.opacity = ops[i] * (1 - e); }); });
+        dropTrace(tr);
+    })();
+}
+// a path check walk, the way the mock walks it: a ring on the admin server for the start screen, a line to the
+// database for the save and again for the questions, a ring on the admin server for the mail login. onStep tells the
+// page which step runs now, so the header chips follow the walk
+async function walk(steps, onStep) {
+    const my = traceRun;
+    if (onStep) onStep(null, 'begin');
+    for (const s of steps) {
+        if (my !== traceRun) return;
+        if (onStep) onStep(s.key, 'now');
+        if (s.key === 'db' || s.key === 'questions') await trace([{ path: 'adminDb' }], s.tone, { thin: true, off: -0.2, hold: 150, noRing: true });
+        else { ringPulse('admin', s.tone); await wait(calm() ? 0 : 650); }
+        if (my !== traceRun) return;
+        if (onStep) onStep(s.key, 'done');
+    }
+    if (onStep && my === traceRun) onStep(null, 'end');
+}
+function playEvent(ev, onStep) {
+    if (ev.kind === 'path') return walk(ev.steps, onStep);
+    if (ev.kind === 'health') return Promise.all(ev.legs.map((l) => trace([{ path: l.path }], l.tone, { thin: true, hold: 400 })));
+    if (ev.kind === 'beat') return trace([{ path: ev.stand }], 'green', { thin: true, hold: 500, noRing: true });
+    return Promise.resolve();
+}
+// plays the events from maintenanceTwinPlan.events, each after its own delay. Nothing plays while the view is hidden
+export function play(list, onStep) {
+    if (!shown || document.hidden || !Array.isArray(list)) return;
+    const my = traceRun;
+    for (const ev of list) {
+        wait(ev.delay || 0).then(() => { if (my === traceRun && shown) playEvent(ev, onStep); });
+    }
+}
+// the lines drawn now: colour, link and how far along (for the checks)
+export function tracesBusy() { return [...traces].map((tr) => ({ key: tr.key, path: tr.path, p: Math.round(tr.p * 100) / 100 })); }
+export function traceMemory() { return { geometries: renderer.info.memory.geometries, traces: traces.size }; }
+
 // labels: HTML chips pinned to points in the scene, each tied to its point by a thin line. A label tries the sides
 // listed for it, best first, and moves further out or slides along until it covers no other label, no other part's
 // point and not the card title; this runs again on every turn of the scene, so the labels never pile up
@@ -936,6 +1090,7 @@ function refreshTheme() {
     applyLights();
     for (const id of STATUS_IDS) setStatus(id, PARTS[id].status);
     recolourDots();
+    recolourTraces();
     invalidate();
 }
 
@@ -947,7 +1102,7 @@ const DOT_LIFT = 0.16;
 const DOT_HOLD_MS = 4000;     // the end chip stays this long, and longer while the pointer is on it
 const DOT_HALO = 0.4;
 const DOT_ROUTE = { admin: 'adminDb', kiosk: 'kioskDb' };
-const DOT_KEY = { ok: 'green', warn: 'amber', bad: 'red', off: 'graphite' };
+const DOT_KEY = { go: 'blue', ok: 'green', warn: 'amber', bad: 'red', off: 'graphite' };
 const DOTS = [];
 const _d = new THREE.Vector3();
 const dotMat = (map, opacity) => new THREE.SpriteMaterial({ map, transparent: true, opacity, depthTest: false, depthWrite: false });
@@ -989,7 +1144,22 @@ function dotTone(d, tone) {
     d.tone = tone;
     invalidate();
 }
-function recolourDots() { for (const d of DOTS) if (d.since !== null) dotTone(d, d.tone); }
+function recolourDots() { for (const d of DOTS) { if (d.since !== null) dotTone(d, d.tone); if (d.trail) for (const m of d.trail) m.material.color.set(P.blue); } }
+// the blue line a moving dot leaves on its link, like the sign off line of the legend
+function dotTrail(d, pts) {
+    trailOff(d);
+    const halo = ribbonMesh(pts, 0.13 * 3.4, 0.01, 'blue', isDark() ? 0.45 : 0.3, { map: BANDTEX });
+    const core = ribbonMesh(pts, 0.13, 0.014, 'blue', 0.95);
+    halo.renderOrder = -3;
+    core.renderOrder = -2;
+    for (const m of [halo, core]) { m.userData.setProgress(0); scene.add(m); }
+    d.trail = [halo, core];
+}
+function trailOff(d) {
+    if (!d.trail) return;
+    for (const m of d.trail) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    d.trail = null;
+}
 // a chip sits next to its dot and always inside the stage. While its dot runs, the chip rides straight above it. While
 // its dot rests (waiting, or at its end) the chip takes the nearest free place within reach: above, beside or below
 // the dot, moved on past any label or chip in the way. A place is free when it covers no part label, not the card title
@@ -1112,6 +1282,7 @@ function dotOff(d) {
     d.l = null;
     d.t = null;
     d.g.visible = false;
+    trailOff(d);
     d.chip.hidden = true;
     d.chip.style.opacity = '';
 }
@@ -1157,7 +1328,7 @@ async function playDot(d, run, p, pts, onPick) {
     d.core.material.opacity = 1;
     d.halo.material.opacity = DOT_HALO;
     d.g.visible = true;
-    dotTone(d, '');
+    dotTone(d, 'go');
     if (calm()) {
         // reduced motion: only where it ended, for the same time
         if (p.end.at === 'db') d.g.position.copy(pointAt(pts, len, DOT_LIFT));
@@ -1168,7 +1339,10 @@ async function playDot(d, run, p, pts, onPick) {
             if (!on()) return;
             d.moving = !!s.move;
             dotText(d, s.text);
-            if (s.move) await tween(s.ms, (e) => { if (!on()) return; d.g.position.copy(pointAt(pts, e * len, DOT_LIFT)); placeDots(); });
+            if (s.move) {
+                dotTrail(d, pts);
+                await tween(s.ms, (e) => { if (!on()) return; d.g.position.copy(pointAt(pts, e * len, DOT_LIFT)); for (const m of d.trail) m.userData.setProgress(e); placeDots(); });
+            }
             else await wait(s.ms);
         }
         if (!on()) return;
@@ -1180,7 +1354,7 @@ async function playDot(d, run, p, pts, onPick) {
     await wait(DOT_HOLD_MS);
     while (on() && d.hover) await wait(250);
     if (!on()) return;
-    await tween(400, (e) => { if (!on()) return; d.core.material.opacity = 1 - e; d.halo.material.opacity = DOT_HALO * (1 - e); d.chip.style.opacity = String(1 - e); });
+    await tween(400, (e) => { if (!on()) return; d.core.material.opacity = 1 - e; d.halo.material.opacity = DOT_HALO * (1 - e); if (d.trail) { d.trail[0].material.opacity = (isDark() ? 0.45 : 0.3) * (1 - e); d.trail[1].material.opacity = 0.95 * (1 - e); } d.chip.style.opacity = String(1 - e); });
     if (!on()) return;
     dotOff(d);
     invalidate();
@@ -1396,6 +1570,7 @@ export function show() {
 export function hide() {
     shown = false;
     clearDots();
+    clearTraces();
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     lastT = 0;
