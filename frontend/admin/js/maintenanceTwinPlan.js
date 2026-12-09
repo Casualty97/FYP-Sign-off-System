@@ -221,6 +221,9 @@ const maintenanceTwinPlan = (() => {
             next.health = String(checkedAt);
             const byKey = {};
             (Array.isArray(checks) ? checks : []).forEach((c) => { if (c && c.key) byKey[c.key] = c; });
+            // a mail account that is not set up has nothing to watch (the same rule as healthRecorder.js): no red line to it
+            const mail = byKey.email;
+            if (mail && ((mail.detail && !mail.detail.sender) || /not set up/i.test(mail.summary || ''))) delete byKey.email;
             const legs = Object.keys(HEALTH_LEG).filter((k) => byKey[k] && RAN[byKey[k].status]).map((k) => ({ path: HEALTH_LEG[k], tone: RAN[byKey[k].status] }));
             if (legs.length) list.push({ kind: 'health', delay: t, legs });
             const tab = byKey.tablets;

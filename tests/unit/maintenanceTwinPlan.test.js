@@ -287,6 +287,11 @@ test('events: skipped steps and checks that did not run draw no line', () => {
     assert.deepEqual(r.list[0].steps.map((s) => s.key + ':' + s.tone), ['start:violet', 'db:red', 'questions:violet']);
     assert.deepEqual(r.list[1].legs.map((l) => l.path), ['adminDb', 'adminKiosk']);
     assert.deepEqual(plan.events(null, {}).list, []);
+    // a mail account that is not set up reports 'down' on System Health, but has nothing to watch: no red line to Email
+    const noMail = healthOf([]).map((c) => (c.key === 'email' ? { key: 'email', status: 'down', summary: 'Cannot log in to the mail server', detail: { sender: null } } : c));
+    assert.deepEqual(plan.events(null, { checkedAt: AT, checks: noMail }).list[0].legs.map((l) => l.path), ['adminDb', 'adminKiosk']);
+    const broken = noMail.map((c) => (c.key === 'email' ? Object.assign({}, c, { detail: { sender: 'kiosk@example.com' } }) : c));
+    assert.deepEqual(plan.events(null, { checkedAt: AT, checks: broken }).list[0].legs.pop(), { path: 'adminEmail', tone: 'red' });
 });
 
 test('events: a heartbeat is new only when the report moved on, and plays at its real place in the minute', () => {
