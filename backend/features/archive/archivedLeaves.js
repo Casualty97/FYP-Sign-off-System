@@ -91,7 +91,7 @@ function topicsOf(metadata) {
     try {
         const parsed = JSON.parse(metadata) || {};
         const list = Array.isArray(parsed.pledgeTopics) ? parsed.pledgeTopics.filter((topic) => typeof topic === 'string' && topic) : [];
-        return { pledgeTopic: typeof parsed.pledgeTopic === 'string' ? parsed.pledgeTopic : '', pledgeTopics: list };
+        return { pledgeTopic: typeof parsed.pledgeTopic === 'string' ? parsed.pledgeTopic : '', pledgeTopics: list, vipTablet: parsed.vipTablet === true };
     } catch {
         return { pledgeTopic: '', pledgeTopics: [] };
     }
@@ -112,7 +112,7 @@ function leafRow(record, { mode, vipNames, archiveId = null, archivedAt = new Da
         label: labelFor(mode, name, shown).slice(0, 40),
         badge_key: first,
         badge_keys: all.length > 1 ? all.join(',').slice(0, 255) : null,
-        is_vip: isVipLeaf(name, record.data_retention, vipNames) ? 1 : 0,
+        is_vip: (shown && topics.vipTablet === true) || isVipLeaf(name, record.data_retention, vipNames) ? 1 : 0,
         archive_id: archiveId,
         archived_at: archivedAt
     };

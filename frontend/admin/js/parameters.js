@@ -568,6 +568,7 @@ function populateParameterForm(config) {
     setInputValue('param-feedbackPrompt', feedback.feedbackPrompt);
     setInputValue('param-pledgePrompt', feedback.pledgePrompt);
 
+    setInputValue('param-vipTabletIp', content.vipTabletIp || '');
     setInputValue('param-bearVoice', content.bearVoice === 'lutz' ? 'lutz' : 'chutki');
     for (const [category, colour] of Object.entries(DEFAULT_PLEDGE_CATEGORY_COLOURS)) {
         setInputValue('param-pledgeColour-' + category, content.pledgeCategoryColours?.[category] || colour);
@@ -791,6 +792,7 @@ function collectParameterForm() {
             pledgePrompt: getInputValue('param-pledgePrompt')
         },
         contentSettings: {
+            vipTabletIp: getInputValue('param-vipTabletIp').trim(),
             bearVoice: getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki',
             pledgeCategoryColours: Object.fromEntries(Object.keys(DEFAULT_PLEDGE_CATEGORY_COLOURS).map(category =>
                 [category, getInputValue('param-pledgeColour-' + category)]

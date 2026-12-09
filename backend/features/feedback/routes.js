@@ -83,6 +83,7 @@ const lostFoundStore = require('../lostFound/store'); // changes made by nick
 // <Jun Kai start>
 const saveGate = require('../archive/saveGate');
 const { enqueueFeedbackSubmission } = require('./submissionQueue');
+const { isVipTabletSubmission } = require('./vipTablet');
 const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 // <Jun Kai end>
@@ -686,6 +687,8 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         const badgeSummaries = emailService.getBadgeSummaries(userData);
         const badgeSummary = badgeSummaries[0] || emailService.getBadgeSummary(userData);
 
+        // Use the connection address, never an address or VIP flag supplied by the form.
+        const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
             const saveDone = await saveGate.enterSave();
             try {
@@ -695,7 +698,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                 const visitorNumber = await getActiveFeedbackCountForVisitorNumber();
                 const result = await new Promise((resolve, reject) => {
                     db.withTransaction(
-                        (tx, finish) => saveFeedbackToDatabase(tx, userData, device, theme, normalizedRetention, finish),
+                        (tx, finish) => saveFeedbackToDatabase(tx, userData, device, theme, normalizedRetention, vipTablet, finish),
                         (error, saved) => error ? reject(error) : resolve(saved)
                     );
                 });
@@ -1238,7 +1241,7 @@ async function checkDailySubmissionLimit(email, validationRules = {}) {
 }
 
 // Save feedback to database with encrypted email
-function saveFeedbackToDatabase(tx, userData, device, theme, retention, callback) {
+function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTablet, callback) {
     console.debug('💾 Saving feedback with pledge and retention:', {
         userName: userData.name,
         hasEmail: !!userData.email,
@@ -1369,6 +1372,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, callback
             improvementFeedback: userData.q3,
             pledge: userData.pledge,
             pledgePresetIds: userData.pledgePresetIds,
+            vipTablet,
             pledgeTopic: userData.pledgeTopic || null,
             pledgeTopics: Array.isArray(userData.pledgeTopics) ? userData.pledgeTopics : normalizePledgeTopics(userData),
             badgeKeys: emailService.determineBadgeKeys(userData),
