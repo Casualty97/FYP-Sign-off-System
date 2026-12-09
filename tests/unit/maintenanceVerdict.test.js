@@ -301,4 +301,21 @@ test('a kiosk server fault that was marked as a false alarm is still named while
     assert.equal(checking.base, 'ok');
     assert.match(checking.note, /^The kiosk server is still down/);
 });
+
+test('the Kiosk server box follows the kiosk server check, like the Live twin, while the start screen loads', () => {
+    const down = [{ key: 'kiosk', status: 'down', summary: 'No answer on port 3003' }];
+    assert.deepEqual(mv.nodes(overview(), down, NOW).kiosk, { s: 'fail', line: 'Not running', title: 'No answer on port 3003' });
+    // closed by Operating Hours does not hide a kiosk server that is down
+    assert.equal(mv.nodes(overview({ steps: closedSteps(null) }), down, NOW).kiosk.line, 'Not running');
+    // an open "Kiosk server down" fault turns it red too, with the twin's words
+    const open = Object.assign(overview(), { kioskDown: { id: 7, since: new Date(NOW - 600000).toISOString() } });
+    assert.equal(mv.nodes(open, [{ key: 'kiosk', status: 'ok' }], NOW).kiosk.line, 'Fault open');
+    // a start screen that fails keeps its own words
+    const failed = overview({ state: 'down', steps: withStep('start', { state: 'down', ms: null, summary: 'The start screen answered 500' }) });
+    const box = mv.nodes(failed, down, NOW).kiosk;
+    assert.equal(box.s, 'fail');
+    assert.notEqual(box.line, 'Not running');
+    // a running kiosk server leaves the box as the start screen says
+    assert.equal(mv.nodes(overview(), [{ key: 'kiosk', status: 'ok' }], NOW).kiosk.line, 'Open now');
+});
 // <Jun Kai end>
