@@ -218,7 +218,7 @@ function createFaultMail(overrides = {}) {
             let rec = state.episodes[id];
             if (rec && rec.episodeAt !== at) {
                 // opened again: a new fault once its fixed email went out (or it was never mailed), the same one inside the 10 minutes
-                if (rec.fixed || !rec.found) rec = null;
+                if (rec.fixed || !rec.found || rec.found === 'skipped') rec = null;
                 else { rec.episodeAt = at; rec.resolvedAt = null; changed = true; }
             }
             if (!rec) {

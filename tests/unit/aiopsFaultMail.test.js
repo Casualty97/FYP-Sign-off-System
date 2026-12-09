@@ -111,6 +111,18 @@ test('a fault open when the emails start is recorded, not mailed; a new fault ma
     assert.equal(s.world.sent.filter((m) => m.subject.includes('Kiosk')).length, 0);
 });
 
+test('a fault recorded at the start that closes and opens again before the next check is mailed as a new fault', async () => {
+    const s = setup({ emails: ['a@example.com'] });
+    const id = await s.open();
+    await primed(s); // open when the emails started: recorded, not mailed
+    s.later(1);
+    await s.resolve(id, { by: 'admin', note: null });
+    s.later(0.2);
+    await s.reopen(id); // closed and back between two checks
+    await s.mail.sweep();
+    assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)']);
+});
+
 test('a reminder after 30 minutes when nobody acknowledged it, once; none when it was acknowledged', async () => {
     const s = setup();
     await primed(s);
