@@ -44,6 +44,8 @@ test('a save that closes the kiosk now is offered for Undo and Keep, with who, w
     const shown = pending();
     assert.equal(shown.id, entry.id);
     assert.equal(shown.who, 'alice');
+    assert.equal(shown.at, entry.at, 'the page shows when it was saved');
+    assert.ok(!Number.isNaN(Date.parse(shown.at)));
     assert.equal(shown.summary, 'added "Maintenance"');
     assert.equal(shown.kept, null);
 });
@@ -120,6 +122,7 @@ test('Keep leaves the policies as they are and remembers who kept the change', (
     assert.equal(result.kept.by, 'carol');
     assert.deepEqual(control.readSchedulesConfig().schedules, STOP);
     assert.equal(pending().kept.by, 'carol', 'the page then says it is closed on purpose');
+    assert.equal(pending().kept.at, NOW.toISOString(), 'the page shows when it was kept');
     assert.equal(changes.keep(entry.id, 'dave', { file: FILE }).kept.by, 'carol', 'the first Keep stays');
 });
 
