@@ -58,7 +58,10 @@ const maintenanceTwinPlan = (() => {
             out[key] = v;
         }
         if (!list.length) out.t1 = { s: 'off', title: 'Tablets', em: '', sub: check ? 'No tablet has reported yet' : 'Not checked', hidden: false };
-        if (list.length > STANDS) out['t' + STANDS].em = '+' + (list.length - STANDS) + ' more';
+        // the tablets without a stand: the ones still reporting apart from the ones that went quiet, because the server
+        // keeps every tablet it ever saw and a count of both together reads like tablets that are working
+        const rest = list.slice(STANDS), on = rest.filter((d) => d.online).length, off = rest.length - on;
+        if (rest.length) out['t' + STANDS].em = on && off ? '+' + on + ' more, ' + off + ' offline' : on ? '+' + on + ' more' : '+' + off + ' offline';
         return out;
     }
 

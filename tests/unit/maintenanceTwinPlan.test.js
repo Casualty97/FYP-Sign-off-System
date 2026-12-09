@@ -140,7 +140,15 @@ test('the stands show online tablets first in the server order, with the battery
     assert.deepEqual(parts.t1, { s: 'ok', title: 'Tablet A', em: '', sub: 'Online · 86% charging', hidden: false });
     assert.deepEqual(parts.t2, { s: 'ok', title: 'Tablet C', em: '', sub: 'Online', hidden: false });
     // a name is passed on as it is: the scene writes it as text, never as HTML
-    assert.deepEqual(parts.t3, { s: 'ok', title: '<b>Tablet D</b>', em: '+2 more', sub: 'Online · 40%', hidden: false });
+    assert.deepEqual(parts.t3, { s: 'ok', title: '<b>Tablet D</b>', em: '+2 offline', sub: 'Online · 40%', hidden: false });
+});
+
+test('the last stand counts the tablets without a stand, the ones still reporting apart from the quiet ones', () => {
+    const on = Array.from({ length: 10 }, (_, i) => tablet('On ' + i, true));
+    const off = Array.from({ length: 40 }, (_, i) => tablet('Off ' + i, false, { seconds_ago: 90000 }));
+    assert.equal(build({ health: checks({ devices: off.concat(on) }) }).parts.t3.em, '+7 more, 40 offline');
+    assert.equal(build({ health: checks({ devices: on }) }).parts.t3.em, '+7 more');
+    assert.equal(build({ health: checks({ devices: on.slice(0, 3) }) }).parts.t3.em, '');
 });
 
 test('a tablet that stopped reporting is amber and says when it was last seen', () => {
