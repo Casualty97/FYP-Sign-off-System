@@ -258,6 +258,9 @@ test('a new dot takes a free slot first, then the one whose dot started longest 
     assert.deepEqual(slots([100, 300, 200], 1), [0]);
     assert.deepEqual(plan.replay(item(1), { busy: [100, 300, 200] }).map((d) => d.slot), [0]);
     assert.deepEqual(slots(undefined, 2), [0, 1]);
+    // a feedback whose dot already shows (a replay) gets no second live dot; the others still get theirs
+    const live = plan.signoffs([item(1), item(2)], { now: NOW, busy: [5, null, null], ids: ['2', '', ''] });
+    assert.deepEqual(live.map((d) => [d.id, d.slot]), [['1', 1]]);
 });
 
 test('a replay from the journey plays one feedback of any age with its real steps and its own first text', () => {

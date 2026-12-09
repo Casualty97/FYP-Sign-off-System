@@ -182,9 +182,12 @@ const maintenanceTwinPlan = (() => {
 
     // the dots for the feedback that just arrived: only what arrived in the last minute by the server's clock, and at
     // most the newest three, played oldest first
-    function signoffs(items, { now, busy = [] } = {}) {
+    // ids holds the feedback each slot's dot shows: a feedback that already has a dot (a replay) gets no second one
+    function signoffs(items, { now, busy = [], ids = [] } = {}) {
+        const shown = Array.isArray(ids) ? ids : [];
         const recent = (Array.isArray(items) ? items : [])
             .filter((it) => it && Number.isFinite(it.receivedAt) && Math.abs(now - it.receivedAt) <= DOT_FRESH_MS)
+            .filter((it) => !shown.includes(String(it.id)))
             .sort((a, b) => a.receivedAt - b.receivedAt)
             .slice(-DOTS);
         const slots = dotSlots(Array.isArray(busy) ? busy : [], recent.length);

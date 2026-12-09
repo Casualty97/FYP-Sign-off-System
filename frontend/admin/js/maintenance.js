@@ -499,7 +499,7 @@ function mtTwinEvents() {
 function mtTwinSignoffs(items) {
     if (!mt.twin || !mt.twin.pulse || !mt.twinIn) return;
     try {
-        const plans = maintenanceTwinPlan.signoffs(items, { now: typeof rfNow === 'function' ? rfNow() : Date.now(), busy: mt.twin.dotsBusy() });
+        const plans = maintenanceTwinPlan.signoffs(items, { now: typeof rfNow === 'function' ? rfNow() : Date.now(), busy: mt.twin.dotsBusy(), ids: mt.twin.dotIds() });
         if (plans.length) mt.twin.pulse(plans, (id) => { if (typeof rfOpen === 'function') rfOpen(id); });
     } catch (err) {
         // a dot is extra: the twin and the card keep working without it
