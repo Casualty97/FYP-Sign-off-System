@@ -128,4 +128,13 @@ test('the incidents open then colour their parts through the tones function', ()
     pb.model({ health: [], walks: [], incidents: [spike] }, T0 - MIN, { tones: (nodes, list) => { seen = list.map((i) => i.id); } });
     assert.deepEqual(seen, []);
 });
+test('the bars show the newest saved PC reading at or before the moment, and none after 11 minutes', () => {
+    const data = { load: [{ t: T0 - 12 * MIN, cpu: 90, mem: 90, gpu: 90, disk: 90 }, { t: T0 - 2 * MIN, cpu: 21.5, mem: 64, gpu: null, disk: 49 }, { t: T0 + MIN, cpu: 99, mem: 99, gpu: 99, disk: 99 }] };
+    assert.deepEqual(pb.loadAt(data, T0), { cpu: 21.5, mem: 64, gpu: null, disk: 49 });
+    // the reading from 12 minutes before is too old, the one after the moment is never used
+    assert.equal(pb.loadAt({ load: [data.load[0]] }, T0), null);
+    assert.deepEqual(pb.loadAt({ load: [data.load[0]] }, T0 - MIN), { cpu: 90, mem: 90, gpu: 90, disk: 90 });
+    assert.equal(pb.loadAt({ load: null }, T0), null);
+    assert.equal(pb.loadAt({}, T0), null);
+});
 // <Jun Kai end>

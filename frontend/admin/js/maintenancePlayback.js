@@ -20,6 +20,8 @@ const maintenancePlayback = (() => {
     const GAP_MS = 15 * MIN;
     const NOT_SAVED = 'Not recorded then';
     const RANK = { ok: 0, warn: 1, down: 2 };
+    // the server PC is sampled every 15 s to 10 minutes (the Hardware page setting), so a reading counts for 11 minutes
+    const LOAD_FOR_MS = 11 * MIN;
 
     const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
     const list = (v) => (Array.isArray(v) ? v : []);
@@ -33,6 +35,15 @@ const maintenancePlayback = (() => {
             if (!best || at > best.t) best = it;
         }
         return best;
+    }
+
+    // the server PC readings at t for the twin's bars ({ cpu, mem, gpu, disk }), or null when none was saved then
+    function loadAt(data, t) {
+        const r = latest(list(data && data.load), t, LOAD_FOR_MS);
+        if (!r) return null;
+        const out = {};
+        for (const k of ['cpu', 'mem', 'gpu', 'disk']) out[k] = Number.isFinite(num(r[k])) ? num(r[k]) : null;
+        return out;
     }
 
     // an incident counts at t when it had opened and not yet closed. A false alarm only counts as one from the moment it
@@ -142,6 +153,6 @@ const maintenancePlayback = (() => {
         return { state: st, nodes, chips, twin: out };
     }
 
-    return { stateAt, stops, gaps, nearest, worst, model, NOT_SAVED, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, stops, gaps, nearest, worst, model, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>

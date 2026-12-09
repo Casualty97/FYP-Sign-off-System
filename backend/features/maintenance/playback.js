@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // What the playback of the live twin can show for a past stretch of time (GET /api/admin/maintenance/playback): the
-// saved System Health rows (health_check_results), the saved visitor path check walks (maintenance_checks) and the
-// incidents that were open in that time. The page works out the state at each moment (maintenancePlayback.js). Times go
+// saved System Health rows (health_check_results), the saved visitor path check walks (maintenance_checks), the
+// incidents that were open in that time and the saved server PC readings (hardware_samples). The page works out the state at each moment (maintenancePlayback.js). Times go
 // out as epoch milliseconds, the same as the System Health strip (health/history.js).
 // <Jun Kai start>
 const db = () => require('../../core/db');
@@ -18,9 +18,13 @@ const LEAD_MS = 90 * MIN;
 const MAX_HEALTH = 8000;
 const MAX_WALKS = 2000;
 const MAX_INCIDENTS = 500;
+// the server PC readings (hardware_samples) go out as one average a minute, so a day is at most 1,440 rows
+const MAX_LOAD = 1600;
 
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 const ms = (v) => (v === null || v === undefined ? null : Math.round(Number(v)));
+// one decimal, null for a part that was not read (no GPU, for example)
+const pct = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10) / 10);
 
 // the stretch asked for, or the reason it cannot be shown
 function span(query, now = Date.now()) {
@@ -40,10 +44,12 @@ const stepsOf = (text) => String(text || '').split(',').map((pair) => {
 }).filter(Boolean);
 
 async function load(from, to) {
-    const [health, walks, incidents] = await Promise.all([
+    const [health, walks, incidents, load] = await Promise.all([
         all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
-        all('SELECT id, fingerprint, detector, kind, subject, severity, title, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) ORDER BY opened_at DESC LIMIT ?', [new Date(to), new Date(from), MAX_INCIDENTS])
+        all('SELECT id, fingerprint, detector, kind, subject, severity, title, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) ORDER BY opened_at DESC LIMIT ?', [new Date(to), new Date(from), MAX_INCIDENTS]),
+        // a sample can be up to 10 minutes apart (the Hardware page setting); a table that cannot be read only loses the bars
+        all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null)
     ]);
     return {
         from,
@@ -54,6 +60,7 @@ async function load(from, to) {
             id: r.id, detector: r.detector, kind: r.kind, subject: r.subject, severity: r.severity, title: r.title,
             openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t)
         })),
+        load: load === null ? null : load.map((r) => ({ t: Number(r.m) * MIN, cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
         capped: health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS
     };
 }
