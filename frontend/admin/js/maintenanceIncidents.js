@@ -3,11 +3,11 @@
 // band and the incident file. The incidents come from incidents.js and the path checks from maintenance.js.
 
 const mi = {
-    faultId: null, part: null, pop: false, auto: false,
+    faultId: null, part: null, policyOn: false, pop: false, auto: false,
     fileId: null, fileFrom: null, fileAt: 0,
     seen: new Map(), shown: new Set(), files: new Map(), loading: new Set(), gone: new Set(),
     counts: null, feedTop: null, first: true, bound: false, html: new WeakMap(),
-    policy: { change: null, undone: null, at: 0, loading: false, doing: null }
+    policy: { change: null, undone: null, at: 0, loading: false, doing: null, shownId: null }
 };
 
 const MI_THING = { start: 'the start screen', db: 'saving feedback', questions: 'the questions', mail: 'the mail login' };
@@ -494,18 +494,51 @@ function miPartView(fault) {
     miSet(P.foot, id === 'pc' ? '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hardware">Open Hardware</button></div>' : '');
 }
 
+// an Operating Hours save that closed the kiosk in opening hours: what it does, and Undo or Keep for a System Admin
+function miPolicyView(fault) {
+    const c = mi.policy.change, back = !c ? mi.policy.undone : null, P = miPanelParts();
+    const kept = c && c.kept, undoing = mi.policy.doing === 'undo';
+    fault.dataset.tone = back || kept ? 'green' : 'amber';
+    fault.classList.remove('is-failed');
+    miSet(P.tag, '<i></i>' + (back ? 'Put back' : kept ? 'Closed on purpose' : 'Closed in opening hours'));
+    miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
+    miText(P.sub, back ? 'Put back ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
+    const icon = { bad: 'cross', off: 'minus', ok: 'check' };
+    const rows = back ? [['ok', 'Visitors can give feedback again.']]
+        : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
+            : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ['ok', 'Still working: everything else a visitor needs.']];
+    const effect = '<section class="mt-sec"><h4>What it means</h4><ul class="mt-eff">' +
+        rows.map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(icon[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul></section>';
+    let act;
+    if (back) act = '<div class="mt-do" data-s="done"><p><b>Put back ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk is open.</p></div>';
+    else if (kept) act = '<div class="mt-do" data-s="done"><p><b>Kept</b> by ' + miEsc(kept.by) + ' ' + miEsc(miAt(kept.at)) + '. The kiosk stays closed by Operating Hours.</p></div>';
+    else if (undoing) act = '<div class="mt-do"><p>Putting the policy back. Checking the visitor path once more.</p></div>';
+    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can undo this change or keep it.</p></div>';
+    else {
+        const dis = mi.policy.doing ? ' disabled' : '';
+        act = '<div class="mt-do"><p>If nobody meant to close the kiosk, undo the change. Keep it if the kiosk should stay closed.</p><div class="mt-btns">' +
+            '<button type="button" class="mt-btn is-main" data-act="policy-undo" data-id="' + miEsc(c.id) + '"' + dis + '>Undo this change</button>' +
+            '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep</button></div></div>';
+    }
+    const flag = c ? '<div class="mt-flag"><span><b>Changed:</b> ' + miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miEsc(miAt(c.at)) + '</span></div>' : '';
+    miSet(P.body, effect + '<section class="mt-sec">' + flag + act + '</section>');
+    miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
+}
+
 function miPaintPanel() {
     const fault = miShell();
     if (!fault) return;
     const feed = document.getElementById('mt-feed'), ahead = document.getElementById('mt-ahead'), sign = document.getElementById('mt-sign');
     const side = fault.parentElement;
-    if (!mi.faultId && !mi.part) {
+    // the policy card closes once the change is gone (another admin put it back, or Operating Hours opened the kiosk)
+    if (mi.policyOn && !mi.policy.change && !mi.policy.undone) mi.policyOn = false;
+    if (!mi.faultId && !mi.part && !mi.policyOn) {
         if (!fault.hidden) fault.hidden = true;
         side.classList.remove('has-fault');
         [feed, ahead, sign].forEach((el) => { if (el && el.inert) el.inert = false; });
         return;
     }
-    if (mi.faultId) miFaultView(fault); else miPartView(fault);
+    if (mi.faultId) miFaultView(fault); else if (mi.policyOn) miPolicyView(fault); else miPartView(fault);
     const opened = fault.hidden || mi.pop, byItself = mi.auto;
     if (opened) {
         fault.hidden = false;
@@ -545,6 +578,7 @@ function miSelect(key) {
 function miShowFault(id) {
     const key = String(id);
     mi.part = null;
+    mi.policyOn = false;
     mi.faultId = key;
     mi.pop = true;
     mi.shown.add(key);
@@ -562,9 +596,21 @@ function miShowPart(node) {
     const needsDb = ['tree', 'archive', 'pledge'].includes(node);
     const inc = open.find((i) => miPartOf(i) === node) || (needsDb ? open.find((i) => miPartOf(i) === 'database' && i.severity === 'critical') : null);
     if (inc) { miShowFault(inc.id); return; }
+    if (node === 'kiosk' && mi.policy.change && !mi.policy.change.kept) { miShowPolicy(); return; }
     mi.faultId = null;
+    mi.policyOn = false;
     mi.part = node;
     mi.pop = true;
+    miSelect(null);
+    mtIncidentsRepaint();
+}
+
+function miShowPolicy() {
+    mi.faultId = null;
+    mi.part = null;
+    mi.policyOn = true;
+    mi.pop = true;
+    if (mi.policy.change) mi.policy.shownId = mi.policy.change.id;
     miSelect(null);
     mtIncidentsRepaint();
 }
@@ -574,6 +620,7 @@ function miHideFault() {
     const inside = fault && fault.contains(from);
     mi.faultId = null;
     mi.part = null;
+    mi.policyOn = false;
     miSelect(null);
     mtIncidentsRepaint();
     if (inside) { const check = document.getElementById('mt-check'); if (check) check.focus(); }
@@ -587,7 +634,7 @@ function miAutoShow() {
     open.forEach((i) => mi.shown.add(String(i.id)));
     const first = mi.first;
     mi.first = false;
-    if (mi.faultId || mi.part || mi.fileId) return;
+    if (mi.faultId || mi.part || mi.policyOn || mi.fileId) return;
     const pick = first ? open[0] : fresh[0];
     if (!pick) return;
     const key = String(pick.id);
@@ -692,9 +739,13 @@ function mtBandExtra(v) {
     const policy = base === 'meant' && !busy ? miPolicyBand(v) : null;
     if (policy) {
         text = policy.text; sub = policy.sub;
-        if (!pill) return { text, sub: miShowLink(first, sub), pill: policy.pill, tone: policy.tone, act: policy.act };
+        miPolicyAutoShow();
+        // an open incident has its own link; without one the link opens the policy card
+        const link = first ? miShowLink(first, sub) : miPolicyLink(sub);
+        if (!pill) return { text, sub: link, pill: policy.pill, tone: policy.tone };
+        return { text, sub: link, pill };
     }
-    return { text, sub: miShowLink(first, sub), pill, act: policy ? policy.act : '' };
+    return { text, sub: miShowLink(first, sub), pill };
 }
 
 function miShowLink(first, sub) {
@@ -716,23 +767,33 @@ function miPolicyLoad() {
         .finally(() => { mi.policy.loading = false; mtPaint(); });
 }
 
+// the band only says what happened; Undo and Keep are in the policy card of the right column
 function miPolicyBand(v) {
     const c = mi.policy.change;
     if (!c) return null;
     if (c.kept) {
-        return { text: v.text, pill: 'Closed on purpose', tone: 'meant', act: '',
+        return { text: v.text, pill: 'Closed on purpose', tone: 'meant',
             sub: miEsc(c.kept.by) + ' kept the change ' + miAt(c.kept.at) + '. The kiosk stays closed by Operating Hours.' };
     }
-    const said = { text: 'The kiosk is closed in opening hours.', pill: 'Closed', tone: 'warn', act: '',
-        sub: miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miAt(c.at) + '.' };
-    if (mi.policy.doing === 'undo') said.sub = 'Putting the policy back. Checking the visitor path once more.';
-    else if (sessionStorage.getItem('userRole') !== 'system_admin') said.sub += ' A System Admin can undo this change or keep it.';
-    else {
-        const dis = mi.policy.doing ? ' disabled' : '';
-        said.act = '<button type="button" class="mt-btn is-main" data-act="policy-undo" data-id="' + miEsc(c.id) + '"' + dis + '>Undo this change</button>' +
-            '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep</button>';
-    }
-    return said;
+    const sub = mi.policy.doing === 'undo' ? 'Putting the policy back. Checking the visitor path once more.'
+        : miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miAt(c.at) + '.';
+    return { text: 'The kiosk is closed in opening hours.', pill: 'Closed', tone: 'warn', sub };
+}
+
+function miPolicyLink(sub) {
+    if (mi.policyOn && !miPanelAway()) return sub;
+    return sub + ' <button type="button" class="ui-link" data-act="show-policy">Show details</button>';
+}
+
+// a change that closed the kiosk opens its card once, when the panel shows nothing else. A card that was closed stays closed.
+function miPolicyAutoShow() {
+    const c = mi.policy.change;
+    if (!c || c.kept || mi.policy.shownId === c.id || !incidentsPageOpen()) return;
+    mi.policy.shownId = c.id;
+    if (mi.faultId || mi.part || mi.policyOn || mi.fileId) return;
+    mi.policyOn = true;
+    mi.pop = true;
+    mi.auto = true;
 }
 
 async function miPolicyDo(kind, id) {
@@ -1111,6 +1172,8 @@ function miAct(event) {
         case 'file': if (id) miOpenFile(id); break;
         case 'busiest': loadIncidentBusiest(el.dataset.kind); break;
         case 'hardware': showPage('hardware'); break;
+        case 'hours': showPage('server-schedule'); break;
+        case 'show-policy': miShowPolicy(); break;
         case 'close-file': miCloseFile(); break;
         case 'print': miPrint(); break;
         case 'to-incidents': miCopyLink(); break;
