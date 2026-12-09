@@ -1440,6 +1440,9 @@ function measureExtents() {
     }
     return list;
 }
+// a narrow stage, and a short one (1280 x 650, 1024 x 700), uses the smaller labels without the grey note, because the full
+// size labels of the back parts (Database, Email) found no place inside a stage about 250 px tall
+const isCompact = () => W < 820 || H < 270;
 function sizeStage() {
     const r = stage.getBoundingClientRect();
     W = Math.max(2, Math.round(r.width));
@@ -1447,10 +1450,10 @@ function sizeStage() {
     renderer.setSize(W, H, false);
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
-    stage.classList.toggle('compact', W < 820);
+    stage.classList.toggle('compact', isCompact());
 }
 function fit(ext) {
-    const compact = W < 820;
+    const compact = isCompact();
     const pad = compact ? 5 : 9, padTop = pad + 16;
     let best = null;
     for (const [az, el] of CANDIDATES) {
