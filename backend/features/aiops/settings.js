@@ -39,6 +39,8 @@ const DEFAULTS = {
     // fixes the app can do itself (fixes.js): offered on the incident for a System Admin to approve, or approved below
     // once per fix (ask | delayed | auto)
     offerFixes: true,
+    // fault emails to every admin (faultMail.js): a fault found, a reminder, and fixed. Off until an admin turns it on
+    faultEmails: false,
     // "Ask, then automatic": how long a fix waits for an approval after its incident opens or opens again
     fixDelayMinutes: 5,
     // every local AI model of the app: Ollama (the advisor; Feedback Reports' Qwen, Gemma and LocalGPT) and Xenova
@@ -77,15 +79,15 @@ function clampInt(value, [min, max], fallback) {
     return Math.min(max, Math.max(min, Math.round(Number.isFinite(n) ? n : fallback)));
 }
 
-// The stored settings with every key repaired (numbers clamped, switches on unless exactly false), so a hand-edited
-// file can never break the engine
+// The stored settings with every key repaired (numbers clamped, switches on unless exactly false; a switch that starts
+// off stays off unless exactly true), so a hand-edited file can never break the engine
 function repair(stored) {
     const s = isObject(stored) ? stored : {};
     const saved = isObject(s.detectors) ? s.detectors : {};
     const settings = {};
     for (const key of Object.keys(DEFAULTS)) {
         if (NESTED.includes(key)) continue;
-        settings[key] = isSwitch(key) ? s[key] !== false : clampInt(s[key], LIMITS[key], DEFAULTS[key]);
+        settings[key] = isSwitch(key) ? (DEFAULTS[key] ? s[key] !== false : s[key] === true) : clampInt(s[key], LIMITS[key], DEFAULTS[key]);
     }
     settings.detectors = {};
     for (const { key } of DETECTORS) {

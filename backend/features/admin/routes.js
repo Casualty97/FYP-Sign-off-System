@@ -249,6 +249,7 @@
 
 
 const express = require('express');
+const { normalizeVipTabletIp } = require('../feedback/vipTablet');
 const axios = require('axios');
 const router = express.Router();
 const auth = require('../../core/auth');
@@ -6222,6 +6223,17 @@ function normalizeContentSettings(contentSettings) {
   }
 
   const normalized = { ...contentSettings };
+
+  if (Object.hasOwn(normalized, 'vipTabletIp')) {
+    const value = normalized.vipTabletIp;
+    const ip = normalizeVipTabletIp(value);
+    if (typeof value !== 'string' || (value.trim() && !ip)) {
+      const error = new Error('Enter one valid VIP tablet IP address or leave it blank');
+      error.statusCode = 400;
+      throw error;
+    }
+    normalized.vipTabletIp = ip;
+  }
 
   if (Object.hasOwn(normalized, 'pledgeCategoryColours')) {
     const colours = normalized.pledgeCategoryColours;

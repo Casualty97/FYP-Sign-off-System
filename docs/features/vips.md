@@ -25,3 +25,15 @@ Names on this list get a gold leaf on the tree. A gold leaf is never archived by
 
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.
+
+## VIP tablet
+
+A System Admin can enter one address under **Kiosk Settings → Pledge → VIP tablet IP address**.
+Use the device address shown in **System Health → Tablets**. Leave the field blank to disable it.
+The server compares the configured IP to the direct connection's address and stores a VIP marker
+on matching submissions. Changing the setting affects future submissions. The existing VIP name
+list works independently.
+
+Use a reserved address for the production tablet. IP matching controls leaf colour only.
+Device-marked submissions follow the normal archiving and deletion rules. Kept leaves retain
+their gold colour.

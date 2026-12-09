@@ -846,6 +846,11 @@ function miFileSteps(inc, data) {
             case 'fix-done':
                 out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The fix ran' : 'The fix did not work') + (d.message ? ': ' + miNoStop(d.message) : '')]);
                 break;
+            case 'email': {
+                const admins = (Number(d.count) || 0) + ' admin' + (Number(d.count) === 1 ? '' : 's');
+                out.push(['', ev.at, (d.kind === 'found' ? 'Emailed the fault to ' : d.kind === 'reminder' ? 'Emailed a reminder to ' : 'Emailed that it is fixed to ') + admins + (d.late ? ' (sent late)' : '')]);
+                break;
+            }
             case 'verdict':
                 if (d.verdict === 'false-alarm') out.push(['', ev.at, 'Marked as a false alarm by ' + (d.by || 'a System Admin')]);
                 break;

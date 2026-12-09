@@ -3384,6 +3384,11 @@
                                         </div>
                                         <!-- <Jun Kai start> Zihan's Pledges per visitor in the kit look, like the fields around it -->
                                         <div class="ui-field">
+                                            <label class="ui-label" for="param-vipTabletIp">VIP tablet IP address</label>
+                                            <input type="text" id="param-vipTabletIp" class="ui-input" maxlength="64" autocomplete="off" spellcheck="false">
+                                            <span class="ui-help">Use the device address shown in System Health. New submissions from this device get a gold leaf. Leave blank to disable.</span>
+                                        </div>
+                                        <div class="ui-field">
                                             <label class="ui-label" for="param-bearVoice">Beary voice</label>
                                             <select id="param-bearVoice" class="ui-select">
                                                 <option value="chutki">Chutki</option>
@@ -4183,6 +4188,13 @@
                                     </label>
                                     <div class="inc-drawer-callout" id="incidents-fixes-note" hidden></div>
                                     <div class="inc-fixes" id="incidents-fixes"></div>
+                                </section>
+                                <section class="inc-drawer-section">
+                                    <div class="inc-drawer-title">Fault emails</div>
+                                    <label class="inc-toggle-row">
+                                        <span class="ui-switch"><input type="checkbox" id="incidents-fault-emails"><span class="ui-switch-track"></span></span>
+                                        <span class="inc-toggle-text"><strong>Email every admin about faults</strong><small>When the kiosk server goes down, a visitor path step fails at Very high or the database stops answering, every active admin with an email gets one email. A reminder follows after 30 minutes if nobody acknowledged it, and a fixed email says who fixed it and how. Warnings never email. Uses the account on the Email page.</small></span>
+                                    </label>
                                 </section>
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Local AI advisor</div>
@@ -5590,7 +5602,7 @@
     <script src="/admin/js/kioskPreview.js"></script><!-- <Jun Kai/> the real kiosk start page, small: Kiosk Settings, Start Screen Text, Feedback QR Code -->
     <script src="/admin/js/formUi.js"></script>
     <script src="/admin/js/email.js"></script>
-    <script src="/admin/js/parameters.js?v=esg-colours-1"></script>
+    <script src="/admin/js/parameters.js?v=vip-tablet-1"></script>
     <script src="/admin/js/countdown.js"></script>
     <!-- <Jun Kai start> the names and rows of the History lines, shared with recovery.html -->
     <script src="/admin/js/historyLines.js"></script>

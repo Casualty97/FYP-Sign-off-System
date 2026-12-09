@@ -471,7 +471,7 @@ app.use('/api/tree', treeRoutes);
 app.get('/api/parameters', async (req, res) => {
     try {
         // In Auto, the tree's growth stage follows its leaf count (features/parameters/treeStage.js).
-        const parameters = await withAutoTreeStage(parametersConfigStore.readParametersConfig(), countLiveTreeLeaves);
+        const parameters = await withAutoTreeStage(parametersConfigStore.readPublicParametersConfig(), countLiveTreeLeaves);
         res.json({ success: true, parameters });
     } catch (error) {
         console.error('Error loading public parameters:', error);
@@ -738,8 +738,9 @@ function printServerInfo(isHttps) {
     kioskRunLog.begin({ port: PORT, https: isHttps, host: addressNow });
     hardwareSampler.start();
     // anomaly detection: health recorder, log reader and the incident checks (System Health page); the visitor path
-    // check's runs are read at each check, so its faults become incidents too
-    aiopsEngine.start({ maintenance: () => maintenanceRunner.pathInput() });
+    // check's runs are read at each check, so its faults become incidents too. Fault emails link to this PC's own address
+    aiopsEngine.start({ maintenance: () => maintenanceRunner.pathInput(), linkBase: () => `${sslOptions ? 'https' : 'http'}://${addressNow()}:${PORT}` });
+    if (process.env.MAINTENANCE_TEST_OUTBOX) console.warn('⚠️  MAINTENANCE_TEST_OUTBOX is set: fault emails are written to that file instead of being sent (tests only)');
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
     // the visitor path check (Maintenance page) asks this server the way a kiosk would, on the address it listens on
     maintenanceRunner.startOnServer({ port: PORT, host: bindHost, cert: sslOptions ? sslOptions.cert : null });

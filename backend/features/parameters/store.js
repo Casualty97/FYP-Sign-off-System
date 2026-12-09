@@ -73,6 +73,7 @@ const DEFAULT_CONFIG = {
     temporaryRetentionDays: 7,
     allowMultiplePledges: false,
     bearVoice: 'chutki',
+    vipTabletIp: '',
     pledgePresets: defaultContentSettings.pledgePresets,
 
     pledgeExamples: [
@@ -404,7 +405,15 @@ function resetToDefaults() {
   }
 }
 
+function readPublicParametersConfig() {
+  const config = readParametersConfig();
+  const contentSettings = { ...config.contentSettings };
+  delete contentSettings.vipTabletIp;
+  return { ...config, contentSettings };
+}
+
 module.exports = {
+  readPublicParametersConfig,
   readParametersConfig,
   writeParametersConfig,
   updateParameter,
