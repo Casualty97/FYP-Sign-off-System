@@ -150,6 +150,11 @@ const maintenanceVerdict = (() => {
         };
         out.kiosk = stepBox(['start'], 'Open now');
         if (out.kiosk.s === 'ok' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, today) : 'Closed by Operating Hours' }; }
+        // the start screen comes from the admin server, but the box is the kiosk server (:3003), so its System Health check
+        // and an open "Kiosk server down" fault turn it red with the same words as the Live twin
+        const kc = health.kiosk;
+        if (out.kiosk.s !== 'fail' && kc && kc.status === 'down') out.kiosk = { s: 'fail', line: 'Not running', title: kc.summary || '' };
+        else if (out.kiosk.s !== 'fail' && o && o.kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         out.database = stepBox(['db', 'questions'], 'Running');
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
