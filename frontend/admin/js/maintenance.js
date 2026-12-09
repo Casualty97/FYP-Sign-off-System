@@ -114,7 +114,7 @@ function mtLayout() {
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
     ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round([fl, ft, fr - fl, fb - ft][i])));
     E.pcLabel.style.transform = 'translate(' + Math.round(fl + 14) + 'px,' + Math.round(ft - lab) + 'px)';
-    E.title.style.maxWidth = Math.max(80, Math.round(fl - 8)) + 'px';
+    mt.titleMax = Math.max(80, Math.round(fl - 8)) + 'px';
     mtFitHead();
     const tw = E.total.offsetWidth, th = E.total.offsetHeight;
     E.total.style.transform = 'translate(' + Math.round(mtClamp(G.x.tablets - tw / 2, 0, fl - tw - 6)) + 'px,' + Math.round(Math.min(H0 - th, (Bt('tablets') + Math.min(H0, fb + 1)) / 2 - th / 2)) + 'px)';
@@ -125,11 +125,13 @@ function mtLayout() {
 function mtFitHead() {
     const E = mt.el;
     if (!E.head) return;
-    E.steps.classList.remove('no-cap', 'no-room');
-    if (E.views.classList.contains('is-twin')) {
+    const twin = E.views.classList.contains('is-twin');
+    // the map keeps the title clear of its left column; the twin stage starts under the header, so the title needs no limit there
+    E.title.style.maxWidth = twin ? '' : mt.titleMax || '';
+    E.steps.classList.remove('no-cap', 'no-ms', 'no-room');
+    if (twin) {
         const over = () => E.title.offsetWidth + E.steps.offsetWidth + E.switcher.offsetWidth + 24 > E.head.clientWidth;
-        if (over()) E.steps.classList.add('no-cap');
-        if (over()) E.steps.classList.add('no-room');
+        for (const c of ['no-cap', 'no-ms', 'no-room']) if (over()) E.steps.classList.add(c);
     }
     E.views.style.setProperty('--mt-head-b', Math.ceil(E.head.offsetTop + E.head.offsetHeight + 8) + 'px');
 }

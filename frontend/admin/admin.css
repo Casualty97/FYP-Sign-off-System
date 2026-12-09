@@ -10412,6 +10412,9 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-steps.no-room { visibility: hidden; position: absolute; }
 .mt-steps-cap { margin-right: 3px; font-size: 10.5px; line-height: 1.15; color: var(--wg-soft); text-align: right; white-space: nowrap; }
 .mt-steps.no-cap .mt-steps-cap { display: none; }
+.mt-steps.no-ms .mt-step em { display: none; }
+.mt-views.is-twin .mt-map-title { flex: 0 0 auto; white-space: nowrap; }
+.mt-views.is-twin .mt-steps { flex: 0 0 auto; }
 .mt-steps-row { display: flex; gap: 4px; }
 .mt-step { --c: var(--wg-soft); display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 24px; padding: 0 8px 0 4px; border-radius: 999px; border: 1px solid var(--tw-chip-edge, var(--wg-line)); background: var(--theme-card-bg); font-size: 11px; white-space: nowrap; color: var(--wg-ink); transition: border-color 0.2s, box-shadow 0.2s; }
 .mt-step > i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-size: 9.5px; font-style: normal; font-weight: 750; background: var(--wg-well); color: var(--wg-soft); transition: background 0.2s, color 0.2s; }
