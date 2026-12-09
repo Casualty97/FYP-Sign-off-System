@@ -13,6 +13,7 @@
   "cooldownMinutes": 30,
   "clearAfterMinutes": 10,
   "offerFixes": true,
+  "faultEmails": false,
   "fixDelayMinutes": 5,
   "localAi": true,
   "detectors": {

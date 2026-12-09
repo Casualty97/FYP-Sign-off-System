@@ -14,6 +14,7 @@ const { createAdvisor } = require('./advisor');
 const learning = require('./learning');
 const fixes = require('./fixes');
 const outageTracker = require('./outage');
+const { createFaultMail } = require('./faultMail');
 const { errorText } = require('../../core/dbErrors');
 
 const FIRST_TICK_DELAY_MS = 90 * 1000;
@@ -79,6 +80,11 @@ function createRunner(overrides = {}) {
 
     // AIOps part 2: explains each open incident in the background (local LLM, or rules when it is not there)
     const advisor = d.advisor ? d.advisor(store, current) : createAdvisor({ store, settings: current });
+
+    // fault emails to every admin (faultMail.js); the link in them starts with the address server.js hands to start()
+    let linkBase = () => '';
+    const faultMail = d.faultMail ? d.faultMail(store, current) : createFaultMail({ store, settings: current, now: d.now, linkBase: () => linkBase() });
+    const mailLater = (job) => Promise.resolve().then(job).catch((error) => logOnce(`fault emails: ${error.message}`));
 
     // whether the kiosk is meant to run now: always in manual mode, in automatic mode only while a policy keeps it on
     // (when this cannot be read, nothing is started by itself)
@@ -237,6 +243,7 @@ function createRunner(overrides = {}) {
             }
             tracked.written(record);
             state.databaseBackAt = Math.max(state.databaseBackAt, record.until);
+            mailLater(() => faultMail.outageBack(record)); // "the database answers again", in the background
         }
     }
 
@@ -361,11 +368,16 @@ function createRunner(overrides = {}) {
             // fixes an admin made automatic in the settings (the kiosk start itself runs in the background)
             if (!result.skipped) await fixer.sweep().catch((error) => logOnce(`fixes: ${error.message}`));
             if (!result.skipped) await relearn(nowMs).catch((error) => logOnce(`learning: ${error.message}`));
+            // fault emails in the background, also while the detection is off: reminders and fixed emails fall due by time
+            mailLater(() => faultMail.sweep());
             await prune(now.getTime(), current());
             state.lastError = null;
             return result;
         } catch (error) {
             tracker().failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs() });
+            // the database has stopped answering long enough to count: one email from the saved address list
+            const outage = typeof tracker().read === 'function' ? tracker().read().current : null;
+            if (outageTracker.counts(outage)) mailLater(() => faultMail.outageDown(outage));
             state.lastError = error && error.missingTable ? MISSING_TABLES : errorText(error) || 'unknown error';
             logOnce(state.lastError);
             throw error;
@@ -400,6 +412,7 @@ function createRunner(overrides = {}) {
         if (state.started) return;
         state.started = true;
         if (extra && typeof extra.maintenance === 'function') d.maintenance = extra.maintenance;
+        if (extra && typeof extra.linkBase === 'function') linkBase = extra.linkBase;
         const conf = current();
         state.intervalSeconds = Number(conf.intervalSeconds) || settings.DEFAULTS.intervalSeconds;
         state.awakeSince = d.now().getTime();
