@@ -10629,9 +10629,6 @@ html[data-theme="dark"] .mt-twin {
 .mt-inc[data-s="open"]:hover, .mt-inc[data-s="open"]:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 30%, transparent); }
 .mt-inc.has-fix::after { content: ""; position: absolute; right: -3px; top: -3px; width: 6px; height: 6px; border: 1.5px solid var(--theme-card-bg); border-radius: 50%; background: var(--wg-green); }
 .mt-inc[data-fix="failed"]::after { background: var(--wg-red); }
-.mt-marks.is-thin .mt-inc { border-radius: 3px; }
-.mt-marks.is-thin .mt-inc::before { inset: -1px -4px; }
-.mt-marks.is-thin .mt-inc.has-fix::after { right: -2px; top: -2px; width: 5px; height: 5px; border-width: 1px; }
 .mt-tip { max-width: 300px; }
 
 /* the disk prediction at the top of the side, in the colour of the Disk tile */
@@ -10850,8 +10847,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     /* the fault panel takes the full width above the two side boxes, so it covers nothing and none of it is cut off */
     .mt-fault { position: static; height: auto; grid-column: 1 / -1; order: -2; }
     .mt-fault-body { overflow: visible; }
-    /* the Recent feedback card takes the full width under the fault panel, above the two side boxes */
-    .mt-sign { grid-column: 1 / -1; order: -1; }
+    /* the Recent feedback card takes the full width under the two side boxes, the same order as the wide layout */
+    .mt-sign { grid-column: 1 / -1; }
 }
 @media (max-width: 1100px) {
     .mt-record-cap { display: none; }

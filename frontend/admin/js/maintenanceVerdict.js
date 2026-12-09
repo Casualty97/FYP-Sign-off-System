@@ -133,6 +133,10 @@ const maintenanceVerdict = (() => {
             ai: fromHealth('ollama', { ok: 'Ready', warn: 'Needs a look', down: 'Not running', off: 'Switched off' }),
             pc: fromHealth('disk', {})
         };
+        // the Tablets check lists every tablet it knows, so the box can say how many report in
+        const tab = health.tablets, devices = tab && tab.status === 'ok' && tab.detail && Array.isArray(tab.detail.devices) ? tab.detail.devices : [];
+        const online = devices.filter((d) => d && d.online).length;
+        if (online) out.tablets.line = online + ' online';
         // a fault marked as a false alarm is not open: its incident is closed
         const faults = o && Array.isArray(o.faults) ? o.faults.filter((f) => f && !f.quiet).length : 0;
         if (faults) out.admin.line = plural(faults, 'fault') + ' open';

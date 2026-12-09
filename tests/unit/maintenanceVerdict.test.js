@@ -148,6 +148,14 @@ test('chips follow each step, a skipped step shows as blocked', () => {
     assert.deepEqual(mv.chips(null).map((x) => x.s), ['idle', 'idle', 'idle', 'idle']);
 });
 
+test('the Tablets box counts the tablets that report in, and keeps its word when the check lists none', () => {
+    const devices = [{ device_id: 'a', online: true }, { device_id: 'b', online: true }, { device_id: 'c', online: false }];
+    assert.equal(mv.nodes(overview(), [{ key: 'tablets', status: 'ok', summary: '2 online of 3 known', detail: { devices } }]).tablets.line, '2 online');
+    assert.equal(mv.nodes(overview(), [{ key: 'tablets', status: 'ok', summary: 'ok' }]).tablets.line, 'Online');
+    // a warn check never says a count, even when its list still has a tablet marked online
+    assert.equal(mv.nodes(overview(), [{ key: 'tablets', status: 'warn', summary: 'x', detail: { devices } }]).tablets.line, 'None online');
+});
+
 test('the boxes: steps from the run, the rest from System Health, database users turn amber when it is down', () => {
     const health = [
         { key: 'tablets', status: 'warn', summary: 'None of the 3 known tablets reported in the last 3 minutes' },

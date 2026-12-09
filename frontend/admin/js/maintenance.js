@@ -188,7 +188,9 @@ function mtPaint() {
     E.total.firstChild.textContent = t.b;
     E.total.lastChild.textContent = t.small;
     const run = o && o.lastRun;
-    E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last check ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) + (run.trigger === 'button' ? ', by Check now' : '') : '';
+    // one short line under the title; who started the walk is in the tip
+    E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last walk ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';
+    E.when.title = !mt.checking && run && run.trigger === 'button' ? 'Started by Check now' : '';
     if (moved) mtPlaceChips();
     mtPaintCaption();
     if (typeof miPaintAll === 'function') miPaintAll();
