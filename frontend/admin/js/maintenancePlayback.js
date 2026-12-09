@@ -1,0 +1,158 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Playback of the live twin: how the parts looked at a past moment of the last 24 hours. The server sends what it
+// saved (GET /api/admin/maintenance/playback): the System Health rows, the visitor path check walks and the incidents of
+// that time. This file works out the state at one moment and feeds it to the same rules as the live map
+// (maintenanceVerdict.js) and the live twin (maintenanceTwinPlan.js), so a past moment is never drawn by other rules.
+// Only what was saved can be shown: the wall screens, the tablets' own list and the reasons behind a passed step were
+// never kept, so those parts say "Not recorded then" instead of a guess.
+const maintenancePlayback = (() => {
+    const MIN = 60000;
+    // a saved row counts for this long after it was taken; a longer gap means the server was not checking then.
+    // System Health runs every 5 minutes and the mail login every 30 minutes (healthRecorder.js), the walk every 5
+    const HEALTH_FOR_MS = 15 * MIN;
+    const MAIL_FOR_MS = 90 * MIN;
+    const WALK_FOR_MS = 15 * MIN;
+    const forMs = (key) => (key === 'email' ? MAIL_FOR_MS : HEALTH_FOR_MS);
+    // rows taken this close together belong to one round, so the slider stops once for them
+    const ROUND_MS = 30000;
+    // a stretch with no round for longer than this is drawn as a gap on the slider
+    const GAP_MS = 15 * MIN;
+    const NOT_SAVED = 'Not recorded then';
+    const RANK = { ok: 0, warn: 1, down: 2 };
+    // the server PC is sampled every 15 s to 10 minutes (the Hardware page setting), so a reading counts for 11 minutes
+    const LOAD_FOR_MS = 11 * MIN;
+
+    const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+    const list = (v) => (Array.isArray(v) ? v : []);
+
+    // the newest item at or before t that is still fresh enough, or null
+    function latest(items, t, maxMs) {
+        let best = null;
+        for (const it of items) {
+            const at = num(it.t);
+            if (!Number.isFinite(at) || at > t || t - at > maxMs) continue;
+            if (!best || at > best.t) best = it;
+        }
+        return best;
+    }
+
+    // the server PC readings at t for the twin's bars ({ cpu, mem, gpu, disk }), or null when none was saved then
+    function loadAt(data, t) {
+        const r = latest(list(data && data.load), t, LOAD_FOR_MS);
+        if (!r) return null;
+        const out = {};
+        for (const k of ['cpu', 'mem', 'gpu', 'disk']) out[k] = Number.isFinite(num(r[k])) ? num(r[k]) : null;
+        return out;
+    }
+
+    // an incident counts at t when it had opened and not yet closed. A false alarm only counts as one from the moment it
+    // was marked, so a later answer never changes how an earlier moment looked
+    function openAt(inc, t) {
+        const opened = num(inc.openedAt), closed = num(inc.closedAt);
+        return Number.isFinite(opened) && opened <= t && !(Number.isFinite(closed) && closed <= t);
+    }
+    const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
+
+    // The state at t, in the shapes the live page uses: o (the overview: the last walk, the faults on the visitor path
+    // and the "Kiosk server down" mark), health (the System Health checks) and incidents (the ones open then, for the
+    // colours of their parts). missing names the System Health checks with no row then.
+    function stateAt(data, t) {
+        const d = data || {};
+        const byKey = {};
+        list(d.health).forEach((r) => { if (r && r.key) (byKey[r.key] = byKey[r.key] || []).push(r); });
+        const health = [], missing = [];
+        Object.keys(byKey).sort().forEach((key) => {
+            const r = latest(byKey[key], t, forMs(key));
+            if (r) health.push({ key, status: r.status, summary: r.summary || '', checkedAt: new Date(num(r.t)).toISOString() });
+            else missing.push(key);
+        });
+        const walk = latest(list(d.walks).filter(Boolean), t, WALK_FOR_MS);
+        const open = list(d.incidents).filter((inc) => inc && openAt(inc, t));
+        // the same rules as the live faults (runner.js faults()): path incidents, one for each step
+        const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault')
+            .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
+        const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quietAt(inc, t));
+        const o = walk ? {
+            state: walk.state,
+            // only the step and its state were saved: no summary, no times and not whether the kiosk was closed
+            lastRun: { at: new Date(num(walk.t)).toISOString(), trigger: walk.trigger, state: walk.state, steps: list(walk.steps).map((s) => ({ key: s.key, state: s.state, summary: '' })) },
+            faults,
+            kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null,
+            alarms: 'on'
+        } : { state: 'unknown', lastRun: null, faults, kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null, alarms: 'on' };
+        return { at: t, o, health, missing, walk: !!walk, incidents: open.filter((inc) => !quietAt(inc, t)) };
+    }
+
+    // The moments the slider stops at: every round of System Health and every walk, oldest first. A free slider would
+    // land mostly between rounds, where nothing was taken.
+    function stops(data, from, to) {
+        const d = data || {};
+        const times = list(d.health).concat(list(d.walks)).map((r) => num(r && r.t))
+            .filter((t) => Number.isFinite(t) && t >= from && t <= to).sort((a, b) => a - b);
+        // a stop sits on the last row of its round, the moment the whole round is known
+        const out = [];
+        let start = -Infinity;
+        for (const t of times) {
+            if (t - start > ROUND_MS) { start = t; out.push(t); } else out[out.length - 1] = t;
+        }
+        return out;
+    }
+
+    // the stretches of [from, to] with no stop for longer than GAP_MS, as [start, end] pairs
+    function gaps(points, from, to) {
+        const out = [];
+        let prev = from;
+        for (const t of points.concat([to])) {
+            if (t - prev > GAP_MS) out.push([prev, t]);
+            prev = Math.max(prev, t);
+        }
+        return out;
+    }
+
+    // the stop nearest to t (the slider snaps to it), or null when there is none
+    function nearest(points, t) {
+        let best = null;
+        for (const p of points) if (best === null || Math.abs(p - t) < Math.abs(best - t)) best = p;
+        return best;
+    }
+
+    // the worst moment in [from, to): the first stop where a check or a walk was at its worst, for a click on a block of
+    // the timeline. The state of a walk counts as much as a health check of the same colour.
+    function worst(data, from, to) {
+        const d = data || {};
+        let best = null;
+        list(d.health).concat(list(d.walks)).forEach((r) => {
+            const t = num(r && r.t), rank = RANK[r && (r.status || r.state)];
+            if (!Number.isFinite(t) || t < from || t >= to || rank === undefined) return;
+            if (!best || rank > best.rank || (rank === best.rank && t < best.t)) best = { t, rank };
+        });
+        return best ? best.t : null;
+    }
+
+    // The twin model at t: the map's boxes from maintenanceVerdict.nodes with t as now, coloured by the incidents open
+    // then (tones is the page's mtIncidentTones, given that list), then the same model as the live twin. The parts with
+    // nothing saved say so.
+    function model(data, t, { tones } = {}) {
+        const st = stateAt(data, t);
+        const chips = maintenanceVerdict.chips(st.o);
+        const nodes = maintenanceVerdict.nodes(st.o, st.health, t);
+        Object.keys(nodes).forEach((k) => { const n = nodes[k]; if (n && n.s === 'idle' && n.line === 'Not checked') n.line = NOT_SAVED; });
+        // whether the kiosk was open was not saved, only that step 1 passed
+        if (nodes.kiosk && nodes.kiosk.s === 'ok') nodes.kiosk.line = 'Path check passed';
+        if (typeof tones === 'function') tones(nodes, st.incidents);
+        const out = maintenanceTwinPlan.model({ o: st.o, nodes, chips, health: st.health, walls: null, display: '', wallsLoaded: true, now: t, failed: false });
+        const parts = out.parts;
+        Object.keys(parts).forEach((k) => { if (parts[k] && parts[k].sub === 'Not checked') parts[k].sub = NOT_SAVED; });
+        // the wall screens were never saved: only a fault that reached them from elsewhere is known
+        if (parts.tree && parts.tree.s !== 'warn' && parts.tree.s !== 'bad') Object.assign(parts.tree, { s: 'off', sub: NOT_SAVED });
+        // the tablets' own list was not saved, only the check's answer, so one stand stands for all of them
+        const tab = st.health.find((c) => c.key === 'tablets');
+        const word = tab ? ({ ok: ['ok', 'Online'], warn: ['warn', 'None online'], down: ['bad', 'Offline'] }[tab.status] || ['off', 'Switched off']) : ['off', NOT_SAVED];
+        ['t1', 't2', 't3'].forEach((k, i) => { if (parts[k]) parts[k] = i ? { s: 'off', title: 'Tablet ' + (i + 1), em: '', sub: '', hidden: true } : { s: word[0], title: 'Tablets', em: '', sub: word[1], hidden: false }; });
+        return { state: st, nodes, chips, twin: out };
+    }
+
+    return { stateAt, loadAt, stops, gaps, nearest, worst, model, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+})();
+// <Jun Kai end>

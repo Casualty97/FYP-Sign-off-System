@@ -1,0 +1,140 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the playback of the live twin (frontend/admin/js/maintenancePlayback.js): the state at a past moment
+// is built from the saved rows only, and goes through the same rules as the live map and twin. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+vm.runInThisContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
+vm.runInThisContext(`${read('maintenanceTwinPlan.js')}\nglobalThis.maintenanceTwinPlan = maintenanceTwinPlan;`, { filename: 'maintenanceTwinPlan.js' });
+const pb = vm.runInThisContext(`${read('maintenancePlayback.js')}\nmaintenancePlayback;`, { filename: 'maintenancePlayback.js' });
+
+const MIN = 60000;
+const T0 = Date.parse('2026-12-08T02:00:00Z');
+const row = (key, t, status, summary = '') => ({ key, t, status, summary });
+const okWalk = (t, change = {}) => ({ t, state: 'ok', trigger: 'timer', steps: ['start', 'db', 'questions', 'mail'].map((key) => ({ key, state: change[key] || 'ok' })) });
+const inc = (extra) => Object.assign({ id: 1, detector: 'path', kind: 'fault', subject: 'db', severity: 'critical', title: 'Database step failed', openedAt: T0, closedAt: null, verdict: null, verdictAt: null }, extra);
+
+test('the state takes the newest fresh row of each check and names the checks with none', () => {
+    const data = { health: [row('server', T0 - 10 * MIN, 'warn'), row('server', T0 - 5 * MIN, 'ok'), row('disk', T0 - 20 * MIN, 'ok'), row('email', T0 - 60 * MIN, 'ok')], walks: [okWalk(T0 - 3 * MIN)], incidents: [] };
+    const st = pb.stateAt(data, T0);
+    assert.equal(st.health.find((c) => c.key === 'server').status, 'ok');
+    // disk is 20 minutes old (more than 15), the mail login 60 minutes (less than 90)
+    assert.deepEqual(st.missing, ['disk']);
+    assert.ok(st.health.find((c) => c.key === 'email'));
+    assert.equal(st.o.lastRun.steps.length, 4);
+    assert.ok(st.o.lastRun.steps.every((s) => s.summary === ''));
+});
+
+test('a row taken after the moment is never used', () => {
+    const data = { health: [row('server', T0 + MIN, 'down')], walks: [okWalk(T0 + MIN)], incidents: [] };
+    const st = pb.stateAt(data, T0);
+    assert.deepEqual(st.health, []);
+    assert.equal(st.o.lastRun, null);
+    assert.equal(st.walk, false);
+});
+
+test('an incident counts only between its opening and closing, and a false alarm only after it was marked', () => {
+    const a = inc({ closedAt: T0 + 10 * MIN, verdict: 'false-alarm', verdictAt: T0 + 5 * MIN });
+    const data = { health: [], walks: [okWalk(T0)], incidents: [a] };
+    assert.equal(pb.stateAt(data, T0 - MIN).o.faults.length, 0);
+    const during = pb.stateAt(data, T0 + 2 * MIN);
+    assert.equal(during.o.faults.length, 1);
+    assert.equal(during.o.faults[0].quiet, false);
+    assert.equal(during.incidents.length, 1);
+    const marked = pb.stateAt(data, T0 + 6 * MIN);
+    assert.equal(marked.o.faults[0].quiet, true);
+    assert.equal(marked.incidents.length, 0);
+    assert.equal(pb.stateAt(data, T0 + 10 * MIN).o.faults.length, 0);
+});
+
+test('an open "Kiosk server down" incident marks the kiosk server, other incidents do not', () => {
+    const down = inc({ id: 7, detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical' });
+    const spike = inc({ id: 8, detector: 'spike', kind: 'high', subject: 'memory', severity: 'warning' });
+    const st = pb.stateAt({ health: [], walks: [], incidents: [down, spike] }, T0 + MIN);
+    assert.equal(st.o.kioskDown.id, 7);
+    assert.equal(st.o.faults.length, 0);
+    assert.equal(st.incidents.length, 2);
+});
+
+test('the slider stops once for each round, on its last row', () => {
+    const data = { health: [row('server', T0, 'ok'), row('disk', T0 + 2000, 'ok'), row('server', T0 + 5 * MIN, 'ok')], walks: [okWalk(T0 + 5 * MIN + 1000)] };
+    assert.deepEqual(pb.stops(data, T0 - MIN, T0 + 10 * MIN), [T0 + 2000, T0 + 5 * MIN + 1000]);
+    assert.deepEqual(pb.stops(data, T0 + MIN, T0 + 10 * MIN), [T0 + 5 * MIN + 1000]);
+});
+
+test('a long stretch with no round is a gap, a normal one is not', () => {
+    const points = [T0, T0 + 5 * MIN, T0 + 40 * MIN];
+    assert.deepEqual(pb.gaps(points, T0, T0 + 45 * MIN), [[T0 + 5 * MIN, T0 + 40 * MIN]]);
+    assert.deepEqual(pb.gaps([], T0, T0 + 10 * MIN), []);
+    assert.equal(pb.nearest(points, T0 + 30 * MIN), T0 + 40 * MIN);
+    assert.equal(pb.nearest([], T0), null);
+});
+
+test('the worst moment of a block is its first worst row', () => {
+    const data = { health: [row('server', T0, 'ok'), row('server', T0 + 5 * MIN, 'warn'), row('disk', T0 + 7 * MIN, 'warn')], walks: [okWalk(T0 + 9 * MIN, { db: 'down' })] };
+    data.walks[0].state = 'down';
+    assert.equal(pb.worst(data, T0, T0 + 8 * MIN), T0 + 5 * MIN);
+    assert.equal(pb.worst(data, T0, T0 + 10 * MIN), T0 + 9 * MIN);
+    assert.equal(pb.worst(data, T0 + 20 * MIN, T0 + 30 * MIN), null);
+});
+
+test('the model draws a failed database step with the same rules as the live twin', () => {
+    const data = { health: [row('server', T0 - MIN, 'ok'), row('kiosk', T0 - MIN, 'ok'), row('tablets', T0 - MIN, 'ok')], walks: [Object.assign(okWalk(T0 - MIN, { db: 'down' }), { state: 'down' })], incidents: [inc({ openedAt: T0 - 2 * MIN })] };
+    const m = pb.model(data, T0);
+    assert.equal(m.nodes.database.s, 'fail');
+    assert.equal(m.twin.parts.db.s, 'bad');
+    assert.equal(m.nodes.admin.line, '1 fault open');
+    // the screens read the database, so they show the effect; the wall was never saved, but its effect is known
+    assert.equal(m.twin.parts.pledge.s, 'warn');
+    assert.equal(m.twin.parts.tree.s, 'warn');
+});
+
+test('parts with nothing saved say so instead of a guess', () => {
+    const m = pb.model({ health: [row('server', T0 - MIN, 'ok')], walks: [], incidents: [] }, T0);
+    assert.equal(m.twin.parts.ai.sub, pb.NOT_SAVED);
+    assert.equal(m.twin.parts.email.sub, pb.NOT_SAVED);
+    assert.equal(m.twin.parts.tree.sub, pb.NOT_SAVED);
+    assert.equal(m.twin.parts.tree.s, 'off');
+    assert.equal(m.twin.parts.t1.sub, pb.NOT_SAVED);
+    assert.equal(m.twin.parts.t2.hidden, true);
+    assert.equal(m.twin.parts.t3.hidden, true);
+});
+
+test('the tablets stand shows the answer of the saved check, never "No tablet has reported yet"', () => {
+    const m = pb.model({ health: [row('tablets', T0 - MIN, 'warn', 'None of the 3 known tablets reported')], walks: [], incidents: [] }, T0);
+    assert.equal(m.twin.parts.t1.s, 'warn');
+    assert.equal(m.twin.parts.t1.sub, 'None online');
+    const all = JSON.stringify(m.twin.parts);
+    assert.ok(!all.includes('No tablet has reported yet'));
+});
+
+test('a passed step 1 never claims the kiosk was open, because that was not saved', () => {
+    const m = pb.model({ health: [], walks: [okWalk(T0 - MIN)], incidents: [] }, T0);
+    assert.equal(m.nodes.kiosk.s, 'ok');
+    assert.equal(m.nodes.kiosk.line, 'Path check passed');
+    assert.ok(!JSON.stringify(m).includes('Open now'));
+});
+
+test('the incidents open then colour their parts through the tones function', () => {
+    const spike = inc({ id: 3, detector: 'spike', kind: 'high', subject: 'memory', severity: 'warning' });
+    let seen = null;
+    pb.model({ health: [], walks: [], incidents: [spike] }, T0 + MIN, { tones: (nodes, list) => { seen = list.map((i) => i.id); } });
+    assert.deepEqual(seen, [3]);
+    pb.model({ health: [], walks: [], incidents: [spike] }, T0 - MIN, { tones: (nodes, list) => { seen = list.map((i) => i.id); } });
+    assert.deepEqual(seen, []);
+});
+test('the bars show the newest saved PC reading at or before the moment, and none after 11 minutes', () => {
+    const data = { load: [{ t: T0 - 12 * MIN, cpu: 90, mem: 90, gpu: 90, disk: 90 }, { t: T0 - 2 * MIN, cpu: 21.5, mem: 64, gpu: null, disk: 49 }, { t: T0 + MIN, cpu: 99, mem: 99, gpu: 99, disk: 99 }] };
+    assert.deepEqual(pb.loadAt(data, T0), { cpu: 21.5, mem: 64, gpu: null, disk: 49 });
+    // the reading from 12 minutes before is too old, the one after the moment is never used
+    assert.equal(pb.loadAt({ load: [data.load[0]] }, T0), null);
+    assert.deepEqual(pb.loadAt({ load: [data.load[0]] }, T0 - MIN), { cpu: 90, mem: 90, gpu: 90, disk: 90 });
+    assert.equal(pb.loadAt({ load: null }, T0), null);
+    assert.equal(pb.loadAt({}, T0), null);
+});
+// <Jun Kai end>
