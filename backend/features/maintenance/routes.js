@@ -94,13 +94,14 @@ router.post('/check-now', auth.requireAuth, requestLimit.manualChecks, async (re
 const policyChanges = require('../serverControl/policyChanges');
 const changeId = (req) => (/^\d{1,10}$/.test(String(req.params.id)) ? Number(req.params.id) : 0);
 
-// GET /api/admin/maintenance/policy-change  { change } while the newest save is the reason the kiosk is closed, or null
+// GET /api/admin/maintenance/policy-change  change: the newest save while it is the reason the kiosk is closed, or null;
+// undone: { at, who } for 10 minutes after an Undo, or null
 router.get('/policy-change', auth.requireAuth, (req, res) => {
     try {
-        res.json({ success: true, change: policyChanges.pending() });
+        res.json({ success: true, change: policyChanges.pending(), undone: policyChanges.lastUndo() });
     } catch (error) {
         console.error('[maintenance] policy change failed:', error.message);
-        res.json({ success: true, change: null });
+        res.json({ success: true, change: null, undone: null });
     }
 });
 

@@ -31,7 +31,7 @@ function summary(before, after) {
     const name = (p) => '"' + String((p && p.schedule_name) || 'a policy') + '"';
     const was = new Map(before.map((p) => [p.id, p]));
     const now = new Set(after.map((p) => p.id));
-    const bare = (p) => { const { updated_at: _u, is_active: _a, ...rest } = p; return rest; };
+    const bare = (p) => { const rest = { ...p }; delete rest.updated_at; delete rest.is_active; return rest; };
     const parts = [];
     after.forEach((p) => {
         const old = was.get(p.id);
@@ -75,6 +75,13 @@ function pending({ now = new Date(), file = FILE, current = null, work = {} } = 
     const open = (policyList) => openState.work({ ...work, now, readPolicies: () => policyList }).open;
     if (open(list) || !open(change.before)) return null;
     return { id: change.id, at: change.at, who: change.who, summary: change.summary, kept: change.kept || null };
+}
+
+// for the page after an Undo: { at, who } while the newest change is an Undo of the past 10 minutes
+function lastUndo({ now = new Date(), file = FILE } = {}) {
+    const change = readAll(file).slice(-1)[0];
+    if (!change || !change.undoOf || change.undoneBy || now.getTime() - Date.parse(change.at) > 10 * 60000) return null;
+    return { at: change.at, who: change.who };
 }
 
 // Undo: the list before the save goes back, only while this save is still the newest and nothing changed since
@@ -121,5 +128,5 @@ function middleware(req, res, next) {
     next();
 }
 
-module.exports = { record, pending, undo, keep, middleware, summary, readAll, FILE };
+module.exports = { record, pending, lastUndo, undo, keep, middleware, summary, readAll, FILE };
 // <Jun Kai end>
