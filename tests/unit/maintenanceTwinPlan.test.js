@@ -256,7 +256,29 @@ test('a new dot takes a free slot first, then the one whose dot started longest 
     assert.deepEqual(slots([null, null, null], 3), [0, 1, 2]);
     assert.deepEqual(slots([100, null, 50], 3), [1, 2, 0]);
     assert.deepEqual(slots([100, 300, 200], 1), [0]);
+    assert.deepEqual(plan.replay(item(1), { busy: [100, 300, 200] }).map((d) => d.slot), [0]);
     assert.deepEqual(slots(undefined, 2), [0, 1]);
+    // a feedback whose dot already shows (a replay) gets no second live dot; the others still get theirs
+    const live = plan.signoffs([item(1), item(2)], { now: NOW, busy: [5, null, null], ids: ['2', '', ''] });
+    assert.deepEqual(live.map((d) => [d.id, d.slot]), [['1', 1]]);
+});
+
+test('a replay from the journey plays one feedback of any age with its real steps and its own first text', () => {
+    const old = item(9, { at: NOW - 3 * 24 * 3600000, line: 120, save: 150 });
+    assert.deepEqual(dots([old]), []);
+    const [one, ...rest] = plan.replay(old, { busy: [5, null, null], label: 'Replay · 7:42:10 pm' });
+    assert.deepEqual(rest, []);
+    assert.deepEqual(one, {
+        id: '9', from: 'admin', slot: 1, delay: 0, label: 'Replay · 7:42:10 pm',
+        steps: [{ move: false, ms: 960, text: 'Line of saves · 120 ms' }, { move: true, ms: 1200, text: 'Save · 150 ms' }],
+        end: { at: 'db', tone: 'ok', text: 'Saved · 41 ms' }
+    });
+    assert.equal(plan.replay(item(2), {})[0].label, '');
+    // asked again while its dot still shows: the same slot, even when another slot is free
+    assert.equal(plan.replay(item(9), { busy: [5, null, 7], ids: ['4', '', '9'] })[0].slot, 2);
+    assert.equal(plan.replay(item(9), { busy: [5, null, 7], ids: ['4', '', '8'] })[0].slot, 1);
+    assert.deepEqual(plan.replay(null), []);
+    assert.deepEqual(plan.replay({ id: null }), []);
 });
 
 // the coloured lines: only real events, each played once

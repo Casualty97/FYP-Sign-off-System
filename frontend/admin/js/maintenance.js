@@ -441,7 +441,7 @@ async function mtTwinLoad() {
     // the scene only draws while it is on screen: not behind the map, on another admin page or scrolled away
     // each time the 3D view comes on screen it plays the newest real events once, so a visitor sees the lines move
     const seen = new IntersectionObserver((list) => {
-        if (list[list.length - 1].isIntersecting) { m.show(); mt.twinSeen = null; mtTwinEvents(); } else { m.hide(); mtTwinStep(null, 'end'); }
+        if (list[list.length - 1].isIntersecting) { m.show(); mt.twinSeen = null; mtTwinEvents(); mtTwinReplayNow(); } else { m.hide(); mtTwinStep(null, 'end'); }
     });
     seen.observe(stage);
     mt.twinStop = () => { theme.disconnect(); seen.disconnect(); m.hide(); };
@@ -450,6 +450,7 @@ async function mtTwinLoad() {
 function mtTwinFail(text) {
     const E = mt.el;
     mt.twinDead = true;
+    mt.twinReplay = null;
     if (mt.twinStop) mt.twinStop();
     mt.twin = null;
     // a disabled button drops the keyboard focus, so it moves to Map
@@ -498,11 +499,39 @@ function mtTwinEvents() {
 function mtTwinSignoffs(items) {
     if (!mt.twin || !mt.twin.pulse || !mt.twinIn) return;
     try {
-        const plans = maintenanceTwinPlan.signoffs(items, { now: typeof rfNow === 'function' ? rfNow() : Date.now(), busy: mt.twin.dotsBusy() });
+        const plans = maintenanceTwinPlan.signoffs(items, { now: typeof rfNow === 'function' ? rfNow() : Date.now(), busy: mt.twin.dotsBusy(), ids: mt.twin.dotIds() });
         if (plans.length) mt.twin.pulse(plans, (id) => { if (typeof rfOpen === 'function') rfOpen(id); });
     } catch (err) {
         // a dot is extra: the twin and the card keep working without it
         console.error('Live twin dots:', err);
+    }
+}
+
+// "Replay in the twin" in a feedback's journey (maintenanceSubmissions.js): the Live twin view opens and scrolls on
+// screen, and that one feedback runs again as a dot with its real step times. The dot waits until the view has loaded
+// and is on screen, because a hidden view draws nothing, and is dropped if that takes longer than MT_REPLAY_WAIT_MS.
+const MT_REPLAY_WAIT_MS = 15000;
+function mtTwinCanReplay() { return !mt.twinDead && !!mt.el; }
+function mtTwinReplay(item, label) {
+    if (!mtTwinCanReplay()) return;
+    mt.twinReplay = { item, label, at: Date.now() };
+    mtSetView('twin');
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mt.el.twin.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    // the keyboard focus moves to the Live twin button, so Tab goes on from the view the dot runs in
+    if (!mt.twinDead) mt.el.view.twin.focus({ preventScroll: true });
+    mtTwinReplayNow();
+}
+function mtTwinReplayNow() {
+    const r = mt.twinReplay;
+    if (!r || !mt.twin || !mt.twin.isShown || !mt.twin.isShown()) return;
+    mt.twinReplay = null;
+    if (Date.now() - r.at > MT_REPLAY_WAIT_MS) return;
+    try {
+        const plans = maintenanceTwinPlan.replay(r.item, { busy: mt.twin.dotsBusy(), ids: mt.twin.dotIds(), label: r.label });
+        if (plans.length) mt.twin.pulse(plans, (id) => { if (typeof rfOpen === 'function') rfOpen(id); });
+    } catch (err) {
+        console.error('Live twin replay:', err);
     }
 }
 

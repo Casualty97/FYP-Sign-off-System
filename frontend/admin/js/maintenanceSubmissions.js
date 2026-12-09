@@ -23,7 +23,7 @@ const RF_STAGES = [
 const rf = {
     traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Set(), fresh: [], loaded: false, failed: false,
     busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
-    openId: null, openTrace: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false
+    openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false
 };
 
 // a time in whole ms, or null when it was not recorded
@@ -143,17 +143,19 @@ function rfRow(t) {
 // the new feedback as plain data for the live twin's dots (maintenanceTwinPlan.signoffs picks and times them): the
 // server that took it, when it arrived, the line, the gate and the save with their real times, and how it ended
 function rfDotItems(ids) {
-    return ids.map((id) => rf.traces.get(id)).filter(Boolean).map((t) => {
-        const o = rfOutcome(t), total = rfTotal(t);
-        return {
-            id: String(t.id), server: t.server, receivedAt: miMs(t.received_at),
-            stages: RF_STAGES.slice(0, 3).map(([, field, name]) => {
-                const ms = rfMs(t[field]);
-                return { ms, text: ms === null ? name : name + ' · ' + rfDur(ms) };
-            }),
-            end: { kind: o.kind, saved: o.saved, text: o.saved === true && total !== null ? o.pill + ' · ' + rfDur(total) : o.pill }
-        };
-    });
+    return ids.map((id) => rf.traces.get(id)).filter(Boolean).map(rfDotItem);
+}
+
+function rfDotItem(t) {
+    const o = rfOutcome(t), total = rfTotal(t);
+    return {
+        id: String(t.id), server: t.server, receivedAt: miMs(t.received_at),
+        stages: RF_STAGES.slice(0, 3).map(([, field, name]) => {
+            const ms = rfMs(t[field]);
+            return { ms, text: ms === null ? name : name + ' · ' + rfDur(ms) };
+        }),
+        end: { kind: o.kind, saved: o.saved, text: o.saved === true && total !== null ? o.pill + ' · ' + rfDur(total) : o.pill }
+    };
 }
 
 function rfPaint() {
@@ -200,6 +202,7 @@ function rfOpen(id) {
     rf.openId = id;
     rf.openTrace = t;
     rf.leaving = false;
+    rf.replay = null;
     rfPaintSheet();
     if (!dialog.open) dialog.showModal();
 }
@@ -228,11 +231,23 @@ function rfClosed() {
     const id = rf.openId;
     rf.openId = null;
     rf.openTrace = null;
-    if (!rf.leaving && id) {
+    const replay = rf.replay;
+    rf.replay = null;
+    // "Replay in the twin" closed the sheet: the page goes to the Live twin instead of back to the row
+    if (replay && !rf.leaving && typeof mtTwinReplay === 'function') {
+        mtTwinReplay(rfDotItem(replay), 'Replay · ' + miClock(replay.received_at));
+    } else if (!rf.leaving && id) {
         const row = document.querySelector('#mt-sign-list [data-trace="' + CSS.escape(id) + '"]');
         if (row) row.focus();
     }
     rf.leaving = false;
+}
+
+// the button under the four steps, shown while the Live twin can still open in this browser
+function rfReplayButton() {
+    if (typeof mtTwinCanReplay !== 'function' || !mtTwinCanReplay()) return '';
+    return '<div class="rf-replay"><button type="button" class="mt-btn" data-rf="replay">Replay in the twin</button>'
+        + '<span>Runs this feedback again as a dot in the Live twin, with the real time of each step.</span></div>';
 }
 
 // repainted in place while open, from the newest list, or from the last copy once the row has left the list
@@ -255,7 +270,7 @@ function rfSheet(t) {
         + '<button type="button" class="mt-x" data-rf="close" aria-label="Close the feedback journey">' + uiIcon('close', 14) + '</button>'
         + '<h3 id="mt-journey-title">' + miEsc(title) + '</h3>'
         + '<div class="mt-file-meta">' + meta + '<span class="mt-end"' + (o.s ? ' data-s="' + o.s + '"' : '') + '>' + miEsc(o.pill) + '</span></div></div>'
-        + rfServer(t, total) + rfNext(t, o)
+        + rfServer(t, total) + rfReplayButton() + rfNext(t, o)
         + "<p class=\"rf-foot\">Every time here is measured by the server, so the time on the network to and from the visitor's screen is not included.</p>";
 }
 
@@ -418,6 +433,7 @@ function rfBind() {
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
     dialog.addEventListener('click', (event) => {
         if (event.target.closest('[data-rf="close"]')) rfClose();
+        else if (event.target.closest('[data-rf="replay"]')) { rf.replay = rf.openTrace; rfClose(); }
         else if (rf.downOut && outside(event)) rfClose();
     });
     document.addEventListener('visibilitychange', rfTick);

@@ -182,13 +182,27 @@ const maintenanceTwinPlan = (() => {
 
     // the dots for the feedback that just arrived: only what arrived in the last minute by the server's clock, and at
     // most the newest three, played oldest first
-    function signoffs(items, { now, busy = [] } = {}) {
+    // ids holds the feedback each slot's dot shows: a feedback that already has a dot (a replay) gets no second one
+    function signoffs(items, { now, busy = [], ids = [] } = {}) {
+        const shown = Array.isArray(ids) ? ids : [];
         const recent = (Array.isArray(items) ? items : [])
             .filter((it) => it && Number.isFinite(it.receivedAt) && Math.abs(now - it.receivedAt) <= DOT_FRESH_MS)
+            .filter((it) => !shown.includes(String(it.id)))
             .sort((a, b) => a.receivedAt - b.receivedAt)
             .slice(-DOTS);
         const slots = dotSlots(Array.isArray(busy) ? busy : [], recent.length);
         return recent.map((it, i) => Object.assign(dotRun(it), { slot: slots[i], delay: i * DOT_GAP_MS }));
+    }
+
+    // one past feedback that the admin asked to see again from its journey: the same dot with its real step times, at
+    // any age, in the slot a new dot would take, or in the slot of a dot that already shows the same feedback (ids holds
+    // the feedback of each slot), so asking twice never shows two dots of one feedback. label is the chip's first text
+    // instead of "New feedback".
+    function replay(item, { busy = [], ids = [], label = '' } = {}) {
+        if (!item || item.id === null || item.id === undefined) return [];
+        const same = (Array.isArray(ids) ? ids : []).indexOf(String(item.id));
+        const slot = same >= 0 && same < DOTS ? same : dotSlots(Array.isArray(busy) ? busy : [], 1)[0];
+        return [Object.assign(dotRun(item), { slot, delay: 0, label: String(label || '') })];
     }
 
     // The coloured lines of the live twin move only on real events. events() compares what the page has now with what
@@ -247,6 +261,6 @@ const maintenanceTwinPlan = (() => {
         return { seen: next, list };
     }
 
-    return { model, ago, signoffs, events, WALL_AWAY_MS };
+    return { model, ago, signoffs, replay, events, WALL_AWAY_MS };
 })();
 // <Jun Kai end>

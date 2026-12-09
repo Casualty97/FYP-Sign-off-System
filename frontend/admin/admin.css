@@ -10841,6 +10841,9 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-fall b.is-none { font-weight: 400; color: var(--wg-soft); }
 .rf-next em { font-size: 11.5px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
 .rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 11px; line-height: 1.4; color: var(--wg-soft); }
+/* "Replay in the twin" under the four steps: the button, with what it does beside it, or under it when the sheet is narrow */
+.rf-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; }
+.rf-replay span { flex: 1 1 180px; font-size: 11px; line-height: 1.4; color: var(--wg-soft); }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
 .mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }

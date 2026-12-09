@@ -1309,6 +1309,10 @@ function clearDots() {
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 // the start time of the dot in each slot, or null for a free slot
 export function dotsBusy() { return DOTS.map((d) => d.since); }
+// the feedback each slot's dot shows, or '' for a free slot, so a replay of the same feedback takes over its dot
+export function dotIds() { return DOTS.map((d) => (d.since === null ? '' : d.id)); }
+// whether the view is on screen now, so a dot sent from the journey can wait for it instead of being dropped
+export function isShown() { return shown && !document.hidden; }
 // where each shown dot sits on the stage now and how strongly its core shows (null for a slot with no dot in view), so
 // a check can tell which part a dot is at, how far its chip is from it and whether it faded
 export function dotSpots() {
@@ -1348,7 +1352,7 @@ async function playDot(d, run, p, pts, onPick) {
         // reduced motion: only where it ended, for the same time
         if (p.end.at === 'db') d.g.position.copy(pointAt(pts, len, DOT_LIFT));
     } else {
-        dotText(d, 'New feedback');
+        dotText(d, p.label || 'New feedback');
         await tween(350, (e) => { if (!on()) return; d.g.scale.setScalar(Math.max(0.01, e)); d.chip.style.opacity = String(e); });
         for (const s of p.steps) {
             if (!on()) return;
