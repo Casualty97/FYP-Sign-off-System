@@ -34,7 +34,7 @@ function mtBuild() {
     const band = document.getElementById('mt-band'), pathEl = document.getElementById('mt-path');
     if (!band || !pathEl) return;
     mt.built = true;
-    band.innerHTML = '<span class="mt-band-ic"></span><div class="mt-band-text"><strong id="mt-verdict"></strong><span id="mt-verdict-sub"></span></div>' +
+    band.innerHTML = '<span class="mt-band-ic"></span><div class="mt-band-text"><strong id="mt-verdict"></strong><span id="mt-verdict-sub"></span></div><div class="mt-band-do" hidden></div>' +
         '<div class="mt-record" hidden><span class="mt-record-cap">This week, by itself</span><div class="mt-stat" data-n="passed" hidden><b></b><span></span></div><div class="mt-stat" data-n="fixed" hidden><b></b><span></span></div></div>';
     const chip = (key) => { const st = maintenanceVerdict.STEP[key]; return '<span class="mt-sc" data-step="' + key + '"><em>' + st.n + '</em><span>' + st.chip + '</span><b></b></span>'; };
     const nodeHtml = (id) => {
@@ -55,7 +55,7 @@ function mtBuild() {
         '<div class="mt-twin-foot"><span class="mt-twin-legend"><span class="mt-twin-legend-cap">Moves only on real events:</span>' + MT_TWIN_KEYS.map(([c, t]) => '<span class="mt-key" data-c="' + c + '"><i></i>' + t + '</span>').join('') + '</span></div></div></div>' +
         '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p>';
     const map = mtQ('#mt-map'), E = mt.el;
-    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), steps: mtQ('#mt-steps'), stepsCap: mtQ('.mt-steps-cap', pathEl), step: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
+    Object.assign(E, { band, bandDo: mtQ('.mt-band-do', band), map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), steps: mtQ('#mt-steps'), stepsCap: mtQ('.mt-steps-cap', pathEl), step: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
     pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
     Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); E.chips[id] = mtQ('.mt-chips', E.node[id]); });
     MT_EDGES.forEach((k) => { E.edge[k] = mtQ('[data-e="' + k + '"]', E.svg); });
@@ -183,7 +183,7 @@ function mtPaint() {
     const said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
     // an open incident that the sentence does not name puts its own word in the pill, in amber
     const pill = document.getElementById('mt-pill');
-    pill.dataset.s = said.pill ? 'warn' : v.s;
+    pill.dataset.s = said.tone || (said.pill ? 'warn' : v.s);
     document.getElementById('mt-pill-word').textContent = said.pill || v.pill;
     const head = document.getElementById('mt-verdict');
     if (head.textContent !== said.text) head.textContent = said.text;
@@ -193,6 +193,13 @@ function mtPaint() {
         sub.innerHTML = said.sub;
         // a click on a link at its end can leave the old sentence scrolled
         sub.scrollTop = sub.scrollLeft = 0;
+    }
+    // Undo and Keep of an Operating Hours save that closed the kiosk
+    const act = said.act || '';
+    if (mt.actHtml !== act) {
+        mt.actHtml = act;
+        E.bandDo.innerHTML = act;
+        E.bandDo.hidden = !act;
     }
     const btn = document.getElementById('mt-check');
     btn.disabled = mt.checking;

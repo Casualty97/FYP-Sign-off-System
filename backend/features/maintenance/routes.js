@@ -10,6 +10,7 @@ const runner = require('./runner');
 const checksLog = require('./checksLog');
 const predict = require('./predict');
 const incidentFile = require('./incidentFile');
+const { logAudit } = require('../../core/audit');
 
 const router = express.Router();
 
@@ -86,6 +87,43 @@ router.post('/check-now', auth.requireAuth, requestLimit.manualChecks, async (re
     const run = await runner.runNow({ trigger: 'button', by: req.session.user.username });
     if (!run) return res.status(500).json({ success: false, error: 'The check could not run. Try again.' });
     res.json({ success: true, run, status: runner.status() });
+});
+
+// An Operating Hours save that closed the kiosk. The page offers Undo and Keep to a System Admin; the kiosk itself
+// changes nothing, because it cannot know whether the close was meant.
+const policyChanges = require('../serverControl/policyChanges');
+const changeId = (req) => (/^\d{1,10}$/.test(String(req.params.id)) ? Number(req.params.id) : 0);
+
+// GET /api/admin/maintenance/policy-change  change: the newest save while it is the reason the kiosk is closed, or null;
+// undone: { at, who } for 10 minutes after an Undo, or null
+router.get('/policy-change', auth.requireAuth, (req, res) => {
+    try {
+        res.json({ success: true, change: policyChanges.pending(), undone: policyChanges.lastUndo() });
+    } catch (error) {
+        console.error('[maintenance] policy change failed:', error.message);
+        res.json({ success: true, change: null, undone: null });
+    }
+});
+
+// POST /api/admin/maintenance/policy-change/:id/undo  puts the policies back as they were before that save
+router.post('/policy-change/:id/undo', auth.requireAdmin, (req, res) => {
+    const who = req.session.user.username;
+    const result = policyChanges.undo(changeId(req), who);
+    if (result.status !== 200) return res.status(result.status).json({ success: false, error: result.error });
+    logAudit('UNDO_POLICY_CHANGE', who, 'policy_change', changeId(req), req);
+    console.log(`↩️ Operating Hours change ${changeId(req)} undone by ${who}`);
+    // the visitor path is checked again, so the page shows the open kiosk straight away
+    if (runner.isStarted()) runner.runNow({ trigger: 'undo', by: who }).catch(() => {});
+    res.json({ success: true, change: result.change });
+});
+
+// POST /api/admin/maintenance/policy-change/:id/keep  the close was meant: nothing changes, the page stops asking
+router.post('/policy-change/:id/keep', auth.requireAdmin, (req, res) => {
+    const who = req.session.user.username;
+    const result = policyChanges.keep(changeId(req), who);
+    if (result.status !== 200) return res.status(result.status).json({ success: false, error: result.error });
+    logAudit('KEEP_POLICY_CHANGE', who, 'policy_change', changeId(req), req);
+    res.json({ success: true, kept: result.kept });
 });
 
 module.exports = router;

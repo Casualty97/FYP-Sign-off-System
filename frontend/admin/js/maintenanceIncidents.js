@@ -6,7 +6,8 @@ const mi = {
     faultId: null, part: null, pop: false, auto: false,
     fileId: null, fileFrom: null, fileAt: 0,
     seen: new Map(), shown: new Set(), files: new Map(), loading: new Set(), gone: new Set(),
-    counts: null, feedTop: null, first: true, bound: false, html: new WeakMap()
+    counts: null, feedTop: null, first: true, bound: false, html: new WeakMap(),
+    policy: { change: null, undone: null, at: 0, loading: false, doing: null }
 };
 
 const MI_THING = { start: 'the start screen', db: 'saving feedback', questions: 'the questions', mail: 'the mail login' };
@@ -662,6 +663,7 @@ function mtKioskDown() {
 // the way back to an open incident that is not on screen
 function mtBandExtra(v) {
     miAutoShow();
+    miPolicyLoad();
     const base = v.base || v.s, busy = v.s === 'checking';
     let text = v.text, sub = miEsc(v.sub || ''), pill = '';
     if (base === 'ok') {
@@ -673,6 +675,9 @@ function mtBandExtra(v) {
         } else if (back) {
             text = 'Everything a visitor needs is working again.';
             sub = miEsc(miEnding(back, null)[1] + '. ' + (v.sub || ''));
+        } else if (mi.policy.undone && !busy) {
+            text = 'Everything a visitor needs is working again.';
+            sub = 'Put back ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
         }
     }
     // the path works, but an incident of another kind (a tablet, the disk, the server PC) is open
@@ -683,8 +688,75 @@ function mtBandExtra(v) {
     }
     const named = v.incidentId === undefined || v.incidentId === null ? null : miIncident(v.incidentId);
     const first = named && !miDone(named) ? named : miOpen()[0];
-    if (first && (mi.faultId !== String(first.id) || miPanelAway())) sub += ' <button type="button" class="ui-link" data-act="show-fault" data-inc="' + miEsc(first.id) + '">Show details</button>';
-    return { text, sub, pill };
+    // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
+    const policy = base === 'meant' && !busy ? miPolicyBand(v) : null;
+    if (policy) {
+        text = policy.text; sub = policy.sub;
+        if (!pill) return { text, sub: miShowLink(first, sub), pill: policy.pill, tone: policy.tone, act: policy.act };
+    }
+    return { text, sub: miShowLink(first, sub), pill, act: policy ? policy.act : '' };
+}
+
+function miShowLink(first, sub) {
+    if (first && (mi.faultId !== String(first.id) || miPanelAway())) return sub + ' <button type="button" class="ui-link" data-act="show-fault" data-inc="' + miEsc(first.id) + '">Show details</button>';
+    return sub;
+}
+
+// ---- Operating Hours: Undo and Keep of a save that closed the kiosk ----
+// The kiosk cannot know whether a close was meant, so it asks. The server works out whether the newest save is the
+// reason the kiosk is closed now; the page asks every 10 seconds, the same rhythm as the overview.
+
+function miPolicyLoad() {
+    if (mi.policy.loading || Date.now() - mi.policy.at < 10000) return;
+    mi.policy.loading = true;
+    mi.policy.at = Date.now();
+    incidentsFetch('/api/admin/maintenance/policy-change')
+        .then((data) => { mi.policy.change = data.change || null; mi.policy.undone = data.undone || null; })
+        .catch(() => {})
+        .finally(() => { mi.policy.loading = false; mtPaint(); });
+}
+
+function miPolicyBand(v) {
+    const c = mi.policy.change;
+    if (!c) return null;
+    if (c.kept) {
+        return { text: v.text, pill: 'Closed on purpose', tone: 'meant', act: '',
+            sub: miEsc(c.kept.by) + ' kept the change ' + miAt(c.kept.at) + '. The kiosk stays closed by Operating Hours.' };
+    }
+    const said = { text: 'The kiosk is closed in opening hours.', pill: 'Closed', tone: 'warn', act: '',
+        sub: miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miAt(c.at) + '.' };
+    if (mi.policy.doing === 'undo') said.sub = 'Putting the policy back. Checking the visitor path once more.';
+    else if (sessionStorage.getItem('userRole') !== 'system_admin') said.sub += ' A System Admin can undo this change or keep it.';
+    else {
+        const dis = mi.policy.doing ? ' disabled' : '';
+        said.act = '<button type="button" class="mt-btn is-main" data-act="policy-undo" data-id="' + miEsc(c.id) + '"' + dis + '>Undo this change</button>' +
+            '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep</button>';
+    }
+    return said;
+}
+
+async function miPolicyDo(kind, id) {
+    if (mi.policy.doing || !id) return;
+    mi.policy.doing = kind;
+    mtPaint();
+    try {
+        const data = await incidentsFetch('/api/admin/maintenance/policy-change/' + encodeURIComponent(id) + '/' + kind, { method: 'POST', body: '{}' });
+        if (kind === 'undo') {
+            mi.policy.change = null;
+            mi.policy.undone = { at: data.change.at, who: data.change.who };
+            showNotification('Operating Hours are back as they were before the change.', 'success');
+        } else {
+            mi.policy.change = { ...mi.policy.change, kept: data.kept };
+        }
+    } catch (error) {
+        if (error.status !== 401) showNotification(error.status ? error.message : 'The server did not answer. Try again.', 'error');
+    } finally {
+        mi.policy.doing = null;
+        mi.policy.at = 0;
+    }
+    // the kiosk opens straight away after an Undo, so the path is checked again for the band and the map
+    if (kind === 'undo') mtCheckNow(); else mtPaint();
+    miPolicyLoad();
 }
 
 // In a narrow window the panel sits under the map. A panel that opened by itself does not move the page,
@@ -1042,6 +1114,8 @@ function miAct(event) {
         case 'close-file': miCloseFile(); break;
         case 'print': miPrint(); break;
         case 'to-incidents': miCopyLink(); break;
+        case 'policy-undo': miPolicyDo('undo', el.dataset.id); break;
+        case 'policy-keep': miPolicyDo('keep', el.dataset.id); break;
         default:
     }
 }
