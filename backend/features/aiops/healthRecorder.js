@@ -24,8 +24,9 @@ const MISSING_TABLE = '[aiops] table health_check_results is missing: run npm ru
 const CONNECTION_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'EPIPE',
     'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR', 'PROTOCOL_SEQUENCE_TIMEOUT', 'ER_ACCESS_DENIED_ERROR', 'ER_CON_COUNT_ERROR']);
 
-// checks and db come in as loaders (both open the database when required), so the tests can hand in fakes
-function createRecorder({ checks, db, now = () => Date.now(), getSettings = () => ({}) }) {
+// checks and db come in as loaders (both open the database when required), so the tests can hand in fakes. onRound is
+// handed each full round after it is stored (the snapshot of maintenance/snapshots.js); it can never stop the round.
+function createRecorder({ checks, db, now = () => Date.now(), getSettings = () => ({}), onRound = null }) {
     const state = {
         started: false, timer: null, every: 0, getSettings, runs: [], inFlight: null, emailDueAt: 0,
         emailRetries: 0, emailFresh: false, nextRunAt: 0, followUps: 0,
@@ -128,6 +129,13 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
             state.runCount++;
             await store(entry);
             await prune();
+            if (onRound) {
+                try {
+                    await onRound(entry);
+                } catch (error) {
+                    report(error, 'snapshot');
+                }
+            }
             return entry;
         } catch (error) {
             state.lastError = error.message;
@@ -233,7 +241,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
 
 const recorder = createRecorder({
     checks: () => require('../health/checks'),
-    db: () => require('../../core/db')
+    db: () => require('../../core/db'),
+    onRound: (entry) => require('../maintenance/snapshots').save(entry)
 });
 
 module.exports = {

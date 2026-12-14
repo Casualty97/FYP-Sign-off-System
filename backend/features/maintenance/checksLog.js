@@ -5,6 +5,7 @@
 // rowOf, weekFrom, lineFrom and blocksOf are pure and unit-tested in tests/unit/maintenanceChecksLog.test.js.
 // <Jun Kai start>
 const { slotsOf } = require('../health/history');
+const { cleanReason } = require('./snapshots');
 // loaded on first use, so the unit tests run without a database
 const db = () => require('../../core/db');
 
@@ -22,6 +23,19 @@ let warned = false;
 function rowOf(run) {
     const steps = (run.steps || []).map((step) => `${step.key}:${step.state}`).join(',').slice(0, 255);
     return [new Date(run.at), String(run.state || 'unknown').slice(0, 10), String(run.trigger || 'timer').slice(0, 10), steps];
+}
+
+// each step with its time and reason, saved in step_detail (migration 018) so a past check can say why a step failed;
+// an address in a reason is masked. null when the run has no steps.
+function detailOf(run) {
+    const steps = (run.steps || []).filter((step) => step && step.key);
+    if (!steps.length) return null;
+    return JSON.stringify(steps.slice(0, 12).map((step) => ({
+        key: String(step.key).slice(0, 20),
+        state: String(step.state || 'unknown').slice(0, 10),
+        ms: Number.isFinite(step.ms) ? Math.round(step.ms) : null,
+        summary: cleanReason(step.summary)
+    })));
 }
 
 // "this week" on the page is the past 7 days, the same 7 days as its time line
@@ -50,9 +64,20 @@ function report(error) {
     console.debug(`[maintenance] path check not saved: ${error.code || error.message}`);
 }
 
+// A database that has not had migration 018 yet has no step_detail column: the check is then saved without its reasons
+// instead of not at all. exec is swapped in by the tests.
+async function insert(entry, exec = run) {
+    try {
+        await exec('INSERT INTO maintenance_checks (checked_at, state, run_trigger, steps, step_detail) VALUES (?, ?, ?, ?, ?)', [...rowOf(entry), detailOf(entry)]);
+    } catch (error) {
+        if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        await exec('INSERT INTO maintenance_checks (checked_at, state, run_trigger, steps) VALUES (?, ?, ?, ?)', rowOf(entry));
+    }
+}
+
 async function save(entry) {
     try {
-        await run('INSERT INTO maintenance_checks (checked_at, state, run_trigger, steps) VALUES (?, ?, ?, ?)', rowOf(entry));
+        await insert(entry);
         if (Date.now() - lastPrune >= PRUNE_EVERY_MS) {
             lastPrune = Date.now();
             await run('DELETE FROM maintenance_checks WHERE checked_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [KEEP_DAYS]);
@@ -77,5 +102,5 @@ async function line(now = Date.now()) {
     return { from: new Date(from).toISOString(), blockMs: BLOCK_MS, blocks: blocksOf(rows, from), since: Number.isFinite(first) ? new Date(first).toISOString() : null };
 }
 
-module.exports = { save, week, line, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS };
+module.exports = { save, insert, detailOf, week, line, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS };
 // <Jun Kai end>
