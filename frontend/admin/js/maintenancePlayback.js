@@ -4,8 +4,9 @@
 // saved (GET /api/admin/maintenance/playback): the System Health rows, the visitor path check walks and the incidents of
 // that time. This file works out the state at one moment and feeds it to the same rules as the live map
 // (maintenanceVerdict.js) and the live twin (maintenanceTwinPlan.js), so a past moment is never drawn by other rules.
-// Only what was saved can be shown: the wall screens, the tablets' own list and the reasons behind a passed step were
-// never kept, so those parts say "Not recorded then" instead of a guess.
+// Only what was saved can be shown. The tablets, the wall screens, whether the kiosk was meant to be open and the
+// reason of each step are kept from migration 018 on (maintenance/snapshots.js); a moment before that, or one with no
+// snapshot, says "Not recorded then" for those parts instead of a guess.
 const maintenancePlayback = (() => {
     const MIN = 60000;
     // a saved row counts for this long after it was taken; a longer gap means the server was not checking then.
@@ -73,22 +74,32 @@ const maintenancePlayback = (() => {
         const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault')
             .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
         const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quietAt(inc, t));
+        // the snapshot of the health round then: the tablets, the wall screens and whether the kiosk was meant to be open
+        const snap = latest(list(d.snaps).filter(Boolean), t, HEALTH_FOR_MS);
+        const openKnown = !!(snap && (snap.open === true || snap.open === false));
+        // step 1 carries whether the kiosk was meant to be open, the same shape as the live walk (probes.js)
+        const stepOf = (s) => {
+            const out = { key: s.key, state: s.state, summary: s.summary || '' };
+            if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null };
+            return out;
+        };
         const o = walk ? {
             state: walk.state,
-            // only the step and its state were saved: no summary, no times and not whether the kiosk was closed
-            lastRun: { at: new Date(num(walk.t)).toISOString(), trigger: walk.trigger, state: walk.state, steps: list(walk.steps).map((s) => ({ key: s.key, state: s.state, summary: '' })) },
+            // the step, its state and (from migration 018 on) its reason were saved, but no times
+            lastRun: { at: new Date(num(walk.t)).toISOString(), trigger: walk.trigger, state: walk.state, steps: list(walk.steps).map(stepOf) },
             faults,
             kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null,
             alarms: 'on'
         } : { state: 'unknown', lastRun: null, faults, kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null, alarms: 'on' };
-        return { at: t, o, health, missing, walk: !!walk, incidents: open.filter((inc) => !quietAt(inc, t)) };
+        return { at: t, o, health, missing, walk: !!walk, snap, openKnown, incidents: open.filter((inc) => !quietAt(inc, t)) };
     }
 
     // The moments the slider stops at: every round of System Health and every walk, oldest first. A free slider would
-    // land mostly between rounds, where nothing was taken.
+    // land mostly between rounds, where nothing was taken. A snapshot is saved just after the rows of its round, so it
+    // counts too and the stop of the round lands on it.
     function stops(data, from, to) {
         const d = data || {};
-        const times = list(d.health).concat(list(d.walks)).map((r) => num(r && r.t))
+        const times = list(d.health).concat(list(d.walks), list(d.snaps)).map((r) => num(r && r.t))
             .filter((t) => Number.isFinite(t) && t >= from && t <= to).sort((a, b) => a - b);
         // a stop sits on the last row of its round, the moment the whole round is known
         const out = [];
@@ -133,23 +144,56 @@ const maintenancePlayback = (() => {
     // The twin model at t: the map's boxes from maintenanceVerdict.nodes with t as now, coloured by the incidents open
     // then (tones is the page's mtIncidentTones, given that list), then the same model as the live twin. The parts with
     // nothing saved say so.
+    // the snapshot's tablets as the tablet check the live twin reads (health/checks.js), with "last seen" counted from t
+    function snapTablets(tab, t) {
+        const devices = list(tab.stands).filter((d) => d && typeof d === 'object').map((d) => {
+            const seen = Date.parse(d.lastSeen);
+            return { name: d.name, online: !!d.online, battery_level: d.battery, charging: d.charging, seconds_ago: Number.isFinite(seen) ? Math.max(0, Math.round((t - seen) / 1000)) : null };
+        });
+        const status = !tab.known ? 'unknown' : tab.online ? 'ok' : 'warn';
+        return { key: 'tablets', status, summary: tab.online + ' online of ' + tab.known + ' known', detail: { devices } };
+    }
+
     function model(data, t, { tones } = {}) {
         const st = stateAt(data, t);
         const chips = maintenanceVerdict.chips(st.o);
         const nodes = maintenanceVerdict.nodes(st.o, st.health, t);
         Object.keys(nodes).forEach((k) => { const n = nodes[k]; if (n && n.s === 'idle' && n.line === 'Not checked') n.line = NOT_SAVED; });
-        // whether the kiosk was open was not saved, only that step 1 passed
-        if (nodes.kiosk && nodes.kiosk.s === 'ok') nodes.kiosk.line = 'Path check passed';
+        const snap = st.snap;
+        // with no snapshot, whether the kiosk was open is not known, only that step 1 passed
+        if (nodes.kiosk && nodes.kiosk.s === 'ok' && !st.openKnown) nodes.kiosk.line = 'Path check passed';
+        if (nodes.kiosk && nodes.kiosk.s === 'closed' && snap && snap.closedBy === 'admin') {
+            nodes.kiosk.title = 'Closed by an admin';
+            const start = chips.find((c) => c && c.key === 'start' && c.s === 'closed');
+            if (start) start.b = 'Closed by an admin';
+        }
         if (typeof tones === 'function') tones(nodes, st.incidents);
-        const out = maintenanceTwinPlan.model({ o: st.o, nodes, chips, health: st.health, walls: null, display: '', wallsLoaded: true, now: t, failed: false });
+        const tablets = snap && snap.tablets ? snapTablets(snap.tablets, t) : null;
+        const health = tablets ? st.health.filter((c) => c.key !== 'tablets').concat([tablets]) : st.health;
+        const walls = snap && snap.walls ? snap.walls : null;
+        const out = maintenanceTwinPlan.model({ o: st.o, nodes, chips, health, walls, display: walls ? snap.display : '', wallsLoaded: true, now: t, failed: false });
         const parts = out.parts;
-        Object.keys(parts).forEach((k) => { if (parts[k] && parts[k].sub === 'Not checked') parts[k].sub = NOT_SAVED; });
-        // the wall screens were never saved: only a fault that reached them from elsewhere is known
-        if (parts.tree && parts.tree.s !== 'warn' && parts.tree.s !== 'bad') Object.assign(parts.tree, { s: 'off', sub: NOT_SAVED });
-        // the tablets' own list was not saved, only the check's answer, so one stand stands for all of them
-        const tab = st.health.find((c) => c.key === 'tablets');
-        const word = tab ? ({ ok: ['ok', 'Online'], warn: ['warn', 'None online'], down: ['bad', 'Offline'] }[tab.status] || ['off', 'Switched off']) : ['off', NOT_SAVED];
-        ['t1', 't2', 't3'].forEach((k, i) => { if (parts[k]) parts[k] = i ? { s: 'off', title: 'Tablet ' + (i + 1), em: '', sub: '', hidden: true } : { s: word[0], title: 'Tablets', em: '', sub: word[1], hidden: false }; });
+        Object.keys(parts).forEach((k) => {
+            if (!parts[k]) return;
+            if (parts[k].sub === 'Not checked') parts[k].sub = NOT_SAVED;
+            // the live words say "now", a past moment says "then"
+            if (parts[k].sub === 'Closed now') parts[k].sub = 'Closed then';
+        });
+        if (nodes.kiosk && nodes.kiosk.line === 'Open now') nodes.kiosk.line = 'Open then';
+        if (nodes.kiosk && nodes.kiosk.line === 'Closed now') nodes.kiosk.line = 'Closed then';
+        // with no snapshot the wall screens are not known: only a fault that reached them from elsewhere is
+        if (!walls && parts.tree && parts.tree.s !== 'warn' && parts.tree.s !== 'bad') Object.assign(parts.tree, { s: 'off', sub: NOT_SAVED });
+        if (tablets) {
+            // the snapshot keeps the first tablets only, so the ones without a stand are counted from its totals
+            const shown = tablets.detail.devices, on = Math.max(0, snap.tablets.online - shown.filter((d) => d.online).length);
+            const off = Math.max(0, snap.tablets.known - snap.tablets.online - shown.filter((d) => !d.online).length);
+            if (parts.t3 && !parts.t3.hidden) parts.t3.em = on && off ? '+' + on + ' more, ' + off + ' offline' : on ? '+' + on + ' more' : off ? '+' + off + ' offline' : '';
+        } else {
+            // with no snapshot only the check's answer was saved, so one stand stands for all the tablets
+            const tab = st.health.find((c) => c.key === 'tablets');
+            const word = tab ? ({ ok: ['ok', 'Online'], warn: ['warn', 'None online'], down: ['bad', 'Offline'] }[tab.status] || ['off', 'Switched off']) : ['off', NOT_SAVED];
+            ['t1', 't2', 't3'].forEach((k, i) => { if (parts[k]) parts[k] = i ? { s: 'off', title: 'Tablet ' + (i + 1), em: '', sub: '', hidden: true } : { s: word[0], title: 'Tablets', em: '', sub: word[1], hidden: false }; });
+        }
         return { state: st, nodes, chips, twin: out };
     }
 
