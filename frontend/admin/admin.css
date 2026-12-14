@@ -10882,6 +10882,17 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-file-foot > span { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
 /* the field used to copy the incident link where the browser gives no clipboard: it is never seen and must not scroll the page */
 .mt-copy-field { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+/* section 5 of the incident file, what came before incidents like this: it takes the full width under the two columns */
+.mt-file-wide { grid-column: 1 / -1; }
+.mt-inv h5 { margin: 9px 0 3px; font-size: 11px; font-weight: 700; color: var(--wg-soft); }
+.mt-inv-lead { font-weight: 600; }
+.mt-inv-find { margin-top: 7px; padding: 7px 10px 8px; border-radius: 10px; background: var(--wg-well); }
+.mt-inv-here { display: inline-block; margin-right: 4px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.6; background: color-mix(in srgb, var(--wg-graphite) 16%, transparent); }
+.mt-inv-find[data-here="yes"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
+.mt-inv-find[data-here="no"] .mt-inv-here { background: color-mix(in srgb, var(--wg-green) 20%, transparent); }
+.mt-inv-list { display: grid; gap: 3px; margin: 0; padding: 0 0 0 16px; font-size: 12.5px; line-height: 1.36; }
+.mt-inv-list small { display: block; font-size: 11px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-inv-note { margin-top: 6px !important; font-style: italic; }
 
 /* the status of the visitor path in the admin header, on every page */
 .mt-status { --c: var(--wg-graphite); position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; height: 32px; padding: 0 12px 0 11px; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 999px; background: transparent; color: var(--l3-head-text); font: inherit; font-size: 12.5px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: border-color 0.25s, background 0.15s; }
@@ -10950,5 +10961,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
     html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; animation: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html.mt-print-file #mt-file .mt-fsec { break-inside: avoid; }
+    /* section 5 can be longer than a page, so only each finding is kept together */
+    html.mt-print-file #mt-file .mt-fsec.mt-inv { break-inside: auto; }
+    html.mt-print-file #mt-file .mt-inv-find { break-inside: avoid; }
 }
 /* <Jun Kai end> */
