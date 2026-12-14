@@ -8,7 +8,7 @@ const MT_NODES = {
     admin: { name: 'Admin server', icon: 'server', col: 'k', row: 0, about: 'Runs these admin pages and keeps every fault the kiosk finds and what was done about it.' },
     ai: { name: 'Local AI', icon: 'brain', col: 'd', row: 0, about: 'Runs on the server PC and gives the AI adviser its suggestions. It needs no internet.' },
     kiosk: { name: 'Kiosk server', icon: 'monitor', col: 'k', row: 1, steps: ['start'] },
-    database: { name: 'Database', icon: 'database', col: 'd', row: 1, steps: ['db', 'questions'] },
+    database: { name: 'Database', icon: 'database', col: 'd', row: 1, steps: ['db', 'questions', 'save'] },
     pc: { name: 'Server PC', col: 'k', row: 2, about: 'The PC that runs the kiosk. The readings are live, the same as on the Hardware page.' },
     archive: { name: 'Archive', icon: 'archive', col: 'd', row: 2, about: 'Old visitor data is saved to a zip file before it is deleted. The visitor path does not use it.' },
     email: { name: 'Email', icon: 'mail', col: 'o', row: 0, steps: ['mail'] },
@@ -19,7 +19,7 @@ const MT_COLS = { a: ['tablets'], k: ['admin', 'kiosk', 'pc'], d: ['ai', 'databa
 const MT_ROWS = [['admin', 'ai', 'email'], ['tablets', 'kiosk', 'database', 'tree'], ['pc', 'archive', 'pledge']];
 const MT_EDGES = ['ia', 'ke', 'dp', 'da', 'tk', 'kd', 'dt'];
 // the line each step travels: a line is dashed when every step on it could not be checked
-const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions'], ke: ['mail'] };
+const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions', 'save'], ke: ['mail'] };
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 

@@ -777,7 +777,7 @@ function trace(legs, key, o = {}) {
     })();
 }
 // a path check walk, the way the mock walks it: a ring on the admin server for the start screen, a line to the
-// database for the save and again for the questions, a ring on the admin server for the mail login. onStep tells the
+// database for the save, again for the questions and again for the test sign off, a ring on the admin server for the mail login. onStep tells the
 // page which step runs now, so the header chips follow the walk
 async function walk(steps, onStep) {
     const my = traceRun;
@@ -785,7 +785,7 @@ async function walk(steps, onStep) {
     for (const s of steps) {
         if (my !== traceRun) return;
         if (onStep) onStep(s.key, 'now');
-        if (s.key === 'db' || s.key === 'questions') await trace([{ path: 'adminDb' }], s.tone, { thin: true, off: -0.2, hold: 150, noRing: true });
+        if (s.key === 'db' || s.key === 'questions' || s.key === 'save') await trace([{ path: 'adminDb' }], s.tone, { thin: true, off: -0.2, hold: 150, noRing: true });
         else { ringPulse('admin', s.tone); await wait(calm() ? 0 : 650); }
         if (my !== traceRun) return;
         if (onStep) onStep(s.key, 'done');

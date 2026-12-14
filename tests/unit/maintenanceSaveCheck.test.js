@@ -1,0 +1,185 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for step 4 of the visitor path check (backend/features/maintenance/saveCheck.js): a test sign off saved
+// through a fake save inside a fake transaction, and the real settings rules for the sign off it builds.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createSaveCheck, buildSignOff, pickPreset, EVERY_MS } = require('../../backend/features/maintenance/saveCheck');
+const { validateFeedbackSubmission } = require('../../backend/features/feedback/validationRules');
+const { detectPledgeSentimentRule } = require('../../backend/features/feedback/pledgeSentiment');
+const DEFAULTS = require('../../backend/config/defaults/parametersConfig.json');
+
+const START = Date.parse('2026-12-14T06:00:00.000Z');
+const QUESTIONS = [{ id: 1, question_type: 'rating' }, { id: 2, question_type: 'text' }, { id: 3, question_type: 'choice' }];
+const CONFIG = {
+    contentSettings: { pledgePresets: [{ id: 'p1', text: 'I will recycle more', topic: 'Waste' }], allowMultiplePledges: true },
+    validationRules: {},
+    featureFlags: {}
+};
+
+// a database with a users table: a save inside a transaction only lands in it on commit. commitAnyway: a broken
+// transaction that commits even when it is told to roll back
+function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true } = {}) {
+    let clock = START;
+    const users = [];
+    const calls = { save: 0, deletes: 0, validate: 0 };
+    const logs = [];
+    const save = (tx, userData, device, theme, retention, vip, callback) => {
+        calls.save++;
+        assert.equal(device, 'save-check');
+        assert.equal(retention, 'longterm');
+        assert.equal(vip, false);
+        if (saveError) return callback(saveError);
+        tx.pending.push({ id: users.length + 1, name: userData.name });
+        callback(null);
+    };
+    const withTransaction = (work, done) => {
+        const tx = { pending: [] };
+        work(tx, (err) => {
+            if (!err || commitAnyway) users.push(...tx.pending);
+            done(commitAnyway ? null : err);
+        });
+    };
+    const pool = {
+        query(sql, values, callback) {
+            if (/FROM questions/.test(sql)) return questionsError ? callback(questionsError) : callback(null, QUESTIONS);
+            if (/^SELECT id FROM users/.test(sql)) return callback(null, users.filter((u) => u.name === values[0]).map((u) => ({ id: u.id })));
+            if (/^DELETE FROM users/.test(sql)) {
+                if (deleteError) return callback(deleteError);
+                calls.deletes++;
+                for (const id of values[0]) users.splice(users.findIndex((u) => u.id === id), 1);
+            }
+            return callback(null, []);
+        }
+    };
+    const validate = () => {
+        calls.validate++;
+        return valid ? { valid: true, errors: [] } : { valid: false, errors: [{ field: 'name', message: 'Name is required' }] };
+    };
+    const check = createSaveCheck({
+        save, withTransaction, pool, validate,
+        readConfig: () => CONFIG,
+        score: () => ({ sentiment: 'positive', confidence: 0.9 }),
+        now: () => clock,
+        log: (line) => logs.push(line),
+        makeNonce: () => 'abc123'
+    });
+    return { check, users, calls, logs, tick: (ms) => { clock += ms; } };
+}
+
+test('a pass saves through the real save signature, keeps nothing, and is used again on the timer for an hour', async () => {
+    const { check, users, calls, logs, tick } = fakes();
+    const first = await check.run({ trigger: 'timer' });
+    assert.equal(first.state, 'ok');
+    assert.equal(first.summary, 'A test sign off was saved and undone');
+    assert.deepEqual(first.detail, { preset: 'p1', answers: 3 });
+    assert.ok(Number.isFinite(first.ms));
+    assert.equal(users.length, 0, 'the rollback keeps nothing');
+    assert.equal(logs.length, 1);
+    tick(EVERY_MS - 1000);
+    const reused = await check.run({ trigger: 'timer' });
+    assert.equal(calls.save, 1, 'the timer does not save again within the hour');
+    assert.equal(reused.state, 'ok');
+    assert.equal(reused.ms, null);
+    assert.equal(reused.summary, 'A test sign off was saved and undone at 14:00');
+    assert.equal(reused.detail.reused, true);
+    tick(2000);
+    await check.run({ trigger: 'timer' });
+    assert.equal(calls.save, 2, 'after an hour the timer saves again');
+});
+
+test('Check now always saves again', async () => {
+    const { check, calls } = fakes();
+    await check.run({ trigger: 'timer' });
+    await check.run({ trigger: 'button' });
+    await check.run({ trigger: 'button' });
+    assert.equal(calls.save, 3);
+});
+
+test('a save that fails is down and is tried again on the next run', async () => {
+    const { check, calls } = fakes({ saveError: Object.assign(new Error('Table is full'), { code: 'ER_RECORD_FILE_FULL' }) });
+    const r = await check.run({ trigger: 'timer' });
+    assert.equal(r.state, 'down');
+    assert.equal(r.summary, 'A sign off could not be saved: ER_RECORD_FILE_FULL');
+    await check.run({ trigger: 'timer' });
+    assert.equal(calls.save, 2, 'a failure is never reused');
+});
+
+test('questions that cannot be read are down, and the save is not tried', async () => {
+    const { check, calls } = fakes({ questionsError: Object.assign(new Error('gone'), { code: 'ECONNREFUSED' }) });
+    const r = await check.run({ trigger: 'timer' });
+    assert.equal(r.state, 'down');
+    assert.match(r.summary, /ECONNREFUSED/);
+    assert.equal(calls.save, 0);
+});
+
+test('settings that turn the sign off down are a warning, and nothing is saved', async () => {
+    const { check, calls } = fakes({ valid: false });
+    const r = await check.run({ trigger: 'timer' });
+    assert.equal(r.state, 'warn');
+    assert.equal(r.summary, 'The settings turn down a sign off: Name is required');
+    assert.deepEqual(r.detail, { field: 'name' });
+    assert.equal(calls.save, 0);
+});
+
+test('a broken rollback that keeps the sign off is caught, and the row is deleted again', async () => {
+    const { check, users, calls, logs } = fakes({ commitAnyway: true });
+    const r = await check.run({ trigger: 'timer' });
+    assert.equal(r.state, 'warn', 'the save itself worked, so visitors can still sign off');
+    assert.equal(r.summary, 'The test sign off was not undone, so it was deleted again');
+    assert.equal(calls.deletes, 1);
+    assert.equal(users.length, 0, 'the kept test sign off is gone again');
+    assert.equal(logs.length, 0, 'no pass is logged');
+});
+
+test('a left over row that cannot be deleted is a warning that says so', async () => {
+    const { check } = fakes({ commitAnyway: true, deleteError: new Error('lock wait timeout') });
+    const r = await check.run({ trigger: 'timer' });
+    assert.equal(r.state, 'warn');
+    assert.equal(r.summary, 'Could not make sure the test sign off was undone: lock wait timeout');
+});
+
+test('a save that never answers makes the next run say so instead of starting a second save', async () => {
+    let calls = 0;
+    const check = createSaveCheck({
+        save: () => { calls++; },
+        withTransaction: (work, done) => work({}, done),
+        pool: { query: (sql, values, callback) => callback(null, /FROM questions/.test(sql) ? QUESTIONS : []) },
+        readConfig: () => CONFIG,
+        validate: () => ({ valid: true, errors: [] }),
+        score: () => ({ sentiment: 'positive', confidence: 0.9 }),
+        log: () => {}
+    });
+    check.run({ trigger: 'timer' });
+    await new Promise((resolve) => setImmediate(resolve));
+    const second = await check.run({ trigger: 'button' });
+    assert.equal(second.state, 'down');
+    assert.equal(second.summary, 'The last save check has still not finished');
+    assert.equal(calls, 1);
+});
+
+test('the pledge is the one the word rules score most surely, so the save never asks the online AI', () => {
+    const scores = { a: { sentiment: 'negative', confidence: 0.95 }, b: { sentiment: 'positive', confidence: 0.8 }, c: { sentiment: 'positive', confidence: 0.6 } };
+    const presets = [{ id: 'c', text: 'c', topic: 'T' }, { id: 'a', text: 'a', topic: 'T' }, { id: 'b', text: 'b', topic: 'T' }, { id: 'x', text: '', topic: 'T' }];
+    assert.equal(pickPreset(presets, (t) => scores[t]).id, 'b');
+    assert.equal(pickPreset([], () => ({})), null);
+    assert.deepEqual(buildSignOff({ config: { contentSettings: { pledgePresets: [] } }, questions: [], nonce: 'n', score: () => ({}) }), { error: 'The settings list no pledge to sign off with' });
+});
+
+test('the sign off built from the shipped settings passes the real settings rules, with one pledge or several', () => {
+    const content = DEFAULTS.contentSettings;
+    for (const multi of [false, true]) {
+        const built = buildSignOff({ config: DEFAULTS, questions: QUESTIONS, nonce: 'abc123', score: detectPledgeSentimentRule });
+        assert.ok(built.payload, built.error);
+        const u = built.payload.userData;
+        assert.equal(u.email, 'save-check-abc123@kiosk.invalid');
+        assert.deepEqual(u.answers, { 1: '5', 2: 'Save check', 3: 'Save check' });
+        const preset = content.pledgePresets.find((p) => p.id === built.preset);
+        assert.ok(detectPledgeSentimentRule(preset.text).confidence >= 0.75, 'the rules alone are sure of the pledge');
+        const verdict = validateFeedbackSubmission(built.payload, DEFAULTS.validationRules, DEFAULTS.featureFlags, content.pledgePresets, multi);
+        assert.deepEqual(verdict.errors, [], `allowMultiplePledges ${multi}`);
+        assert.equal(verdict.valid, true);
+    }
+});
+// <Jun Kai end>

@@ -34,7 +34,7 @@ const INCIDENT_DETECTOR_LABEL = {
     spike: 'Sudden spikes', timeOfDay: 'Unusual for the time of day', drift: 'Slow creep', disk: 'Disk filling up',
     services: 'Services down or slow', tablets: 'Named tablets offline', logs: 'Server errors', path: 'Visitor path check', test: 'Test'
 };
-const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questions: 'Questions' };
+const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questions: 'Questions', save: 'Saving a sign off' };
 const INCIDENT_LIKELY = { high: 'Most likely', medium: 'Possible', low: 'Less likely' };
 const INCIDENT_SENSITIVITY = ['Very low', 'Low', 'Normal', 'High', 'Very high'];
 const INCIDENT_METRIC_LABEL = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };

@@ -1647,4 +1647,9 @@ router.get('/languages/languages.json', (req, res) => {
     res.sendFile(path.join(paths.ROOT, 'languages.json'));
 });
 
+// <Jun Kai start>
+// the visitor path check saves a test sign off through this same save and rolls it back (maintenance/saveCheck.js)
+router.saveFeedbackToDatabase = saveFeedbackToDatabase;
+// <Jun Kai end>
+
 module.exports = router;

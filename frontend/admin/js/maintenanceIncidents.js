@@ -10,7 +10,7 @@ const mi = {
     policy: { change: null, undone: null, at: 0, loading: false, doing: null, shownId: null }
 };
 
-const MI_THING = { start: 'the start screen', db: 'saving feedback', questions: 'the questions', mail: 'the mail login' };
+const MI_THING = { start: 'the start screen', db: 'saving feedback', questions: 'the questions', save: 'saving a sign off', mail: 'the mail login' };
 // the kiosk server is not a step: it feeds the wall screen of the server PC, and the tablets use the main server
 const MI_SERVICE_STEP = { database: 'db', email: 'mail' };
 const MI_READS = [['cpu', 'CPU'], ['memory', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
@@ -270,6 +270,7 @@ function miEffect(inc) {
     if (step === 'start') return ['Visitors cannot start feedback on the tablets.', 'Visitors could not start feedback on the tablets.'];
     if (step === 'db') return ['Feedback from visitors cannot be saved.', 'Feedback from visitors could not be saved.'];
     if (step === 'questions') return ['The feedback form shows no questions.', 'The feedback form showed no questions.'];
+    if (step === 'save') return ['Visitors cannot save their sign off.', 'Visitors could not save their sign off.'];
     if (step === 'mail') return ['Visitors do not get their email after feedback.', 'Visitors did not get their email after feedback.'];
     if (d === 'tablets') {
         const name = e.name || (Array.isArray(e.names) && e.names.length ? miJoin(e.names.map(String)) : 'a tablet');

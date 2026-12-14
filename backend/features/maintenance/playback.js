@@ -23,7 +23,8 @@ const MAX_WALKS = 2000;
 const MAX_INCIDENTS = 500;
 // the server PC readings (hardware_samples) go out as one average a minute, so a day is at most 1,440 rows
 const MAX_LOAD = 1600;
-// a snapshot is taken every health round (once a minute by default), so a day and the lead are about 1,530 rows
+// a snapshot is taken every health round (every 300 s by default, about 288 a day); 2,000 still covers a day and the
+// lead when healthEverySeconds is set as low as a minute (about 1,530 rows)
 const MAX_SNAPS = 2000;
 // the twin has three tablet stands, and the saved list puts the online tablets first, so the first three are enough
 const STANDS = 3;
