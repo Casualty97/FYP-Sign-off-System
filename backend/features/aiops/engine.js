@@ -173,6 +173,7 @@ function createRunner(overrides = {}) {
             totalGb: latest[0] ? latest[0].totalGb : null,
             percent: latest[0] ? latest[0].percent : null,
             runs: afterOutage(d.recorder().runs()),
+            healthEverySeconds: conf && conf.healthEverySeconds,
             devices,
             events: reader.events(24),
             known: reader.known(nowMs - DAY),

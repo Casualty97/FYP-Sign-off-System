@@ -3,15 +3,20 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createRecorder, EMAIL_EVERY_MS, KEEP_RUNS_MS, PRUNE_EVERY_MS } = require('../../backend/features/aiops/healthRecorder');
+const {
+    createRecorder, FIRST_RUN_DELAY_MS, FOLLOW_UP_MS, EMAIL_EVERY_MS, EMAIL_RETRY_MS, KEEP_RUNS_MS, PRUNE_EVERY_MS
+} = require('../../backend/features/aiops/healthRecorder');
 
 const START = Date.parse('2026-11-11T06:00:00.000Z');
 const EMAIL_OK = { key: 'email', label: 'Email (SMTP)', status: 'ok', summary: 'gmail login works, 900 ms', detail: { provider: 'gmail', sender: 'kiosk@example.com' }, latencyMs: 900 };
+const LOGIN_FAILED = { key: 'email', status: 'down', summary: 'Cannot log in to the mail server', detail: { sender: 'kiosk@example.com', error: 'Invalid login' }, latencyMs: null };
 
-// checks and db that record what they were asked; dbError is a code (or a function of the SQL giving one)
-function fakes({ email = EMAIL_OK, dbError = null, runAllError = null, settings = {} } = {}) {
+// checks and db that record what they were asked; dbError is a code (or a function of the SQL giving one), email the
+// mail result (or a function giving it), latency the database answer time of each reading in ms
+function fakes({ email = EMAIL_OK, dbError = null, runAllError = null, settings = {}, latency = () => 12.4 } = {}) {
     let clock = START;
-    const calls = { runAll: [], email: 0, sql: [] };
+    const calls = { runAll: [], email: 0, fresh: [], database: 0, sql: [] };
+    const database = () => ({ key: 'database', label: 'MySQL database', status: 'ok', summary: 'MySQL 8 answered in 12 ms', detail: { host: 'localhost' }, latencyMs: latency() });
     const checks = {
         async runAll(options) {
             calls.runAll.push(options);
@@ -19,14 +24,19 @@ function fakes({ email = EMAIL_OK, dbError = null, runAllError = null, settings 
             return {
                 checkedAt: new Date(clock).toISOString(),
                 checks: [
-                    { key: 'database', label: 'MySQL database', status: 'ok', summary: 'MySQL 8 answered in 12 ms', detail: { host: 'localhost' }, latencyMs: 12.4 },
+                    database(),
                     { key: 'kiosk', label: 'Kiosk server (:3003)', status: 'down', summary: 'x'.repeat(300), detail: { hint: 'start it' }, latencyMs: null }
                 ]
             };
         },
-        async checkEmail() {
+        async checkEmail(fresh) {
             calls.email++;
-            return email;
+            calls.fresh.push(fresh);
+            return typeof email === 'function' ? email() : email;
+        },
+        async checkDatabase() {
+            calls.database++;
+            return database();
         }
     };
     const db = {
@@ -173,6 +183,148 @@ test('a new health check interval from the settings applies at once: a run withi
         Object.assign(global, { setTimeout: original.setTimeout, clearTimeout: original.clearTimeout });
         console.log = original.log;
     }
+});
+
+// runs fn with setTimeout swapped for a list of { fn, ms }; fireLast() runs the newest timer and lets it finish
+async function withTimers(fn) {
+    const timers = [];
+    const original = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout, log: console.log };
+    global.setTimeout = (run, ms) => { timers.push({ fn: run, ms }); return { unref() {} }; };
+    global.clearTimeout = () => {};
+    console.log = () => {};
+    const fireLast = async () => {
+        timers[timers.length - 1].fn();
+        for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    try {
+        await fn(timers, fireLast);
+    } finally {
+        Object.assign(global, { setTimeout: original.setTimeout, clearTimeout: original.clearTimeout });
+        console.log = original.log;
+    }
+}
+
+test('a slow database answer is timed again a minute later, at most twice, and kept as a follow-up', async () => {
+    await withTimers(async (timers, fireLast) => {
+        const readings = [820, 790, 760, 15, 830];
+        const { recorder, calls, advance } = fakes({ settings: { healthEverySeconds: 300 }, latency: () => readings.shift() });
+        const wait = () => timers[timers.length - 1].ms;
+        recorder.start();
+        advance(FIRST_RUN_DELAY_MS);
+        await fireLast();
+        assert.deepEqual([calls.runAll.length, calls.database], [1, 0]);
+        assert.equal(wait(), FOLLOW_UP_MS, 'the round answered in 820 ms');
+        advance(FOLLOW_UP_MS);
+        await fireLast();
+        assert.deepEqual([calls.runAll.length, calls.database], [1, 1]);
+        assert.equal(wait(), FOLLOW_UP_MS, 'the first follow-up was still slow');
+        advance(FOLLOW_UP_MS);
+        await fireLast();
+        assert.deepEqual([calls.runAll.length, calls.database], [1, 2]);
+        assert.equal(wait(), 300000 - 2 * FOLLOW_UP_MS, 'after two follow-ups the next round keeps its own time');
+
+        const kept = recorder.runs();
+        assert.deepEqual(kept.map((r) => [r.followUp === true, r.results.map((x) => `${x.key} ${x.latencyMs}`)]),
+            [[false, ['database 820', 'kiosk null', 'email 900']], [true, ['database 790']], [true, ['database 760']]]);
+        assert.equal(kept[1].at, new Date(START + FIRST_RUN_DELAY_MS + FOLLOW_UP_MS).toISOString());
+        const inserts = calls.sql.filter((c) => c.sql.startsWith('INSERT INTO health_check_results'));
+        assert.deepEqual(inserts[1].params[0].map((row) => row.slice(1, 4)), [['database', 'ok', 790]], 'one row of its own');
+        assert.equal(recorder.getStatus().runCount, 1, 'a follow-up is not a run');
+
+        advance(300000 - 2 * FOLLOW_UP_MS);
+        await fireLast();
+        assert.deepEqual([calls.runAll.length, calls.database], [2, 2]);
+        assert.equal(wait(), 300000, 'a normal answer: the usual rhythm, no follow-up');
+        advance(300000);
+        await fireLast();
+        assert.deepEqual([calls.runAll.length, calls.database], [3, 2]);
+        assert.equal(wait(), FOLLOW_UP_MS, 'a later slow round gets its own follow-ups');
+    });
+});
+
+test('a follow-up that is back to normal ends the follow-ups, and none is taken when the next round comes first', async () => {
+    await withTimers(async (timers, fireLast) => {
+        const readings = [820, 14];
+        const { recorder, calls, advance } = fakes({ settings: { healthEverySeconds: 300 }, latency: () => readings.shift() });
+        recorder.start();
+        advance(FIRST_RUN_DELAY_MS);
+        await fireLast();
+        advance(FOLLOW_UP_MS);
+        await fireLast();
+        assert.deepEqual([calls.runAll.length, calls.database], [1, 1]);
+        assert.equal(timers[timers.length - 1].ms, 300000 - FOLLOW_UP_MS);
+
+        const minute = fakes({ settings: { healthEverySeconds: 60 }, latency: () => 820 });
+        minute.recorder.start();
+        minute.advance(FIRST_RUN_DELAY_MS);
+        await fireLast();
+        assert.equal(timers[timers.length - 1].ms, 60000);
+        minute.advance(60000);
+        await fireLast();
+        assert.deepEqual([minute.calls.runAll.length, minute.calls.database], [2, 0], 'at a 1 minute interval the rounds themselves confirm');
+
+        // at a 90 second interval one follow-up fits; a second one would push the next round back, so it is not taken
+        const short = fakes({ settings: { healthEverySeconds: 90 }, latency: () => 820 });
+        short.recorder.start();
+        short.advance(FIRST_RUN_DELAY_MS);
+        await fireLast();
+        assert.equal(timers[timers.length - 1].ms, FOLLOW_UP_MS);
+        short.advance(FOLLOW_UP_MS);
+        await fireLast();
+        assert.deepEqual([short.calls.runAll.length, short.calls.database], [1, 1]);
+        assert.equal(timers[timers.length - 1].ms, 90000 - FOLLOW_UP_MS, 'the next round keeps its own time');
+    });
+});
+
+test('a follow-up that fires late, after the PC slept, gives way to the full round', async () => {
+    await withTimers(async (timers, fireLast) => {
+        const { recorder, calls, advance } = fakes({ settings: { healthEverySeconds: 300 }, latency: () => 820 });
+        recorder.start();
+        advance(FIRST_RUN_DELAY_MS);
+        await fireLast();
+        assert.equal(timers[timers.length - 1].ms, FOLLOW_UP_MS);
+        advance(2 * 60 * 60 * 1000);
+        await fireLast();
+        assert.deepEqual([calls.runAll.length, calls.database], [2, 0]);
+        assert.equal(recorder.runs().some((r) => r.followUp), false);
+        assert.equal(timers[timers.length - 1].ms, FOLLOW_UP_MS, 'the wake round was slow too, so it gets its own follow-up');
+    });
+});
+
+test('a failed mail login is tried again 5 minutes later with a new login, at most twice', async () => {
+    let mail = LOGIN_FAILED;
+    const { recorder, calls, advance } = fakes({ email: () => mail });
+    // true when the round that runs `after` ms later includes the mail login
+    const round = async (after) => {
+        advance(after);
+        return (await recorder.runNow()).results.some((r) => r.key === 'email');
+    };
+    assert.equal(await round(0), true);
+    assert.equal(await round(EMAIL_RETRY_MS), true, 'first retry');
+    assert.equal(await round(EMAIL_RETRY_MS), true, 'second retry');
+    assert.equal(await round(EMAIL_RETRY_MS), false, 'then back to every 30 minutes');
+    assert.deepEqual(calls.fresh, [false, true, true], 'a retry asks for a new login, not a kept answer');
+    assert.equal(await round(EMAIL_EVERY_MS - EMAIL_RETRY_MS), true);
+    assert.equal(await round(EMAIL_RETRY_MS), false, 'still failing: no more quick retries');
+    mail = EMAIL_OK;
+    assert.equal(await round(EMAIL_EVERY_MS - EMAIL_RETRY_MS), true);
+    mail = LOGIN_FAILED;
+    assert.equal(await round(EMAIL_EVERY_MS), true);
+    assert.equal(await round(EMAIL_RETRY_MS), true, 'after a login that worked the retries start again');
+    assert.deepEqual(calls.fresh, [false, true, true, false, false, false, true]);
+});
+
+test('a mail retry that was waiting when the PC slept runs on the wake round, then once more', async () => {
+    const { recorder, calls, advance } = fakes({ email: LOGIN_FAILED });
+    const round = async (after) => {
+        advance(after);
+        return (await recorder.runNow()).results.some((r) => r.key === 'email');
+    };
+    assert.equal(await round(0), true);
+    assert.equal(await round(2 * 60 * 60 * 1000), true, 'the wake round');
+    assert.equal(await round(EMAIL_RETRY_MS), true, 'the round after it');
+    assert.equal(await round(EMAIL_RETRY_MS), false);
+    assert.deepEqual(calls.fresh, [false, true, true]);
 });
 
 test('the prune runs once an hour', async () => {

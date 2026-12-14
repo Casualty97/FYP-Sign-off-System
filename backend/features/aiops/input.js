@@ -52,7 +52,7 @@ function spanHours(rows) {
 // kiosk meant to be on (both null when unknown).
 function assembleInput({
     now, intervalSeconds, rows, hourRows, memoryBuckets, diskBuckets, diskPoints, totalGb, percent,
-    runs, devices, events, known, historyHours, quiet, awakeSeconds, watchSeconds, path
+    runs, healthEverySeconds, devices, events, known, historyHours, quiet, awakeSeconds, watchSeconds, path
 } = {}) {
     const at = toMs(now);
     return {
@@ -64,7 +64,8 @@ function assembleInput({
         hourSeries: { cpu: series(hourRows, 'cpu'), memory: series(hourRows, 'memory'), gpu: series(hourRows, 'gpu') },
         driftSeries: { memory: points(memoryBuckets), disk: points(diskBuckets) },
         disk: { points: points(diskPoints), totalGb: num(totalGb), percent: num(percent) },
-        health: { runs: Array.isArray(runs) ? runs : [] },
+        // everySeconds: the gap between two health rounds, which tells the services detector what a missed round is
+        health: { runs: Array.isArray(runs) ? runs : [], everySeconds: num(healthEverySeconds) },
         tablets: { devices: Array.isArray(devices) ? devices : [] },
         logs: {
             events: Array.isArray(events) ? events : [],

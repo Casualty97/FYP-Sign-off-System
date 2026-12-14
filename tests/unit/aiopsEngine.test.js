@@ -303,6 +303,28 @@ test('a database that is slow at a start, a single failed check and other errors
     } finally { s.cleanup(); }
 });
 
+test('the gap that counts as a wake-up follows the health check interval from the settings', async () => {
+    // a health round every 20 minutes, the mail login failing in the last two
+    const rounds = (now) => [60, 40, 20, 0].map((ago) => ({
+        at: iso(now - ago * MINUTE),
+        results: [
+            { key: 'database', status: 'ok', latencyMs: 12, summary: 'fine' },
+            ...(ago <= 20 ? [{ key: 'email', status: 'down', latencyMs: null, summary: 'Invalid login' }] : [])
+        ]
+    }));
+    const titles = async (s) => {
+        s.world.healthRuns = rounds(s.now() + MINUTE);
+        await s.minutes(1);
+        return (await s.store.list({ status: 'all' })).map((incident) => incident.title);
+    };
+    const everyTen = setup({}, { settings: () => ({ ...settings.DEFAULTS, healthEverySeconds: 600 }) });
+    const everyFive = setup();
+    try {
+        assert.deepEqual(await titles(everyTen), ['Mail login failing (2 checks in a row)'], 'at a 10 minute interval a 20 minute gap is no wake-up');
+        assert.deepEqual(await titles(everyFive), [], 'at the usual 5 minutes each of these rounds comes after a wake-up');
+    } finally { everyTen.cleanup(); everyFive.cleanup(); }
+});
+
 test('an outage counted before a restart is written by the new server, but dropped with the Services down or slow detector off', async () => {
     const before = setup();
     const outage = () => createOutage({ file: before.outageFile });

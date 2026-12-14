@@ -1,13 +1,21 @@
 // Owner: Role 3, Jun Kai.
 // Runs the System Health checks in the background (server.js only) so the anomaly detection has a history: every
-// healthEverySeconds all checks except email and Ollama, the mail login every 30 minutes. The last 24 hours of runs
-// stay in memory for the services detector; every result also goes into health_check_results, pruned to retentionDays.
+// healthEverySeconds all checks except email and Ollama, the mail login every 30 minutes. A slow database answer is
+// timed again a minute later (at most twice) and a failed mail login is tried again on the next rounds, 5 minutes
+// apart (at most twice), so the services detector can confirm a problem without waiting for the normal rhythm. The
+// last 24 hours of runs stay in memory for the services detector; every result also goes into health_check_results,
+// pruned to retentionDays.
 // <Jun Kai start>
 const settings = require('./settings');
+const { LATENCY_FLOOR_MS } = require('./detectors');
 
 const FIRST_RUN_DELAY_MS = 20 * 1000;
 const SOON_MS = 5 * 1000;
 const EMAIL_EVERY_MS = 30 * 60 * 1000;
+const EMAIL_RETRY_MS = 5 * 60 * 1000;
+const MAX_EMAIL_RETRIES = 2;
+const FOLLOW_UP_MS = 60 * 1000;
+const MAX_FOLLOW_UPS = 2;
 const KEEP_RUNS_MS = 24 * 60 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 const SKIP = ['email', 'ollama'];
@@ -20,6 +28,7 @@ const CONNECTION_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EN
 function createRecorder({ checks, db, now = () => Date.now(), getSettings = () => ({}) }) {
     const state = {
         started: false, timer: null, every: 0, getSettings, runs: [], inFlight: null, emailDueAt: 0,
+        emailRetries: 0, emailFresh: false, nextRunAt: 0, followUps: 0,
         lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set()
     };
     const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
@@ -80,16 +89,36 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         }
     }
 
+    // A failed mail login is tried again on the next round that is at least 5 minutes later, at most twice, instead of
+    // 30 minutes later. After that the normal rhythm is back until a login works again.
+    function retryEmail(result, startedAt) {
+        if (result.status !== 'down') state.emailRetries = 0;
+        else if (state.emailRetries < MAX_EMAIL_RETRIES) {
+            state.emailRetries++;
+            state.emailFresh = true;
+            state.emailDueAt = startedAt + EMAIL_RETRY_MS;
+        }
+    }
+
     async function doRun() {
         try {
-            const emailDue = now() >= state.emailDueAt;
-            if (emailDue) state.emailDueAt = now() + EMAIL_EVERY_MS;
+            const startedAt = now();
+            const emailDue = startedAt >= state.emailDueAt;
+            // a retry asks for a new login; the normal check may reuse the answer the health page got in the last 5 minutes
+            const fresh = emailDue && state.emailFresh;
+            if (emailDue) {
+                state.emailDueAt = startedAt + EMAIL_EVERY_MS;
+                state.emailFresh = false;
+            }
             const [all, email] = await Promise.all([
                 checks().runAll({ skip: SKIP }),
-                emailDue ? Promise.resolve().then(() => checks().checkEmail()).catch(() => null) : null
+                emailDue ? Promise.resolve().then(() => checks().checkEmail(fresh)).catch(() => null) : null
             ]);
             const results = (all.checks || []).map(toResult);
-            if (email) results.push(toResult(email));
+            if (email) {
+                results.push(toResult(email));
+                retryEmail(results[results.length - 1], startedAt);
+            }
             const at = Number.isNaN(Date.parse(all.checkedAt)) ? new Date(now()).toISOString() : all.checkedAt;
             const entry = { at, results };
             state.runs.push(entry);
@@ -113,19 +142,58 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         return state.inFlight;
     }
 
-    function schedule(ms) {
+    const slowDatabase = (entry) => {
+        const result = entry ? entry.results.find((r) => r.key === 'database') : null;
+        return !!result && result.status !== 'down' && result.latencyMs !== null && result.latencyMs >= LATENCY_FLOOR_MS;
+    };
+
+    // A follow-up: the database check alone, kept and stored like a round but marked, and not counted as a run
+    async function doFollowUp() {
+        try {
+            const check = await checks().checkDatabase();
+            const entry = { at: new Date(now()).toISOString(), results: [toResult(check)], followUp: true };
+            state.runs.push(entry);
+            trim();
+            await store(entry);
+            return entry;
+        } catch (error) {
+            console.debug(`[aiops] database follow-up failed: ${error.message}`);
+            return null;
+        }
+    }
+
+    function schedule(ms, fn = tick) {
         if (state.timer) clearTimeout(state.timer);
-        state.timer = setTimeout(tick, ms);
+        state.timer = setTimeout(fn, ms);
         if (state.timer.unref) state.timer.unref();
     }
 
-    // the interval is read again after every run
+    // After a round or a follow-up. A slow database answer is timed again a minute later, at most twice per round and
+    // only when that still comes before the next round; otherwise the next round keeps its own time.
+    function plan(entry) {
+        if (slowDatabase(entry) && state.followUps < MAX_FOLLOW_UPS && now() + FOLLOW_UP_MS < state.nextRunAt) {
+            state.followUps++;
+            schedule(FOLLOW_UP_MS, followUp);
+        } else schedule(Math.max(0, state.nextRunAt - now()));
+    }
+
+    // A follow-up whose timer fires late (the PC slept in between) gives way to the round that is due by then, so the
+    // first reading after a wake-up is always a full round
+    function followUp() {
+        if (now() >= state.nextRunAt) tick();
+        else if (state.inFlight) plan(null);
+        else doFollowUp().then(plan, () => plan(null));
+    }
+
+    // the interval is read again after every round
     function tick() {
-        const next = () => {
+        const next = (entry) => {
             state.every = everySeconds();
-            schedule(state.every * 1000);
+            state.nextRunAt = now() + state.every * 1000;
+            state.followUps = 0;
+            plan(entry);
         };
-        runNow().then(next, next);
+        runNow().then(next, () => next(null));
     }
 
     // a new interval from the settings applies at once: a run within 5 s, then the new rhythm
@@ -133,7 +201,9 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         const seconds = Number(next && next.healthEverySeconds) || settings.DEFAULTS.healthEverySeconds;
         if (!state.started || seconds === state.every) return;
         state.every = seconds;
-        schedule(Math.min(seconds * 1000, SOON_MS));
+        const soon = Math.min(seconds * 1000, SOON_MS);
+        state.nextRunAt = now() + soon;
+        schedule(soon);
     }
 
     function start(nextSettings) {
@@ -166,5 +236,8 @@ const recorder = createRecorder({
     db: () => require('../../core/db')
 });
 
-module.exports = { ...recorder, createRecorder, FIRST_RUN_DELAY_MS, EMAIL_EVERY_MS, KEEP_RUNS_MS, PRUNE_EVERY_MS };
+module.exports = {
+    ...recorder, createRecorder, FIRST_RUN_DELAY_MS, EMAIL_EVERY_MS, EMAIL_RETRY_MS, MAX_EMAIL_RETRIES, FOLLOW_UP_MS, MAX_FOLLOW_UPS,
+    KEEP_RUNS_MS, PRUNE_EVERY_MS
+};
 // <Jun Kai end>
