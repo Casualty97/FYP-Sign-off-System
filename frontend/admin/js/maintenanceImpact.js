@@ -62,19 +62,21 @@ const maintenanceImpact = (() => {
         const a = r.after, out = [];
         const hour = a.lookedMs >= HOUR_MS;
         const looked = hour ? 'the hour' : 'the ' + ctx.short(a.lookedMs / 1000);
+        // closed less than a minute ago: "in the 0 s after it ended" would read oddly
+        const fresh = a.lookedMs < 60000;
         const after = (x) => ctx.short(x.afterMs / 1000) + ' after it ended (' + ctx.clock(Date.parse(x.at)) + ')';
         if (r.visitors === 'ok') {
             if (a.firstSignOff) {
                 const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
                 out.push('The first visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : ''));
             } else {
-                out.push('No visitor sign off was saved in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : ''));
+                out.push((fresh ? 'No visitor sign off has been saved since it ended yet.' : 'No visitor sign off was saved in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : ''));
             }
         }
         if (a.walksKnown) {
             out.push(a.firstPassedCheck
                 ? 'The visitor path check passed ' + after(a.firstPassedCheck) + '.'
-                : 'The visitor path check did not pass in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
+                : fresh ? 'The visitor path check has not passed since it ended yet.' : 'The visitor path check did not pass in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
         }
         return out;
     }

@@ -81,4 +81,12 @@ test('no proof yet is worded as "so far" while the hour after the end has not pa
     assert.deepEqual(words.recovery(base({ open: true }), ctx), []);
     assert.deepEqual(words.recovery(null, ctx), []);
 });
+
+test('an incident that closed less than a minute ago says "yet" instead of "in the 0 s"', () => {
+    const after = { end: new Date(T).toISOString(), lookedMs: 20 * 1000, walksKnown: true, failedBefore: 0, firstSignOff: null, firstPassedCheck: null };
+    assert.deepEqual(words.recovery(base({ after }), ctx), [
+        'No visitor sign off has been saved since it ended yet.',
+        'The visitor path check has not passed since it ended yet.'
+    ]);
+});
 // <Jun Kai end>
