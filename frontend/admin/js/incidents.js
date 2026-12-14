@@ -412,7 +412,13 @@ function incidentsAfterDetail(key) {
         const cached = incidentsBusiest.get(kind);
         if (!cached || !cached.at || Date.now() - cached.at > INCIDENT_BUSIEST_FRESH_MS) loadIncidentBusiest(kind);
     }
-    if (data.fix && data.fix.status && data.fix.status.state === 'running') incidentsWatchFix(key);
+    if (incidentsFixBusy(data.fix)) incidentsWatchFix(key);
+}
+
+// a fix that runs now, or whose checks after it still run (verifyFix.js), so the story is read again until it ends
+function incidentsFixBusy(fix) {
+    const status = fix && fix.status;
+    return !!status && (status.state === 'running' || (status.state === 'started' && !!status.check && status.check.state === 'checking'));
 }
 
 // One PowerShell read on the server PC, so only on a choice or "Check again", never on the 30-second refresh
@@ -496,11 +502,11 @@ function incidentsWatchAdvice() {
 // while a fix is starting, the incident is looked at every 4 seconds (for at most 90 seconds)
 function incidentsWatchFix(key) {
     if (incidentsFixTimer) return;
-    const until = Date.now() + 90 * 1000;
+    // about 30 seconds for the fix and about a minute for the three checks after it
+    const until = Date.now() + 150 * 1000;
     incidentsFixTimer = setInterval(() => {
         const entry = incidentsDetail.get(key);
-        const state = entry && entry.data && entry.data.fix && entry.data.fix.status ? entry.data.fix.status.state : null;
-        if (Date.now() > until || state !== 'running' || incidentsSelected !== key || !incidentsPageOpen()) {
+        if (Date.now() > until || !incidentsFixBusy(entry && entry.data && entry.data.fix) || incidentsSelected !== key || !incidentsPageOpen()) {
             clearInterval(incidentsFixTimer);
             incidentsFixTimer = null;
             loadIncidents(true);

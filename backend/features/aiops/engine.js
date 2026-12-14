@@ -13,6 +13,7 @@ const { createLogReader } = require('./logReader');
 const { createAdvisor } = require('./advisor');
 const learning = require('./learning');
 const fixes = require('./fixes');
+const verifyFix = require('./verifyFix');
 const outageTracker = require('./outage');
 const { createFaultMail } = require('./faultMail');
 const { errorText } = require('../../core/dbErrors');
@@ -106,6 +107,7 @@ function createRunner(overrides = {}) {
     // the fixes the app can do itself, behind an admin's approval (fixes.js); the start is the one Server Schedule uses,
     // and the last start attempt is shared with the policies so the two never start the kiosk twice in a row. An
     // automatic start first checks the kiosk is still down, and waits while the policies keep the kiosk off.
+    let kioskProbe = null; // made on the first check, because the kiosk port is only known once control.js is loaded
     const fixer = d.fixer ? d.fixer(store, current) : fixes.createFixer({
         store,
         settings: current,
@@ -116,7 +118,16 @@ function createRunner(overrides = {}) {
         noteAttempt: (at) => d.control().noteStartAttempt(at),
         gapMs: () => d.control().START_GAP_MS,
         audit: d.audit,
-        now: d.now
+        now: d.now,
+        // after a good start, rounds against the started kiosk server prove the wall screen loads again (verifyFix.js)
+        verifiers: {
+            'start-kiosk': verifyFix.createVerifier({
+                probe: () => {
+                    kioskProbe = kioskProbe || verifyFix.makeProbe({ port: d.control().kioskControlConfig.kioskPort });
+                    return kioskProbe();
+                }
+            })
+        }
     });
 
     // In AUTO mode while the policies say the kiosk is off, the kiosk and tablet detectors are muted

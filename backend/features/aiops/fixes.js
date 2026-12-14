@@ -66,8 +66,11 @@ function autoDue(incident, mode, nowMs, lastTriedMs, { delayMs = DELAY_MS, since
 // number or a function): no automatic start sooner than this after any start; automation(): 'on' | 'off' | 'dry-run';
 // stillNeeded: { fixKey: async () => boolean }, asked before an automatic run (the kiosk may be up again before its
 // incident closes); allowAuto(): false while automatic runs must wait (the policies keep the kiosk off); audit(action, by, id).
-function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAttempt = () => {}, gapMs = 5 * 60 * 1000, automation = automationSetting, stillNeeded = {}, allowAuto = () => true, audit = () => {}, now = () => new Date() }) {
+// verifiers: for a fix key, { before, after } of verifyFix.js. A fix that has one is checked once before it starts and,
+// after a good start, in rounds against the fixed server ('fix-verified' on the timeline and in Audit Logs).
+function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAttempt = () => {}, gapMs = 5 * 60 * 1000, automation = automationSetting, stillNeeded = {}, allowAuto = () => true, audit = () => {}, now = () => new Date(), verifiers = {} }) {
     const running = new Map(); // incident id -> fix key while its start is being checked (up to 30 s)
+    const verifying = new Set(); // incident ids whose fixed server is being checked (about 40 s)
     const tried = new Map();   // incident id -> ms of the last automatic run
     const iso = () => now().toISOString();
     const gap = () => (typeof gapMs === 'function' ? gapMs() : gapMs);
@@ -99,13 +102,38 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         }
         running.set(incident.id, fixKey);
         noteAttempt(now().getTime());
+        const verifier = verifiers[fixKey] || null;
+        let before = null;
+        let started = false;
         Promise.resolve()
+            .then(async () => { if (verifier) before = await verifier.before().catch(() => null); })
             .then(() => actions[fixKey]())
-            .then((result) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: !!(result && result.success), message: String((result && (result.message || result.error)) || '').slice(0, 300) }, iso()))
+            .then((result) => {
+                started = !!(result && result.success);
+                return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300) }, iso());
+            })
             .catch((error) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300) }, iso()))
             .catch((error) => console.warn(`[aiops] could not record the fix result of incident ${incident.id}: ${error.message}`))
-            .finally(() => running.delete(incident.id));
+            .finally(() => {
+                running.delete(incident.id);
+                if (verifier && started) verify(incident.id, fixKey, by, verifier, before);
+            });
         return { started: true, done: false };
+    }
+
+    // After a good start: the rounds against the fixed server, then one 'fix-verified' event with the before round,
+    // the rounds and the three outcomes (action, service, wall)
+    async function verify(id, fixKey, by, verifier, before) {
+        verifying.add(id);
+        try {
+            const outcome = await verifier.after(true);
+            await store.addEvent(id, 'fix-verified', { fix: fixKey, before, ...outcome }, iso());
+            record(outcome.ok ? 'AIOPS_INCIDENT_FIX_VERIFIED' : 'AIOPS_INCIDENT_FIX_NOT_VERIFIED', by, id);
+        } catch (error) {
+            console.warn(`[aiops] could not check the fix of incident ${id}: ${error.message}`);
+        } finally {
+            verifying.delete(id);
+        }
     }
 
     // After every check: the fixes an admin made automatic in the settings. The policies' own start counts too, so the
@@ -140,7 +168,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         return started;
     }
 
-    return { run, sweep, isRunning: (id) => running.has(Number(id)) };
+    return { run, sweep, isRunning: (id) => running.has(Number(id)), isVerifying: (id) => verifying.has(Number(id)) };
 }
 
 // Where the fix of one incident stands, from its newest 'fix' and 'fix-done' events ({ at, detail }):
@@ -148,9 +176,13 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
 // running started, the answer is not in yet (up to 30 s; a start with no answer after 2 minutes counts as failed)
 // started it worked; the incident closes by itself once the next health checks see the kiosk (confirmMs)
 // failed  it did not work, with the reason
+// After a good start, check says what the rounds against the fixed server found (verifyFix.js): checking while they run,
+// then verified or not-verified with the three outcomes. It is null when no check ran (a fix without one, or the admin
+// server restarted during it), and the page then waits for the health checks as before.
 const NO_ANSWER_MS = 2 * 60 * 1000;
-function fixStatus({ running = false, lastFix = null, lastDone = null, nowMs = Date.now(), confirmMs = 15 * 60 * 1000 } = {}) {
+function fixStatus({ running = false, lastFix = null, lastDone = null, lastVerified = null, verifying = false, nowMs = Date.now(), confirmMs = 15 * 60 * 1000 } = {}) {
     const ms = (event) => (event ? Date.parse(event.at) || 0 : 0);
+    const check = () => fixCheck(lastDone, lastVerified, verifying);
     const fixDetail = (lastFix && lastFix.detail) || {};
     const who = { by: fixDetail.by || null, automatic: !!fixDetail.automatic };
     const pending = lastFix && ms(lastFix) > ms(lastDone);
@@ -160,9 +192,18 @@ function fixStatus({ running = false, lastFix = null, lastDone = null, nowMs = D
     const done = lastDone.detail || {};
     const result = { at: lastDone.at, ...who, message: String(done.message || ''), test: !!done.test, dryRun: !!done.dryRun };
     if (!done.ok) return { state: 'failed', ...result };
-    if (nowMs - ms(lastDone) < confirmMs) return { state: 'started', ...result };
+    if (nowMs - ms(lastDone) < confirmMs) { const c = check(); return c ? { state: 'started', ...result, check: c } : { state: 'started', ...result }; }
     // a test or a dry run started nothing, so there is no start that "did not bring it back"
     return result.test || result.dryRun ? { state: 'offer' } : { state: 'offer', last: result };
+}
+
+// What the check after the fix lastDone found, from its 'fix-verified' event, as described above fixStatus
+function fixCheck(lastDone, lastVerified, verifying = false) {
+    const ms = (event) => (event ? Date.parse(event.at) || 0 : 0);
+    if (verifying) return { state: 'checking' };
+    if (!lastDone || !lastVerified || ms(lastVerified) < ms(lastDone)) return null;
+    const v = lastVerified.detail || {};
+    return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: lastVerified.at };
 }
 
 // What the page needs to show a fix on one incident
@@ -174,9 +215,10 @@ function describeFix(incident, settings, fixer) {
         key: fixKey, label: fix.label, describe: fix.describe, mode: modeOf(settings, fixKey), delayMinutes: delayMinutes(settings),
         offered: (settings || {}).offerFixes !== false,
         running: fixer ? fixer.isRunning(incident.id) : false,
+        verifying: fixer && fixer.isVerifying ? fixer.isVerifying(incident.id) : false,
         test: isTest(incident), automation: automationSetting()
     };
 }
 
-module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, describeFix };
+module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, fixCheck, describeFix };
 // <Jun Kai end>

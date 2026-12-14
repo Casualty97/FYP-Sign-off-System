@@ -84,14 +84,16 @@ function miText(el, text) {
 function miRowOf(data) {
     const events = Array.isArray(data.events) ? data.events : [];
     const last = (type) => events.filter((e) => e && e.type === type).pop() || null;
-    const advice = last('advice'), fix = last('fix'), done = last('fix-done');
+    const advice = last('advice'), fix = last('fix'), done = last('fix-done'), verified = last('fix-verified');
     const fixed = (fix && fix.detail) || {}, ended = (done && done.detail) || {};
     const status = data.fix ? data.fix.status || {} : null;
+    // the checks after a fix count only when they came after its last run
+    const checked = done && verified && Date.parse(verified.at) >= Date.parse(done.at) ? miCheckOf(verified) : null;
     return Object.assign({}, data.incident, {
         advice: advice ? Object.assign({ at: advice.at }, advice.detail) : null,
         adviceBusy: false,
-        fix: data.fix ? { key: data.fix.key, label: data.fix.label, state: status.state || 'offer', at: status.at || null, dryRun: !!status.dryRun } : null,
-        fixRun: done ? { at: done.at, ok: !!ended.ok, by: fixed.by || null, automatic: !!fixed.automatic, test: !!ended.test, dryRun: !!ended.dryRun } : null
+        fix: data.fix ? { key: data.fix.key, label: data.fix.label, state: status.state || 'offer', at: status.at || null, dryRun: !!status.dryRun, check: status.check || null } : null,
+        fixRun: done ? { at: done.at, ok: !!ended.ok, by: fixed.by || null, automatic: !!fixed.automatic, test: !!ended.test, dryRun: !!ended.dryRun, check: checked } : null
     });
 }
 
@@ -157,6 +159,12 @@ function miFixName(data) {
     return name ? miUpper(name) : 'The fix';
 }
 
+// the checks after a fix, from its 'fix-verified' event, shaped like the server's fixCheck() (fixes.js)
+function miCheckOf(ev) {
+    const v = (ev && ev.detail) || {};
+    return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: ev.at };
+}
+
 // the fix of an incident and how far it is. The story knows more; the list row is enough until the story loads.
 function miFix(inc, data) {
     const full = data && data.fix, run = inc.fixRun || null;
@@ -164,7 +172,7 @@ function miFix(inc, data) {
         const st = full.status || { state: 'offer' };
         return {
             label: full.label, state: st.state || 'offer', by: st.by || null, automatic: !!st.automatic, at: st.at || null,
-            message: st.message || '', test: !!(full.test || st.test), dryRun: !!st.dryRun, last: st.last || null,
+            message: st.message || '', test: !!(full.test || st.test), dryRun: !!st.dryRun, last: st.last || null, check: st.check || null,
             mode: full.mode, delay: full.delayMinutes || 5, automation: full.automation, minutes: full.confirmMinutes || 15
         };
     }
@@ -172,7 +180,7 @@ function miFix(inc, data) {
         const ran = inc.fix.state === 'started' || inc.fix.state === 'failed' ? run : null;
         return {
             label: inc.fix.label, state: inc.fix.state || 'offer', by: ran ? ran.by : null, automatic: !!(ran && ran.automatic), at: inc.fix.at,
-            message: '', test: !!inc.test, dryRun: !!inc.fix.dryRun, last: null,
+            message: '', test: !!inc.test, dryRun: !!inc.fix.dryRun, last: null, check: ran ? inc.fix.check || ran.check || null : null,
             mode: inc.fix.mode || 'ask', delay: inc.fix.delayMinutes || 5, automation: inc.fix.automation || 'off', minutes: 15
         };
     }
@@ -182,7 +190,7 @@ function miFix(inc, data) {
     return {
         label: miFixName(data), state: run.ok ? 'started' : 'failed', by: run.by, automatic: !!run.automatic, at: run.at,
         message: done && done.detail && done.detail.message ? done.detail.message : '', test: !!run.test, dryRun: !!run.dryRun,
-        last: null, mode: 'ask', delay: 5, automation: 'off', minutes: 15
+        last: null, check: run.check || null, mode: 'ask', delay: 5, automation: 'off', minutes: 15
     };
 }
 
@@ -238,7 +246,8 @@ function miFixResult(inc, data) {
     if (fix.state === 'running') return fix.label + ' is running';
     if (fix.test) return 'Test: nothing was started';
     if (fix.dryRun) return 'Dry run: nothing was started';
-    return (fix.state === 'failed' ? 'Fix did not work: ' : 'Fix ran: ') + fix.label + (fix.automatic ? ', ran by itself' : fix.by ? ', approved by ' + fix.by : '');
+    const checked = fix.state === 'started' && fix.check && fix.check.state !== 'checking' ? (fix.check.state === 'verified' ? ' (its checks passed)' : ' (its checks failed)') : '';
+    return (fix.state === 'failed' ? 'Fix did not work: ' : 'Fix ran: ') + fix.label + (fix.automatic ? ', ran by itself' : fix.by ? ', approved by ' + fix.by : '') + checked;
 }
 
 // ---- what a fault means ----
@@ -380,11 +389,24 @@ function miFixHtml(inc, data) {
         return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix did not work.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + (fix.message ? ' ' + miT(miSentence(fix.message)) : '') + '</p>' +
             (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
     }
+    const check = fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
+    if (check && check.state === 'not-verified' && !done) {
+        const steps = miStepsOf(data, true);
+        const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
+        const what = check.service ? 'The kiosk server answers, but the wall screen does not load.' : 'The kiosk server still does not answer.';
+        return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '. ' + what + '</p>' +
+            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
+    }
+    if (check && check.state === 'checking') {
+        return '<div class="mt-do">' + badge() + '<p>' + name + ' started. Checking that the wall screen loads again, about a minute.</p><div class="mt-bar"><u></u></div></div>';
+    }
     if (fix && fix.state === 'started') {
+        const passed = check && check.state === 'verified' ? ' The wall screen loaded in all ' + check.rounds + ' checks after it.' : '';
         let text;
         if (fix.test) text = '<p><b>Test: nothing was started.</b> On a real incident ' + miEsc(miLower(fix.label)) + ' would run now.</p>';
         else if (fix.dryRun) text = '<p><b>Dry run: nothing was started.</b> This PC only writes down what it would run by itself.</p>';
-        else if (done) text = '<p><b>Fix worked.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '. Working again ' + miEsc(miAt(inc.resolved_at)) + '.</p>';
+        else if (done) text = '<p><b>Fix worked.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + passed + ' Working again ' + miEsc(miAt(inc.resolved_at)) + '.</p>';
+        else if (passed) text = '<p><b>Fix worked.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + passed + ' The incident closes once the next health checks see it too, usually within ' + fix.minutes + ' minutes.</p>';
         else text = '<p><b>Fix ran.</b> ' + miEsc(fix.label) + ' finished ' + miEsc(miAt(fix.at)) + '. The incident closes once the next checks see it working, usually within ' + fix.minutes + ' minutes.</p>';
         return '<div class="mt-do" data-s="done">' + badge() + text + '</div>';
     }
@@ -687,12 +709,22 @@ function miFixStage(inc) {
     const pill = fix.automatic ? 'Fixing by itself' : 'Fixing';
     if (fix.state === 'running') return [fix.label + ' is running' + (fix.automatic ? ' by itself' : fix.by ? ', approved by ' + fix.by : '') + ', about 30 seconds.', pill, true];
     // a dry run started nothing, so the fix still waits
-    if (fix.state === 'started' && !fix.dryRun) return [fix.label + ' finished. The next checks show whether it worked.', pill, true];
+    if (fix.state === 'started' && !fix.dryRun) return miCheckStage(fix, pill);
     if (fix.state === 'failed') return [fix.label + ' did not help. This one needs a person.', '', false];
     if (miDone(inc) || !inc.fix) return null;
     if (fix.automation === 'on' && fix.mode === 'auto') return [fix.label + ' runs by itself within a minute.', '', false];
     if (fix.automation === 'on' && fix.mode === 'delayed') return [fix.label + ' runs by itself ' + fix.delay + ' minutes after the fault was found, unless a System Admin approves it sooner.', '', false];
     return [fix.label + ' waits for a System Admin to approve it.', '', false];
+}
+
+// what the checks after a started fix found (verifyFix.js): still checking, passed, or which part is still broken
+function miCheckStage(fix, pill) {
+    const check = fix.check;
+    if (!check) return [fix.label + ' finished. The next checks show whether it worked.', pill, true];
+    if (check.state === 'checking') return [fix.label + ' started. Checking that the wall screen loads again, about a minute.', pill, true];
+    if (check.state === 'verified') return [fix.label + ' worked: the kiosk server answers and the wall screen loads again (checked ' + check.rounds + ' times).', pill, true];
+    if (!check.service) return [fix.label + ' started, but the kiosk server still does not answer. This one needs a person.', '', false];
+    return [fix.label + ' started and the kiosk server answers, but the wall screen does not load. This one needs a person.', '', false];
 }
 
 // The open "Kiosk server down" incident (never a test one), for the verdict of the band and the header button. The
@@ -980,6 +1012,13 @@ function miFileSteps(inc, data) {
             case 'fix-done':
                 out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The fix ran' : 'The fix did not work') + (d.message ? ': ' + miNoStop(d.message) : '')]);
                 break;
+            case 'fix-verified': {
+                const rounds = Array.isArray(d.rounds) ? d.rounds.length : 0;
+                out.push([d.ok ? '' : 'is-bad', ev.at, d.ok ? 'The checks after the fix passed: the wall screen loads again (' + rounds + ' of ' + (Number(d.wanted) || rounds) + ' rounds)'
+                    : d.service ? 'The checks after the fix failed: the kiosk server answers, but the wall screen does not load'
+                        : 'The checks after the fix failed: the kiosk server does not answer']);
+                break;
+            }
             case 'email': {
                 const admins = (Number(d.count) || 0) + ' admin' + (Number(d.count) === 1 ? '' : 's');
                 out.push(['', ev.at, (d.kind === 'found' ? 'Emailed the fault to ' : d.kind === 'reminder' ? 'Emailed a reminder to ' : 'Emailed that it is fixed to ') + admins + (d.late ? ' (sent late)' : '')]);

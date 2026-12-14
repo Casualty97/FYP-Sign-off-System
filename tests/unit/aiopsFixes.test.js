@@ -17,7 +17,7 @@ const kioskDown = (over = {}) => ({
 
 // a fixer over the memory store; the kiosk start is a promise the test settles by hand; world.kioskUp and
 // world.wanted are what the kiosk probe and the policies answer
-function setup({ automation = 'on', conf = {}, lastAttempt = 0 } = {}) {
+function setup({ automation = 'on', conf = {}, lastAttempt = 0, verifiers = {} } = {}) {
     let t = START;
     const store = incidents.memoryStore();
     const calls = { start: 0, noted: [], audits: [], probes: 0 };
@@ -34,6 +34,7 @@ function setup({ automation = 'on', conf = {}, lastAttempt = 0 } = {}) {
         noteAttempt: (at) => { calls.noted.push(at); shared.last = at; },
         gapMs: () => 5 * MINUTE,
         automation: () => automation,
+        verifiers,
         audit: (action, by, id) => calls.audits.push({ action, by, id }),
         now: () => new Date(t)
     });
@@ -298,5 +299,95 @@ test('a reopened incident waits again: the wait counts from its newest reopening
     s.advance(MINUTE);
     assert.equal(await s.fixer.sweep(), 1, '5 minutes after the reopening');
     assert.equal(fixes.autoDue(kioskDown(), 'delayed', START + 41 * MINUTE, null, { sinceMs: START + 40 * MINUTE }), false);
+});
+// a verifier whose before round and after outcome the test chooses; calls counts the rounds it was asked for
+function fakeVerifier(outcome) {
+    const calls = { before: 0, after: [] };
+    let finish = null;
+    return {
+        calls,
+        finish: () => finish(),
+        verifier: {
+            before: async () => { calls.before++; return { at: 'before', steps: { status: { state: 'down' } } }; },
+            after: (actionOk) => { calls.after.push(actionOk); return new Promise((resolve) => { finish = () => resolve(outcome); }); }
+        }
+    };
+}
+
+test('after a good start the checks run once and their outcome goes on the timeline and the audit log', async () => {
+    const outcome = { action: true, service: true, wall: true, ok: true, rounds: [{}, {}, {}], wanted: 3 };
+    const v = fakeVerifier(outcome);
+    const s = setup({ verifiers: { 'start-kiosk': v.verifier } });
+    const id = await s.store.insert(kioskDown());
+    await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+    await flush();
+    assert.equal(v.calls.before, 1, 'the before round runs before the start');
+    s.settle({ success: true, message: 'Server started successfully' });
+    await flush(); await flush();
+    assert.deepEqual(v.calls.after, [true]);
+    assert.equal(s.fixer.isVerifying(id), true, 'the checks still run');
+    v.finish();
+    await flush(); await flush();
+    assert.equal(s.fixer.isVerifying(id), false);
+    assert.deepEqual(await s.types(id), ['fix', 'fix-done', 'fix-verified']);
+    const verified = (await s.store.events(id)).pop();
+    assert.equal(verified.detail.ok, true);
+    assert.equal(verified.detail.before.at, 'before');
+    assert.equal(verified.detail.fix, 'start-kiosk');
+    assert.deepEqual(s.calls.audits.map((a) => a.action), ['AIOPS_INCIDENT_FIX', 'AIOPS_INCIDENT_FIX_VERIFIED']);
+});
+
+test('failed checks are recorded as not verified', async () => {
+    const v = fakeVerifier({ action: true, service: true, wall: false, ok: false, rounds: [{}], wanted: 3 });
+    const s = setup({ verifiers: { 'start-kiosk': v.verifier } });
+    const id = await s.store.insert(kioskDown());
+    await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+    await flush();
+    s.settle({ success: true, message: 'Server started successfully' });
+    await flush(); await flush();
+    v.finish();
+    await flush(); await flush();
+    assert.equal((await s.store.events(id)).pop().detail.ok, false);
+    assert.equal(s.calls.audits.pop().action, 'AIOPS_INCIDENT_FIX_NOT_VERIFIED');
+});
+
+test('no checks after a failed start, on a test incident or in a dry run', async () => {
+    const failed = fakeVerifier({ ok: true });
+    const s = setup({ verifiers: { 'start-kiosk': failed.verifier } });
+    const id = await s.store.insert(kioskDown());
+    await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+    await flush();
+    s.settle({ success: false, error: 'Kiosk server did not become reachable within 30 seconds of the start command' });
+    await flush(); await flush();
+    assert.deepEqual(failed.calls.after, []);
+    assert.equal(s.fixer.isVerifying(id), false);
+    assert.deepEqual(await s.types(id), ['fix', 'fix-done']);
+
+    const quiet = fakeVerifier({ ok: true });
+    const t = setup({ verifiers: { 'start-kiosk': quiet.verifier } });
+    const testId = await t.store.insert(kioskDown({ fingerprint: 'test:kiosk:abc' }));
+    await t.fixer.run(testId, 'start-kiosk', 'systemadmin');
+    const dry = setup({ automation: 'dry-run', verifiers: { 'start-kiosk': quiet.verifier } });
+    const dryId = await dry.store.insert(kioskDown());
+    await dry.fixer.run(dryId, 'start-kiosk', 'automatic (approved in Settings)', { automatic: true });
+    await flush(); await flush();
+    assert.equal(quiet.calls.before, 0);
+    assert.deepEqual(quiet.calls.after, []);
+});
+
+test('the check state: checking, verified or not verified, and nothing once the fix ran again', () => {
+    const at = (min) => new Date(START + min * MINUTE).toISOString();
+    const done = { type: 'fix-done', at: at(1), detail: { ok: true } };
+    const good = { type: 'fix-verified', at: at(2), detail: { ok: true, action: true, service: true, wall: true, rounds: [{}, {}, {}], wanted: 3 } };
+    const bad = { type: 'fix-verified', at: at(2), detail: { ok: false, action: true, service: false, wall: false, rounds: [{}], wanted: 3 } };
+    assert.deepEqual(fixes.fixCheck(done, null, true), { state: 'checking' });
+    assert.equal(fixes.fixCheck(done, null), null, 'no checks ran');
+    assert.deepEqual(fixes.fixCheck(done, good), { state: 'verified', action: true, service: true, wall: true, rounds: 3, wanted: 3, at: at(2) });
+    assert.equal(fixes.fixCheck(done, bad).state, 'not-verified');
+    assert.equal(fixes.fixCheck(done, bad).service, false);
+    assert.equal(fixes.fixCheck({ ...done, at: at(3) }, good), null, 'checks of an earlier run do not count for a new one');
+    const status = fixes.fixStatus({ lastFix: { type: 'fix', at: at(0), detail: {} }, lastDone: done, lastVerified: good, nowMs: START + 2 * MINUTE });
+    assert.equal(status.state, 'started');
+    assert.equal(status.check.state, 'verified');
 });
 // <Jun Kai end>
