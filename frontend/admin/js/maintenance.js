@@ -564,6 +564,8 @@ function mtTwinReplayNow() {
 // The slider stops only at saved moments, and the stretches with nothing saved are marked on its track. While it is
 // open no live dot runs and the part cards stay shut; Back to live, the Map view or a replay ends it.
 const MT_PLAY_SPAN_MS = 24 * 60 * 60 * 1000;
+// a saved moment further than this from a clicked moment is not "that time" any more
+const MT_PLAY_NEAR_MS = 15 * 60 * 1000;
 const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 function mtPlayWire() {
@@ -623,7 +625,7 @@ async function mtPlayStart(at) {
     P.range.disabled = true;
     P.box.setAttribute('aria-label', 'Playback of ' + stretch);
     mtPlayShow(true, 'Loading ' + stretch + '...');
-    P.range.focus();
+    P.range.focus({ preventScroll: true });
     try {
         const data = await incidentsFetch('/api/admin/maintenance/playback?from=' + from + '&to=' + to);
         if (mt.play !== my) return;
@@ -638,8 +640,12 @@ async function mtPlayStart(at) {
         P.gaps.innerHTML = maintenancePlayback.gaps(my.stops, my.from, my.to)
             .map(([a, b]) => '<i style="left:' + ((a - my.from) / span * 100).toFixed(2) + '%;width:' + ((b - a) / span * 100).toFixed(2) + '%"></i>').join('');
         P.range.disabled = false;
-        P.range.focus();
+        P.range.focus({ preventScroll: true });
         mtPlayGo(asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
+        // the slider can only stop at saved moments, so a click on a stretch with nothing saved says where it landed
+        if (asked && Math.abs(my.t - Math.min(at, now)) > MT_PLAY_NEAR_MS) {
+            P.say.textContent = 'Nothing was saved at ' + mtPlayClock(at) + '. This is the nearest saved moment.';
+        }
     } catch (err) {
         if (mt.play !== my || err.status === 401) return;
         P.say.textContent = err.status ? err.message : 'Cannot reach the server. Go back to live and try again.';

@@ -390,7 +390,8 @@ function mtlHealthTip(clientX) {
     const i = Math.floor((t - mtl.from) / mtl.blockMs), b = mtl.from + i * mtl.blockMs, e = Math.min(b + mtl.blockMs, now);
     const s = line ? line.blocks.charAt(i) : '', when = maintenanceVerdict.when;
     mtlShowTip({ left: clientX, width: 0, top: r.top, bottom: r.bottom },
-        `<b>${miEsc(mtlDay(b) + ', ' + when(b, b) + ' to ' + (e >= now ? 'now' : when(e, e)))}</b><span>${MTL_BLOCK[s] || 'No check recorded'}</span>`);
+        `<b>${miEsc(mtlDay(b) + ', ' + when(b, b) + ' to ' + (e >= now ? 'now' : when(e, e)))}</b><span>${MTL_BLOCK[s] || 'No check recorded'}</span>` +
+        (mtlCanPlay(t) ? '<span>Click to see this moment in the playback.</span>' : ''));
 }
 
 // ---- the disk prediction ----
