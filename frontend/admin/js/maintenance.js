@@ -21,7 +21,7 @@ const MT_EDGES = ['ia', 'ke', 'dp', 'da', 'tk', 'kd', 'dt'];
 // the line each step travels: a line is dashed when every step on it could not be checked
 const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions'], ke: ['mail'] };
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
-const MT_TWIN_KEYS = [['blue', 'Sign off'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
+const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
 const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '' };
@@ -533,6 +533,17 @@ function mtTwinSignoffs(items) {
     } catch (err) {
         // a dot is extra: the twin and the card keep working without it
         console.error('Live twin dots:', err);
+    }
+}
+
+// an email or a wall time the server added to a feedback after its row was written: each one is drawn once as a line in
+// the live twin (maintenanceTwinPlan.stages). Like a dot, it is dropped while the playback shows a past moment
+function mtTwinStages(plays) {
+    if (!mt.twin || !mt.twin.play || !mt.twinIn || mt.play) return;
+    try {
+        mt.twin.play(maintenanceTwinPlan.stageEvents(plays, { ids: mt.twin.dotIds() }));
+    } catch (err) {
+        console.error('Live twin steps:', err);
     }
 }
 

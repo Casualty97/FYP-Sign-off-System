@@ -725,7 +725,8 @@ function ringPulse(id, key, ms = 750) {
     }).then(() => dropTrace(tr));
 }
 // legs: [{ path, rev }] along LINKS, one after another. o.thin draws the narrow line, o.off moves it beside the rail
-// (two lines on the same link), o.noRing leaves out the arrival ring, o.hold is how long the full line stays
+// (two lines on the same link), o.noRing leaves out the arrival ring, o.hold is how long the full line stays, o.ringAt
+// rings that part when the last leg arrives (for a link with no arrival ring of its own)
 function trace(legs, key, o = {}) {
     const my = traceRun;
     const tr = { items: [], key, path: '', p: 0 };
@@ -767,6 +768,7 @@ function trace(legs, key, o = {}) {
             if (!o.noRing && LINK_END[leg.path]) ringPulse(leg.rev ? null : LINK_END[leg.path], key);
         }
         if (my !== traceRun) return;
+        if (o.ringAt) ringPulse(o.ringAt, key);
         await wait(calm() ? 1500 : o.hold ?? 1500);
         if (my !== traceRun) return;
         const ops = tr.items.map((it) => it.material.opacity);
@@ -790,7 +792,18 @@ async function walk(steps, onStep) {
     }
     if (onStep && my === traceRun) onStep(null, 'end');
 }
+// what came after a save (maintenanceTwinPlan legs): a sent email along the admin server's email link, or a ring on the
+// email part when the kiosk server sent it, a red ring on the server for a failed email, and the walls loading the leaf
+// from the database through the kiosk server. The line is the blue of a sign off, amber when the step was slow
+function playLeg(leg) {
+    const key = leg.tone === 'bad' ? 'red' : leg.tone === 'warn' ? 'amber' : 'blue';
+    if (leg.kind === 'wall') return trace([{ path: 'kioskDb', rev: true }, { path: 'kioskTree' }], key, { thin: true, hold: 400, ringAt: 'tree' });
+    if (leg.kind !== 'email') return Promise.resolve();
+    if (leg.via) return trace([{ path: leg.via }], key, { thin: true, hold: 400 });
+    return ringPulse(leg.at, key, 900);
+}
 function playEvent(ev, onStep) {
+    if (ev.kind === 'leg') return playLeg(ev.leg);
     if (ev.kind === 'path') return walk(ev.steps, onStep);
     if (ev.kind === 'health') return Promise.all(ev.legs.map((l) => trace([{ path: l.path }], l.tone, { thin: true, hold: 400 })));
     if (ev.kind === 'beat') return trace([{ path: ev.stand }], 'green', { thin: true, hold: 500, noRing: true });
@@ -1365,6 +1378,7 @@ async function playDot(d, run, p, pts, onPick) {
         for (const s of p.steps) {
             if (!on()) return;
             d.moving = !!s.move;
+            dotTone(d, s.tone || 'go');
             dotText(d, s.text);
             if (s.move) {
                 dotTrail(d, pts);
@@ -1378,6 +1392,22 @@ async function playDot(d, run, p, pts, onPick) {
     dotTone(d, p.end.tone);
     dotText(d, p.end.text);
     d.chip.style.opacity = '';
+    // what the server recorded after the save (the email, the walls), one leg after another with its own text on the
+    // chip, then the end again. The legs' lines follow the twin's own run, so a dot that is taken over stops starting
+    // new legs but lets the one already drawing finish
+    const after = Array.isArray(p.after) ? p.after : [];
+    if (after.length) {
+        await wait(calm() ? 0 : 700);
+        for (const leg of after) {
+            if (!on()) return;
+            dotTone(d, leg.tone);
+            dotText(d, leg.text);
+            await playLeg(leg);
+        }
+        if (!on()) return;
+        dotTone(d, p.end.tone);
+        dotText(d, p.end.text);
+    }
     await wait(DOT_HOLD_MS);
     while (on() && d.hover) await wait(250);
     if (!on()) return;
