@@ -26,11 +26,19 @@ const RECENT = `FROM submission_traces
     ORDER BY received_at DESC, id DESC`;
 
 // wall2d_ms and wall3d_ms: from the save's commit to a wall screen loading the leaf, worked out by the database
-const LIST_SQL = `SELECT id, feedback_id, server, source, received_at, line_ms, gate_ms, save_ms, reply_ms, committed_at,
+const COLUMNS = `id, feedback_id, server, source, received_at, line_ms, gate_ms, save_ms, reply_ms, committed_at,
     outcome, waited_behind, email_state, email_ms,
     TIMESTAMPDIFF(MICROSECOND, committed_at, wall2d_at) DIV 1000 AS wall2d_ms,
-    TIMESTAMPDIFF(MICROSECOND, committed_at, wall3d_at) DIV 1000 AS wall3d_ms
-    ${RECENT} LIMIT ?`;
+    TIMESTAMPDIFF(MICROSECOND, committed_at, wall3d_at) DIV 1000 AS wall3d_ms`;
+const LIST_SQL = `SELECT ${COLUMNS} ${RECENT} LIMIT ?`;
+
+// The submissions received in a past stretch, oldest first, for the playback of the live twin (maintenance/playback.js).
+// Same columns as the list, so the page draws a past submission the same way as a recent one. 2000 is about one
+// submission every 30 seconds for 16 hours; a busier stretch is cut there and the playback says so after the cut.
+const BETWEEN_SQL = `SELECT ${COLUMNS} FROM submission_traces
+    WHERE received_at >= ? AND received_at <= ? ORDER BY received_at, id LIMIT ?`;
+const BETWEEN_MAX = 2000;
+const between = (from, to, { run = query } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
 
 // One row that changes whenever one of the newest rows is added, removed or changed. Each column goes in as text, an
 // empty one as '', so a value moving from one column to the next still changes the checksum.
@@ -188,7 +196,7 @@ function createTwinFeed({ read = readFingerprint, checkMs = CHECK_MS, heartbeatM
 }
 
 module.exports = {
-    createTwinFeed, recent, listLimit, formatEvent, fingerprintKey, reportOnce,
-    LIST_SQL, FINGERPRINT_SQL, CHECK_MS, LIFETIME_MS, MAX_CLIENTS, LIST_DEFAULT, LIST_MAX
+    createTwinFeed, recent, between, listLimit, formatEvent, fingerprintKey, reportOnce,
+    LIST_SQL, BETWEEN_SQL, BETWEEN_MAX, FINGERPRINT_SQL, CHECK_MS, LIFETIME_MS, MAX_CLIENTS, LIST_DEFAULT, LIST_MAX
 };
 // <Jun Kai end>

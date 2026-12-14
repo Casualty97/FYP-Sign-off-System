@@ -137,4 +137,61 @@ test('the bars show the newest saved PC reading at or before the moment, and non
     assert.equal(pb.loadAt({ load: null }, T0), null);
     assert.equal(pb.loadAt({}, T0), null);
 });
+
+test('each feedback belongs to the first stop at or after it, the edges included, and at most three play', () => {
+    const points = [T0, T0 + 5 * MIN, T0 + 10 * MIN];
+    const j = (id, t) => ({ id, t });
+    const data = { journeys: [j(1, T0 - MIN), j(2, T0 + MIN), j(3, T0 + 5 * MIN), j(4, T0 + 6 * MIN), j(5, T0 + 7 * MIN), j(6, T0 + 8 * MIN), j(7, T0 + 9 * MIN), j(8, T0 + 12 * MIN)] };
+    const ids = (r) => r.items.map((x) => x.id);
+    assert.deepEqual(ids(pb.journeysAt(data, points, T0)), [1], 'the first stop takes the ones before it');
+    assert.deepEqual(ids(pb.journeysAt(data, points, T0 + 5 * MIN)), [2, 3], 'a feedback at the stop itself belongs to it');
+    const last = pb.journeysAt(data, points, T0 + 10 * MIN);
+    assert.deepEqual([ids(last), last.more], [[6, 7, 8], 2], 'the last stop takes the ones after it, the last three play and two are counted');
+    assert.deepEqual(pb.journeysAt(data, points, T0 + 3 * MIN), { known: true, items: [], more: 0 }, 'a time that is not a stop has none');
+});
+
+test('submissions the server could not read are "not known", never "none"', () => {
+    assert.deepEqual(pb.journeysAt({ journeys: null }, [T0], T0), { known: false, items: [], more: 0 });
+    assert.equal(pb.journeysAt({}, [T0], T0).known, false);
+    assert.deepEqual(pb.journeysAt({ journeys: [] }, [T0], T0), { known: true, items: [], more: 0 });
+});
+
+test('after the cut of a too busy stretch the feedback is not known, before it is', () => {
+    const data = { journeys: [{ id: 1, t: T0 + MIN }, { id: 2, t: T0 + 2 * MIN }], journeysCut: T0 + 2 * MIN };
+    const points = [T0, T0 + 2 * MIN, T0 + 4 * MIN];
+    assert.deepEqual(pb.journeysAt(data, points, T0 + 4 * MIN), { known: false, cut: true, items: [], more: 0 });
+    assert.deepEqual(pb.journeysAt(data, points, T0 + 2 * MIN).items.map((j) => j.id), [1, 2], 'the stop at the cut still counts');
+});
+
+test('the slider marks each feedback inside the stretch, in time order', () => {
+    const data = { journeys: [{ t: T0 + 2 * MIN }, { t: T0 - MIN }, { t: T0 + MIN }, { t: null }, { t: T0 + 30 * MIN }] };
+    assert.deepEqual(pb.journeyTimes(data, T0, T0 + 10 * MIN), [T0 + MIN, T0 + 2 * MIN]);
+    assert.deepEqual(pb.journeyTimes({ journeys: null }, T0, T0 + MIN), []);
+});
+
+test('the playback answer carries the feedback of the stretch, or null when it could not be read', async () => {
+    const dbPath = require.resolve('../../backend/core/db');
+    const had = require.cache[dbPath];
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { all: (sql, params, cb) => cb(null, []), query: async () => [] } };
+    const pbPath = require.resolve('../../backend/features/maintenance/playback');
+    delete require.cache[pbPath];
+    try {
+        const playback = require(pbPath);
+        const asked = [];
+        const got = await playback.load(T0, T0 + MIN, { journeys: async (from, to) => { asked.push([from, to]); return [{ id: 9, received_at: new Date(T0 + 1000), save_ms: 12 }, { id: 10, received_at: null }]; } });
+        assert.deepEqual(asked, [[T0, T0 + MIN]]);
+        assert.deepEqual(got.journeys.map((r) => [r.id, r.t, r.save_ms]), [[9, T0 + 1000, 12]], 'a row with no receive time is left out');
+        const broken = await playback.load(T0, T0 + MIN, { journeys: async () => { throw new Error('no table'); } });
+        assert.equal(broken.journeys, null, 'a table that cannot be read only loses the feedback');
+        assert.ok(Array.isArray(broken.health));
+        assert.equal(got.journeysCut, null, 'a stretch under the limit is not cut');
+        const max = require('../../backend/features/trace/twinFeed').BETWEEN_MAX;
+        const full = await playback.load(T0, T0 + MIN, { journeys: async () => Array.from({ length: max }, (_, i) => ({ id: i + 1, received_at: new Date(T0 + i) })) });
+        assert.equal(full.journeysCut, T0 + max - 1, 'a full read is cut at its last feedback');
+        assert.equal(full.capped, true);
+    } finally {
+        delete require.cache[pbPath];
+        if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
+    }
+});
 // <Jun Kai end>

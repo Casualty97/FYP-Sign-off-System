@@ -283,6 +283,15 @@ test('a replay from the journey plays one feedback of any age with its real step
     assert.deepEqual(plan.replay({ id: null }), []);
 });
 
+test('a saved moment of the playback plays its last three feedback, oldest first, each in its own slot', () => {
+    const old = [1, 2, 3, 4].map((id) => item(id, { at: NOW - 2 * 24 * 3600000 + id * 1000 }));
+    const plans = plan.past(old.concat({ id: null }), (it) => 'Then · ' + it.id);
+    assert.deepEqual(plans.map((p) => [p.id, p.slot, p.delay, p.label]), [['2', 0, 0, 'Then · 2'], ['3', 1, 400, 'Then · 3'], ['4', 2, 800, 'Then · 4']]);
+    assert.deepEqual(plans[0].end, plan.replay(old[1])[0].end, 'the same dot as a replay of that feedback');
+    assert.equal(plan.past([old[0]], 'Then')[0].label, 'Then');
+    assert.deepEqual(plan.past(null), []);
+});
+
 // the coloured lines: only real events, each played once
 const AT = '2026-12-05T06:00:00.000Z', AT2 = '2026-12-05T06:01:00.000Z';
 const dev = (id, online, secs) => ({ device_id: id, online, seconds_ago: secs });

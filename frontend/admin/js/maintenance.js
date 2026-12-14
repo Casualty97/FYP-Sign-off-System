@@ -55,13 +55,13 @@ function mtBuild() {
         '<div class="mt-twin-foot"><span class="mt-twin-legend"><span class="mt-twin-legend-cap">Moves only on real events:</span>' + MT_TWIN_KEYS.map(([c, t]) => '<span class="mt-key" data-c="' + c + '"><i></i>' + t + '</span>').join('') + '</span>' +
         '<button type="button" class="mt-play-open" title="Show how the parts looked at a moment of the last 24 hours">Play back 24 h</button>' +
         '<div class="mt-play" hidden role="group" aria-label="Playback of the last 24 hours"><span class="mt-play-when"></span>' +
-        '<span class="mt-play-track"><span class="mt-play-gaps" aria-hidden="true"></span><input type="range" class="mt-play-range" step="any" aria-label="Moment to show"></span>' +
+        '<span class="mt-play-track"><span class="mt-play-gaps" aria-hidden="true"></span><span class="mt-play-marks" aria-hidden="true"></span><input type="range" class="mt-play-range" step="any" aria-label="Moment to show"></span>' +
         '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-live">Back to live</button></div></div></div></div>' +
         '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p>';
     const map = mtQ('#mt-map'), E = mt.el;
     Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), steps: mtQ('#mt-steps'), stepsCap: mtQ('.mt-steps-cap', pathEl), step: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
     const pb = mtQ('.mt-play', pathEl);
-    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb) };
+    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb) };
     mtPlayWire();
     pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
     Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); E.chips[id] = mtQ('.mt-chips', E.node[id]); });
@@ -620,14 +620,17 @@ function mtPlayShow(on, text) {
     if (!on) {
         P.tag.hidden = true;
         P.gaps.textContent = '';
+        P.marks.textContent = '';
         P.when.textContent = '';
         mt.el.turn.hidden = false;
         if (mt.twin) mt.twin.setAvoid(mt.el.turn);
     }
 }
 
-// at: a past moment to open at (a click on the Maintenance timeline), or nothing for the last 24 hours
-async function mtPlayStart(at) {
+// at: a past moment to open at (a click on the Maintenance timeline), or nothing for the last 24 hours. block: the
+// timeline block that was clicked ({ from, to }) when it had a warning or a failure, so the slider lands on its worst
+// saved moment instead of the clicked spot
+async function mtPlayStart(at, block) {
     if (mt.play || !mt.twin || mt.twinDead) return;
     const now = Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
     const asked = Number.isFinite(at) ? maintenanceLanes.playWindow(Math.min(at, now), now) : null;
@@ -657,11 +660,17 @@ async function mtPlayStart(at) {
         const span = my.to - my.from;
         P.gaps.innerHTML = maintenancePlayback.gaps(my.stops, my.from, my.to)
             .map(([a, b]) => '<i style="left:' + ((a - my.from) / span * 100).toFixed(2) + '%;width:' + ((b - a) / span * 100).toFixed(2) + '%"></i>').join('');
+        // one small mark above the track for each feedback received in the stretch
+        P.marks.innerHTML = maintenancePlayback.journeyTimes(my.data, my.from, my.to)
+            .map((t) => '<i style="left:' + ((t - my.from) / span * 100).toFixed(2) + '%"></i>').join('');
         P.range.disabled = false;
         P.range.focus({ preventScroll: true });
-        mtPlayGo(asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
+        const worst = block ? maintenancePlayback.worst(my.data, block.from, block.to) : null;
+        mtPlayGo(Number.isFinite(worst) ? worst : asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
         // the slider can only stop at saved moments, so a click on a stretch with nothing saved says where it landed
-        if (asked && Math.abs(my.t - Math.min(at, now)) > MT_PLAY_NEAR_MS) {
+        if (Number.isFinite(worst)) {
+            P.say.textContent = 'The worst saved moment of the block you clicked. ' + P.say.textContent;
+        } else if (asked && Math.abs(my.t - Math.min(at, now)) > MT_PLAY_NEAR_MS) {
             P.say.textContent = 'Nothing was saved at ' + mtPlayClock(at) + '. This is the nearest saved moment.';
         }
     } catch (err) {
@@ -673,7 +682,7 @@ async function mtPlayStart(at) {
 // a moment clicked on the Maintenance timeline: the live twin opens and plays back the saved stretch around it. Only
 // the newest click goes on, and a switch back to the map while the twin still loads drops it.
 let mtPlayAtTurn = 0;
-async function mtPlayAt(at) {
+async function mtPlayAt(at, block) {
     if (!mtTwinCanReplay() || !Number.isFinite(at)) return;
     const turn = ++mtPlayAtTurn;
     mtPlayEnd();
@@ -685,7 +694,7 @@ async function mtPlayAt(at) {
     try { await mt.twinLoad; } catch { return; }
     if (turn !== mtPlayAtTurn || !mt.twin || mt.twinDead || mt.el.twin.hidden) return;
     mtPlayEnd();
-    mtPlayStart(at);
+    mtPlayStart(at, block);
 }
 
 function mtPlayGo(want) {
@@ -700,15 +709,46 @@ function mtPlayGo(want) {
     P.tag.textContent = 'Playback · ' + when;
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
     if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
-    P.say.textContent = 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length;
+    const fb = maintenancePlayback.journeysAt(p.data, p.stops, t, MT_PLAY_DOTS), n = fb.items.length + fb.more;
+    const said = !fb.known ? (fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read')
+        : !(p.data.journeys || []).length ? 'No feedback was recorded in this stretch'
+            : n ? n + ' feedback since the moment before' + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
+    P.say.textContent = 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');
     mtTwinRepaint();
+    // the dots of the moment before stop at once, and this moment's feedback runs once the slider has stayed still
+    clearTimeout(p.settle);
+    if (mt.twin) mt.twin.stopMotion();
+    p.settle = setTimeout(() => mtPlayDots(p, t), MT_PLAY_SETTLE_MS);
+}
+
+// The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times,
+// the chip saying when it came. Only a slider that is still open on the same moment plays them. A chip opens the
+// journey only for a feedback that is still in the Recent feedback list, because the journey reads it from there. No
+// amber "slow" step shows here: that needs each step's usual time, which the playback does not load.
+const MT_PLAY_DOTS = 3;
+const MT_PLAY_SETTLE_MS = 350;
+function mtPlayDots(my, t) {
+    if (mt.play !== my || my.t !== t || !mt.twin || !mt.twin.pulse || typeof rfDotItem !== 'function') return;
+    try {
+        const fb = maintenancePlayback.journeysAt(my.data, my.stops, t, MT_PLAY_DOTS);
+        const items = fb.items.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
+        const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+        const plans = maintenanceTwinPlan.past(items, (it) => 'Then · ' + clock(it.receivedAt));
+        if (plans.length) mt.twin.pulse(plans, (id) => { if (mt.play === my && rf.traces.has(id)) rfOpen(id); });
+    } catch (err) {
+        // a past dot is extra: the playback keeps working without it
+        console.error('Playback dots:', err);
+    }
 }
 
 function mtPlayEnd() {
     if (!mt.play) return;
+    clearTimeout(mt.play.settle);
+    // a past dot still running does not belong to now
+    if (mt.twin) mt.twin.stopMotion();
     mt.play = null;
     mtPlayShow(false);
     if (mt.twin) mt.twin.setBars(mt.bars || null);
