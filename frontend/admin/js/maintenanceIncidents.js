@@ -717,14 +717,16 @@ function miFixStage(inc) {
     return [fix.label + ' waits for a System Admin to approve it.', '', false];
 }
 
-// what the checks after a started fix found (verifyFix.js): still checking, passed, or which part is still broken
+// what the checks after a started fix found (verifyFix.js): still checking, passed, or which part is still broken. The
+// fourth item names the band's headline when the kiosk server answers again: 'back' (the checks passed, the incident
+// waits for the health checks to close it) or 'wall' (the server answers, the wall screen still does not load).
 function miCheckStage(fix, pill) {
     const check = fix.check;
     if (!check) return [fix.label + ' finished. The next checks show whether it worked.', pill, true];
     if (check.state === 'checking') return [fix.label + ' started. Checking that the wall screen loads again, about a minute.', pill, true];
-    if (check.state === 'verified') return [fix.label + ' worked: the kiosk server answers and the wall screen loads again (checked ' + check.rounds + ' times).', pill, true];
+    if (check.state === 'verified') return [fix.label + ' worked: the kiosk server answers and the wall screen loads again (checked ' + check.rounds + ' times).', 'Fixed', true, 'back'];
     if (!check.service) return [fix.label + ' started, but the kiosk server still does not answer. This one needs a person.', '', false];
-    return [fix.label + ' started and the kiosk server answers, but the wall screen does not load. This one needs a person.', '', false];
+    return [fix.label + ' started and the kiosk server answers, but the wall screen does not load. This one needs a person.', '', false, 'wall'];
 }
 
 // The open "Kiosk server down" incident (never a test one), for the verdict of the band and the header button. The
@@ -736,7 +738,7 @@ function mtKioskDown() {
     if (!inc) return null;
     const stage = miFixStage(inc);
     const sub = stage ? stage[0] : 'Found ' + miAt(inc.opened_at) + '. This one needs a person.';
-    return { id: inc.id, sub, pill: stage ? stage[1] : '', fixing: !!(stage && stage[2]) };
+    return { id: inc.id, sub, pill: stage ? stage[1] : '', fixing: !!(stage && stage[2]), head: (stage && stage[3]) || '' };
 }
 
 // the band after a false alarm and after a fault ended, the amber pill for an incident the verdict does not name, and
