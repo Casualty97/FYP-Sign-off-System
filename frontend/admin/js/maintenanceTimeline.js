@@ -409,9 +409,13 @@ function mtlHealthTip(clientX) {
 function mtPaintAhead(o) {
     const box = document.getElementById('mt-ahead');
     if (!box || !o || o.disk === undefined) return;
+    if (!box.dataset.wired) {
+        box.dataset.wired = '1';
+        box.addEventListener('click', mtlOutToggle);
+    }
     const d = o.disk, learning = !!d && d.state === 'learning';
     const say = learning ? 'needs ' + mtlDays(mtlNum(d.readyDays) || 6) + ' of readings' : 'looks ' + mtlDays(mtlNum(d && d.aheadDays) || 14) + ' ahead';
-    const html = `<div class="mt-ahead-top"><h3>Predicted</h3><span>${say}</span></div>` + mtlPred(d, Date.now());
+    const html = `<div class="mt-ahead-top"><h3>Predicted</h3><span>${say}</span></div>` + mtlPred(d, Date.now()) + mtlOutlook(o.outlook);
     if (miSet(box, html) || box.hidden) {
         box.hidden = false;
         mtFitFeed();
@@ -448,5 +452,96 @@ function mtlPred(d, now) {
     if (low !== null && high !== null && low !== high) far += ', most likely between ' + between(low, high);
     else if (low !== null && high === null) far += ', most likely not before ' + mtlDays(low);
     return card('Disk: not expected to fill within ' + mtlDays(mtlNum(d.aheadDays) || 14), `<p class="mt-range">${far}.</p>` + why);
+}
+
+// ---- the sign off time, visitors an hour and answer time outlook (backend/features/maintenance/outlook.js) ----
+
+const mtlMs = (v) => (v >= 1000 ? (Math.round(v / 100) / 10) + ' s' : Math.round(v) + ' ms');
+const mtlCount = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+
+// "9 to 10 pm", "11 am to 12 pm"
+function mtlHour(h) {
+    const b = (h + 1) % 24, f = (x) => x % 12 || 12, half = (x) => (x < 12 ? 'am' : 'pm');
+    return half(h) === half(b) ? `${f(h)} to ${f(b)} ${half(b)}` : `${f(h)} ${half(h)} to ${f(b)} ${half(b)}`;
+}
+
+// rows the admin opened stay open when a poll paints the card again
+const mtlOpenRows = new Set();
+
+// nothing while the outlook could not be read (null) or the server has none (undefined), so no made-up number shows.
+// One short row per forecast keeps the "Done by itself" list beside it in view; a click on a row shows its reasons.
+function mtlOutlook(a) {
+    if (!a || typeof a !== 'object') return '';
+    const rows = [mtlSignoff(a.signoff), mtlVisitors(a.visitors), mtlService(a.service)].filter(Boolean);
+    if (!rows.length) return '';
+    return '<article class="mt-card mt-pred mt-out" data-k="outlook">' + rows.map((r) => {
+        const open = mtlOpenRows.has(r.k);
+        return `<div class="mt-out-row" data-k="${r.k}"><button type="button" class="mt-out-tog" data-act="outlook-${r.k}" aria-expanded="${open}" aria-controls="mt-out-${r.k}">` +
+            `<span class="mt-pred-ic">${uiIcon(r.icon, 14)}</span><strong>${r.name}</strong><span class="mt-out-val${r.warn ? ' is-warn' : ''}">${r.value}</span>${MTL_CHEV}</button>` +
+            `<div class="mt-out-more" id="mt-out-${r.k}"${open ? '' : ' hidden'}>${r.more}</div></div>`;
+    }).join('') + '</article>';
+}
+
+function mtlOutToggle(event) {
+    const tog = event.target.closest('.mt-out-tog');
+    if (!tog) return;
+    const k = tog.dataset.act.slice('outlook-'.length);
+    if (mtlOpenRows.has(k)) mtlOpenRows.delete(k);
+    else mtlOpenRows.add(k);
+    mtPaintAhead(mtl.o);
+}
+
+// what a stop of the kiosk now would cost: how many visitors usually sign off in this hour
+function mtlVisitors(v) {
+    const row = (value, more) => ({ k: 'visitors', icon: 'users', name: 'Visitors now', value, more });
+    if (!v || v.state !== 'ready') {
+        const days = mtlNum(v && v.days) || 0, n = mtlNum(v && v.n) || 0;
+        return row('not ready yet', `<p class="mt-why">Known after ${mtlNum(v && v.needDays) || 5} days and ${mtlNum(v && v.need) || 30} sign offs. ${mtlCount(days, 'day', 'days')} and ${mtlCount(n, 'sign off', 'sign offs')} so far.</p>`);
+    }
+    const hour = mtClamp(Math.floor(mtlNum(v.hour) || 0), 0, 23), usual = mtlNum(v.usual) || 0, low = mtlNum(v.low) || 0, high = mtlNum(v.high) || 0;
+    const range = low !== high ? ` (${low} to ${high})` : '';
+    const now = usual ? `From ${mtlHour(hour)} about ${mtlCount(usual, 'visitor', 'visitors')} usually sign${usual === 1 ? 's' : ''} off${range}, so a stop now would turn ${usual === 1 ? 'that visitor' : 'them'} away.`
+        : `From ${mtlHour(hour)} usually nobody signs off${range}, so now is a quiet time for a stop.`;
+    const top = mtlNum(v.busiestHour);
+    const busy = top !== null && top !== hour && mtlNum(v.busiestUsual) ? ` Busiest: ${mtlHour(top)}.` : '';
+    return row(usual ? `about ${usual} an hour` : 'quiet hour', `<p class="mt-why">${now}${busy}</p>`);
+}
+
+function mtlSignoff(s) {
+    const row = (value, more, warn) => ({ k: 'signoff', icon: 'clock', name: 'Sign off time', value, more, warn });
+    if (!s || !['learning', 'steady', 'rising'].includes(s.state)) return null;
+    if (s.state === 'learning') {
+        const n = mtlNum(s.n) || 0, need = mtlNum(s.need) || 20, days = mtlNum(s.days) || 0, needDays = mtlNum(s.needDays) || 3;
+        const more = Math.max(0, need - n), moreDays = Math.max(0, needDays - days);
+        const ask = more && moreDays ? `<b>${more} more sign offs</b> over at least ${mtlCount(moreDays, 'more day', 'more days')}`
+            : more ? `<b>${more} more ${more === 1 ? 'sign off' : 'sign offs'}</b>` : `sign offs on <b>${mtlCount(moreDays, 'more day', 'more days')}</b>`;
+        const have = more ? `${n} of ${need} saved so far.` : `${n} saved so far, on ${mtlCount(days, 'day', 'days')}.`;
+        return row('not ready yet', `<p class="mt-why">The forecast needs ${ask}. ${have}</p>`);
+    }
+    const n = mtlNum(s.n) || 0;
+    if (s.state === 'steady') {
+        return row(`steady, about ${mtlMs(mtlNum(s.median) || 0)}`, `<p class="mt-why">Why: half of ${n} recent sign offs took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}, and no rise is clear.</p>`);
+    }
+    const per = mtlNum(s.msPerDay) || 0, low = mtlNum(s.lowPerDay) || 0, high = mtlNum(s.highPerDay) || 0;
+    return row(`slower by ${mtlMs(per)} a day`, `<p class="mt-range">Most likely ${mtlMs(low)} to ${mtlMs(high)} a day. In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +
+        `<p class="mt-why">Why: on ${mtlNum(s.tried) || 0} past days a line through the daily times guessed better than the usual time (off by ${mtlMs(mtlNum(s.lineMiss) || 0)} against ${mtlMs(mtlNum(s.flatMiss) || 0)}).</p>`, true);
+}
+
+function mtlService(s) {
+    if (!s || !s.checks) return null;
+    const row = (value, more) => ({ k: 'service', icon: 'activity', name: 'Response time', value, more });
+    const days = mtlNum(s.days) || 7, need = mtlNum(s.needHours) || 48;
+    const one = (name, c) => (c && mtlNum(c.low) !== null && mtlNum(c.high) !== null ? `${name} ${mtlMs(c.low)} to ${mtlMs(c.high)}` : null);
+    if (s.state !== 'ready') {
+        const have = Math.min(...['database', 'kiosk'].map((k) => mtlNum(s.checks[k] && s.checks[k].hours) || 0));
+        return row('not ready yet', `<p class="mt-why">The usual range needs ${need} hours of checks in the past ${mtlDays(days)}. ${have} so far.</p>`);
+    }
+    const checks = [s.checks.database, s.checks.kiosk].filter((c) => c && mtlNum(c.high) !== null);
+    const parts = [one('Database', s.checks.database), one('Kiosk server', s.checks.kiosk)].filter(Boolean);
+    if (!parts.length) return null;
+    const top = Math.max(...checks.map((c) => mtlNum(c.high)));
+    const held = mtlNum(s.held), tried = mtlNum(s.tried);
+    const basis = tried ? ` This range held for ${held} of the last ${tried} hours.` : '';
+    return row(`usually under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${basis}</p>`);
 }
 // <Jun Kai end>

@@ -30,14 +30,16 @@ const MIN_VISITORS = 30;
 const SERVICE_DAYS = 7;
 const MIN_SERVICE_HOURS = 48;
 const SERVICES = ['database', 'kiosk'];
-const MAX_TRACES = 2000;
+const DAY_TRACES = 200;          // the newest 200 sign offs of each day, so one load test day cannot hide the others
 const CACHE_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
 const WAIT_MS = 1500;
 
-const TRACE_SQL = `SELECT received_at, line_ms, gate_ms, save_ms, reply_ms FROM submission_traces
-    WHERE outcome = 'saved' AND received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ?
-    ORDER BY received_at DESC, id DESC LIMIT ${MAX_TRACES}`;
+const TRACE_SQL = `SELECT received_at, line_ms, gate_ms, save_ms, reply_ms FROM (
+    SELECT received_at, line_ms, gate_ms, save_ms, reply_ms,
+        ROW_NUMBER() OVER (PARTITION BY DATE(CONVERT_TZ(received_at, '+00:00', '+08:00')) ORDER BY received_at DESC, id DESC) AS k
+    FROM submission_traces WHERE outcome = 'saved' AND received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ?) t
+    WHERE k <= ${DAY_TRACES}`;
 const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${DAYS} DAY AND created_at <= ?`;
 const SERVICE_SQL = `SELECT check_key, checked_at, latency_ms FROM health_check_results
     WHERE check_key IN ('database', 'kiosk') AND latency_ms IS NOT NULL AND checked_at >= ? - INTERVAL ${SERVICE_DAYS * 2} DAY

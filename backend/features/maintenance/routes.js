@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // Maintenance & Diagnostics API, mounted at /api/admin/maintenance (session required): the visitor path check's state
-// for the header dot, the page overview with the timeline's health checks and the disk prediction, the timeline's
+// for the header dot, the page overview with the timeline's health checks, the disk prediction and the visitor outlook, the timeline's
 // CPU, Memory and Disk lanes, the incident file, and Check now.
 // <Jun Kai start>
 const express = require('express');
@@ -9,6 +9,7 @@ const requestLimit = require('../../core/requestLimit');
 const runner = require('./runner');
 const checksLog = require('./checksLog');
 const predict = require('./predict');
+const outlook = require('./outlook');
 const incidentFile = require('./incidentFile');
 const investigation = require('./investigation');
 const playback = require('./playback');
@@ -53,16 +54,18 @@ router.get('/status', auth.requireAuth, async (req, res) => {
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
-// in 3 hour blocks for the timeline (line) and the disk prediction (disk). Each is null while the database cannot
+// in 3 hour blocks for the timeline (line), the disk prediction (disk) and the sign off time, visitors and answer time
+// outlook (outlook). Each is null while the database cannot
 // answer, so the page shows no made-up number.
 router.get('/overview', auth.requireAuth, async (req, res) => {
-    const [week, line, disk, down] = await Promise.all([
+    const [week, line, disk, ahead, down] = await Promise.all([
         checksLog.week().catch(() => null),
         checksLog.line().catch(() => null),
         predict.current().catch(() => null),
+        outlook.current().catch(() => null),
         kioskDown()
     ]);
-    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, kioskDown: down, kioskQuiet: kioskQuiet() } });
+    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: ahead, kioskDown: down, kioskQuiet: kioskQuiet() } });
 });
 
 // GET /api/admin/maintenance/playback?from=&to=  what was saved in a stretch of up to 24 hours (times in epoch
