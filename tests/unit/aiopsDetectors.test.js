@@ -370,11 +370,17 @@ test('services: the first check after a wake-up or a start is not one of the two
     const before = dbRounds(quietDb(24), 60);
     assert.deepEqual(services([...before, run(0, [ok('database', 1300)])]), [], 'the wake round alone');
     assert.deepEqual(services([...before, run(1, [ok('database', 1300)]), followUp(0, ok('database', 900))]), [], 'the wake round and one follow-up');
-    const still = services([...before, run(2, [ok('database', 1300)]), followUp(1, ok('database', 900)), followUp(0, ok('database', 950))]);
-    assert.deepEqual(still.map((a) => a.fingerprint), ['services:slow:database'], 'two slow follow-ups after the wake round');
-    assert.equal(still[0].evidence.runs, 3, 'the wake round is part of the slow stretch that is shown');
-    assert.equal(still[0].evidence.since, new Date(NOW - 2 * MINUTE).toISOString());
+    // the follow-ups to a wake round are kept but not counted: the database may still be warming up a minute later
+    const woke = (end) => [...dbRounds(quietDb(24), 60 + end), run(end + 2, [ok('database', 1300)]), followUp(end + 1, ok('database', 900)), followUp(end, ok('database', 950))];
+    assert.deepEqual(services(woke(0)), [], 'the wake round and two slow follow-ups');
+    assert.deepEqual(services([...woke(3), run(0, [ok('database', 880)])]), [], 'the next full round is the first slow answer that counts');
+    const still = services([...woke(4), run(1, [ok('database', 880)]), followUp(0, ok('database', 860))]);
+    assert.deepEqual(still.map((a) => a.fingerprint), ['services:slow:database'], 'the next full round and its follow-up are both slow');
+    assert.equal(still[0].evidence.runs, 5, 'the wake round and its follow-ups are part of the slow stretch that is shown');
+    assert.equal(still[0].evidence.since, new Date(NOW - 6 * MINUTE).toISOString());
+    assert.deepEqual(services([...woke(3), run(0, [ok('database', 14)])]), [], 'a normal answer on the next full round ends it');
     assert.deepEqual(services([run(0, [ok('database', 1300)])]), [], 'a server that just started has no round before its first one');
+    assert.deepEqual(services([run(2, [ok('database', 1300)]), followUp(1, ok('database', 900)), followUp(0, ok('database', 950))]), [], 'nor do the follow-ups to that first round count');
 });
 
 test('services: a wake round can end a slow stretch and cannot hide one that was already there', () => {
@@ -415,7 +421,13 @@ test('markRounds: a wake round is the first round, or one after a gap of 15 minu
     assert.deepEqual(wake([at(71), at(40), at(0)], 600), [true, true, true]);
     assert.deepEqual(wake([at(16), at(0)]), [true, true], 'no interval given: 15 minutes');
     const mixed = d.markRounds([at(0, { followUp: true }), at(1), { at: 'never', results: [] }], 300);
-    assert.deepEqual(mixed.map((r) => [r.followUp, r.wake]), [[false, true], [true, false]], 'oldest first, a round without a time is dropped');
+    assert.deepEqual(mixed.map((r) => [r.followUp, r.wake]), [[false, true], [true, true]], 'oldest first, a round without a time is dropped, a follow-up shares the mark of its round');
+    const afterRound = d.markRounds([at(10), at(5), at(4, { followUp: true }), at(3, { followUp: true }), at(0)], 300);
+    assert.deepEqual(afterRound.map((r) => r.wake), [true, false, false, false, false], 'a follow-up to a regular round is a regular reading');
+    // the gap is measured between full rounds: 16 minutes here, although the last follow-up was only 14 minutes before
+    const slept = d.markRounds([at(40), at(35), at(34, { followUp: true }), at(33, { followUp: true }), at(19), at(18, { followUp: true }), at(14)], 300);
+    assert.deepEqual(slept.map((r) => r.wake), [true, false, false, false, true, true, false]);
+    assert.deepEqual(d.markRounds([at(1, { followUp: true }), at(0)], 300).map((r) => r.wake), [true, true], 'a follow-up whose round is gone is not counted either');
 });
 
 test('tablets: unnamed devices are ignored, one named tablet offline is a warning', () => {
@@ -614,6 +626,11 @@ test('runAll says which incidents nothing looked at (held) and which belong to a
 
     const fresh = d.runAll({ now: NOW, health: { runs: [run(0, [ok('database')])] }, path }, { detectors: all });
     assert.deepEqual(fresh.held, ['services:'], 'one health run is not enough to say a service is back');
+    const slowStart = { runs: [run(2, [ok('database', 1300), down('kiosk')]), followUp(1, ok('database', 900)), followUp(0, ok('database', 20))] };
+    const freshSlow = d.runAll({ now: NOW, health: slowStart, path }, { detectors: all });
+    assert.deepEqual(freshSlow.held, ['services:'], 'a follow-up reading is not a second health run');
+    assert.equal(freshSlow.states.services, 'learning');
+    assert.equal(freshSlow.notes.services, 'Needs 2 health check runs (has 1)');
 
     const off = d.runAll({ now: NOW, health: twoRuns, path, hourSeries: { cpu: 'not a series' } }, { detectors: { ...all, spike: { enabled: false, sensitivity: 3 } } });
     assert.deepEqual(off.closed, ['spike:']);

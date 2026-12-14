@@ -353,19 +353,26 @@ function detectDisk({ points, totalGb, percent, sensitivity }) {
 // The health rounds, oldest first, each marked as a wake round or not. A wake round is the first round the list has,
 // or one that comes after a gap of several missed rounds: the server just started or the PC just woke up, and its
 // first database answer and mail login are often slow or fail once. A follow-up is a database reading on its own
-// that the recorder takes a minute after a slow answer.
+// that the recorder takes a minute after a slow answer. The gap is measured between full rounds, and a follow-up
+// shares the mark of the round before it: the database may still be warming up a minute after a wake round.
 const wakeGapMs = (everySeconds) => Math.max(WAKE_GAP_MS, 3 * (Number(everySeconds) > 0 ? Number(everySeconds) : 0) * 1000);
 function markRounds(runs, everySeconds) {
     const gap = wakeGapMs(everySeconds);
+    let round = null;
     return (runs || [])
         .map((run) => ({ at: toMs(run.at), results: Array.isArray(run.results) ? run.results : [], followUp: run.followUp === true }))
         .filter((run) => Number.isFinite(run.at))
         .sort((a, b) => a.at - b.at)
-        .map((run, i, list) => ({ ...run, wake: i === 0 || run.at - list[i - 1].at > gap }));
+        .map((run) => {
+            if (run.followUp) return { ...run, wake: round ? round.wake : true };
+            round = { ...run, wake: !round || run.at - round.at > gap };
+            return round;
+        });
 }
 
 // The newest entries that are all bad, newest first. A good entry ends the streak, also one from a wake round. With
-// afterWake a bad entry from a wake round stays in the streak (so an open incident stays open) but is not counted.
+// afterWake a bad entry from a wake round, or from a follow-up to one, stays in the streak (so an open incident
+// stays open) but is not counted.
 function streakOf(history, bad, afterWake) {
     const all = [];
     for (let i = history.length - 1; i >= 0 && bad(history[i]); i--) all.push(history[i]);
@@ -570,8 +577,10 @@ function runAll(input, settings) {
         services: (sensitivity) => {
             const runs = (data.health && data.health.runs) || [];
             const found = detectServices({ runs, now, sensitivity, quiet, everySeconds: data.health && data.health.everySeconds });
-            if (!runs.length) return { anomalies: found, state: 'no-data', note: 'No health check runs yet', held: ['services:'] };
-            if (runs.length < 2) return { anomalies: found, state: 'learning', note: 'Needs 2 health check runs (has 1)', held: ['services:'] };
+            // a follow-up reading holds the database only, so it is not a run
+            const full = runs.filter((entry) => !(entry && entry.followUp === true)).length;
+            if (!full) return { anomalies: found, state: 'no-data', note: 'No health check runs yet', held: ['services:'] };
+            if (full < 2) return { anomalies: found, state: 'learning', note: 'Needs 2 health check runs (has 1)', held: ['services:'] };
             const kioskHeld = quiet ? ['services:down:kiosk'] : [];
             if (quiet && !found.length) return { anomalies: found, state: 'muted', note: 'Kiosk server check muted in quiet hours; database and mail still watched', held: kioskHeld };
             return { anomalies: found, state: 'ok', note: null, held: kioskHeld };
