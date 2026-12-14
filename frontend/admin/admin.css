@@ -10657,7 +10657,7 @@ html[data-theme="dark"] .mt-twin {
 .mt-filter button.is-on { background: var(--wg-well); color: var(--wg-ink); }
 .mt-filter button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 1px; }
 .mt-time.is-shut .mt-filter { display: none; }
-.mt-lanes { position: relative; display: grid; grid-template-columns: var(--mt-name-w) minmax(0, 1fr); grid-template-rows: 12px 22px minmax(0, 1fr) 12px; gap: 4px 8px; flex: 1; min-height: 0; align-items: stretch; }
+.mt-lanes { position: relative; display: grid; grid-template-columns: var(--mt-name-w) minmax(0, 1fr); grid-template-rows: 12px 16px 17px repeat(3, minmax(10px, 1fr)) 12px; gap: 3px 8px; flex: 1; min-height: 0; align-items: stretch; }
 .mt-name { display: flex; flex-direction: column; justify-content: center; min-width: 0; font-size: 10.5px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
 .mt-name b { font-size: 11px; font-weight: 650; color: var(--wg-ink); }
 .mt-name em { font-size: 9.5px; font-style: normal; color: var(--wg-soft); }
@@ -10668,6 +10668,22 @@ html[data-theme="dark"] .mt-twin {
 .mt-track b { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; background: var(--wg-green); opacity: 0.75; }
 .mt-track b.is-bad { background: var(--wg-red); opacity: 1; }
 .mt-track b.is-warn { background: var(--wg-amber); opacity: 1; }
+/* the CPU, Memory and Disk lanes: the hourly average as a filled line (a gap where nothing was saved), with the stretches
+   their incidents were open as bands behind it (amber when closed, red while open); the name shows the newest average */
+.mt-res-name { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 6px; }
+.mt-res-name em { font-variant-numeric: tabular-nums; }
+.mt-res { --mt-res: var(--mt-hw-cpu); cursor: pointer; }
+.mt-res[data-k="memory"] { --mt-res: var(--mt-hw-mem); }
+.mt-res[data-k="disk"] { --mt-res: var(--mt-hw-disk); }
+.mt-res svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mt-res-area { fill: color-mix(in srgb, var(--mt-res) 16%, transparent); }
+.mt-res-line { fill: none; stroke: var(--mt-res); stroke-width: 1.5px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.mt-res-bands { position: absolute; inset: 0; }
+.mt-res-band { position: absolute; top: 0; bottom: 0; box-sizing: border-box; padding: 0; border: 0; border-radius: 2px; background: color-mix(in srgb, var(--wg-amber) 30%, transparent); cursor: pointer; }
+.mt-res-band[data-s="open"] { background: color-mix(in srgb, var(--wg-red) 26%, transparent); }
+.mt-res-band:hover, .mt-res-band:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--wg-amber); }
+.mt-res-band[data-s="open"]:hover, .mt-res-band[data-s="open"]:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wg-red); }
+.mt-res .mt-lane-note { font-size: 9.5px; }
 .mt-lane-note { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 10.5px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
 .mt-axis { position: relative; grid-column: 2; font-size: 9.5px; line-height: 12px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-axis span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }

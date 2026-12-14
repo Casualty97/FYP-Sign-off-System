@@ -606,9 +606,14 @@ function mtPlayShow(on, text) {
     }
 }
 
-async function mtPlayStart() {
+// at: a past moment to open at (a click on the Maintenance timeline), or nothing for the last 24 hours
+async function mtPlayStart(at) {
     if (mt.play || !mt.twin || mt.twinDead) return;
-    const to = Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now()), from = to - MT_PLAY_SPAN_MS;
+    const now = Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
+    const asked = Number.isFinite(at) ? maintenanceLanes.playWindow(Math.min(at, now), now) : null;
+    if (Number.isFinite(at) && !asked) return;
+    const to = asked ? asked.to : now, from = asked ? asked.from : to - MT_PLAY_SPAN_MS;
+    const stretch = to < now ? 'the 24 hours around ' + mtPlayClock(at) : 'the last 24 hours';
     const my = mt.play = { data: null, from, to, t: null, stops: [] };
     const P = mt.el.play;
     // the dots and lines in flight belong to now, so they stop, and a replay still waiting is dropped
@@ -616,7 +621,8 @@ async function mtPlayStart() {
     mt.twinReplay = null;
     mt.twin.setBars(null, 0, '');
     P.range.disabled = true;
-    mtPlayShow(true, 'Loading the last 24 hours...');
+    P.box.setAttribute('aria-label', 'Playback of ' + stretch);
+    mtPlayShow(true, 'Loading ' + stretch + '...');
     P.range.focus();
     try {
         const data = await incidentsFetch('/api/admin/maintenance/playback?from=' + from + '&to=' + to);
@@ -625,7 +631,7 @@ async function mtPlayStart() {
         my.from = my.data.from;
         my.to = my.data.to;
         my.stops = maintenancePlayback.stops(my.data, my.from, my.to);
-        if (!my.stops.length) { P.say.textContent = 'Nothing was saved in the last 24 hours.'; return; }
+        if (!my.stops.length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; return; }
         P.range.min = String(my.from);
         P.range.max = String(my.to);
         const span = my.to - my.from;
@@ -633,11 +639,29 @@ async function mtPlayStart() {
             .map(([a, b]) => '<i style="left:' + ((a - my.from) / span * 100).toFixed(2) + '%;width:' + ((b - a) / span * 100).toFixed(2) + '%"></i>').join('');
         P.range.disabled = false;
         P.range.focus();
-        mtPlayGo(my.stops[my.stops.length - 1]);
+        mtPlayGo(asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
     } catch (err) {
         if (mt.play !== my || err.status === 401) return;
         P.say.textContent = err.status ? err.message : 'Cannot reach the server. Go back to live and try again.';
     }
+}
+
+// a moment clicked on the Maintenance timeline: the live twin opens and plays back the saved stretch around it. Only
+// the newest click goes on, and a switch back to the map while the twin still loads drops it.
+let mtPlayAtTurn = 0;
+async function mtPlayAt(at) {
+    if (!mtTwinCanReplay() || !Number.isFinite(at)) return;
+    const turn = ++mtPlayAtTurn;
+    mtPlayEnd();
+    mt.twinReplay = null;
+    mtSetView('twin');
+    if (mt.twinDead) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mt.el.twin.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    try { await mt.twinLoad; } catch { return; }
+    if (turn !== mtPlayAtTurn || !mt.twin || mt.twinDead || mt.el.twin.hidden) return;
+    mtPlayEnd();
+    mtPlayStart(at);
 }
 
 function mtPlayGo(want) {
