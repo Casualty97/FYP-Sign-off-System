@@ -1,0 +1,234 @@
+// Owner: Role 3, Jun Kai.
+// The visitor side of the Predicted box on Maintenance and Diagnostics, next to the disk prediction (predict.js):
+//   signoff   how long the kiosk takes to save a sign off (submission_traces: line, gate, save and reply added up), and
+//             whether that time is rising. "Rising" is said only when a straight line through the daily medians
+//             would have guessed each past day better than the plain median of the days before it (a replay over
+//             the history), and its slowest likely growth is still above zero.
+//   visitors  how many sign offs usually arrive at this hour (feedback.created_at), on the days that had any. It is
+//             the number of visitors a stopped kiosk would turn away in the next hour.
+//   service   the usual answer time of the database and the wall page checks (health_check_results): the range 8 in
+//             10 hourly medians of the past 7 days fell in. A replay over the 14 days showed that the same hour of
+//             the past days guesses no better than all hours together, so the range is the forecast, and the page
+//             says how often that range held for the hours of the past 7 days.
+// Every part says how much history it has and says "not ready" below its minimum, so no number is made up from a
+// few points. Statistics only, no AI. The pure functions are unit-tested in tests/unit/maintenanceOutlook.test.js.
+// <Jun Kai start>
+const { slopeRange, tOf } = require('./predict');
+const usual = require('../trace/usualTimes');
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const SGT_MS = 8 * HOUR_MS;     // the kiosk's days and hours are Singapore time
+const DAYS = 30;                // the 30 days submission_traces keeps
+const MIN_SIGNOFFS = usual.MIN_TIMES; // the same 20 the journey sheet needs before it has a usual time
+const MIN_SIGNOFF_DAYS = 3;
+const DAY_MIN = 3;              // a day counts in the trend with at least 3 sign offs
+const TREND_DAYS = 6;           // and the trend needs 6 such days: a line needs 3 to fit, the other 3 are replayed
+const AHEAD_DAYS = 14;
+const MIN_VISITOR_DAYS = 5;
+const MIN_VISITORS = 30;
+const SERVICE_DAYS = 7;
+const MIN_SERVICE_HOURS = 48;
+const SERVICES = ['database', 'kiosk'];
+const MAX_TRACES = 2000;
+const CACHE_MS = 10 * 60 * 1000;
+const RETRY_MS = 60 * 1000;
+const WAIT_MS = 1500;
+
+const TRACE_SQL = `SELECT received_at, line_ms, gate_ms, save_ms, reply_ms FROM submission_traces
+    WHERE outcome = 'saved' AND received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ?
+    ORDER BY received_at DESC, id DESC LIMIT ${MAX_TRACES}`;
+const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${DAYS} DAY AND created_at <= ?`;
+const SERVICE_SQL = `SELECT check_key, checked_at, latency_ms FROM health_check_results
+    WHERE check_key IN ('database', 'kiosk') AND latency_ms IS NOT NULL AND checked_at >= ? - INTERVAL ${SERVICE_DAYS * 2} DAY
+    AND checked_at <= ?`;
+
+const msOf = (t) => (t instanceof Date ? t.getTime() : typeof t === 'string' ? Date.parse(t) : Number(t));
+const sgDay = (ms) => Math.floor((ms + SGT_MS) / DAY_MS);
+const sgHour = (ms) => Math.floor((ms + SGT_MS) / HOUR_MS) % 24;
+// the nearest rank percentile of an ascending list (the same rule as the journey sheet, usualTimes.percentile)
+const pct = (sorted, share) => usual.percentile(sorted, share);
+const asc = (list) => [...list].sort((a, b) => a - b);
+const median = (list) => pct(asc(list), 0.5);
+
+// a saved sign off's time in ms: the four steps added up, or null when one is missing
+function signoffMs(row) {
+    const parts = [row.line_ms, row.gate_ms, row.save_ms, row.reply_ms].map((v) => (v === null || v === undefined || v === '' ? NaN : Number(v)));
+    return parts.every((v) => Number.isFinite(v) && v >= 0) ? Math.round(parts.reduce((s, v) => s + v, 0)) : null;
+}
+
+// rows: saved submissions of the past 30 days -> learning, steady or rising, with the numbers behind it
+function signoffOutlook(rows) {
+    const list = (Array.isArray(rows) ? rows : [])
+        .map((r) => ({ t: msOf(r.received_at), ms: signoffMs(r) }))
+        .filter((p) => Number.isFinite(p.t) && p.ms !== null);
+    const byDay = new Map();
+    for (const p of list) {
+        const key = sgDay(p.t);
+        if (!byDay.has(key)) byDay.set(key, []);
+        byDay.get(key).push(p.ms);
+    }
+    const base = { need: MIN_SIGNOFFS, needDays: MIN_SIGNOFF_DAYS, n: list.length, days: byDay.size };
+    if (list.length < MIN_SIGNOFFS || byDay.size < MIN_SIGNOFF_DAYS) return { ...base, state: 'learning' };
+    const all = asc(list.map((p) => p.ms));
+    const out = { ...base, state: 'steady', median: pct(all, 0.5), p90: pct(all, 0.9) };
+    const trend = signoffTrend(byDay);
+    return trend ? { ...out, ...trend, state: 'rising' } : out;
+}
+
+// The rise of the daily median, or null when there is none to show. The days with at least DAY_MIN sign offs are
+// replayed: each from the fourth on is guessed from the days before it, once by the median of all their sign offs
+// and once by a straight line through their daily medians. The line must have the smaller average miss, and the
+// slowest likely growth (the line's 80% range) must still be above zero.
+function signoffTrend(byDay) {
+    const days = Array.from(byDay.entries()).filter(([, times]) => times.length >= DAY_MIN).sort((a, b) => a[0] - b[0]);
+    if (days.length < TREND_DAYS) return null;
+    const points = days.map(([day, times]) => ({ t: day * DAY_MS, v: median(times) }));
+    let flatMiss = 0;
+    let lineMiss = 0;
+    let tried = 0;
+    for (let i = 3; i < days.length; i++) {
+        const before = days.slice(0, i).flatMap(([, times]) => times);
+        const fit = slopeRange(points.slice(0, i));
+        if (!fit) continue;
+        const guess = lineAt(points.slice(0, i), fit, points[i].t);
+        flatMiss += Math.abs(median(before) - points[i].v);
+        lineMiss += Math.abs(guess - points[i].v);
+        tried++;
+    }
+    const fit = slopeRange(points);
+    if (!fit || !tried || lineMiss >= flatMiss) return null;
+    const spread = tOf(fit.n - 2) * fit.se;
+    const low = fit.gbPerDay - spread;
+    if (!(low > 0)) return null;
+    const now = lineAt(points, fit, points[points.length - 1].t);
+    return {
+        msPerDay: Math.round(fit.gbPerDay), lowPerDay: Math.round(low), highPerDay: Math.round(fit.gbPerDay + spread),
+        trendDays: days.length, tried, lineMiss: Math.round(lineMiss / tried), flatMiss: Math.round(flatMiss / tried),
+        aheadDays: AHEAD_DAYS, inAhead: Math.round(now + fit.gbPerDay * AHEAD_DAYS),
+        inAheadLow: Math.round(now + low * AHEAD_DAYS), inAheadHigh: Math.round(now + (fit.gbPerDay + spread) * AHEAD_DAYS)
+    };
+}
+
+// the straight line through points (slopeRange's fit, x in days from the first point) at time t
+function lineAt(points, fit, t) {
+    const xs = points.map((p) => (p.t - points[0].t) / DAY_MS);
+    const mx = xs.reduce((s, x) => s + x, 0) / xs.length;
+    const my = points.reduce((s, p) => s + p.v, 0) / points.length;
+    return my + fit.gbPerDay * ((t - points[0].t) / DAY_MS - mx);
+}
+
+// times: when each sign off of the past 30 days arrived. For the hour now (Singapore time): on the days with any sign
+// off, the median count in this hour, and the low and high (the 10th and 90th percentile) of those counts.
+function visitorOutlook(times, now) {
+    const list = (Array.isArray(times) ? times : []).map(msOf).filter(Number.isFinite);
+    const counts = new Map();
+    for (const t of list) {
+        const day = sgDay(t);
+        if (!counts.has(day)) counts.set(day, new Array(24).fill(0));
+        counts.get(day)[sgHour(t)] += 1;
+    }
+    const hour = sgHour(now);
+    const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days: counts.size, hour };
+    if (counts.size < MIN_VISITOR_DAYS || list.length < MIN_VISITORS) return { ...base, state: 'learning' };
+    const here = asc(Array.from(counts.values(), (hours) => hours[hour]));
+    const busiest = Array.from({ length: 24 }, (_, h) => Array.from(counts.values()).reduce((s, hours) => s + hours[h], 0));
+    const top = busiest.indexOf(Math.max(...busiest));
+    return { ...base, state: 'ready', usual: pct(here, 0.5), low: pct(here, 0.1), high: pct(here, 0.9), busiestHour: top, busiestUsual: median(Array.from(counts.values(), (hours) => hours[top])) };
+}
+
+// rows: the database and wall page check times of the past 14 days -> for each check the 10th, 50th and 90th
+// percentile of the hourly medians of the past 7 days, and how many of those 7 days' hours fell inside the range of
+// the 7 days before each of them (held of tried)
+function serviceOutlook(rows, now) {
+    const hours = new Map(SERVICES.map((key) => [key, new Map()]));
+    for (const r of Array.isArray(rows) ? rows : []) {
+        const t = msOf(r.checked_at);
+        const v = Number(r.latency_ms);
+        const byHour = hours.get(r.check_key);
+        if (!byHour || !Number.isFinite(t) || !Number.isFinite(v) || v < 0) continue;
+        const h = Math.floor(t / HOUR_MS);
+        if (!byHour.has(h)) byHour.set(h, []);
+        byHour.get(h).push(v);
+    }
+    const from = Math.floor(now / HOUR_MS) - SERVICE_DAYS * 24;
+    const checks = {};
+    let ready = true;
+    let held = 0;
+    let tried = 0;
+    for (const [key, byHour] of hours) {
+        const medians = new Map(Array.from(byHour, ([h, list]) => [h, median(list)]));
+        const recent = asc(Array.from(medians).filter(([h]) => h > from).map(([, v]) => v));
+        checks[key] = { hours: recent.length };
+        if (recent.length < MIN_SERVICE_HOURS) {
+            ready = false;
+            continue;
+        }
+        checks[key] = { hours: recent.length, low: pct(recent, 0.1), usual: pct(recent, 0.5), high: pct(recent, 0.9) };
+        for (const [h, v] of medians) {
+            if (h <= from) continue;
+            const before = asc(Array.from(medians).filter(([g]) => g < h && g >= h - SERVICE_DAYS * 24).map(([, w]) => w));
+            if (before.length < MIN_SERVICE_HOURS) continue;
+            tried++;
+            if (v >= pct(before, 0.1) && v <= pct(before, 0.9)) held++;
+        }
+    }
+    return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, days: SERVICE_DAYS, checks, held, tried };
+}
+
+const query = async (sql, params) => (await require('../../core/db').sidePool('outlook', 1).promise().query(sql, params))[0];
+
+// all three from the database at time now
+async function load({ run = query, now = Date.now() } = {}) {
+    const at = new Date(now);
+    const [traces, feedback, service] = await Promise.all([
+        run(TRACE_SQL, [at, at]),
+        run(FEEDBACK_SQL, [at, at]),
+        run(SERVICE_SQL, [at, at])
+    ]);
+    return {
+        signoff: signoffOutlook(traces),
+        visitors: visitorOutlook(feedback.map((r) => r.created_at), now),
+        service: serviceOutlook(service, now)
+    };
+}
+
+// The newest answer: read again every 10 minutes; a slow read gives the last answer and a failed one is tried again
+// after a minute, as the disk prediction does
+function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS } = {}) {
+    let cache = { at: -Infinity, value: null };
+    let running = null;
+    function refresh() {
+        if (!running) {
+            running = read({ now: clock() })
+                .then((value) => {
+                    cache = { at: clock(), value };
+                    return value;
+                })
+                .catch(() => {
+                    cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value };
+                    return cache.value;
+                })
+                .finally(() => { running = null; });
+        }
+        return running;
+    }
+    return async function current() {
+        if (clock() - cache.at < CACHE_MS) return cache.value;
+        let timer;
+        const late = new Promise((resolve) => { timer = setTimeout(() => resolve(cache.value), waitMs); });
+        try {
+            return await Promise.race([refresh(), late]);
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+}
+
+const current = outlooker();
+
+module.exports = {
+    current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, serviceOutlook, signoffMs,
+    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, CACHE_MS
+};
+// <Jun Kai end>
