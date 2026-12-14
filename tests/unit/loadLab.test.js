@@ -133,7 +133,7 @@ test('the verdict names the best step, the part that grew the most, the save lim
     const text = lab.verdict([step(1, 39, 0, 500, 100), step(4, 48, 3600, 1000, 900, 2)]);
     assert.match(text, /most sign offs a minute was 48, with 4 tablets/);
     assert.match(text, /waiting for the save line grew the most/);
-    assert.match(text, /not sign off more than about 60 visitors a minute/);
+    assert.match(text, /At 4 tablets one save took about 1000 ms, .* at that load the kiosk could not sign off more than about 60 visitors a minute/);
     assert.match(text, /held up for up to 900 ms/);
     assert.match(text, /2 of 12 sign offs failed: 2 no answer in time/);
     assert.match(lab.verdict([]), /No step finished/);
@@ -182,5 +182,25 @@ const net = require('net');
     const mailLine = JSON.parse(mail.trim().split('\n')[0]);
     assert.equal(mailLine.subject, 'Thank you');
     assert.match(samples, /"blocked":"203\.0\.113\.9"/);
+});
+
+test('the guard blocks the real kiosk ports on this PC but lets other local connections through', () => {
+    const script = `
+const net = require('net');
+const tryPort = (port) => new Promise((resolve) => {
+  const socket = net.connect({ host: '127.0.0.1', port });
+  socket.on('error', (e) => resolve(e.code));
+  socket.on('connect', () => { socket.destroy(); resolve('connected'); });
+});
+const server = net.createServer().listen(0, '127.0.0.1', async () => {
+  const results = [await tryPort(3000), await tryPort(3003), await tryPort(server.address().port)];
+  console.log(results.join(','));
+  server.close();
+});`;
+    const { run, samples } = runGuarded(script, true);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), 'ELOADLAB,ELOADLAB,connected');
+    assert.match(samples, /"port":3000/);
+    assert.match(samples, /"port":3003/);
 });
 // <Jun Kai end>

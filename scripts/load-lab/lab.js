@@ -149,9 +149,9 @@ function verdict(steps) {
     if (steps.length > 1 && growth[0][1] > 0) {
         lines.push(`From ${first.tablets} to ${last.tablets} tablets, ${growth[0][0]} grew the most (slowest 5% up by ${Math.round(growth[0][1])} ms).`);
     }
-    // saves run one at a time, so the time one save takes sets the most sign offs a minute any number of tablets can reach
+    // saves run one at a time, so the time one save takes at a load sets the most sign offs a minute at that load
     const save = last.server.saveMs.p50;
-    if (save > 0) lines.push(`One save takes about ${Math.round(save)} ms and saves run one after another, so the kiosk cannot sign off more than about ${Math.floor(60000 / save)} visitors a minute.`);
+    if (save > 0) lines.push(`At ${last.tablets} tablets one save took about ${Math.round(save)} ms, and saves run one after another, so at that load the kiosk could not sign off more than about ${Math.floor(60000 / save)} visitors a minute.`);
     if (last.peak.loopDelayMs >= 200) lines.push(`The server was held up for up to ${Math.round(last.peak.loopDelayMs)} ms at a time at ${last.tablets} tablets, and every other request waits that long.`);
     if (last.failed) lines.push(`At ${last.tablets} tablets ${last.failed} of ${last.visitors} sign offs failed: ${Object.entries(last.failures).map(([k, n]) => `${n} ${k}`).join(', ')}.`);
     return lines.join(' ');

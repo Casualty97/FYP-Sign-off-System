@@ -283,6 +283,15 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
     let exitCode = 0;
     try {
         conn = await labDb(env);
+        // a run that was stopped hard (closed window, killed process) could not clean up: its visitors and copy go now
+        const leftover = await cleanUp(conn, `${lab.NAME_PREFIX} `);
+        const oldCopies = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('kiosk-load-lab-'))
+            .map((n) => path.join(os.tmpdir(), n)).filter((p) => Date.now() - fs.statSync(p).mtimeMs > 60 * 60000);
+        for (const old of oldCopies) removeCopy(old);
+        if (leftover.users || oldCopies.length) {
+            result.earlierRunCleanedUp = { visitors: leftover.users, copies: oldCopies.length };
+            console.log(`Cleaned up after an earlier run that was stopped: ${leftover.users} visitors, ${oldCopies.length} temp copies.`);
+        }
         const [[{ n: questions }]] = await conn.query('SELECT COUNT(*) AS n FROM questions WHERE is_active = 1');
         const [[{ n: known }]] = await conn.query('SELECT COUNT(*) AS n FROM users WHERE email_encrypted IS NOT NULL');
         result.visitorsAlreadyInDb = Number(known);
@@ -352,7 +361,7 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
             const lists = await Promise.all(Array.from({ length: tablets }, (_, index) => tablet(ctx, { step: stepNo, index })));
             const endedAt = Date.now();
             const visitors = lists.flat();
-            await waitFor(() => !wall.pending(), LEAF_WAIT_MS, 250);
+            if (!stopping) await waitFor(() => !wall.pending(), LEAF_WAIT_MS, 250);
             for (const v of visitors) if (v.ok) v.leafMs = wall.leafMs(v.name);
             const traces = await tracesOf(conn, `${prefix}s${stepNo}t`);
             const samples = readLines(files.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && s.cpu !== undefined);
@@ -378,6 +387,7 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
         result.notes.push('The lab server and the tablets run on the same PC, so they share its CPU.');
         result.notes.push('Pledge sentiment used the built in rules (PLEDGE_SENTIMENT_MODE=rules), not the local model.');
         result.notes.push('Each tablet sends its next visitor straight away; real visitors take a minute or more to fill the form, so this is the worst case.');
+        result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database: every returning visitor check fails, which costs about as much as on the real kiosk but never matches.');
     } catch (error) {
         result.error = error.message;
         exitCode = 1;
@@ -401,7 +411,7 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
         if (result.verdict) console.log(`\n${result.verdict}`);
         if (result.stoppedBecause) console.log(result.stoppedBecause);
         if (result.cleanUp) console.log(result.cleanUp.error ? `Clean up failed: ${result.cleanUp.error}` : `Clean up: ${result.cleanUp.signOffs} sign offs and ${result.cleanUp.users} visitors deleted, ${result.cleanUp.left} left.`);
-        if (result.mailRecorded !== undefined) console.log(`Mail recorded, not sent: ${result.mailRecorded}. Connections blocked: ${result.blockedConnections.length}.`);
+        if (result.mailRecorded !== undefined) console.log(`Mail recorded, not sent: ${result.mailRecorded}. Connections blocked: ${result.blockedConnections.length}${result.blockedConnections.length ? ` (${[...new Set(result.blockedConnections)].join(', ')})` : ''}.`);
         console.log(`Lab copy: ${result.copy}. Result: ${path.relative(ROOT, outFile)}`);
         process.exit(exitCode || (result.cleanUp && result.cleanUp.left ? 1 : 0));
     }

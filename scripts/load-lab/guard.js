@@ -52,13 +52,17 @@ const isLoopback = (host) => {
     const h = String(host || 'localhost').trim().toLowerCase().replace(/^\[|\]$/g, '');
     return h === 'localhost' || h === '::1' || (net.isIPv4(h) && h.startsWith('127.'));
 };
+// the real kiosk runs on this PC too: the lab server's own checks of the kiosk server (port 3003) must not reach it
+const REAL_PORTS = [3000, 3003];
 const originalConnect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function guardedConnect(...args) {
     const first = Array.isArray(args[0]) ? args[0][0] : args[0];
     const options = first && typeof first === 'object' ? first : { port: first, host: typeof args[1] === 'string' ? args[1] : undefined };
-    if (!options.path && !isLoopback(options.host)) {
-        note({ blocked: String(options.host).slice(0, 80), port: options.port });
-        const error = Object.assign(new Error(`Load lab: connections that leave this PC are blocked (${options.host})`), { code: 'ELOADLAB' });
+    const realKiosk = REAL_PORTS.includes(Number(options.port));
+    if (!options.path && (realKiosk || !isLoopback(options.host))) {
+        note({ blocked: String(options.host || 'localhost').slice(0, 80), port: options.port });
+        const why = realKiosk ? `the real kiosk's port ${options.port} is blocked` : `connections that leave this PC are blocked (${options.host})`;
+        const error = Object.assign(new Error(`Load lab: ${why}`), { code: 'ELOADLAB' });
         process.nextTick(() => this.destroy(error));
         return this;
     }
@@ -107,5 +111,5 @@ const timer = setInterval(() => {
 }, 250);
 timer.unref();
 
-fs.writeFileSync(MARKER, JSON.stringify({ pid: process.pid, mail: 'recorder', network: 'this PC only', nodemailer: nodemailerPath, at: new Date().toISOString() }));
+fs.writeFileSync(MARKER, JSON.stringify({ pid: process.pid, mail: 'recorder', network: 'this PC only, not ports 3000 and 3003', nodemailer: nodemailerPath, at: new Date().toISOString() }));
 // <Jun Kai end>
