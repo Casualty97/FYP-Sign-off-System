@@ -1016,7 +1016,7 @@ function miFileChanges(extra, inc) {
     return '<section class="mt-fsec"><h4><i>1</i>What changed in the 30 minutes before</h4>' + body + likely + '</section>';
 }
 
-function miFileReads(extra) {
+function miFileReads(extra, data) {
     const reading = extra.file ? extra.file.reading : null;
     let body, when = 'at that moment';
     if (extra.error) body = '<p class="mt-soft">The readings could not be read.</p>';
@@ -1030,7 +1030,43 @@ function miFileReads(extra) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + '</section>';
+    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + '</section>';
+}
+
+// the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not now
+function miFileProgrammes(data) {
+    const events = data && Array.isArray(data.events) ? data.events.filter((ev) => ev && ev.type === 'programmes' && ev.detail) : [];
+    if (!events.length) return '';
+    const d = events[events.length - 1].detail;
+    const list = Array.isArray(d.programmes) ? d.programmes : [];
+    const by = d.by === 'memory' ? 'by memory' : 'by CPU';
+    if (!list.length) return '<p class="mt-soft mt-gap">No programme stood out ' + by + ' when it opened.</p>';
+    const one = (p) => miEsc(p.name) + ' (' + (Number.isFinite(Number(p.cpu)) ? Math.round(Number(p.cpu)) + '% CPU, ' : '') + (Number.isFinite(Number(p.memoryMb)) ? Math.round(Number(p.memoryMb)) + ' MB' : 'memory not read') + ')';
+    return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.</p>';
+}
+
+// section 5: what came before earlier incidents of the same kind (maintenanceInvestigation.js words the server's counts)
+function miFileHistory(extra, inc) {
+    const clock = (ms) => (Number.isFinite(Number(ms)) ? miClock(new Date(Number(ms)).toISOString()) : 'an unknown time');
+    const day = (ms) => (Number.isFinite(Number(ms)) ? new Date(Number(ms)).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' }) : 'an unknown day');
+    const wrap = (inner) => '<div class="mt-file-wide"><section class="mt-fsec mt-inv"><h4><i>5</i>What came before incidents like this</h4>' + inner + '</section></div>';
+    if (inc.test || inc.detector === 'test') return '';
+    if (extra.error) return wrap('<p class="mt-soft">The history could not be read.</p>');
+    if (!extra.file) return wrap('<p class="mt-soft">Reading the history.</p>');
+    const r = maintenanceInvestigation.report(extra.file.investigation || null, { test: false, openedAt: miMs(inc.opened_at), clock, day });
+    if (!r) return '';
+    const line = (m) => (typeof m === 'string' ? miEsc(m) : miEsc(m.pre) + miT(m.text));
+    let html = '<p class="mt-inv-lead">' + miEsc(r.lead) + '</p>';
+    html += (r.notes || []).map((n) => '<p class="mt-soft">' + miEsc(n) + '</p>').join('');
+    html += (r.findings || []).map((f) => '<div class="mt-inv-find" data-here="' + miEsc(f.here.replace(' ', '-')) + '"><p><b>' + miEsc(f.title) + '</b></p><p>' + miEsc(f.text) + '</p><p class="mt-soft">' + miEsc(f.halves) + '</p>' +
+        '<p><span class="mt-inv-here">At this incident: ' + miEsc(f.here) + '</span> ' + miEsc(f.verdict) + '</p>' + (f.look ? '<p class="mt-soft">Where to look next: ' + miEsc(f.look) + '</p>' : '') + '</div>').join('');
+    html += (r.context || []).map((c) => '<p>' + miEsc(c) + '</p>').join('');
+    html += (r.timeOnly || []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
+    if (r.tested && r.tested.length) html += '<h5>What was checked</h5><ul class="mt-inv-list">' + r.tested.map((t) => '<li><span>' + miEsc(t.text) + '</span><small>' + miEsc(t.counts) + '</small></li>').join('') + '</ul>';
+    if (r.measured && r.measured.length) html += '<h5>Measured around this incident</h5><ul class="mt-inv-list">' + r.measured.map((m) => '<li><span>' + line(m) + '</span></li>').join('') + '</ul>';
+    if (r.quality) html += '<p class="mt-soft mt-gap">' + miEsc(r.quality) + '</p>';
+    if (r.state === 'findings' || r.state === 'no-cause-found') html += '<p class="mt-soft mt-inv-note">' + miEsc(maintenanceInvestigation.CAVEAT) + '</p>';
+    return wrap(html);
 }
 
 function miPaintFile() {
@@ -1060,7 +1096,7 @@ function miPaintFile() {
     const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p></section>';
     const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-primary" data-act="print">Print the report</button>' +
         '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button><span>Kept with the incident on this page</span></div>';
-    const html = head + '<div class="mt-file-body"><div>' + miFileChanges(extra, inc) + miFileReads(extra) + '</div><div>' + did + ended + '</div></div>' + foot;
+    const html = head + '<div class="mt-file-body"><div>' + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + '</div>' + miFileHistory(extra, inc) + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
             const bar = el.querySelector('u > i');
