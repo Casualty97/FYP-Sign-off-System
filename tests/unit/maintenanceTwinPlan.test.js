@@ -218,8 +218,9 @@ test('a new feedback runs from the server that took it to the database, with no 
     const [main] = dots([item(7)]);
     assert.deepEqual(main, {
         id: '7', from: 'admin', slot: 0, delay: 0,
-        steps: [{ move: true, ms: 900, text: 'Save · 38 ms' }],
-        end: { at: 'db', tone: 'ok', text: 'Saved · 41 ms' }
+        steps: [{ move: true, ms: 900, text: 'Save · 38 ms', tone: 'go' }],
+        end: { at: 'db', tone: 'ok', text: 'Saved · 41 ms' },
+        after: []
     });
     assert.equal(dots([item(8, { server: 'kiosk' })])[0].from, 'kiosk');
 });
@@ -235,7 +236,7 @@ test('a wait is drawn only when it was long enough to matter, slowed down inside
 test('only a save that went through runs to the database', () => {
     const one = (end, save) => dots([item(1, { save, end })])[0];
     const limit = one({ kind: 'person', saved: false, text: 'Daily limit' }, 30);
-    assert.deepEqual(limit.steps, [{ move: false, ms: 450, text: 'Save · 30 ms' }]);
+    assert.deepEqual(limit.steps, [{ move: false, ms: 450, text: 'Save · 30 ms', tone: 'go' }]);
     assert.deepEqual(limit.end, { at: 'server', tone: 'warn', text: 'Daily limit' });
     assert.deepEqual(one({ kind: 'bad', saved: false, text: 'Error' }, null).end, { at: 'server', tone: 'bad', text: 'Error' });
     assert.deepEqual(one({ kind: 'person', saved: null, text: 'Left early' }, 12).steps, []);
@@ -270,8 +271,9 @@ test('a replay from the journey plays one feedback of any age with its real step
     assert.deepEqual(rest, []);
     assert.deepEqual(one, {
         id: '9', from: 'admin', slot: 1, delay: 0, label: 'Replay · 7:42:10 pm',
-        steps: [{ move: false, ms: 960, text: 'Line of saves · 120 ms' }, { move: true, ms: 1200, text: 'Save · 150 ms' }],
-        end: { at: 'db', tone: 'ok', text: 'Saved · 41 ms' }
+        steps: [{ move: false, ms: 960, text: 'Line of saves · 120 ms', tone: 'go' }, { move: true, ms: 1200, text: 'Save · 150 ms', tone: 'go' }],
+        end: { at: 'db', tone: 'ok', text: 'Saved · 41 ms' },
+        after: []
     });
     assert.equal(plan.replay(item(2), {})[0].label, '');
     // asked again while its dot still shows: the same slot, even when another slot is free
@@ -336,5 +338,74 @@ test('events: a new walk plays at once and keeps the beats it already played', (
     const two = plan.events(one.seen, { run: { at: AT2, steps: okSteps() }, checkedAt: AT, checks: healthOf([dev('a', true, 20)]) });
     assert.deepEqual(two.list.map((e) => e.kind + ':' + e.delay), ['path:0']);
     assert.equal(two.seen.beats.a, one.seen.beats.a);
+});
+
+// one feedback with the reply, the email and the walls the journey recorded after the save
+function full(id, { server = 'main', at = NOW - 2000, reply = 3, email = { state: 'sent', text: 'Email sent · 1.4 s' }, walls = [], slow = {} } = {}) {
+    const it = item(id, { server, at });
+    it.stages.push({ ms: reply, text: reply === null ? 'Reply' : 'Reply · ' + reply + ' ms' });
+    it.stages.forEach((s, i) => { if (slow[i]) s.slow = true; });
+    return Object.assign(it, { email, walls });
+}
+
+test('the reply is a step of the chip after the save, and a slow step is drawn amber and says so', () => {
+    const [d] = dots([full(1, { slow: { 2: true } })]);
+    assert.deepEqual(d.steps, [
+        { move: true, ms: 900, text: 'Save · 38 ms · slower than usual', tone: 'warn' },
+        { move: false, ms: 450, text: 'Reply · 3 ms', tone: 'go' }
+    ]);
+    // no reply step when nothing reached the database, or when the reply was not timed
+    assert.equal(dots([full(2, { reply: null })])[0].steps.length, 1);
+    const notSaved = full(3);
+    notSaved.end = { kind: 'person', saved: false, text: 'Daily limit' };
+    assert.deepEqual(dots([notSaved])[0].steps.map((s) => s.text), ['Save · 38 ms']);
+});
+
+test('the email runs along its link only from the admin server, and a failed email never reaches the email part', () => {
+    const leg = (server, email) => dots([full(1, { server, email })])[0].after;
+    assert.deepEqual(leg('main', { state: 'sent', text: 'Email sent · 1.4 s' }),
+        [{ kind: 'email', from: 'admin', via: 'adminEmail', at: 'email', tone: 'go', text: 'Email sent · 1.4 s' }]);
+    assert.deepEqual(leg('kiosk', { state: 'sent', text: 'Email sent · 1.4 s', slow: true }),
+        [{ kind: 'email', from: 'kiosk', via: null, at: 'email', tone: 'warn', text: 'Email sent · 1.4 s · slower than usual' }]);
+    assert.deepEqual(leg('main', { state: 'failed', text: 'Email failed · 2 s' }),
+        [{ kind: 'email', from: 'admin', via: null, at: 'admin', tone: 'bad', text: 'Email failed · 2 s' }]);
+    assert.deepEqual(leg('main', { state: '', text: 'Email' }), []);
+    assert.deepEqual(leg('main', null), []);
+});
+
+test('both walls are one leg after the email, amber when either was slow', () => {
+    const walls = [{ kind: '2d', text: '2D wall · 3.1 s' }, { kind: '3d', text: '3D wall · 4 s', slow: true }];
+    const after = dots([full(1, { walls })])[0].after;
+    assert.deepEqual(after.map((l) => l.kind), ['email', 'wall']);
+    assert.deepEqual(after[1], { kind: 'wall', from: 'admin', tone: 'warn', text: '2D wall · 3.1 s, 3D wall · 4 s · slower than usual' });
+    assert.equal(dots([full(2, { walls: [{ kind: 'side', text: 'x' }, null] })])[0].after.length, 1);
+});
+
+test('a step recorded after the row is drawn once, never on the first load and never for a row not seen before', () => {
+    const bare = (id, at) => full(id, { at, email: { state: '' } });
+    const first = plan.stages(null, [full(1), bare(2, NOW - 1000)]);
+    assert.deepEqual(first.plays, []);
+    assert.deepEqual([...first.seen.get('1')], ['email']);
+    // row 2 gains its email, row 3 is new and already has one
+    const second = plan.stages(first.seen, [full(1), full(2, { at: NOW - 1000 }), full(3)]);
+    assert.deepEqual(second.plays.map((p) => [p.id, p.legs.map((l) => l.kind)]), [['2', ['email']]]);
+    // the same list again draws nothing; a wall time on row 2 draws only the wall
+    assert.deepEqual(plan.stages(second.seen, [full(2, { at: NOW - 1000 })]).plays, []);
+    const third = plan.stages(second.seen, [full(2, { at: NOW - 1000, walls: [{ kind: '3d', text: '3D wall · 2 s' }] })]);
+    assert.deepEqual(third.plays[0].legs.map((l) => l.kind), ['wall']);
+    // at most the newest three rows, oldest first
+    const prev = new Map([1, 2, 3, 4, 5].map((id) => [String(id), new Set()]));
+    const many = plan.stages(prev, [5, 1, 4, 2, 3].map((id) => full(id, { at: NOW - 10000 + id * 1000 })));
+    assert.deepEqual(many.plays.map((p) => p.id), ['3', '4', '5']);
+    assert.deepEqual(plan.stages(null, null).plays, []);
+});
+
+test('the legs play one feedback after another, and wait while that feedback still has a dot', () => {
+    const plays = plan.stages(new Map([['1', new Set()], ['2', new Set()]]),
+        [full(1, { at: NOW - 3000, walls: [{ kind: '2d', text: '2D wall · 1 s' }] }), full(2)]).plays;
+    assert.deepEqual(plan.stageEvents(plays).map((e) => [e.id, e.leg.kind, e.delay]), [['1', 'email', 0], ['1', 'wall', 1200], ['2', 'email', 400]]);
+    assert.deepEqual(plan.stageEvents(plays, { ids: ['2', '', ''] }).map((e) => e.delay), [0, 1200, 2900]);
+    assert.ok(plan.stageEvents(plays).every((e) => e.kind === 'leg'));
+    assert.deepEqual(plan.stageEvents(null), []);
 });
 // <Jun Kai end>

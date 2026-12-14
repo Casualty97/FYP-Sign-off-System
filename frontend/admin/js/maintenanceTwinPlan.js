@@ -152,25 +152,99 @@ const maintenanceTwinPlan = (() => {
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     const END_TONE = { ok: 'ok', person: 'warn', bad: 'bad' };
 
-    // The steps of one dot. item.stages holds the line, the gate and the save, each as { ms, text }, and item.end how it
-    // ended ({ kind, saved, text } from the journey). Only a save that went through runs to the database.
+    // A step the journey judged slower than usual (only known once its usual times were loaded) is drawn amber and says so
+    const SLOW_TEXT = ' · slower than usual';
+    const stepTone = (s) => (s && s.slow ? 'warn' : 'go');
+    const stepText = (s) => (s.slow ? s.text + SLOW_TEXT : s.text);
+
+    // The steps of one dot. item.stages holds the line, the gate, the save and the reply, each as { ms, text, slow }, and
+    // item.end how it ended ({ kind, saved, text } from the journey). Only a save that went through runs to the database.
+    // The reply is only a step of the chip: the twin draws no line back to the tablets, because the server cannot see
+    // the answer arrive there. after holds what came next (the email and the walls) when it was already recorded.
     function dotRun(item) {
         const stages = Array.isArray(item.stages) ? item.stages : [];
         const ms = (s) => (s && Number.isFinite(s.ms) && s.ms >= 0 ? s.ms : null);
         const end = item.end || {};
-        const save = stages[2];
+        const save = stages[2], reply = stages[3];
         const toDb = end.saved === true && ms(save) !== null;
         const steps = [];
-        const wait = (s) => { if (ms(s) !== null && ms(s) >= WAIT_MIN_MS) steps.push({ move: false, ms: clamp(ms(s) * SLOWER, 450, 2000), text: s.text }); };
+        const wait = (s) => { if (ms(s) !== null && ms(s) >= WAIT_MIN_MS) steps.push({ move: false, ms: clamp(ms(s) * SLOWER, 450, 2000), text: stepText(s), tone: stepTone(s) }); };
         stages.slice(0, 2).forEach(wait);
-        if (toDb) steps.push({ move: true, ms: clamp(ms(save) * SLOWER, 900, 2600), text: save.text });
+        if (toDb) steps.push({ move: true, ms: clamp(ms(save) * SLOWER, 900, 2600), text: stepText(save), tone: stepTone(save) });
         else wait(save);
+        if (toDb && ms(reply) !== null) steps.push({ move: false, ms: clamp(ms(reply) * SLOWER, 450, 1200), text: stepText(reply), tone: stepTone(reply) });
+        const from = item.server === 'kiosk' ? 'kiosk' : 'admin';
         return {
             id: String(item.id),
-            from: item.server === 'kiosk' ? 'kiosk' : 'admin',
+            from,
             steps,
-            end: { at: toDb ? 'db' : 'server', tone: END_TONE[end.kind] || 'off', text: end.text || 'Not known' }
+            end: { at: toDb ? 'db' : 'server', tone: END_TONE[end.kind] || 'off', text: end.text || 'Not known' },
+            after: legs(item, null)
         };
+    }
+
+    // What came after the save, as the server recorded it: the thank you email and the wall screens loading the leaf.
+    // item.email is { state: 'sent' | 'failed' | '', text, slow } and item.walls a list of { kind: '2d' | '3d', text,
+    // slow } for the walls that were timed. The email is sent by the server that took the feedback, so a sent email from
+    // the admin server runs along its email link; the kiosk server has no link to the email part, so its email is only a
+    // ring on that part. A failed email never reached the email part, so it is a red ring on the server instead.
+    // A wall leg runs from the database back through the kiosk server to the walls, the way the walls load the leaves.
+    function stageKeys(item) {
+        const keys = new Set();
+        const em = item.email || {};
+        if (em.state === 'sent' || em.state === 'failed') keys.add('email');
+        (Array.isArray(item.walls) ? item.walls : []).forEach((w) => { if (w && (w.kind === '2d' || w.kind === '3d')) keys.add('wall' + w.kind); });
+        return keys;
+    }
+    function legs(item, had) {
+        const seen = had instanceof Set ? had : new Set();
+        const from = item.server === 'kiosk' ? 'kiosk' : 'admin';
+        const out = [];
+        const em = item.email || {};
+        if ((em.state === 'sent' || em.state === 'failed') && !seen.has('email')) {
+            const sent = em.state === 'sent';
+            out.push({ kind: 'email', from, via: sent && from === 'admin' ? 'adminEmail' : null, at: sent ? 'email' : from,
+                tone: sent ? stepTone(em) : 'bad', text: stepText(em) });
+        }
+        const walls = (Array.isArray(item.walls) ? item.walls : []).filter((w) => w && (w.kind === '2d' || w.kind === '3d') && !seen.has('wall' + w.kind));
+        if (walls.length) {
+            // both walls share one link and one part, so they are drawn as one leg
+            out.push({ kind: 'wall', from, tone: walls.some((w) => w.slow) ? 'warn' : 'go', text: walls.map(stepText).join(', ') });
+        }
+        return out;
+    }
+
+    // The email and wall times are written into a row after the row itself, so the page compares each list with the one
+    // before. prev maps each feedback to the steps already seen (null on the first load: everything is only noted, so
+    // a page that opens replays nothing). A row the page has not seen before is only noted too, because its dot already
+    // carries what it has. Returns the new map and, for the newest DOTS rows that gained a step, the legs to draw.
+    function stages(prev, items) {
+        const seen = new Map();
+        const plays = [];
+        (Array.isArray(items) ? items : []).forEach((it) => {
+            if (!it || it.id === null || it.id === undefined) return;
+            const id = String(it.id);
+            seen.set(id, stageKeys(it));
+            if (!(prev instanceof Map) || !prev.has(id)) return;
+            const l = legs(it, prev.get(id));
+            if (l.length) plays.push({ id, receivedAt: it.receivedAt, legs: l });
+        });
+        plays.sort((a, b) => (a.receivedAt || 0) - (b.receivedAt || 0));
+        return { seen, plays: plays.slice(-DOTS) };
+    }
+
+    // the legs as events for the twin's play(): one feedback after another, and the email before the walls. A feedback
+    // whose dot is still running (ids holds the feedback of each dot) waits a little, so its legs come after the dot
+    const LEG_GAP_MS = 1200;
+    const DOT_BUSY_MS = 2500;
+    function stageEvents(plays, { ids = [] } = {}) {
+        const busy = Array.isArray(ids) ? ids : [];
+        const out = [];
+        (Array.isArray(plays) ? plays : []).forEach((p, i) => {
+            const base = i * DOT_GAP_MS + (busy.includes(p.id) ? DOT_BUSY_MS : 0);
+            p.legs.forEach((leg, j) => out.push({ kind: 'leg', id: p.id, leg, delay: base + j * LEG_GAP_MS }));
+        });
+        return out;
     }
 
     // Which slot each new dot takes: a free one first, then the one whose dot started longest ago (that dot ends at
@@ -278,6 +352,6 @@ const maintenanceTwinPlan = (() => {
         return { state: ms > step.p90 && diff >= floor ? 'slow' : 'usual', n, median: step.median, p90: step.p90, diff };
     }
 
-    return { model, ago, signoffs, replay, events, usual, WALL_AWAY_MS };
+    return { model, ago, signoffs, replay, stages, stageEvents, events, usual, WALL_AWAY_MS };
 })();
 // <Jun Kai end>

@@ -22,6 +22,7 @@ const RF_STAGES = [
 
 const rf = {
     traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Set(), fresh: [], loaded: false, failed: false,
+    stageSeen: new Map(), stagePlays: [],
     busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
@@ -124,6 +125,11 @@ function rfTake(data) {
     // a row slides in only when it arrived while the page was watching, never on the first load
     rf.fresh = rf.loaded ? rf.order.filter((id) => !rf.seen.has(id)) : [];
     rf.order.forEach((id) => rf.seen.add(id));
+    // the email and the wall times are added to a row after it was written: each one that came since the last list is
+    // drawn once in the live twin. This is noted on every list, even when the twin cannot draw, so nothing piles up
+    const st = maintenanceTwinPlan.stages(rf.loaded ? rf.stageSeen : null, rf.order.map((id) => rfDotItem(traces.get(id))));
+    rf.stageSeen = st.seen;
+    rf.stagePlays = st.plays;
     rf.loaded = true;
     if (rf.openId && traces.has(rf.openId)) rf.openTrace = traces.get(rf.openId);
 }
@@ -142,20 +148,32 @@ function rfRow(t) {
 }
 
 // the new feedback as plain data for the live twin's dots (maintenanceTwinPlan.signoffs picks and times them): the
-// server that took it, when it arrived, the line, the gate and the save with their real times, and how it ended
+// server that took it, when it arrived, the line, the gate, the save and the reply with their real times, how it
+// ended, and the email and the walls when they were recorded. A step is marked slow only when its usual times are
+// already loaded (the journey of that feedback was opened), so a live dot never waits for them
 function rfDotItems(ids) {
     return ids.map((id) => rf.traces.get(id)).filter(Boolean).map(rfDotItem);
 }
 
 function rfDotItem(t) {
-    const o = rfOutcome(t), total = rfTotal(t);
+    const o = rfOutcome(t), total = rfTotal(t), id = String(t.id);
+    const slow = (key, ms) => { const j = rfUsual(id, t, key, ms); return !!j && j.state === 'slow'; };
+    const timed = (text, ms) => (ms === null ? text : text + ' · ' + rfDur(ms));
+    const emailMs = rfMs(t.email_ms);
+    const email = t.email_state === 'sent' ? { state: 'sent', text: timed('Email sent', emailMs), slow: slow('email', emailMs) }
+        : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '' };
+    const walls = ['2d', '3d'].map((kind) => {
+        const ms = rfMs(t['wall' + kind + '_ms']);
+        return ms === null ? null : { kind, text: timed('Leaf on the ' + kind.toUpperCase() + ' wall', ms), slow: slow('wall' + kind, ms) };
+    }).filter(Boolean);
     return {
-        id: String(t.id), server: t.server, receivedAt: miMs(t.received_at),
-        stages: RF_STAGES.slice(0, 3).map(([, field, name]) => {
+        id, server: t.server, receivedAt: miMs(t.received_at),
+        stages: RF_STAGES.map(([key, field, name]) => {
             const ms = rfMs(t[field]);
-            return { ms, text: ms === null ? name : name + ' · ' + rfDur(ms) };
+            return { ms, text: timed(name, ms), slow: slow(key, ms) };
         }),
-        end: { kind: o.kind, saved: o.saved, text: o.saved === true && total !== null ? o.pill + ' · ' + rfDur(total) : o.pill }
+        end: { kind: o.kind, saved: o.saved, text: o.saved === true && total !== null ? o.pill + ' · ' + rfDur(total) : o.pill },
+        email, walls
     };
 }
 
@@ -182,6 +200,8 @@ function rfPaint() {
     // each new feedback also runs as a dot in the live twin, and a click on its chip opens the same journey
     if (rf.fresh.length && typeof mtTwinSignoffs === 'function') mtTwinSignoffs(rfDotItems(rf.fresh));
     rf.fresh = [];
+    if (rf.stagePlays.length && typeof mtTwinStages === 'function') mtTwinStages(rf.stagePlays);
+    rf.stagePlays = [];
     rfPaintSheet();
 }
 
