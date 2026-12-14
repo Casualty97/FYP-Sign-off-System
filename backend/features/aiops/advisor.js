@@ -55,24 +55,27 @@ function historyOf(report) {
         return { ...out, note: `Too little history to look for patterns yet (it needs ${need.episodes} incidents and ${need.normal} normal moments).` };
     }
     const share = (part) => (part ? `${part.yes} of ${part.yes + part.no}` : 'not counted');
-    out.patterns = (Array.isArray(report.factors) ? report.factors : []).filter((f) => f && f.finding).slice(0, MAX.causes).map((f) => ({
+    // only a condition seen more often before these incidents that was there at this one too may be a possible cause.
+    // A less often one, one that was missing here and one not recorded here are only counted
+    const found = (Array.isArray(report.factors) ? report.factors : []).filter((f) => f && f.finding);
+    const fits = found.filter((f) => f.more !== false && f.here === true);
+    out.patterns = fits.slice(0, MAX.causes).map((f) => ({
         condition: cut(f.text, MAX.text),
-        seen: f.more === false ? 'less often before these incidents than at normal moments' : 'more often before these incidents than at normal moments',
         beforeIncidents: share(f.all && f.all.incidents),
-        atNormalMoments: share(f.all && f.all.normal),
-        atThisIncident: f.here === null || f.here === undefined ? 'not recorded' : f.here === f.more ? 'yes' : 'no'
+        atNormalMoments: share(f.all && f.all.normal)
     }));
+    out.otherPatterns = found.length - fits.length;
     return out;
 }
 
 // the rules for the history part of the prompt; only sent when there is a history check
 const HISTORY_RULES = [
-    'history: what the recorded history shows about incidents of this kind. It was counted, not guessed. A pattern means a',
-    'condition came before these incidents more (or less) often than at normal moments, in both the older and the newer part',
-    'of the history. It does not prove that the condition causes the incident. A pattern whose atThisIncident is "yes" may be',
-    'given as a possible cause, with its two counts (for example "seen before 11 of 18 incidents, against 88 of 2747 normal',
-    'moments"). Never give a pattern whose atThisIncident is "no" or "not recorded" as a cause. When checked is not "findings",',
-    'do not claim the history shows a cause.'
+    'history: what the recorded history shows about incidents of this kind. It was counted, not guessed. Each entry in',
+    'history.patterns is a condition that came before these incidents more often than at normal moments, in both the older',
+    'and the newer part of the history, and that was there at this incident too. It does not prove that the condition causes',
+    'the incident. You may give it as a possible cause, with its two counts (for example "seen before 11 of 18 incidents,',
+    'against 88 of 2747 normal moments"). Never name any other condition from the history as a cause. When checked is not',
+    '"findings" or history.patterns is empty, do not claim the history shows a cause.'
 ];
 
 // What the model is told: who it helps, the answer shape, the step list, and the incident as JSON. Only the
@@ -138,15 +141,16 @@ function parseAdvice(raw) {
     return { summary, causes, action, why: typeof data.why === 'string' ? data.why.trim().slice(0, MAX.why) : '' };
 }
 
-// The rule-based advice with the history patterns that were there at this incident put first, as possible causes
-// with both counts. A pattern that was not there, or not recorded, is left out
+// The rule-based advice with the history's possible causes put first, with both counts (historyOf keeps only the
+// conditions seen more often before these incidents that were there at this one)
 function withHistory(advice, history) {
-    const fits = history && Array.isArray(history.patterns) ? history.patterns.filter((p) => p.atThisIncident === 'yes') : [];
+    const fits = history && Array.isArray(history.patterns) ? history.patterns : [];
     if (!fits.length) return advice;
-    const causes = fits.map((p) => ({
-        cause: cut(`${p.condition}: seen ${p.seen.startsWith('less') ? 'less' : 'more'} often before incidents like this (${p.beforeIncidents} incidents, against ${p.atNormalMoments} normal moments). A pattern, not proof`, MAX.cause),
-        likelihood: 'medium'
-    }));
+    // the condition is cut, never the counts or "a pattern, not proof"
+    const causes = fits.map((p) => {
+        const tail = `: seen more often before incidents like this (${p.beforeIncidents} incidents, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
+        return { cause: cut(p.condition, Math.max(20, MAX.cause - tail.length)) + tail, likelihood: 'medium' };
+    });
     return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
 }
 
