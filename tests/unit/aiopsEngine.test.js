@@ -45,6 +45,7 @@ function setup(world = {}, overrides = {}, from = START) {
                 return callback(null, w.devices);
             }
             if (w.samplesError) return callback(new Error(w.samplesError));
+            if (w.samples && /INTERVAL 1 DAY ORDER BY/.test(sql)) return callback(null, w.samples(t)); // the last 24 h of samples
             return callback(null, []); // no hardware samples: the hardware detectors report "no data"
         }
     };
@@ -487,6 +488,35 @@ test('a broken put back record is never written and never stops the checks, and 
         assert.equal(putBacksOf(s).pending(), false);
         assert.equal(JSON.parse(fs.readFileSync(s.putBacksFile, 'utf8')).records.length, 1, 'the broken one is left, capped by the installer');
         assert.equal(s.runner.getStatus().lastError, null);
+    } finally { s.cleanup(); }
+});
+
+test('a CPU spike keeps the busiest programmes of that moment on its incident, like the processes route lists them', async () => {
+    const reads = [];
+    // a quiet day at about 10 % CPU, then the last 6 minutes at 95 %
+    const samples = (now) => Array.from({ length: 24 * 60 + 1 }, (_, i) => {
+        const back = 24 * 60 - i;
+        return { t: now - back * MINUTE, cpu: back <= 5 ? 95 : 10 + (back % 3), memory: 40, gpu: 0, disk: 50 };
+    });
+    const s = setup({ samples }, {
+        programmes: async (by) => {
+            reads.push(by);
+            return [{ name: 'Ollama', cpu: 60, memoryMb: 900, keep: 'Local AI model' }, { name: 'Busy app', cpu: 30, memoryMb: 200 }];
+        },
+        localAiOn: () => false
+    });
+    try {
+        await s.minutes(16); // the hardware detectors wait 15 minutes after a start
+        await new Promise((resolve) => setImmediate(resolve)); // the programmes are saved without holding up the check
+        const spike = (await s.store.list()).find((i) => i.detector === 'spike' && i.subject === 'cpu');
+        assert.ok(spike, 'the CPU spike opened an incident');
+        assert.deepEqual(reads, ['cpu'], 'read once, by CPU, for the one new incident');
+        const kept = (await s.store.events(spike.id)).filter((e) => e.type === 'programmes');
+        assert.equal(kept.length, 1);
+        assert.deepEqual(kept[0].detail, {
+            by: 'cpu',
+            programmes: [{ name: 'Ollama', cpu: 60, memoryMb: 900 }, { name: 'Busy app', cpu: 30, memoryMb: 200 }]
+        }, 'with the Local AI models switch off, Ollama is not marked as one to keep');
     } finally { s.cleanup(); }
 });
 // <Jun Kai end>

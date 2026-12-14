@@ -26,8 +26,8 @@ const anomaly = (over = {}) => {
     };
 };
 
-// an engine on the memory store with a clock the test moves and anomalies the test plants
-function setup(overrides = {}) {
+// an engine on the memory store with a clock the test moves and anomalies the test plants; more: other createEngine options
+function setup(overrides = {}, more = {}) {
     let t = START;
     const settings = { enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10, ...overrides };
     const store = incidents.memoryStore();
@@ -46,7 +46,8 @@ function setup(overrides = {}) {
             assert.equal(current, settings, 'detect gets the settings of this tick');
             return { anomalies: planted, states: { spike: 'ok' }, notes: { spike: 'fine' }, ...extra };
         },
-        audit: (action, by, id) => audits.push({ action, by, id })
+        audit: (action, by, id) => audits.push({ action, by, id }),
+        ...more
     });
     return {
         engine, store, settings, calls, audits,
@@ -202,6 +203,57 @@ test('an anomaly back within the cooldown reopens the same incident and keeps th
     const events = await store.events(incident.id);
     assert.deepEqual([events.at(-1).type, events.at(-1).detail], ['reopened', { severity: 'critical', title: 'CPU far above the last 24 hours' }]);
     assert.equal((await store.list({ status: 'resolved' })).length, 0);
+});
+
+test('onOpen runs once for each new or reopened incident, never for a merge, and the check does not wait for it', async () => {
+    const calls = [];
+    let release;
+    const waiting = new Promise((resolve) => { release = resolve; });
+    const { engine, store, plant, advance } = setup({}, { onOpen: (id, found, when) => { calls.push([id, found.fingerprint, when]); return waiting; } });
+    plant(anomaly());
+    const first = await engine.tick();
+    assert.equal(first.opened, 1, 'the tick finished while onOpen was still waiting');
+    const [incident] = await store.list();
+    assert.deepEqual(calls, [[incident.id, 'spike:cpu:-', at(0)]]);
+
+    advance(MINUTE);
+    await engine.tick();
+    assert.equal(calls.length, 1, 'a merge is not an opening');
+
+    plant();
+    advance(10 * MINUTE);
+    await engine.tick();
+    advance(5 * MINUTE);
+    plant(anomaly());
+    await engine.tick();
+    assert.deepEqual(calls[1], [incident.id, 'spike:cpu:-', at(16 * MINUTE)], 'a reopened incident passes its own id');
+    release();
+});
+
+test('an onOpen that fails or throws is logged and never stops the check', async () => {
+    const warned = [];
+    const original = console.warn;
+    console.warn = (line) => warned.push(String(line));
+    try {
+        let n = 0;
+        const { engine, store, plant } = setup({}, {
+            onOpen: () => {
+                n++;
+                if (n === 1) throw new Error('reader broke');
+                return Promise.reject(new Error('store broke'));
+            }
+        });
+        plant(anomaly(), anomaly({ detector: 'drift', kind: 'rising', subject: 'memory' }));
+        const result = await engine.tick();
+        assert.equal(result.opened, 2);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal((await store.list()).length, 2);
+        assert.equal(warned.length, 2);
+        assert.match(warned[0], /after opening incident \d+: reader broke/);
+        assert.match(warned[1], /after opening incident \d+: store broke/);
+    } finally {
+        console.warn = original;
+    }
 });
 
 test('the incident shows the worst state seen: a higher value or severity replaces the text, a lower one does not', async () => {
