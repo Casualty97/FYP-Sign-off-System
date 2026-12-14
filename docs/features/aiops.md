@@ -103,11 +103,12 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   steps copied into the causes are dropped, texts cut to size). A test incident gets real advice for its kind, but its
   answer never becomes an example for a real incident.
 - Since 14 Dec 2026 it also gets the incident file's history check (maintenance/investigation.js, the same counts as the
-  "What came before incidents like this" section): the conditions that passed the frozen rules, each with its two
-  counts and whether it was there at this incident. The prompt says a pattern does not prove a cause, that only a
-  pattern that was there may be named as a possible cause with both counts, and that no cause may be claimed from the
-  history when the check found nothing or had too little history. The rule-based advice puts those patterns first, as
-  "a pattern, not proof", with likelihood medium. The advice records `historyChecked`. When the check cannot be read,
+  "What came before incidents like this" section). Only a condition that passed the frozen rules, came before these
+  incidents more often than at normal moments and was there at this incident is sent, with its two counts. The others
+  (less often, missing here or not recorded here) are only counted, so the model never sees them as causes. The prompt
+  says a pattern does not prove a cause and that no cause may be claimed from the history when the check found nothing
+  or had too little history. The rule-based advice puts the sent patterns first, as "a pattern, not proof", with
+  likelihood medium; a long condition is cut, never its counts. The advice records `historyChecked`. When the check cannot be read,
   the advice is given without it and one warning line is logged.
 - When Ollama is off, slow (120 s) or answers in the wrong shape, rule-based advice per detector is given instead and
   marked as such.
