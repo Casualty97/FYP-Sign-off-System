@@ -23,7 +23,8 @@ const RF_STAGES = [
 const rf = {
     traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Set(), fresh: [], loaded: false, failed: false,
     busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
-    openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false
+    openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
+    usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
 };
 
 // a time in whole ms, or null when it was not recorded
@@ -203,8 +204,50 @@ function rfOpen(id) {
     rf.openTrace = t;
     rf.leaving = false;
     rf.replay = null;
+    rfLoadUsual(id, t);
     rfPaintSheet();
     if (!dialog.open) dialog.showModal();
+}
+
+// the usual time of each step, from the submissions in the 30 days before this one. Fetched once per submission: the
+// past does not change, apart from old rows leaving the 30 days
+async function rfLoadUsual(id, t) {
+    const had = rf.usual.get(id);
+    if (had && had.state !== 'failed') return;
+    rf.usual.set(id, { state: 'loading' });
+    let next;
+    try {
+        const before = t.received_at ? '?before=' + encodeURIComponent(t.received_at) : '';
+        next = { state: 'ok', data: await incidentsFetch('/api/admin/twin/usual' + before) };
+    } catch {
+        next = { state: 'failed' };
+    }
+    rf.usual.set(id, next);
+    if (rf.openId === id) rfPaintSheet();
+}
+
+// which steps of this submission can be compared with the usual time: the same rule as the server's (usualTimes.js)
+function rfJudged(key, t) {
+    if (key === 'save') return t.outcome === 'saved' || (t.outcome === 'client_gone' && t.feedback_id !== null && t.feedback_id !== undefined);
+    if (key === 'reply') return t.outcome === 'saved';
+    if (key === 'email') return t.email_state === 'sent';
+    return true;
+}
+
+// this step against its usual time, or null when there is nothing to say (still loading, not judged, no time)
+function rfUsual(id, t, key, ms) {
+    const u = rf.usual.get(id);
+    if (!u || u.state !== 'ok' || !rfJudged(key, t) || ms === null) return null;
+    const steps = u.data && u.data.steps ? u.data.steps : {};
+    const min = Number.isFinite(u.data.min) ? u.data.min : 20;
+    return maintenanceTwinPlan.usual(ms, steps[key], min);
+}
+
+// "Usually 12 ms, and 9 in 10 took 30 ms or less." with how much longer this one took when it was slower than usual
+function rfUsualText(j) {
+    if (!j || (j.state !== 'usual' && j.state !== 'slow')) return '';
+    return 'Usually ' + rfDur(j.median) + ', and 9 in 10 took ' + rfDur(j.p90) + ' or less.'
+        + (j.state === 'slow' ? ' This one took ' + rfDur(j.diff) + ' longer than usual.' : '');
 }
 
 function rfClose() {
@@ -285,7 +328,9 @@ function rfServer(t, total) {
     }));
     const sum = steps.reduce((n, s) => n + (s.ms || 0), 0);
     const timed = steps.filter((s) => s.ms !== null);
-    const slow = timed.length > 1 && sum > 0 ? timed.reduce((a, b) => (b.ms > a.ms ? b : a)) : null;
+    // the longest step is only a fact about this submission: a step can be the longest and still quite usual
+    const longest = timed.length > 1 && sum > 0 ? timed.reduce((a, b) => (b.ms > a.ms ? b : a)) : null;
+    steps.forEach((s) => { s.usual = rfUsual(rf.openId, t, s.key, s.ms); });
     let at = 0;
     const rows = steps.map((s) => {
         let bar = '';
@@ -294,8 +339,12 @@ function rfServer(t, total) {
             bar = '<u style="left:' + left.toFixed(2) + '%;width:' + width.toFixed(2) + '%"></u>';
             at += s.ms;
         }
-        return '<li data-k="' + s.key + '">'
-            + '<span class="rf-fall-name">' + miEsc(s.name) + (s === slow ? '<em>slowest</em>' : '') + '<small>' + miEsc(s.hint) + '</small></span>'
+        const slow = s.usual && s.usual.state === 'slow';
+        const usual = rfUsualText(s.usual);
+        return '<li data-k="' + s.key + '"' + (slow ? ' data-usual="slow"' : '') + '>'
+            + '<span class="rf-fall-name">' + miEsc(s.name) + (s === longest ? '<em>longest</em>' : '')
+            + (slow ? '<em class="rf-slow">slower than usual</em>' : '') + '<small>' + miEsc(s.hint) + '</small>'
+            + (usual ? '<small class="rf-usual">' + miEsc(usual) + '</small>' : '') + '</span>'
             + '<span class="rf-fall-track">' + bar + '</span>'
             + (s.ms !== null ? '<b>' + miEsc(rfDur(s.ms)) + '</b>' : '<b class="is-none">' + miEsc(s.none) + '</b>') + '</li>';
     }).join('');
@@ -306,13 +355,35 @@ function rfServer(t, total) {
         lines.push('<p class="mt-soft">' + (behind === 0 ? 'No other save was ahead of it in the line.'
             : behind === 1 ? '1 save was ahead of it in the line.' : behind + ' saves were ahead of it in the line.') + '</p>');
     }
+    lines.push(rfUsualNote(steps));
     return '<section class="mt-fsec"><h4><i>1</i>On the server</h4><ol class="rf-fall">' + rows + '</ol>' + lines.join('') + '</section>';
+}
+
+// one line under the four steps when the usual times are missing: still loading, not loaded, or too few earlier
+// submissions. With too few for every step it says so once, instead of on each row
+function rfUsualNote(steps) {
+    const u = rf.usual.get(rf.openId);
+    if (!u || u.state === 'loading') return '';
+    if (u.state === 'failed') return '<p class="mt-soft rf-usual-note">The usual time of each step could not be loaded.</p>';
+    const judged = steps.map((s) => s.usual).filter(Boolean);
+    const few = judged.filter((j) => j.state === 'few');
+    if (!few.length) return '';
+    const min = few[0].min, n = Math.max(...few.map((j) => j.n));
+    const which = few.length === judged.length ? 'each step' : few.length === 1 ? 'one step' : few.length + ' steps';
+    return '<p class="mt-soft rf-usual-note">The usual time of ' + which + ' shows once ' + min + ' earlier feedback submissions'
+        + ' have been timed in the 30 days before this one. So far: ' + n + '.</p>';
 }
 
 // section 2: the visitor's screen, the thank you email and the two walls
 function rfNext(t, o) {
     const items = [];
-    const add = ([cls, label, text]) => items.push('<li' + (cls ? ' class="' + cls + '"' : '') + '><i></i><em>' + miEsc(label) + '</em><span>' + miEsc(text) + '</span></li>');
+    // a fourth item is the step against its usual time: its line goes under the text, with a tag when it was slower
+    const add = ([cls, label, text, j]) => {
+        const slow = j && j.state === 'slow', usual = rfUsualText(j);
+        items.push('<li' + (cls ? ' class="' + cls + '"' : '') + (slow ? ' data-usual="slow"' : '') + '><i></i><em>' + miEsc(label) + '</em><span>'
+            + miEsc(text) + (slow ? '<b class="rf-slow">slower than usual</b>' : '') + (usual ? '<small class="rf-usual">' + miEsc(usual) + '</small>' : '')
+            + '</span></li>');
+    };
     const screen = {
         saved: ['', 'Was told the feedback was saved.'],
         client_gone: ['is-wait', 'Left before the answer came back.'],
@@ -341,7 +412,7 @@ function rfNext(t, o) {
 // It is also empty for the few seconds the email is still being sent
 function rfEmail(t, since, saved) {
     const ms = rfMs(t.email_ms);
-    if (t.email_state === 'sent') return ['', 'Email', 'The thank you email was sent' + (ms !== null ? ' in ' + rfDur(ms) : '') + '.'];
+    if (t.email_state === 'sent') return ['', 'Email', 'The thank you email was sent' + (ms !== null ? ' in ' + rfDur(ms) : '') + '.', rfUsual(rf.openId, t, 'email', ms)];
     if (t.email_state === 'failed') return ['is-bad', 'Email', 'The thank you email could not be sent' + (ms !== null ? ' (' + rfDur(ms) + ' spent trying)' : '') + '.'];
     if (since < RF_EMAIL_WAIT_MS) return ['is-wait', 'Email', 'No thank you email recorded yet.'];
     if (!saved) return ['is-none', 'Email', 'No thank you email recorded.'];
@@ -353,7 +424,7 @@ function rfEmail(t, since, saved) {
 function rfWall(t, kind, since) {
     const name = kind === '2d' ? '2D wall' : '3D wall';
     const ms = rfMs(t['wall' + kind + '_ms']);
-    if (ms !== null) return ['', name, 'The ' + name + ' loaded it ' + rfDur(ms) + ' after the save.'];
+    if (ms !== null) return ['', name, 'The ' + name + ' loaded it ' + rfDur(ms) + ' after the save.', rfUsual(rf.openId, t, 'wall' + kind, ms)];
     const other = rf.display && rf.display !== kind ? ' The walls are set to show the ' + rf.display.toUpperCase() + ' tree.' : '';
     const screen = rf.walls[kind];
     if (!screen) return ['is-none', name, 'No ' + name + ' screen has been seen yet.' + other];

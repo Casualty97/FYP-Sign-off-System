@@ -261,6 +261,23 @@ const maintenanceTwinPlan = (() => {
         return { seen: next, list };
     }
 
-    return { model, ago, signoffs, replay, events, WALL_AWAY_MS };
+    // One step of one submission against the same step of the submissions before it (GET /api/admin/twin/usual).
+    // step is { n, median, p90, floor } for that step and min the past times needed. The answer's state:
+    //   'none'  the step has no time
+    //   'few'   fewer than min past times, so what is usual is not known yet
+    //   'slow'  slower than 9 in 10 of the past times AND at least floor ms over the median
+    //   'usual' anything else
+    // diff is ms over (or under, below 0) the median. The longest step is not judged here: it can be quite usual.
+    function usual(ms, step, min) {
+        if (!Number.isFinite(ms) || ms < 0) return { state: 'none' };
+        const n = step && Number.isFinite(step.n) ? step.n : 0;
+        const known = step && n >= min && Number.isFinite(step.median) && Number.isFinite(step.p90);
+        if (!known) return { state: 'few', n, min };
+        const diff = ms - step.median;
+        const floor = Number.isFinite(step.floor) ? step.floor : 0;
+        return { state: ms > step.p90 && diff >= floor ? 'slow' : 'usual', n, median: step.median, p90: step.p90, diff };
+    }
+
+    return { model, ago, signoffs, replay, events, usual, WALL_AWAY_MS };
 })();
 // <Jun Kai end>

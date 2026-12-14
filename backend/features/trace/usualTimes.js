@@ -1,0 +1,92 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// The usual time of each step of a feedback submission, so the journey sheet on Maintenance and Diagnostics can say
+// whether one step of one submission was slower than usual, instead of only which step took longest. Each step is
+// compared with the same step of the submissions before it: the 30 days that submission_traces keeps, newest
+// MAX_ROWS rows. For each step it gives how many past times there are, the median (half took less) and the 90th
+// percentile (9 in 10 took less). Below MIN_TIMES past times nothing is worked out, because a few submissions do not
+// show what is usual. The page decides "slower than usual" from these numbers (maintenanceTwinPlan.usual).
+const DAYS = 30;           // the same 30 days submissionTrace keeps (traceStore.js KEEP_DAYS)
+const MAX_ROWS = 2000;     // the newest rows only, so one request never reads a very busy month in full
+const MIN_TIMES = 20;      // fewer past times than this: the usual time is not known yet
+const CACHE_MS = 60000;    // the answer for "now" is reused this long
+
+// Each step, which past submissions it is compared with, and how much longer than the median a time must be before it
+// can count as slower than usual. Without that floor a quiet server, where the line and the gate take 0 to 2 ms,
+// would call a 3 ms wait slower than usual.
+//   line, gate: every submission waited in the line and at the gate, whatever happened after.
+//   save, reply: only submissions whose save went through. A daily limit stop only checks the limit, and an error
+//     stops part way, so their times are not saves. A visitor's screen that left first got no reply.
+//   email: only thank you emails that were sent. walls: only submissions a wall screen timed.
+const STEPS = {
+    line: { floor: 25, take: (r) => r.line_ms },
+    gate: { floor: 25, take: (r) => r.gate_ms },
+    save: { floor: 25, take: (r) => (saved(r) ? r.save_ms : null) },
+    reply: { floor: 25, take: (r) => (r.outcome === 'saved' ? r.reply_ms : null) },
+    email: { floor: 1000, take: (r) => (r.email_state === 'sent' ? r.email_ms : null) },
+    wall2d: { floor: 2000, take: (r) => r.wall2d_ms },
+    wall3d: { floor: 2000, take: (r) => r.wall3d_ms }
+};
+// the save went through: saved, or the visitor's screen left after the feedback got its id
+function saved(r) {
+    return r.outcome === 'saved' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
+}
+
+// The submissions that arrived in the 30 days before the time asked for, newest first. A wall time is counted from
+// the save's commit, as on the journey sheet (twinFeed.js LIST_SQL).
+const PAST_SQL = `SELECT feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, email_state, email_ms,
+    TIMESTAMPDIFF(MICROSECOND, committed_at, wall2d_at) DIV 1000 AS wall2d_ms,
+    TIMESTAMPDIFF(MICROSECOND, committed_at, wall3d_at) DIV 1000 AS wall3d_ms
+    FROM submission_traces
+    WHERE received_at IS NOT NULL AND received_at < ? AND received_at >= ? - INTERVAL ${DAYS} DAY
+    ORDER BY received_at DESC, id DESC LIMIT ${MAX_ROWS}`;
+
+const query = async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0];
+
+// a time in whole ms, or null when it was not recorded. A wall screen can load the leaf a moment before the save's
+// commit time is written, so a time below 0 counts as 0, as on the journey sheet.
+function wholeMs(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
+}
+
+// The nearest rank percentile: the smallest time that at least share of the times are equal to or below. sorted is
+// in ascending order and not empty. The median is the 50th: with an even count it is the lower of the middle two.
+function percentile(sorted, share) {
+    return sorted[Math.max(0, Math.ceil(share * sorted.length) - 1)];
+}
+
+// rows: the past submissions. For each step: n past times, and median and p90 in ms once n reaches MIN_TIMES (null
+// before that), and the floor for that step.
+function summarise(rows) {
+    const steps = {};
+    for (const [key, step] of Object.entries(STEPS)) {
+        const times = (Array.isArray(rows) ? rows : []).map((r) => wholeMs(step.take(r))).filter((ms) => ms !== null).sort((a, b) => a - b);
+        const known = times.length >= MIN_TIMES;
+        steps[key] = { n: times.length, median: known ? percentile(times, 0.5) : null, p90: known ? percentile(times, 0.9) : null, floor: step.floor };
+    }
+    return steps;
+}
+
+// The time asked for: an ISO time no later than now, or now when it is missing, not a time, or in the future
+function beforeTime(asked, now) {
+    const ms = typeof asked === 'string' && asked.length <= 40 ? Date.parse(asked) : NaN;
+    return Number.isFinite(ms) && ms <= now ? new Date(ms) : new Date(now);
+}
+
+let cached = null;
+// The usual times before the time asked for. run and now are swapped in by the tests.
+async function usualTimes(asked, { run = query, now = Date.now } = {}) {
+    const at = now();
+    const before = beforeTime(asked, at);
+    const forNow = before.getTime() === at;
+    if (forNow && cached && at - cached.at < CACHE_MS && run === query) return cached.answer;
+    const rows = await run(PAST_SQL, [before, before]);
+    const answer = { before: before.toISOString(), days: DAYS, min: MIN_TIMES, steps: summarise(rows) };
+    if (forNow && run === query) cached = { at, answer };
+    return answer;
+}
+
+module.exports = { usualTimes, summarise, percentile, beforeTime, STEPS, DAYS, MIN_TIMES, MAX_ROWS };
+// <Jun Kai end>
