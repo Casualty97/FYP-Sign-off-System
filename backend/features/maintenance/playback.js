@@ -1,8 +1,9 @@
 // Owner: Role 3, Jun Kai.
 // What the playback of the live twin can show for a past stretch of time (GET /api/admin/maintenance/playback): the
 // saved System Health rows (health_check_results), the saved visitor path check walks (maintenance_checks), the
-// incidents that were open in that time, the saved server PC readings (hardware_samples) and the feedback submissions
-// received in it (submission_traces). The page works out the state at each moment (maintenancePlayback.js). Times go
+// incidents that were open in that time, the saved server PC readings (hardware_samples), the feedback submissions
+// received in it (submission_traces) and the snapshots of the tablets, wall screens and opening state
+// (maintenance_snapshots, from migration 018). The page works out the state at each moment (maintenancePlayback.js). Times go
 // out as epoch milliseconds, the same as the System Health strip (health/history.js).
 // <Jun Kai start>
 const db = () => require('../../core/db');
@@ -22,6 +23,10 @@ const MAX_WALKS = 2000;
 const MAX_INCIDENTS = 500;
 // the server PC readings (hardware_samples) go out as one average a minute, so a day is at most 1,440 rows
 const MAX_LOAD = 1600;
+// a snapshot is taken every health round (once a minute by default), so a day and the lead are about 1,530 rows
+const MAX_SNAPS = 2000;
+// the twin has three tablet stands, and the saved list puts the online tablets first, so the first three are enough
+const STANDS = 3;
 
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 const ms = (v) => (v === null || v === undefined ? null : Math.round(Number(v)));
@@ -45,9 +50,38 @@ const stepsOf = (text) => String(text || '').split(',').map((pair) => {
     return key ? { key, state: state || 'unknown' } : null;
 }).filter(Boolean);
 
+// JSON text from a column, or null when it is missing or cannot be read
+function parse(text) {
+    if (text === null || text === undefined) return null;
+    try { return JSON.parse(text); } catch { return null; }
+}
+
+// a maintenance_snapshots row for the page. A part that was not read stays null, so the page can say "Not recorded
+// then" instead of "none"
+function snapOf(r) {
+    const list = parse(r.tablets), walls = parse(r.walls);
+    const known = r.tablets_known === null || r.tablets_known === undefined ? null : Number(r.tablets_known);
+    return {
+        t: ms(r.t),
+        tablets: Array.isArray(list) && Number.isFinite(known) ? { online: Number(r.tablets_online) || 0, known, stands: list.slice(0, STANDS) } : null,
+        open: r.meant_open === null || r.meant_open === undefined ? null : Number(r.meant_open) === 1,
+        closedBy: r.closed_by || null,
+        opensAt: ms(r.opens),
+        display: r.display === '2d' || r.display === '3d' ? r.display : '',
+        walls: walls && typeof walls === 'object' && !Array.isArray(walls) ? walls : null
+    };
+}
+
+// the saved reason of each step (step_detail, from migration 018) added to the steps of a walk
+function withReasons(steps, detail) {
+    const reasons = {};
+    (Array.isArray(detail) ? detail : []).forEach((d) => { if (d && d.key) reasons[d.key] = d.summary || ''; });
+    return steps.map((s) => (reasons[s.key] ? { ...s, summary: reasons[s.key] } : s));
+}
+
 // journeys is swapped in by the tests
 async function load(from, to, { journeys = twinFeed.between } = {}) {
-    const [health, walks, incidents, load, traces] = await Promise.all([
+    const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
         all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
         all('SELECT id, fingerprint, detector, kind, subject, severity, title, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) ORDER BY opened_at DESC LIMIT ?', [new Date(to), new Date(from), MAX_INCIDENTS]),
@@ -55,8 +89,13 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
         all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null),
         // the feedback received in the stretch, read on the twin feed's own small pool; null when it cannot be read, so
         // the page can tell "none received" from "not known"
-        Promise.resolve().then(() => journeys(from, to)).catch(() => null)
+        Promise.resolve().then(() => journeys(from, to)).catch(() => null),
+        // the snapshots and the step reasons only exist after migration 018: before it, or when they cannot be read,
+        // the page keeps saying "Not recorded then" for those parts and the rest still plays
+        all('SELECT UNIX_TIMESTAMP(taken_at) * 1000 AS t, tablets_online, tablets_known, tablets, meant_open, closed_by, UNIX_TIMESTAMP(opens_at) * 1000 AS opens, display, walls FROM maintenance_snapshots WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS]).catch(() => null),
+        all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
     ]);
+    const detailAt = new Map((reasons || []).map((r) => [ms(r.t), parse(r.step_detail)]));
     const fb = traces === null ? null : traces.map((r) => ({ ...r, t: r.received_at ? new Date(r.received_at).getTime() : null }))
         .filter((r) => Number.isFinite(r.t));
     // a stretch with more feedback than the read keeps is cut at the last one read, so the page can say so after it
@@ -65,7 +104,8 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
         from,
         to,
         health: health.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' })),
-        walks: walks.map((r) => ({ t: ms(r.t), state: r.state, trigger: r.run_trigger, steps: stepsOf(r.steps) })),
+        walks: walks.map((r) => ({ t: ms(r.t), state: r.state, trigger: r.run_trigger, steps: withReasons(stepsOf(r.steps), detailAt.get(ms(r.t))) })),
+        snaps: snaps === null ? null : snaps.map(snapOf),
         incidents: incidents.filter((r) => !isTest(r)).map((r) => ({
             id: r.id, detector: r.detector, kind: r.kind, subject: r.subject, severity: r.severity, title: r.title,
             openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t)
@@ -77,5 +117,5 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
     };
 }
 
-module.exports = { span, load, stepsOf, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
+module.exports = { span, load, stepsOf, snapOf, withReasons, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
 // <Jun Kai end>

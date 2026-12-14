@@ -194,4 +194,101 @@ test('the playback answer carries the feedback of the stretch, or null when it c
         if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
     }
 });
+// a snapshot as playback.js sends it (maintenance_snapshots, migration 018)
+const snapAt = (t, extra = {}) => Object.assign({ t, tablets: null, open: null, closedBy: null, opensAt: null, display: '', walls: null }, extra);
+const tab = (name, online, lastSeen, battery = null, charging = null) => ({ name, online, lastSeen: new Date(lastSeen).toISOString(), battery, charging });
+
+test('a snapshot fills the tablet stands, online first, and counts the tablets without a stand from its totals', () => {
+    const stands = [tab('Front desk', true, T0 - 20000, 81, true), tab('Lobby', false, T0 - 5 * MIN), tab('Lift', false, T0 - 2 * 3600000)];
+    const data = { health: [row('tablets', T0 - MIN, 'ok')], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { tablets: { online: 4, known: 46, stands } })] };
+    const p = pb.model(data, T0).twin.parts;
+    assert.equal(p.t1.title, 'Front desk');
+    assert.equal(p.t1.sub, 'Online · 81% charging');
+    assert.equal(p.t2.s, 'warn');
+    assert.equal(p.t2.sub, 'Last seen 5 min ago');
+    assert.equal(p.t3.title, 'Lift');
+    // 4 online (1 shown), 42 offline (2 shown)
+    assert.equal(p.t3.em, '+3 more, 40 offline');
+});
+
+test('a snapshot with no tablet known says so, and a snapshot too old is not used', () => {
+    const none = pb.model({ health: [], walks: [], incidents: [], snaps: [snapAt(T0 - MIN, { tablets: { online: 0, known: 0, stands: [] } })] }, T0).twin.parts;
+    assert.equal(none.t1.sub, 'No tablet has reported yet');
+    const old = pb.model({ health: [], walks: [], incidents: [], snaps: [snapAt(T0 - 20 * MIN, { tablets: { online: 1, known: 1, stands: [tab('Front desk', true, T0 - 20 * MIN)] } })] }, T0).twin.parts;
+    assert.equal(old.t1.title, 'Tablets');
+    assert.equal(old.t1.sub, pb.NOT_SAVED);
+});
+
+test('a snapshot shows the wall screen of the tree that was set then', () => {
+    const walls = { '2d': { watching_since: null, last_load_at: new Date(T0 - 30 * MIN).toISOString() }, '3d': { watching_since: null, last_load_at: new Date(T0 - 2 * MIN).toISOString() } };
+    const open = pb.model({ health: [row('kiosk', T0 - MIN, 'ok')], walks: [], incidents: [], snaps: [snapAt(T0 - MIN, { display: '3d', walls })] }, T0).twin.parts.tree;
+    assert.equal(open.s, 'ok');
+    assert.equal(open.em, '/3dTree');
+    assert.equal(open.sub, 'Screen open');
+    const away = pb.model({ health: [row('kiosk', T0 - MIN, 'ok')], walks: [], incidents: [], snaps: [snapAt(T0 - MIN, { display: '2d', walls })] }, T0).twin.parts.tree;
+    assert.equal(away.s, 'off');
+    assert.match(away.sub, /^No screen since /);
+    const unread = pb.model({ health: [], walks: [], incidents: [], snaps: [snapAt(T0 - MIN, { walls: null })] }, T0).twin.parts.tree;
+    assert.equal(unread.sub, pb.NOT_SAVED);
+});
+
+test('a snapshot tells whether the kiosk was open then, in words for the past', () => {
+    const open = pb.model({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: true })] }, T0);
+    assert.equal(open.nodes.kiosk.line, 'Open then');
+    assert.ok(!JSON.stringify(open).includes('Open now'));
+    const hours = pb.model({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: false, closedBy: 'Weekday hours', opensAt: T0 + 3 * 3600000, tablets: { online: 0, known: 1, stands: [tab('Front desk', false, T0 - 3600000)] } })] }, T0);
+    assert.equal(hours.nodes.kiosk.s, 'closed');
+    assert.match(hours.nodes.kiosk.line, /^Opens /);
+    assert.equal(hours.twin.parts.t1.s, 'off');
+    assert.equal(hours.chips.find((c) => c.key === 'start').b, 'Closed by Operating Hours');
+    const admin = pb.model({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: false, closedBy: 'admin', tablets: { online: 0, known: 1, stands: [tab('Front desk', false, T0 - 3600000)] } })] }, T0);
+    assert.equal(admin.nodes.kiosk.line, 'Closed then');
+    assert.equal(admin.nodes.kiosk.title, 'Closed by an admin');
+    assert.equal(admin.chips.find((c) => c.key === 'start').b, 'Closed by an admin');
+    assert.equal(admin.twin.parts.t1.sub, 'Closed then');
+    assert.ok(!JSON.stringify(admin).includes('Closed now'));
+});
+
+test('the saved reason of a step reaches its chip, and the stop of a round lands on its snapshot', () => {
+    const walk = okWalk(T0 - MIN, { mail: 'unknown' });
+    walk.steps.find((s) => s.key === 'mail').summary = 'Mail is not set up';
+    const m = pb.model({ health: [], walks: [walk], incidents: [] }, T0);
+    assert.equal(m.chips.find((c) => c.key === 'mail').b, 'Not set up');
+    const data = { health: [row('server', T0, 'ok'), row('disk', T0 + 1000, 'ok')], walks: [], snaps: [snapAt(T0 + 3000)] };
+    assert.deepEqual(pb.stops(data, T0 - MIN, T0 + MIN), [T0 + 3000]);
+});
+
+test('the playback answer carries the snapshots and the step reasons, and loses only them when they cannot be read', async () => {
+    const dbPath = require.resolve('../../backend/core/db');
+    const had = require.cache[dbPath];
+    let broken = false;
+    const rows = (sql) => {
+        if (/FROM maintenance_snapshots/.test(sql)) return broken ? null : [{ t: T0, tablets_online: 1, tablets_known: 5, tablets: JSON.stringify([tab('A', true, T0), tab('B', false, T0), tab('C', false, T0), tab('D', false, T0)]), meant_open: 0, closed_by: 'admin', opens: null, display: '3d', walls: '{"2d":null,"3d":null}' }, { t: T0 + MIN, tablets_online: null, tablets_known: null, tablets: null, meant_open: null, closed_by: null, opens: null, display: null, walls: 'not json' }];
+        if (/step_detail/.test(sql)) return broken ? null : [{ t: T0, step_detail: JSON.stringify([{ key: 'mail', state: 'unknown', ms: null, summary: 'Mail is not set up' }]) }];
+        if (/FROM maintenance_checks/.test(sql)) return [{ t: T0, state: 'ok', run_trigger: 'timer', steps: 'start:ok,mail:unknown' }];
+        return [];
+    };
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { all: (sql, params, cb) => { const r = rows(sql); if (r === null) cb(new Error('Unknown column')); else cb(null, r); }, query: async () => [] } };
+    const pbPath = require.resolve('../../backend/features/maintenance/playback');
+    delete require.cache[pbPath];
+    try {
+        const playback = require(pbPath);
+        const got = await playback.load(T0, T0 + 2 * MIN, { journeys: async () => [] });
+        assert.deepEqual(got.walks[0].steps, [{ key: 'start', state: 'ok' }, { key: 'mail', state: 'unknown', summary: 'Mail is not set up' }]);
+        const [a, b] = got.snaps;
+        assert.deepEqual(a.tablets, { online: 1, known: 5, stands: [tab('A', true, T0), tab('B', false, T0), tab('C', false, T0)] });
+        assert.equal(a.open, false);
+        assert.equal(a.closedBy, 'admin');
+        assert.equal(a.display, '3d');
+        assert.deepEqual(a.walls, { '2d': null, '3d': null });
+        assert.deepEqual([b.tablets, b.open, b.display, b.walls], [null, null, '', null], 'a part not read stays unknown');
+        broken = true;
+        const old = await playback.load(T0, T0 + 2 * MIN, { journeys: async () => [] });
+        assert.equal(old.snaps, null);
+        assert.deepEqual(old.walks[0].steps, [{ key: 'start', state: 'ok' }, { key: 'mail', state: 'unknown' }]);
+    } finally {
+        delete require.cache[pbPath];
+        if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
+    }
+});
 // <Jun Kai end>
