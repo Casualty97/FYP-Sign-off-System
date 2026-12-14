@@ -37,6 +37,14 @@ test('the list stops at MAX_TABLETS and long names are cut, but the counts are o
     assert.ok(list.every((t) => t.name.length <= 60));
 });
 
+test('online tablets are kept first, so one late in the name order is never cut from the list', () => {
+    const many = Array.from({ length: 25 }, (_, i) => device({ name: 'Tablet ' + String(i).padStart(2, '0'), online: i === 23 }));
+    const { list } = tabletsOf(tabletCheck(many));
+    assert.equal(list[0].name, 'Tablet 23');
+    assert.equal(list[0].online, true);
+    assert.equal(list[1].name, 'Tablet 00');
+});
+
 test('a battery that was never reported stays unknown, not 0, and a reported 0 stays 0', () => {
     const { list } = tabletsOf(tabletCheck([device({ battery_level: null, charging: null }), device({ battery_level: 0 }), device({ battery_level: 140 })]));
     assert.equal(list[0].battery, null);

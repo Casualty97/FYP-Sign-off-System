@@ -28,12 +28,14 @@ function cleanReason(text, max = 120) {
 }
 
 // The tablets part of a health round: null when the tablet check did not run or could not read the heartbeats (only a
-// read that worked carries onlineWindowSeconds), else the counts and a short list in the check's own order
+// read that worked carries onlineWindowSeconds), else the counts and a short list, online tablets first
 function tabletsOf(result) {
     const detail = result && result.detail;
     if (!detail || !Array.isArray(detail.devices) || !Number.isFinite(Number(detail.onlineWindowSeconds))) return null;
     const devices = detail.devices.filter((d) => d && typeof d === 'object');
-    const list = devices.slice(0, MAX_TABLETS).map((d, i) => {
+    // online ones first (the check's order kept inside each group), so the cut never drops a tablet that was working
+    const ordered = devices.filter((d) => d.online).concat(devices.filter((d) => !d.online));
+    const list = ordered.slice(0, MAX_TABLETS).map((d, i) => {
         const battery = Number(d.battery_level);
         return {
             name: String(d.name || d.label || 'Tablet ' + (i + 1)).slice(0, 60),
