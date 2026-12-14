@@ -4,6 +4,8 @@
 // and passed, never from the number of faults, so a failed step with the alarms off still shows red.
 const maintenanceVerdict = (() => {
     const KIOSK_DOWN = 'The kiosk server does not answer.';
+    // the headline after a fix, from the checks after it (opts.kiosk.head): passed, or the server answers but the wall does not load
+    const KIOSK_HEAD = { back: 'The kiosk server is back up.', wall: 'The wall screen does not load.' };
     const STEP = {
         start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.', cap: 'the start screen does not open', part: 'the server' },
         db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.', cap: 'the database gives no answer', part: 'the database' },
@@ -77,14 +79,15 @@ const maintenanceVerdict = (() => {
         }
         // The kiosk server only feeds the wall screen. The tablets use the main server, so the path above keeps passing
         // while it is stopped, and its open incident is a fault of its own. opts.kiosk comes from the page ({ sub, pill,
-        // fixing } with where the fix stands, or null once the incidents are read); o.kioskDown is the bare mark of the status.
+        // fixing, head } with where the fix stands, or null once the incidents are read); o.kioskDown is the bare mark of the
+        // status. head: what the checks after a fix found, when the kiosk server answers again.
         const kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : o && o.kioskDown;
         // a page that could not reach the server does not know whether the incident is still open
         const reached = !!o && !(opts && opts.failed);
         if (kiosk && reached && v.s !== 'fault') {
             // only a path check that passed shows that the tablets work
-            const tablets = v.s === 'ok' ? 'The tablets still work. ' : '';
-            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
+            const tablets = v.s === 'ok' && kiosk.head !== 'back' ? 'The tablets still work. ' : '';
+            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
         }
         // A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps
         // failing, so nothing above shows it. The band then still says that it is down (o.kioskQuiet: { id, by, at }).

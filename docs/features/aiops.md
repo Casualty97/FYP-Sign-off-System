@@ -149,6 +149,15 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   (`control.noteStartAttempt`, `START_GAP_MS`), so the two never start the kiosk back to back; Acknowledge pauses it.
   Each run is a `fix` and a `fix-done` event and an Audit Logs line (AIOPS_INCIDENT_FIX, AIOPS_INCIDENT_FIX_AUTO; a mode
   change AIOPS_FIX_MODE_ASK / _DELAYED / _AUTO). `fixStatus` gives the card its state: offer, running, started, failed.
+- `verifyFix.js` (14 Dec 2026): after a start that succeeded, proves it worked instead of waiting for the next health
+  checks. It asks the started kiosk server three times, 20 seconds apart, for what the wall screen loads from it:
+  `/api/status` (service), then `/tree` (following the move to the chosen 2D or 3D tree), `/api/parameters` and
+  `/api/tree/years` (wall). All of it is reads, so no feedback is saved and no email goes out. The rounds stop at the
+  first one that fails. One round also runs just before the start, so the record shows what was broken. The outcome
+  is one `fix-verified` event `{ fix, before, action, service, wall, ok, rounds, wanted }` and an Audit Logs line
+  (AIOPS_INCIDENT_FIX_VERIFIED or AIOPS_INCIDENT_FIX_NOT_VERIFIED). `fixCheck` turns it into `status.check` (checking,
+  verified or not-verified, only for the latest run), which the Maintenance page shows on the fix card, the band and
+  the timeline. The tablets are not part of it: they use the admin server, which the visitor path check watches.
 - `playbooks.js`: the steps for each kind of incident, written once (Task Manager with Ctrl + Shift + Esc, Services and
   MySQL84, Disk Cleanup, the Visitor Data Archive page, `logs\app-events-kiosk.jsonl`); `allowedFor` lets each detector
   show only help that fits it, so the advisor picks the help but never writes the steps.

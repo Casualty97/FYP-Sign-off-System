@@ -38,21 +38,21 @@ const confirmMs = (conf) => (Number(conf.healthEverySeconds) || 300) * 1000 + (N
 
 // The fix on offer for this incident and where it stands (fixes.fixStatus), or null: not on a resolved one and not while
 // fixes are switched off. An approval runs whatever KIOSK_AUTOMATION says (a test incident's fix is only recorded).
-// runs: its newest 'fix' and 'fix-done' events.
+// runs: its newest 'fix', 'fix-done' and 'fix-verified' events.
 function fixOn(incident, conf, runs = {}) {
     if (!incident || incident.status === 'resolved') return null;
     const fix = fixes.describeFix(incident, conf, engine.fixer);
     if (!fix || !fix.offered) return null;
-    const status = fixes.fixStatus({ running: fix.running, lastFix: runs.fix || null, lastDone: runs.done || null, nowMs: Date.now(), confirmMs: confirmMs(conf) });
+    const status = fixes.fixStatus({ running: fix.running, verifying: fix.verifying, lastFix: runs.fix || null, lastDone: runs.done || null, lastVerified: runs.verified || null, nowMs: Date.now(), confirmMs: confirmMs(conf) });
     return { ...fix, status, confirmMinutes: Math.round(confirmMs(conf) / 60000) };
 }
 
 // How a fix that ran turned out, for the list ("Fixed by an approved start"), or null
-function fixRun(fixEvent, doneEvent) {
+function fixRun(fixEvent, doneEvent, verifiedEvent = null) {
     if (!doneEvent) return null;
     const done = doneEvent.detail || {};
     const fix = (fixEvent && fixEvent.detail) || {};
-    return { at: doneEvent.at, ok: !!done.ok, by: fix.by || null, automatic: !!fix.automatic, test: !!done.test, dryRun: !!done.dryRun };
+    return { at: doneEvent.at, ok: !!done.ok, by: fix.by || null, automatic: !!fix.automatic, test: !!done.test, dryRun: !!done.dryRun, check: fixes.fixCheck(doneEvent, verifiedEvent) };
 }
 
 // The limit line on the chart of a CPU, memory, GPU or disk incident: below it that detector never alarms
@@ -81,17 +81,17 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
         // the newest advice and fix of each incident ride along, so the page sees them arrive (the incident row itself
         // does not change)
         const ids = incidents.map((i) => i.id);
-        const [advice, fixEvents, doneEvents] = await Promise.all(['advice', 'fix', 'fix-done'].map((type) => engine.store.latestEvents(ids, type)));
+        const [advice, fixEvents, doneEvents, verifiedEvents] = await Promise.all(['advice', 'fix', 'fix-done', 'fix-verified'].map((type) => engine.store.latestEvents(ids, type)));
         const conf = settings.read();
         res.json({
             success: true,
             incidents: incidents.map((i) => {
-                const fix = fixOn(i, conf, { fix: fixEvents[i.id], done: doneEvents[i.id] });
+                const fix = fixOn(i, conf, { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id] });
                 return {
                     ...i,
                     test: fixes.isTest(i),
-                    fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
-                    fixRun: fixRun(fixEvents[i.id], doneEvents[i.id]),
+                    fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
+                    fixRun: fixRun(fixEvents[i.id], doneEvents[i.id], verifiedEvents[i.id]),
                     advice: advice[i.id] ? { at: advice[i.id].at, ...advice[i.id].detail } : null,
                     adviceBusy: engine.advisor.isBusy(i.id)
                 };
@@ -111,7 +111,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const conf = settings.read();
         const last = (type) => events.filter((e) => e.type === type).pop() || null;
         const lastAdvice = last('advice');
-        const fix = fixOn(incident, conf, { fix: last('fix'), done: last('fix-done') });
+        const fix = fixOn(incident, conf, { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified') });
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
         res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident) }, events, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });

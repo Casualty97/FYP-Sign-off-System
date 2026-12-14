@@ -238,6 +238,18 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
     assert.equal(fixing.s, 'fixing');
     assert.equal(fixing.base, 'fixing');
     assert.equal(fixing.pill, 'Fixing by itself');
+    assert.equal(fixing.text, 'The kiosk server does not answer.');
+    // the checks after the fix passed: the server is back while the incident waits for the health checks to close it
+    const back = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server worked: the kiosk server answers and the wall screen loads again (checked 3 times).', pill: 'Fixed', fixing: true, head: 'back' } });
+    assert.equal(back.s, 'fixing');
+    assert.equal(back.pill, 'Fixed');
+    assert.equal(back.text, 'The kiosk server is back up.');
+    assert.equal(back.sub, 'Start the kiosk server worked: the kiosk server answers and the wall screen loads again (checked 3 times).');
+    // the server answers again but the wall screen does not load, so the headline does not say that it does not answer
+    const wall = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server started and the kiosk server answers, but the wall screen does not load. This one needs a person.', pill: '', fixing: false, head: 'wall' } });
+    assert.equal(wall.s, 'fault');
+    assert.equal(wall.text, 'The wall screen does not load.');
+    assert.match(wall.sub, /^The tablets still work\. /);
 
     // once the page has read the incidents, its answer wins over the mark of the status
     assert.equal(mv.verdict(withKiosk(overview()), { now: NOW, kiosk: null }).s, 'ok');
