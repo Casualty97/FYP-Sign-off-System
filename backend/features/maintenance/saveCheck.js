@@ -1,0 +1,147 @@
+// <Jun Kai start> Step 4 of the visitor path check: save a test sign off through the same save code a tablet's sign off
+// goes through (saveFeedbackToDatabase in feedback/routes.js), inside a transaction that is always rolled back. Nothing
+// is kept, and no email, wall leaf or trace comes from it, because those start in the route after the save. It proves
+// that the live settings accept a sign off and that every insert of the save works. It does not prove the route itself,
+// the commit, the wall or the email.
+const crypto = require('crypto');
+
+// a rolled back insert still uses up its id, so a passed check is used again for an hour; a failed one is tried each run
+const EVERY_MS = 60 * 60 * 1000;
+// the save decrypts every visitor's email to find a returning visitor, so it gets longer than the other steps
+const GUARD_MS = 15 * 1000;
+const DEVICE = 'save-check';
+const SGT_MS = 8 * 60 * 60 * 1000;
+
+const text = (v) => (typeof v === 'string' ? v.trim() : '');
+const pad = (n) => String(n).padStart(2, '0');
+const clock = (ms) => { const d = new Date(ms + SGT_MS); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+const elapsed = (start) => Math.round(Number(process.hrtime.bigint() - start) / 1e6);
+const result = (state, ms, summary, detail = null) => ({ state, ms, summary, detail });
+const reason = (error) => String((error && (error.code || error.message)) || 'unknown error').slice(0, 120);
+
+// the save went through and was committed instead of rolled back: the save works, the check did not undo it
+const KEPT = new Error('the test sign off was kept instead of undone');
+
+// the error that rolls the test save back; any other error is a real failure of the save
+class Undo extends Error {
+    constructor() {
+        super('save check undone');
+        this.undo = true;
+    }
+}
+
+function query(pool, sql, values) {
+    return new Promise((resolve, reject) => pool.query(sql, values, (err, rows) => (err ? reject(err) : resolve(rows))));
+}
+
+// the pledge the word rules score most surely, so the save never has to ask the online AI; a positive one before a negative one
+function pickPreset(presets, score) {
+    let best = null;
+    for (const p of Array.isArray(presets) ? presets : []) {
+        if (!p || !p.id || !text(p.text) || !text(p.topic)) continue;
+        const r = score(p.text) || {};
+        const confidence = Number(r.confidence) || 0;
+        const rank = (confidence >= 0.75 ? 2 : 0) + (r.sentiment === 'positive' ? 1 : 0) + confidence;
+        if (!best || rank > best.rank) best = { preset: p, rank };
+    }
+    return best ? best.preset : null;
+}
+
+// a sign off the way a tablet sends it, built from the live settings: a listed pledge with its topic, no photo, and an
+// answer for every active question
+function buildSignOff({ config, questions, nonce, score }) {
+    const content = (config && config.contentSettings) || {};
+    const preset = pickPreset(content.pledgePresets, score);
+    if (!preset) return { error: 'The settings list no pledge to sign off with' };
+    const answers = {};
+    for (const q of Array.isArray(questions) ? questions : []) answers[q.id] = q.question_type === 'rating' ? '5' : 'Save check';
+    const userData = {
+        name: `Save check ${nonce}`,
+        email: `save-check-${nonce}@kiosk.invalid`,
+        pledge: text(preset.text),
+        pledgePresetIds: [preset.id],
+        pledgeTopics: [text(preset.topic)],
+        pledgeTopic: text(preset.topic),
+        photoSkipped: true,
+        answers
+    };
+    return { payload: { userData, retention: 'longterm' }, preset: preset.id };
+}
+
+// save(tx, userData, device, theme, retention, vipTablet, callback) is the real save; the tests hand in fakes
+function createSaveCheck({ save, withTransaction, pool, readConfig, validate, score, now = () => Date.now(), everyMs = EVERY_MS, log = console.log, makeNonce = () => crypto.randomBytes(3).toString('hex') }) {
+    let last = null;
+    let running = null;
+
+    function rollback(userData) {
+        return new Promise((resolve) => {
+            withTransaction(
+                (tx, finish) => save(tx, userData, DEVICE, DEVICE, 'longterm', false, (err) => finish(err || new Undo())),
+                (err) => resolve(err && err.undo ? null : (err || KEPT))
+            );
+        });
+    }
+
+    // a test sign off that is still there after the rollback is deleted again, and the step says so
+    async function leftOver(name) {
+        const rows = await query(pool, 'SELECT id FROM users WHERE name = ?', [name]);
+        const ids = (rows || []).map((r) => r.id);
+        if (!ids.length) return false;
+        await query(pool, 'DELETE fa FROM feedback_answers fa JOIN feedback f ON f.id = fa.feedback_id WHERE f.user_id IN (?)', [ids]);
+        await query(pool, 'DELETE FROM feedback WHERE user_id IN (?)', [ids]);
+        await query(pool, 'DELETE FROM users WHERE id IN (?)', [ids]);
+        return true;
+    }
+
+    async function check() {
+        const start = process.hrtime.bigint();
+        let questions;
+        try {
+            questions = await query(pool, 'SELECT id, question_type FROM questions WHERE is_active = 1', []);
+        } catch (error) {
+            return result('down', elapsed(start), `The questions could not be read: ${reason(error)}`);
+        }
+        const config = readConfig() || {};
+        const built = buildSignOff({ config, questions, nonce: makeNonce(), score });
+        if (built.error) return result('warn', null, built.error);
+        const content = config.contentSettings || {};
+        const verdict = validate(built.payload, config.validationRules || {}, config.featureFlags || {}, content.pledgePresets || [], content.allowMultiplePledges === true);
+        if (!verdict.valid) return result('warn', null, `The settings turn down a sign off: ${verdict.errors[0].message}`, { field: verdict.errors[0].field });
+
+        const failure = await rollback(built.payload.userData);
+        const ms = elapsed(start);
+        let kept;
+        try {
+            kept = await leftOver(built.payload.userData.name);
+        } catch (error) {
+            return result('warn', ms, `Could not make sure the test sign off was undone: ${reason(error)}`);
+        }
+        if (failure && failure !== KEPT) return result('down', ms, `A sign off could not be saved: ${reason(failure)}`);
+        if (kept) return result('warn', ms, 'The test sign off was not undone, so it was deleted again');
+        if (failure === KEPT) return result('warn', ms, 'The test sign off was not undone, and it could not be found to delete');
+        // the save prints its own "Saved feedback with ID" line just before this one
+        log('[maintenance] save check: the sign off saved above was a test and was undone, nothing kept');
+        return result('ok', ms, 'A test sign off was saved and undone', { preset: built.preset, answers: questions.length });
+    }
+
+    // trigger 'button' (Check now) always saves again; the timer uses a pass from the last hour
+    async function run({ trigger } = {}) {
+        if (last && last.result.state === 'ok' && trigger !== 'button' && now() - last.at < everyMs) {
+            return { ...last.result, ms: null, summary: `${last.result.summary} at ${clock(last.at)}`, detail: { ...last.result.detail, reused: true } };
+        }
+        if (running) return result('down', null, 'The last save check has still not finished');
+        running = check().catch((error) => result('down', null, `The check itself failed: ${reason(error)}`));
+        try {
+            const r = await running;
+            last = { at: now(), result: r };
+            return r;
+        } finally {
+            running = null;
+        }
+    }
+
+    return { run };
+}
+
+module.exports = { createSaveCheck, buildSignOff, pickPreset, EVERY_MS, GUARD_MS, DEVICE };
+// <Jun Kai end>

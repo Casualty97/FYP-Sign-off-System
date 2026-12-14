@@ -33,6 +33,12 @@ const RULES = {
         what: 'The database test (save a row and read it back)',
         means: 'Feedback a visitor sends may not be saved.',
         warn: { states: ['warn'], only: MISSING_TABLE, title: 'Database table missing: run npm run db:migrate', means: 'The check table is missing, so the database part of the check cannot run. Run npm run db:migrate in the project folder.' }
+    },
+    // a warning here (the settings turn the test sign off down, or it was not undone) shows on the page only
+    save: {
+        title: 'Sign offs cannot be saved',
+        what: 'The save check (a test sign off saved through the real save code, then undone)',
+        means: 'A visitor who signs off may get an error, and their sign off is lost.'
     }
 };
 

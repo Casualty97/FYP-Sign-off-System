@@ -10,12 +10,14 @@ const maintenanceVerdict = (() => {
         start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.', cap: 'the start screen does not open', part: 'the server' },
         db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.', cap: 'the database gives no answer', part: 'the database' },
         questions: { n: 3, label: 'Questions', chip: 'Questions', down: 'Not loading', look: 'No questions', fault: 'The feedback questions do not load.', warn: 'The feedback form has no questions to show.', cap: 'the feedback questions do not load' },
-        mail: { n: 4, label: 'Mail', chip: 'Mail', fault: 'The mail login fails.', warn: 'The mail login fails, so emails to visitors cannot be sent.', cap: 'the mail login fails' }
+        save: { n: 4, label: 'Saving a sign off', chip: 'Sign off', down: 'Not saving', look: 'Needs a look', fault: 'A sign off cannot be saved.', warn: 'The save check needs a look.', cap: 'a sign off cannot be saved' },
+        mail: { n: 5, label: 'Mail', chip: 'Mail', fault: 'The mail login fails.', warn: 'The mail login fails, so emails to visitors cannot be sent.', cap: 'the mail login fails' }
     };
     const ABOUT = {
         start: 'The kiosk opens the start screen, the same page visitors see on the tablets.',
         db: 'The kiosk saves a test record, reads it back and deletes it again. No visitor feedback is touched.',
         questions: 'The kiosk loads the questions of the feedback form, the way a tablet does. They come from the database.',
+        save: 'The kiosk saves a test sign off through the same code a tablet uses, then undoes it before it is kept. No visitor feedback is touched and no email is sent. A pass counts for an hour, and Check now always saves again.',
         mail: 'Sends visitors their email after feedback. This step reads what the System Health mail check saw when it last signed in. Not timed, because the email goes out after the visitor leaves.'
     };
     const toMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
@@ -45,7 +47,7 @@ const maintenanceVerdict = (() => {
     // whether the failed step opens an incident. Mail and a certificate warning never do; the database can already be an
     // incident of the System Health check, so nothing is promised for it
     function alarmPart(o, step) {
-        if (step.key === 'mail' || (step.key === 'start' && step.state === 'warn')) return 'This does not open an incident.';
+        if (step.key === 'mail' || (['start', 'save'].includes(step.key) && step.state === 'warn')) return 'This does not open an incident.';
         if (o.alarms === 'detection-off') return 'Anomaly detection is off, so no incident opens.';
         if (o.alarms === 'detector-off') return 'The Visitor path check alarm is off, so no incident opens.';
         const fault = (o.faults || []).find((f) => f && f.step === step.key);
@@ -158,7 +160,7 @@ const maintenanceVerdict = (() => {
         const kc = health.kiosk;
         if (out.kiosk.s !== 'fail' && kc && kc.status === 'down') out.kiosk = { s: 'fail', line: 'Not running', title: kc.summary || '' };
         else if (out.kiosk.s !== 'fail' && o && o.kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
-        out.database = stepBox(['db', 'questions'], 'Running');
+        out.database = stepBox(['db', 'questions', 'save'], 'Running');
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
         // these read the database, so while it is down they cannot work either
@@ -177,7 +179,8 @@ const maintenanceVerdict = (() => {
         if (step && step.state === 'down') return { s: 'fail', b: 'Step ' + STEP[step.key].n, small: 'failed' };
         if (step) return { s: 'warn', b: 'Step ' + STEP[step.key].n, small: 'needs a look' };
         if (closedNow(o)) return { s: 'closed', b: 'Closed', small: 'Operating Hours' };
-        const ms = stepsOf(o).reduce((sum, x) => sum + (Number.isFinite(x.ms) ? x.ms : 0), 0);
+        // the save check is not timed by the server either, so the total stays the time of steps 1 to 3
+        const ms = stepsOf(o).filter((x) => x.key !== 'save').reduce((sum, x) => sum + (Number.isFinite(x.ms) ? x.ms : 0), 0);
         return { s: 'ok', b: msText(ms), small: 'steps 1 to 3' };
     }
 
@@ -198,7 +201,7 @@ const maintenanceVerdict = (() => {
         }
         if (closedNow(o)) return '<b>Step 1 found the kiosk closed by Operating Hours,</b> so visitors see the closed screen. The page itself still loads, so the other steps were checked too.';
         const mins = o && o.everySeconds ? Math.round(o.everySeconds / 60) : 0;
-        return (mins ? 'Every ' + plural(mins, 'minute') + ', and when you press Check now,' : 'When you press Check now,') + ' the kiosk tries the four things a visitor needs and times steps 1 to 3. It never creates real feedback or sends emails to visitors.';
+        return (mins ? 'Every ' + plural(mins, 'minute') + ', and when you press Check now,' : 'When you press Check now,') + ' the kiosk tries the five things a visitor needs and times steps 1 to 3. Step 4 saves a test sign off and undoes it at once, so no real feedback is kept and no email goes to a visitor.';
     }
 
     // the words under Faults when the list is empty, so one failed check never sits next to "No open faults"

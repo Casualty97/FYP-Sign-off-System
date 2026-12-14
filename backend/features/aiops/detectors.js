@@ -664,7 +664,7 @@ function levels() {
             long: steps.map((s) => (STREAK[s] === 1 ? 'once (the first failed check)' : SPAN[s]
                 ? `${STREAK[s]} checks in a row over at least ${SPAN[s] === 60 ? '1 minute' : `${SPAN[s] / 60} minutes`}`
                 : `${STREAK[s]} checks in a row, even when Check again runs the second one at once`)),
-            sentence: 'Alarms when the start screen, the questions or saving feedback fails {v}. Mail is shown on the Maintenance page but never opens an incident.'
+            sentence: 'Alarms when the start screen, the questions, saving feedback or saving a test sign off fails {v}. Mail is shown on the Maintenance page but never opens an incident.'
         }
     };
 }
