@@ -1,12 +1,14 @@
 // Owner: Role 3, Jun Kai.
 // The visitor path check (server.js only): every pathCheckEverySeconds (AIOps settings, 5 minutes by default) the server
-// tries what a visitor's kiosk needs, in order: the start screen, a database write and read, the questions, and mail.
+// tries what a visitor's kiosk needs, in order: the start screen, a database write and read, the questions, saving a
+// test sign off that is undone straight away (saveCheck.js), and mail.
 // The last 24 hours of runs stay in memory for the fault rules and the page's newest run, and every run is also saved
 // in maintenance_checks (checksLog.js) for the week count and the Health checks lane of the timeline. A run prints
 // nothing and writes no audit row.
 // <Jun Kai start>
 const probes = require('./probes');
 const { detectPath } = require('./detector');
+const saveCheck = require('./saveCheck');
 
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 const TIMER_MS = 30 * 1000;
@@ -20,6 +22,8 @@ const STEPS = [
     { key: 'start', label: 'Start screen', parts: ['server'], timed: true },
     { key: 'db', label: 'Database', parts: ['database'], timed: true },
     { key: 'questions', label: 'Questions', parts: ['server', 'database'], timed: true },
+    // not timed: a pass is used again for an hour (saveCheck.js), so most runs have no time for it
+    { key: 'save', label: 'Saving a sign off', parts: ['database'], timed: false, guardMs: saveCheck.GUARD_MS },
     { key: 'mail', label: 'Mail', parts: ['mail'], timed: false }
 ];
 const PART_NAME = { server: 'the start screen', database: 'the database', mail: 'mail' };
@@ -27,7 +31,7 @@ const RANK = { ok: 0, unknown: 0, skipped: 0, warn: 1, down: 2 };
 
 const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 0) ? s : w), 'ok');
 
-// steps: { start, db, questions, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
+// steps: { start, db, questions, save, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
 function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), onRun = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null };
@@ -39,15 +43,16 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
     };
     const dueAt = () => (state.lastStartAt === null ? state.firstAt : state.lastStartAt + everySeconds() * 1000);
 
-    function guarded(key) {
+    function guarded(step, trigger) {
+        const key = step.key, guardMs = step.guardMs || stepGuardMs;
         let timer;
         const late = new Promise((resolve) => {
             // not unref'd: it is cleared as soon as the step answers
-            timer = setTimeout(() => resolve({ state: 'down', ms: null, summary: `No answer in ${stepGuardMs / 1000} s`, detail: null }), stepGuardMs);
+            timer = setTimeout(() => resolve({ state: 'down', ms: null, summary: `No answer in ${guardMs / 1000} s`, detail: null }), guardMs);
         });
-        const step = Promise.resolve().then(() => state.steps[key]())
+        const answer = Promise.resolve().then(() => state.steps[key]({ trigger }))
             .catch((error) => ({ state: 'down', ms: null, summary: `The check itself failed: ${error.message}`, detail: null }));
-        return Promise.race([step, late]).finally(() => clearTimeout(timer));
+        return Promise.race([answer, late]).finally(() => clearTimeout(timer));
     }
 
     async function doRun({ trigger, by }) {
@@ -58,7 +63,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
             const missing = step.parts.find((part) => down.has(part));
             let r;
             if (missing) r = { state: 'skipped', ms: null, summary: `Not checked: needs ${PART_NAME[missing]}`, detail: null };
-            else r = await guarded(step.key);
+            else r = await guarded(step, trigger);
             if (r.state === 'down') step.parts.forEach((part) => down.add(part));
             results.push({ key: step.key, label: step.label, state: r.state, ms: Number.isFinite(r.ms) ? r.ms : null, summary: String(r.summary || ''), detail: r.detail === undefined ? null : r.detail });
         }
@@ -200,10 +205,19 @@ function startOnServer({ port, host, cert }) {
     const healthRecorder = require('../aiops/healthRecorder');
     const openState = require('../serverControl/openState');
     const db = require('../../core/db');
+    const save = saveCheck.createSaveCheck({
+        save: require('../feedback/routes').saveFeedbackToDatabase,
+        withTransaction: db.withTransaction,
+        pool: db.sidePool('maintenance', 1),
+        readConfig: () => require('../parameters/store').readParametersConfig(),
+        validate: require('../feedback/validationRules').validateFeedbackSubmission,
+        score: require('../feedback/pledgeSentiment').detectPledgeSentimentRule
+    });
     runner.start({
         start: () => probes.startScreen({ request, openState: () => openState.current(), kioskCheck: healthRecorder.latest('kiosk') }),
         db: () => probes.database({ pool: db.sidePool('maintenance', 1) }),
         questions: () => probes.questions({ request }),
+        save: ({ trigger }) => save.run({ trigger }),
         mail: () => probes.mail({ emailCheck: healthRecorder.latest('email') })
     });
 }

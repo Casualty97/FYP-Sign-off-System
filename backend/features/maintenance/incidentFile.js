@@ -23,6 +23,8 @@ const PLAIN = {
     AIOPS_LOCAL_AI_OFF: 'The AI adviser was switched off',
     AIOPS_INCIDENT_FIX: 'A fix was approved on an incident',
     AIOPS_INCIDENT_FIX_AUTO: 'A fix ran by itself on an incident',
+    AIOPS_INCIDENT_FIX_VERIFIED: 'The checks after a fix passed',
+    AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'The checks after a fix failed',
     // the audit row does not say which answer it was
     AIOPS_INCIDENT_VERDICT: 'An incident was marked real or a false alarm',
     AIOPS_INCIDENT_RESOLVE: 'An incident was closed',
@@ -45,8 +47,8 @@ function changesOf(auditRows, logEvents, fromMs, toMs) {
     for (const row of auditRows || []) {
         const ms = new Date(row.created_at).getTime();
         if (!inside(ms) || NOISE.test(String(row.action || ''))) continue;
-        // a fix the kiosk ran by itself has no admin behind it
-        const by = row.action === 'AIOPS_INCIDENT_FIX_AUTO' ? '' : ` by ${row.admin_username || 'an admin'}`;
+        // a fix the kiosk ran by itself, and the checks after a fix, have no admin behind them
+        const by = /^AIOPS_INCIDENT_FIX_(AUTO|VERIFIED|NOT_VERIFIED)$/.test(String(row.action)) ? '' : ` by ${row.admin_username || 'an admin'}`;
         rows.push({ ms, text: words(row.action) + by, tag: 'Admin actions', times: 1 });
     }
     const lines = new Map();

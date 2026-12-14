@@ -16,6 +16,7 @@ const okSteps = () => [
     { key: 'start', label: 'Start screen', state: 'ok', ms: 120, summary: 'The start screen loads', detail: { open: true, opensAt: null } },
     { key: 'db', label: 'Database', state: 'ok', ms: 30, summary: 'Saved and read back a test row' },
     { key: 'questions', label: 'Questions', state: 'ok', ms: 50, summary: '8 questions load' },
+    { key: 'save', label: 'Saving a sign off', state: 'ok', ms: 90, summary: 'A test sign off was saved and undone' },
     { key: 'mail', label: 'Mail', state: 'ok', ms: null, summary: 'Ready to send' }
 ];
 // an overview like the status route gives, with the steps changed as asked
@@ -135,17 +136,21 @@ test('not checked states explain why', () => {
 });
 
 test('chips follow each step, a skipped step shows as blocked', () => {
-    const steps = withStep('db', { state: 'down', ms: null, summary: 'The database did not answer: ECONNREFUSED' }).map((s) => (s.key === 'questions' ? Object.assign(s, { state: 'skipped', ms: null, summary: 'Not checked: needs the database' }) : s));
+    const steps = withStep('db', { state: 'down', ms: null, summary: 'The database did not answer: ECONNREFUSED' }).map((s) => (s.key === 'questions' || s.key === 'save' ? Object.assign(s, { state: 'skipped', ms: null, summary: 'Not checked: needs the database' }) : s));
     const c = mv.chips(overview({ state: 'down', steps }));
-    assert.deepEqual(c.map((x) => x.s), ['ok', 'fail', 'blocked', 'ok']);
-    assert.deepEqual(c.map((x) => x.n), [1, 2, 3, 4]);
+    assert.deepEqual(c.map((x) => x.s), ['ok', 'fail', 'blocked', 'blocked', 'ok']);
+    assert.deepEqual(c.map((x) => x.n), [1, 2, 3, 4, 5]);
+    assert.equal(c[3].label, 'Sign off');
     assert.equal(c[0].b, '120 ms');
     assert.equal(c[1].b, 'Failed');
     assert.match(c[1].title, /ECONNREFUSED/);
-    assert.equal(c[3].b, 'Ready');
+    assert.equal(c[4].b, 'Ready');
     const unset = mv.chips(overview({ steps: withStep('mail', { state: 'unknown', summary: 'Mail is not set up' }) }));
-    assert.equal(unset[3].b, 'Not set up');
-    assert.deepEqual(mv.chips(null).map((x) => x.s), ['idle', 'idle', 'idle', 'idle']);
+    assert.equal(unset[4].b, 'Not set up');
+    assert.equal(unset[3].b, '90 ms');
+    const reused = mv.chips(overview({ steps: withStep('save', { state: 'ok', ms: null, summary: 'A test sign off was saved and undone at 14:05' }) }));
+    assert.equal(reused[3].b, 'Passed', 'a pass reused from the last hour has no time of its own');
+    assert.deepEqual(mv.chips(null).map((x) => x.s), ['idle', 'idle', 'idle', 'idle', 'idle']);
 });
 
 test('the Tablets box counts the tablets that report in, and keeps its word when the check lists none', () => {
@@ -194,9 +199,9 @@ test('the total and the caption', () => {
     assert.deepEqual(mv.total(overview()), { s: 'ok', b: '200 ms', small: 'steps 1 to 3' });
     assert.deepEqual(mv.total(overview(), true), { s: 'busy', b: 'Checking', small: 'now' });
     assert.deepEqual(mv.total(null), { s: 'idle', b: 'No check', small: 'yet' });
-    const steps = withStep('db', { state: 'down', ms: null, summary: 'x' }).map((s) => (s.key === 'questions' ? Object.assign(s, { state: 'skipped', ms: null }) : s));
+    const steps = withStep('db', { state: 'down', ms: null, summary: 'x' }).map((s) => (s.key === 'questions' || s.key === 'save' ? Object.assign(s, { state: 'skipped', ms: null }) : s));
     assert.deepEqual(mv.total(overview({ state: 'down', steps })), { s: 'fail', b: 'Step 2', small: 'failed' });
-    assert.equal(mv.caption(overview({ state: 'down', steps })), '<b>Step 2 failed: the database gives no answer.</b> Step 3 was not checked, because it needs the database. Steps 1 and 4 are fine.');
+    assert.equal(mv.caption(overview({ state: 'down', steps })), '<b>Step 2 failed: the database gives no answer.</b> Steps 3 and 4 were not checked, because they need the database. Steps 1 and 5 are fine.');
     assert.match(mv.caption(overview()), /^Every 5 minutes, and when you press Check now,/);
     assert.match(mv.caption(overview(), { name: 'Database', steps: ['db', 'questions'] }), /^<b>Steps 2 and 3 on Database\.<\/b>/);
     assert.equal(mv.caption(overview(), { name: 'Pledgeboard', steps: [] }, 'The pledge screen.'), '<b>Pledgeboard.</b> The pledge screen.');
@@ -238,6 +243,18 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
     assert.equal(fixing.s, 'fixing');
     assert.equal(fixing.base, 'fixing');
     assert.equal(fixing.pill, 'Fixing by itself');
+    assert.equal(fixing.text, 'The kiosk server does not answer.');
+    // the checks after the fix passed: the server is back while the incident waits for the health checks to close it
+    const back = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server worked: the kiosk server answers and the wall screen loads again (checked 3 times).', pill: 'Fixed', fixing: true, head: 'back' } });
+    assert.equal(back.s, 'fixing');
+    assert.equal(back.pill, 'Fixed');
+    assert.equal(back.text, 'The kiosk server is back up.');
+    assert.equal(back.sub, 'Start the kiosk server worked: the kiosk server answers and the wall screen loads again (checked 3 times).');
+    // the server answers again but the wall screen does not load, so the headline does not say that it does not answer
+    const wall = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server started and the kiosk server answers, but the wall screen does not load. This one needs a person.', pill: '', fixing: false, head: 'wall' } });
+    assert.equal(wall.s, 'fault');
+    assert.equal(wall.text, 'The wall screen does not load.');
+    assert.match(wall.sub, /^The tablets still work\. /);
 
     // once the page has read the incidents, its answer wins over the mark of the status
     assert.equal(mv.verdict(withKiosk(overview()), { now: NOW, kiosk: null }).s, 'ok');

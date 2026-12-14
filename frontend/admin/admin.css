@@ -10550,6 +10550,8 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 10.5px; }
 .mt-twin-stage.compact .lab .hw { font-size: 9.5px; }
 .mt-twin-stage.compact .lab .sub { display: none; }
+.mt-twin-stage.narrow .lab .hw { display: grid; grid-template-columns: auto auto; gap: 1px 10px; }
+.mt-twin-stage.narrow .lab .tt { max-width: 10em; }
 .mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 30px; font-size: 10.5px; color: var(--wg-soft); }
 .mt-twin-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 11px; white-space: nowrap; }
 .mt-twin-legend-cap { font-weight: 650; color: var(--wg-ink); opacity: 0.75; }
@@ -10730,6 +10732,29 @@ html[data-theme="dark"] .mt-twin {
 .mt-ready { display: flex; gap: 3px; margin: 7px 0 5px; }
 .mt-ready i { flex: 1; height: 6px; border-radius: 3px; background: var(--wg-well); }
 .mt-ready i.is-on { background: var(--c); }
+/* the sign off, visitors and response time forecasts: one short row each, a click shows the reasons */
+.mt-pred.mt-out { display: flex; flex-direction: column; gap: 2px; padding: 5px 6px; }
+.mt-out-tog { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; padding: 3px 6px; border: 0; border-radius: 8px; background: none; color: var(--wg-ink); font: inherit; text-align: left; cursor: pointer; }
+.mt-out-tog:hover { background: var(--wg-well); }
+.mt-out-tog:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 0; }
+.mt-out-tog strong { flex: 0 0 auto; font-size: 13px; font-weight: 700; line-height: 1.25; }
+.mt-out-val { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 11px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-out-val.is-warn { color: var(--wg-amber); font-weight: 650; }
+.mt-out-tog svg { flex: 0 0 auto; color: var(--wg-soft); transition: transform 0.2s ease-out; }
+.mt-out-tog[aria-expanded="true"] svg { transform: rotate(180deg); }
+.mt-out-more { padding: 0 6px 4px 36px; }
+@media (max-width: 520px) {
+    /* a phone: Predicted and Done by itself each take the full width, one above the other */
+    .mt-side > .mt-ahead, .mt-side > .mt-feed { grid-column: 1 / -1; }
+}
+@media (min-width: 521px) and (max-width: 720px) {
+    /* the cards sit two side by side here, too narrow for the value beside the name, so it goes under it */
+    .mt-out-tog { display: grid; grid-template-columns: 22px minmax(0, 1fr) 12px; column-gap: 8px; }
+    .mt-out-tog .mt-pred-ic { grid-row: 1 / span 2; }
+    .mt-out-val { grid-column: 2; grid-row: 2; text-align: left; white-space: normal; }
+    .mt-out-tog svg { grid-column: 3; grid-row: 1 / span 2; }
+    .mt-out-more { padding-left: 6px; }
+}
 
 /* the fault panel: it opens over the side for one part of the map, with what is affected, the likely cause and the fix */
 .mt-fault { --c: var(--wg-red); position: absolute; z-index: 6; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; box-sizing: border-box; padding: 11px 14px 9px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--c) 45%, var(--theme-border-color)); border-radius: 20px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-sheet 0.3s cubic-bezier(0.22, 1, 0.3, 1); }
@@ -10948,6 +10973,9 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 @media (max-width: 520px) {
     .mt-status { justify-content: center; width: 32px; padding: 0; }
     #mt-status-word { display: none; }
+    /* a phone has height to spare but little width, and the twin's twelve labels found no free place in the
+       usual 320 px, so the card grows taller while the twin is shown */
+    .mt-views.is-twin > .mt-map { height: 420px; }
 }
 
 /* a narrow window: the side goes under the map, so the boxes of the map never run into each other */

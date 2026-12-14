@@ -12,25 +12,28 @@ const ok = (ms, summary = 'fine') => ({ state: 'ok', ms, summary, detail: null }
 // steps that answer what each test asks; calls counts how often each step ran
 function fakes({ answers = {}, settings = {}, stepGuardMs = 50, quiet = () => ({}) } = {}) {
     let clock = START;
-    const calls = { start: 0, db: 0, questions: 0, mail: 0 };
-    const defaults = { start: ok(30), db: ok(12), questions: ok(40, '5 questions load'), mail: ok(null, 'Ready to send') };
-    const steps = Object.fromEntries(Object.keys(calls).map((key) => [key, async () => {
+    const calls = { start: 0, db: 0, questions: 0, save: 0, mail: 0 };
+    const triggers = [];
+    const defaults = { start: ok(30), db: ok(12), questions: ok(40, '5 questions load'), save: ok(80, 'A test sign off was saved and undone'), mail: ok(null, 'Ready to send') };
+    const steps = Object.fromEntries(Object.keys(calls).map((key) => [key, async (input) => {
         calls[key]++;
+        if (key === 'save') triggers.push(input && input.trigger);
         const answer = key in answers ? answers[key] : defaults[key];
         return typeof answer === 'function' ? answer() : answer;
     }]));
     const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, getQuiet: quiet, firstRunDelayMs: 0, stepGuardMs });
-    return { runner, calls, tick: (ms) => { clock += ms; } };
+    return { runner, calls, triggers, tick: (ms) => { clock += ms; } };
 }
 
 test('a run tries every step in order and the total time adds up the timed steps', async () => {
-    const { runner, calls } = fakes();
+    const { runner, calls, triggers } = fakes();
     const run = await runner.runNow({ trigger: 'button', by: 'junkai' });
-    assert.deepEqual(run.steps.map((s) => s.key), ['start', 'db', 'questions', 'mail']);
+    assert.deepEqual(run.steps.map((s) => s.key), ['start', 'db', 'questions', 'save', 'mail']);
     assert.equal(run.state, 'ok');
-    assert.equal(run.totalMs, 30 + 12 + 40, 'mail has no time of its own, so it is not counted');
+    assert.equal(run.totalMs, 30 + 12 + 40, 'the save check and mail are not counted, so the total stays comparable with older runs');
+    assert.deepEqual(triggers, ['button'], 'the save check is told what started the run, so Check now always saves again');
     assert.equal(run.by, 'junkai');
-    assert.deepEqual(calls, { start: 1, db: 1, questions: 1, mail: 1 });
+    assert.deepEqual(calls, { start: 1, db: 1, questions: 1, save: 1, mail: 1 });
 });
 
 test('Check now during a run joins that run instead of starting a second one', async () => {
@@ -108,7 +111,7 @@ test('runs older than 24 hours leave the memory, and the overview lists the step
     await runner.runNow();
     const overview = runner.overview();
     assert.equal(overview.runCount, 1);
-    assert.deepEqual(overview.steps.map((s) => s.key), ['start', 'db', 'questions', 'mail']);
+    assert.deepEqual(overview.steps.map((s) => s.key), ['start', 'db', 'questions', 'save', 'mail']);
     assert.equal('strip' in overview, false, 'the timeline reads the saved runs instead');
 });
 
@@ -126,6 +129,7 @@ test('pathInput hands the anomaly detection only what the fault rules need, and 
     assert.equal(input.runs[1].trigger, 'button');
     assert.deepEqual(input.runs[0].steps.find((s) => s.key === 'db'), { key: 'db', state: 'down', summary: down.summary });
     assert.equal(input.runs[0].steps.find((s) => s.key === 'questions').state, 'skipped');
+    assert.equal(input.runs[0].steps.find((s) => s.key === 'save').state, 'skipped', 'no test sign off is saved while the database is down');
     // no health runs here: the page still shows the database fault while the health check reports it down
     assert.deepEqual(runner.status().faults, [{ step: 'db', severity: 'critical', title: 'Feedback cannot be saved (2 checks in a row)', since: input.runs[0].at, runs: 2 }]);
     assert.equal(runner.status().alarms, 'on');
@@ -181,7 +185,7 @@ test('runNow before the runner has its steps is refused', async () => {
 });
 
 test('every finished run is handed to onRun, and an onRun that throws or rejects does not stop the check', async () => {
-    const steps = { start: async () => ok(5), db: async () => ok(5), questions: async () => ok(5), mail: async () => ok(null) };
+    const steps = { start: async () => ok(5), db: async () => ok(5), questions: async () => ok(5), save: async () => ok(5), mail: async () => ok(null) };
     const saved = [];
     const keeper = createRunner({ steps, now: () => START, onRun: (run) => { saved.push(run); }, firstRunDelayMs: 0 });
     const run = await keeper.runNow({ trigger: 'button', by: 'junkai' });
