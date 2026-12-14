@@ -407,7 +407,7 @@ function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
         const service = SERVICES[key];
         out.push(anomaly('services', 'down', key, service.severity, `${service.title} (${n} checks in a row)`,
             `The health check could not reach ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time.${summary ? ` Last message: ${summary}` : ''}`,
-            { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary }));
+            { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary, ...(service.afterWake === true ? { rule: 2 } : {}) }));
     }
     // A check that found the database down has no answer time, so it is left out here; while the newest check says
     // down, the down rule above speaks for the database
@@ -431,7 +431,9 @@ function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
                 `The last ${n} database checks in a row were slow, since ${sgtTime(since)} Singapore time: the latest took ${Math.round(latest.v)} ms and the one before it ${Math.round(before.v)} ms. Over the last 24 hours the checks usually took ${Math.round(stats.median)} ms ${spreadText(stats, 'ms')}.`,
                 {
                     metric: 'database_latency', value: round1(latest.v), baseline: round1(stats.median), spread: round1(stats.mad),
-                    z: round1(stats.z), unit: 'ms', runs: n, since: new Date(since).toISOString(), points: thin(latency)
+                    z: round1(stats.z), unit: 'ms', runs: n, since: new Date(since).toISOString(), points: thin(latency),
+                    // rule 2: the first check after a wake-up is not counted; the incident file's investigation keeps older incidents apart
+                    rule: 2
                 }));
         }
     }
