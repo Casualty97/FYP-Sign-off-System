@@ -35,10 +35,10 @@ const FACTORS = [
     { key: 'database', text: 'A database check in the half hour before was slower than usual' },
     { key: 'other', text: 'Another kind of incident was already open' },
     { key: 'admin', text: 'An admin changed a setting in the half hour before' },
-    { key: 'night', text: 'It was between midnight and 6 am' },
-    { key: 'morning', text: 'It was between 6 am and noon' },
-    { key: 'afternoon', text: 'It was between noon and 6 pm' },
-    { key: 'evening', text: 'It was between 6 pm and midnight' }
+    { key: 'night', time: true, text: 'It was between midnight and 6 am' },
+    { key: 'morning', time: true, text: 'It was between 6 am and noon' },
+    { key: 'afternoon', time: true, text: 'It was between noon and 6 pm' },
+    { key: 'evening', time: true, text: 'It was between 6 pm and midnight' }
 ];
 
 const READING_DETECTORS = new Set(['spike:high', 'drift:rising', 'timeOfDay:unusual']);
@@ -75,11 +75,13 @@ function prepare(raw) {
     const rounds = (raw.rounds || []).map((r) => ({ at: Number(r.at), dbMs: finite(r.dbMs) ? Number(r.dbMs) : null }))
         .filter((r) => Number.isFinite(r.at)).sort(byAt);
     rounds.forEach((round, i) => { round.wake = i === 0 || round.at - rounds[i - 1].at > WAKE_GAP_MS; });
+    const first = rounds.length ? rounds[0].at : Infinity;
     return {
-        // a test incident is sent by hand, so it says nothing about the kiosk
+        // A test incident is sent by hand, so it says nothing about the kiosk. An incident from before the first stored
+        // health round is left out too: nothing normal was recorded around it to compare it with.
         incidents: (raw.incidents || []).filter((i) => i.detector !== 'test')
             .map((i) => ({ ...i, openedAt: Number(i.openedAt), closedAt: finite(i.closedAt) ? Number(i.closedAt) : null }))
-            .filter((i) => Number.isFinite(i.openedAt)).sort((a, b) => a.openedAt - b.openedAt),
+            .filter((i) => Number.isFinite(i.openedAt) && i.openedAt >= first).sort((a, b) => a.openedAt - b.openedAt),
         rounds,
         minutes: (raw.minutes || []).map((m) => ({ at: Number(m.at), cpu: finite(m.cpu) ? Number(m.cpu) : null, memory: finite(m.memory) ? Number(m.memory) : null }))
             .filter((m) => Number.isFinite(m.at)).sort(byAt),
@@ -192,6 +194,23 @@ function countOf(rows, key) {
 const rateOf = (count) => (count.yes + count.no > 0 ? count.yes / (count.yes + count.no) : null);
 const sumOf = (a, b) => ({ yes: a.yes + b.yes, no: a.no + b.no, unknown: a.unknown + b.unknown });
 
+const TIMES = FACTORS.filter((f) => f.time).map((f) => f.key);
+
+// Incidents and conditions can both follow the time of day without one having to do with the other. So a condition
+// that passed is counted again inside each 6 hour part of the day. It stays a finding when every part with enough
+// history still shows the difference, and also when no part has enough history to tell (the report says which).
+function timeGuard(key, more, incidentRows, normalRows) {
+    const bins = TIMES.map((time) => {
+        const incidents = countOf(incidentRows.filter((row) => row.is[time]), key);
+        const normal = countOf(normalRows.filter((row) => row.is[time]), key);
+        const usable = incidents.yes + incidents.no >= MIN_EPISODES && normal.yes + normal.no >= MIN_NORMAL;
+        const gap = usable ? rateOf(incidents) - rateOf(normal) : null;
+        return { key: time, incidents, normal, usable, holds: usable ? (more ? gap : -gap) >= MIN_DIFF - 1e-9 : null };
+    });
+    const usable = bins.filter((bin) => bin.usable);
+    return { bins, result: usable.length === 0 ? 'not-checked' : usable.every((bin) => bin.holds) ? 'holds' : 'follows-time' };
+}
+
 // One family against its own normal moments. The older two thirds of the episodes set what "high" means; a condition
 // passes only when the newer third shows the same difference and the whole table is unlikely by chance.
 // options.episodes replaces the family's real episodes (the control with random moments uses it).
@@ -217,15 +236,20 @@ function investigate(family, data, options = {}) {
         const gapNewer = tested ? rateOf(newer.incidents) - rateOf(newer.normal) : null;
         const held = tested && Math.sign(gapOlder) === Math.sign(gapNewer) && Math.abs(gapOlder) >= MIN_DIFF - 1e-9 && Math.abs(gapNewer) >= MIN_DIFF - 1e-9;
         return {
-            key: f.key, text: f.text, older, newer, all, tested, held,
+            key: f.key, text: f.text, time: f.time === true, older, newer, all, tested, held,
             more: tested ? rateOf(all.incidents) > rateOf(all.normal) : null,
             p: tested ? fisher(all.incidents.yes, all.incidents.no, all.normal.yes, all.normal.no) : null
         };
     });
     const tests = factors.filter((f) => f.tested).length;
-    for (const f of factors) f.pass = f.held && f.p < ALPHA / tests;
-    factors.sort((a, b) => Number(b.pass) - Number(a.pass) || (a.p === null ? 2 : a.p) - (b.p === null ? 2 : b.p));
-    return { ...base, state: factors.some((f) => f.pass) ? 'findings' : 'no-cause-found', splitAt, limits, tests, factors };
+    for (const f of factors) {
+        f.pass = f.held && f.p < ALPHA / tests;
+        f.guard = f.pass && !f.time ? timeGuard(f.key, f.more, incidentRows, normalRows) : null;
+        // a time of day is context, and a condition that only follows the time of day explains nothing
+        f.finding = f.pass && !f.time && f.guard.result !== 'follows-time';
+    }
+    factors.sort((a, b) => Number(b.finding) - Number(a.finding) || Number(b.pass) - Number(a.pass) || (a.p === null ? 2 : a.p) - (b.p === null ? 2 : b.p));
+    return { ...base, state: factors.some((f) => f.finding) ? 'findings' : 'no-cause-found', splitAt, limits, tests, factors };
 }
 
 // The investigation of one incident: its family's result, and for each condition whether it was there at this incident.
@@ -238,7 +262,7 @@ function reportFor(incident, data) {
     if (found.state === 'not-enough-history') return { ...found, at, supporting: [], against: [], notRecorded: [] };
     const here = conditionsAt(at, family, data, found.limits);
     const factors = found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] }));
-    const passed = factors.filter((f) => f.pass);
+    const passed = factors.filter((f) => f.finding);
     return {
         ...found, at, factors,
         supporting: passed.filter((f) => f.here !== null && f.here === f.more).map((f) => f.key),
