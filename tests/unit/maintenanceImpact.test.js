@@ -1,0 +1,159 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the impact receipt of an incident (backend/features/maintenance/impact.js): the stretch it covers,
+// the submissions counted during it, the open and closed time from the snapshots, the first saved sign off and the
+// first passed path check after it, and the parts that were not recorded. Every test passes its own "now".
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const impact = require('../../backend/features/maintenance/impact');
+
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+// 11:30 pm on 14 Dec in Singapore (UTC+8), so an incident of an hour from here crosses midnight there
+const T0 = Date.parse('2026-12-14T15:30:00.000Z');
+
+const row = (t, outcome, extra = {}) => ({ t, outcome, feedback_id: outcome === 'saved' ? 1 : null, email_state: null,
+    line_ms: 10, gate_ms: 20, save_ms: 30, reply_ms: 40, ...extra });
+const snap = (t, open, online = 2) => ({ t, open, tablets: { online, known: 2, stands: [] } });
+
+test('the stretch runs from opened to resolved, and an open incident runs to now', () => {
+    const now = T0 + 3 * HOUR;
+    const closed = impact.windowOf({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, now);
+    assert.equal(closed.from, T0);
+    assert.equal(closed.to, T0 + HOUR);
+    assert.equal(closed.open, false);
+    assert.equal(closed.cut, false);
+    assert.equal(closed.afterTo, T0 + 2 * HOUR);
+    const open = impact.windowOf({ opened_at: new Date(T0).toISOString(), resolved_at: null }, now);
+    assert.equal(open.to, now);
+    assert.equal(open.open, true);
+    assert.equal(open.afterTo, null);
+    assert.equal(impact.windowOf({ opened_at: null }, now), null);
+});
+
+test('the hour after a recent end stops at now', () => {
+    const now = T0 + HOUR + 10 * MIN;
+    const w = impact.windowOf({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, now);
+    assert.equal(w.afterTo, now);
+});
+
+test('an incident longer than a day is counted over its first day only', () => {
+    const now = T0 + 3 * DAY;
+    const w = impact.windowOf({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, now);
+    assert.equal(w.to, T0 + DAY);
+    assert.equal(w.realTo, T0 + 2 * DAY);
+    assert.equal(w.cut, true);
+    assert.equal(w.afterTo, T0 + 2 * DAY + HOUR);
+});
+
+test('submissions are counted by what happened to them', () => {
+    const c = impact.countJourneys([
+        row(T0, 'saved', { email_state: 'sent' }),
+        row(T0, 'saved', { email_state: 'failed', save_ms: 5000 }),
+        row(T0, 'client_gone', { feedback_id: 9 }),
+        row(T0, 'client_gone'),
+        row(T0, 'error'),
+        row(T0, 'daily_limit')
+    ]);
+    assert.deepEqual(c, { received: 6, saved: 3, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070 });
+    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null });
+});
+
+test('open and closed time come from the snapshot in force, across midnight in Singapore', () => {
+    const o = impact.openingOf([snap(T0 - 20 * MIN, true, 2), snap(T0 + 30 * MIN, false, 1), snap(T0 + 90 * MIN, true, 2)], T0, T0 + HOUR);
+    assert.equal(o.openMs, 30 * MIN);
+    assert.equal(o.closedMs, 30 * MIN);
+    assert.equal(o.unknownMs, 0);
+    assert.equal(o.tabletsMin, 1);
+    assert.equal(o.tabletsMax, 2);
+    assert.equal(o.tabletsKnown, 2);
+});
+
+test('time before the first snapshot, or with no opening state, is unknown', () => {
+    const o = impact.openingOf([snap(T0 + 15 * MIN, null), snap(T0 + 45 * MIN, true)], T0, T0 + HOUR);
+    assert.equal(o.unknownMs, 45 * MIN);
+    assert.equal(o.openMs, 15 * MIN);
+});
+
+test('the receipt counts only the stretch and finds the first saved sign off and passed check after it', () => {
+    const now = T0 + 3 * HOUR;
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const w = impact.windowOf(inc, now);
+    const data = {
+        journeys: [
+            row(T0 - 5 * MIN, 'saved'),
+            row(T0 + 10 * MIN, 'error'),
+            row(T0 + 20 * MIN, 'saved', { email_state: 'sent' }),
+            row(T0 + HOUR + 2 * MIN, 'error'),
+            row(T0 + HOUR + 6 * MIN, 'saved', { email_state: 'sent' }),
+            row(T0 + HOUR + 9 * MIN, 'saved')
+        ],
+        walks: [{ t: T0 + 30 * MIN, state: 'ok' }, { t: T0 + HOUR + 3 * MIN, state: 'down' }, { t: T0 + HOUR + 8 * MIN, state: 'ok' }],
+        snaps: [snap(T0 - 10 * MIN, true)]
+    };
+    const r = impact.receipt(inc, data, w, now);
+    assert.equal(r.during.received, 2);
+    assert.equal(r.during.saved, 1);
+    assert.equal(r.during.failed, 1);
+    assert.equal(r.during.emailsSent, 1);
+    assert.equal(r.opening.openMs, HOUR);
+    assert.equal(r.after.failedBefore, 1);
+    assert.equal(r.after.firstSignOff.afterMs, 6 * MIN);
+    assert.equal(r.after.firstSignOff.email, 'sent');
+    assert.equal(r.after.firstPassedCheck.afterMs, 8 * MIN);
+    assert.equal(r.after.journeysKnown, true);
+    assert.equal(r.after.walksKnown, true);
+});
+
+test('an open incident has no after part', () => {
+    const now = T0 + HOUR;
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: null };
+    const r = impact.receipt(inc, { journeys: [], walks: [], snaps: [] }, impact.windowOf(inc, now), now);
+    assert.equal(r.open, true);
+    assert.equal(r.after, null);
+    assert.equal(r.during.received, 0);
+    assert.equal(r.opening, null);
+});
+
+test('a part that could not be read, or is older than its rows are kept, is not recorded', () => {
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const unread = impact.receipt(inc, { journeys: null, walks: [], snaps: null }, impact.windowOf(inc, T0 + 2 * HOUR), T0 + 2 * HOUR);
+    assert.equal(unread.during, null);
+    assert.equal(unread.after.journeysKnown, false);
+    assert.equal(unread.after.firstSignOff, null);
+    // 10 days later: the submissions are still kept, the snapshots and the path check walks are not
+    const later = T0 + 10 * DAY;
+    const old = impact.receipt(inc, { journeys: [row(T0 + 5 * MIN, 'saved')], walks: [{ t: T0 + HOUR + MIN, state: 'ok' }], snaps: [snap(T0, true)] }, impact.windowOf(inc, later), later);
+    assert.equal(old.during.saved, 1);
+    assert.equal(old.opening, null);
+    assert.equal(old.after.walksKnown, false);
+    assert.equal(old.after.firstPassedCheck, null);
+    // 40 days later nothing about the visitors is kept either
+    const gone = T0 + 40 * DAY;
+    assert.equal(impact.receipt(inc, { journeys: [row(T0 + 5 * MIN, 'saved')], walks: [], snaps: [] }, impact.windowOf(inc, gone), gone).during, null);
+});
+
+test('forIncident reads the incident and the hour after once, and a long incident reads its last hour apart', async () => {
+    const calls = [];
+    const load = async (from, to) => { calls.push([from, to]); return { journeys: [], walks: [], snaps: [] }; };
+    const now = T0 + 5 * DAY;
+    await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, { load, now });
+    assert.deepEqual(calls, [[T0, T0 + 2 * HOUR]]);
+    calls.length = 0;
+    await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, { load, now });
+    assert.deepEqual(calls, [[T0, T0 + DAY], [T0 + 2 * DAY, T0 + 2 * DAY + HOUR]]);
+});
+
+test('a failed read gives no receipt instead of breaking the incident file', async () => {
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+        const r = await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: null }, { load: async () => { throw new Error('db down'); }, now: T0 + HOUR });
+        assert.equal(r, null);
+    } finally {
+        console.error = quiet;
+    }
+});
+// <Jun Kai end>
