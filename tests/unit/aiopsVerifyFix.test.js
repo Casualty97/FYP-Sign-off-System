@@ -20,8 +20,10 @@ function kiosk(answers) {
 
 const healthy = () => ({
     '/api/status': { body: JSON.stringify({ online: true, status: 'running' }) },
-    '/tree': { status: 302, location: '/3dTree' },
-    '/3dTree': { type: 'text/html; charset=UTF-8', body: '<!DOCTYPE html><title>tree</title>' },
+    // like the real kiosk server with the 3D tree chosen: /tree moves to /tree/, which moves to /3dTree/
+    '/tree': { status: 301, location: '/tree/' },
+    '/tree/': { status: 302, location: '/3dTree/' },
+    '/3dTree/': { type: 'text/html; charset=UTF-8', body: '<!DOCTYPE html><title>tree</title>' },
     '/api/parameters': { body: JSON.stringify({ success: true, parameters: {} }) },
     '/api/tree/years': { body: JSON.stringify({ success: true, currentYear: 2026, years: [] }) }
 });
@@ -44,6 +46,12 @@ test('a working kiosk server passes every step, following the move to the chosen
     assert.equal(verifyFix.judge(true, [round]).ok, true);
 });
 
+test('a wall page that keeps moving fails instead of being followed for ever', async () => {
+    const round = await roundAgainst({ ...healthy(), '/tree': { status: 302, location: '/tree/' }, '/tree/': { status: 302, location: '/tree' } });
+    assert.equal(states(round).page, 'down');
+    assert.match(round.steps.page.summary, /answered 302/);
+});
+
 test('a kiosk server that does not answer stops the round after the first step', async () => {
     const server = await kiosk({});
     const port = server.address().port;
@@ -64,7 +72,7 @@ test('each part of the wall is checked on its own', async () => {
     assert.deepEqual(states(await roundAgainst(badSettings)), { status: 'ok', page: 'ok', settings: 'down', leaves: 'ok' });
 
     const noPage = healthy();
-    noPage['/3dTree'] = { type: 'application/json', body: '{}' };
+    noPage['/3dTree/'] ={ type: 'application/json', body: '{}' };
     assert.deepEqual(states(await roundAgainst(noPage)), { status: 'ok', page: 'down', settings: 'ok', leaves: 'ok' });
 
     const offline = healthy();
