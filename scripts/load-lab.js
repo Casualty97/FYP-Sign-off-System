@@ -1,0 +1,409 @@
+#!/usr/bin/env node
+// Owner: Role 3, Jun Kai.
+// Visitor load lab: how many tablets can sign visitors off at the same time before the kiosk slows down or fails,
+// and which part slows down first (the save line, the database save, the photo uploads or the tree update).
+//   npm run load:lab                      1, 2 and 4 tablets at once, 3 visitors each
+//   npm run load:lab -- --full            1, 2, 4, 8, 16, 32 and 40 tablets (stops early when it gets too slow)
+//   npm run load:lab -- --steps=1,8,40    your own steps;  --per-tablet=5  visitors per tablet;  --port=3191
+// It never touches the real kiosk. It refuses to start unless DB_NAME names a test database (ending in _citest or
+// _loadlab) and the port is not 3000 or 3003, then runs its own server from a throwaway copy of the backend in the
+// temp folder, bound to this PC only, with mail replaced by a recorder (scripts/load-lab/guard.js). The database
+// login comes only from DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME in the shell; backend/.env is not read.
+// Each tablet sends from its own 127.x address, so the per address limits count it as its own tablet. Afterwards
+// every visitor the run made is deleted again, the server is stopped and the copy is removed, also after Ctrl+C.
+// The result is printed and saved in backend/data/load-lab/.
+// <Jun Kai start>
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const path = require('path');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const lab = require('./load-lab/lab');
+
+const ROOT = path.resolve(__dirname, '..');
+const GUARD = path.join(__dirname, 'load-lab', 'guard.js');
+const REQUEST_TIMEOUT_MS = 60000;
+const LEAF_WAIT_MS = 20000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// reads a file straight away; null while it is not there yet (or, for JSON, not fully written yet)
+const readOrNull = (file, asJson) => {
+    try {
+        const text = fs.readFileSync(file, asJson ? 'utf8' : undefined);
+        return asJson ? JSON.parse(text) : text;
+    } catch { return null; }
+};
+
+const arg = (name) => {
+    const found = process.argv.slice(2).find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+    if (!found) return undefined;
+    return found.includes('=') ? found.slice(found.indexOf('=') + 1) : true;
+};
+const port = Number(arg('port') || lab.DEFAULT_PORT);
+const perTablet = Math.max(1, Math.min(20, Number(arg('per-tablet')) || 3));
+const steps = arg('steps')
+    ? String(arg('steps')).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= 60)
+    : (arg('full') ? lab.STEPS_FULL : lab.STEPS_QUICK);
+
+let stopping = false;
+process.on('SIGINT', () => {
+    if (stopping) return;
+    stopping = true;
+    console.log('\nCtrl+C: finishing the requests that are on their way, then cleaning up...');
+});
+
+const portFree = (p) => new Promise((resolve) => {
+    const probe = net.createServer().once('error', () => resolve(false)).once('listening', () => probe.close(() => resolve(true)));
+    probe.listen(p, '127.0.0.1');
+});
+
+// --- the throwaway copy: backend (without its settings, certificates and cache), database and package.json.
+// Nothing is linked: the server finds its packages through NODE_PATH, and frontend and assets are empty folders
+// because the lab only calls the API.
+function makeCopy() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-load-lab-'));
+    const skip = new Set(['data', 'cache', 'certs', '.env', 'node_modules'].map((n) => path.join(ROOT, 'backend', n)));
+    fs.cpSync(path.join(ROOT, 'backend'), path.join(dir, 'backend'), { recursive: true, filter: (src) => !skip.has(src) });
+    fs.cpSync(path.join(ROOT, 'database'), path.join(dir, 'database'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(dir, 'package.json'));
+    for (const empty of ['frontend', 'assets', path.join('backend', 'data')]) fs.mkdirSync(path.join(dir, empty), { recursive: true });
+    // the anomaly checks would watch the lab's own load and ask a local model about it: off in the copy
+    fs.writeFileSync(path.join(dir, 'backend', 'data', 'aiops-settings.json'), JSON.stringify({ enabled: false }));
+    return dir;
+}
+
+// Removes the copy only when it is the lab's own folder in temp and holds no link that leads outside it
+function removeCopy(dir) {
+    if (!dir) return 'no copy was made';
+    const temp = fs.realpathSync(os.tmpdir());
+    if (path.dirname(fs.realpathSync(dir)) !== temp || !path.basename(dir).startsWith('kiosk-load-lab-')) return `kept ${dir}: it is not the lab's own temp folder`;
+    const links = [];
+    const walk = (folder) => {
+        for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+            const full = path.join(folder, entry.name);
+            if (fs.lstatSync(full).isSymbolicLink()) links.push(full);
+            else if (entry.isDirectory()) walk(full);
+        }
+    };
+    walk(dir);
+    if (links.length) return `kept ${dir}: it holds a link (${links[0]}), so it was not deleted`;
+    fs.rmSync(dir, { recursive: true, force: true });
+    return 'removed';
+}
+
+// --- requests
+function caller(base, ca) {
+    const lib = base.startsWith('https:') ? https : http;
+    return (method, route, { body, localAddress, agent, timeoutMs = REQUEST_TIMEOUT_MS, raw = false } = {}) => new Promise((resolve) => {
+        const started = Date.now();
+        const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+        const req = lib.request(`${base}${route}`, {
+            method, agent, localAddress, ca, timeout: timeoutMs,
+            headers: Object.assign({ Accept: 'application/json' }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}),
+        }, (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+                const text = Buffer.concat(chunks).toString('utf8');
+                let json = null;
+                if (!raw) { try { json = JSON.parse(text); } catch { /* not JSON */ } }
+                resolve({ status: res.statusCode, json, text, ms: Date.now() - started, message: json && (json.message || json.error) });
+            });
+        });
+        req.on('timeout', () => { req.destroy(Object.assign(new Error('timeout'), { code: 'LAB_TIMEOUT' })); });
+        req.on('error', (e) => resolve({ status: 0, ms: Date.now() - started, timedOut: e.code === 'LAB_TIMEOUT', networkError: e.code !== 'LAB_TIMEOUT', message: e.message }));
+        if (data) req.write(data);
+        req.end();
+    });
+}
+
+// One wall screen, as the real 2D and 3D walls do it: one live events connection, and the leaves fetched again
+// whenever the server says the tree changed. Reports when each waiting visitor's name first shows up.
+function wallWatcher(base, ca, call) {
+    const waiting = new Map(); // name -> reply time
+    const seen = new Map();    // name -> ms from the reply to the leaf
+    let fetching = false;
+    let again = false;
+    let stream = null;
+    let closed = false;
+    const look = async () => {
+        if (fetching) { again = true; return; }
+        fetching = true;
+        do {
+            again = false;
+            const r = await call('GET', '/api/tree', { raw: true, timeoutMs: 30000 });
+            const now = Date.now();
+            if (r.status === 200) {
+                for (const [name, at] of waiting) {
+                    if (r.text.includes(name)) { seen.set(name, now - at); waiting.delete(name); }
+                }
+            }
+        } while (again && !closed);
+        fetching = false;
+    };
+    const open = () => {
+        if (closed) return;
+        const lib = base.startsWith('https:') ? https : http;
+        stream = lib.get(`${base}/api/tree/events`, { ca, headers: { Accept: 'text/event-stream' } }, (res) => {
+            res.setEncoding('utf8');
+            res.on('data', (chunk) => { if (/event: tree/.test(chunk)) look(); });
+            res.on('end', () => { if (!closed) setTimeout(open, 3000); });
+        });
+        stream.on('error', () => { if (!closed) setTimeout(open, 3000); });
+    };
+    const fallback = setInterval(() => { if (waiting.size) look(); }, 10000); // the walls' own timed check
+    open();
+    return {
+        expect: (name, at) => waiting.set(name, at),
+        leafMs: (name) => seen.get(name),
+        pending: () => waiting.size,
+        close: () => { closed = true; clearInterval(fallback); if (stream) stream.destroy(); },
+    };
+}
+
+// --- one visitor: questions, photo, processed photo, sign off, as the kiosk sends them
+async function visitor(ctx, { name, email, localAddress, agent }) {
+    const ms = {};
+    const started = Date.now();
+    const fail = (at, r) => ({ ok: false, name, failedAt: at, kind: lab.failureKind(r), status: r.status, ms });
+    const q = await ctx.call('GET', '/api/feedback/questions', { localAddress, agent });
+    ms.questions = q.ms;
+    if (q.status !== 200) return fail('questions', q);
+    const photo = await ctx.call('POST', '/api/feedback/save-photo', { localAddress, agent, body: { photo: ctx.photo, userName: name, device: 'kiosk' } });
+    ms.photo = photo.ms;
+    if (photo.status !== 200) return fail('photo', photo);
+    const processed = await ctx.call('POST', '/api/feedback/save-processed-photo', { localAddress, agent, body: { photo: ctx.photo, userName: name, device: 'kiosk', theme: 'nature' } });
+    ms.processed = processed.ms;
+    if (processed.status !== 200) return fail('processed photo', processed);
+    const submit = await ctx.call('POST', '/api/feedback/submit-feedback', {
+        localAddress, agent, body: {
+            userData: {
+                name, email, pledge: ctx.pledge.text, pledgeTopic: ctx.pledge.topic,
+                photoId: photo.json && photo.json.photoId, processedPhotoId: processed.json && processed.json.processedPhotoId,
+                answers: ctx.answers,
+            },
+            device: 'kiosk', theme: 'nature',
+        },
+    });
+    ms.submit = submit.ms;
+    if (submit.status !== 200 || !submit.json || !submit.json.success) return fail('sign off', submit);
+    ms.total = Date.now() - started;
+    ctx.wall.expect(name, Date.now());
+    return { ok: true, name, ms };
+}
+
+async function tablet(ctx, { step, index }) {
+    // 127.77.<step>.<tablet>: a new address for every tablet of every step, so no limit carries over between steps
+    const localAddress = `127.77.${step}.${index + 1}`;
+    const agent = new ctx.lib.Agent({ keepAlive: true, maxSockets: 1, ca: ctx.ca });
+    const out = [];
+    try {
+        for (let v = 1; v <= perTablet && !stopping; v++) {
+            const name = `${lab.NAME_PREFIX} ${ctx.run} s${step}t${index + 1}v${v}`;
+            const email = `${ctx.run}.s${step}t${index + 1}v${v}@${lab.MAIL_DOMAIN}`;
+            out.push(await visitor(ctx, { name, email, localAddress, agent }));
+        }
+    } finally {
+        agent.destroy();
+    }
+    return out;
+}
+
+function readLines(file) {
+    try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+}
+
+// --- the lab database (test copy only): checks before, traces during, clean up after
+async function labDb(env) {
+    const mysql = require('mysql2/promise');
+    const conn = await mysql.createConnection({
+        host: env.DB_HOST || '127.0.0.1', port: Number(env.DB_PORT) || 3306, user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME,
+    });
+    const [[{ db }]] = await conn.query('SELECT DATABASE() AS db');
+    if (db !== env.DB_NAME) { await conn.end(); throw new Error(`connected to ${db}, not ${env.DB_NAME}`); }
+    return conn;
+}
+const visitorsOf = async (conn, prefix) => {
+    const [rows] = await conn.query('SELECT u.id AS userId, u.name, f.id AS feedbackId FROM users u LEFT JOIN feedback f ON f.user_id = u.id WHERE u.name LIKE ?', [`${prefix}%`]);
+    return rows;
+};
+async function tracesOf(conn, prefix) {
+    const ids = (await visitorsOf(conn, prefix)).map((r) => r.feedbackId).filter(Boolean);
+    if (!ids.length) return [];
+    try {
+        const [rows] = await conn.query('SELECT feedback_id, line_ms, gate_ms, save_ms, reply_ms, waited_behind FROM submission_traces WHERE feedback_id IN (?)', [ids]);
+        return rows;
+    } catch { return []; }
+}
+async function cleanUp(conn, prefix) {
+    const rows = await visitorsOf(conn, prefix);
+    const userIds = [...new Set(rows.map((r) => r.userId))];
+    const feedbackIds = rows.map((r) => r.feedbackId).filter(Boolean);
+    if (feedbackIds.length) {
+        try { await conn.query('DELETE FROM submission_traces WHERE feedback_id IN (?)', [feedbackIds]); } catch { /* no traces table */ }
+        await conn.query('DELETE FROM feedback_answers WHERE feedback_id IN (?)', [feedbackIds]);
+        await conn.query('DELETE FROM feedback WHERE id IN (?)', [feedbackIds]);
+    }
+    if (userIds.length) await conn.query('DELETE FROM users WHERE id IN (?)', [userIds]);
+    const left = await visitorsOf(conn, prefix);
+    return { users: userIds.length, signOffs: feedbackIds.length, left: left.length };
+}
+
+async function waitFor(check, ms, every = 300) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+        const value = await check();
+        if (value) return value;
+        await sleep(every);
+    }
+    return null;
+}
+
+const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.round(s / 1000)} s` : `${(s / 1000).toFixed(1)} s`);
+
+(async () => {
+    const env = process.env;
+    const problems = lab.refusals({ port, env });
+    if (!problems.length && !(await portFree(port))) problems.push(`Port ${port} is already in use on this PC. Pick another one with --port.`);
+    if (!steps.length) problems.push('--steps has no usable number of tablets (1 to 60).');
+    if (problems.length) {
+        console.error('The load lab did not start:\n- ' + problems.join('\n- '));
+        process.exit(1);
+    }
+
+    const run = `r${crypto.randomBytes(3).toString('hex')}`;
+    const prefix = `${lab.NAME_PREFIX} ${run} `;
+    const result = { run, startedAt: new Date().toISOString(), port, database: env.DB_NAME, steps: [], perTablet, notes: [] };
+    let conn = null;
+    let copy = null;
+    let server = null;
+    let wall = null;
+    let exitCode = 0;
+    try {
+        conn = await labDb(env);
+        const [[{ n: questions }]] = await conn.query('SELECT COUNT(*) AS n FROM questions WHERE is_active = 1');
+        const [[{ n: known }]] = await conn.query('SELECT COUNT(*) AS n FROM users WHERE email_encrypted IS NOT NULL');
+        result.visitorsAlreadyInDb = Number(known);
+        if (!Number(questions)) throw new Error(`${env.DB_NAME} has no active questions, so a sign off cannot be made`);
+
+        copy = makeCopy();
+        const files = { marker: path.join(copy, 'guard.json'), samples: path.join(copy, 'samples.jsonl'), mail: path.join(copy, 'mail.jsonl'), outbox: path.join(copy, 'outbox.jsonl') };
+        const logFile = path.join(copy, 'server.log');
+        const log = fs.openSync(logFile, 'a');
+        server = spawn(process.execPath, ['-r', GUARD, path.join(copy, 'backend', 'server.js')], {
+            cwd: copy, stdio: ['ignore', log, log], windowsHide: true,
+            env: lab.serverEnv({ env, port, nodePath: path.join(ROOT, 'node_modules'), files, secret: crypto.randomBytes(32).toString('hex'), key: crypto.randomBytes(32).toString('hex') }),
+        });
+        fs.closeSync(log);
+        let exited = null;
+        server.on('exit', (code) => { exited = code; });
+
+        const guard = await waitFor(() => readOrNull(files.marker, true), 30000);
+        if (!guard) throw new Error('the lab server did not confirm that mail is recorded and outside connections are blocked');
+        result.guard = { mail: guard.mail, network: guard.network };
+
+        const certFile = path.join(copy, 'backend', 'certs', 'selfsigned.pem');
+        let ctx = null;
+        const ready = await waitFor(async () => {
+            if (exited !== null) return 'exited';
+            const ca = readOrNull(certFile) || undefined;
+            const base = `${ca ? 'https' : 'http'}://127.0.0.1:${port}`;
+            const call = caller(base, ca);
+            const r = await call('GET', '/api/test-db', { timeoutMs: 3000 });
+            if (r.status !== 200) return null;
+            ctx = { base, ca, call, lib: ca ? https : http, db: r.json && r.json.database };
+            return 'up';
+        }, 90000, 1000);
+        if (ready !== 'up') {
+            const tail = String(readOrNull(logFile) || '').split('\n').slice(-15).join('\n');
+            throw new Error(`the lab server did not start${ready === 'exited' ? ` (it stopped with code ${exited})` : ''}.\n${tail}`);
+        }
+        // the server's own answer decides, not the settings the lab gave it
+        if (ctx.db !== env.DB_NAME) throw new Error(`the lab server uses the database ${ctx.db}, not ${env.DB_NAME}. Stopped before any visitor.`);
+
+        const sharp = require('sharp');
+        // the kiosk sends its camera photo as a PNG (frontend/feedback/js/photo.js); a smooth 1280 x 720 PNG is about as big
+        const noise = crypto.randomBytes(64 * 36 * 3);
+        const png = await sharp(noise, { raw: { width: 64, height: 36, channels: 3 } }).resize(1280, 720).png().toBuffer();
+        result.photoKb = Math.round(png.length / 1024);
+        const parameters = JSON.parse(fs.readFileSync(path.join(copy, 'backend', 'data', 'parametersConfig.json'), 'utf8'));
+        const preset = ((parameters.contentSettings || {}).pledgePresets || []).find((p) => p && p.text && p.topic);
+        const [qs] = await conn.query('SELECT id, question_type FROM questions WHERE is_active = 1');
+        const answers = {};
+        for (const row of qs) answers[row.id] = row.question_type === 'rating' ? '4' : row.question_type === 'text' ? 'Load lab visit' : 'Yes';
+        Object.assign(ctx, {
+            run,
+            photo: `data:image/png;base64,${png.toString('base64')}`,
+            pledge: preset ? { text: preset.text, topic: preset.topic } : { text: 'I pledge to save energy', topic: 'sustainable-living' },
+            answers,
+        });
+        ctx.wall = wall = wallWatcher(ctx.base, ctx.ca, ctx.call);
+        await sleep(5000); // the wall connects and the server finishes its start up work before the first visitor
+
+        console.log(`Load lab ${run}: server on 127.0.0.1:${port}, database ${env.DB_NAME} (${result.visitorsAlreadyInDb} visitors with an email already in it), photo ${result.photoKb} KB.`);
+        console.log(`Steps: ${steps.join(', ')} tablets at once, ${perTablet} visitors each, one after another without a pause.\n`);
+        console.log('tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  leaf p95  peak CPU  loop delay  db waiting');
+        for (const [i, tablets] of steps.entries()) {
+            if (stopping) break;
+            const stepNo = i + 1;
+            const startedAt = Date.now();
+            const lists = await Promise.all(Array.from({ length: tablets }, (_, index) => tablet(ctx, { step: stepNo, index })));
+            const endedAt = Date.now();
+            const visitors = lists.flat();
+            await waitFor(() => !wall.pending(), LEAF_WAIT_MS, 250);
+            for (const v of visitors) if (v.ok) v.leafMs = wall.leafMs(v.name);
+            const traces = await tracesOf(conn, `${prefix}s${stepNo}t`);
+            const samples = readLines(files.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && s.cpu !== undefined);
+            const step = lab.summariseStep({ tablets, visitors, startedAt, endedAt, traces, samples });
+            step.leavesMissing = visitors.filter((v) => v.ok && !Number.isFinite(v.leafMs)).length;
+            result.steps.push(step);
+            console.log([
+                String(tablets).padEnd(8), `${step.signedOff}/${step.visitors}`.padEnd(11), String(step.failed).padEnd(7), String(step.perMinute).padEnd(8),
+                `${fmt(step.ms.total.p50)} / ${fmt(step.ms.total.p95)}`.padEnd(18), fmt(step.server.lineMs.p95).padEnd(14), fmt(step.server.saveMs.p95).padEnd(12),
+                fmt(step.leafMs.p95).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting),
+            ].join(' '));
+            const why = lab.stopReason(step);
+            if (why) { result.stoppedBecause = `Stopped after ${tablets} tablets: ${why}.`; break; }
+            await sleep(3000);
+        }
+        if (stopping) result.stoppedBecause = 'Stopped with Ctrl+C.';
+        result.verdict = lab.verdict(result.steps);
+        const mail = readLines(files.mail);
+        const all = readLines(files.samples);
+        result.mailRecorded = mail.length;
+        result.blockedConnections = all.filter((s) => s.blocked).map((s) => `${s.blocked}:${s.port}`);
+        result.programmesStarted = [...new Set(all.filter((s) => s.ran).map((s) => s.ran))];
+        result.notes.push('The lab server and the tablets run on the same PC, so they share its CPU.');
+        result.notes.push('Pledge sentiment used the built in rules (PLEDGE_SENTIMENT_MODE=rules), not the local model.');
+        result.notes.push('Each tablet sends its next visitor straight away; real visitors take a minute or more to fill the form, so this is the worst case.');
+    } catch (error) {
+        result.error = error.message;
+        exitCode = 1;
+        console.error(`\nThe load lab stopped: ${error.message}`);
+    } finally {
+        if (wall) wall.close();
+        if (conn) {
+            try { result.cleanUp = await cleanUp(conn, prefix); } catch (e) { result.cleanUp = { error: e.message }; exitCode = 1; }
+            await conn.end().catch(() => {});
+        }
+        if (server && server.exitCode === null) {
+            server.kill();
+            await waitFor(() => server.exitCode !== null || server.signalCode !== null, 10000, 200);
+        }
+        try { result.copy = removeCopy(copy); } catch (e) { result.copy = `not removed: ${e.message}`; }
+        result.endedAt = new Date().toISOString();
+        const outDir = path.join(ROOT, 'backend', 'data', 'load-lab');
+        fs.mkdirSync(outDir, { recursive: true });
+        const outFile = path.join(outDir, `${result.startedAt.replace(/[:.]/g, '-')}-${run}.json`);
+        fs.writeFileSync(outFile, JSON.stringify(result, null, 2));
+        if (result.verdict) console.log(`\n${result.verdict}`);
+        if (result.stoppedBecause) console.log(result.stoppedBecause);
+        if (result.cleanUp) console.log(result.cleanUp.error ? `Clean up failed: ${result.cleanUp.error}` : `Clean up: ${result.cleanUp.signOffs} sign offs and ${result.cleanUp.users} visitors deleted, ${result.cleanUp.left} left.`);
+        if (result.mailRecorded !== undefined) console.log(`Mail recorded, not sent: ${result.mailRecorded}. Connections blocked: ${result.blockedConnections.length}.`);
+        console.log(`Lab copy: ${result.copy}. Result: ${path.relative(ROOT, outFile)}`);
+        process.exit(exitCode || (result.cleanUp && result.cleanUp.left ? 1 : 0));
+    }
+})();
+// <Jun Kai end>

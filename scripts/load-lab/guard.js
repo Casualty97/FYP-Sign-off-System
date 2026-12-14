@@ -1,0 +1,111 @@
+// Owner: Role 3, Jun Kai.
+// Loaded into the load lab's own server before any of its code (node -r guard.js backend/server.js), never into
+// the real kiosk. It does three things:
+//  1. Mail: nodemailer's createTransport is replaced by a recorder, so a thank-you or fault email is written as
+//     one JSON line into LOAD_LAB_MAIL and never sent, whatever the copied email settings say.
+//  2. Network: a connection to anything that is not this PC (127.x, localhost, ::1) is refused and noted, so
+//     nothing in the lab server can reach the internet or the school network.
+//  3. Samples: every 250 ms one JSON line into LOAD_LAB_SAMPLES with the server's CPU, memory, event loop delay
+//     and how many database connections are busy or waited for.
+// It writes LOAD_LAB_MARKER once all three are in place; the lab refuses to send a visitor until it sees it.
+// <Jun Kai start>
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const childProcess = require('child_process');
+const { monitorEventLoopDelay } = require('perf_hooks');
+
+const MARKER = process.env.LOAD_LAB_MARKER;
+const SAMPLES = process.env.LOAD_LAB_SAMPLES;
+const MAIL = process.env.LOAD_LAB_MAIL;
+if (!MARKER || !SAMPLES || !MAIL) {
+    console.error('The load lab guard needs LOAD_LAB_MARKER, LOAD_LAB_SAMPLES and LOAD_LAB_MAIL. Stopping.');
+    process.exit(1);
+}
+const note = (line) => { try { fs.appendFileSync(SAMPLES, JSON.stringify({ t: Date.now(), ...line }) + '\n'); } catch { /* the lab reads what it can */ } };
+
+// 1. Mail recorder, on the same nodemailer the server will load (NODE_PATH points at the real node_modules)
+const nodemailerPath = require.resolve('nodemailer', { paths: [process.env.NODE_PATH || process.cwd()] });
+const nodemailer = require(nodemailerPath);
+nodemailer.createTransport = function recorderTransport() {
+    const done = (value, callback) => {
+        if (typeof callback === 'function') process.nextTick(callback, null, value);
+        return Promise.resolve(value);
+    };
+    return {
+        sendMail(message, callback) {
+            const to = [].concat(message && message.to ? message.to : []).join(',').split(',').filter((x) => x.trim()).length;
+            fs.appendFileSync(MAIL, JSON.stringify({ t: Date.now(), to, subject: String((message && message.subject) || '').slice(0, 120) }) + '\n');
+            return done({ messageId: 'load-lab-not-sent', accepted: [], rejected: [] }, callback);
+        },
+        verify(callback) { return done(true, callback); },
+        close() {},
+        on() { return this; },
+        once() { return this; },
+        use() { return this; },
+        isIdle() { return true; },
+    };
+};
+
+// 2. Only this PC: the target of every outgoing connection is checked before it opens
+const isLoopback = (host) => {
+    const h = String(host || 'localhost').trim().toLowerCase().replace(/^\[|\]$/g, '');
+    return h === 'localhost' || h === '::1' || (net.isIPv4(h) && h.startsWith('127.'));
+};
+const originalConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function guardedConnect(...args) {
+    const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+    const options = first && typeof first === 'object' ? first : { port: first, host: typeof args[1] === 'string' ? args[1] : undefined };
+    if (!options.path && !isLoopback(options.host)) {
+        note({ blocked: String(options.host).slice(0, 80), port: options.port });
+        const error = Object.assign(new Error(`Load lab: connections that leave this PC are blocked (${options.host})`), { code: 'ELOADLAB' });
+        process.nextTick(() => this.destroy(error));
+        return this;
+    }
+    return originalConnect.apply(this, args);
+};
+
+// Programmes the server starts are noted (KIOSK_AUTOMATION=off should mean none apart from reads of the event log)
+for (const name of ['spawn', 'exec', 'execFile']) {
+    const original = childProcess[name];
+    childProcess[name] = function notedRun(command, ...rest) {
+        note({ ran: path.basename(String(command)).slice(0, 60) });
+        return original.call(this, command, ...rest);
+    };
+}
+
+// 3. Samples
+const loop = monitorEventLoopDelay({ resolution: 10 });
+loop.enable();
+let lastCpu = process.cpuUsage();
+let lastAt = process.hrtime.bigint();
+let pool = null;
+const findPool = () => {
+    if (pool) return pool;
+    const id = Object.keys(require.cache).find((k) => k.endsWith(path.join('backend', 'core', 'db.js')));
+    pool = id && require.cache[id].exports && require.cache[id].exports.pool ? require.cache[id].exports.pool : null;
+    return pool;
+};
+const size = (list) => (list && Number.isFinite(list.length) ? list.length : null);
+const timer = setInterval(() => {
+    const now = process.hrtime.bigint();
+    const used = process.cpuUsage(lastCpu);
+    const wallUs = Number(now - lastAt) / 1000;
+    lastCpu = process.cpuUsage();
+    lastAt = now;
+    const p = findPool();
+    const all = p ? size(p._allConnections) : null;
+    const free = p ? size(p._freeConnections) : null;
+    note({
+        cpu: Math.round(((used.user + used.system) / wallUs) * 1000) / 10, // percent of one CPU core
+        rssMb: Math.round(process.memoryUsage().rss / 1048576),
+        loopP99Ms: Math.round(loop.percentile(99) / 1e5) / 10,
+        dbInUse: all !== null && free !== null ? all - free : null,
+        dbWaiting: p ? size(p._connectionQueue) : null,
+    });
+    loop.reset();
+}, 250);
+timer.unref();
+
+fs.writeFileSync(MARKER, JSON.stringify({ pid: process.pid, mail: 'recorder', network: 'this PC only', nodemailer: nodemailerPath, at: new Date().toISOString() }));
+// <Jun Kai end>

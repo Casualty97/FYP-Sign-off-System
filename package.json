@@ -14,6 +14,7 @@
     "test": "npm run check",
     "test:pulse": "node tests/pulse-backend-check.js",
     "aiops:replay": "node scripts/aiops-replay.js",
+    "load:lab": "node scripts/load-lab.js",
     "hooks:install": "node scripts/hooks-install.js",
     "doctor": "node scripts/install/setup.js check",
     "cert:show": "node scripts/cert.js show",
