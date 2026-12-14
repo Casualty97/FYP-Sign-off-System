@@ -1,8 +1,11 @@
 // <Jun Kai start> The timeline and the disk prediction of the Maintenance & Diagnostics page (Role 3). The timeline
-// shows the past 7 days in two lanes: the visitor path check in blocks of 3 hours (Health checks, from the overview's
-// line) and every incident with how its fix went (Incidents, from the list that incidents.js loads). A click on an
-// incident opens its file (maintenanceIncidents.js). The timeline closes to a slim bar and this browser keeps the
-// choice. maintenance.js calls mtPaintTimeline every time it paints the page.
+// shows the past 7 days in five lanes: the visitor path check in blocks of 3 hours (Health checks, from the overview's
+// line), every incident with how its fix went (Incidents, from the list that incidents.js loads), and the server PC's
+// CPU, Memory and Disk use as one average per hour (from /api/admin/maintenance/resources, drawn by
+// maintenanceLanes.js), with the stretches their incidents were open marked behind the line. A click on an incident
+// opens its file (maintenanceIncidents.js). A click on the Health checks lane or a CPU, Memory or Disk lane opens the
+// live twin's playback at that moment (mtPlayAt in maintenance.js). The timeline closes to a slim bar and this browser
+// keeps the choice. maintenance.js calls mtPaintTimeline every time it paints the page.
 
 const MTL_KEY = 'mtTimeLine';
 const MTL_DAY = 86400000;
@@ -14,7 +17,13 @@ const MTL_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 
 const MTL_BLOCK = { o: 'Every check passed', w: 'A check needed a look', d: 'A check failed' };
 const MTL_STATES = ['learning', 'steady', 'filling', 'far'];
 const MTL_CHEV = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
-const mtl = { built: false, ready: false, open: true, f: 'all', key: '', marks: '', tipHtml: '', timer: 0, o: null, from: 0, blockMs: 3 * 3600000, el: {}, tip: null };
+const mtl = { built: false, ready: false, open: true, f: 'all', key: '', marks: '', tipHtml: '', timer: 0, o: null, from: 0, blockMs: 3 * 3600000, el: {}, tip: null,
+    res: { data: null, at: 0, failed: false, busy: false }, bands: {} };
+// the saved readings change once an hour, so the page asks for them at most every 5 minutes (1 after a failure)
+const MTL_RES_EVERY = 5 * 60000;
+const MTL_RES_RETRY = 60000;
+// a band of an incident that was open for a moment stays wide enough to point at and click
+const MTL_BAND_MIN = 4;
 
 const mtlDay = (ms) => { const d = new Date(ms); return MTL_DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MTL_MON[d.getMonth()]; };
 const mtlDays = (n) => (n > 3650 ? '10+ years' : n + (n === 1 ? ' day' : ' days'));
@@ -45,6 +54,34 @@ function mtlRange(low, high, now) {
     return (same ? MTL_DOW[a.getDay()] + ' ' + a.getDate() : mtlDay(a.getTime())) + ' to ' + mtlDay(b.getTime());
 }
 
+// one CPU, Memory or Disk lane: the bands of its incidents at the back, the hourly line over them (it takes no clicks,
+// so the bands under it still do), and a note while there is nothing to draw
+const mtlResLane = (k) => `<span class="mt-name mt-res-name" data-k="${k}"><b>${maintenanceLanes.NAME[k]}</b><em></em></span>` +
+    `<div class="mt-track mt-res" data-k="${k}" role="group"><div class="mt-res-bands"></div>` +
+    '<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="mt-res-area" d=""></path><path class="mt-res-line" d=""></path></svg>' +
+    '<span class="mt-lane-note" hidden></span></div>';
+
+// the moment under the pointer on a lane
+const mtlTimeAt = (el, clientX) => { const r = el.getBoundingClientRect(); return r.width ? mtl.from + ((clientX - r.left) / r.width) * MTL_SPAN : NaN; };
+// the live twin can play back a moment of the past 8 days, unless it could not load in this browser
+const mtlCanPlay = (t) => typeof mtPlayAt === 'function' && mtTwinCanReplay() && !!maintenanceLanes.playWindow(t, Date.now());
+function mtlPlay(t) {
+    if (!mtl.open || !mtlCanPlay(t)) return;
+    mtlHideTip();
+    mtPlayAt(t);
+}
+
+// the hourly readings, asked for again after MTL_RES_EVERY; the lanes repaint when the answer comes
+function mtlResLoad() {
+    const R = mtl.res, now = Date.now();
+    if (R.busy || (R.at && now - R.at < (R.failed ? MTL_RES_RETRY : MTL_RES_EVERY))) return;
+    R.busy = true;
+    incidentsFetch('/api/admin/maintenance/resources')
+        .then((data) => { R.data = data.resources && Array.isArray(data.resources.hours) ? data.resources : null; R.failed = !R.data; })
+        .catch(() => { R.failed = true; })
+        .finally(() => { R.busy = false; R.at = Date.now(); if (mtl.built && mtl.open) mtlPaint(false); });
+}
+
 function mtlBuild() {
     if (mtl.built) return;
     const box = document.getElementById('mt-time');
@@ -59,6 +96,7 @@ function mtlBuild() {
         '<span></span><div class="mt-caps"><span></span></div>' +
         '<span class="mt-name"><b>Health checks</b></span><div class="mt-track" data-k="health" role="img"></div>' +
         '<span class="mt-name"><b>Incidents</b><em hidden title="The page loads the newest 100 incidents. Older incidents of these 7 days are not drawn.">newest 100</em></span><div class="mt-track" data-k="inc"></div>' +
+        maintenanceLanes.LANES.map(mtlResLane).join('') +
         '<span></span><div class="mt-axis"></div>' +
         '<div class="mt-over mt-marks"></div></div>';
     const q = (sel) => box.querySelector(sel);
@@ -86,6 +124,21 @@ function mtlBuild() {
     E.marks.addEventListener('focusout', mtlHideTip);
     E.health.addEventListener('pointermove', (event) => mtlHealthTip(event.clientX));
     E.health.addEventListener('pointerleave', mtlHideTip);
+    E.health.addEventListener('click', (event) => mtlPlay(mtlTimeAt(E.health, event.clientX)));
+    E.res = {};
+    maintenanceLanes.LANES.forEach((k) => {
+        const track = q(`.mt-res[data-k="${k}"]`);
+        const L = E.res[k] = { track, now: q(`.mt-res-name[data-k="${k}"] em`), bands: track.querySelector('.mt-res-bands'), area: track.querySelector('.mt-res-area'), line: track.querySelector('.mt-res-line'), note: track.querySelector('.mt-lane-note') };
+        track.addEventListener('pointermove', (event) => mtlResTip(k, event.clientX, event.target.closest('.mt-res-band')));
+        track.addEventListener('pointerleave', mtlHideTip);
+        // a band pressed with the keyboard plays back from the moment its incident opened
+        track.addEventListener('click', (event) => {
+            const band = event.target.closest('.mt-res-band');
+            mtlPlay(band && event.detail === 0 ? Number(band.dataset.at) : mtlTimeAt(track, event.clientX));
+        });
+        L.bands.addEventListener('focusin', (event) => { const band = event.target.closest('.mt-res-band'); if (band) mtlResTip(k, null, band); });
+        L.bands.addEventListener('focusout', mtlHideTip);
+    });
     window.addEventListener('scroll', mtlHideTip, { capture: true, passive: true });
     // with no choice saved, a window that becomes short or tall gets its own default
     window.addEventListener('resize', () => { const s = mtlSaved(); if (s !== 'open' && s !== 'shut' && mtlDefault() !== mtl.open) mtlSet(mtlDefault(), false, false); });
@@ -143,7 +196,8 @@ function mtlPaint(force) {
     const E = mtl.el, now = Date.now(), o = mtl.o, line = mtlLine(o);
     const list = Array.isArray(incidentsList) ? incidentsList : [];
     const sig = list.map((inc) => JSON.stringify([inc.id, inc.status, inc.opened_at, inc.resolved_at, inc.title, inc.test, inc.fix, inc.fixRun, inc.occurrences, inc.verdict, inc.resolved_by])).join('|');
-    const key = [line ? line.from + line.blocks + line.since : o && o.line === null ? 'none' : 'wait', mtl.f, incidentsLoadedAt ? 1 : 0, incidentsError ? 1 : 0, Math.floor(now / 60000), sig].join('~');
+    if (mtl.open) mtlResLoad();
+    const key = [line ? line.from + line.blocks + line.since : o && o.line === null ? 'none' : 'wait', mtl.f, incidentsLoadedAt ? 1 : 0, incidentsError ? 1 : 0, Math.floor(now / 60000), sig, mtl.res.at, mtl.res.failed ? 1 : 0].join('~');
     if (!force && key === mtl.key) return;
     mtl.key = key;
     mtl.blockMs = line && line.blockMs > 0 ? line.blockMs : 3 * 3600000;
@@ -202,7 +256,61 @@ function mtlPaint(force) {
     else if (st === 'wait') incNote = 'Loading';
     else if (!shown.length) incNote = mtl.f === 'fixes' ? 'No fix ran in the past 7 days' : 'No incidents in the past 7 days';
     miSet(E.inc, incNote ? `<span class="mt-lane-note">${incNote}</span>` : '');
+    mtlResPaint(now, list);
     mtlMarks();
+}
+
+// the CPU, Memory and Disk lanes: the hourly average as a line, a gap where no reading was saved, and a band for each
+// stretch one of their incidents was open. The name shows the newest average when it is from the last 2 hours.
+function mtlResPaint(now, list) {
+    const R = mtl.res, hours = R.data ? R.data.hours : null;
+    maintenanceLanes.LANES.forEach((k) => {
+        const L = mtl.el.res[k], name = maintenanceLanes.NAME[k];
+        const p = hours ? maintenanceLanes.paths(hours, k, mtl.from, MTL_SPAN, now) : { area: '', line: '' };
+        if (L.area.getAttribute('d') !== p.area) L.area.setAttribute('d', p.area);
+        if (L.line.getAttribute('d') !== p.line) L.line.setAttribute('d', p.line);
+        const note = !hours ? (R.failed ? 'Could not be read just now' : 'Loading') : !p.line ? 'No readings saved in the past 7 days' : '';
+        L.note.hidden = !note;
+        miSet(L.note, note);
+        const last = hours ? hours.filter((h) => h[k] !== null && h.t > now - 2 * 3600000).pop() : null;
+        miSet(L.now, last ? Math.round(last[k]) + '%' : '');
+        L.now.title = last ? 'Average of the newest hour with readings' : '';
+
+        const bands = maintenanceLanes.marks(list, k, mtl.from, now, mtlEnd);
+        mtl.bands[k] = bands;
+        const html = bands.map((m, i) => {
+            const what = (incidentText(miStr(m.inc.title)) || name + ' incident');
+            const label = `${name}: ${miNoStop(what)}, from ${miStamp(m.inc.opened_at)}. Open the playback at that time.`;
+            return `<button type="button" class="mt-res-band" data-i="${i}" data-id="${Number(m.inc.id)}" data-at="${Math.round(m.a)}" data-s="${miDone(m.inc) ? 'closed' : 'open'}" ` +
+                `style="left:${mtlPct(m.a)}%;width:max(${MTL_BAND_MIN}px, ${(((m.b - m.a) / MTL_SPAN) * 100).toFixed(3)}%)" aria-label="${miEsc(label)}"></button>`;
+        }).join('');
+        const act = document.activeElement, held = act && L.bands.contains(act) ? act.dataset.id : null;
+        if (miSet(L.bands, html) && held) {
+            const back = L.bands.querySelector(`[data-id="${Number(held)}"]`);
+            if (back) back.focus({ preventScroll: true });
+        }
+        const gaps = hours && p.line ? maintenanceLanes.runs(hours, k).length - 1 : 0;
+        L.track.setAttribute('aria-label', `${name} use of the past 7 days, one average an hour` + (note ? ': ' + note : '') +
+            (gaps > 0 ? `. ${gaps === 1 ? 'One stretch has' : gaps + ' stretches have'} no readings saved` : '') +
+            (bands.length ? `. ${bands.length} ${bands.length === 1 ? 'incident' : 'incidents'} marked` : ''));
+    });
+}
+
+function mtlResTip(k, clientX, band) {
+    const L = mtl.el.res[k], r = L.track.getBoundingClientRect(), now = Date.now(), name = maintenanceLanes.NAME[k];
+    if (!r.width) return;
+    const m = band ? (mtl.bands[k] || [])[Number(band.dataset.i)] : null;
+    const t = clientX === null ? (m ? m.a : NaN) : mtl.from + ((clientX - r.left) / r.width) * MTL_SPAN;
+    if (!Number.isFinite(t) || t < mtl.from || t > now) { mtlHideTip(); return; }
+    const H = maintenanceLanes.HOUR, b = Math.floor(t / H) * H, e = Math.min(b + H, now), when = maintenanceVerdict.when;
+    const h = mtl.res.data ? maintenanceLanes.hourAt(mtl.res.data.hours, t) : null;
+    const v = h && h[k] !== null ? h[k] : null, peak = h ? h[k + 'Max'] : null;
+    let html = `<b>${miEsc(mtlDay(b) + ', ' + when(b, b) + ' to ' + (e >= now ? 'now' : when(e, e)))}</b>` +
+        `<span>${v === null ? name + ': no readings saved in this hour' : `${name} averaged ${Math.round(v)}%` + (peak !== null ? `, peak ${Math.round(peak)}%` : '')}</span>`;
+    if (m) html += `<span>${miDone(m.inc) ? '' : 'Open: '}${miEsc(miNoStop(incidentText(miStr(m.inc.title))))}, from ${miEsc(miStamp(m.inc.opened_at))}.</span>`;
+    if (mtlCanPlay(t)) html += '<span>Click to see this moment in the playback.</span>';
+    const at = band && clientX === null ? band.getBoundingClientRect() : { left: clientX, width: 0, top: r.top, bottom: r.bottom };
+    mtlShowTip(at, html);
 }
 
 // one mark per incident, all in one row across the middle of the lane. Marks that overlap sit on top of each other,
@@ -282,7 +390,8 @@ function mtlHealthTip(clientX) {
     const i = Math.floor((t - mtl.from) / mtl.blockMs), b = mtl.from + i * mtl.blockMs, e = Math.min(b + mtl.blockMs, now);
     const s = line ? line.blocks.charAt(i) : '', when = maintenanceVerdict.when;
     mtlShowTip({ left: clientX, width: 0, top: r.top, bottom: r.bottom },
-        `<b>${miEsc(mtlDay(b) + ', ' + when(b, b) + ' to ' + (e >= now ? 'now' : when(e, e)))}</b><span>${MTL_BLOCK[s] || 'No check recorded'}</span>`);
+        `<b>${miEsc(mtlDay(b) + ', ' + when(b, b) + ' to ' + (e >= now ? 'now' : when(e, e)))}</b><span>${MTL_BLOCK[s] || 'No check recorded'}</span>` +
+        (mtlCanPlay(t) ? '<span>Click to see this moment in the playback.</span>' : ''));
 }
 
 // ---- the disk prediction ----

@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Maintenance & Diagnostics API, mounted at /api/admin/maintenance (session required): the visitor path check's state
-// for the header dot, the page overview with the timeline's health checks and the disk prediction, the incident file,
-// and Check now.
+// for the header dot, the page overview with the timeline's health checks and the disk prediction, the timeline's
+// CPU, Memory and Disk lanes, the incident file, and Check now.
 // <Jun Kai start>
 const express = require('express');
 const auth = require('../../core/auth');
@@ -12,6 +12,7 @@ const predict = require('./predict');
 const incidentFile = require('./incidentFile');
 const investigation = require('./investigation');
 const playback = require('./playback');
+const resources = require('./resources');
 const { logAudit } = require('../../core/audit');
 
 const router = express.Router();
@@ -74,6 +75,17 @@ router.get('/playback', auth.requireAuth, async (req, res) => {
     } catch (err) {
         console.error('Playback history could not be read:', err.message);
         res.status(500).json({ success: false, error: 'The saved history could not be read. Try again.' });
+    }
+});
+
+// GET /api/admin/maintenance/resources  the server PC readings of the past 7 days as one average and one peak per
+// hour, for the timeline's CPU, Memory and Disk lanes
+router.get('/resources', auth.requireAuth, async (req, res) => {
+    try {
+        res.json({ success: true, resources: await resources.load() });
+    } catch (err) {
+        console.error('Timeline readings could not be read:', err.message);
+        res.status(500).json({ success: false, error: 'The saved readings could not be read. Try again.' });
     }
 });
 
