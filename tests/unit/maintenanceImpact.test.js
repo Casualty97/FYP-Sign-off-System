@@ -93,7 +93,8 @@ test('the receipt counts only the stretch and finds the first saved sign off and
         walks: [{ t: T0 + 30 * MIN, state: 'ok' }, { t: T0 + HOUR + 3 * MIN, state: 'down' }, { t: T0 + HOUR + 8 * MIN, state: 'ok' }],
         snaps: [snap(T0 - 10 * MIN, true)]
     };
-    const r = impact.receipt(inc, data, w, now);
+    const r = impact.receipt(inc, data, w, now, T0 - DAY);
+    assert.equal(r.visitors, 'ok');
     assert.equal(r.during.received, 2);
     assert.equal(r.during.saved, 1);
     assert.equal(r.during.failed, 1);
@@ -103,14 +104,13 @@ test('the receipt counts only the stretch and finds the first saved sign off and
     assert.equal(r.after.firstSignOff.afterMs, 6 * MIN);
     assert.equal(r.after.firstSignOff.email, 'sent');
     assert.equal(r.after.firstPassedCheck.afterMs, 8 * MIN);
-    assert.equal(r.after.journeysKnown, true);
     assert.equal(r.after.walksKnown, true);
 });
 
 test('an open incident has no after part', () => {
     const now = T0 + HOUR;
     const inc = { opened_at: new Date(T0).toISOString(), resolved_at: null };
-    const r = impact.receipt(inc, { journeys: [], walks: [], snaps: [] }, impact.windowOf(inc, now), now);
+    const r = impact.receipt(inc, { journeys: [], walks: [], snaps: [] }, impact.windowOf(inc, now), now, T0 - DAY);
     assert.equal(r.open, true);
     assert.equal(r.after, null);
     assert.equal(r.during.received, 0);
@@ -119,30 +119,47 @@ test('an open incident has no after part', () => {
 
 test('a part that could not be read, or is older than its rows are kept, is not recorded', () => {
     const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
-    const unread = impact.receipt(inc, { journeys: null, walks: [], snaps: null }, impact.windowOf(inc, T0 + 2 * HOUR), T0 + 2 * HOUR);
+    const unread = impact.receipt(inc, { journeys: null, walks: [], snaps: null }, impact.windowOf(inc, T0 + 2 * HOUR), T0 + 2 * HOUR, T0 - DAY);
+    assert.equal(unread.visitors, 'unread');
     assert.equal(unread.during, null);
-    assert.equal(unread.after.journeysKnown, false);
+    assert.equal(unread.after.failedBefore, null);
     assert.equal(unread.after.firstSignOff, null);
     // 10 days later: the submissions are still kept, the snapshots and the path check walks are not
     const later = T0 + 10 * DAY;
-    const old = impact.receipt(inc, { journeys: [row(T0 + 5 * MIN, 'saved')], walks: [{ t: T0 + HOUR + MIN, state: 'ok' }], snaps: [snap(T0, true)] }, impact.windowOf(inc, later), later);
+    const old = impact.receipt(inc, { journeys: [row(T0 + 5 * MIN, 'saved')], walks: [{ t: T0 + HOUR + MIN, state: 'ok' }], snaps: [snap(T0, true)] }, impact.windowOf(inc, later), later, T0 - DAY);
     assert.equal(old.during.saved, 1);
     assert.equal(old.opening, null);
     assert.equal(old.after.walksKnown, false);
     assert.equal(old.after.firstPassedCheck, null);
     // 40 days later nothing about the visitors is kept either
     const gone = T0 + 40 * DAY;
-    assert.equal(impact.receipt(inc, { journeys: [row(T0 + 5 * MIN, 'saved')], walks: [], snaps: [] }, impact.windowOf(inc, gone), gone).during, null);
+    const lost = impact.receipt(inc, { journeys: [row(T0 + 5 * MIN, 'saved')], walks: [], snaps: [] }, impact.windowOf(inc, gone), gone, T0 + 20 * DAY);
+    assert.equal(lost.visitors, 'old');
+    assert.equal(lost.during, null);
+});
+
+test('a stretch from before the oldest sign off record is not counted as "nobody signed off"', () => {
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const now = T0 + 2 * DAY;
+    const before = impact.receipt(inc, { journeys: [], walks: [], snaps: [] }, impact.windowOf(inc, now), now, T0 + DAY);
+    assert.equal(before.visitors, 'before');
+    assert.equal(before.during, null);
+    // no row at all: nothing tells a quiet kiosk from one that did not record yet
+    assert.equal(impact.receipt(inc, { journeys: [], walks: [], snaps: [] }, impact.windowOf(inc, now), now, null).visitors, 'before');
+    assert.equal(impact.visitorsState([], T0 - MIN, T0, now), 'ok');
+    assert.equal(impact.visitorsState([], T0, T0, now), 'ok');
 });
 
 test('forIncident reads the incident and the hour after once, and a long incident reads its last hour apart', async () => {
     const calls = [];
     const load = async (from, to) => { calls.push([from, to]); return { journeys: [], walks: [], snaps: [] }; };
+    const oldest = async () => T0 - DAY;
     const now = T0 + 5 * DAY;
-    await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, { load, now });
+    const r = await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, { load, oldest, now });
+    assert.equal(r.visitors, 'ok');
     assert.deepEqual(calls, [[T0, T0 + 2 * HOUR]]);
     calls.length = 0;
-    await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, { load, now });
+    await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, { load, oldest, now });
     assert.deepEqual(calls, [[T0, T0 + DAY], [T0 + 2 * DAY, T0 + 2 * DAY + HOUR]]);
 });
 
@@ -150,7 +167,7 @@ test('a failed read gives no receipt instead of breaking the incident file', asy
     const quiet = console.error;
     console.error = () => {};
     try {
-        const r = await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: null }, { load: async () => { throw new Error('db down'); }, now: T0 + HOUR });
+        const r = await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: null }, { load: async () => { throw new Error('db down'); }, oldest: async () => T0, now: T0 + HOUR });
         assert.equal(r, null);
     } finally {
         console.error = quiet;

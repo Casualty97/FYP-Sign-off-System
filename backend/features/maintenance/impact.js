@@ -98,35 +98,50 @@ function firstBefore(list, from) {
     return found;
 }
 
-// The receipt from what the playback read. data: playback.load(from, afterTo or to); now: the time it was read
-function receipt(incident, data, win, now = Date.now()) {
+// Whether the sign offs of the stretch can be told: 'ok'; 'old' when the stretch started longer ago than the rows are
+// kept; 'before' when it started before the oldest row kept (the timing of sign offs began with migration 017, and a
+// kiosk that saved nothing since then has no rows at all); 'unread' when the table could not be read
+function visitorsState(journeys, recordedFrom, from, now) {
+    if (now - from > KEEP.journeys) return 'old';
+    if (!journeys) return 'unread';
+    if (recordedFrom === null || recordedFrom === undefined || from < recordedFrom) return 'before';
+    return 'ok';
+}
+
+// The receipt from what the playback read. data: playback.load(from, afterTo or to); recordedFrom: when the oldest
+// sign off row kept was received; now: the time it was read
+function receipt(incident, data, win, now = Date.now(), recordedFrom = null) {
     const inWindow = (t) => t >= win.from && t <= win.to;
     const journeys = data && Array.isArray(data.journeys) ? data.journeys : null;
     const walks = data && Array.isArray(data.walks) ? data.walks : [];
-    const kept = (part) => now - win.from <= KEEP[part];
+    const visitors = visitorsState(journeys, recordedFrom, win.from, now);
+    const known = visitors === 'ok';
     const out = {
         from: new Date(win.from).toISOString(),
         to: new Date(win.to).toISOString(),
         open: win.open,
         cut: win.cut,
-        // null: not recorded (the table could not be read, or the incident is older than the rows are kept)
-        during: journeys && kept('journeys') ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
-        journeysCut: Boolean(data && data.journeysCut && data.journeysCut <= win.to),
-        opening: kept('snaps') && data && Array.isArray(data.snaps) && data.snaps.length ? openingOf(data.snaps, win.from, win.to) : null,
+        visitors,
+        // null unless the visitors state is 'ok'
+        during: known ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
+        // the read keeps 2000 submissions: a busier stretch is counted up to then, so the page says "at least"
+        journeysCut: Boolean(known && data.journeysCut && data.journeysCut <= win.to),
+        // null when the snapshots are not kept any more or there are none (before migration 018)
+        opening: now - win.from <= KEEP.snaps && data && Array.isArray(data.snaps) && data.snaps.length ? openingOf(data.snaps, win.from, win.to) : null,
         after: null
     };
     if (!win.open && win.afterTo !== null) {
         const end = win.realTo;
         const later = (t) => t > end && t <= win.afterTo;
-        const firstSaved = journeys && kept('journeys') ? journeys.filter((r) => later(r.t) && savedRow(r)).sort((a, b) => a.t - b.t)[0] || null : null;
-        const firstPass = kept('walks') ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t)[0] || null : null;
+        const firstSaved = known ? journeys.filter((r) => later(r.t) && savedRow(r)).sort((a, b) => a.t - b.t)[0] || null : null;
+        const walksKnown = now - end <= KEEP.walks;
+        const firstPass = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t)[0] || null : null;
         out.after = {
             end: new Date(end).toISOString(),
             lookedMs: win.afterTo - end,
-            // whether the visitor part and the path check part were recorded at all, so "none" can be told from "not known"
-            journeysKnown: Boolean(journeys && kept('journeys')),
-            walksKnown: kept('walks'),
-            failedBefore: journeys && kept('journeys') ? journeys.filter((r) => later(r.t) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.t)).length : null,
+            // whether the path check part was recorded at all, so "none passed" can be told from "not known"
+            walksKnown,
+            failedBefore: known ? journeys.filter((r) => later(r.t) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.t)).length : null,
             firstSignOff: firstSaved ? { at: new Date(firstSaved.t).toISOString(), afterMs: firstSaved.t - end, email: firstSaved.email_state || null } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null
         };
@@ -134,26 +149,35 @@ function receipt(incident, data, win, now = Date.now()) {
     return out;
 }
 
+// when the oldest sign off row kept was received (null when there is none)
+const oldestRow = () => new Promise((resolve, reject) => {
+    require('../../core/db').all('SELECT UNIX_TIMESTAMP(MIN(received_at)) * 1000 AS t FROM submission_traces', [], (err, rows) => {
+        if (err) return reject(err);
+        const t = rows && rows[0] ? Number(rows[0].t) : NaN;
+        resolve(rows && rows[0] && rows[0].t !== null && Number.isFinite(t) ? Math.round(t) : null);
+    });
+});
+
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, now = Date.now() } = {}) {
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, now = Date.now() } = {}) {
     const win = windowOf(incident, now);
     if (!win) return null;
     try {
         // one read covers the incident and the hour after it; an incident cut at a day reads its last hour apart, so
         // the read's row caps can never hide the visitors after it
-        const data = await load(win.from, win.open || win.cut ? win.to : win.afterTo);
+        const [data, recordedFrom] = await Promise.all([load(win.from, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
         if (!win.open && win.cut) {
             const after = await load(win.realTo, win.afterTo);
             data.journeys = data.journeys && after.journeys ? data.journeys.concat(after.journeys) : null;
             data.walks = (data.walks || []).concat(after.walks || []);
         }
-        return receipt(incident, data, win, now);
+        return receipt(incident, data, win, now, recordedFrom);
     } catch (error) {
         console.error('[maintenance] impact receipt failed:', error.message);
         return null;
     }
 }
 
-module.exports = { forIncident, receipt, windowOf, countJourneys, openingOf, AFTER_MS, KEEP };
+module.exports = { forIncident, receipt, windowOf, countJourneys, openingOf, visitorsState, AFTER_MS, KEEP };
 // <Jun Kai end>
