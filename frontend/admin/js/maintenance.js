@@ -88,15 +88,22 @@ function mtLayout() {
     const hang = (id) => (E.chips[id] ? Math.max(0, E.chips[id].offsetTop + E.chips[id].offsetHeight - G.h[id]) : 0), most = (a) => Math.max.apply(null, a);
     const cw = {}; Object.keys(MT_COLS).forEach((c) => { cw[c] = most(MT_COLS[c].map((id) => G.w[id])); });
     const rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id]))), rb = MT_ROWS.map((r) => most(r.map(hang)));
-    const lab = Math.ceil(E.pcLabel.offsetHeight / 2), fx = 12, e0 = 1, spare = Math.max(0, W0 - 2 * e0 - cw.a - cw.k - cw.d - cw.o - 2 * fx);
+    const lab = Math.ceil(E.pcLabel.offsetHeight / 2), fx = 12, e0 = 1, boxes = 2 * e0 + cw.a + cw.k + cw.d + cw.o + 2 * fx;
+    // on a phone the four columns do not fit, so the map keeps the width it needs and scrolls sideways inside the card
+    // instead of pushing the whole page wider than the screen
+    const W = Math.max(W0, boxes + 24), spare = W - boxes;
+    G.W = W;
+    E.map.classList.toggle('is-wide', W > W0);
+    E.svg.style.width = W > W0 ? W + 'px' : '';
     const cx = { a: e0 + cw.a / 2 }, fl = e0 + cw.a + spare * 0.3;
     cx.k = fl + fx + cw.k / 2; cx.d = cx.k + cw.k / 2 + spare * 0.38 + cw.d / 2;
-    const fr = cx.d + cw.d / 2 + fx; cx.o = W0 - e0 - cw.o / 2;
+    const fr = cx.d + cw.d / 2 + fx; cx.o = W - e0 - cw.o / 2;
     // the rows never drift far apart on a tall map: the spare height goes above and below the frame instead
     const fpT = lab + 5, fpB = 7, used = rh[0] + rb[0] + rh[1] + rb[1] + rh[2], free = (H0 - lab - fpT - fpB - 1 - used) / 2;
     let g = mtClamp(free, 3, 40), ft = lab + Math.max(0, free - g);
     // the top row starts under the Map | Live twin switch, which sits over the top right corner
-    const under = E.switcher.offsetTop + E.switcher.offsetHeight + 6 - fpT;
+    // (a map that scrolls sideways slides the SERVER PC label under the switch, so there the label starts below it too)
+    const sb = E.switcher.offsetTop + E.switcher.offsetHeight, under = Math.max(sb + 6 - fpT, W > W0 ? sb + 4 + lab : 0);
     if (ft < under) { ft = under; g = mtClamp((H0 - ft - fpT - fpB - 1 - used) / 2, 3, 40); }
     const cy = [ft + fpT + rh[0] / 2]; cy[1] = cy[0] + rh[0] / 2 + rb[0] + g + rh[1] / 2; cy[2] = cy[1] + rh[1] / 2 + rb[1] + g + rh[2] / 2;
     const fb = cy[2] + rh[2] / 2 + fpB;
@@ -117,7 +124,7 @@ function mtLayout() {
         da: 'M' + Math.round(G.x.database) + ' ' + (Bt('database') + hang('database')) + ' L' + Math.round(G.x.database) + ' ' + Tp('archive'),
         ia: 'M' + R('admin') + ' ' + y0 + ' L' + L('ai') + ' ' + y0
     };
-    E.svg.setAttribute('viewBox', '0 0 ' + W0 + ' ' + H0);
+    E.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H0);
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
     ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round([fl, ft, fr - fl, fb - ft][i])));
     E.pcLabel.style.transform = 'translate(' + Math.round(fl + 14) + 'px,' + Math.round(ft - lab) + 'px)';
