@@ -1519,7 +1519,9 @@ controls.enableDamping = false;
 controls.enableZoom = false;
 controls.enablePan = false;
 controls.rotateSpeed = 0.45;
-controls.addEventListener('change', () => { placeLabels(); invalidate(); });
+// the camera's matrix is only brought up to date when the scene is drawn, so it is updated here first, or the labels
+// and chips are placed from the view one drag step back and a chip can land on its own dot while the view turns
+controls.addEventListener('change', () => { camera.updateMatrixWorld(); placeLabels(); invalidate(); });
 // a turned view eases back to the fitted one on release, because only the fitted view is checked to fit every label (also at 1280x650).
 // It runs on its own frames, so a new state painted in the middle does not leave the view turned
 let easeRaf = 0;
