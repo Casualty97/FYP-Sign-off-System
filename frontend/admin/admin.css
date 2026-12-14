@@ -10876,13 +10876,19 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-fall li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .rf-fall-name { min-width: 0; font-size: 12.5px; font-weight: 650; line-height: 1.3; }
 .rf-fall-name small { display: block; font-size: 11px; font-weight: 400; line-height: 1.3; color: var(--wg-soft); }
-.rf-fall-name em { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 9.5px; font-style: normal; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
+.rf-fall-name em { display: inline-block; margin-left: 6px; padding: 0 6px; white-space: nowrap; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 9.5px; font-style: normal; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
 .rf-fall-track { position: relative; height: 8px; border-radius: 4px; background: var(--wg-well); }
 .rf-fall-track u { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 4px; background: var(--k); }
 .rf-fall b { font-size: 12px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rf-fall b.is-none { font-weight: 400; color: var(--wg-soft); }
 .rf-next em { font-size: 11.5px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
 .rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 11px; line-height: 1.4; color: var(--wg-soft); }
+/* a step against its usual time: the line under the step, and the amber tag when it was slower than usual */
+.rf-fall-name em.rf-slow, .rf-next .rf-slow { --k: var(--wg-amber); }
+.rf-next .rf-slow { display: inline-block; white-space: nowrap; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 9.5px; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
+.rf-usual { display: block; margin-top: 1px; font-size: 11px; font-weight: 400; line-height: 1.35; color: var(--wg-soft); }
+[data-usual="slow"] .rf-usual { color: var(--wg-ink, inherit); }
+.rf-usual-note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; }
 /* "Replay in the twin" under the four steps: the button, with what it does beside it, or under it when the sheet is narrow */
 .rf-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; }
 .rf-replay span { flex: 1 1 180px; font-size: 11px; line-height: 1.4; color: var(--wg-soft); }

@@ -6,6 +6,7 @@
 const express = require('express');
 const auth = require('../../core/auth');
 const twinFeed = require('./twinFeed');
+const usualTimes = require('./usualTimes');
 
 const router = express.Router();
 const feed = twinFeed.createTwinFeed();
@@ -19,6 +20,18 @@ router.get('/traces', auth.requireAuth, async (req, res) => {
     } catch (error) {
         twinFeed.reportOnce(error);
         res.status(500).json({ success: false, error: 'The recent feedback could not be loaded. Try again.' });
+    }
+});
+
+// GET /api/admin/twin/usual?before=2026-12-14T10:00:00.000Z  the usual time of each step of a submission, from the
+// submissions in the 30 days before that time (usualTimes.js); without before, the 30 days up to now
+router.get('/usual', auth.requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        res.json({ success: true, ...(await usualTimes.usualTimes(req.query.before)) });
+    } catch (error) {
+        twinFeed.reportOnce(error);
+        res.status(500).json({ success: false, error: 'The usual times could not be worked out. Try again.' });
     }
 });
 
