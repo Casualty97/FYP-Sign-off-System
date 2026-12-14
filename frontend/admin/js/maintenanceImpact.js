@@ -1,0 +1,84 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Section 5 of the incident file, "What visitors met", and the proof from visitors in section 4, "How it ended". The
+// server counts both (backend/features/maintenance/impact.js, sent as file.impact by
+// GET /api/admin/maintenance/incident-file/:id) and this file only words the result. It never guesses how many
+// visitors would have come: a quiet time and a broken kiosk both save nothing.
+const maintenanceImpact = (() => {
+    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+    const HOUR_MS = 60 * 60 * 1000;
+    const QUIET = 'A quiet time and a broken kiosk both save nothing, so this does not show how many visitors were turned away.';
+
+    // ctx.short(seconds) gives "6 min"; ctx.clock(ms) gives "2:05 pm"
+    function opening(o, ctx) {
+        if (!o) return 'Whether the kiosk was meant to be open then is not recorded.';
+        const s = (ms) => ctx.short(ms / 1000);
+        const parts = [];
+        if (o.openMs > 0) parts.push('open for ' + s(o.openMs));
+        if (o.closedMs > 0) parts.push('closed for ' + s(o.closedMs));
+        let text;
+        if (!parts.length) text = 'Whether the kiosk was meant to be open then is not recorded.';
+        else if (!o.closedMs && !o.unknownMs) text = 'The kiosk was meant to be open the whole time.';
+        else if (!o.openMs && !o.unknownMs) text = 'The kiosk was closed the whole time.';
+        else text = 'The kiosk was meant to be ' + parts.join(' and ') + (o.unknownMs > 0 ? ', and it is not recorded for ' + s(o.unknownMs) : '') + '.';
+        if (Number.isFinite(o.tabletsKnown) && o.tabletsKnown > 0 && Number.isFinite(o.tabletsMin)) {
+            text += o.tabletsMin === o.tabletsMax
+                ? ' ' + o.tabletsMin + ' of ' + plural(o.tabletsKnown, 'tablet') + (o.tabletsMin === 1 ? ' was' : ' were') + ' online.'
+                : ' Between ' + o.tabletsMin + ' and ' + o.tabletsMax + ' of ' + plural(o.tabletsKnown, 'tablet') + ' were online.';
+        }
+        return text;
+    }
+
+    // section 5: { lead, lines, soft } or null for a test incident
+    function during(r, ctx) {
+        if (ctx.test) return null;
+        if (!r) return { lead: 'What visitors met could not be read.', lines: [], soft: [] };
+        const span = r.cut ? 'in the first day of this incident' : r.open ? 'since this incident opened' : 'while this incident was open';
+        const out = { lead: '', lines: [], soft: [] };
+        if (r.visitors === 'old') out.lead = 'The sign off records of this time are not kept any more. The kiosk keeps them for 30 days.';
+        else if (r.visitors === 'before') out.lead = 'No sign off records go back to this time, so what visitors met is not known.';
+        else if (r.visitors !== 'ok' || !r.during) out.lead = 'The sign off records of this time could not be read.';
+        else {
+            const d = r.during;
+            if (!d.received) {
+                out.lead = 'No visitor sent a sign off ' + span + '.';
+                out.soft.push(QUIET);
+            } else {
+                out.lead = (r.journeysCut ? 'At least ' : '') + d.saved + ' of ' + plural(d.received, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
+                if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
+                if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
+                if (d.emailsSent || d.emailsFailed) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + '.');
+                if (Number.isFinite(d.slowestMs)) out.lines.push('The slowest saved sign off took ' + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server.');
+            }
+        }
+        out.lines.push(opening(r.opening, ctx));
+        if (r.cut) out.soft.push('This incident lasted longer than a day, so only its first day is counted.');
+        return out;
+    }
+
+    // section 4: the proof from visitors and the path check after the end, one sentence each; [] when there is none
+    function recovery(r, ctx) {
+        if (ctx.test || !r || !r.after) return [];
+        const a = r.after, out = [];
+        const hour = a.lookedMs >= HOUR_MS;
+        const looked = hour ? 'the hour' : 'the ' + ctx.short(a.lookedMs / 1000);
+        const after = (x) => ctx.short(x.afterMs / 1000) + ' after it ended (' + ctx.clock(Date.parse(x.at)) + ')';
+        if (r.visitors === 'ok') {
+            if (a.firstSignOff) {
+                const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
+                out.push('The first visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : ''));
+            } else {
+                out.push('No visitor sign off was saved in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : ''));
+            }
+        }
+        if (a.walksKnown) {
+            out.push(a.firstPassedCheck
+                ? 'The visitor path check passed ' + after(a.firstPassedCheck) + '.'
+                : 'The visitor path check did not pass in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
+        }
+        return out;
+    }
+
+    return { during, recovery, opening, QUIET };
+})();
+// <Jun Kai end>

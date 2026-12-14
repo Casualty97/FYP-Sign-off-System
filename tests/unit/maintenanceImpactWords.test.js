@@ -1,0 +1,84 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the words of the impact receipt (frontend/admin/js/maintenanceImpact.js): section 5 "What visitors
+// met" and the proof from visitors in section 4. They word the server's counts only, never a guess of missed visitors.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceImpact.js'), 'utf8');
+const words = vm.runInThisContext(`${src}\nmaintenanceImpact;`, { filename: 'maintenanceImpact.js' });
+
+const MIN = 60 * 1000;
+const ctx = { test: false, short: (s) => Math.round(s / 60) + ' min', clock: (ms) => new Date(ms).toISOString().slice(11, 16) };
+const T = Date.parse('2026-12-14T16:10:00.000Z');
+const base = (over = {}) => ({ open: false, cut: false, visitors: 'ok', journeysCut: false,
+    during: { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null },
+    opening: { openMs: 60 * MIN, closedMs: 0, unknownMs: 0, tabletsMin: 2, tabletsMax: 2, tabletsKnown: 2 }, after: null, ...over });
+
+test('a quiet incident says nobody sent a sign off, and never turns it into missed visitors', () => {
+    const out = words.during(base(), ctx);
+    assert.equal(out.lead, 'No visitor sent a sign off while this incident was open.');
+    assert.deepEqual(out.soft, [words.QUIET]);
+    assert.ok(out.lines.includes('The kiosk was meant to be open the whole time. 2 of 2 tablets were online.'));
+    assert.ok(!JSON.stringify(out).match(/missed|lost \d|would have/i));
+});
+
+test('the counts are worded with what happened to each sign off', () => {
+    const out = words.during(base({ during: { received: 5, saved: 2, limit: 1, failed: 2, emailsSent: 2, emailsFailed: 1, slowestMs: 8400 } }), ctx);
+    assert.equal(out.lead, '2 of 5 sign offs sent while this incident was open were saved.');
+    assert.equal(out.lines[0], '2 sign offs failed: the save went wrong, or the visitor left the screen before it went through.');
+    assert.match(out.lines[1], /^1 sign off was stopped by the daily limit/);
+    assert.equal(out.lines[2], 'Thank you emails: 2 sent, 1 failed.');
+    assert.equal(out.lines[3], 'The slowest saved sign off took 8.4 s on the server.');
+    assert.deepEqual(out.soft, []);
+});
+
+test('a read cut at its row limit says "at least", and a day long incident says only its first day counts', () => {
+    const out = words.during(base({ cut: true, journeysCut: true, during: { received: 2000, saved: 2000, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: 100 } }), ctx);
+    assert.match(out.lead, /^At least 2000 of 2000 sign offs sent in the first day of this incident were saved\.$/);
+    assert.ok(out.soft.some((s) => /first day is counted/.test(s)));
+});
+
+test('open and closed time, and a changing tablet count, are worded from the snapshots', () => {
+    assert.equal(words.opening({ openMs: 30 * MIN, closedMs: 30 * MIN, unknownMs: 0, tabletsMin: 1, tabletsMax: 2, tabletsKnown: 2 }, ctx),
+        'The kiosk was meant to be open for 30 min and closed for 30 min. Between 1 and 2 of 2 tablets were online.');
+    assert.equal(words.opening({ openMs: 0, closedMs: 60 * MIN, unknownMs: 0, tabletsMin: null, tabletsMax: null, tabletsKnown: null }, ctx), 'The kiosk was closed the whole time.');
+    assert.equal(words.opening({ openMs: 20 * MIN, closedMs: 0, unknownMs: 40 * MIN, tabletsMin: 1, tabletsMax: 1, tabletsKnown: 1 }, ctx),
+        'The kiosk was meant to be open for 20 min, and it is not recorded for 40 min. 1 of 1 tablet was online.');
+    assert.equal(words.opening(null, ctx), 'Whether the kiosk was meant to be open then is not recorded.');
+});
+
+test('parts that are not recorded say so instead of showing zero', () => {
+    assert.match(words.during(base({ visitors: 'old', during: null }), ctx).lead, /not kept any more/);
+    assert.match(words.during(base({ visitors: 'before', during: null }), ctx).lead, /^No sign off records go back to this time/);
+    assert.match(words.during(base({ visitors: 'unread', during: null }), ctx).lead, /could not be read/);
+    assert.match(words.during(null, ctx).lead, /could not be read/);
+    assert.equal(words.during(base(), { ...ctx, test: true }), null);
+});
+
+test('the proof after the end names the first saved sign off, its email and the first passed path check', () => {
+    const after = { end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: true, failedBefore: 1,
+        firstSignOff: { at: new Date(T + 6 * MIN).toISOString(), afterMs: 6 * MIN, email: 'sent' },
+        firstPassedCheck: { at: new Date(T + 4 * MIN).toISOString(), afterMs: 4 * MIN } };
+    assert.deepEqual(words.recovery(base({ after }), ctx), [
+        'The first visitor sign off was saved 6 min after it ended (16:16), and the thank you email was sent. 1 sign off failed before it.',
+        'The visitor path check passed 4 min after it ended (16:14).'
+    ]);
+});
+
+test('no proof yet is worded as "so far" while the hour after the end has not passed', () => {
+    const after = { end: new Date(T).toISOString(), lookedMs: 20 * MIN, walksKnown: true, failedBefore: 0, firstSignOff: null, firstPassedCheck: null };
+    assert.deepEqual(words.recovery(base({ after }), ctx), [
+        'No visitor sign off was saved in the 20 min after it ended so far.',
+        'The visitor path check did not pass in the 20 min after it ended so far.'
+    ]);
+    // the sign offs not recorded and the path checks not kept: nothing is claimed
+    assert.deepEqual(words.recovery(base({ visitors: 'old', after: { ...after, walksKnown: false } }), ctx), []);
+    assert.deepEqual(words.recovery(base({ open: true }), ctx), []);
+    assert.deepEqual(words.recovery(null, ctx), []);
+});
+// <Jun Kai end>

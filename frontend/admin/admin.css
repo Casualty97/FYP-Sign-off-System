@@ -10944,8 +10944,10 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-file-foot > span { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
 /* the field used to copy the incident link where the browser gives no clipboard: it is never seen and must not scroll the page */
 .mt-copy-field { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
-/* section 5 of the incident file, what came before incidents like this: it takes the full width under the two columns */
+/* section 6 of the incident file, what came before incidents like this: it takes the full width under the two columns */
 .mt-file-wide { grid-column: 1 / -1; }
+/* the proof from visitors under "How it ended" uses the same small heading */
+.mt-fsec > h5,
 .mt-inv h5 { margin: 9px 0 3px; font-size: 11px; font-weight: 700; color: var(--wg-soft); }
 .mt-inv-lead { font-weight: 600; }
 .mt-inv-find { margin-top: 7px; padding: 7px 10px 8px; border-radius: 10px; background: var(--wg-well); }

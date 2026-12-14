@@ -958,15 +958,16 @@ function mtFitFeed() {
 
 // ---- the incident file ----
 
-async function miLoadFile(id) {
+// again: read once more while the old file stays on screen (an open incident's receipt after the incident closed)
+async function miLoadFile(id, again) {
     const key = String(id), have = mi.files.get(key);
-    if (have && (have.file || have.loading)) return;
-    mi.files.set(key, { loading: true });
+    if (!again && have && (have.file || have.loading)) return;
+    if (!again) mi.files.set(key, { loading: true });
     try {
         const data = await incidentsFetch(`/api/admin/maintenance/incident-file/${encodeURIComponent(key)}`);
-        mi.files.set(key, { file: data.file || {} });
+        mi.files.set(key, { file: data.file || {}, again: Boolean(again) });
     } catch (error) {
-        mi.files.set(key, { error: true });
+        if (!again) mi.files.set(key, { error: true });
     }
     if (mi.fileId === key) miPaintFile();
 }
@@ -1087,11 +1088,29 @@ function miFileProgrammes(data) {
     return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.</p>';
 }
 
-// section 5: what came before earlier incidents of the same kind (maintenanceInvestigation.js words the server's counts)
+// section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)
+const miImpactCtx = (inc) => ({ test: Boolean(inc.test || inc.detector === 'test'), short: incidentShort, clock: (ms) => miClock(new Date(ms).toISOString()) });
+function miFileImpact(extra, inc) {
+    const wrap = (inner) => '<section class="mt-fsec mt-imp"><h4><i>5</i>What visitors met</h4>' + inner + '</section>';
+    if (inc.test || inc.detector === 'test') return '';
+    if (extra.error) return wrap('<p class="mt-soft">What visitors met could not be read.</p>');
+    if (!extra.file) return wrap('<p class="mt-soft">Counting the sign offs.</p>');
+    const r = maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
+    if (!r) return '';
+    return wrap('<p><b>' + miEsc(r.lead) + '</b></p>' + r.lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') + r.soft.map((l) => '<p class="mt-soft">' + miEsc(l) + '</p>').join(''));
+}
+
+// the proof from visitors under "How it ended"
+function miFileProof(extra, inc) {
+    const lines = extra.file ? maintenanceImpact.recovery(extra.file.impact || null, miImpactCtx(inc)) : [];
+    return lines.length ? '<h5>Proof from visitors</h5>' + lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') : '';
+}
+
+// section 6: what came before earlier incidents of the same kind (maintenanceInvestigation.js words the server's counts)
 function miFileHistory(extra, inc) {
     const clock = (ms) => (Number.isFinite(Number(ms)) ? miClock(new Date(Number(ms)).toISOString()) : 'an unknown time');
     const day = (ms) => (Number.isFinite(Number(ms)) ? new Date(Number(ms)).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' }) : 'an unknown day');
-    const wrap = (inner) => '<div class="mt-file-wide"><section class="mt-fsec mt-inv"><h4><i>5</i>What came before incidents like this</h4>' + inner + '</section></div>';
+    const wrap = (inner) => '<div class="mt-file-wide"><section class="mt-fsec mt-inv"><h4><i>6</i>What came before incidents like this</h4>' + inner + '</section></div>';
     if (inc.test || inc.detector === 'test') return '';
     if (extra.error) return wrap('<p class="mt-soft">The history could not be read.</p>');
     if (!extra.file) return wrap('<p class="mt-soft">Reading the history.</p>');
@@ -1135,10 +1154,15 @@ function miPaintFile() {
     const did = '<section class="mt-fsec"><h4><i>3</i>What the kiosk did</h4>' + (steps.length
         ? '<ul class="mt-log is-steps">' + steps.map(([cls, at, text]) => '<li' + (cls ? ' class="' + cls + '"' : '') + '><i></i><time>' + miEsc(miClock(at)) + '</time><span>' + miT(text) + '</span></li>').join('') + '</ul>'
         : '<p class="mt-soft">' + (data ? 'Nothing is written down for this incident.' : 'Reading what the kiosk did.') + '</p>') + '</section>';
-    const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p></section>';
+    const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileProof(extra, inc) + '</section>';
+    // the receipt was counted while the incident was open: read it once more for the proof after the end
+    if (extra.file && extra.file.impact && extra.file.impact.open && miDone(inc) && !extra.again) {
+        extra.again = true;
+        miLoadFile(key, true);
+    }
     const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-primary" data-act="print">Print the report</button>' +
         '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button><span>Kept with the incident on this page</span></div>';
-    const html = head + '<div class="mt-file-body"><div>' + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + '</div>' + miFileHistory(extra, inc) + '</div>' + foot;
+    const html = head + '<div class="mt-file-body"><div>' + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + miFileImpact(extra, inc) + '</div>' + miFileHistory(extra, inc) + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
             const bar = el.querySelector('u > i');
