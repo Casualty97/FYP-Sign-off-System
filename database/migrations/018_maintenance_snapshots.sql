@@ -5,7 +5,7 @@
 -- <Jun Kai start>
 -- 018: what the playback of the live twin could not show before, saved from now on with every health round
 -- (backend/features/maintenance/snapshots.js): how many tablets were online, each tablet's name, last heartbeat and
--- battery (no device id, address or browser), whether the kiosk was meant to be open and what closed it, which tree
+-- battery (no device id, address or browser), whether the kiosk was meant to be open, what closed it and when it opens, which tree
 -- the wall screens were set to show and when each wall screen last loaded the leaves. NULL means it could not be read
 -- then, never "none". Rows older than 8 days are deleted, the same as maintenance_checks. Times are UTC.
 CREATE TABLE IF NOT EXISTS maintenance_snapshots (
@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS maintenance_snapshots (
   tablets TEXT NULL,
   meant_open TINYINT(1) NULL,
   closed_by VARCHAR(80) NULL,
+  opens_at DATETIME(3) NULL,
   display VARCHAR(4) NULL,
   walls TEXT NULL,
   PRIMARY KEY (id),

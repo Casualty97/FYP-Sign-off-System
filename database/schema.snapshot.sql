@@ -299,6 +299,7 @@ CREATE TABLE `maintenance_snapshots` (
   `tablets` text COLLATE utf8mb4_unicode_ci,
   `meant_open` tinyint(1) DEFAULT NULL,
   `closed_by` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `opens_at` datetime(3) DEFAULT NULL,
   `display` varchar(4) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `walls` text COLLATE utf8mb4_unicode_ci,
   PRIMARY KEY (`id`),

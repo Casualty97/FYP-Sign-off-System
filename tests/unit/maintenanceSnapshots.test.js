@@ -62,22 +62,26 @@ test('wall screens: a kind never seen is null, rows that could not be read are N
 });
 
 test('meant to be open: open, closed by a policy, closed by an admin, or unknown', () => {
-    assert.deepEqual(openOf({ open: true }), { open: 1, by: null });
-    assert.deepEqual(openOf({ open: false, closedBy: 'Weekday hours', opensAt: 'x' }), { open: 0, by: 'Weekday hours' });
-    assert.deepEqual(openOf({ open: false, byAdmin: true }), { open: 0, by: 'admin' });
+    assert.deepEqual(openOf({ open: true }), { open: 1, by: null, opensAt: null });
+    const policy = openOf({ open: false, closedBy: 'Weekday hours', opensAt: '2026-12-15T00:30:00.000Z' });
+    assert.equal(policy.by, 'Weekday hours');
+    assert.equal(policy.opensAt.toISOString(), '2026-12-15T00:30:00.000Z');
+    assert.deepEqual(openOf({ open: false, byAdmin: true, opensAt: null }), { open: 0, by: 'admin', opensAt: null });
+    assert.equal(openOf({ open: false, opensAt: 'not a time' }).opensAt, null);
     assert.equal(openOf(null), null);
     assert.equal(openOf({}), null);
 });
 
 test('one round becomes one row in the order of the insert, with an unknown display saved as NULL', () => {
-    const row = rowOf({ at: AT, results: [tabletCheck([device()])] }, { open: { open: 0, by: 'admin' }, walls: { '2d': null, '3d': null }, display: '3d' });
-    assert.equal(row.length, 8);
+    const row = rowOf({ at: AT, results: [tabletCheck([device()])] }, { open: { open: 0, by: 'admin', opensAt: null }, walls: { '2d': null, '3d': null }, display: '3d' });
+    assert.equal(row.length, 9);
     assert.equal(row[0].toISOString(), AT);
     assert.equal(row[4], 0);
     assert.equal(row[5], 'admin');
-    assert.equal(row[6], '3d');
-    assert.equal(row[7], '{"2d":null,"3d":null}');
-    assert.equal(rowOf({ at: AT, results: [] }, { display: 'bad' })[6], null);
+    assert.equal(row[6], null);
+    assert.equal(row[7], '3d');
+    assert.equal(row[8], '{"2d":null,"3d":null}');
+    assert.equal(rowOf({ at: AT, results: [] }, { display: 'bad' })[7], null);
 });
 
 test('a reason never keeps a mail address or a database login, and is cut to its limit', () => {

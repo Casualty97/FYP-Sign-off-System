@@ -11,7 +11,7 @@ const db = () => require('../../core/db');
 const KEEP_DAYS = 8;
 const MAX_TABLETS = 20;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
-const INSERT_SQL = 'INSERT INTO maintenance_snapshots (taken_at, tablets_online, tablets_known, tablets, meant_open, closed_by, display, walls) VALUES (?, ?, ?, ?, ?, ?, ?, ?)';
+const INSERT_SQL = 'INSERT INTO maintenance_snapshots (taken_at, tablets_online, tablets_known, tablets, meant_open, closed_by, opens_at, display, walls) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
 const WALLS_SQL = 'SELECT kind, watching_since, last_load_at FROM twin_wall_screens';
 let lastPrune = 0;
 let warned = false;
@@ -56,11 +56,12 @@ function wallsOf(rows) {
     return walls;
 }
 
-// serverControl/openState.work() -> { open: 1 | 0, by }, null when it could not be worked out
+// serverControl/openState.work() -> { open: 1 | 0, by, opensAt }, null when it could not be worked out
 function openOf(state) {
     if (!state || typeof state.open !== 'boolean') return null;
-    if (state.open) return { open: 1, by: null };
-    return { open: 0, by: state.byAdmin ? 'admin' : (state.closedBy ? String(state.closedBy).slice(0, 80) : null) };
+    if (state.open) return { open: 1, by: null, opensAt: null };
+    const opensAt = iso(state.opensAt);
+    return { open: 0, by: state.byAdmin ? 'admin' : (state.closedBy ? String(state.closedBy).slice(0, 80) : null), opensAt: opensAt ? new Date(opensAt) : null };
 }
 
 // one health round ({ at, results }) and the parts read beside it -> the values of INSERT_SQL
@@ -75,6 +76,7 @@ function rowOf(entry, { open = null, walls = null, display = null } = {}) {
         tablets ? JSON.stringify(tablets.list) : null,
         open ? open.open : null,
         open ? open.by : null,
+        open ? open.opensAt : null,
         display === '2d' || display === '3d' ? display : null,
         walls ? JSON.stringify(walls) : null
     ];

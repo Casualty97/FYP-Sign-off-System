@@ -48,7 +48,7 @@ Since migration 018 the row also keeps each step's time and reason in the column
 
 With every health round of the AIOps recorder (once a minute by default) the server also saves one snapshot in the table maintenance_snapshots (backend/features/maintenance/snapshots.js), so the live twin's playback can later show what it could not show before:
 - the tablets: how many were online and known, and for at most 20 of them the name, online or not, the last heartbeat, the battery level and whether it was charging. The device id, network address, browser and page of a tablet are not saved.
-- whether the kiosk was meant to be open (from the operating hours, or a Close kiosk by an admin) and the policy that closed it, or "admin"
+- whether the kiosk was meant to be open (from the operating hours, or a Close kiosk by an admin), the policy that closed it, or "admin", and when it opens again
 - the tree the wall screens were set to show (2D or 3D) and, for each wall screen, when it started being watched and when it last loaded the leaves
 
 A part that could not be read is saved as NULL, so the playback says "Not recorded then" instead of "none"; no tablets at all is saved as 0 of 0. Rows older than 8 days are deleted once an hour. A snapshot that cannot be saved costs the health round nothing: the round is still stored and pruned.
