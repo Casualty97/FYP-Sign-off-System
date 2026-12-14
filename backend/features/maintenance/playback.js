@@ -57,6 +57,10 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
         // the page can tell "none received" from "not known"
         Promise.resolve().then(() => journeys(from, to)).catch(() => null)
     ]);
+    const fb = traces === null ? null : traces.map((r) => ({ ...r, t: r.received_at ? new Date(r.received_at).getTime() : null }))
+        .filter((r) => Number.isFinite(r.t));
+    // a stretch with more feedback than the read keeps is cut at the last one read, so the page can say so after it
+    const cut = traces !== null && traces.length >= twinFeed.BETWEEN_MAX && fb.length ? fb[fb.length - 1].t : null;
     return {
         from,
         to,
@@ -67,8 +71,8 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
             openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t)
         })),
         load: load === null ? null : load.map((r) => ({ t: Number(r.m) * MIN, cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
-        journeys: traces === null ? null : traces.map((r) => ({ ...r, t: r.received_at ? new Date(r.received_at).getTime() : null }))
-            .filter((r) => Number.isFinite(r.t)),
+        journeys: fb,
+        journeysCut: cut,
         capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS
     };
 }

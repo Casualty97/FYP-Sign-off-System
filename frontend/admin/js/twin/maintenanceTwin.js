@@ -1370,8 +1370,14 @@ async function playDot(d, run, p, pts, onPick) {
     d.g.visible = true;
     dotTone(d, 'go');
     if (calm()) {
-        // reduced motion: only where it ended, for the same time
+        // reduced motion: only where it ended, for the same time. A dot with its own first text (a past feedback) shows
+        // it first, so a past dot is never taken for a live one
         if (p.end.at === 'db') d.g.position.copy(pointAt(pts, len, DOT_LIFT));
+        if (p.label) {
+            dotText(d, p.label);
+            await wait(1200);
+            if (!on()) return;
+        }
     } else {
         dotText(d, p.label || 'New feedback');
         await tween(350, (e) => { if (!on()) return; d.g.scale.setScalar(Math.max(0.01, e)); d.chip.style.opacity = String(e); });

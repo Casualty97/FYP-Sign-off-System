@@ -33,10 +33,11 @@ const COLUMNS = `id, feedback_id, server, source, received_at, line_ms, gate_ms,
 const LIST_SQL = `SELECT ${COLUMNS} ${RECENT} LIMIT ?`;
 
 // The submissions received in a past stretch, oldest first, for the playback of the live twin (maintenance/playback.js).
-// Same columns as the list, so the page draws a past submission the same way as a recent one.
+// Same columns as the list, so the page draws a past submission the same way as a recent one. 2000 is about one
+// submission every 30 seconds for 16 hours; a busier stretch is cut there and the playback says so after the cut.
 const BETWEEN_SQL = `SELECT ${COLUMNS} FROM submission_traces
     WHERE received_at >= ? AND received_at <= ? ORDER BY received_at, id LIMIT ?`;
-const BETWEEN_MAX = 500;
+const BETWEEN_MAX = 2000;
 const between = (from, to, { run = query } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
 
 // One row that changes whenever one of the newest rows is added, removed or changed. Each column goes in as text, an

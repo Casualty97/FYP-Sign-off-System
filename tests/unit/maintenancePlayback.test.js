@@ -156,6 +156,13 @@ test('submissions the server could not read are "not known", never "none"', () =
     assert.deepEqual(pb.journeysAt({ journeys: [] }, [T0], T0), { known: true, items: [], more: 0 });
 });
 
+test('after the cut of a too busy stretch the feedback is not known, before it is', () => {
+    const data = { journeys: [{ id: 1, t: T0 + MIN }, { id: 2, t: T0 + 2 * MIN }], journeysCut: T0 + 2 * MIN };
+    const points = [T0, T0 + 2 * MIN, T0 + 4 * MIN];
+    assert.deepEqual(pb.journeysAt(data, points, T0 + 4 * MIN), { known: false, cut: true, items: [], more: 0 });
+    assert.deepEqual(pb.journeysAt(data, points, T0 + 2 * MIN).items.map((j) => j.id), [1, 2], 'the stop at the cut still counts');
+});
+
 test('the slider marks each feedback inside the stretch, in time order', () => {
     const data = { journeys: [{ t: T0 + 2 * MIN }, { t: T0 - MIN }, { t: T0 + MIN }, { t: null }, { t: T0 + 30 * MIN }] };
     assert.deepEqual(pb.journeyTimes(data, T0, T0 + 10 * MIN), [T0 + MIN, T0 + 2 * MIN]);
@@ -177,6 +184,11 @@ test('the playback answer carries the feedback of the stretch, or null when it c
         const broken = await playback.load(T0, T0 + MIN, { journeys: async () => { throw new Error('no table'); } });
         assert.equal(broken.journeys, null, 'a table that cannot be read only loses the feedback');
         assert.ok(Array.isArray(broken.health));
+        assert.equal(got.journeysCut, null, 'a stretch under the limit is not cut');
+        const max = require('../../backend/features/trace/twinFeed').BETWEEN_MAX;
+        const full = await playback.load(T0, T0 + MIN, { journeys: async () => Array.from({ length: max }, (_, i) => ({ id: i + 1, received_at: new Date(T0 + i) })) });
+        assert.equal(full.journeysCut, T0 + max - 1, 'a full read is cut at its last feedback');
+        assert.equal(full.capped, true);
     } finally {
         delete require.cache[pbPath];
         if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];

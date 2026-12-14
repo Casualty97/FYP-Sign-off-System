@@ -161,6 +161,8 @@ const maintenancePlayback = (() => {
         const d = data || {}, known = Array.isArray(d.journeys);
         const i = list(points).indexOf(t);
         if (!known || i < 0) return { known, items: [], more: 0 };
+        // past the last feedback a too busy stretch kept, the count would be short, so it is not known
+        if (Number.isFinite(d.journeysCut) && t > d.journeysCut) return { known: false, cut: true, items: [], more: 0 };
         const lo = i === 0 ? -Infinity : points[i - 1], hi = i === points.length - 1 ? Infinity : t;
         const all = d.journeys.filter((j) => { const at = num(j && j.t); return at > lo && at <= hi; })
             .sort((a, b) => num(a.t) - num(b.t));

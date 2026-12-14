@@ -710,7 +710,7 @@ function mtPlayGo(want) {
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
     if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
     const fb = maintenancePlayback.journeysAt(p.data, p.stops, t, MT_PLAY_DOTS), n = fb.items.length + fb.more;
-    const said = !fb.known ? 'Feedback could not be read'
+    const said = !fb.known ? (fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read')
         : !(p.data.journeys || []).length ? 'No feedback was recorded in this stretch'
             : n ? n + ' feedback since the moment before' + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
     P.say.textContent = 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '');
