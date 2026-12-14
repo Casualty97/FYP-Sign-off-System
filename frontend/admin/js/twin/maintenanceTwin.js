@@ -1061,7 +1061,8 @@ function setStatus(id, s) {
 }
 
 // a missing reading shows n/a, like the flat map, and keeps its bar low
-function setBars(vals, ms = 700) {
+// note: the small text after "Server PC load" ("every 5 s" live, the time of the saved reading in the playback)
+function setBars(vals, ms = 700, note = 'every 5 s') {
     const to = {};
     for (const k of HW_KEYS) {
         const v = vals ? vals[k] : null;
@@ -1072,6 +1073,8 @@ function setBars(vals, ms = 700) {
     const bars = PARTS.hw.bars;
     tween(ms, (e) => { for (const k of HW_KEYS) bars[k].scale.y = Math.max(0.01, (from[k] + (HWV[k] - from[k]) * e) / 100 * 1.18); });
     for (const k of HW_KEYS) hwNums[k].textContent = to[k] === null ? 'n/a' : Math.round(to[k]) + '%';
+    const L = LABELS.get('hw');
+    if (L && L.e.textContent !== note) L.e.textContent = note;
     queueLayout();
 }
 
@@ -1311,6 +1314,8 @@ const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 export function dotsBusy() { return DOTS.map((d) => d.since); }
 // the feedback each slot's dot shows, or '' for a free slot, so a replay of the same feedback takes over its dot
 export function dotIds() { return DOTS.map((d) => (d.since === null ? '' : d.id)); }
+// stops every dot and coloured line at once, for the playback of a past moment, where nothing live may move
+export function stopMotion() { clearDots(); clearTraces(); }
 // whether the view is on screen now, so a dot sent from the journey can wait for it instead of being dropped
 export function isShown() { return shown && !document.hidden; }
 // where each shown dot sits on the stage now and how strongly its core shows (null for a slot with no dot in view), so

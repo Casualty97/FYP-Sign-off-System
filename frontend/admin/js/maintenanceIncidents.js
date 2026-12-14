@@ -649,9 +649,10 @@ function miAutoShow() {
 
 // ---- the map and the band (called by maintenance.js) ----
 
-// an open incident colours its box on the map. A colour is never lowered.
-function mtIncidentTones(nodes) {
-    for (const inc of miOpen()) {
+// an open incident colours its box on the map. A colour is never lowered. The playback of the live twin passes the
+// incidents that were open at its moment (maintenancePlayback.js) instead of the ones open now.
+function mtIncidentTones(nodes, list) {
+    for (const inc of Array.isArray(list) ? list : miOpen()) {
         const part = miPartOf(inc), node = part && nodes[part];
         if (!node) continue;
         const tone = inc.severity === 'critical' ? 'fail' : 'warn';

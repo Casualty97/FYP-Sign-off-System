@@ -10,6 +10,7 @@ const runner = require('./runner');
 const checksLog = require('./checksLog');
 const predict = require('./predict');
 const incidentFile = require('./incidentFile');
+const playback = require('./playback');
 const { logAudit } = require('../../core/audit');
 
 const router = express.Router();
@@ -60,6 +61,19 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         kioskDown()
     ]);
     res.json({ success: true, overview: { ...runner.overview(), week, line, disk, kioskDown: down, kioskQuiet: kioskQuiet() } });
+});
+
+// GET /api/admin/maintenance/playback?from=&to=  what was saved in a stretch of up to 24 hours (times in epoch
+// milliseconds), for the playback of the live twin
+router.get('/playback', auth.requireAuth, async (req, res) => {
+    const want = playback.span(req.query);
+    if (want.error) return res.status(400).json({ success: false, error: want.error });
+    try {
+        res.json({ success: true, playback: await playback.load(want.from, want.to) });
+    } catch (err) {
+        console.error('Playback history could not be read:', err.message);
+        res.status(500).json({ success: false, error: 'The saved history could not be read. Try again.' });
+    }
 });
 
 // GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the
