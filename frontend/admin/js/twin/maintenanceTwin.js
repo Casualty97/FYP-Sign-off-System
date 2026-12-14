@@ -1185,13 +1185,15 @@ function placeDots() {
     // in the way means closer than 3 px, and a move leaves 4 px, so rounding never finds the same box again
     const meets = (list, l, t, w, h, gap = 3) => list.find((p) => l < p.r + gap && p.l < l + w + gap && t < p.b + gap && p.t < t + h + gap);
     const under = (l, t, w, h) => signs.reduce((s, p) => s + Math.max(0, Math.min(l + w, p.r) - Math.max(l, p.l)) * Math.max(0, Math.min(t + h, p.b) - Math.max(t, p.t)), 0);
-    // the closest place within reach of the dot at x, y that meets nothing in the list, on a 4 px grid (2 px with no gap); null when there
-    // is none. Only used when the 12 places all fail, so a chip covers a label only when no room is left within reach.
-    // Like the 12 places it stays 14 px from the dot, so the chip never hides its own dot. A gap of 0 lets the chip touch
-    // a label without covering it, for a short stage where the 3 px gap leaves no room
+    // the closest place within reach of the dot at x, y that meets nothing in the list, on a 4 px grid (2 px with a smaller gap); null
+    // when there is none. Only used when the 12 places all fail, so a chip covers a label only when no room is left within reach.
+    // Like the 12 places it stays 14 px from the dot, so the chip never hides its own dot. A gap of 2 brings the chip close
+    // to a label for a short stage where the 3 px gap leaves no room; not 0, because chips and labels are drawn at whole
+    // pixels and their sizes are rounded too (a chip counts as 22 px tall but draws 22.13 px), so a chip that only touches
+    // a label here covered it on screen by up to a third of a pixel
     const nearestFree = (x, y, w, h, list, gap = 3) => {
         let best = null;
-        const step = gap ? 4 : 2;
+        const step = gap >= 3 ? 4 : 2;
         for (let t = Math.max(4, y - DOT_REACH - h); t <= Math.min(H - h - 4, y + DOT_REACH); t += step) {
             for (let l = Math.max(4, x - DOT_REACH - w); l <= Math.min(W - w - 4, x + DOT_REACH); l += step) {
                 const far = Math.hypot(Math.max(l - x, 0, x - l - w), Math.max(t - y, 0, y - t - h));
@@ -1255,7 +1257,7 @@ function placeDots() {
                         }
                         if (at) break;
                     }
-                    if (!at) at = nearestFree(x, y, w, h, all) || nearestFree(x, y, w, h, all, 0);
+                    if (!at) at = nearestFree(x, y, w, h, all) || nearestFree(x, y, w, h, all, 2);
                     if (!at) {
                         free = false;
                         let least = Infinity;
