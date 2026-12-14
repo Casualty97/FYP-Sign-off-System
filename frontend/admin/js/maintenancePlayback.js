@@ -153,6 +153,25 @@ const maintenancePlayback = (() => {
         return { state: st, nodes, chips, twin: out };
     }
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, model, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    // The feedback submissions that belong to the stop t: the ones received after the stop before it, up to t (the
+    // first stop also takes the ones before it, the last stop the ones after it, so none is left out). At most max play,
+    // the ones received last, and more counts the rest. known is false when the server could not read the submissions,
+    // so the page never says "none" for something it does not know.
+    function journeysAt(data, points, t, max = 3) {
+        const d = data || {}, known = Array.isArray(d.journeys);
+        const i = list(points).indexOf(t);
+        if (!known || i < 0) return { known, items: [], more: 0 };
+        const lo = i === 0 ? -Infinity : points[i - 1], hi = i === points.length - 1 ? Infinity : t;
+        const all = d.journeys.filter((j) => { const at = num(j && j.t); return at > lo && at <= hi; })
+            .sort((a, b) => num(a.t) - num(b.t));
+        const items = all.slice(Math.max(0, all.length - max));
+        return { known, items, more: all.length - items.length };
+    }
+
+    // the times of the feedback received in [from, to], for the marks on the slider's track
+    const journeyTimes = (data, from, to) => list(data && data.journeys).map((j) => num(j && j.t))
+        .filter((at) => Number.isFinite(at) && at >= from && at <= to).sort((a, b) => a - b);
+
+    return { stateAt, loadAt, stops, gaps, nearest, worst, model, journeysAt, journeyTimes, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>

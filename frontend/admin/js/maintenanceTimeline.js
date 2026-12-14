@@ -65,10 +65,11 @@ const mtlResLane = (k) => `<span class="mt-name mt-res-name" data-k="${k}"><b>${
 const mtlTimeAt = (el, clientX) => { const r = el.getBoundingClientRect(); return r.width ? mtl.from + ((clientX - r.left) / r.width) * MTL_SPAN : NaN; };
 // the live twin can play back a moment of the past 8 days, unless it could not load in this browser
 const mtlCanPlay = (t) => typeof mtPlayAt === 'function' && mtTwinCanReplay() && !!maintenanceLanes.playWindow(t, Date.now());
-function mtlPlay(t) {
+// block: the clicked health block when it had a warning or a failure, so the playback lands on its worst moment
+function mtlPlay(t, block) {
     if (!mtl.open || !mtlCanPlay(t)) return;
     mtlHideTip();
-    mtPlayAt(t);
+    mtPlayAt(t, block);
 }
 
 // the hourly readings, asked for again after MTL_RES_EVERY; the lanes repaint when the answer comes
@@ -124,7 +125,7 @@ function mtlBuild() {
     E.marks.addEventListener('focusout', mtlHideTip);
     E.health.addEventListener('pointermove', (event) => mtlHealthTip(event.clientX));
     E.health.addEventListener('pointerleave', mtlHideTip);
-    E.health.addEventListener('click', (event) => mtlPlay(mtlTimeAt(E.health, event.clientX)));
+    E.health.addEventListener('click', (event) => { const t = mtlTimeAt(E.health, event.clientX), b = mtlBlockAt(t); mtlPlay(t, b && (b.s === 'w' || b.s === 'd') ? b : null); });
     E.res = {};
     maintenanceLanes.LANES.forEach((k) => {
         const track = q(`.mt-res[data-k="${k}"]`);
@@ -382,16 +383,25 @@ function mtlIncTip(m) {
         '<span>Click to open its file.</span>');
 }
 
+// the health block at t: its start, its end (now at the latest) and its letter (o, w, d or '' for no check), or null
+function mtlBlockAt(t) {
+    const now = Date.now(), line = mtlLine(mtl.o);
+    if (!Number.isFinite(t) || t < mtl.from || t > now) return null;
+    const i = Math.floor((t - mtl.from) / mtl.blockMs), from = mtl.from + i * mtl.blockMs;
+    return { from, to: Math.min(from + mtl.blockMs, now), s: line ? line.blocks.charAt(i) : '' };
+}
+
 function mtlHealthTip(clientX) {
-    const r = mtl.el.health.getBoundingClientRect(), now = Date.now(), line = mtlLine(mtl.o);
+    const r = mtl.el.health.getBoundingClientRect(), now = Date.now();
     if (!r.width) return;
-    const t = mtl.from + ((clientX - r.left) / r.width) * MTL_SPAN;
-    if (t < mtl.from || t > now) { mtlHideTip(); return; }
-    const i = Math.floor((t - mtl.from) / mtl.blockMs), b = mtl.from + i * mtl.blockMs, e = Math.min(b + mtl.blockMs, now);
-    const s = line ? line.blocks.charAt(i) : '', when = maintenanceVerdict.when;
+    const t = mtl.from + ((clientX - r.left) / r.width) * MTL_SPAN, k = mtlBlockAt(t);
+    if (!k) { mtlHideTip(); return; }
+    const b = k.from, e = k.to, s = k.s, when = maintenanceVerdict.when;
+    // a block with a warning or a failure opens the playback at its worst moment, a calm one at the clicked moment
+    const go = s === 'w' || s === 'd' ? 'Click to see its worst moment in the playback.' : 'Click to see this moment in the playback.';
     mtlShowTip({ left: clientX, width: 0, top: r.top, bottom: r.bottom },
         `<b>${miEsc(mtlDay(b) + ', ' + when(b, b) + ' to ' + (e >= now ? 'now' : when(e, e)))}</b><span>${MTL_BLOCK[s] || 'No check recorded'}</span>` +
-        (mtlCanPlay(t) ? '<span>Click to see this moment in the playback.</span>' : ''));
+        (mtlCanPlay(t) ? '<span>' + go + '</span>' : ''));
 }
 
 // ---- the disk prediction ----

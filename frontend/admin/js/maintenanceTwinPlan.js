@@ -279,6 +279,13 @@ const maintenanceTwinPlan = (() => {
         return [Object.assign(dotRun(item), { slot, delay: 0, label: String(label || '') })];
     }
 
+    // the feedback of one saved moment in the playback: the same dots, the last three received, oldest first, one slot
+    // each, the playback having stopped every other dot. label(item) gives each chip's first text.
+    function past(items, label) {
+        const list = (Array.isArray(items) ? items : []).filter((it) => it && it.id !== null && it.id !== undefined).slice(-DOTS);
+        return list.map((it, i) => Object.assign(dotRun(it), { slot: i, delay: i * DOT_GAP_MS, label: String(typeof label === 'function' ? label(it) : label || '') }));
+    }
+
     // The coloured lines of the live twin move only on real events. events() compares what the page has now with what
     // was already played (seen) and returns the new events: a path check walk when the last walk time changed, a health
     // check when its check time changed (one line to each part it really asked), and a heartbeat for each tablet whose
@@ -352,6 +359,6 @@ const maintenanceTwinPlan = (() => {
         return { state: ms > step.p90 && diff >= floor ? 'slow' : 'usual', n, median: step.median, p90: step.p90, diff };
     }
 
-    return { model, ago, signoffs, replay, stages, stageEvents, events, usual, WALL_AWAY_MS };
+    return { model, ago, signoffs, replay, past, stages, stageEvents, events, usual, WALL_AWAY_MS };
 })();
 // <Jun Kai end>
