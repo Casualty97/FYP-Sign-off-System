@@ -16,6 +16,7 @@ const fixes = require('./fixes');
 const outageTracker = require('./outage');
 const { createFaultMail } = require('./faultMail');
 const { errorText } = require('../../core/dbErrors');
+const processes = require('./processes');
 
 const FIRST_TICK_DELAY_MS = 90 * 1000;
 const SOON_MS = 5 * 1000;
@@ -43,6 +44,7 @@ function createRunner(overrides = {}) {
         outage: () => outageTracker.createOutage(),
         restarts: () => require('./starterRestarts').createRestarts(),
         putBacks: () => require('./updatePutBacks').createPutBacks(),
+        programmes: (by) => processes.top(by),
         now: () => new Date(),
         ...overrides
     };
@@ -293,7 +295,8 @@ function createRunner(overrides = {}) {
     // the detectors run with the levels learned from the verdicts (learning.js); everything else reads the saved settings
     const learned = d.learning ? d.learning : { read: learning.read, write: learning.write };
     const effective = () => learning.apply(current(), learned.read());
-    const engine = incidents.createEngine({ store, settings: effective, load: loadInput, audit: d.audit, now: d.now });
+    const keepProgrammes = processes.keepOnOpen({ store, read: d.programmes, now: d.now });
+    const engine = incidents.createEngine({ store, settings: effective, load: loadInput, audit: d.audit, now: d.now, onOpen: keepProgrammes });
 
     // a verdict may make its detector one step less (or again more) sensitive
     async function learnFrom(detector) {

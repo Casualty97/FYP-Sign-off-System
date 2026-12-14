@@ -102,5 +102,27 @@ function withoutAiKeep(list) {
     return list.map((p) => (p.keep && p.name === 'Ollama' ? { name: p.name, cpu: p.cpu, memoryMb: p.memoryMb } : p));
 }
 
-module.exports = { top, summarise, friendly, withoutAiKeep };
+// A CPU or memory incident from the reading detectors keeps the programmes of the moment it was found, because the busy
+// programme may be closed by the time an admin opens the incident file. 'cpu', 'memory' or null for any other incident.
+const READING_DETECTORS = new Set(['spike', 'timeOfDay', 'drift']);
+function keptFor(anomaly) {
+    if (!anomaly || !READING_DETECTORS.has(anomaly.detector)) return null;
+    return anomaly.subject === 'cpu' || anomaly.subject === 'memory' ? anomaly.subject : null;
+}
+
+// the incident engine's onOpen: saves the top programmes as a 'programmes' event on the incident's timeline, names and
+// amounts only, never command lines; an empty reading saves nothing
+function keepOnOpen({ store, read = top, now = () => new Date() }) {
+    return async (id, anomaly) => {
+        const by = keptFor(anomaly);
+        if (!by) return false;
+        const list = await read(by);
+        if (!Array.isArray(list) || list.length === 0) return false;
+        const programmes = list.map((p) => ({ name: String(p.name), cpu: Number(p.cpu) || 0, memoryMb: Number(p.memoryMb) || 0, ...(p.keep ? { keep: String(p.keep) } : {}) }));
+        await store.addEvent(id, 'programmes', { by, programmes }, now());
+        return true;
+    };
+}
+
+module.exports = { top, summarise, friendly, withoutAiKeep, keptFor, keepOnOpen };
 // <Jun Kai end>

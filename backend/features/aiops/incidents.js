@@ -176,8 +176,9 @@ function putBackAnomaly(record) {
 }
 
 // store: memoryStore() or sqlStore(db); settings() is read on every tick; load() builds the detectors' input;
-// audit(action, by, id) is the caller's logAudit; detect and settings default to the aiops modules, loaded on first use
-function createEngine({ store, detect, now = () => new Date(), settings, load, audit = () => {} } = {}) {
+// audit(action, by, id) is the caller's logAudit; detect and settings default to the aiops modules, loaded on first use;
+// onOpen(id, anomaly, at) runs after an incident opens or reopens, without holding up the check, and its errors are only logged
+function createEngine({ store, detect, now = () => new Date(), settings, load, audit = () => {}, onOpen = null } = {}) {
     if (!store) throw new Error('createEngine needs a store');
     if (typeof load !== 'function') throw new Error('createEngine needs load()');
     const runDetect = detect || ((input, current) => require('./detectors').runAll(input, current));
@@ -234,6 +235,15 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         await store.update(incident.id, fields);
         await store.addEvent(incident.id, 'reopened', { severity: anomaly.severity, title: anomaly.title }, at);
         seenAt.set(incident.id, ms(at));
+        return incident.id;
+    };
+
+    // the returned promise is only for tests; the check never waits for it
+    const opened = (id, anomaly, at) => {
+        if (typeof onOpen !== 'function') return null;
+        return Promise.resolve()
+            .then(() => onOpen(id, anomaly, at))
+            .catch((error) => console.warn(`[aiops] after opening incident ${id}: ${error.message}`));
     };
 
     // reason: why it closed without the readings going back to normal ('detector-off'); none for the normal case
@@ -290,8 +300,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             }
             const earlier = cooldownMs > 0 ? await store.findResolvedSince(anomaly.fingerprint, ms(at) - cooldownMs) : null;
             // a false alarm is never reopened: its verdict would sit on a new problem
-            if (earlier && earlier.verdict !== 'false-alarm') await reopenIncident(earlier, anomaly, at);
-            else await openIncident(anomaly, at);
+            const id = earlier && earlier.verdict !== 'false-alarm' ? await reopenIncident(earlier, anomaly, at) : await openIncident(anomaly, at);
+            opened(id, anomaly, at);
             openedNow.add(anomaly.fingerprint);
             result.opened++;
         }

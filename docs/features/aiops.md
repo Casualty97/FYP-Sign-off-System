@@ -10,7 +10,7 @@
 - backend/features/aiops/fixes.js (the fix an admin approves: starting the kiosk server; modes and status), playbooks.js (the step-by-step help, written once), processes.js (the busiest programmes for the CPU and memory steps), testIncidents.js (the made-up incident of each kind for Send test incident)
 - frontend/admin/js/incidents.js (loads the incidents and holds the detection settings drawer and the approve dialog) and frontend/admin/js/maintenanceIncidents.js (the fault panel and the incident file on the Maintenance & Diagnostics page, see maintenance.md; until 5 Dec 2026 the incidents had a page of their own). The sidebar item of Maintenance & Diagnostics carries the count of incidents that need a look, and there is a short summary under System Health's status line and a notice on the Hardware page (styles in the UI kit block of admin.css); the summary's Customise switch is the `incidents` option of backend/features/health/layout.js
 - tables incidents, incident_events and health_check_results (database/migrations/007_aiops_incidents.sql); scripts/setup/Purge_Actuator.js and Datastore_Assembly.js clear them with the other Role 3 tables
-- scripts/aiops-replay.js (`npm run aiops:replay`, the evaluation) and tests/unit/aiopsDetectors.test.js, aiopsIncidents.test.js, aiopsSettings.test.js, aiopsHealthRecorder.test.js, aiopsLogReader.test.js, aiopsInput.test.js, aiopsEngine.test.js, aiopsReplay.test.js, aiopsAdvisor.test.js, aiopsLearning.test.js, aiopsFixes.test.js, aiopsPlaybooks.test.js, aiopsTestIncidents.test.js, aiopsOutage.test.js (run with `npm run test:unit`, also in CI; none needs a database)
+- scripts/aiops-replay.js (`npm run aiops:replay`, the evaluation) and tests/unit/aiopsDetectors.test.js, aiopsIncidents.test.js, aiopsSettings.test.js, aiopsHealthRecorder.test.js, aiopsLogReader.test.js, aiopsInput.test.js, aiopsEngine.test.js, aiopsReplay.test.js, aiopsAdvisor.test.js, aiopsLearning.test.js, aiopsFixes.test.js, aiopsPlaybooks.test.js, aiopsTestIncidents.test.js, aiopsOutage.test.js, aiopsProcesses.test.js (run with `npm run test:unit`, also in CI; none needs a database)
 
 **What it does**
 
@@ -147,6 +147,13 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
 - `processes.js` (`GET /processes?by=cpu|memory`): the busiest programmes, one PowerShell read kept 15 s (ps on Linux);
   Node.js, MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own
   PowerShell are never listed. Asked only when an incident is chosen or on Check again, never on the refresh.
+  When a CPU or memory incident of the spike, unusual for the hour or creeping detector opens or reopens, the engine
+  also reads this list once (`keepOnOpen`, passed to the incident engine as `onOpen`) and saves the top three as a
+  `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep? }] }`. The busy
+  programme may be closed by the time an admin opens the incident, so the list from the moment it was found is kept.
+  Only names and amounts are saved, never command lines. The check does not wait for the reading, and a failed reading
+  or save is only logged. Disk, GPU and every other incident save nothing. Tests: tests/unit/aiopsProcesses.test.js
+  and the onOpen tests in tests/unit/aiopsIncidents.test.js.
 - `examples.js` (`POST` and `DELETE /examples`): seven example incidents (fingerprints starting `example:`) that show
   every part of the page; they never tune a detector, never teach the advisor, never resolve themselves and their fix
   is only recorded. Removed on 17 Nov 2026: Send test incident does the same job (see the section of that date).
