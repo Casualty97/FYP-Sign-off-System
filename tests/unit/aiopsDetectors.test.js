@@ -428,6 +428,24 @@ test('markRounds: a wake round is the first round, or one after a gap of 15 minu
     const slept = d.markRounds([at(40), at(35), at(34, { followUp: true }), at(33, { followUp: true }), at(19), at(18, { followUp: true }), at(14)], 300);
     assert.deepEqual(slept.map((r) => r.wake), [true, false, false, false, true, true, false]);
     assert.deepEqual(d.markRounds([at(1, { followUp: true }), at(0)], 300).map((r) => r.wake), [true, true], 'a follow-up whose round is gone is not counted either');
+    // a short interval: the full rounds of the first 4.5 minutes after a wake round share its mark
+    assert.deepEqual(wake([at(30), at(29), at(28), at(27), at(26), at(25), at(24), at(6), at(5), at(2), at(1)], 60), [true, true, true, true, true, false, false, true, true, true, false]);
+    assert.deepEqual(wake([at(20), at(16), at(12), at(8)], 240), [true, true, false, false], 'at a 4 minute interval the round after the wake round');
+});
+
+test('services: at a short health interval the rounds of the first 4.5 minutes after a wake-up are not counted either', () => {
+    const everyMinute = (runs) => d.detectServices({ runs, now: NOW, sensitivity: 3, quiet: false, everySeconds: 60 });
+    // a round every minute until an hour ago, then the PC slept and woke up with a slow database
+    const before = (end) => quietDb(14).map((ms, i) => run(end + 73 - i, [ok('database', ms)]));
+    const slowFrom = (first, last) => Array.from({ length: first - last + 1 }, (_, i) => run(first - i, [ok('database', 900 + i)]));
+    assert.deepEqual(everyMinute([...before(4), ...slowFrom(4, 0)]), [], 'the wake round and the four rounds after it');
+    assert.deepEqual(everyMinute([...before(5), ...slowFrom(5, 0)]), [], 'the round 5 minutes after the wake round is the first that counts');
+    const still = everyMinute([...before(6), ...slowFrom(6, 0)]);
+    assert.deepEqual(still.map((a) => a.fingerprint), ['services:slow:database'], 'the rounds 5 and 6 minutes after the wake round');
+    assert.equal(still[0].evidence.runs, 7);
+    // the same slow rounds without a wake-up before them: the second one is enough
+    const awake = quietDb(14).map((ms, i) => run(15 - i, [ok('database', ms)]));
+    assert.deepEqual(everyMinute([...awake, ...slowFrom(1, 0)]).map((a) => a.fingerprint), ['services:slow:database']);
 });
 
 test('tablets: unnamed devices are ignored, one named tablet offline is a warning', () => {

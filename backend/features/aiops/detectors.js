@@ -35,6 +35,7 @@ const SIGMA_FLOOR = 1;
 const LATENCY_FLOOR_MS = 500;
 const MIN_LATENCY_HISTORY = 6;
 const WAKE_GAP_MS = 15 * MINUTE;
+const WARM_UP_MS = 4.5 * MINUTE; // just under the default 5 minute interval: the stored rounds show normal answers from then on
 const LOG_BUCKET_MS = 5 * MINUTE;
 const NOVELTY_WINDOW_MS = 10 * MINUTE;
 const SETTLE_SECONDS = 15 * 60; // after a start or a wake-up from hibernation the hardware readings settle first
@@ -354,18 +355,22 @@ function detectDisk({ points, totalGb, percent, sensitivity }) {
 // or one that comes after a gap of several missed rounds: the server just started or the PC just woke up, and its
 // first database answer and mail login are often slow or fail once. A follow-up is a database reading on its own
 // that the recorder takes a minute after a slow answer. The gap is measured between full rounds, and a follow-up
-// shares the mark of the round before it: the database may still be warming up a minute after a wake round.
+// shares the mark of the round before it: the database may still be warming up a minute after a wake round. With a
+// health interval shorter than the default, the full rounds of the first WARM_UP_MS after a wake round get its mark too.
 const wakeGapMs = (everySeconds) => Math.max(WAKE_GAP_MS, 3 * (Number(everySeconds) > 0 ? Number(everySeconds) : 0) * 1000);
 function markRounds(runs, everySeconds) {
     const gap = wakeGapMs(everySeconds);
     let round = null;
+    let wokeAt = 0;
     return (runs || [])
         .map((run) => ({ at: toMs(run.at), results: Array.isArray(run.results) ? run.results : [], followUp: run.followUp === true }))
         .filter((run) => Number.isFinite(run.at))
         .sort((a, b) => a.at - b.at)
         .map((run) => {
             if (run.followUp) return { ...run, wake: round ? round.wake : true };
-            round = { ...run, wake: !round || run.at - round.at > gap };
+            const woke = !round || run.at - round.at > gap;
+            if (woke) wokeAt = run.at;
+            round = { ...run, wake: woke || run.at - wokeAt < WARM_UP_MS };
             return round;
         });
 }
