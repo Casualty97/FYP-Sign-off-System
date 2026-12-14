@@ -45,9 +45,43 @@ function evidenceOf(incident) {
     return out;
 }
 
+// What the recorded history says about incidents of this kind (the investigation of maintenance/evidence.js), cut
+// down for the model. The statistics pick the patterns and count them; the model only puts them into words
+function historyOf(report) {
+    if (!report || typeof report !== 'object' || !report.state) return null;
+    const out = { checked: report.state, incidentsOfThisKind: report.episodes, normalMoments: report.normal };
+    if (report.state === 'not-enough-history') {
+        const need = report.need || {};
+        return { ...out, note: `Too little history to look for patterns yet (it needs ${need.episodes} incidents and ${need.normal} normal moments).` };
+    }
+    const share = (part) => (part ? `${part.yes} of ${part.yes + part.no}` : 'not counted');
+    // only a condition seen more often before these incidents that was there at this one too may be a possible cause.
+    // A less often one, one that was missing here and one not recorded here are only counted
+    const found = (Array.isArray(report.factors) ? report.factors : []).filter((f) => f && f.finding);
+    const fits = found.filter((f) => f.more !== false && f.here === true);
+    out.patterns = fits.slice(0, MAX.causes).map((f) => ({
+        condition: cut(f.text, MAX.text),
+        beforeIncidents: share(f.all && f.all.incidents),
+        atNormalMoments: share(f.all && f.all.normal)
+    }));
+    out.otherPatterns = found.length - fits.length;
+    return out;
+}
+
+// the rules for the history part of the prompt; only sent when there is a history check
+const HISTORY_RULES = [
+    'history: what the recorded history shows about incidents of this kind. It was counted, not guessed. Each entry in',
+    'history.patterns is a condition that came before these incidents more often than at normal moments, in both the older',
+    'and the newer part of the history, and that was there at this incident too. It does not prove that the condition causes',
+    'the incident. You may give it as a possible cause, with its two counts (for example "seen before 11 of 18 incidents,',
+    'against 88 of 2747 normal moments"). Never name any other condition from the history as a cause. When checked is not',
+    '"findings" or history.patterns is empty, do not claim the history shows a cause.'
+];
+
 // What the model is told: who it helps, the answer shape, the step list, and the incident as JSON. Only the
 // incident's own data goes in (no visitor records); everything stays on this PC (Ollama runs locally).
-function buildPrompt(incident, events = [], examples = []) {
+// history: the shape historyOf() gives, or null
+function buildPrompt(incident, events = [], examples = [], history = null) {
     const steps = Object.entries(ACTIONS).map(([key, text]) => `- ${key}: ${text}`).join('\n');
     const system = [
         'You help the administrator of a visitor sign-off kiosk at a polytechnic: a Node.js server and a kiosk server on one',
@@ -59,7 +93,8 @@ function buildPrompt(incident, events = [], examples = []) {
         'action: exactly one key from this list:',
         steps,
         'why: one sentence on why that step comes first. Use only the facts given. Do not invent numbers, names or events.',
-        'Plain English for a non-technical admin, no markdown.'
+        'Plain English for a non-technical admin, no markdown.',
+        ...(history ? HISTORY_RULES : [])
     ].join('\n');
     const facts = {
         incident: {
@@ -73,7 +108,8 @@ function buildPrompt(incident, events = [], examples = []) {
         earlierIncidents: (Array.isArray(examples) ? examples : []).slice(0, MAX.examples).map((e) => ({
             title: cut(e.title, MAX.text), resolvedAt: e.resolved_at, resolvedBy: e.resolved_by === 'auto' ? 'by itself' : 'by an admin',
             note: e.resolve_note ? cut(e.resolve_note, MAX.text) : null
-        }))
+        })),
+        ...(history ? { history } : {})
     };
     return { system, user: JSON.stringify(facts) };
 }
@@ -103,6 +139,19 @@ function parseAdvice(raw) {
     const key = typeof data.action === 'string' ? data.action.trim() : '';
     const action = Object.hasOwn(ACTIONS, key) ? key : 'none';
     return { summary, causes, action, why: typeof data.why === 'string' ? data.why.trim().slice(0, MAX.why) : '' };
+}
+
+// The rule-based advice with the history's possible causes put first, with both counts (historyOf keeps only the
+// conditions seen more often before these incidents that were there at this one)
+function withHistory(advice, history) {
+    const fits = history && Array.isArray(history.patterns) ? history.patterns : [];
+    if (!fits.length) return advice;
+    // the condition is cut, never the counts or "a pattern, not proof"
+    const causes = fits.map((p) => {
+        const tail = `: seen more often before incidents like this (${p.beforeIncidents} incidents, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
+        return { cause: cut(p.condition, Math.max(20, MAX.cause - tail.length)) + tail, likelihood: 'medium' };
+    });
+    return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
 }
 
 // Advice without the model, from the detector and kind
@@ -154,8 +203,9 @@ async function askOllama({ url, model, prompt, timeoutMs = TIMEOUT_MS, fetchImpl
 }
 
 // The queue around it: one incident at a time (Ollama is slow on a CPU), never the same incident twice at once.
-// store: the incident store; settings(): the aiops settings; ask(): askOllama (a fake in the tests).
-function createAdvisor({ store, settings, url = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, ''), ask = askOllama, now = () => Date.now(), aiAllOn = () => require('../aiSettings/store').allOn() }) {
+// store: the incident store; settings(): the aiops settings; ask(): askOllama (a fake in the tests); history(incident):
+// the incident file's investigation for it, or null (no history check unless one is given).
+function createAdvisor({ store, settings, history = null, url = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, ''), ask = askOllama, now = () => Date.now(), aiAllOn = () => require('../aiSettings/store').allOn() }) {
     const queue = [];
     const askedAt = new Map(); // incident id -> ms of the last question, for "Ask again"
     const state = { busy: null, lastError: null, lastAt: null, lastSource: null, done: 0 };
@@ -171,6 +221,11 @@ function createAdvisor({ store, settings, url = (process.env.OLLAMA_URL || 'http
         if (!incident || incident.status === 'resolved') return null;
         const events = await store.events(id);
         const examples = await store.examples(incident.detector, MAX.examples, incident.id);
+        let report = null;
+        if (history) {
+            try { report = await history(incident); } catch (failure) { console.warn(`[aiops] history for incident ${id} could not be read: ${failure.message}`); }
+        }
+        const facts = historyOf(report);
         const { model, localAi } = conf();
         const started = now();
         let advice;
@@ -179,13 +234,13 @@ function createAdvisor({ store, settings, url = (process.env.OLLAMA_URL || 'http
         try {
             // Local AI models off: Ollama is not asked at all
             if (!localAi) throw new Error(LOCAL_AI_OFF);
-            advice = await ask({ url, model, prompt: buildPrompt(incident, events, examples) });
+            advice = await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts) });
         } catch (failure) {
             error = failure.message;
-            advice = ruleAdvice(incident);
+            advice = withHistory(ruleAdvice(incident), facts);
             source = 'rules';
         }
-        const detail = { source, model: source === 'llm' ? model : null, ...advice, actionText: ACTIONS[advice.action] || ACTIONS.none, seconds: Math.round((now() - started) / 100) / 10, ...(error ? { fallbackReason: cut(error, 200) } : {}), ...(localAi ? {} : { localAiOff: true }) };
+        const detail = { source, model: source === 'llm' ? model : null, ...advice, actionText: ACTIONS[advice.action] || ACTIONS.none, seconds: Math.round((now() - started) / 100) / 10, ...(error ? { fallbackReason: cut(error, 200) } : {}), ...(localAi ? {} : { localAiOff: true }), ...(facts ? { historyChecked: facts.checked } : {}) };
         await store.addEvent(id, 'advice', detail, new Date(now()).toISOString());
         state.lastAt = new Date(now()).toISOString();
         state.lastSource = source;
@@ -237,5 +292,5 @@ function createAdvisor({ store, settings, url = (process.env.OLLAMA_URL || 'http
     return { request, sweep, isBusy, getStatus, drain };
 }
 
-module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, evidenceOf, buildPrompt, parseAdvice, ruleAdvice, askOllama, createAdvisor };
+module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, evidenceOf, historyOf, buildPrompt, parseAdvice, ruleAdvice, withHistory, askOllama, createAdvisor };
 // <Jun Kai end>
