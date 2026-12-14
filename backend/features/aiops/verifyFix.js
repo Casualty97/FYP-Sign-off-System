@@ -14,6 +14,7 @@ const { makeRequester } = require('../maintenance/probes');
 const ROUNDS = 3;
 const GAP_MS = 20 * 1000;
 const REDIRECTS = [301, 302, 303, 307, 308];
+const MOVES = 3;
 
 const elapsed = (start) => Math.round(Number(process.hrtime.bigint() - start) / 1e6);
 const step = (state, ms, summary) => ({ state, ms, summary });
@@ -25,8 +26,9 @@ async function ask(request, path, accept, okText, check) {
     let answer;
     try {
         answer = await request(path, accept);
-        // the wall page moves to the tree the Display setting chose, so one move is followed
-        if (REDIRECTS.includes(answer.status) && answer.location) {
+        // The wall page moves to the tree the Display setting chose, and /tree first moves to /tree/, so with the 3D
+        // tree it takes two moves (/tree, /tree/, /3dTree/). Up to MOVES are followed, always on the kiosk server.
+        for (let moves = 0; moves < MOVES && REDIRECTS.includes(answer.status) && answer.location; moves++) {
             const next = new URL(answer.location, 'http://kiosk');
             answer = await request(next.pathname + next.search, accept);
         }
