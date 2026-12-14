@@ -47,6 +47,9 @@ function createRunner(overrides = {}) {
         programmes: (by) => processes.top(by),
         localAiOn: () => settings.localAiOn(),
         now: () => new Date(),
+        // the incident file's history check for the advisor; a script that hands in its own database gets none, so it
+        // never reads the real one
+        history: overrides.db ? null : (incident) => require('../maintenance/investigation').forIncident(incident),
         ...overrides
     };
     const state = {
@@ -82,7 +85,7 @@ function createRunner(overrides = {}) {
     });
 
     // AIOps part 2: explains each open incident in the background (local LLM, or rules when it is not there)
-    const advisor = d.advisor ? d.advisor(store, current) : createAdvisor({ store, settings: current });
+    const advisor = d.advisor ? d.advisor(store, current) : createAdvisor({ store, settings: current, history: d.history });
 
     // fault emails to every admin (faultMail.js); the link in them starts with the address server.js hands to start()
     let linkBase = () => '';
