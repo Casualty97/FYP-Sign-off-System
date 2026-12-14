@@ -157,8 +157,15 @@ function verdict(steps) {
     return lines.join(' ');
 }
 
+// a temp copy whose folder or samples file changed in the last 5 minutes belongs to a lab that is still running
+const LIVE_COPY_MS = 5 * 60000;
+const splitCopies = (copies, now) => ({
+    live: copies.filter((c) => now - c.lastActiveMs < LIVE_COPY_MS),
+    stale: copies.filter((c) => now - c.lastActiveMs >= LIVE_COPY_MS),
+});
+
 module.exports = {
-    REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS,
-    isLoopbackHost, refusals, serverEnv, percentile, failureKind, summariseStep, stopReason, verdict,
+    REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
+    isLoopbackHost, refusals, serverEnv, percentile, failureKind, summariseStep, stopReason, verdict, splitCopies,
 };
 // <Jun Kai end>

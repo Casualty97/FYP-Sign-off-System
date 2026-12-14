@@ -283,14 +283,23 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
     let exitCode = 0;
     try {
         conn = await labDb(env);
-        // a run that was stopped hard (closed window, killed process) could not clean up: its visitors and copy go now
-        const leftover = await cleanUp(conn, `${lab.NAME_PREFIX} `);
-        const oldCopies = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('kiosk-load-lab-'))
-            .map((n) => path.join(os.tmpdir(), n)).filter((p) => Date.now() - fs.statSync(p).mtimeMs > 60 * 60000);
-        for (const old of oldCopies) removeCopy(old);
-        if (leftover.users || oldCopies.length) {
-            result.earlierRunCleanedUp = { visitors: leftover.users, copies: oldCopies.length };
-            console.log(`Cleaned up after an earlier run that was stopped: ${leftover.users} visitors, ${oldCopies.length} temp copies.`);
+        // a run that was stopped hard (closed window, killed process) could not clean up: its visitors and copy go now,
+        // unless another lab is still running (its server writes a sample every 250 ms)
+        const copies = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('kiosk-load-lab-')).map((n) => {
+            const dir = path.join(os.tmpdir(), n);
+            const times = [dir, path.join(dir, 'samples.jsonl')].map((p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } });
+            return { dir, lastActiveMs: Math.max(...times) };
+        });
+        const { live, stale } = lab.splitCopies(copies, Date.now());
+        if (live.length) {
+            console.log(`Another load lab looks like it is still running (${live.length} temp copy changed in the last ${lab.LIVE_COPY_MS / 60000} minutes), so nothing from earlier runs is cleaned up now.`);
+        } else {
+            const leftover = await cleanUp(conn, `${lab.NAME_PREFIX} `);
+            for (const old of stale) removeCopy(old.dir);
+            if (leftover.users || stale.length) {
+                result.earlierRunCleanedUp = { visitors: leftover.users, copies: stale.length };
+                console.log(`Cleaned up after an earlier run that was stopped: visitors ${leftover.users}, temp copies ${stale.length}.`);
+            }
         }
         const [[{ n: questions }]] = await conn.query('SELECT COUNT(*) AS n FROM questions WHERE is_active = 1');
         const [[{ n: known }]] = await conn.query('SELECT COUNT(*) AS n FROM users WHERE email_encrypted IS NOT NULL');

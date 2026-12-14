@@ -123,6 +123,19 @@ test('the climb stops when too many fail or the slowest sign offs take too long'
     assert.match(lab.stopReason(slow), /took 31 s/);
 });
 
+test('a temp copy that changed in the last 5 minutes counts as a lab that is still running', () => {
+    const now = 10 * 60 * 60000;
+    const copies = [
+        { dir: 'running', lastActiveMs: now - 1000 },
+        { dir: 'edge', lastActiveMs: now - lab.LIVE_COPY_MS },
+        { dir: 'stopped', lastActiveMs: now - 2 * 60 * 60000 },
+        { dir: 'unreadable', lastActiveMs: 0 },
+    ];
+    const { live, stale } = lab.splitCopies(copies, now);
+    assert.deepEqual(live.map((c) => c.dir), ['running']);
+    assert.deepEqual(stale.map((c) => c.dir), ['edge', 'stopped', 'unreadable']);
+});
+
 test('the verdict names the best step, the part that grew the most, the save limit and the last failures', () => {
     const step = (tablets, perMinute, lineP95, saveP50, loop, failed = 0) => ({
         tablets, perMinute, failed, visitors: 12, failures: failed ? { 'no answer in time': failed } : {},
