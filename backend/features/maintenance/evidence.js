@@ -74,7 +74,10 @@ function prepare(raw) {
     const byAt = (a, b) => a.at - b.at;
     const rounds = (raw.rounds || []).map((r) => ({ at: Number(r.at), dbMs: finite(r.dbMs) ? Number(r.dbMs) : null }))
         .filter((r) => Number.isFinite(r.at)).sort(byAt);
-    rounds.forEach((round, i) => { round.wake = i === 0 || round.at - rounds[i - 1].at > WAKE_GAP_MS; });
+    rounds.forEach((round, i) => {
+        round.gap = i === 0 ? null : round.at - rounds[i - 1].at;
+        round.wake = i === 0 || round.gap > WAKE_GAP_MS;
+    });
     const first = rounds.length ? rounds[0].at : Infinity;
     return {
         // A test incident is sent by hand, so it says nothing about the kiosk. An incident from before the first stored
@@ -85,7 +88,7 @@ function prepare(raw) {
         rounds,
         minutes: (raw.minutes || []).map((m) => ({ at: Number(m.at), cpu: finite(m.cpu) ? Number(m.cpu) : null, memory: finite(m.memory) ? Number(m.memory) : null }))
             .filter((m) => Number.isFinite(m.at)).sort(byAt),
-        audits: (raw.audits || []).filter((a) => isChange(a.action)).map((a) => ({ at: Number(a.at) })).filter((a) => Number.isFinite(a.at)).sort(byAt)
+        audits: (raw.audits || []).filter((a) => isChange(a.action)).map((a) => ({ at: Number(a.at), action: String(a.action) })).filter((a) => Number.isFinite(a.at)).sort(byAt)
     };
 }
 
@@ -252,6 +255,36 @@ function investigate(family, data, options = {}) {
     return { ...base, state: factors.some((f) => f.finding) ? 'findings' : 'no-cause-found', splitAt, limits, tests, factors };
 }
 
+// What was measured at one moment, so the report shows the reading behind each yes or no. It never changes a count.
+// The engine can open an incident a second or two before the health round of the same wake-up is stored; that round
+// is shown as "stored just after", while the count keeps its frozen answer (not recorded).
+function detailsAt(ms, family, data, limits) {
+    const out = {};
+    const near = between(data.rounds, ms - WAKE_NEAR_MS, ms);
+    const wake = near.filter((round) => round.wake).pop();
+    if (wake) out.wake = { at: wake.at, pause: wake.gap, after: false };
+    else if (!near.length) {
+        const next = between(data.rounds, ms + 1, ms + WAKE_NEAR_MS)[0];
+        if (next && next.wake) out.wake = { at: next.at, pause: next.gap, after: true };
+    }
+    const skipped = skippedFor(family);
+    const minutes = between(data.minutes, ms - BEFORE_MS, ms - 1);
+    for (const part of ['cpu', 'memory']) {
+        if (skipped.includes(part) || !limits || limits[part] === null) continue;
+        const read = minutes.map((m) => m[part]).filter((v) => v !== null);
+        out[part] = { minutes: read.length, above: read.filter((v) => v > limits[part]).length, limit: limits[part], highest: read.length ? Math.max(...read) : null };
+    }
+    if (!skipped.includes('database') && limits && limits.database !== null) {
+        const earlier = between(data.rounds, ms - BEFORE_MS, ms - 1).filter((round) => round.dbMs !== null);
+        const slowest = earlier.reduce((best, round) => (!best || round.dbMs > best.dbMs ? round : best), null);
+        out.database = { checks: earlier.length, limit: limits.database, slowest: slowest ? { at: slowest.at, ms: slowest.dbMs } : null };
+    }
+    out.other = data.incidents.filter((i) => i.openedAt < ms && (i.closedAt === null || i.closedAt > ms) && familyOf(i) !== family)
+        .slice(0, 5).map((i) => ({ id: i.id, title: i.title || null, openedAt: i.openedAt }));
+    out.admin = between(data.audits, ms - BEFORE_MS, ms).slice(-5).map((a) => ({ at: a.at, action: a.action }));
+    return out;
+}
+
 // The investigation of one incident: its family's result, and for each condition whether it was there at this incident.
 // A condition that passed and was there supports the finding; one that passed and was missing here speaks against it.
 function reportFor(incident, data) {
@@ -259,12 +292,15 @@ function reportFor(incident, data) {
     const found = investigate(family, data);
     const episode = episodesOf(data.incidents, family).find((e) => e.ids.includes(incident.id));
     const at = episode ? episode.at : Number(incident.openedAt);
-    if (found.state === 'not-enough-history') return { ...found, at, supporting: [], against: [], notRecorded: [] };
+    // an incident from before the first stored health round is not in the counts (prepare leaves it out)
+    const inHistory = Boolean(episode);
+    const details = detailsAt(at, family, data, found.limits);
+    if (found.state === 'not-enough-history') return { ...found, at, inHistory, details, supporting: [], against: [], notRecorded: [] };
     const here = conditionsAt(at, family, data, found.limits);
     const factors = found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] }));
     const passed = factors.filter((f) => f.finding);
     return {
-        ...found, at, factors,
+        ...found, at, inHistory, details, factors,
         supporting: passed.filter((f) => f.here !== null && f.here === f.more).map((f) => f.key),
         against: passed.filter((f) => f.here !== null && f.here !== f.more).map((f) => f.key),
         notRecorded: passed.filter((f) => f.here === null).map((f) => f.key)
@@ -306,7 +342,7 @@ function control(family, data, options = {}) {
 }
 
 module.exports = {
-    familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, fisher, investigate, reportFor, control,
-    FACTORS, MIN_EPISODES, MIN_NORMAL, EPISODE_GAP_MS, BEFORE_MS, CLEAR_MS
+    familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control,
+    timeGuard, FACTORS, MIN_EPISODES, MIN_NORMAL, EPISODE_GAP_MS, BEFORE_MS, CLEAR_MS
 };
 // <Jun Kai end>

@@ -303,6 +303,9 @@ test('services drops the kiosk in quiet hours and warns about the mail login', (
     const loud = d.detectServices({ runs, now: NOW, sensitivity: 3, quiet: false });
     assert.deepEqual(loud.map((a) => [a.fingerprint, a.severity]), [['services:down:kiosk', 'critical'], ['services:down:email', 'warn']]);
     assert.equal(loud[1].title, 'Mail login failing (2 checks in a row)');
+    // only the alarms whose rule changed in December 2026 say which rule opened them
+    assert.equal(loud[1].evidence.rule, 2);
+    assert.equal('rule' in loud[0].evidence, false);
     const quiet = d.detectServices({ runs, now: NOW, sensitivity: 3, quiet: true });
     assert.deepEqual(quiet.map((a) => a.fingerprint), ['services:down:email']);
     const unknown = [run(5, [{ key: 'email', status: 'unknown', summary: 'no sender configured' }]), run(0, [{ key: 'email', status: 'unknown' }])];
@@ -342,6 +345,7 @@ test('services flags a slow database only after two slow answers in a row', () =
     assert.match(found[0].title, /^Database slow: 820 ms, usually 1\d ms$/);
     assert.match(found[0].explanation, /^The last 2 database checks in a row were slow, since 14:35 Singapore time: the latest took 820 ms and the one before it 790 ms\. Over the last 24 hours the checks usually took 1\d ms /);
     assert.equal(found[0].evidence.unit, 'ms');
+    assert.equal(found[0].evidence.rule, 2);
     assert.equal(found[0].evidence.value, 820);
     assert.equal(found[0].evidence.runs, 2);
     assert.equal(found[0].evidence.since, new Date(NOW - 5 * MINUTE).toISOString());

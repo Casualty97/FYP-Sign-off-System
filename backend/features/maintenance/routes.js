@@ -10,6 +10,7 @@ const runner = require('./runner');
 const checksLog = require('./checksLog');
 const predict = require('./predict');
 const incidentFile = require('./incidentFile');
+const investigation = require('./investigation');
 const playback = require('./playback');
 const { logAudit } = require('../../core/audit');
 
@@ -88,7 +89,10 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
         const fromMs = new Date(incident.opened_at).getTime() - incidentFile.BEFORE_MS;
         // the engine keeps 7 days of log lines, so asking for more hours than that changes nothing
         const hours = Math.min(7 * 24, Math.max(1, Math.ceil((Date.now() - fromMs) / 3600000) + 1));
-        res.json({ success: true, file: await incidentFile.fileFor(incident.opened_at, engine.logs(hours)) });
+        const file = await incidentFile.fileFor(incident.opened_at, engine.logs(hours));
+        // which recorded conditions came before incidents of this kind more often than at normal moments (null when it cannot be read)
+        file.investigation = await investigation.forIncident(incident);
+        res.json({ success: true, file });
     } catch (error) {
         console.error('[maintenance] incident file failed:', error.message);
         res.status(500).json({ success: false, error: 'The incident file could not be loaded. Try again.' });
