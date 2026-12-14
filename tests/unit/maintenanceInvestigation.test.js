@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for section 5 of the incident file (frontend/admin/js/maintenanceInvestigation.js): the server's counts
+// Unit tests for section 6 of the incident file (frontend/admin/js/maintenanceInvestigation.js): the server's counts
 // are worded without counting anything again, and a pattern is never called a cause. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');

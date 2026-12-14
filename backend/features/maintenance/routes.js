@@ -12,6 +12,7 @@ const predict = require('./predict');
 const outlook = require('./outlook');
 const incidentFile = require('./incidentFile');
 const investigation = require('./investigation');
+const impact = require('./impact');
 const playback = require('./playback');
 const resources = require('./resources');
 const { logAudit } = require('../../core/audit');
@@ -93,7 +94,7 @@ router.get('/resources', auth.requireAuth, async (req, res) => {
 });
 
 // GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the
-// 30 minutes before the incident opened, and the hardware reading at that moment
+// 30 minutes before the incident opened, the hardware reading at that moment, and what the incident affected
 router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
     const id = /^\d{1,10}$/.test(String(req.params.id)) ? Number(req.params.id) : 0;
     if (!id) return res.status(404).json({ success: false, error: 'Incident not found' });
@@ -106,7 +107,8 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
         const hours = Math.min(7 * 24, Math.max(1, Math.ceil((Date.now() - fromMs) / 3600000) + 1));
         const file = await incidentFile.fileFor(incident.opened_at, engine.logs(hours));
         // which recorded conditions came before incidents of this kind more often than at normal moments (null when it cannot be read)
-        file.investigation = await investigation.forIncident(incident);
+        // what visitors met while it was open and the first proof it worked again (null when it cannot be read)
+        [file.investigation, file.impact] = await Promise.all([investigation.forIncident(incident), impact.forIncident(incident)]);
         res.json({ success: true, file });
     } catch (error) {
         console.error('[maintenance] incident file failed:', error.message);

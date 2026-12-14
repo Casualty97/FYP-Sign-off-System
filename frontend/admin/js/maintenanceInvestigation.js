@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
-// Section 5 of the incident file: what came before incidents of the same kind. The server counts it
+// Section 6 of the incident file: what came before incidents of the same kind. The server counts it
 // (backend/features/maintenance/evidence.js, sent as file.investigation by GET /api/admin/maintenance/incident-file/:id)
 // and this file only words the result. It never counts anything itself and never calls a pattern a cause: the history
 // shows what happened together, not which one made the other happen.
