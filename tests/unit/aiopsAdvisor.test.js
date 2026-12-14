@@ -190,4 +190,90 @@ test('the stores hand the advisor earlier examples nobody marked wrong and the n
     assert.equal(latest[a].detail.summary, 'second');
     assert.deepEqual(await store.latestEvents([], 'advice'), {});
 });
+
+// an investigation the way maintenance/evidence.js gives it: three findings (there, missing, not recorded) and one that only passed
+const part = (yes, no, unknown = 0) => ({ yes, no, unknown });
+const REPORT = {
+    state: 'findings', episodes: 25, normal: 2747, need: { episodes: 8, normal: 30 },
+    factors: [
+        { key: 'wake', text: 'The PC had just woken up', finding: true, pass: true, more: true, here: true, all: { incidents: part(11, 7, 7), normal: part(88, 2659) } },
+        { key: 'memory', text: 'Memory was above its usual level', finding: true, pass: true, more: true, here: false, all: { incidents: part(9, 7), normal: part(300, 2447) } },
+        { key: 'cpu', text: 'CPU was busy', finding: true, pass: true, more: false, here: null, all: { incidents: part(1, 20, 4), normal: part(900, 1847) } },
+        { key: 'night', text: 'It was night', time: true, finding: false, pass: true, more: true, here: true, all: { incidents: part(5, 20), normal: part(100, 2647) } }
+    ]
+};
+
+test('the history check is cut down to counted patterns, with whether each was there at this incident', () => {
+    assert.equal(advisor.historyOf(null), null);
+    assert.equal(advisor.historyOf({}), null);
+    const h = advisor.historyOf(REPORT);
+    assert.equal(h.checked, 'findings');
+    assert.deepEqual([h.incidentsOfThisKind, h.normalMoments], [25, 2747]);
+    assert.deepEqual(h.patterns.map((p) => [p.condition, p.beforeIncidents, p.atNormalMoments, p.atThisIncident]), [
+        ['The PC had just woken up', '11 of 18', '88 of 2747', 'yes'],
+        ['Memory was above its usual level', '9 of 16', '300 of 2747', 'no'],
+        ['CPU was busy', '1 of 21', '900 of 2747', 'not recorded']
+    ], 'only findings, the unknown ones left out of the counts, the time of day factor left out');
+    assert.match(h.patterns[2].seen, /^less often/);
+    const thin = advisor.historyOf({ state: 'not-enough-history', episodes: 3, normal: 40, need: { episodes: 8, normal: 30 } });
+    assert.equal(thin.patterns, undefined);
+    assert.match(thin.note, /needs 8 incidents and 30 normal moments/);
+    assert.deepEqual(advisor.historyOf({ state: 'no-cause-found', episodes: 20, normal: 900, factors: [] }).patterns, []);
+});
+
+test('the prompt carries the history and the rules that keep a pattern from being called a cause', () => {
+    const incident = { detector: 'services', kind: 'slow', subject: 'database', severity: 'warn', status: 'open', title: 'Database slow', opened_at: iso(NOW), evidence: {} };
+    const plain = advisor.buildPrompt(incident, [], []);
+    assert.equal(JSON.parse(plain.user).history, undefined);
+    assert.ok(!plain.system.includes('history:'), 'no history rules without a history check');
+    const withIt = advisor.buildPrompt(incident, [], [], advisor.historyOf(REPORT));
+    assert.equal(JSON.parse(withIt.user).history.patterns.length, 3);
+    assert.match(withIt.system, /does not prove that the condition causes the incident/);
+    assert.match(withIt.system, /Never give a pattern whose atThisIncident is "no" or "not recorded" as a cause/);
+});
+
+test('rule-based advice puts only the patterns that were there first, with both counts', () => {
+    const base = advisor.ruleAdvice({ detector: 'services', kind: 'slow', subject: 'database' });
+    const advice = advisor.withHistory(base, advisor.historyOf(REPORT));
+    assert.equal(advice.causes.length, 3);
+    assert.match(advice.causes[0].cause, /^The PC had just woken up: seen more often before incidents like this \(11 of 18 incidents, against 88 of 2747 normal moments\)\. A pattern, not proof$/);
+    assert.equal(advice.causes[0].likelihood, 'medium');
+    assert.ok(!advice.causes.some((c) => /Memory was above|CPU was busy/.test(c.cause)), 'a pattern that was missing or not recorded is not a cause');
+    assert.deepEqual(advice.causes.slice(1), base.causes.slice(0, 2));
+    assert.equal(advice.action, base.action, 'the step stays the rule-based one');
+    assert.equal(advisor.withHistory(base, null), base);
+    assert.equal(advisor.withHistory(base, advisor.historyOf({ state: 'no-cause-found', factors: [] })), base);
+});
+
+test('the advisor asks for the history of each incident and still answers when it cannot be read', async () => {
+    const store = memoryStore();
+    const prompts = [];
+    let asked = 0;
+    const a = advisor.createAdvisor({ store, settings: ON, now: () => NOW, history: async (incident) => { asked++; assert.equal(incident.detector, 'disk'); return REPORT; }, ask: async ({ prompt }) => { prompts.push(prompt); return GOOD; } });
+    const id = await openIncident(store);
+    a.request(id);
+    await idle(a);
+    assert.equal(asked, 1);
+    assert.equal(JSON.parse(prompts[0].user).history.patterns[0].atThisIncident, 'yes');
+    let advice = (await store.events(id)).filter((e) => e.type === 'advice');
+    assert.deepEqual([advice[0].detail.source, advice[0].detail.historyChecked], ['llm', 'findings']);
+
+    const offline = advisor.createAdvisor({ store, settings: ON, now: () => NOW, history: async () => REPORT, ask: async () => { throw new Error('connect ECONNREFUSED'); } });
+    const other = await openIncident(store, { fingerprint: 'disk:filling:x' });
+    offline.request(other);
+    await idle(offline);
+    advice = (await store.events(other)).filter((e) => e.type === 'advice');
+    assert.equal(advice[0].detail.source, 'rules');
+    assert.match(advice[0].detail.causes[0].cause, /^The PC had just woken up/);
+
+    const broken = advisor.createAdvisor({ store, settings: ON, now: () => NOW, history: async () => { throw new Error('table missing'); }, ask: async () => GOOD });
+    const third = await openIncident(store, { fingerprint: 'disk:filling:y' });
+    const warn = console.warn;
+    const warned = [];
+    console.warn = (line) => warned.push(line);
+    try { broken.request(third); await idle(broken); } finally { console.warn = warn; }
+    advice = (await store.events(third)).filter((e) => e.type === 'advice');
+    assert.deepEqual([advice[0].detail.source, advice[0].detail.historyChecked], ['llm', undefined], 'advice without the history check');
+    assert.match(warned[0], /history for incident \d+ could not be read: table missing/);
+});
 // <Jun Kai end>
