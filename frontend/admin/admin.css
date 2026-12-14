@@ -10550,6 +10550,8 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 10.5px; }
 .mt-twin-stage.compact .lab .hw { font-size: 9.5px; }
 .mt-twin-stage.compact .lab .sub { display: none; }
+.mt-twin-stage.narrow .lab .hw { display: grid; grid-template-columns: auto auto; gap: 1px 10px; }
+.mt-twin-stage.narrow .lab .tt { max-width: 10em; }
 .mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 30px; font-size: 10.5px; color: var(--wg-soft); }
 .mt-twin-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 11px; white-space: nowrap; }
 .mt-twin-legend-cap { font-weight: 650; color: var(--wg-ink); opacity: 0.75; }
@@ -10948,6 +10950,9 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 @media (max-width: 520px) {
     .mt-status { justify-content: center; width: 32px; padding: 0; }
     #mt-status-word { display: none; }
+    /* a phone has height to spare but little width, and the twin's twelve labels found no free place in the
+       usual 320 px, so the card grows taller while the twin is shown */
+    .mt-views.is-twin > .mt-map { height: 420px; }
 }
 
 /* a narrow window: the side goes under the map, so the boxes of the map never run into each other */

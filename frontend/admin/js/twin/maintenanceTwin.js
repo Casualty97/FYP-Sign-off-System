@@ -871,6 +871,9 @@ function measureSizes() {
 }
 // how far out a label may move on each side, in px past the normal gap
 const OUT = { N: [0, 12, 24, 38, 54, 72, 92], S: [0, 12, 24, 38, 54], W: [0, 16, 32, 50], E: [0, 16, 32, 50], NW: [0, 14, 30], NE: [0, 14, 30], SW: [0, 14, 30], SE: [0, 14, 30] };
+// on a phone the parts sit close together and the labels fill most of the view, so a label there may move further out
+// to reach the free room; its line stays drawn to its part
+const OUT_FAR = { N: [...OUT.N, 116, 144], S: [...OUT.S, 74, 98, 126], W: [...OUT.W, 72, 98], E: [...OUT.E, 72, 98], NW: [...OUT.NW, 50, 74, 100], NE: [...OUT.NE, 50, 74, 100], SW: [...OUT.SW, 50, 74, 100], SE: [...OUT.SE, 50, 74, 100] };
 // the box of a label on one side of its point, relative to that point
 function labelBox(L, dir, out, slide) {
     const w = L.w, h = L.h, g = GAP + out, d = g * 0.7;
@@ -897,12 +900,12 @@ const COVER = 1 / 3;
 // one round: each label in turn takes its cheapest place; returns the summed cost and the label worst off
 function arrangeOnce(vis, head, rects) {
     const taken = head ? [head] : [];
-    const EDGE = 2, PAD = 4;
+    const EDGE = 2, PAD = 4, far = isCompact() ? OUT_FAR : OUT;
     let total = 0, worst = null, worstCost = 0;
     for (const L of vis) {
         let best = null, bestCost = Infinity, bestCover = 0;
         L.dirs.forEach((dir, i) => {
-            for (const out of OUT[dir]) {
+            for (const out of far[dir]) {
                 for (const s of slides(L, dir)) {
                     let c = i * 40 + out * 0.8 + Math.abs(s) * 0.35;
                     if (c >= bestCost) continue;
@@ -1514,6 +1517,9 @@ function sizeStage() {
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
     stage.classList.toggle('compact', isCompact());
+    // a phone stage (about 300 px wide) puts the four load values of Server PC load in two rows, because in one row
+    // that label alone was almost as wide as the stage
+    stage.classList.toggle('narrow', W < 340);
 }
 function fit(ext) {
     const compact = isCompact();
