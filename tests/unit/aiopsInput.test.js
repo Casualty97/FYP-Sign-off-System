@@ -59,7 +59,8 @@ test('assembleInput with nothing loaded gives the full shape and no detector fai
     assert.deepEqual(built.hourSeries, { cpu: [], memory: [], gpu: [] });
     assert.deepEqual(built.driftSeries, { memory: [], disk: [] });
     assert.deepEqual(built.disk, { points: [], totalGb: null, percent: null });
-    assert.deepEqual(built.health, { runs: [] });
+    assert.deepEqual(built.health, { runs: [], everySeconds: null });
+    assert.equal(input.assembleInput({ now: NOW, healthEverySeconds: 600 }).health.everySeconds, 600);
     assert.deepEqual(built.tablets, { devices: [] });
     assert.deepEqual(built.logs, { events: [], known: new Set(), historyHours: 0 });
     assert.equal(built.quiet, false);

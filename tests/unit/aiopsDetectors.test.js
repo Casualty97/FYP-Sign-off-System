@@ -299,7 +299,7 @@ test('services needs two down runs in a row and ignores other keys', () => {
 });
 
 test('services drops the kiosk in quiet hours and warns about the mail login', () => {
-    const runs = [run(5, [down('kiosk'), down('email')]), run(0, [down('kiosk'), down('email')])];
+    const runs = [run(10, [ok('database')]), run(5, [down('kiosk'), down('email')]), run(0, [down('kiosk'), down('email')])];
     const loud = d.detectServices({ runs, now: NOW, sensitivity: 3, quiet: false });
     assert.deepEqual(loud.map((a) => [a.fingerprint, a.severity]), [['services:down:kiosk', 'critical'], ['services:down:email', 'warn']]);
     assert.equal(loud[1].title, 'Mail login failing (2 checks in a row)');
@@ -310,29 +310,142 @@ test('services drops the kiosk in quiet hours and warns about the mail login', (
 });
 
 test('services looks at the last two runs that contain the key', () => {
-    // email is checked every 30 minutes in runs of its own
-    const runs = [run(35, [down('email')]), run(10, [ok('database')]), run(5, [down('email')]), run(0, [ok('database')])];
+    // a round every 5 minutes, the mail login is only part of one every 30 minutes
+    const runs = Array.from({ length: 9 }, (_, i) => {
+        const ago = (8 - i) * 5;
+        return run(ago, ago === 35 || ago === 5 ? [ok('database'), down('email')] : [ok('database')]);
+    });
     const found = d.detectServices({ runs, now: NOW, sensitivity: 3, quiet: false });
     assert.deepEqual(found.map((a) => a.fingerprint), ['services:down:email']);
     assert.equal(found[0].evidence.runs, 2);
 });
 
-test('services flags a slow database answer against the last 24 hours', () => {
+// database answer times in ms, one round every 5 minutes, the newest one `end` minutes ago
+const dbRounds = (latencies, end = 0) => latencies.map((ms, i) => run(end + (latencies.length - 1 - i) * 5, [ok('database', ms)]));
+const quietDb = (n) => {
     const rnd = noise(5);
-    const runs = Array.from({ length: 24 }, (_, i) => run((23 - i) * 5, [ok('database', i === 23 ? 820 : 12 + Math.round(rnd() * 6))]));
-    const found = d.detectServices({ runs, now: NOW, sensitivity: 3, quiet: false });
+    return Array.from({ length: n }, () => 12 + Math.round(rnd() * 6));
+};
+// the database reading the recorder takes on its own a minute after a slow answer
+const followUp = (minutesAgo, result) => ({ ...run(minutesAgo, [result]), followUp: true });
+const services = (runs, sensitivity = 3) => d.detectServices({ runs, now: NOW, sensitivity, quiet: false, everySeconds: 300 });
+
+test('services flags a slow database only after two slow answers in a row', () => {
+    const quiet = quietDb(22);
+    assert.deepEqual(services(dbRounds([...quiet, 14, 820])), [], 'one slow answer alone');
+    const runs = dbRounds([...quiet, 790, 820]);
+    const found = services(runs);
     assert.equal(found.length, 1);
     checkShape(found[0]);
     assert.equal(found[0].fingerprint, 'services:slow:database');
     assert.equal(found[0].severity, 'warn');
     assert.match(found[0].title, /^Database slow: 820 ms, usually 1\d ms$/);
+    assert.match(found[0].explanation, /^The last 2 database checks in a row were slow, since 14:35 Singapore time: the latest took 820 ms and the one before it 790 ms\. Over the last 24 hours the checks usually took 1\d ms /);
     assert.equal(found[0].evidence.unit, 'ms');
     assert.equal(found[0].evidence.value, 820);
+    assert.equal(found[0].evidence.runs, 2);
+    assert.equal(found[0].evidence.since, new Date(NOW - 5 * MINUTE).toISOString());
     assert.equal(found[0].evidence.points.length, 24);
-    const mild = runs.map((r, i) => (i === 23 ? run(0, [ok('database', 400)]) : r));
-    assert.deepEqual(d.detectServices({ runs: mild, now: NOW, sensitivity: 5, quiet: false }), [], '400 ms is under the 500 ms floor');
-    const short = runs.slice(-4);
-    assert.deepEqual(d.detectServices({ runs: short, now: NOW, sensitivity: 5, quiet: false }), [], 'needs a baseline first');
+    assert.deepEqual(services(dbRounds([...quiet, 790, 400]), 5), [], '400 ms is under the 500 ms floor');
+    assert.deepEqual(services(dbRounds([...quiet, 790, 820, 15]), 5), [], 'a normal answer ends it');
+    assert.deepEqual(services(runs.slice(-4), 5), [], 'needs a baseline first');
+});
+
+test('services: a follow-up reading a minute later confirms or clears a slow database answer', () => {
+    const rounds = dbRounds([...quietDb(23), 820], 1);
+    const confirmed = services([...rounds, followUp(0, ok('database', 790))]);
+    assert.deepEqual(confirmed.map((a) => a.fingerprint), ['services:slow:database']);
+    assert.equal(confirmed[0].evidence.value, 790);
+    assert.equal(confirmed[0].evidence.runs, 2);
+    assert.equal(confirmed[0].evidence.points.length, 25, 'the follow-up is on the chart');
+    assert.deepEqual(services([...rounds, followUp(0, ok('database', 14))]), [], 'back to normal');
+    // the down alarm reads the full rounds only, so a follow-up that finds the database down is not one of its two
+    assert.deepEqual(services([...rounds, followUp(0, down('database'))]), [], 'slow, then down on the follow-up');
+    const failed = [run(11, [ok('database')]), run(6, [ok('database')]), run(1, [down('database')]), followUp(0, down('database'))];
+    assert.deepEqual(services(failed), [], 'one failed round and a failed follow-up');
+});
+
+test('services: the first check after a wake-up or a start is not one of the two slow answers', () => {
+    // rounds every 5 minutes until an hour ago, then the PC slept
+    const before = dbRounds(quietDb(24), 60);
+    assert.deepEqual(services([...before, run(0, [ok('database', 1300)])]), [], 'the wake round alone');
+    assert.deepEqual(services([...before, run(1, [ok('database', 1300)]), followUp(0, ok('database', 900))]), [], 'the wake round and one follow-up');
+    // the follow-ups to a wake round are kept but not counted: the database may still be warming up a minute later
+    const woke = (end) => [...dbRounds(quietDb(24), 60 + end), run(end + 2, [ok('database', 1300)]), followUp(end + 1, ok('database', 900)), followUp(end, ok('database', 950))];
+    assert.deepEqual(services(woke(0)), [], 'the wake round and two slow follow-ups');
+    assert.deepEqual(services([...woke(3), run(0, [ok('database', 880)])]), [], 'the next full round is the first slow answer that counts');
+    const still = services([...woke(4), run(1, [ok('database', 880)]), followUp(0, ok('database', 860))]);
+    assert.deepEqual(still.map((a) => a.fingerprint), ['services:slow:database'], 'the next full round and its follow-up are both slow');
+    assert.equal(still[0].evidence.runs, 5, 'the wake round and its follow-ups are part of the slow stretch that is shown');
+    assert.equal(still[0].evidence.since, new Date(NOW - 6 * MINUTE).toISOString());
+    assert.deepEqual(services([...woke(3), run(0, [ok('database', 14)])]), [], 'a normal answer on the next full round ends it');
+    assert.deepEqual(services([run(0, [ok('database', 1300)])]), [], 'a server that just started has no round before its first one');
+    assert.deepEqual(services([run(2, [ok('database', 1300)]), followUp(1, ok('database', 900)), followUp(0, ok('database', 950))]), [], 'nor do the follow-ups to that first round count');
+});
+
+test('services: a wake round can end a slow stretch and cannot hide one that was already there', () => {
+    const slowBefore = dbRounds([...quietDb(22), 790, 820], 60);
+    assert.deepEqual(services(slowBefore).map((a) => a.fingerprint), ['services:slow:database']);
+    const stillSlow = services([...slowBefore, run(0, [ok('database', 1300)])]);
+    assert.deepEqual(stillSlow.map((a) => a.fingerprint), ['services:slow:database'], 'slow before the sleep and on the wake round');
+    assert.equal(stillSlow[0].evidence.runs, 3);
+    assert.equal(stillSlow[0].evidence.value, 1300);
+    assert.deepEqual(services([...slowBefore, run(0, [ok('database', 14)])]), [], 'a normal answer on the wake round ends it');
+});
+
+test('services: a failed mail login on the wake round is not one of the two failed checks', () => {
+    const before = [run(70, [ok('database'), ok('email')]), run(65, [ok('database')]), run(60, [ok('database')])];
+    const wake = run(10, [ok('database'), down('email')]);
+    const failedRound = (minutesAgo) => run(minutesAgo, [ok('database'), down('email')]);
+    assert.deepEqual(services([...before, wake]), []);
+    assert.deepEqual(services([...before, wake, failedRound(5)]), [], 'the wake round and one more failed login');
+    const failing = services([...before, wake, failedRound(5), failedRound(0)]);
+    assert.deepEqual(failing.map((a) => a.fingerprint), ['services:down:email']);
+    assert.equal(failing[0].title, 'Mail login failing (3 checks in a row)');
+    assert.match(failing[0].explanation, /in the last 3 runs, since 14:30 Singapore time/);
+    // the database and the kiosk server keep the plain rule, where the wake round counts
+    const database = services([...before, run(5, [down('database')]), run(0, [down('database')])]);
+    assert.deepEqual(database.map((a) => a.title), ['Database down (2 checks in a row)']);
+    const recovered = [run(70, [ok('database')]), failedRound(65), run(60, [ok('database')]), run(5, [ok('database'), ok('email')]), failedRound(0)];
+    assert.deepEqual(services(recovered), [], 'a login that works on the wake round ends the streak');
+    const open = [run(75, [ok('database')]), failedRound(70), failedRound(65), failedRound(0)];
+    assert.deepEqual(services(open).map((a) => a.title), ['Mail login failing (3 checks in a row)'], 'an alarm that was already there stays through a failed wake round');
+});
+
+test('markRounds: a wake round is the first round, or one after a gap of 15 minutes or 3 missed rounds, whichever is longer', () => {
+    const at = (minutesAgo, extra = {}) => ({ at: new Date(NOW - minutesAgo * MINUTE), results: [], ...extra });
+    const wake = (runs, every) => d.markRounds(runs, every).map((r) => r.wake);
+    const rounds = [at(40), at(35), at(19), at(5), at(0)];
+    assert.deepEqual(wake(rounds, 300), [true, false, true, false, false], 'a 16 minute gap at the default interval');
+    assert.deepEqual(wake(rounds, 600), [true, false, false, false, false], 'at a 10 minute interval the gap is 30 minutes');
+    assert.deepEqual(wake([at(71), at(40), at(0)], 600), [true, true, true]);
+    assert.deepEqual(wake([at(16), at(0)]), [true, true], 'no interval given: 15 minutes');
+    const mixed = d.markRounds([at(0, { followUp: true }), at(1), { at: 'never', results: [] }], 300);
+    assert.deepEqual(mixed.map((r) => [r.followUp, r.wake]), [[false, true], [true, true]], 'oldest first, a round without a time is dropped, a follow-up shares the mark of its round');
+    const afterRound = d.markRounds([at(10), at(5), at(4, { followUp: true }), at(3, { followUp: true }), at(0)], 300);
+    assert.deepEqual(afterRound.map((r) => r.wake), [true, false, false, false, false], 'a follow-up to a regular round is a regular reading');
+    // the gap is measured between full rounds: 16 minutes here, although the last follow-up was only 14 minutes before
+    const slept = d.markRounds([at(40), at(35), at(34, { followUp: true }), at(33, { followUp: true }), at(19), at(18, { followUp: true }), at(14)], 300);
+    assert.deepEqual(slept.map((r) => r.wake), [true, false, false, false, true, true, false]);
+    assert.deepEqual(d.markRounds([at(1, { followUp: true }), at(0)], 300).map((r) => r.wake), [true, true], 'a follow-up whose round is gone is not counted either');
+    // a short interval: the full rounds of the first 4.5 minutes after a wake round share its mark
+    assert.deepEqual(wake([at(30), at(29), at(28), at(27), at(26), at(25), at(24), at(6), at(5), at(2), at(1)], 60), [true, true, true, true, true, false, false, true, true, true, false]);
+    assert.deepEqual(wake([at(20), at(16), at(12), at(8)], 240), [true, true, false, false], 'at a 4 minute interval the round after the wake round');
+});
+
+test('services: at a short health interval the rounds of the first 4.5 minutes after a wake-up are not counted either', () => {
+    const everyMinute = (runs) => d.detectServices({ runs, now: NOW, sensitivity: 3, quiet: false, everySeconds: 60 });
+    // a round every minute until an hour ago, then the PC slept and woke up with a slow database
+    const before = (end) => quietDb(14).map((ms, i) => run(end + 73 - i, [ok('database', ms)]));
+    const slowFrom = (first, last) => Array.from({ length: first - last + 1 }, (_, i) => run(first - i, [ok('database', 900 + i)]));
+    assert.deepEqual(everyMinute([...before(4), ...slowFrom(4, 0)]), [], 'the wake round and the four rounds after it');
+    assert.deepEqual(everyMinute([...before(5), ...slowFrom(5, 0)]), [], 'the round 5 minutes after the wake round is the first that counts');
+    const still = everyMinute([...before(6), ...slowFrom(6, 0)]);
+    assert.deepEqual(still.map((a) => a.fingerprint), ['services:slow:database'], 'the rounds 5 and 6 minutes after the wake round');
+    assert.equal(still[0].evidence.runs, 7);
+    // the same slow rounds without a wake-up before them: the second one is enough
+    const awake = quietDb(14).map((ms, i) => run(15 - i, [ok('database', ms)]));
+    assert.deepEqual(everyMinute([...awake, ...slowFrom(1, 0)]).map((a) => a.fingerprint), ['services:slow:database']);
 });
 
 test('tablets: unnamed devices are ignored, one named tablet offline is a warning', () => {
@@ -531,6 +644,11 @@ test('runAll says which incidents nothing looked at (held) and which belong to a
 
     const fresh = d.runAll({ now: NOW, health: { runs: [run(0, [ok('database')])] }, path }, { detectors: all });
     assert.deepEqual(fresh.held, ['services:'], 'one health run is not enough to say a service is back');
+    const slowStart = { runs: [run(2, [ok('database', 1300), down('kiosk')]), followUp(1, ok('database', 900)), followUp(0, ok('database', 20))] };
+    const freshSlow = d.runAll({ now: NOW, health: slowStart, path }, { detectors: all });
+    assert.deepEqual(freshSlow.held, ['services:'], 'a follow-up reading is not a second health run');
+    assert.equal(freshSlow.states.services, 'learning');
+    assert.equal(freshSlow.notes.services, 'Needs 2 health check runs (has 1)');
 
     const off = d.runAll({ now: NOW, health: twoRuns, path, hourSeries: { cpu: 'not a series' } }, { detectors: { ...all, spike: { enabled: false, sensitivity: 3 } } });
     assert.deepEqual(off.closed, ['spike:']);

@@ -18,7 +18,7 @@ const DETECTOR_KEYS = ['spike', 'timeOfDay', 'drift', 'disk', 'services', 'table
 const SERVICES = {
     database: { severity: 'critical', title: 'Database down', what: 'the MySQL database' },
     kiosk: { severity: 'critical', title: 'Kiosk server down', what: 'the kiosk server' },
-    email: { severity: 'warn', title: 'Mail login failing', what: 'the mail account' }
+    email: { severity: 'warn', title: 'Mail login failing', what: 'the mail account', afterWake: true }
 };
 const LABEL = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -34,6 +34,8 @@ const MIN_DRIFT_POINTS = 12;
 const SIGMA_FLOOR = 1;
 const LATENCY_FLOOR_MS = 500;
 const MIN_LATENCY_HISTORY = 6;
+const WAKE_GAP_MS = 15 * MINUTE;
+const WARM_UP_MS = 4.5 * MINUTE; // just under the default 5 minute interval: the stored rounds show normal answers from then on
 const LOG_BUCKET_MS = 5 * MINUTE;
 const NOVELTY_WINDOW_MS = 10 * MINUTE;
 const SETTLE_SECONDS = 15 * 60; // after a start or a wake-up from hibernation the hardware readings settle first
@@ -349,26 +351,57 @@ function detectDisk({ points, totalGb, percent, sensitivity }) {
     return null;
 }
 
-// runs: health check runs, oldest first. A service is down when its last two results say so (one run alone is not
-// enough); the database is also slow when its latest latency is over 500 ms and far above the last 24 hours.
-function detectServices({ runs, now, sensitivity, quiet }) {
-    const nowMs = toMs(now);
-    const list = (runs || [])
-        .map((run) => ({ at: toMs(run.at), results: Array.isArray(run.results) ? run.results : [] }))
+// The health rounds, oldest first, each marked as a wake round or not. A wake round is the first round the list has,
+// or one that comes after a gap of several missed rounds: the server just started or the PC just woke up, and its
+// first database answer and mail login are often slow or fail once. A follow-up is a database reading on its own
+// that the recorder takes a minute after a slow answer. The gap is measured between full rounds, and a follow-up
+// shares the mark of the round before it: the database may still be warming up a minute after a wake round. With a
+// health interval shorter than the default, the full rounds of the first WARM_UP_MS after a wake round get its mark too.
+const wakeGapMs = (everySeconds) => Math.max(WAKE_GAP_MS, 3 * (Number(everySeconds) > 0 ? Number(everySeconds) : 0) * 1000);
+function markRounds(runs, everySeconds) {
+    const gap = wakeGapMs(everySeconds);
+    let round = null;
+    let wokeAt = 0;
+    return (runs || [])
+        .map((run) => ({ at: toMs(run.at), results: Array.isArray(run.results) ? run.results : [], followUp: run.followUp === true }))
         .filter((run) => Number.isFinite(run.at))
-        .sort((a, b) => a.at - b.at);
+        .sort((a, b) => a.at - b.at)
+        .map((run) => {
+            if (run.followUp) return { ...run, wake: round ? round.wake : true };
+            const woke = !round || run.at - round.at > gap;
+            if (woke) wokeAt = run.at;
+            round = { ...run, wake: woke || run.at - wokeAt < WARM_UP_MS };
+            return round;
+        });
+}
+
+// The newest entries that are all bad, newest first. A good entry ends the streak, also one from a wake round. With
+// afterWake a bad entry from a wake round, or from a follow-up to one, stays in the streak (so an open incident
+// stays open) but is not counted.
+function streakOf(history, bad, afterWake) {
+    const all = [];
+    for (let i = history.length - 1; i >= 0 && bad(history[i]); i--) all.push(history[i]);
+    return { all, counted: afterWake ? all.filter((entry) => !entry.wake) : all };
+}
+
+// runs: health check runs, oldest first. A service is down when its last two results say so (one run alone is not
+// enough; for the mail login a wake round is not one of the two). The database is also slow when its last two answers
+// in a row, not counting a wake round, took 500 ms or more and were far above the regular rounds of the last 24 hours.
+function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
+    const nowMs = toMs(now);
+    const list = markRounds(runs, everySeconds);
     const out = [];
     const historyOf = (key) => list
-        .map((run) => ({ at: run.at, result: run.results.find((r) => r && r.key === key) }))
+        .map((run) => ({ at: run.at, wake: run.wake, followUp: run.followUp, result: run.results.find((r) => r && r.key === key) }))
         .filter((entry) => entry.result);
     for (const key of Object.keys(SERVICES)) {
         if (key === 'kiosk' && quiet) continue;
-        const history = historyOf(key);
-        if (history.length < 2) continue;
-        if (!history.slice(-2).every((entry) => entry.result.status === 'down')) continue;
-        let n = 0;
-        while (n < history.length && history[history.length - 1 - n].result.status === 'down') n++;
-        const since = history[history.length - n].at;
+        // a follow-up only times the database again, so the down rule keeps reading the full rounds
+        const history = historyOf(key).filter((entry) => !entry.followUp);
+        const failed = streakOf(history, (entry) => entry.result.status === 'down', SERVICES[key].afterWake === true);
+        if (failed.counted.length < 2) continue;
+        const n = failed.all.length;
+        const since = failed.all[n - 1].at;
         const latest = history[history.length - 1].result;
         const summary = cut(String(latest.summary || ''), 140);
         const service = SERVICES[key];
@@ -376,19 +409,29 @@ function detectServices({ runs, now, sensitivity, quiet }) {
             `The health check could not reach ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time.${summary ? ` Last message: ${summary}` : ''}`,
             { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary }));
     }
-    const latency = historyOf('database')
-        .filter((entry) => entry.at >= nowMs - DAY && Number.isFinite(Number(entry.result.latencyMs)))
-        .map((entry) => ({ t: entry.at, v: Number(entry.result.latencyMs), status: entry.result.status }));
-    if (latency.length > MIN_LATENCY_HISTORY) {
-        const latest = latency[latency.length - 1];
-        const stats = robustZ(latest.v, latency.slice(0, -1).map((p) => p.v));
-        if (latest.status !== 'down' && latest.v >= LATENCY_FLOOR_MS && stats.z >= K[sens(sensitivity)]) {
+    // A check that found the database down has no answer time, so it is left out here; while the newest check says
+    // down, the down rule above speaks for the database
+    const database = historyOf('database').filter((entry) => entry.at >= nowMs - DAY);
+    const latency = database
+        .filter((entry) => entry.result.status !== 'down' && entry.result.latencyMs !== null && Number.isFinite(Number(entry.result.latencyMs)))
+        .map((entry) => ({ t: entry.at, v: Number(entry.result.latencyMs), wake: entry.wake, followUp: entry.followUp }));
+    const newestDown = database.length > 0 && database[database.length - 1].result.status === 'down';
+    const slow = streakOf(latency, (p) => p.v >= LATENCY_FLOOR_MS, true);
+    if (!newestDown && slow.counted.length >= 2) {
+        // usual: the regular rounds before the slow answers began
+        const usual = latency.slice(0, latency.length - slow.all.length).filter((p) => !p.wake && !p.followUp).map((p) => p.v);
+        const limit = K[sens(sensitivity)];
+        const stats = robustZ(slow.all[0].v, usual);
+        if (usual.length >= MIN_LATENCY_HISTORY && slow.counted.slice(0, 2).every((p) => robustZ(p.v, usual).z >= limit)) {
+            const [latest, before] = slow.all;
+            const n = slow.all.length;
+            const since = slow.all[n - 1].t;
             out.push(anomaly('services', 'slow', 'database', 'warn',
                 `Database slow: ${Math.round(latest.v)} ms, usually ${Math.round(stats.median)} ms`,
-                `The latest health check took ${Math.round(latest.v)} ms to query the database. Over the last 24 hours the checks usually took ${Math.round(stats.median)} ms ${spreadText(stats, 'ms')}.`,
+                `The last ${n} database checks in a row were slow, since ${sgtTime(since)} Singapore time: the latest took ${Math.round(latest.v)} ms and the one before it ${Math.round(before.v)} ms. Over the last 24 hours the checks usually took ${Math.round(stats.median)} ms ${spreadText(stats, 'ms')}.`,
                 {
                     metric: 'database_latency', value: round1(latest.v), baseline: round1(stats.median), spread: round1(stats.mad),
-                    z: round1(stats.z), unit: 'ms', points: thin(latency)
+                    z: round1(stats.z), unit: 'ms', runs: n, since: new Date(since).toISOString(), points: thin(latency)
                 }));
         }
     }
@@ -538,9 +581,11 @@ function runAll(input, settings) {
         disk: (sensitivity) => combine([{ metric: 'disk', result: detectDisk({ ...(data.disk || {}), sensitivity }) }]),
         services: (sensitivity) => {
             const runs = (data.health && data.health.runs) || [];
-            const found = detectServices({ runs, now, sensitivity, quiet });
-            if (!runs.length) return { anomalies: found, state: 'no-data', note: 'No health check runs yet', held: ['services:'] };
-            if (runs.length < 2) return { anomalies: found, state: 'learning', note: 'Needs 2 health check runs (has 1)', held: ['services:'] };
+            const found = detectServices({ runs, now, sensitivity, quiet, everySeconds: data.health && data.health.everySeconds });
+            // a follow-up reading holds the database only, so it is not a run
+            const full = runs.filter((entry) => !(entry && entry.followUp === true)).length;
+            if (!full) return { anomalies: found, state: 'no-data', note: 'No health check runs yet', held: ['services:'] };
+            if (full < 2) return { anomalies: found, state: 'learning', note: 'Needs 2 health check runs (has 1)', held: ['services:'] };
             const kioskHeld = quiet ? ['services:down:kiosk'] : [];
             if (quiet && !found.length) return { anomalies: found, state: 'muted', note: 'Kiosk server check muted in quiet hours; database and mail still watched', held: kioskHeld };
             return { anomalies: found, state: 'ok', note: null, held: kioskHeld };
@@ -609,7 +654,7 @@ function levels() {
         timeOfDay: { short: times(K), sentence: `Alarms when this hour is {v} its usual swing above the same hour on earlier days (${floors}).` },
         drift: { short: times(H), sentence: `Alarms after a steady climb of {v} the usual swing (memory over ${DRIFT_FLOORS.memory} %, disk over ${DRIFT_FLOORS.disk} %).` },
         disk: { short: steps.map((s) => `${D[s]} d`), long: steps.map((s) => `${D[s]} days`), sentence: 'Alarms when the disk will be full within {v} at the current growth, and always at 90 % full.' },
-        services: { short: times(K), sentence: `Down after 2 failed checks in a row at any level. Slow when the database answers {v} its usual swing slower than normal and takes at least ${LATENCY_FLOOR_MS} ms.` },
+        services: { short: times(K), sentence: `Down after 2 failed checks in a row at any level. Slow when 2 database checks in a row answer {v} its usual swing slower than normal and take at least ${LATENCY_FLOOR_MS} ms. The first check after the PC wakes up or the server starts is not counted for the slow alarm or the mail login.` },
         tablets: { short: steps.map((s) => `${M[s]} min`), long: steps.map((s) => `${M[s]} minutes`), sentence: 'Alarms when a named tablet has not reported for {v}.' },
         logs: { short: steps.map((s) => String(B[s])), long: steps.map((s) => `${B[s]} errors`), sentence: 'Alarms at {v} in 5 minutes (and 3 times the usual), and at any kind of error never seen before.' },
         path: {
@@ -623,8 +668,8 @@ function levels() {
 }
 
 module.exports = {
-    levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS,
-    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, thin, namedTablets,
+    levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS,
+    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, thin, namedTablets, markRounds,
     detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
 };
 // <Jun Kai end>
