@@ -1188,9 +1188,10 @@ function placeDots() {
     // the closest place within reach of the dot at x, y that meets nothing in the list, on a 4 px grid (2 px with a smaller gap); null
     // when there is none. Only used when the 12 places all fail, so a chip covers a label only when no room is left within reach.
     // Like the 12 places it stays 14 px from the dot, so the chip never hides its own dot. A gap of 2 brings the chip close
-    // to a label for a short stage where the 3 px gap leaves no room; not 0, because chips and labels are drawn at whole
-    // pixels and their sizes are rounded too (a chip counts as 22 px tall but draws 22.13 px), so a chip that only touches
-    // a label here covered it on screen by up to a third of a pixel
+    // to a label for a short stage where the 3 px gap leaves no room. A gap of 0 is only tried after that, because chips and
+    // labels are drawn at whole pixels and their sizes are rounded too (a chip counts as 22 px tall but draws 22.13 px), so a
+    // chip that only touches a label can cover it on screen by up to a third of a pixel. That still beats covering the label
+    // properly when even 2 px is not free
     const nearestFree = (x, y, w, h, list, gap = 3) => {
         let best = null;
         const step = gap >= 3 ? 4 : 2;
@@ -1257,7 +1258,7 @@ function placeDots() {
                         }
                         if (at) break;
                     }
-                    if (!at) at = nearestFree(x, y, w, h, all) || nearestFree(x, y, w, h, all, 2);
+                    if (!at) at = nearestFree(x, y, w, h, all) || nearestFree(x, y, w, h, all, 2) || nearestFree(x, y, w, h, all, 0);
                     if (!at) {
                         free = false;
                         let least = Infinity;
