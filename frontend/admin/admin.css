@@ -10393,7 +10393,7 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-stat.is-bump b { animation: mt-count 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
 @keyframes mt-count { 0% { transform: translateY(7px); opacity: 0.2; color: var(--wg-green); } 60% { color: var(--wg-green); } }
 
-/* the map: the parts of the kiosk as boxes, with the four steps of the visitor path on them as chips */
+/* the map: the parts of the kiosk as boxes, with the steps of the visitor path on them as chips */
 .mt-path { display: flex; flex-direction: column; flex: 0 0 auto; padding: 10px 14px 9px; user-select: none; -webkit-user-select: none; }
 .mt-map { position: relative; height: clamp(290px, calc(100vh - 480px), 340px); }
 /* a phone is narrower than the four columns of parts: the map scrolls sideways in its card (maintenance.js mtLayout) */
