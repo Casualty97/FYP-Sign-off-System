@@ -28,6 +28,18 @@ const maintenanceInvestigation = (() => {
     const counts = (part) => share(part.incidents, 'incident') + ', against ' + share(part.normal, 'normal moment');
     const often = (f) => (f.more === false ? 'less often' : 'more often');
     const lower = (t) => String(t || '').charAt(0).toLowerCase() + String(t || '').slice(1);
+    // the parts of the day the time of day check could use, and how many of them still showed the difference
+    const usableParts = (f) => (f.guard && Array.isArray(f.guard.bins) ? f.guard.bins.filter((b) => b && b.usable) : []);
+
+    // what the time of day check did for one condition that passed: held, could not be made, or (timeOnly) took it away
+    function timeCheck(f) {
+        const result = f.guard && f.guard.result;
+        if (result === 'not-checked') return 'The time of day check could not be made: no part of the day had enough incidents and normal moments.';
+        if (result !== 'holds') return '';
+        const m = usableParts(f).length;
+        if (!m) return 'The pattern also shows inside every part of the day with enough history to check.';
+        return 'The pattern also shows inside ' + (m === 1 ? 'the one part of the day' : m + ' of the ' + m + ' parts of the day') + ' with enough history to check.';
+    }
 
     // what was measured around this incident, one plain line each; titles and actions are left for the page to escape
     function measured(details, clock) {
@@ -77,16 +89,22 @@ const maintenanceInvestigation = (() => {
             return out;
         }
         const factors = Array.isArray(inv.factors) ? inv.factors : [];
-        const found = factors.filter((f) => f.finding);
+        const found = factors.filter((f) => f.finding && !f.time);
         const conditions = factors.filter((f) => !f.time);
+        // a part of the day that passed is context: the backend never makes it a finding. When one part has more
+        // incidents the others have fewer by the same count, so the fewer lines only show when no part has more.
+        const parts = factors.filter((x) => x.time && x.pass);
+        const moreParts = parts.filter((x) => x.more !== false);
+        for (const f of moreParts.length ? moreParts : parts) {
+            out.context.push('Incidents of this kind came ' + often(f) + ' ' + lower(f.text).replace(/^it was /, '') + ': ' + counts(f.all) + '.');
+        }
         for (const f of found) {
-            if (f.time) { out.context.push('Incidents of this kind came ' + often(f) + ' ' + lower(f.text).replace(/^it was /, '') + ': ' + counts(f.all) + '.'); continue; }
             out.findings.push({
                 key: f.key,
                 title: f.text,
                 more: f.more !== false,
                 text: 'Seen ' + often(f) + ' before incidents of this kind than at normal moments: ' + counts(f.all) + '.',
-                halves: 'Older part of the history: ' + counts(f.older) + '. Newer part: ' + counts(f.newer) + '.',
+                halves: 'Older part of the history: ' + counts(f.older) + '. Newer part: ' + counts(f.newer) + '.' + (timeCheck(f) ? ' ' + timeCheck(f) : ''),
                 here: HERE_WORD[String(f.here)] || 'not recorded',
                 verdict: f.here === null || f.here === undefined ? 'It was not recorded at this incident, so this incident cannot be checked against the pattern.'
                     : f.here === f.more ? 'It was there at this incident too, so this incident fits the pattern.'
@@ -95,10 +113,18 @@ const maintenanceInvestigation = (() => {
             });
         }
         for (const f of factors.filter((x) => x.pass && x.guard && x.guard.result === 'follows-time')) {
-            out.timeOnly.push('Seen ' + often(f) + ' before these incidents: ' + lower(f.text) + '. But that is only because both happen at the same times of day, so it is not counted as a pattern.');
+            const usable = usableParts(f);
+            const failed = usable.filter((b) => !b.holds).length;
+            out.timeOnly.push('Seen ' + often(f) + ' before these incidents: ' + lower(f.text) + '. But inside the same part of the day the difference is under 20 points in ' +
+                failed + ' of the ' + plural(usable.length, 'part') + ' of the day that could be checked, so this may only follow the time of day. It is not counted as a pattern.');
         }
+        const checked = conditions.filter((f) => f.tested);
         if (inv.state === 'no-cause-found') {
-            out.lead = 'No pattern found in the history: none of the ' + plural(Number(inv.tests) || conditions.length, 'condition') + ' checked came before incidents of this kind more often in both the older and the newer part of the history.';
+            // held: the same difference in both parts of the history, then stopped by the chance test or the time of day check
+            const later = checked.filter((f) => f.held && !f.finding).length;
+            out.lead = !checked.length ? 'No pattern found in the history: no condition was recorded often enough in both the older and the newer part of the history to be checked.'
+                : 'No pattern found in the history: none of the ' + plural(checked.length, 'condition') + ' checked passed every check.' +
+                (later ?' ' + plural(later, 'condition') + ' showed the same difference in both the older and the newer part of the history, but did not pass a later check.' : '');
             out.tested = conditions.filter((f) => f.tested && !(f.pass && f.guard && f.guard.result === 'follows-time')).map((f) => ({ text: f.text, counts: counts(f.all) }));
         } else {
             const supporting = out.findings.filter((f) => f.here === 'yes').length;
@@ -107,12 +133,14 @@ const maintenanceInvestigation = (() => {
                 (against && !supporting ? ' At this incident it was not there, so look further for this one.' : '');
         }
         const tests = Number(inv.tests) || 0;
-        const guarded = factors.filter((f) => f.pass && f.guard && f.guard.result);
-        const removed = guarded.filter((f) => f.guard.result === 'follows-time').length;
+        const times = factors.filter((f) => f.time && f.tested).length;
+        // each condition says itself whether the time of day check held or could not be made (timeCheck)
+        const removed = factors.filter((f) => f.pass && f.guard && f.guard.result === 'follows-time').length;
         out.quality = 'Based on ' + plural(inv.episodes, 'incident') + ' of this kind and ' + plural(inv.normal, 'normal moment') + ' from ' + day(inv.from) + ' to ' + day(inv.to) +
             (inv.splitAt ? ', split into an older part before ' + day(inv.splitAt) + ' and a newer part after it' : '') + '. ' +
-            (tests ? plural(tests, 'condition was', 'conditions were') + ' checked, so a pattern only counts when a difference that big would come by chance less than 1 time in ' + Math.round(tests / 0.05) + '. ' : '') +
-            (!guarded.length ? '' : removed ? 'The time of day check took away ' + plural(removed, 'pattern') + ' that only followed the time of day.' : 'The time of day check left ' + (guarded.length === 1 ? 'the pattern' : 'every pattern') + ' standing.');
+            (tests ? plural(tests, 'check was', 'checks were') + ' made (' + plural(checked.length, 'condition') + (times ? ' and ' + plural(times, 'part') + ' of the day' : '') + '), so a pattern only counts when a difference that big would come by chance less than 1 time in ' + Math.round(tests / 0.05) + '. ' : '') +
+            (removed ? 'The time of day check took away ' + plural(removed, 'pattern') + ' that only followed the time of day.' : '');
+        out.quality = out.quality.trim();
         return out;
     }
 
