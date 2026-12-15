@@ -60,4 +60,51 @@ test('the .env text gets the new key in place, and keeps everything else', () =>
     assert.strictEqual(tool.withKey('A=1\n\n', 'e'), 'A=1\nENCRYPTION_KEY=e\n');
     assert.strictEqual(tool.withKey('', 'e'), 'ENCRYPTION_KEY=e\n');
 });
+// main() is run with a stand in for mysql2 that records where it would connect and then stops the run
+function withFakeMysql(seen) {
+    const file = require.resolve('mysql2/promise');
+    const before = require.cache[file];
+    require.cache[file] = { id: file, filename: file, loaded: true, exports: { createConnection: async (config) => { seen.push(config); throw new Error('stopped by the test'); } } };
+    return () => { if (before) require.cache[file] = before; else delete require.cache[file]; };
+}
+
+async function runMain(shellDb) {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotate-key-'));
+    const envFile = path.join(dir, '.env');
+    fs.writeFileSync(envFile, 'DB_HOST=127.0.0.1\nDB_PORT=3399\nDB_NAME=file_db\n');
+    const saved = {};
+    for (const name of tool.DB_SETTINGS || ['DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME']) { saved[name] = process.env[name]; delete process.env[name]; }
+    Object.assign(process.env, shellDb);
+    const seen = [];
+    const restore = withFakeMysql(seen);
+    let error = null;
+    try {
+        await tool.main(['--env', envFile, '--server-ports', '1']);
+    } catch (e) {
+        error = e;
+    } finally {
+        restore();
+        for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+    return { error, seen };
+}
+
+test('a database name set in the shell is refused, so the key cannot go to another install', async () => {
+    const { error, seen } = await runMain({ DB_NAME: 'shell_db' });
+    assert.deepStrictEqual(seen.map((c) => c.database), [], 'no connection may be opened');
+    assert.match(String(error && error.message), /DB_NAME is set in this shell/);
+});
+
+test('without database settings in the shell the tool connects to the database of its own .env file', async () => {
+    const { error, seen } = await runMain({});
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(seen[0].database, 'file_db');
+    assert.strictEqual(seen[0].port, 3399);
+    assert.match(String(error && error.message), /stopped by the test/);
+});
+
 // <Jun Kai end>
