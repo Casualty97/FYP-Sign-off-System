@@ -26,7 +26,8 @@
     "db:new": "node database/migrate.js new",
     "db:check": "node database/migrate.js check",
     "db:snapshot": "node database/migrate.js check --update",
-    "lostfound:encrypt-contacts": "node database/encrypt-lostfound-contacts.js"
+    "lostfound:encrypt-contacts": "node database/encrypt-lostfound-contacts.js",
+    "db:rotate-key": "node database/rotate-encryption-key.js"
   },
   "author": "",
   "license": "ISC",
