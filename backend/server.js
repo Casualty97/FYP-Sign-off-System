@@ -112,6 +112,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '.env'), quiet:
 // <Jun Kai start>
 require('./core/log').setupLogging(); // request chatter only with LOG_LEVEL=debug
 require('./core/log').captureEvents('server'); // warnings and errors also go to logs/app-events-server.jsonl for the anomaly detection
+require('./core/sessionSecret').ensure(); // without SESSION_SECRET in .env: a random one saved in backend/data, never the public string
 // <Jun Kai end>
 const express = require('express');
 const https = require('https');

@@ -1,0 +1,73 @@
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { ensure } = require('../../backend/core/sessionSecret');
+
+const PUBLIC = 'your-secret-key-change-in-production';
+
+function tempFile() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'session-secret-'));
+    return path.join(dir, 'data', 'session-secret');
+}
+
+test('a SESSION_SECRET in .env is used as it is', () => {
+    const env = { SESSION_SECRET: 'from-env' };
+    const file = tempFile();
+    assert.strictEqual(ensure({ env, file }), 'env');
+    assert.strictEqual(env.SESSION_SECRET, 'from-env');
+    assert.ok(!fs.existsSync(file));
+});
+
+test('without one, a random secret is saved and the next start reads the same one', () => {
+    const file = tempFile();
+    const first = {};
+    assert.strictEqual(ensure({ env: first, file }), 'new');
+    assert.match(first.SESSION_SECRET, /^[0-9a-f]{64}$/);
+    assert.notStrictEqual(first.SESSION_SECRET, PUBLIC);
+    const second = {};
+    assert.strictEqual(ensure({ env: second, file }), 'file');
+    assert.strictEqual(second.SESSION_SECRET, first.SESSION_SECRET);
+});
+
+test('two servers starting together end up with the same secret', () => {
+    const file = tempFile();
+    const a = {};
+    const b = {};
+    // b decides to create the file after a already has: the "wx" write fails and b reads a's value
+    ensure({ env: a, file });
+    const realRead = fs.readFileSync;
+    let reads = 0;
+    fs.readFileSync = (...args) => {
+        if (args[0] === file && reads++ === 0) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        return realRead(...args);
+    };
+    try {
+        assert.strictEqual(ensure({ env: b, file, random: () => 'b'.repeat(64) }), 'file');
+    } finally {
+        fs.readFileSync = realRead;
+    }
+    assert.strictEqual(b.SESSION_SECRET, a.SESSION_SECRET);
+});
+
+test('an empty file left by a crash is replaced', () => {
+    const file = tempFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    const env = {};
+    assert.strictEqual(ensure({ env, file, random: () => 'c'.repeat(64) }), 'file');
+    assert.strictEqual(env.SESSION_SECRET, 'c'.repeat(64));
+    assert.strictEqual(fs.readFileSync(file, 'utf8').trim(), 'c'.repeat(64));
+});
+
+test('when nothing can be saved, the secret is still random, never the public string', () => {
+    const blocker = tempFile();
+    fs.mkdirSync(path.dirname(path.dirname(blocker)), { recursive: true });
+    fs.writeFileSync(path.dirname(blocker), 'a file where the folder should be');
+    const env = {};
+    assert.strictEqual(ensure({ env, file: blocker }), 'memory');
+    assert.match(env.SESSION_SECRET, /^[0-9a-f]{64}$/);
+});
+// <Jun Kai end>

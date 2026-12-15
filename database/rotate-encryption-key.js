@@ -1,0 +1,242 @@
+#!/usr/bin/env node
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Moves every encrypted value in the database to a new random ENCRYPTION_KEY and then writes that key into
+// backend/.env. Encrypted values: users.email_encrypted and lost_found_reports.contact_info_encrypted (both
+// AES-256-GCM "iv:authTag:data", the same as backend/core/auth.js).
+//
+//   node database/rotate-encryption-key.js                                  dry run: counts, writes nothing
+//   node database/rotate-encryption-key.js --apply --database <name>        does it (the name must be the database
+//                                                                            it connects to; the real one also
+//                                                                            needs --real)
+//
+// Stop the kiosk first (both servers): a server still running with the old key would not find returning visitors
+// and would save new emails with the old key. The tool refuses while anything answers on ports 3000 or 3003.
+// Order, so that no step can leave values nobody can read:
+//   1. the new key is saved in backend/data/key-rotation/pending.key and the old key in old-key-<fingerprint>.txt
+//   2. one transaction re-encrypts every value (each new value is decrypted again and compared before it is written)
+//   3. after the commit backend/.env gets the new key (a new file renamed over the old one), then pending.key goes
+// If it stops anywhere, run the same command again: it takes the key from pending.key and skips values that already
+// open with it. Visitor archives already written keep the old key: keep old-key-<fingerprint>.txt with them.
+// The users.email_lookup hashes fill again by themselves, because every email_encrypted value changes.
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const crypto = require('crypto');
+
+const ROOT = path.join(__dirname, '..');
+const DEV_KEY = crypto.createHash('sha256').update('rp-esg-kiosk-development-email-key').digest('hex'); // auth.js fallback
+const COLUMNS = [
+    { table: 'users', column: 'email_encrypted' },
+    { table: 'lost_found_reports', column: 'contact_info_encrypted' },
+];
+const REAL_DATABASE = 'dp_kiosk_db';
+
+function keyBytes(keyHex) {
+    return Buffer.from(String(keyHex).slice(0, 64), 'hex');
+}
+
+function fingerprint(keyHex) {
+    return crypto.createHash('sha256').update(keyBytes(keyHex)).digest('hex').slice(0, 16);
+}
+
+function encrypt(keyHex, text) {
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv('aes-256-gcm', keyBytes(keyHex), iv);
+    let data = cipher.update(text, 'utf8', 'hex');
+    data += cipher.final('hex');
+    return `${iv.toString('hex')}:${cipher.getAuthTag().toString('hex')}:${data}`;
+}
+
+function decrypt(keyHex, value) {
+    try {
+        const parts = String(value).split(':');
+        if (parts.length !== 3) return null;
+        const decipher = crypto.createDecipheriv('aes-256-gcm', keyBytes(keyHex), Buffer.from(parts[0], 'hex'));
+        decipher.setAuthTag(Buffer.from(parts[1], 'hex'));
+        let text = decipher.update(parts[2], 'hex', 'utf8');
+        text += decipher.final('utf8');
+        return text;
+    } catch {
+        return null;
+    }
+}
+
+// What to do with one stored value: move it to the new key, leave it (already on the new key), or it opens with neither
+function plan(value, oldKey, newKey) {
+    const text = decrypt(oldKey, value);
+    if (text !== null) return { action: 'move', text };
+    if (newKey && decrypt(newKey, value) !== null) return { action: 'done' };
+    return { action: 'unreadable' };
+}
+
+// The .env text with ENCRYPTION_KEY set to keyHex: the last ENCRYPTION_KEY line is replaced, or one is added
+function withKey(text, keyHex) {
+    const eol = String(text).includes('\r\n') ? '\r\n' : '\n';
+    const lines = text ? String(text).split(/\r?\n/) : [];
+    const pattern = /^\s*(?:export\s+)?ENCRYPTION_KEY\s*=/;
+    let at = -1;
+    lines.forEach((line, i) => { if (pattern.test(line)) at = i; });
+    if (at >= 0) lines[at] = `ENCRYPTION_KEY=${keyHex}`;
+    else {
+        while (lines.length && lines[lines.length - 1] === '') lines.pop();
+        lines.push(`ENCRYPTION_KEY=${keyHex}`, '');
+    }
+    return lines.join(eol);
+}
+
+function writeReplacing(file, text) {
+    const temporary = `${file}.rotate-${process.pid}`;
+    fs.writeFileSync(temporary, text, { mode: 0o600 });
+    fs.renameSync(temporary, file);
+}
+
+// true when something answers on 127.0.0.1:port
+function answers(port) {
+    return new Promise((resolve) => {
+        const socket = net.connect({ host: '127.0.0.1', port });
+        socket.setTimeout(1500);
+        socket.once('connect', () => { socket.destroy(); resolve(true); });
+        socket.once('timeout', () => { socket.destroy(); resolve(false); });
+        socket.once('error', () => resolve(false));
+    });
+}
+
+function option(args, name) {
+    const at = args.indexOf(name);
+    return at >= 0 ? args[at + 1] : undefined;
+}
+
+async function main(args) {
+    const apply = args.includes('--apply');
+    const envFile = path.resolve(option(args, '--env') || path.join(ROOT, 'backend', '.env'));
+    const folder = path.join(path.dirname(envFile), 'data', 'key-rotation');
+    const pendingFile = path.join(folder, 'pending.key');
+    const ports = (option(args, '--server-ports') || '3000,3003').split(',').map(Number).filter(Boolean);
+
+    // the key comes from the file only: a key set in the shell would win over the file at every server start
+    if (process.env.ENCRYPTION_KEY) throw new Error('ENCRYPTION_KEY is set in this shell. Open a new window without it and run again.');
+    let envText = '';
+    try { envText = fs.readFileSync(envFile, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const fileKey = require('dotenv').parse(envText).ENCRYPTION_KEY;
+    const oldKey = fileKey || DEV_KEY;
+    require('dotenv').config({ path: envFile, quiet: true });
+    delete process.env.ENCRYPTION_KEY;
+
+    let pendingKey = null;
+    try { pendingKey = fs.readFileSync(pendingFile, 'utf8').trim(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (pendingKey && !/^[0-9a-f]{64}$/.test(pendingKey)) throw new Error(`${pendingFile} does not hold a key. Look at it before running again.`);
+    // the last run finished except for removing pending.key
+    const onlyCleanupLeft = !!pendingKey && pendingKey === oldKey;
+    if (onlyCleanupLeft) pendingKey = null;
+
+    const mysql = require('mysql2/promise');
+    const { isLocalDbHost } = require('../backend/core/dbHost');
+    const conn = await mysql.createConnection({
+        host: process.env.DB_HOST || 'localhost',
+        port: Number(process.env.DB_PORT) || 3306,
+        user: process.env.DB_USER || 'kiosk_user',
+        password: process.env.DB_PASSWORD || 'kiosk123',
+        database: process.env.DB_NAME || REAL_DATABASE,
+        allowPublicKeyRetrieval: isLocalDbHost(process.env.DB_HOST),
+    });
+    try {
+        const [[where]] = await conn.query('SELECT DATABASE() AS db, @@hostname AS host, @@port AS port');
+        console.log(`Database: ${where.db} on ${where.host}:${where.port}${apply ? '' : '  (dry run, nothing is written)'}`);
+        console.log(`Key now: fingerprint ${fingerprint(oldKey)}${fileKey ? '' : ' (no ENCRYPTION_KEY in the file: the public development key)'}`);
+        if (pendingKey) console.log(`An earlier run was stopped: continuing with the key in ${pendingFile} (fingerprint ${fingerprint(pendingKey)}).`);
+
+        if (onlyCleanupLeft) {
+            console.log(`The last rotation already finished: ${path.relative(ROOT, envFile)} has the key from ${pendingFile}.`);
+            if (apply) {
+                fs.unlinkSync(pendingFile);
+                console.log('Removed pending.key.');
+            }
+            return;
+        }
+
+        // a database from before migration 010 has no encrypted Lost & Found contacts
+        const [present] = await conn.query(
+            'SELECT TABLE_NAME AS t, COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()'
+        );
+        const columns = COLUMNS.filter(({ table, column }) => present.some((p) => p.t === table && p.c === column));
+
+        const found = [];
+        for (const { table, column } of columns) {
+            const [rows] = await conn.query(`SELECT id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL AND ${column} <> '' ORDER BY id`);
+            const counts = { move: 0, done: 0, unreadable: 0 };
+            const unreadable = [];
+            for (const row of rows) {
+                const { action } = plan(row.value, oldKey, pendingKey);
+                counts[action]++;
+                if (action === 'unreadable') unreadable.push(row.id);
+            }
+            found.push({ table, column, counts, unreadable });
+            console.log(`${table}.${column}: ${rows.length} value(s), ${counts.move} open with the key now${pendingKey ? `, ${counts.done} already on the new key` : ''}, ${counts.unreadable} open with neither${unreadable.length ? ` (ids ${unreadable.slice(0, 20).join(', ')}${unreadable.length > 20 ? ', ...' : ''})` : ''}`);
+        }
+        const unreadableTotal = found.reduce((n, f) => n + f.counts.unreadable, 0);
+        if (!apply) {
+            if (unreadableTotal) console.log('Values that open with neither key stay unreadable after a rotation; --leave-unreadable lets --apply go on without them.');
+            return;
+        }
+
+        if (option(args, '--database') !== where.db) throw new Error(`--apply needs --database ${where.db} (the database this connects to), so the target is named on purpose.`);
+        if (where.db === REAL_DATABASE && !args.includes('--real')) throw new Error(`${REAL_DATABASE} is the kiosk's real database: add --real as well, after a backup.`);
+        if (unreadableTotal && !args.includes('--leave-unreadable')) throw new Error(`${unreadableTotal} value(s) open with neither key. Nothing was changed. Add --leave-unreadable to leave them as they are.`);
+        for (const port of ports) {
+            if (await answers(port)) throw new Error(`Something answers on port ${port}: stop the kiosk (both servers) first.`);
+        }
+
+        fs.mkdirSync(folder, { recursive: true });
+        const backup = path.join(folder, `old-key-${fingerprint(oldKey)}.txt`);
+        try {
+            fs.writeFileSync(backup, `# ENCRYPTION_KEY used until ${new Date().toISOString()}. Visitor archives written before then need it.\nENCRYPTION_KEY=${oldKey}\n`, { flag: 'wx', mode: 0o600 });
+        } catch (error) {
+            if (error.code !== 'EEXIST') throw error; // kept from a stopped run with the same old key
+        }
+        const newKey = pendingKey || crypto.randomBytes(32).toString('hex');
+        if (!pendingKey) fs.writeFileSync(pendingFile, `${newKey}\n`, { flag: 'wx', mode: 0o600 });
+
+        let moved = 0;
+        await conn.beginTransaction();
+        try {
+            for (const { table, column } of columns) {
+                const [rows] = await conn.query(`SELECT id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL AND ${column} <> '' ORDER BY id FOR UPDATE`);
+                for (const row of rows) {
+                    const step = plan(row.value, oldKey, newKey);
+                    if (step.action !== 'move') continue;
+                    const value = encrypt(newKey, step.text);
+                    if (decrypt(newKey, value) !== step.text) throw new Error(`${table} ${row.id}: the new value does not decrypt to the same text`);
+                    const [result] = await conn.query(`UPDATE ${table} SET ${column} = ? WHERE id = ? AND ${column} = ?`, [value, row.id, row.value]);
+                    if (result.affectedRows !== 1) throw new Error(`${table} ${row.id} changed during the rotation`);
+                    moved++;
+                }
+            }
+            await conn.commit();
+        } catch (error) {
+            await conn.rollback();
+            throw new Error(`${error.message}. Rolled back: the database still uses the old key, and the next run uses the key in ${pendingFile}.`);
+        }
+        console.log(`Moved ${moved} value(s) to the new key (fingerprint ${fingerprint(newKey)}).`);
+
+        writeReplacing(envFile, withKey(envText, newKey));
+        if (require('dotenv').parse(fs.readFileSync(envFile, 'utf8')).ENCRYPTION_KEY !== newKey) {
+            throw new Error(`${envFile} does not read back with the new key. The key is still in ${pendingFile}: put it into the file by hand before starting the kiosk.`);
+        }
+        fs.unlinkSync(pendingFile);
+        console.log(`${path.relative(ROOT, envFile)} now has the new key. The old key is in ${path.relative(ROOT, backup)}: keep it with the visitor archives written before today.`);
+        console.log('Start the kiosk again.');
+    } finally {
+        await conn.end();
+    }
+}
+
+if (require.main === module) {
+    main(process.argv.slice(2)).then(() => process.exit(0)).catch((error) => {
+        console.error('Stopped:', error.message);
+        process.exit(1);
+    });
+}
+
+module.exports = { encrypt, decrypt, fingerprint, plan, withKey, DEV_KEY, COLUMNS };
+// <Jun Kai end>
