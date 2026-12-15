@@ -25,7 +25,9 @@ const healthy = () => ({
     '/tree/': { status: 302, location: '/3dTree/' },
     '/3dTree/': { type: 'text/html; charset=UTF-8', body: '<!DOCTYPE html><title>tree</title>' },
     '/api/parameters': { body: JSON.stringify({ success: true, parameters: {} }) },
-    '/api/tree/years': { body: JSON.stringify({ success: true, currentYear: 2026, years: [] }) }
+    '/api/tree/years': { body: JSON.stringify({ success: true, currentYear: 2026, years: [] }) },
+    // the leaf list both wall pages load (tree/routes.js answers a bare array)
+    '/api/tree': { type: 'application/json; charset=utf-8', body: JSON.stringify([{ id: 1, name: 'A', pledge: 'Walk more' }]) }
 });
 
 async function roundAgainst(answers) {
@@ -41,7 +43,7 @@ const states = (round) => Object.fromEntries(Object.entries(round.steps).map(([k
 
 test('a working kiosk server passes every step, following the move to the chosen tree', async () => {
     const round = await roundAgainst(healthy());
-    assert.deepEqual(states(round), { status: 'ok', page: 'ok', settings: 'ok', leaves: 'ok' });
+    assert.deepEqual(states(round), { status: 'ok', page: 'ok', settings: 'ok', leaves: 'ok', tree: 'ok' });
     assert.ok(Date.parse(round.at));
     assert.equal(verifyFix.judge(true, [round]).ok, true);
 });
@@ -65,24 +67,57 @@ test('a kiosk server that does not answer stops the round after the first step',
 test('each part of the wall is checked on its own', async () => {
     const noLeaves = healthy();
     noLeaves['/api/tree/years'] = { status: 500, body: JSON.stringify({ success: false, years: [] }) };
-    assert.deepEqual(states(await roundAgainst(noLeaves)), { status: 'ok', page: 'ok', settings: 'ok', leaves: 'down' });
+    assert.deepEqual(states(await roundAgainst(noLeaves)), { status: 'ok', page: 'ok', settings: 'ok', leaves: 'down', tree: 'ok' });
 
     const badSettings = healthy();
     badSettings['/api/parameters'] = { body: 'not json' };
-    assert.deepEqual(states(await roundAgainst(badSettings)), { status: 'ok', page: 'ok', settings: 'down', leaves: 'ok' });
+    assert.deepEqual(states(await roundAgainst(badSettings)), { status: 'ok', page: 'ok', settings: 'down', leaves: 'ok', tree: 'ok' });
 
     const noPage = healthy();
     noPage['/3dTree/'] ={ type: 'application/json', body: '{}' };
-    assert.deepEqual(states(await roundAgainst(noPage)), { status: 'ok', page: 'down', settings: 'ok', leaves: 'ok' });
+    assert.deepEqual(states(await roundAgainst(noPage)), { status: 'ok', page: 'down', settings: 'ok', leaves: 'ok', tree: 'ok' });
 
     const offline = healthy();
     offline['/api/status'] = { body: JSON.stringify({ online: false }) };
     assert.deepEqual(states(await roundAgainst(offline)), { status: 'down' });
 });
 
+test('a leaf list that fails to load fails the wall, whatever the other steps say', async () => {
+    for (const broken of [
+        { status: 500, body: JSON.stringify({ error: 'Database not initialized' }) },
+        { type: 'text/html', body: '<!DOCTYPE html><title>error</title>' },
+        { body: JSON.stringify({ success: true, leaves: [] }) }
+    ]) {
+        const answers = healthy();
+        answers['/api/tree'] = broken;
+        const round = await roundAgainst(answers);
+        assert.deepEqual(states(round), { status: 'ok', page: 'ok', settings: 'ok', leaves: 'ok', tree: 'down' });
+        const outcome = verifyFix.judge(true, [round]);
+        assert.equal(outcome.service, true);
+        assert.equal(outcome.wall, false);
+        assert.equal(outcome.ok, false);
+    }
+});
+
+test('a leaf list bigger than the 512 KB the probe keeps still passes', async () => {
+    const leaves = [];
+    while (JSON.stringify(leaves).length < 600 * 1024) leaves.push({ id: leaves.length + 1, name: 'Visitor', pledge: 'I will bring my own bottle to school every day' });
+    const answers = healthy();
+    answers['/api/tree'] = { type: 'application/json; charset=utf-8', body: JSON.stringify(leaves) };
+    assert.ok(answers['/api/tree'].body.length > 600 * 1024);
+    const round = await roundAgainst(answers);
+    assert.equal(states(round).tree, 'ok');
+    assert.equal(verifyFix.judge(true, [round]).wall, true);
+});
+
 test('judge: the service and the wall count only when every round passed', () => {
-    const ok = { steps: { status: { state: 'ok' }, page: { state: 'ok' }, settings: { state: 'ok' }, leaves: { state: 'ok' } } };
+    const ok = { steps: { status: { state: 'ok' }, page: { state: 'ok' }, settings: { state: 'ok' }, leaves: { state: 'ok' }, tree: { state: 'ok' } } };
     const wallDown = { steps: { ...ok.steps, leaves: { state: 'down' } } };
+    const noTree = { steps: { ...ok.steps, tree: { state: 'down' } } };
+    assert.equal(verifyFix.judge(true, [ok, noTree]).wall, false);
+    const { tree, ...withoutTree } = ok.steps;
+    assert.equal(tree.state, 'ok');
+    assert.equal(verifyFix.judge(true, [{ steps: withoutTree }]).wall, false, 'a round that never asked for the leaf list does not pass the wall');
     assert.deepEqual(verifyFix.judge(true, [ok, ok, ok]), { action: true, service: true, wall: true, ok: true });
     assert.deepEqual(verifyFix.judge(true, [ok, wallDown]), { action: true, service: true, wall: false, ok: false });
     assert.deepEqual(verifyFix.judge(false, [ok]), { action: false, service: false, wall: false, ok: false });
@@ -90,7 +125,7 @@ test('judge: the service and the wall count only when every round passed', () =>
 });
 
 test('the verifier runs three rounds with a pause between them and stops at the first failed one', async () => {
-    const ok = { steps: { status: { state: 'ok' }, page: { state: 'ok' }, settings: { state: 'ok' }, leaves: { state: 'ok' } } };
+    const ok = { steps: { status: { state: 'ok' }, page: { state: 'ok' }, settings: { state: 'ok' }, leaves: { state: 'ok' }, tree: { state: 'ok' } } };
     const down = { steps: { status: { state: 'down' } } };
     const waits = [];
     const wait = async (ms) => { waits.push(ms); };

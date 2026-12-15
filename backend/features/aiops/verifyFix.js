@@ -4,7 +4,7 @@
 // screen loads from it:
 // - service: the kiosk server answers (GET /api/status)
 // - wall: the wall page (/tree, or /3dTree when the 3D tree is chosen), the wall's settings (/api/parameters) and the
-//   leaves from the database (/api/tree/years) all load
+//   leaves from the database (/api/tree/years) and the leaf list both wall pages draw (/api/tree) all load
 // Everything is a read, so nothing is saved, no leaf appears and no email is sent. The tablets are not part of it:
 // they use the admin server, and the visitor path check on the Maintenance page already watches that one.
 // The same round runs once before the fix starts, so the record shows what was broken and what came back.
@@ -49,12 +49,14 @@ function makeProbe({ port, host = '127.0.0.1' }) {
         const status = await ask(request, '/api/status', json, 'The kiosk server answers', (a) => { const b = jsonOf(a.body); return !!(b && b.online === true); });
         // nothing else can pass while the server gets no answer, so the round stops there
         if (status.state === 'down') return { at, steps: { status } };
-        const [page, settings, leaves] = await Promise.all([
+        const [page, settings, leaves, tree] = await Promise.all([
             ask(request, '/tree', 'text/html', 'The wall page loads', (a) => /text\/html/i.test(a.type || '')),
             ask(request, '/api/parameters', json, 'The wall settings load', (a) => { const b = jsonOf(a.body); return !!(b && b.success === true); }),
-            ask(request, '/api/tree/years', json, 'The leaves load from the database', (a) => { const b = jsonOf(a.body); return !!(b && b.success === true && Array.isArray(b.years)); })
+            ask(request, '/api/tree/years', json, 'The leaves load from the database', (a) => { const b = jsonOf(a.body); return !!(b && b.success === true && Array.isArray(b.years)); }),
+            // only the start of the list is looked at: the probe keeps 512 KB of a body, and a long list must still pass
+            ask(request, '/api/tree', json, 'The leaf list the wall draws loads', (a) => /json/i.test(a.type || '') && a.body.trimStart().startsWith('['))
         ]);
-        return { at, steps: { status, page, settings, leaves } };
+        return { at, steps: { status, page, settings, leaves, tree } };
     };
 }
 
@@ -63,7 +65,7 @@ function makeProbe({ port, host = '127.0.0.1' }) {
 function judge(actionOk, rounds) {
     const passed = (keys) => rounds.length > 0 && rounds.every((r) => keys.every((key) => r.steps && r.steps[key] && r.steps[key].state === 'ok'));
     const service = !!actionOk && passed(['status']);
-    const wall = service && passed(['page', 'settings', 'leaves']);
+    const wall = service && passed(['page', 'settings', 'leaves', 'tree']);
     return { action: !!actionOk, service, wall, ok: wall };
 }
 
