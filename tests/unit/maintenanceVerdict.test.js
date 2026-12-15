@@ -452,7 +452,7 @@ test('after a kiosk fix: the words name what was checked and the level of 5 it r
     assert.equal(mv.fixProof(signedOff), 'the kiosk server answers and serves the wall page and its data (checked 3 times), and a test sign off was saved and undone. Proof: level 4 of 5, a real wall screen showing the tree is not checked from this PC.');
     const noSignOff = { ...checked, level: 3, path: { ok: false, reason: 'Saving a sign off: A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT.' } };
     assert.equal(mv.fixLevel(noSignOff), 3);
-    assert.equal(mv.fixProof(noSignOff), 'the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, the test sign off after it did not pass (Saving a sign off: A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT).');
+    assert.equal(mv.fixProof(noSignOff), 'the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, level 4 was not reached (Saving a sign off: A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT).');
     // a record from before the levels, with no path check
     assert.equal(mv.fixLevel(checked), 3);
     assert.equal(mv.fixProof({ ...checked, rounds: 1 }), 'the kiosk server answers and serves the wall page and its data (checked 1 time). Proof: level 3 of 5, no test sign off was tried after it.');
@@ -465,5 +465,26 @@ test('after a kiosk fix: the words name what was checked and the level of 5 it r
     for (const c of [signedOff, noSignOff, checked]) {
         assert.doesNotMatch(mv.fixProof(c), /wall screen loads|loads again/, 'no claim that a screen was seen');
     }
+});
+
+test('the incident file names the level the checks after a fix reached, in its header line and under "How it ended"', () => {
+    const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+    const ctx = vm.createContext({ document: { getElementById: () => null } });
+    vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
+    // the page's own escaper, from analysis.js
+    const escaper = read('analysis.js').match(/function escapeHtml\(text\) \{[^}]*\}/)[0];
+    vm.runInContext(escaper, ctx, { filename: 'analysis.js' });
+    const { miFixResult, miFileFixProof } = vm.runInContext(`${read('maintenanceIncidents.js')}\n({ miFixResult, miFileFixProof });`, ctx, { filename: 'maintenanceIncidents.js' });
+    const check = (extra) => ({ state: 'verified', action: true, service: true, wall: true, rounds: 3, wanted: 3, ...extra });
+    const inc = (c) => ({ fix: { label: 'Start the kiosk server', state: 'started' }, fixRun: { at: '2026-12-16T02:00:00Z', ok: true, automatic: true, check: c } });
+    assert.equal(miFixResult(inc(check({ level: 4, path: { ok: true, reason: null } })), null), 'Fix ran: Start the kiosk server, ran by itself (its checks passed, level 4 of 5)');
+    assert.equal(miFixResult(inc(check({ level: 3, path: { ok: false, reason: 'No answer from the visitor path check in 45 s' } })), null), 'Fix ran: Start the kiosk server, ran by itself (its checks passed, level 3 of 5)');
+    const started = (c) => ({ state: 'started', check: c });
+    assert.equal(miFileFixProof(started(check({ level: 4, path: { ok: true, reason: null } }))),
+        '<h5>Proof from the checks after the fix</h5><p>The kiosk server answers and serves the wall page and its data (checked 3 times), and a test sign off was saved and undone. Proof: level 4 of 5, a real wall screen showing the tree is not checked from this PC.</p>');
+    // the reason comes from the server, so it is escaped
+    assert.match(miFileFixProof(started(check({ level: 3, path: { ok: false, reason: 'Saving a sign off: <b>x</b>' } }))), /level 3 of 5, level 4 was not reached \(Saving a sign off: &lt;b&gt;x&lt;\/b&gt;\)/);
+    assert.equal(miFileFixProof(started({ state: 'not-verified', action: true, service: true, wall: false })), '', 'no proof line for checks that failed');
+    assert.equal(miFileFixProof(null), '');
 });
 // <Jun Kai end>

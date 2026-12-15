@@ -191,4 +191,30 @@ test('the sign off built from the shipped settings passes the real settings rule
         assert.equal(verdict.valid, true);
     }
 });
+
+// the whole chain after a kiosk fix: the real path check runner and the real save step, after a timer pass an hour old at most
+test('after a kiosk fix, the real runner saves a new test sign off and the fix reaches level 4', async () => {
+    const { createRunner } = require('../../backend/features/maintenance/runner');
+    const verifyFix = require('../../backend/features/aiops/verifyFix');
+    const { check, calls } = fakes();
+    let t = START;
+    const ok = (summary) => async () => ({ state: 'ok', ms: 5, summary, detail: null });
+    const runner = createRunner({
+        now: () => t,
+        steps: { start: ok('The start screen loads'), db: ok('Saved and read back a test row'), questions: ok('8 questions load'), save: (args) => check.run(args), mail: ok('Mail works') }
+    });
+    const timerRun = await runner.runNow({ trigger: 'timer' });
+    assert.equal(timerRun.state, 'ok');
+    assert.equal(calls.save, 1);
+    const wallOk = { steps: { status: { state: 'ok' }, page: { state: 'ok' }, settings: { state: 'ok' }, leaves: { state: 'ok' }, tree: { state: 'ok' } } };
+    const v = verifyFix.createVerifier({
+        probe: async () => wallOk, wait: async (ms) => { t += ms; }, now: () => t,
+        pathCheck: () => runner.runNow({ trigger: 'fix' })
+    });
+    const outcome = await v.after(true);
+    assert.equal(calls.save, 2, 'the fix check saved a new test sign off instead of using the timer pass');
+    assert.equal(runner.lastRun().trigger, 'fix');
+    assert.equal(outcome.path.ok, true, outcome.path.reason);
+    assert.equal(outcome.level, 4);
+});
 // <Jun Kai end>

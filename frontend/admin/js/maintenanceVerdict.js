@@ -255,7 +255,7 @@ const maintenanceVerdict = (() => {
         let text = 'the kiosk server answers and serves the wall page and its data (checked ' + rounds + (rounds === 1 ? ' time)' : ' times)');
         if (level >= 4) return text + ', and a test sign off was saved and undone. Proof: level 4 of 5, a real wall screen showing the tree is not checked from this PC.';
         text += '. Proof: level ' + level + ' of 5, ';
-        if (c.path && c.path.reason) return text + 'the test sign off after it did not pass (' + String(c.path.reason).replace(/[.\s]+$/, '') + ').';
+        if (c.path && c.path.reason) return text + 'level 4 was not reached (' + String(c.path.reason).replace(/[.\s]+$/, '') + ').';
         return text + 'no test sign off was tried after it.';
     }
 

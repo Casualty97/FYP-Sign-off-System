@@ -247,7 +247,7 @@ function miFixResult(inc, data) {
     if (fix.state === 'running') return fix.label + ' is running';
     if (fix.test) return 'Test: nothing was started';
     if (fix.dryRun) return 'Dry run: nothing was started';
-    const checked = fix.state === 'started' && fix.check && fix.check.state !== 'checking' ? (fix.check.state === 'verified' ? ' (its checks passed)' : ' (its checks failed)') : '';
+    const checked = fix.state === 'started' && fix.check && fix.check.state !== 'checking' ? (fix.check.state === 'verified' ? ' (its checks passed, level ' + maintenanceVerdict.fixLevel(fix.check) + ' of 5)' : ' (its checks failed)') : '';
     return (fix.state === 'failed' ? 'Fix did not work: ' : 'Fix ran: ') + fix.label + (fix.automatic ? ', ran by itself' : fix.by ? ', approved by ' + fix.by : '') + checked;
 }
 
@@ -1104,6 +1104,14 @@ function miFileImpact(extra, inc) {
     return wrap('<p><b>' + miEsc(r.lead) + '</b></p>' + r.lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') + r.soft.map((l) => '<p class="mt-soft">' + miEsc(l) + '</p>').join(''));
 }
 
+// the level of proof the checks after a fix reached, under "How it ended"
+function miFileFixProof(fix) {
+    const check = fix && fix.state === 'started' ? fix.check : null;
+    if (!check || check.state !== 'verified') return '';
+    const text = maintenanceVerdict.fixProof(check);
+    return '<h5>Proof from the checks after the fix</h5><p>' + miEsc(text.charAt(0).toUpperCase() + text.slice(1)) + '</p>';
+}
+
 // the proof from visitors under "How it ended"
 function miFileProof(extra, inc) {
     const lines = extra.file ? maintenanceImpact.recovery(extra.file.impact || null, miImpactCtx(inc)) : [];
@@ -1158,7 +1166,7 @@ function miPaintFile() {
     const did = '<section class="mt-fsec"><h4><i>3</i>What the kiosk did</h4>' + (steps.length
         ? '<ul class="mt-log is-steps">' + steps.map(([cls, at, text]) => '<li' + (cls ? ' class="' + cls + '"' : '') + '><i></i><time>' + miEsc(miClock(at)) + '</time><span>' + miT(text) + '</span></li>').join('') + '</ul>'
         : '<p class="mt-soft">' + (data ? 'Nothing is written down for this incident.' : 'Reading what the kiosk did.') + '</p>') + '</section>';
-    const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileProof(extra, inc) + '</section>';
+    const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileFixProof(fix) + miFileProof(extra, inc) + '</section>';
     // the receipt was counted while the incident was open: read it once more for the proof after the end
     if (extra.file && extra.file.impact && extra.file.impact.open && miDone(inc) && !extra.again) {
         extra.again = true;
