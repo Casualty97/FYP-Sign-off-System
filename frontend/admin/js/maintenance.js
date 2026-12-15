@@ -724,7 +724,8 @@ function mtPlayGo(want) {
     const said = !fb.known ? (fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read')
         : !(p.data.journeys || []).length ? 'No feedback was recorded in this stretch'
             : n ? n + ' feedback since the moment before' + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
-    P.say.textContent = 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '');
+    const alarms = maintenancePlayback.alarmsSay(maintenancePlayback.stateAt(p.data, t).o.alarms);
+    P.say.textContent = 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');

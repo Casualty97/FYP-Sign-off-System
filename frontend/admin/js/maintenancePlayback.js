@@ -221,6 +221,13 @@ const maintenancePlayback = (() => {
     const journeyTimes = (data, from, to) => list(data && data.journeys).map((j) => num(j && j.t))
         .filter((at) => Number.isFinite(at) && at >= from && at <= to).sort((a, b) => a - b);
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, model, journeysAt, journeyTimes, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    // one line for the playback status about the fault alarms at that moment: nothing when they were on, so the line
+    // only speaks when an incident could not open then or nobody knows
+    const alarmsSay = (alarms) => alarms === 'on' ? ''
+        : alarms === 'detection-off' ? 'Fault alarms were off then (Anomaly detection switched off)'
+            : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
+                : 'Whether fault alarms were on was not saved then';
+
+    return { stateAt, loadAt, stops, gaps, nearest, worst, model, journeysAt, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>

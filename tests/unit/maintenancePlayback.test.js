@@ -315,15 +315,15 @@ test('a moment says what the snapshot saved about the fault alarms, and "unknown
     assert.equal(pb.stateAt({ health: [], walks: [], incidents: [] }, T0).o.alarms, 'unknown', 'no walk either');
 });
 
-test('a moment with fault alarms off says so, and one with an unknown alarm state never says they were on or off', () => {
-    const verdictAt = (alarms, walk) => pb.model({ health: [], walks: [walk], incidents: [], snaps: [snapAt(T0 - MIN, { alarms })] }, T0).state.o;
-    const off = globalThis.maintenanceVerdict.verdict(verdictAt('detection-off', okWalk(T0 - MIN)), { now: T0 });
-    assert.ok(off.sub.includes('Fault alarms are off.'));
-    const unknown = globalThis.maintenanceVerdict.verdict(verdictAt(null, okWalk(T0 - MIN)), { now: T0 });
-    assert.ok(!unknown.sub.includes('Fault alarms are off.'));
-    const failed = globalThis.maintenanceVerdict.verdict(verdictAt(null, Object.assign(okWalk(T0 - MIN, { questions: 'down' }), { state: 'down' })), { now: T0 });
-    assert.ok(failed.sub.includes('Whether fault alarms were on was not saved then.'), failed.sub);
-    assert.ok(!failed.sub.includes('Not confirmed yet.'), 'an unknown alarm state does not promise an incident later');
+test('the playback status line says when fault alarms were off, and never guesses when nothing was saved', () => {
+    const say = (alarms) => pb.alarmsSay(pb.stateAt({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { alarms })] }, T0).o.alarms);
+    assert.equal(say('on'), '', 'alarms on is the normal case and adds nothing');
+    assert.match(say('detection-off'), /^Fault alarms were off then/);
+    assert.match(say('detector-off'), /Visitor path check alarm was off then/);
+    for (const unknown of [null, 'bogus']) {
+        assert.equal(say(unknown), 'Whether fault alarms were on was not saved then');
+        assert.ok(!/were off then|alarm was off/.test(say(unknown)));
+    }
 });
 
 test('a tablets check with no answer of its own is "not recorded", never "switched off"', () => {
