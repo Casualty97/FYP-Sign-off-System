@@ -146,14 +146,54 @@ function between(list, from, to) {
     return list.slice(lo, end);
 }
 
-// health rounds more than an hour before the start and more than an hour after the end of every episode
+// health rounds more than an hour before the start and more than an hour after the end of every episode.
+// The blocked hours are joined first and the sorted rounds walked once, so a long history does not cost rounds x episodes.
 function normalMoments(rounds, episodes) {
-    return rounds.filter((round) => episodes.every((e) => round.at < e.at - CLEAR_MS || round.at > e.until + CLEAR_MS));
+    const blocked = [];
+    for (const [from, to] of episodes.map((e) => [e.at - CLEAR_MS, e.until + CLEAR_MS]).sort((a, b) => a[0] - b[0])) {
+        const last = blocked[blocked.length - 1];
+        if (last && from <= last[1]) last[1] = Math.max(last[1], to); else blocked.push([from, to]);
+    }
+    let b = 0;
+    return rounds.filter((round) => {
+        while (b < blocked.length && blocked[b][1] < round.at) b++;
+        return b === blocked.length || round.at < blocked[b][0];
+    });
+}
+
+// The times when an incident of another family was open, joined into separate stretches and kept per history read.
+// An incident is open after it opened and before it closed (never closed: open from then on).
+const otherOpen = new WeakMap();
+function otherOpenFor(incidents, family) {
+    if (!otherOpen.has(incidents)) otherOpen.set(incidents, new Map());
+    const kept = otherOpen.get(incidents);
+    if (!kept.has(family)) {
+        const spans = [];
+        for (const i of incidents.slice().sort((a, b) => a.openedAt - b.openedAt)) {
+            const until = i.closedAt === null ? Infinity : i.closedAt;
+            if (familyOf(i) === family || until <= i.openedAt) continue;
+            const last = spans[spans.length - 1];
+            if (last && i.openedAt < last[1]) last[1] = Math.max(last[1], until); else spans.push([i.openedAt, until]);
+        }
+        kept.set(family, spans);
+    }
+    return kept.get(family);
+}
+function otherOpenAt(ms, incidents, family) {
+    const spans = otherOpenFor(incidents, family);
+    let lo = 0;
+    let hi = spans.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (spans[mid][0] < ms) lo = mid + 1; else hi = mid;
+    }
+    return lo > 0 && ms < spans[lo - 1][1];
 }
 
 function percentile90(values) {
     if (!values.length) return null;
-    const sorted = values.slice().sort((a, b) => a - b);
+    // a typed array sorts numbers in order without a compare function, several times faster on a long history
+    const sorted = Float64Array.from(values).sort();
     return sorted[Math.ceil(0.9 * sorted.length) - 1];
 }
 
@@ -167,25 +207,54 @@ function limitsOf(data, beforeMs) {
     };
 }
 
+// The value that decides "more than half of the minutes were above the limit": with n readings, at least half are
+// above a limit exactly when the ceil(n / 2)-th highest reading is. null when too few minutes were recorded.
+function halfHighest(minutes, part) {
+    const read = minutes.map((m) => m[part]).filter((v) => v !== null);
+    if (read.length < MIN_MINUTES) return null;
+    return read.sort((a, b) => b - a)[Math.ceil(read.length / 2) - 1];
+}
+
+// What was recorded around one moment does not depend on the family or the limits, so it is worked out once per moment
+// and history read and reused by the control's copies, which ask about the same health rounds again and again.
+const recorded = new WeakMap();
+function recordedAt(ms, data) {
+    let kept = recorded.get(data.rounds);
+    if (!kept || kept.minutes !== data.minutes || kept.audits !== data.audits) {
+        kept = { minutes: data.minutes, audits: data.audits, at: new Map() };
+        recorded.set(data.rounds, kept);
+    }
+    if (kept.at.has(ms)) return kept.at.get(ms);
+    const near = between(data.rounds, ms - WAKE_NEAR_MS, ms);
+    const minutes = between(data.minutes, ms - BEFORE_MS, ms - 1);
+    const rounds = between(data.rounds, ms - BEFORE_MS, ms - 1);
+    const earlier = rounds.map((round) => round.dbMs).filter((v) => v !== null);
+    const audits = between(data.audits, ms - BEFORE_MS, ms);
+    const found = {
+        wake: near.length === 0 ? null : near.some((round) => round.wake),
+        cpu: halfHighest(minutes, 'cpu'),
+        memory: halfHighest(minutes, 'memory'),
+        down: rounds.some((round) => round.dbDown),
+        slowest: earlier.length === 0 ? null : Math.max(...earlier),
+        admin: audits.some((a) => a.kind === 'setting'),
+        job: audits.some((a) => a.kind === 'job')
+    };
+    kept.at.set(ms, found);
+    return found;
+}
+
 // every condition at one moment: true, false, or null when nothing was recorded to tell
 function conditionsAt(ms, family, data, limits) {
     const out = {};
-    const near = between(data.rounds, ms - WAKE_NEAR_MS, ms);
-    out.wake = near.length === 0 ? null : near.some((round) => round.wake);
-    const minutes = between(data.minutes, ms - BEFORE_MS, ms - 1);
-    for (const part of ['cpu', 'memory']) {
-        const read = minutes.map((m) => m[part]).filter((v) => v !== null);
-        out[part] = limits[part] === null || read.length < MIN_MINUTES ? null : read.filter((v) => v > limits[part]).length * 2 >= read.length;
-    }
+    const found = recordedAt(ms, data);
+    out.wake = found.wake;
+    for (const part of ['cpu', 'memory']) out[part] = limits[part] === null || found[part] === null ? null : found[part] > limits[part];
     // a database found down counts as yes with or without a usual answer time
-    const rounds = between(data.rounds, ms - BEFORE_MS, ms - 1);
-    const earlier = rounds.map((round) => round.dbMs).filter((v) => v !== null);
-    if (rounds.some((round) => round.dbDown)) out.database = true;
-    else out.database = limits.database === null || earlier.length === 0 ? null : earlier.some((v) => v > limits.database);
-    out.other = data.incidents.some((i) => i.openedAt < ms && (i.closedAt === null || i.closedAt > ms) && familyOf(i) !== family);
-    const audits = between(data.audits, ms - BEFORE_MS, ms);
-    out.admin = audits.some((a) => a.kind === 'setting');
-    out.job = audits.some((a) => a.kind === 'job');
+    if (found.down) out.database = true;
+    else out.database = limits.database === null || found.slowest === null ? null : found.slowest > limits.database;
+    out.other = otherOpenAt(ms, data.incidents, family);
+    out.admin = found.admin;
+    out.job = found.job;
     const hour = Math.floor(((((ms + SGT_MS) % DAY) + DAY) % DAY) / HOUR);
     out.night = hour < 6;
     out.morning = hour >= 6 && hour < 12;
@@ -262,10 +331,11 @@ function investigate(family, data, options = {}) {
     const incidentRows = rowsOf(episodes);
     const normalRows = rowsOf(normal);
     const part = (rows, older) => rows.filter((row) => (row.at < splitAt) === older);
+    const rows = { olderIncidents: part(incidentRows, true), olderNormal: part(normalRows, true), newerIncidents: part(incidentRows, false), newerNormal: part(normalRows, false) };
     const skipped = skippedFor(family);
     const factors = FACTORS.filter((f) => !skipped.includes(f.key)).map((f) => {
-        const older = { incidents: countOf(part(incidentRows, true), f.key), normal: countOf(part(normalRows, true), f.key) };
-        const newer = { incidents: countOf(part(incidentRows, false), f.key), normal: countOf(part(normalRows, false), f.key) };
+        const older = { incidents: countOf(rows.olderIncidents, f.key), normal: countOf(rows.olderNormal, f.key) };
+        const newer = { incidents: countOf(rows.newerIncidents, f.key), normal: countOf(rows.newerNormal, f.key) };
         const all = { incidents: sumOf(older.incidents, newer.incidents), normal: sumOf(older.normal, newer.normal) };
         const tested = [older.incidents, older.normal, newer.incidents, newer.normal].every((c) => c.yes + c.no > 0);
         const gapOlder = tested ? rateOf(older.incidents) - rateOf(older.normal) : null;
@@ -363,7 +433,8 @@ function seeded(seed) {
 // The control that can fail: the same counting with every episode moved to a random recorded health round. Random
 // moments have no cause, so a condition that still passes often means the counting cannot be trusted. ran counts the
 // shuffles that still had enough normal moments to be counted; trusted is null when none had.
-// 20 shuffles take about a second on 30 days of history; 200 took about 30 s, too long for opening an incident file.
+// 20 shuffles take under a second on 30 days of a busy test history and about 3.5 s on 90 days, the first time a
+// family is opened after a read; on the kiosk's real history the slowest family took under 0.2 s.
 const CONTROL_REPEATS = 20;
 const CONTROL_SEED = 1;
 function control(family, data, options = {}) {

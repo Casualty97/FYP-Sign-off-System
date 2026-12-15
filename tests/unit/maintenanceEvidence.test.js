@@ -330,6 +330,41 @@ test('an incident marked as a false alarm is no episode, is counted as left out,
     assert.equal(ev.reportFor(data.incidents[0], data).falseAlarm, false);
 });
 
+test('the edges of "half the minutes above", "another incident open" and "clear of every episode" stay where they were', () => {
+    const at = (min) => T0 + min * MIN;
+    const minutesOf = (cpu) => cpu.map((v, k) => ({ at: at(k), cpu: v, memory: null }));
+    const limits = { cpu: 50, memory: null, database: null };
+    const cpuAt = (cpu, lim = limits) => ev.conditionsAt(at(30), 'reading:gpu', ev.prepare({ incidents: [], rounds: [], minutes: minutesOf(cpu), audits: [] }), lim).cpu;
+    assert.equal(cpuAt([90, 90, 90, 10, 10, 10]), true, 'exactly half of 6 above counts');
+    assert.equal(cpuAt([90, 90, 10, 10, 10, 10]), false, '2 of 6 does not');
+    assert.equal(cpuAt([90, 90, 90, 10, 10]), true, '3 of 5 counts');
+    assert.equal(cpuAt([90, 90, 10, 10, 10]), false, '2 of 5 does not');
+    assert.equal(cpuAt([50, 50, 50, 50, 50, 50]), false, 'a reading equal to the limit is not above it');
+    assert.equal(cpuAt([90, 90, 90, 90]), null, 'fewer than 5 minutes tell nothing');
+    assert.equal(cpuAt([90, 90, 90, 90, null, null]), null, 'a minute with no reading is not counted');
+    assert.equal(cpuAt([90, 90, 90, 10, 10, 10], { ...limits, cpu: null }), null);
+    // the same history asked again with another limit gives the answer for that limit, not a kept one
+    const data = ev.prepare({ incidents: [], rounds: [], minutes: minutesOf([20, 40, 60, 80, 100]), audits: [] });
+    assert.deepEqual([30, 50, 70].map((cpu) => ev.conditionsAt(at(30), 'reading:gpu', data, { ...limits, cpu }).cpu), [true, true, false]);
+    // and another moment of the same history gives the answer for that moment: 3 minutes before it are too few
+    assert.equal(ev.conditionsAt(at(3), 'reading:gpu', data, limits).cpu, null);
+
+    const inc = (id, family, from, to) => ({ id, detector: family === 'cpu' ? 'spike' : 'services', kind: family === 'cpu' ? 'high' : 'slow',
+        subject: family === 'cpu' ? 'cpu' : 'database', evidence: { rule: 2 }, openedAt: at(from), closedAt: to === null ? null : at(to) });
+    const other = ev.prepare({ incidents: [inc(1, 'db', 10, 20), inc(2, 'db', 15, 40), inc(3, 'db', 50, 50), inc(4, 'cpu', 60, 70), inc(5, 'db', 80, null)], rounds: [{ at: at(0) }], minutes: [], audits: [] });
+    assert.equal(other.incidents.length, 5);
+    const cpuFamily = ev.familyOf(inc(9, 'cpu', 0, 1));
+    const openAt = (min) => ev.conditionsAt(at(min), cpuFamily, other, limits).other;
+    assert.deepEqual([10, 11, 20, 39, 40, 50, 65, 80, 81, 100000].map(openAt), [false, true, true, true, false, false, false, false, true, true],
+        'open strictly between its opening and closing, overlaps joined, a zero length or same family incident never counts, a never closed one stays open');
+
+    const rounds = [0, 5, 10, 70, 71, 200, 260, 261, 400].map((min) => ({ at: at(min) }));
+    const episodes = [{ at: at(130), until: at(140) }, { at: at(135), until: at(200) }];
+    assert.equal(ev.CLEAR_MS, HOUR);
+    assert.deepEqual(ev.normalMoments(rounds, episodes).map((r) => (r.at - T0) / MIN), [0, 5, 10, 261, 400],
+        'a round exactly an hour from an episode is not clear, overlapping episodes block their joined hours');
+});
+
 test('the report carries the control: shuffled copies with a fixed seed give the same count every time', (t) => {
     const data = wakeHistory();
     let started = Date.now();
