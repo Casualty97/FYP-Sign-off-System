@@ -268,6 +268,7 @@ POST   /api/admin/aiops/incidents/:id/verdict  (backend/features/aiops/routes.js
 POST   /api/admin/aiops/incidents/:id/fix  (backend/features/aiops/routes.js)
 POST   /api/admin/aiops/incidents/:id/advice  (backend/features/aiops/routes.js)
 GET    /api/admin/aiops/processes  (backend/features/aiops/routes.js)
+GET    /api/admin/aiops/reliability  (backend/features/aiops/routes.js)
 GET    /api/admin/aiops/advisor  (backend/features/aiops/routes.js)
 GET    /api/admin/aiops/settings  (backend/features/aiops/routes.js)
 PUT    /api/admin/aiops/settings  (backend/features/aiops/routes.js)

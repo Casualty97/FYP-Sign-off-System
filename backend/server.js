@@ -170,6 +170,7 @@ const visitorArchiveRoutes = require('./features/archive/visitorRoutes');
 const visitorArchiveScheduler = require('./features/archive/visitorScheduler');
 const aiopsRoutes = require('./features/aiops/routes');
 const aiopsEngine = require('./features/aiops/engine');
+const reliabilityRecorder = require('./features/aiops/reliability');
 const maintenanceRoutes = require('./features/maintenance/routes');
 const maintenanceRunner = require('./features/maintenance/runner');
 const twinRoutes = require('./features/trace/twinRoutes');
@@ -740,6 +741,8 @@ function printServerInfo(isHttps) {
     // anomaly detection: health recorder, log reader and the incident checks (System Health page); the visitor path
     // check's runs are read at each check, so its faults become incidents too. Fault emails link to this PC's own address
     aiopsEngine.start({ maintenance: () => maintenanceRunner.pathInput(), linkBase: () => `${sslOptions ? 'https' : 'http'}://${addressNow()}:${PORT}` });
+    // uptime, time to detect and time to recover of each finished day, worked out once an hour (reliability_daily)
+    reliabilityRecorder.start();
     if (process.env.MAINTENANCE_TEST_OUTBOX) console.warn('⚠️  MAINTENANCE_TEST_OUTBOX is set: fault emails are written to that file instead of being sent (tests only)');
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
     // the visitor path check (Maintenance page) asks this server the way a kiosk would, on the address it listens on
