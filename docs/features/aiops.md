@@ -66,6 +66,7 @@ Refinements after the first live test (11 Nov 2026). Privacy: email addresses in
 | POST | `/api/admin/aiops/incidents/:id/fix` | backend/features/aiops/routes.js |
 | POST | `/api/admin/aiops/incidents/:id/advice` | backend/features/aiops/routes.js |
 | GET | `/api/admin/aiops/processes` | backend/features/aiops/routes.js |
+| GET | `/api/admin/aiops/reliability` | backend/features/aiops/routes.js |
 | GET | `/api/admin/aiops/advisor` | backend/features/aiops/routes.js |
 | GET | `/api/admin/aiops/settings` | backend/features/aiops/routes.js |
 | PUT | `/api/admin/aiops/settings` | backend/features/aiops/routes.js |
@@ -350,3 +351,33 @@ The rule (`MAX_AUTO_TRIES` and `triesUsed` in backend/features/aiops/fixes.js):
 - When the timeline cannot be read, the fix counts as having no tries left, so a failing database read never means endless runs.
 
 Tests: tests/unit/aiopsFixes.test.js (2 tries then one stop event and audit line, Approve still works, tries from a server before the restart, dry runs and approved runs not counted, new tries after a reopening, a timeline that cannot be read). They fail on the code before this change.
+
+## Uptime, time to detect and time to recover for each day, 15 Dec 2026
+
+Why: to show whether a change made the kiosk more reliable, the days before and after it must be measured by the same rules. The rows the kiosk already saves are pruned (visitor path checks after 8 days, health results after `retentionDays`, incidents after `keepIncidentsDays`), so the numbers are worked out once per day and kept for good. A page that compares the days before and after a change is a later step; this step only records the numbers.
+
+The recorder (backend/features/aiops/reliability.js, started by backend/server.js) runs 2 minutes after the admin server starts and then once an hour. It writes two tables (migration 020):
+
+- `reliability_daily`: one row per UTC day, with the `rules_version` it was worked out by (now 1).
+- `reliability_episodes`: one row per incident episode, so the medians of any date range can still be worked out after the incidents are pruned.
+
+The rules (version 1):
+
+- **Watched time.** Each health round (the kiosk check row of healthRecorder.js, every `healthEverySeconds`, 5 minutes by default) counts until the next round, at most 15 minutes. Time with no round, for example when the PC is off or asleep, is not watched. It counts as neither up nor down.
+- **Uptime.** The watched time that is not down, divided by the watched time. A round is down when its kiosk server check or its database check said down. A database outage that the outage tracker (outage.js and engine.js) wrote when the database answered again is down from when the checks began to fail, because no health round can be saved while the database is down. The server check is a CPU and memory tone, so it never counts as down. A day with no watched time has no uptime (NULL), not 100 %.
+- **Visitor path uptime.** The timed visitor path checks of the day (`maintenance_checks` with `run_trigger = 'timer'`, button runs left out) that were not down, divided by all of them.
+- **Episode.** An incident from its `opened` or `reopened` event to the next `resolved` event. It belongs to the UTC day it opened. Test incidents never count. Faults are the incidents about something broken (services, tablets, visitor path, disk, server errors). The usage patterns (sudden spikes, slow creep, unusual for the time of day) are warnings and are only counted.
+- **Time to detect.** The watched time from the start the evidence names (`since`, or `firstSeen` for server errors) to the episode opening. Only the last episode of an incident can have it, because the evidence belongs to the newest episode, and only when that start falls after the episode before it ended. Only the services checks (`since`) and server errors (`firstSeen`) name a start, so the other incidents have no time to detect.
+- **Time to recover.** The watched time from the episode opening to its resolved event.
+- An episode written after it was over (`past`, for example a restart by startAll.js) or closed as a false alarm has neither time. The daily row keeps the count, the sum and the largest of each time for the faults, so an average or a total over any range can be worked out.
+
+When a day is worked out again: only finished days, and only while every health round of the day (and the round before midnight) is still kept. A stored day is not changed again once its path checks or its incidents have started to be pruned, so a stored number never drops because its source was deleted. A part of a new day whose source is already partly gone is stored as NULL, never as zero.
+
+`GET /api/admin/aiops/reliability?days=30` (any signed in admin) answers `{ rulesVersion, days, recorder }`: the stored days of the last 1 to 3650 days, oldest first, and when the recorder last ran. It is 503 while migration 020 has not run.
+
+What the rules give on the kiosk PC's history (a copy of the source tables from 15 Dec 2026, worked out as at 15 Dec 10:00 UTC): 29 days, 16 Nov to 14 Dec. Four days had no watched time. Every other day had 100 % uptime except 22 Nov (97.079 %, two database checks that said down). The visitor path checks cover 8 to 14 Dec; on 11 Dec 1 of 11 checks was down (90.909 %). There were 34 fault episodes and 149 warnings. All 34 faults have a time to recover (median 843 s, largest 4741 s), and 7 have a time to detect (median 962 s). The time to recover is mostly the close rule itself (the kiosk has to stay clear for `clearAfterMinutes`, 10 minutes, and then one more check), so a change shows in it only when faults last longer than that. Two examples of the watched time rule:
+
+- Incident 146 (Mail login failing): its `since` was 29 hours before it opened, but the PC was off for most of that time, so its time to detect is 1800 s, the two rounds that were watched.
+- Incident 160 (Database slow): it opened on 11 Dec and resolved on 13 Dec. Only 900 s of that was watched, so its time to recover is 900 s.
+
+Tests: tests/unit/aiopsReliability.test.js (watched time and the 15 minute cap, the kiosk and database rounds, the outages, the episodes and which one gets the evidence start, watched time for detect and recover, a whole pass with a test incident left out, which days are worked out again, NULL for a missing part and for a day with no watched time).
