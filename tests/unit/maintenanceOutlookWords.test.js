@@ -11,7 +11,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTimeline.js'), 'utf8');
-const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '' };
+// the page loads incidents.js before this file, and the timeline reads its INCIDENTS_LIST_LIMIT
+const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500 };
 const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService });`, box, { filename: 'maintenanceTimeline.js' });
 const text = (row) => `${row.name} ${row.value} ${row.more}`;
 
