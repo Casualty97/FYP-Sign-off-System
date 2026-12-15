@@ -51,7 +51,8 @@ function build({ o = overview(), health = checks(), walls = { '2d': null, '3d': 
 test('a healthy kiosk is green where something reports and graphite where nothing does', () => {
     const { parts, cut } = build();
     assert.equal(cut, false);
-    assert.deepEqual(parts.admin, { s: 'ok', sub: 'Running' });
+    // step 1 passed, so the admin server answered
+    assert.deepEqual(parts.admin, { s: 'ok', sub: 'Answering' });
     assert.deepEqual(parts.kiosk, { s: 'ok', sub: 'Running' });
     assert.equal(parts.db.s, 'ok');
     assert.equal(parts.db.em, 'MySQL');
@@ -96,6 +97,19 @@ test('step 1 failing shows on the admin server, because the tablets ask it for t
 
 test('the admin server is not answering when the page cannot read the check', () => {
     assert.deepEqual(build({ failed: true }).parts.admin, { s: 'bad', sub: 'Not answering' });
+});
+
+test('the twin admin server always has the state of the map Admin server box, so step 1 is counted once', () => {
+    const tone = { ok: 'ok', warn: 'warn', fail: 'bad', idle: 'off' };
+    for (const start of ['ok', 'warn', 'down']) {
+        for (const server of ['ok', 'warn', 'down']) {
+            const o = overview({ steps: withStep('start', { state: start, summary: 'Step 1 said ' + start }) });
+            o.state = start === 'ok' ? 'ok' : start;
+            const health = checks({ server });
+            const nodes = mv.nodes(o, health, NOW);
+            assert.equal(build({ o, health }).parts.admin.s, tone[nodes.admin.s], `start ${start}, server ${server}`);
+        }
+    }
 });
 
 test('a kiosk server that is down cuts its rails, and both screens it serves say why', () => {

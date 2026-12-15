@@ -7,8 +7,6 @@ const maintenanceTwinPlan = (() => {
     // the map's states in the scene's words: green, amber, red, or graphite for no signal
     const TONE = { ok: 'ok', warn: 'warn', fail: 'bad', idle: 'off', closed: 'off' };
     const tone = (s) => TONE[s] || 'off';
-    const RANK = { off: 0, ok: 1, warn: 2, bad: 3 };
-    const worse = (a, b) => (RANK[b] > RANK[a] ? b : a);
     // a wall screen counts as open while it asked for the leaves in the last 3 minutes (AWAY_MS in wallWatch.js)
     const WALL_AWAY_MS = 3 * 60 * 1000;
     const STANDS = 3;
@@ -65,15 +63,15 @@ const maintenanceTwinPlan = (() => {
         return out;
     }
 
-    // Step 1 asks this server for the start screen, so a failed step 1 shows on the admin server. When the page cannot
-    // read the check at all, the admin server is the one not answering.
+    // Step 1 asks this server for the start screen. The map's Admin server box already counts it, so the colour comes
+    // from that box and only the words name the start screen. When the page cannot read the check at all, the admin
+    // server is the one not answering.
     function admin(node, chips, failed) {
         if (failed) return { s: 'bad', sub: 'Not answering' };
         const out = part(node);
         const start = chips.find((c) => c && c.key === 'start');
         if (start && (start.s === 'fail' || start.s === 'warn')) {
             const st = maintenanceVerdict.STEP.start;
-            out.s = worse(out.s, start.s === 'fail' ? 'bad' : 'warn');
             out.sub = 'Start screen: ' + (start.s === 'fail' ? st.down : st.look);
         }
         return out;

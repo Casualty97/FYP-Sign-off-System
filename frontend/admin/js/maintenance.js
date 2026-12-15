@@ -5,21 +5,23 @@
 // on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
     tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. Step 1 starts here, the way a visitor starts.' },
-    admin: { name: 'Admin server', icon: 'server', col: 'k', row: 0, about: 'Runs these admin pages and keeps every fault the kiosk finds and what was done about it.' },
+    // the steps of each box come from the one table in maintenanceVerdict.js (PART). The start screen comes from the
+    // admin server, so it sits on the path row; the kiosk server only feeds the walls and sits above it
+    admin: { name: 'Admin server', icon: 'server', col: 'k', row: 1, steps: maintenanceVerdict.stepsFor('admin'), about: 'Serves the tablets and these admin pages, and keeps every fault the kiosk finds and what was done about it.' },
     ai: { name: 'Local AI', icon: 'brain', col: 'd', row: 0, about: 'Runs on the server PC and gives the AI adviser its suggestions. It needs no internet.' },
-    kiosk: { name: 'Kiosk server', icon: 'monitor', col: 'k', row: 1, steps: ['start'] },
-    database: { name: 'Database', icon: 'database', col: 'd', row: 1, steps: ['db', 'questions', 'save'] },
+    kiosk: { name: 'Kiosk server', icon: 'monitor', col: 'k', row: 0, about: 'Serves the tree wall and the pledgeboard on this PC. The tablets do not use it, so the visitor path does not check it. System Health checks it every minute.' },
+    database: { name: 'Database', icon: 'database', col: 'd', row: 1, steps: maintenanceVerdict.stepsFor('database') },
     pc: { name: 'Server PC', col: 'k', row: 2, about: 'The PC that runs the kiosk. The readings are live, the same as on the Hardware page.' },
     archive: { name: 'Archive', icon: 'archive', col: 'd', row: 2, about: 'Old visitor data is saved to a zip file before it is deleted. The visitor path does not use it.' },
-    email: { name: 'Email', icon: 'mail', col: 'o', row: 0, steps: ['mail'] },
+    email: { name: 'Email', icon: 'mail', col: 'o', row: 0, steps: maintenanceVerdict.stepsFor('email') },
     tree: { name: 'Tree wall', icon: 'tree', col: 'o', row: 1, about: 'Shows a leaf for each visitor. It reads the database, but the visitor path does not check it.' },
     pledge: { name: 'Pledgeboard', icon: 'heart', col: 'o', row: 2, about: 'The pledge screen. The visitor path does not check it.' }
 };
-const MT_COLS = { a: ['tablets'], k: ['admin', 'kiosk', 'pc'], d: ['ai', 'database', 'archive'], o: ['email', 'tree', 'pledge'] };
-const MT_ROWS = [['admin', 'ai', 'email'], ['tablets', 'kiosk', 'database', 'tree'], ['pc', 'archive', 'pledge']];
-const MT_EDGES = ['ia', 'ke', 'dp', 'da', 'tk', 'kd', 'dt'];
-// the line each step travels: a line is dashed when every step on it could not be checked
-const MT_EDGE_STEPS = { tk: ['start'], kd: ['db', 'questions', 'save'], ke: ['mail'] };
+const MT_COLS = { a: ['tablets'], k: ['kiosk', 'admin', 'pc'], d: ['ai', 'database', 'archive'], o: ['email', 'tree', 'pledge'] };
+const MT_ROWS = [['kiosk', 'ai', 'email'], ['tablets', 'admin', 'database', 'tree'], ['pc', 'archive', 'pledge']];
+const MT_EDGES = ['kt', 'ia', 'ae', 'dp', 'da', 'ta', 'ad', 'dt'];
+// the line each step travels, to the box the step tries: a line is dashed when every step on it could not be checked
+const MT_EDGE_STEPS = { ta: maintenanceVerdict.stepsFor('admin'), ad: maintenanceVerdict.stepsFor('database'), ae: maintenanceVerdict.stepsFor('email') };
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
@@ -113,16 +115,25 @@ function mtLayout() {
     });
     // the lines run from the edge of one box to the edge of the next
     const R = (id) => Math.round(G.x[id] + G.w[id] / 2), L = (id) => Math.round(G.x[id] - G.w[id] / 2), Tp = (id) => Math.round(G.y[id] - G.h[id] / 2), Bt = (id) => Math.round(G.y[id] + G.h[id] / 2);
-    const y0 = Math.round(cy[0]), y1 = Math.round(cy[1]), y2 = Math.round(cy[2]), ym = Math.round((Bt('ai') + Tp('database')) / 2), mid = (a, b) => Math.round((a + b) / 2);
-    const xs = Math.round(G.x.kiosk + G.w.kiosk * 0.2), xa = Math.round(fr - 8), xe = L('email'), x0 = R('database'), x1 = L('pledge');
+    const y0 = Math.round(cy[0]), y1 = Math.round(cy[1]), y2 = Math.round(cy[2]), mid = (a, b) => Math.round((a + b) / 2);
+    // the gap between the top row and the path row holds two lanes: the admin server's lines to the AI and to Email in
+    // the upper one, the kiosk server's line to the wall in the lower one. They stay at least 2 px apart however small
+    // the gap gets
+    const g0 = Math.max(Bt('kiosk'), Bt('ai')), g1 = Math.min(Tp('admin'), Tp('database')), lane = mtClamp(Math.floor((g1 - g0) / 4), 1, 6);
+    const ym = mid(g0, g1) - lane, yk = mid(g0, g1) + lane;
+    const xs = Math.round(G.x.admin + G.w.admin * 0.2), xk = Math.round(G.x.kiosk - G.w.kiosk * 0.2), xa = Math.round(fr - 8), xe = L('email'), xt = L('tree'), x0 = R('database'), x1 = L('pledge');
+    const xi = Math.round(G.x.ai), ri = mtClamp(ym - Bt('ai'), 0, 10), up = 'M' + xs + ' ' + Tp('admin') + ' Q' + xs + ' ' + ym + ' ' + (xs + 22) + ' ' + ym;
+    // the kiosk server's line meets the wall in the upper half of its left side, apart from the database line
+    const yt = mid(Tp('tree'), y1);
     const D = {
-        tk: 'M' + R('tablets') + ' ' + y1 + ' L' + L('kiosk') + ' ' + y1,
-        kd: 'M' + R('kiosk') + ' ' + y1 + ' L' + L('database') + ' ' + y1,
+        ta: 'M' + R('tablets') + ' ' + y1 + ' L' + L('admin') + ' ' + y1,
+        ad: 'M' + R('admin') + ' ' + y1 + ' L' + L('database') + ' ' + y1,
         dt: 'M' + R('database') + ' ' + y1 + ' L' + L('tree') + ' ' + y1,
         dp: 'M' + x0 + ' ' + y1 + ' C' + (x0 + 13) + ' ' + y1 + ' ' + (x0 + 13) + ' ' + y2 + ' ' + Math.min(x1, x0 + 30) + ' ' + y2 + ' L' + x1 + ' ' + y2,
-        ke: 'M' + xs + ' ' + Tp('kiosk') + ' Q' + xs + ' ' + ym + ' ' + (xs + 22) + ' ' + ym + ' L' + xa + ' ' + ym + ' C' + mid(xa, xe) + ' ' + ym + ' ' + mid(xa, xe) + ' ' + y0 + ' ' + xe + ' ' + y0,
+        ae: up + ' L' + xa + ' ' + ym + ' C' + mid(xa, xe) + ' ' + ym + ' ' + mid(xa, xe) + ' ' + y0 + ' ' + xe + ' ' + y0,
         da: 'M' + Math.round(G.x.database) + ' ' + (Bt('database') + hang('database')) + ' L' + Math.round(G.x.database) + ' ' + Tp('archive'),
-        ia: 'M' + R('admin') + ' ' + y0 + ' L' + L('ai') + ' ' + y0
+        ia: up + ' L' + (xi - ri) + ' ' + ym + ' Q' + xi + ' ' + ym + ' ' + xi + ' ' + Bt('ai'),
+        kt: 'M' + xk + ' ' + Bt('kiosk') + ' Q' + xk + ' ' + yk + ' ' + (xk + 22) + ' ' + yk + ' L' + xa + ' ' + yk + ' C' + mid(xa, xt) + ' ' + yk + ' ' + mid(xa, xt) + ' ' + yt + ' ' + xt + ' ' + yt
     };
     E.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H0);
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
@@ -345,7 +356,7 @@ async function mtCheckNow() {
         mtPaint();
     }
     if (done) {
-        ['kiosk', 'database', 'email'].forEach((id) => { const el = mt.el.node[id]; el.classList.remove('is-lit'); void el.offsetWidth; el.classList.add('is-lit'); });
+        Object.keys(MT_NODES).filter((id) => MT_NODES[id].steps).forEach((id) => { const el = mt.el.node[id]; el.classList.remove('is-lit'); void el.offsetWidth; el.classList.add('is-lit'); });
         // the timeline's health checks, the disk prediction and the run count come with the overview only
         mtLoad('overview');
     }

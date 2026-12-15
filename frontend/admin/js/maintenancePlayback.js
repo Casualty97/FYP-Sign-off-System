@@ -159,9 +159,9 @@ const maintenancePlayback = (() => {
         const chips = maintenanceVerdict.chips(st.o);
         const nodes = maintenanceVerdict.nodes(st.o, st.health, t);
         Object.keys(nodes).forEach((k) => { const n = nodes[k]; if (n && n.s === 'idle' && n.line === 'Not checked') n.line = NOT_SAVED; });
+        // with no snapshot, whether the kiosk was open is not known: the Kiosk server box then only says what its own
+        // check saw (Running), and step 1 shows on the Admin server box
         const snap = st.snap;
-        // with no snapshot, whether the kiosk was open is not known, only that step 1 passed
-        if (nodes.kiosk && nodes.kiosk.s === 'ok' && !st.openKnown) nodes.kiosk.line = 'Path check passed';
         if (nodes.kiosk && nodes.kiosk.s === 'closed' && snap && snap.closedBy === 'admin') {
             nodes.kiosk.title = 'Closed by an admin';
             const start = chips.find((c) => c && c.key === 'start' && c.s === 'closed');

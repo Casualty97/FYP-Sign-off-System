@@ -113,11 +113,13 @@ test('the tablets stand shows the answer of the saved check, never "No tablet ha
     assert.ok(!all.includes('No tablet has reported yet'));
 });
 
-test('a passed step 1 never claims the kiosk was open, because that was not saved', () => {
+test('a passed step 1 shows on the Admin server box and never claims the kiosk was open, because that was not saved', () => {
     const m = pb.model({ health: [], walks: [okWalk(T0 - MIN)], incidents: [] }, T0);
-    assert.equal(m.nodes.kiosk.s, 'ok');
-    assert.equal(m.nodes.kiosk.line, 'Path check passed');
+    assert.deepEqual([m.nodes.admin.s, m.nodes.admin.line], ['ok', 'Answering']);
+    // the Kiosk server box follows its own health check, and none was saved then
+    assert.deepEqual([m.nodes.kiosk.s, m.nodes.kiosk.line], ['idle', pb.NOT_SAVED]);
     assert.ok(!JSON.stringify(m).includes('Open now'));
+    assert.ok(!JSON.stringify(m).includes('Path check passed'));
 });
 
 test('the incidents open then colour their parts through the tones function', () => {
@@ -247,6 +249,19 @@ test('a snapshot tells whether the kiosk was open then, in words for the past', 
     assert.equal(admin.chips.find((c) => c.key === 'start').b, 'Closed by an admin');
     assert.equal(admin.twin.parts.t1.sub, 'Closed then');
     assert.ok(!JSON.stringify(admin).includes('Closed now'));
+});
+
+test('a saved kiosk server check keeps the closed state of then on the Kiosk server box, and step 1 on the Admin box', () => {
+    const kiosk = (status) => [row('kiosk', T0 - MIN, status, status === 'down' ? 'No answer on port 3003' : 'Answers on port 3003')];
+    const open = pb.model({ health: kiosk('ok'), walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: true })] }, T0);
+    assert.deepEqual([open.nodes.kiosk.s, open.nodes.kiosk.line], ['ok', 'Open then']);
+    assert.equal(open.nodes.admin.line, 'Answering');
+    const byAdmin = pb.model({ health: kiosk('ok'), walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: false, closedBy: 'admin' })] }, T0);
+    assert.deepEqual([byAdmin.nodes.kiosk.s, byAdmin.nodes.kiosk.line, byAdmin.nodes.kiosk.title], ['closed', 'Closed then', 'Closed by an admin']);
+    assert.equal(byAdmin.nodes.admin.line, 'Answering');
+    // a kiosk server that was down then wins over the closed line, as it does live
+    const down = pb.model({ health: kiosk('down'), walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: false, closedBy: 'admin' })] }, T0);
+    assert.deepEqual([down.nodes.kiosk.s, down.nodes.kiosk.line], ['fail', 'Not running']);
 });
 
 test('the saved reason of a step reaches its chip, and the stop of a round lands on its snapshot', () => {
