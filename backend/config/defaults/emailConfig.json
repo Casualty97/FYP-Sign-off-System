@@ -1,9 +1,9 @@
 {
   "provider": "gmail",
-  "senderEmail": "fyptestingg1@gmail.com",
+  "senderEmail": "",
   "gmail": {
-    "user": "fyptestingg1@gmail.com",
-    "pass": "bgrwuncwoubsmpnv"
+    "user": "",
+    "pass": ""
   },
   "outlook": {
     "user": "",
