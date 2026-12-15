@@ -14,12 +14,16 @@ const maintenanceVerdict = (() => {
         mail: { n: 5, label: 'Mail', chip: 'Mail', fault: 'The mail login fails.', warn: 'The mail login fails, so emails to visitors cannot be sent.', cap: 'the mail login fails' }
     };
     const ABOUT = {
-        start: 'The kiosk opens the start screen, the same page visitors see on the tablets.',
+        start: 'The kiosk asks the admin server for the start screen, the same page visitors see on the tablets.',
         db: 'The kiosk saves a test record, reads it back and deletes it again. No visitor feedback is touched.',
         questions: 'The kiosk loads the questions of the feedback form, the way a tablet does. They come from the database.',
         save: 'The kiosk saves a test sign off through the same code a tablet uses, then undoes it before it is kept. No visitor feedback is touched and no email is sent. A pass counts for an hour, and Check now always saves again.',
         mail: 'Sends visitors their email after feedback. This step reads what the System Health mail check saw when it last signed in. Not timed, because the email goes out after the visitor leaves.'
     };
+    // the box on the map that each step tries. The start screen comes from the admin server (port 3000), so step 1 is
+    // about that box; the kiosk server (port 3003) only feeds the wall and has its own System Health check
+    const PART = { start: 'admin', db: 'database', questions: 'database', save: 'database', mail: 'email' };
+    const stepsFor = (part) => Object.keys(PART).filter((k) => PART[k] === part);
     const toMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
     const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const msText = (v) => (v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(2) + ' s');
@@ -91,12 +95,19 @@ const maintenanceVerdict = (() => {
             const tablets = v.s === 'ok' && kiosk.head !== 'back' ? 'The tablets still work. ' : '';
             v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
         }
-        // A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps
-        // failing, so nothing above shows it. The band then still says that it is down (o.kioskQuiet: { id, by, at }).
-        const marked = o && o.kioskQuiet;
-        if (marked && !kiosk && reached && (v.s === 'ok' || v.s === 'meant')) {
-            v.note = 'The kiosk server is still down. ' + (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.';
-            v.sub = v.note + ' ' + v.sub;
+        // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
+        // open }). Closed on purpose stays closed with one line about it; open, it needs a look. The reason no incident
+        // is open: a false alarm mark (o.kioskQuiet: { id, by, at }) or anomaly detection switched off
+        const ks = o && o.kioskServer;
+        if (ks && ks.answers === false && !kiosk && reached && ['ok', 'meant', 'off'].includes(v.s)) {
+            if (v.s === 'meant' || ks.open === false) {
+                v.note = 'The kiosk server is not running now.';
+                v.sub = v.note + ' ' + v.sub;
+            } else {
+                const marked = o.kioskQuiet;
+                const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.' : 'No incident is open for it.';
+                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: (v.s === 'ok' ? 'The tablets still work. ' : '') + why + (o.lastRun ? ' ' + checkedPart(o, now) : ''), dot: 'Needs a look: kiosk server' };
+            }
         }
         v.base = v.s;
         // a check going on never covers a fault or a warning
@@ -123,6 +134,7 @@ const maintenanceVerdict = (() => {
     // the boxes: the ones with steps follow the run, the others the System Health checks (mail there can disagree, so
     // the Email box follows its step only)
     const TONE = { ok: 'ok', warn: 'warn', down: 'fail' };
+    const RANK = { idle: 0, ok: 1, warn: 2, fail: 3 };
     // now: the time to count "today" from (the tests pass a fixed one)
     function nodes(o, checks, now) {
         const health = {};
@@ -132,9 +144,17 @@ const maintenanceVerdict = (() => {
             if (!c) return { s: 'idle', line: 'Not checked', title: '' };
             return { s: TONE[c.status] || 'idle', line: words[c.status] || 'Unknown', title: c.summary || '' };
         };
+        const start = stepOf(o, 'start');
+        // the Admin server box is the worse of its CPU and memory check and step 1, which asks it for the start screen.
+        // Step 1 passed: it answers, and the CPU and memory go to the hover text
+        let admin = fromHealth('server', { ok: 'Running', warn: 'Needs a look', down: 'In trouble' });
+        if (start && (start.state === 'down' || start.state === 'warn')) {
+            const s = start.state === 'down' ? 'fail' : 'warn';
+            if (RANK[s] >= RANK[admin.s]) admin = { s, line: STEP.start[start.state === 'down' ? 'down' : 'look'], title: start.summary || '' };
+        } else if (start && start.state === 'ok' && admin.s !== 'warn' && admin.s !== 'fail') admin = { s: 'ok', line: 'Answering', title: admin.title };
         const out = {
             tablets: fromHealth('tablets', { ok: 'Online', warn: 'None online', down: 'Offline', off: 'Switched off' }),
-            admin: fromHealth('server', { ok: 'Running', warn: 'Needs a look', down: 'In trouble' }),
+            admin,
             ai: fromHealth('ollama', { ok: 'Ready', warn: 'Needs a look', down: 'Not running', off: 'Switched off' }),
             pc: fromHealth('disk', {})
         };
@@ -153,13 +173,15 @@ const maintenanceVerdict = (() => {
             if (st.length && st.every((x) => x.state === 'ok')) return { s: 'ok', line: okLine, title: '' };
             return { s: 'idle', line: 'Not checked', title: '' };
         };
-        out.kiosk = stepBox(['start'], 'Open now');
-        if (out.kiosk.s === 'ok' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, today) : 'Closed by Operating Hours' }; }
-        // the start screen comes from the admin server, but the box is the kiosk server (:3003), so its System Health check
-        // and an open "Kiosk server down" fault turn it red with the same words as the Live twin
-        const kc = health.kiosk;
-        if (out.kiosk.s !== 'fail' && kc && kc.status === 'down') out.kiosk = { s: 'fail', line: 'Not running', title: kc.summary || '' };
-        else if (out.kiosk.s !== 'fail' && o && o.kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
+        // the Kiosk server box (:3003) in layers: its own System Health check, then the closed line of step 1, then an open
+        // "Kiosk server down" fault, with the same words as the Live twin. A check that failed wins over both
+        const kc = health.kiosk, openKnown = !!(start && start.state === 'ok' && start.detail && start.detail.open === true);
+        if (kc && kc.status === 'down') out.kiosk = { s: 'fail', line: 'Not running', title: kc.summary || '' };
+        else if (kc && kc.status === 'ok') out.kiosk = { s: 'ok', line: openKnown ? 'Open now' : 'Running', title: kc.summary || '' };
+        else if (kc && kc.status === 'warn') out.kiosk = { s: 'warn', line: 'Needs a look', title: kc.summary || '' };
+        else out.kiosk = { s: 'idle', line: openKnown ? 'Open now' : 'Not checked', title: '' };
+        if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, today) : 'Closed by Operating Hours' }; }
+        if (out.kiosk.s !== 'fail' && o && o.kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         out.database = stepBox(['db', 'questions', 'save'], 'Running');
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
@@ -215,6 +237,6 @@ const maintenanceVerdict = (() => {
         return 'No open faults on the visitor path.';
     }
 
-    return { STEP, ABOUT, KIOSK_DOWN, verdict, chips, nodes, total, caption, faultsNote, msText, when };
+    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, verdict, chips, nodes, total, caption, faultsNote, msText, when };
 })();
 // <Jun Kai end>

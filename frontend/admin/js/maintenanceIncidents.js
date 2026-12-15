@@ -145,7 +145,7 @@ function miPartOf(inc) {
     const step = miStepOf(inc);
     if (miIsKiosk(inc)) return 'kiosk';
     if (miIsRestart(inc)) return 'admin';
-    if (step) return step === 'start' ? 'kiosk' : step === 'mail' ? 'email' : 'database';
+    if (step) return maintenanceVerdict.PART[step] || 'database';
     if (inc.detector === 'tablets') return 'tablets';
     if (MI_PC.includes(inc.detector)) return 'pc';
     if (inc.detector === 'logs') return 'admin';
@@ -753,7 +753,7 @@ function mtBandExtra(v) {
         const recent = miRecentFalse(), back = recent ? null : miRecentEnd();
         if (recent) {
             text = 'The latest check passed.';
-            // v.note: the kiosk server is still down behind a false alarm, which says more than who marked it
+            // v.note: the newest kiosk server check failed, which says more than who marked it
             if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
         } else if (back) {
             text = 'Everything a visitor needs is working again.';
@@ -774,7 +774,8 @@ function mtBandExtra(v) {
     // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
     const policy = base === 'meant' && !busy ? miPolicyBand(v) : null;
     if (policy) {
-        text = policy.text; sub = policy.sub;
+        // v.note: the kiosk server is not running now, which the policy words do not say
+        text = policy.text; sub = (v.note ? miEsc(v.note) + ' ' : '') + policy.sub;
         miPolicyAutoShow();
         // an open incident has its own link; without one the link opens the policy card
         const link = first ? miShowLink(first, sub) : miPolicyLink(sub);

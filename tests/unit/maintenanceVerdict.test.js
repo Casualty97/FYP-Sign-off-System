@@ -177,6 +177,8 @@ test('the boxes: steps from the run, the rest from System Health, database users
     assert.equal(n.ai.line, 'Switched off');
     assert.equal(n.pc.s, 'warn');
     assert.equal(n.email.s, 'ok');
+    // these checks hold no kiosk server check, so a passed step 1 alone never turns that box green
+    assert.equal(n.kiosk.s, 'idle');
     assert.equal(n.kiosk.line, 'Open now');
     assert.equal(n.database.line, 'Running');
     assert.equal(n.tree.s, 'idle');
@@ -289,34 +291,75 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
     assert.equal(mv.verdict(null, { now: NOW, kiosk: { id: 7 } }).s, 'off');
 });
 
-test('a kiosk server fault that was marked as a false alarm is still named while the path passes', () => {
-    const quiet = { id: 9, by: 'systemadmin', at: new Date(NOW - 600000).toISOString() };
-    const withQuiet = (o, more) => Object.assign(o, { kioskQuiet: quiet }, more);
-    const said = mv.verdict(withQuiet(overview()), { now: NOW });
-    assert.equal(said.s, 'ok');
-    assert.equal(said.pill, 'All working');
-    assert.equal(said.note, 'The kiosk server is still down. systemadmin marked it as a false alarm, so no incident opens.');
-    assert.match(said.sub, /^The kiosk server is still down\. systemadmin marked it as a false alarm, so no incident opens\. Checked /);
-    assert.match(mv.verdict(withQuiet(overview(), { kioskQuiet: { id: 9, by: null, at: null } }), { now: NOW }).sub, /^The kiosk server is still down\. It was marked as a false alarm/);
+// the kiosk server's own state as the status route sends it: the newest kiosk health check and whether the kiosk is open
+const withServer = (o, answers, open, more) => Object.assign(o, { kioskServer: { answers, open } }, more);
+const quiet = { id: 9, by: 'systemadmin', at: new Date(NOW - 600000).toISOString() };
+const openDown = { id: 7, since: new Date(NOW - 600000).toISOString() };
 
-    // nothing quiet: the sentence stays away
-    assert.equal(mv.verdict(overview(), { now: NOW }).note, undefined);
-    assert.equal(mv.verdict(withQuiet(overview(), { kioskQuiet: null }), { now: NOW }).note, undefined);
+test('a kiosk server that does not answer is named even with no open incident: every row of the table', () => {
+    // 1. open, the alarm opened an incident: a fault, as before
+    const r1 = mv.verdict(withServer(overview(), false, true, { kioskDown: openDown }), { now: NOW });
+    assert.equal(r1.s, 'fault');
+    assert.equal(r1.text, mv.KIOSK_DOWN);
+    // 2. open, the incident was marked as a false alarm, still down
+    const r2 = mv.verdict(withServer(overview(), false, true, { kioskQuiet: quiet }), { now: NOW });
+    assert.deepEqual([r2.s, r2.pill, r2.text, r2.dot], ['warn', 'Needs a look', 'The kiosk server is not answering.', 'Needs a look: kiosk server']);
+    assert.match(r2.sub, /^The tablets still work\. systemadmin marked it as a false alarm, so no incident opens\. Checked 2 min ago/);
+    assert.match(mv.verdict(withServer(overview(), false, true, { kioskQuiet: { id: 9, by: null, at: null } }), { now: NOW }).sub, /^The tablets still work\. It was marked as a false alarm, so no incident opens\./);
+    // 3. open, no incident yet: the band says so, and names anomaly detection when it is off
+    const r3 = mv.verdict(withServer(overview(), false, true), { now: NOW });
+    assert.deepEqual([r3.s, r3.pill, r3.text], ['warn', 'Needs a look', 'The kiosk server is not answering.']);
+    assert.match(r3.sub, /^The tablets still work\. No incident is open for it\. Checked /);
+    assert.match(mv.verdict(withServer(overview({ alarms: 'detection-off' }), false, true), { now: NOW }).sub, /^The tablets still work\. Anomaly detection is off, so no incident opens\./);
+    // the path alarm is not the alarm of the kiosk server, so its switch is not named as the reason
+    assert.doesNotMatch(mv.verdict(withServer(overview({ alarms: 'detector-off' }), false, true), { now: NOW }).sub, /Visitor path check alarm/);
+    // 4. closed by a policy with the alarm muted: still closed on purpose, with one line about the kiosk server
+    const r4 = mv.verdict(withServer(overview({ steps: closedSteps(null) }), false, false), { now: NOW });
+    assert.deepEqual([r4.s, r4.pill], ['meant', 'Closed']);
+    assert.equal(r4.note, 'The kiosk server is not running now.');
+    assert.match(r4.sub, /^The kiosk server is not running now\. Visitors see the closed screen\./);
+    // 5 and 6. closed with an open incident (quiet hours off, or Close kiosk in Manual mode): a fault, as before
+    const r5 = mv.verdict(withServer(overview({ steps: closedSteps(null) }), false, false, { kioskDown: openDown }), { now: NOW });
+    assert.equal(r5.s, 'fault');
+    assert.equal(r5.text, mv.KIOSK_DOWN);
+    // the Kiosk server box is red in every row
+    const health = [{ key: 'kiosk', status: 'down', summary: 'No answer on port 3003' }];
+    assert.equal(mv.nodes(withServer(overview(), false, true, { kioskQuiet: quiet }), health, NOW).kiosk.line, 'Not running');
+    assert.equal(mv.nodes(withServer(overview({ steps: closedSteps(null) }), false, false), health, NOW).kiosk.line, 'Not running');
+    assert.equal(mv.nodes(withServer(overview(), false, true, { kioskDown: openDown }), [{ key: 'kiosk', status: 'ok' }], NOW).kiosk.line, 'Fault open');
+});
 
-    // an open incident, a path fault and a page that could not reach the server say their own thing
-    const open = mv.verdict(withQuiet(overview(), { kioskDown: { id: 10, since: quiet.at } }), { now: NOW });
-    assert.equal(open.s, 'fault');
-    assert.equal(open.note, undefined);
-    const dbDown = mv.verdict(withQuiet(overview({ state: 'down', steps: withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }) })), { now: NOW });
-    assert.equal(dbDown.note, undefined);
-    assert.doesNotMatch(dbDown.sub, /kiosk server is still down/);
-    assert.equal(mv.verdict(withQuiet(overview()), { now: NOW, failed: true }).note, undefined);
+test('when the kiosk server answers nothing changes, and an old false alarm mark adds no note', () => {
+    for (const answers of [true, null]) {
+        const v = mv.verdict(withServer(overview(), answers, true, { kioskQuiet: quiet }), { now: NOW });
+        assert.deepEqual([v.s, v.pill, v.note], ['ok', 'All working', undefined], 'answers ' + answers);
+        assert.doesNotMatch(v.sub, /kiosk server/, 'answers ' + answers);
+        const closed = mv.verdict(withServer(overview({ steps: closedSteps(null) }), answers, false, { kioskQuiet: quiet }), { now: NOW });
+        assert.deepEqual([closed.s, closed.note], ['meant', undefined], 'closed, answers ' + answers);
+        assert.doesNotMatch(closed.sub, /kiosk server/, 'closed, answers ' + answers);
+    }
+    // a status without the field (an older server) reads the same
+    const old = mv.verdict(Object.assign(overview(), { kioskQuiet: quiet }), { now: NOW });
+    assert.deepEqual([old.s, old.note], ['ok', undefined]);
+    assert.doesNotMatch(old.sub, /still down/);
+});
 
-    // a check going on keeps the note for the page, the line itself says that the check runs
-    const checking = mv.verdict(withQuiet(overview()), { now: NOW, checking: true });
-    assert.equal(checking.s, 'checking');
-    assert.equal(checking.base, 'ok');
-    assert.match(checking.note, /^The kiosk server is still down/);
+test('only a passed path says the tablets work, and a path fault or warning keeps its own words', () => {
+    const unchecked = mv.verdict(withServer(overview({ state: 'unknown', note: 'The visitor path check is not running', run: false }), false, true), { now: NOW });
+    assert.equal(unchecked.s, 'warn');
+    assert.equal(unchecked.text, 'The kiosk server is not answering.');
+    assert.doesNotMatch(unchecked.sub, /tablets/);
+    const dbDown = mv.verdict(withServer(overview({ state: 'down', steps: withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }) }), false, true), { now: NOW });
+    assert.deepEqual([dbDown.s, dbDown.text], ['fault', 'The database does not answer.']);
+    const mail = mv.verdict(withServer(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: login failed' }) }), false, true), { now: NOW });
+    assert.equal(mail.text, 'The mail login fails, so emails to visitors cannot be sent.');
+    assert.equal(mv.verdict(withServer(overview(), false, true), { now: NOW, failed: true }).s, 'off');
+    // a check going on never covers it; a closed kiosk keeps its line for the page
+    assert.equal(mv.verdict(withServer(overview(), false, true), { now: NOW, checking: true }).s, 'warn');
+    const busy = mv.verdict(withServer(overview({ steps: closedSteps(null) }), false, false), { now: NOW, checking: true });
+    assert.deepEqual([busy.s, busy.base, busy.note], ['checking', 'meant', 'The kiosk server is not running now.']);
+    // once the page has read the incidents, its answer wins over the bare mark of the status
+    assert.equal(mv.verdict(withServer(overview(), false, true, { kioskDown: openDown }), { now: NOW, kiosk: null }).s, 'warn');
 });
 
 test('the Kiosk server box follows the kiosk server check, like the Live twin, while the start screen loads', () => {
@@ -327,12 +370,78 @@ test('the Kiosk server box follows the kiosk server check, like the Live twin, w
     // an open "Kiosk server down" fault turns it red too, with the twin's words
     const open = Object.assign(overview(), { kioskDown: { id: 7, since: new Date(NOW - 600000).toISOString() } });
     assert.equal(mv.nodes(open, [{ key: 'kiosk', status: 'ok' }], NOW).kiosk.line, 'Fault open');
-    // a start screen that fails keeps its own words
+    // a start screen that fails is a fault of the admin server; the Kiosk box keeps its own check's words
     const failed = overview({ state: 'down', steps: withStep('start', { state: 'down', ms: null, summary: 'The start screen answered 500' }) });
-    const box = mv.nodes(failed, down, NOW).kiosk;
-    assert.equal(box.s, 'fail');
-    assert.notEqual(box.line, 'Not running');
-    // a running kiosk server leaves the box as the start screen says
+    const n = mv.nodes(failed, down, NOW);
+    assert.deepEqual(n.kiosk, { s: 'fail', line: 'Not running', title: 'No answer on port 3003' });
+    assert.deepEqual(n.admin, { s: 'fail', line: 'No answer', title: 'The start screen answered 500' });
+    // a running kiosk server that is open says so
     assert.equal(mv.nodes(overview(), [{ key: 'kiosk', status: 'ok' }], NOW).kiosk.line, 'Open now');
+});
+
+test('one table says which box each step belongs to', () => {
+    assert.deepEqual(Object.assign({}, mv.PART), { start: 'admin', db: 'database', questions: 'database', save: 'database', mail: 'email' });
+    assert.deepEqual(Object.keys(mv.PART), Object.keys(mv.STEP));
+    assert.deepEqual(mv.stepsFor('admin'), ['start']);
+    assert.deepEqual(mv.stepsFor('database'), ['db', 'questions', 'save']);
+    assert.deepEqual(mv.stepsFor('email'), ['mail']);
+    assert.deepEqual(mv.stepsFor('kiosk'), []);
+});
+
+test('the incident panel sends each step to the same box as the table', () => {
+    // the panel script binds itself to the page only when the page parts are there, so it loads here with none
+    const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+    const ctx = vm.createContext({ document: { getElementById: () => null } });
+    vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
+    const { miPartOf } = vm.runInContext(`${read('maintenanceIncidents.js')}\n({ miPartOf });`, ctx, { filename: 'maintenanceIncidents.js' });
+    assert.equal(miPartOf({ detector: 'path', kind: 'fault', subject: 'start' }), 'admin');
+    for (const key of ['start', 'db', 'questions', 'save', 'mail']) assert.equal(miPartOf({ detector: 'path', kind: 'fault', subject: key }), ctx.maintenanceVerdict.PART[key], key);
+    assert.equal(miPartOf({ detector: 'services', kind: 'down', subject: 'database' }), 'database');
+    assert.equal(miPartOf({ detector: 'services', kind: 'down', subject: 'email' }), 'email');
+    assert.equal(miPartOf({ detector: 'services', kind: 'down', subject: 'kiosk' }), 'kiosk');
+    assert.equal(miPartOf({ detector: 'services', kind: 'restarted', subject: 'server' }), 'admin');
+});
+
+test('a failed step 1 turns the Admin server box red and leaves the Kiosk server box as its own check says', () => {
+    const health = (server = 'ok', kiosk = 'ok') => [
+        { key: 'server', status: server, summary: 'CPU 12%, memory 40%' },
+        { key: 'kiosk', status: kiosk, summary: kiosk === 'down' ? 'No answer on port 3003' : 'Answers on port 3003' }
+    ];
+    const startDown = overview({ state: 'down', steps: withStep('start', { state: 'down', ms: null, summary: 'The start screen did not answer: timeout' }) });
+    let n = mv.nodes(startDown, health(), NOW);
+    assert.deepEqual(n.admin, { s: 'fail', line: 'No answer', title: 'The start screen did not answer: timeout' });
+    assert.deepEqual([n.kiosk.s, n.kiosk.line], ['ok', 'Running']);
+    n = mv.nodes(overview({ state: 'warn', steps: withStep('start', { state: 'warn', summary: 'The certificate failed' }) }), health(), NOW);
+    assert.deepEqual([n.admin.s, n.admin.line], ['warn', 'Certificate failed']);
+    assert.equal(n.kiosk.s, 'ok');
+    // the box is the worse of the CPU and memory check and step 1
+    assert.equal(mv.nodes(overview(), health('down'), NOW).admin.s, 'fail');
+    assert.equal(mv.nodes(overview({ state: 'warn', steps: withStep('start', { state: 'warn', summary: 'x' }) }), health('down'), NOW).admin.s, 'fail');
+    const busy = mv.nodes(startDown, health('warn'), NOW).admin;
+    assert.deepEqual([busy.s, busy.line], ['fail', 'No answer']);
+    // a kiosk server that is down turns only its own box red
+    n = mv.nodes(overview(), health('ok', 'down'), NOW);
+    assert.deepEqual(n.kiosk, { s: 'fail', line: 'Not running', title: 'No answer on port 3003' });
+    assert.equal(n.admin.s, 'ok');
+});
+
+test('the Admin server box says Answering when step 1 passed, with the CPU and memory on hover', () => {
+    assert.deepEqual(mv.nodes(overview(), [{ key: 'server', status: 'ok', summary: 'CPU 12%, memory 40%' }], NOW).admin, { s: 'ok', line: 'Answering', title: 'CPU 12%, memory 40%' });
+    assert.deepEqual(mv.nodes(overview(), [], NOW).admin, { s: 'ok', line: 'Answering', title: '' });
+    // a busy PC keeps its own word, so the amber box says why
+    assert.equal(mv.nodes(overview(), [{ key: 'server', status: 'warn', summary: 'CPU 97%, memory 40%' }], NOW).admin.line, 'Needs a look');
+    // nothing walked yet: the CPU and memory check alone
+    assert.equal(mv.nodes(overview({ run: false }), [{ key: 'server', status: 'ok', summary: 'CPU 12%, memory 40%' }], NOW).admin.line, 'Running');
+});
+
+test('the closed line stays on the Kiosk server box, under its own check and its own incident', () => {
+    const closed = () => overview({ steps: closedSteps(new Date(NOW + 2 * 3600000).toISOString()) });
+    const k = mv.nodes(closed(), [{ key: 'kiosk', status: 'ok' }], NOW).kiosk;
+    assert.equal(k.s, 'closed');
+    assert.match(k.line, /^Opens \d/);
+    assert.equal(mv.nodes(closed(), [{ key: 'kiosk', status: 'down', summary: 'No answer on port 3003' }], NOW).kiosk.line, 'Not running');
+    assert.equal(mv.nodes(Object.assign(closed(), { kioskDown: openDown }), [{ key: 'kiosk', status: 'ok' }], NOW).kiosk.line, 'Fault open');
+    // the closed screen loaded, so the admin server answered
+    assert.equal(mv.nodes(closed(), [{ key: 'kiosk', status: 'ok' }], NOW).admin.line, 'Answering');
 });
 // <Jun Kai end>
