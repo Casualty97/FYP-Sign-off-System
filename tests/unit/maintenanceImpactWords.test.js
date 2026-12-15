@@ -37,6 +37,19 @@ test('the counts are worded with what happened to each sign off', () => {
     assert.deepEqual(out.soft, []);
 });
 
+test('a reopened incident is worded from its reopening', () => {
+    const reopenedAt = new Date(T).toISOString();
+    const counts = { received: 3, saved: 3, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null };
+    assert.equal(words.during(base({ reopenedAt, during: counts }), ctx).lead, '3 of 3 sign offs sent from its reopening at 16:10 to its end were saved.');
+    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'No visitor sent a sign off since it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'No visitor sent a sign off in the first day after it reopened at 16:10.');
+});
+
+test('a slowest time with a stage missing is worded as "at least"', () => {
+    const out = words.during(base({ during: { received: 1, saved: 1, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: 3030, slowestAtLeast: true } }), ctx);
+    assert.equal(out.lines[0], 'The slowest saved sign off took at least 3.0 s on the server (one of its steps was not timed).');
+});
+
 test('a read cut at its row limit says "at least", and a day long incident says only its first day counts', () => {
     const out = words.during(base({ cut: true, journeysCut: true, during: { received: 2000, saved: 2000, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: 100 } }), ctx);
     assert.match(out.lead, /^At least 2000 of 2000 sign offs sent in the first day of this incident were saved\.$/);
@@ -58,6 +71,34 @@ test('parts that are not recorded say so instead of showing zero', () => {
     assert.match(words.during(base({ visitors: 'unread', during: null }), ctx).lead, /could not be read/);
     assert.match(words.during(null, ctx).lead, /could not be read/);
     assert.equal(words.during(base(), { ...ctx, test: true }), null);
+});
+
+test('a kiosk server incident words its proof by the kiosk server or a wall screen, and the tablets apart', () => {
+    const counts = { received: 3, saved: 2, limit: 0, failed: 1, emailsSent: 0, emailsFailed: 0, slowestMs: null };
+    const out = words.during(base({ server: 'kiosk', tabletsSaved: 2, during: counts }), ctx);
+    assert.ok(out.lines.includes('The tablets kept working: 2 sign offs were saved through the main server, which does not need the kiosk server.'));
+    const after = (firstSignOff) => ({ end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: false, failedBefore: 0, signOffsKnown: true, firstSignOff, firstPassedCheck: null });
+    assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after({ at: new Date(T + 4 * MIN).toISOString(), afterMs: 4 * MIN, email: 'sent', via: 'wall' }) }), ctx),
+        ['A visitor\'s leaf reached a wall screen 4 min after it ended (16:14). The wall screens load their leaves from the kiosk server.']);
+    assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after({ at: new Date(T + 9 * MIN).toISOString(), afterMs: 9 * MIN, email: null, via: 'kiosk' }) }), ctx),
+        ['The first sign off through the kiosk server was saved 9 min after it ended (16:19).']);
+    assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after(null) }), ctx),
+        ['No sign off went through the kiosk server or reached a wall screen in the hour after it ended.']);
+});
+
+test('sign offs that could not be recorded are said so, with no number', () => {
+    const db = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null }), ctx);
+    assert.equal(db.lead, 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.');
+    assert.ok(!/\d/.test(db.lead));
+    assert.deepEqual(db.soft, []);
+    const off = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'off', during: null }), ctx);
+    assert.equal(off.lead, 'Sign offs are not being recorded, because sign off timing is switched off (SIGNOFF_TRACE). What visitors met is not known.');
+    // the first sign off after a database outage is still the proof that it works again
+    const after = { end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: false, failedBefore: 0, signOffsKnown: true,
+        firstSignOff: { at: new Date(T + 5 * MIN).toISOString(), afterMs: 5 * MIN, email: null }, firstPassedCheck: null };
+    assert.deepEqual(words.recovery(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null, after }), ctx),
+        ['The first visitor sign off was saved 5 min after it ended (16:15).']);
+    assert.deepEqual(words.recovery(base({ after: { ...after, signOffsKnown: false, firstSignOff: null, failedBefore: null } }), ctx), []);
 });
 
 test('the proof after the end names the first saved sign off, its email and the first passed path check', () => {

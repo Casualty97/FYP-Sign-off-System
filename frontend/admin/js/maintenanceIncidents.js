@@ -162,7 +162,8 @@ function miFixName(data) {
 // the checks after a fix, from its 'fix-verified' event, shaped like the server's fixCheck() (fixes.js)
 function miCheckOf(ev) {
     const v = (ev && ev.detail) || {};
-    return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: ev.at };
+    const path = v.path && typeof v.path === 'object' ? { ok: v.path.ok === true, reason: v.path.reason ? String(v.path.reason) : null } : null;
+    return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, level: maintenanceVerdict.fixLevel(v), path, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: ev.at };
 }
 
 // the fix of an incident and how far it is. The story knows more; the list row is enough until the story loads.
@@ -246,7 +247,7 @@ function miFixResult(inc, data) {
     if (fix.state === 'running') return fix.label + ' is running';
     if (fix.test) return 'Test: nothing was started';
     if (fix.dryRun) return 'Dry run: nothing was started';
-    const checked = fix.state === 'started' && fix.check && fix.check.state !== 'checking' ? (fix.check.state === 'verified' ? ' (its checks passed)' : ' (its checks failed)') : '';
+    const checked = fix.state === 'started' && fix.check && fix.check.state !== 'checking' ? (fix.check.state === 'verified' ? ' (its checks passed, level ' + maintenanceVerdict.fixLevel(fix.check) + ' of 5)' : ' (its checks failed)') : '';
     return (fix.state === 'failed' ? 'Fix did not work: ' : 'Fix ran: ') + fix.label + (fix.automatic ? ', ran by itself' : fix.by ? ', approved by ' + fix.by : '') + checked;
 }
 
@@ -394,15 +395,15 @@ function miFixHtml(inc, data) {
     if (check && check.state === 'not-verified' && !done) {
         const steps = miStepsOf(data, true);
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
-        const what = check.service ? 'The kiosk server answers, but the wall screen does not load.' : 'The kiosk server still does not answer.';
+        const what = check.service ? 'The kiosk server answers, but the wall page or its data does not load from it.' : 'The kiosk server still does not answer.';
         return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '. ' + what + '</p>' +
             (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
     }
     if (check && check.state === 'checking') {
-        return '<div class="mt-do">' + badge() + '<p>' + name + ' started. Checking that the wall screen loads again, about a minute.</p><div class="mt-bar"><u></u></div></div>';
+        return '<div class="mt-do">' + badge() + '<p>' + name + miEsc(' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, about a minute.') + '</p><div class="mt-bar"><u></u></div></div>';
     }
     if (fix && fix.state === 'started') {
-        const passed = check && check.state === 'verified' ? ' The wall screen loaded in all ' + check.rounds + ' checks after it.' : '';
+        const passed = check && check.state === 'verified' ? ' Checked after it: ' + miEsc(maintenanceVerdict.fixProof(check)) : '';
         let text;
         if (fix.test) text = '<p><b>Test: nothing was started.</b> On a real incident ' + miEsc(miLower(fix.label)) + ' would run now.</p>';
         else if (fix.dryRun) text = '<p><b>Dry run: nothing was started.</b> This PC only writes down what it would run by itself.</p>';
@@ -720,14 +721,14 @@ function miFixStage(inc) {
 
 // what the checks after a started fix found (verifyFix.js): still checking, passed, or which part is still broken. The
 // fourth item names the band's headline when the kiosk server answers again: 'back' (the checks passed, the incident
-// waits for the health checks to close it) or 'wall' (the server answers, the wall screen still does not load).
+// waits for the health checks to close it) or 'wall' (the server answers, the wall page or its data still does not load).
 function miCheckStage(fix, pill) {
     const check = fix.check;
     if (!check) return [fix.label + ' finished. The next checks show whether it worked.', pill, true];
-    if (check.state === 'checking') return [fix.label + ' started. Checking that the wall screen loads again, about a minute.', pill, true];
-    if (check.state === 'verified') return [fix.label + ' worked: the kiosk server answers and the wall screen loads again (checked ' + check.rounds + ' times).', 'Fixed', true, 'back'];
+    if (check.state === 'checking') return [fix.label + ' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, about a minute.', pill, true];
+    if (check.state === 'verified') return [fix.label + ' worked: ' + maintenanceVerdict.fixProof(check), 'Fixed', true, 'back'];
     if (!check.service) return [fix.label + ' started, but the kiosk server still does not answer. This one needs a person.', '', false];
-    return [fix.label + ' started and the kiosk server answers, but the wall screen does not load. This one needs a person.', '', false, 'wall'];
+    return [fix.label + ' started and the kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];
 }
 
 // The open "Kiosk server down" incident (never a test one), for the verdict of the band and the header button. The
@@ -1021,9 +1022,8 @@ function miFileSteps(inc, data) {
                 out.push(['is-bad', ev.at, 'Stopped trying to ' + fixName + ' by itself after ' + (Number(d.tries) || 2) + ' tries that did not fix it. A System Admin has to take over.']);
                 break;
             case 'fix-verified': {
-                const rounds = Array.isArray(d.rounds) ? d.rounds.length : 0;
-                out.push([d.ok ? '' : 'is-bad', ev.at, d.ok ? 'The checks after the fix passed: the wall screen loads again (' + rounds + ' of ' + (Number(d.wanted) || rounds) + ' rounds)'
-                    : d.service ? 'The checks after the fix failed: the kiosk server answers, but the wall screen does not load'
+                out.push([d.ok ? '' : 'is-bad', ev.at, d.ok ? 'The checks after the fix passed: ' + maintenanceVerdict.fixProof(miCheckOf(ev))
+                    : d.service ? 'The checks after the fix failed: the kiosk server answers, but the wall page or its data does not load from it'
                         : 'The checks after the fix failed: the kiosk server does not answer']);
                 break;
             }
@@ -1104,6 +1104,14 @@ function miFileImpact(extra, inc) {
     return wrap('<p><b>' + miEsc(r.lead) + '</b></p>' + r.lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') + r.soft.map((l) => '<p class="mt-soft">' + miEsc(l) + '</p>').join(''));
 }
 
+// the level of proof the checks after a fix reached, under "How it ended"
+function miFileFixProof(fix) {
+    const check = fix && fix.state === 'started' ? fix.check : null;
+    if (!check || check.state !== 'verified') return '';
+    const text = maintenanceVerdict.fixProof(check);
+    return '<h5>Proof from the checks after the fix</h5><p>' + miEsc(text.charAt(0).toUpperCase() + text.slice(1)) + '</p>';
+}
+
 // the proof from visitors under "How it ended"
 function miFileProof(extra, inc) {
     const lines = extra.file ? maintenanceImpact.recovery(extra.file.impact || null, miImpactCtx(inc)) : [];
@@ -1158,7 +1166,7 @@ function miPaintFile() {
     const did = '<section class="mt-fsec"><h4><i>3</i>What the kiosk did</h4>' + (steps.length
         ? '<ul class="mt-log is-steps">' + steps.map(([cls, at, text]) => '<li' + (cls ? ' class="' + cls + '"' : '') + '><i></i><time>' + miEsc(miClock(at)) + '</time><span>' + miT(text) + '</span></li>').join('') + '</ul>'
         : '<p class="mt-soft">' + (data ? 'Nothing is written down for this incident.' : 'Reading what the kiosk did.') + '</p>') + '</section>';
-    const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileProof(extra, inc) + '</section>';
+    const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileFixProof(fix) + miFileProof(extra, inc) + '</section>';
     // the receipt was counted while the incident was open: read it once more for the proof after the end
     if (extra.file && extra.file.impact && extra.file.impact.open && miDone(inc) && !extra.again) {
         extra.again = true;

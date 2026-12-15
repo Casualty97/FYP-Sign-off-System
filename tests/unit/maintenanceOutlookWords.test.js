@@ -1,0 +1,60 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the words of the outlook rows in the Predicted box (frontend/admin/js/maintenanceTimeline.js):
+// the sign offs of this hour are worded as sign offs that were recorded, never as visitors a stop would turn away,
+// and the answer time range is only called more than the usual range when its replay beat the hour before.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTimeline.js'), 'utf8');
+const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '' };
+const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService });`, box, { filename: 'maintenanceTimeline.js' });
+const text = (row) => `${row.name} ${row.value} ${row.more}`;
+
+test('sign offs at this hour: counts recorded sign offs and never says what a stop would cost', () => {
+    const busy = words.mtlVisitors({ state: 'ready', hour: 10, usual: 4, low: 2, high: 6, busiestHour: 14, busiestUsual: 7 });
+    assert.equal(busy.name, 'Sign offs at this hour');
+    assert.equal(busy.value, 'about 4');
+    assert.match(busy.more, /About 4 sign offs were recorded from 10 to 11 am on past days with sign offs \(2 to 6\)\./);
+    assert.match(busy.more, /Busiest: 2 to 3 pm\./);
+    const one = words.mtlVisitors({ state: 'ready', hour: 10, usual: 1, low: 1, high: 1 });
+    assert.match(one.more, /About 1 sign off was recorded from 10 to 11 am on past days with sign offs\./);
+    const quiet = words.mtlVisitors({ state: 'ready', hour: 3, usual: 0, low: 0, high: 0 });
+    assert.equal(quiet.value, 'none usually');
+    assert.match(quiet.more, /Usually no sign off was recorded from 3 to 4 am on past days with sign offs\./);
+    const learning = words.mtlVisitors({ state: 'learning', needDays: 5, need: 30, days: 2, n: 7 });
+    assert.equal(learning.value, 'not ready yet');
+    for (const row of [busy, one, quiet, learning]) {
+        assert.ok(!/visitor|turn|stop|quiet time/i.test(text(row)), text(row));
+    }
+});
+
+const check = (over) => ({ hours: 168, low: 10, usual: 14, high: 18, held: 140, tried: 160, compared: 159, usualMiss: 2, lastMiss: 3, beats: true, ...over });
+
+test('answer times: each check says how often its own range held', () => {
+    const row = words.mtlService({ state: 'ready', days: 7, needHours: 48, checks: { database: check(), kiosk: check({ low: 5, high: 30, held: 150, tried: 160 }) } });
+    assert.match(row.more, /Database: the range held for 140 of 160 hours, and /);
+    assert.match(row.more, /Kiosk server: the range held for 150 of 160 hours, and /);
+    assert.ok(!/held for 290/.test(row.more), 'the two checks are not added up');
+    const fresh = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ held: 0, tried: 0, compared: 0, beats: false, usualMiss: null, lastMiss: null }), kiosk: check() } });
+    assert.match(fresh.more, /Database: no hour could be replayed yet\./);
+});
+
+test('answer times: a range is only a forecast when its middle guessed closer than the hour before', () => {
+    const beat = words.mtlService({ state: 'ready', days: 7, checks: { database: check(), kiosk: check() } });
+    assert.equal(beat.value, 'usually under 18 ms');
+    assert.match(beat.more, /Database: the range held for 140 of 160 hours, and its middle guessed each hour closer than the hour before it \(off by 2 ms against 3 ms\)\./);
+    assert.ok(!/not a forecast/.test(beat.more));
+    const lost = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ beats: false, usualMiss: 4, lastMiss: 3 }), kiosk: check() } });
+    assert.equal(lost.value, 'usual range under 18 ms');
+    assert.match(lost.more, /This is the usual range, not a forecast\./);
+    assert.match(lost.more, /Database: the range held for 140 of 160 hours, but the hour before guessed each hour as well or better \(off by 3 ms against 4 ms\)\./);
+    const none = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ compared: 0, beats: false, usualMiss: null, lastMiss: null }), kiosk: check() } });
+    assert.equal(none.value, 'usual range under 18 ms');
+    assert.match(none.more, /Database: the range held for 140 of 160 hours, but no hour could be compared with the hour before yet\./);
+});
+// <Jun Kai end>

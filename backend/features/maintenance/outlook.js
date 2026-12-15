@@ -4,12 +4,14 @@
 //             whether that time is rising. "Rising" is said only when a straight line through the daily medians
 //             would have guessed each past day better than the plain median of the days before it (a replay over
 //             the history), and its slowest likely growth is still above zero.
-//   visitors  how many sign offs usually arrive at this hour (feedback.created_at), on the days that had any. It is
-//             the number of visitors a stopped kiosk would turn away in the next hour.
+//   visitors  how many sign offs were usually recorded at this hour (feedback.created_at), on the days that had any.
+//             It counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
+//             number of visitors a stop would turn away.
 //   service   the usual answer time of the database and the wall page checks (health_check_results): the range 8 in
-//             10 hourly medians of the past 7 days fell in. A replay over the 14 days showed that the same hour of
-//             the past days guesses no better than all hours together, so the range is the forecast, and the page
-//             says how often that range held for the hours of the past 7 days.
+//             10 hourly medians of the past 7 days fell in. For each check a replay over the past 7 days says how
+//             often the range of the 7 days before an hour held for that hour, and whether the middle of that range
+//             guessed the hour closer than the simplest guess, the hour before it. Only a check whose middle beat
+//             that guess lets the page call the range a forecast; otherwise it is only the usual range.
 // Every part says how much history it has and says "not ready" below its minimum, so no number is made up from a
 // few points. Statistics only, no AI. The pure functions are unit-tested in tests/unit/maintenanceOutlook.test.js.
 // <Jun Kai start>
@@ -140,8 +142,9 @@ function visitorOutlook(times, now) {
 }
 
 // rows: the database and wall page check times of the past 14 days -> for each check the 10th, 50th and 90th
-// percentile of the hourly medians of the past 7 days, and how many of those 7 days' hours fell inside the range of
-// the 7 days before each of them (held of tried)
+// percentile of the hourly medians of the past 7 days, and a replay over those 7 days' hours: how many fell inside the
+// range of the 7 days before each of them (held of tried), and whether the middle of that range guessed them closer
+// than the hour before each of them did (the mean miss of both, and beats)
 function serviceOutlook(rows, now) {
     const hours = new Map(SERVICES.map((key) => [key, new Map()]));
     for (const r of Array.isArray(rows) ? rows : []) {
@@ -156,8 +159,6 @@ function serviceOutlook(rows, now) {
     const from = Math.floor(now / HOUR_MS) - SERVICE_DAYS * 24;
     const checks = {};
     let ready = true;
-    let held = 0;
-    let tried = 0;
     for (const [key, byHour] of hours) {
         const medians = new Map(Array.from(byHour, ([h, list]) => [h, median(list)]));
         const recent = asc(Array.from(medians).filter(([h]) => h > from).map(([, v]) => v));
@@ -166,16 +167,28 @@ function serviceOutlook(rows, now) {
             ready = false;
             continue;
         }
-        checks[key] = { hours: recent.length, low: pct(recent, 0.1), usual: pct(recent, 0.5), high: pct(recent, 0.9) };
+        let held = 0;
+        let tried = 0;
+        let compared = 0;
+        let usualOff = 0;
+        let lastOff = 0;
         for (const [h, v] of medians) {
             if (h <= from) continue;
             const before = asc(Array.from(medians).filter(([g]) => g < h && g >= h - SERVICE_DAYS * 24).map(([, w]) => w));
             if (before.length < MIN_SERVICE_HOURS) continue;
             tried++;
             if (v >= pct(before, 0.1) && v <= pct(before, 0.9)) held++;
+            // the simplest guess for an hour is the hour before it, so the range's middle has to beat that
+            if (!medians.has(h - 1)) continue;
+            compared++;
+            usualOff += Math.abs(v - pct(before, 0.5));
+            lastOff += Math.abs(v - medians.get(h - 1));
         }
+        const mean = (sum) => (compared ? Math.round((sum / compared) * 10) / 10 : null);
+        checks[key] = { hours: recent.length, low: pct(recent, 0.1), usual: pct(recent, 0.5), high: pct(recent, 0.9),
+            held, tried, compared, usualMiss: mean(usualOff), lastMiss: mean(lastOff), beats: compared > 0 && usualOff < lastOff };
     }
-    return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, days: SERVICE_DAYS, checks, held, tried };
+    return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, days: SERVICE_DAYS, checks };
 }
 
 const query = async (sql, params) => (await require('../../core/db').sidePool('outlook', 1).promise().query(sql, params))[0];

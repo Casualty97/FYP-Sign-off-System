@@ -395,6 +395,29 @@ test('after a good start the checks run once and their outcome goes on the timel
     assert.deepEqual(s.calls.audits.map((a) => a.action), ['AIOPS_INCIDENT_FIX', 'AIOPS_INCIDENT_FIX_VERIFIED']);
 });
 
+test('a second fix is refused while the checks after the first one still run, and no action is called', async () => {
+    const v = fakeVerifier({ action: true, service: true, wall: true, ok: true, rounds: [{}, {}, {}], wanted: 3 });
+    const s = setup({ conf: { fixes: { 'start-kiosk': 'auto' } }, verifiers: { 'start-kiosk': v.verifier } });
+    const id = await s.store.insert(kioskDown());
+    await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+    await flush();
+    s.settle({ success: true, message: 'Server started successfully' });
+    await flush(); await flush();
+    assert.equal(s.fixer.isVerifying(id), true);
+    assert.equal(s.fixer.isRunning(id), false, 'the start itself has finished, only the checks run');
+    await assert.rejects(s.fixer.run(id, 'start-kiosk', 'systemadmin'), (error) => error.status === 409 && error.message === 'A fix is still being checked');
+    s.advance(60 * MINUTE);
+    assert.equal(await s.fixer.sweep(), 0, 'the automatic sweep does not start it either');
+    assert.equal(s.calls.start, 1, 'no second start');
+    assert.deepEqual(await s.types(id), ['fix', 'fix-done']);
+    v.finish();
+    await flush(); await flush();
+    assert.equal(s.fixer.isVerifying(id), false);
+    await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+    await flush(); await flush();
+    assert.equal(s.calls.start, 2, 'once the checks are done an approval starts it again');
+});
+
 test('failed checks are recorded as not verified', async () => {
     const v = fakeVerifier({ action: true, service: true, wall: false, ok: false, rounds: [{}], wanted: 3 });
     const s = setup({ verifiers: { 'start-kiosk': v.verifier } });
@@ -440,9 +463,18 @@ test('the check state: checking, verified or not verified, and nothing once the 
     const bad = { type: 'fix-verified', at: at(2), detail: { ok: false, action: true, service: false, wall: false, rounds: [{}], wanted: 3 } };
     assert.deepEqual(fixes.fixCheck(done, null, true), { state: 'checking' });
     assert.equal(fixes.fixCheck(done, null), null, 'no checks ran');
-    assert.deepEqual(fixes.fixCheck(done, good), { state: 'verified', action: true, service: true, wall: true, rounds: 3, wanted: 3, at: at(2) });
+    assert.deepEqual(fixes.fixCheck(done, good), { state: 'verified', action: true, service: true, wall: true, level: 3, path: null, rounds: 3, wanted: 3, at: at(2) },
+        'a record from before the levels gets the level its outcomes reached');
     assert.equal(fixes.fixCheck(done, bad).state, 'not-verified');
     assert.equal(fixes.fixCheck(done, bad).service, false);
+    assert.equal(fixes.fixCheck(done, bad).level, 1);
+    const signedOff = { type: 'fix-verified', at: at(2), detail: { ...good.detail, submission: true, level: 4, path: { at: at(2), ok: true, steps: { start: 'ok', db: 'ok', questions: 'ok', save: 'ok' }, reason: null } } };
+    assert.deepEqual(fixes.fixCheck(done, signedOff), { state: 'verified', action: true, service: true, wall: true, level: 4, path: { ok: true, reason: null }, rounds: 3, wanted: 3, at: at(2) });
+    const noSignOff = { type: 'fix-verified', at: at(2), detail: { ...good.detail, level: 3, path: { at: at(2), ok: false, steps: { save: 'down' }, reason: 'Saving a sign off: A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT' } } };
+    assert.deepEqual(fixes.fixCheck(done, noSignOff).path, { ok: false, reason: 'Saving a sign off: A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT' });
+    assert.equal(fixes.fixCheck(done, noSignOff).state, 'verified', 'a failed test sign off does not undo the kiosk fix');
+    const odd = { type: 'fix-verified', at: at(2), detail: { ...good.detail, level: 9 } };
+    assert.equal(fixes.fixCheck(done, odd).level, 3, 'a level the outcomes do not back is not believed');
     assert.equal(fixes.fixCheck({ ...done, at: at(3) }, good), null, 'checks of an earlier run do not count for a new one');
     const status = fixes.fixStatus({ lastFix: { type: 'fix', at: at(0), detail: {} }, lastDone: done, lastVerified: good, nowMs: START + 2 * MINUTE });
     assert.equal(status.state, 'started');

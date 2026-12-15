@@ -33,11 +33,19 @@ const maintenanceImpact = (() => {
     function during(r, ctx) {
         if (ctx.test) return null;
         if (!r) return { lead: 'What visitors met could not be read.', lines: [], soft: [] };
-        const span = r.cut ? 'in the first day of this incident' : r.open ? 'since this incident opened' : 'while this incident was open';
+        // a reopened incident is counted from its reopening only (backend/features/maintenance/impact.js windowOf)
+        const back = r.reopenedAt ? ctx.clock(Date.parse(r.reopenedAt)) : null;
+        const span = back
+            ? (r.cut ? 'in the first day after it reopened at ' + back : r.open ? 'since it reopened at ' + back : 'from its reopening at ' + back + ' to its end')
+            : (r.cut ? 'in the first day of this incident' : r.open ? 'since this incident opened' : 'while this incident was open');
         const out = { lead: '', lines: [], soft: [] };
         if (r.visitors === 'old') out.lead = 'The sign off records of this time are not kept any more. The kiosk keeps them for 30 days.';
         else if (r.visitors === 'before') out.lead = 'No sign off records go back to this time, so what visitors met is not known.';
-        else if (r.visitors !== 'ok' || !r.during) out.lead = 'The sign off records of this time could not be read.';
+        else if (r.visitors === 'unrecorded') {
+            out.lead = r.unrecordedWhy === 'off'
+                ? 'Sign offs are not being recorded, because sign off timing is switched off (SIGNOFF_TRACE). What visitors met is not known.'
+                : 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.';
+        } else if (r.visitors !== 'ok' || !r.during) out.lead = 'The sign off records of this time could not be read.';
         else {
             const d = r.during;
             if (!d.received) {
@@ -48,8 +56,9 @@ const maintenanceImpact = (() => {
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
                 if (d.emailsSent || d.emailsFailed) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + '.');
-                if (Number.isFinite(d.slowestMs)) out.lines.push('The slowest saved sign off took ' + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server.');
+                if (Number.isFinite(d.slowestMs)) out.lines.push('The slowest saved sign off took ' + (d.slowestAtLeast ? 'at least ' : '') + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server' + (d.slowestAtLeast ? ' (one of its steps was not timed)' : '') + '.');
             }
+            if (r.server === 'kiosk' && r.tabletsSaved) out.lines.push('The tablets kept working: ' + plural(r.tabletsSaved, 'sign off') + (r.tabletsSaved === 1 ? ' was' : ' were') + ' saved through the main server, which does not need the kiosk server.');
         }
         out.lines.push(opening(r.opening, ctx));
         if (r.cut) out.soft.push('This incident lasted longer than a day, so only its first day is counted.');
@@ -65,7 +74,16 @@ const maintenanceImpact = (() => {
         // closed less than a minute ago: "in the 0 s after it ended" would read oddly
         const fresh = a.lookedMs < 60000;
         const after = (x) => ctx.short(x.afterMs / 1000) + ' after it ended (' + ctx.clock(Date.parse(x.at)) + ')';
-        if (r.visitors === 'ok') {
+        // the server says whether the hour after was recorded (a database outage can end inside it)
+        const signOffsKnown = a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok';
+        if (signOffsKnown && r.server === 'kiosk') {
+            // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again
+            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '';
+            const f = a.firstSignOff;
+            if (f && f.via === 'wall') out.push('A visitor\'s leaf reached a wall screen ' + after(f) + '. The wall screens load their leaves from the kiosk server.' + failed);
+            else if (f) out.push('The first sign off through the kiosk server was saved ' + after(f) + '.' + failed);
+            else out.push((fresh ? 'No sign off has gone through the kiosk server or reached a wall screen since it ended yet.' : 'No sign off went through the kiosk server or reached a wall screen in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : ''));
+        } else if (signOffsKnown) {
             if (a.firstSignOff) {
                 const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
                 out.push('The first visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : ''));

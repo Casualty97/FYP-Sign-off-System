@@ -454,7 +454,7 @@ function mtlPred(d, now) {
     return card('Disk: not expected to fill within ' + mtlDays(mtlNum(d.aheadDays) || 14), `<p class="mt-range">${far}.</p>` + why);
 }
 
-// ---- the sign off time, visitors an hour and answer time outlook (backend/features/maintenance/outlook.js) ----
+// ---- the sign off time, sign offs at this hour and answer time outlook (backend/features/maintenance/outlook.js) ----
 
 const mtlMs = (v) => (v >= 1000 ? (Math.round(v / 100) / 10) + ' s' : Math.round(v) + ' ms');
 const mtlCount = (n, one, many) => n + ' ' + (n === 1 ? one : many);
@@ -491,20 +491,21 @@ function mtlOutToggle(event) {
     mtPaintAhead(mtl.o);
 }
 
-// what a stop of the kiosk now would cost: how many visitors usually sign off in this hour
+// how many sign offs were usually recorded in this hour. Only what was saved: a quiet hour and a stopped kiosk both
+// save nothing, so it is never worded as visitors a stop would turn away.
 function mtlVisitors(v) {
-    const row = (value, more) => ({ k: 'visitors', icon: 'users', name: 'Visitors now', value, more });
+    const row = (value, more) => ({ k: 'visitors', icon: 'users', name: 'Sign offs at this hour', value, more });
     if (!v || v.state !== 'ready') {
         const days = mtlNum(v && v.days) || 0, n = mtlNum(v && v.n) || 0;
         return row('not ready yet', `<p class="mt-why">Known after ${mtlNum(v && v.needDays) || 5} days and ${mtlNum(v && v.need) || 30} sign offs. ${mtlCount(days, 'day', 'days')} and ${mtlCount(n, 'sign off', 'sign offs')} so far.</p>`);
     }
     const hour = mtClamp(Math.floor(mtlNum(v.hour) || 0), 0, 23), usual = mtlNum(v.usual) || 0, low = mtlNum(v.low) || 0, high = mtlNum(v.high) || 0;
     const range = low !== high ? ` (${low} to ${high})` : '';
-    const now = usual ? `From ${mtlHour(hour)} about ${mtlCount(usual, 'visitor', 'visitors')} usually sign${usual === 1 ? 's' : ''} off${range}, so a stop now would turn ${usual === 1 ? 'that visitor' : 'them'} away.`
-        : `From ${mtlHour(hour)} usually nobody signs off${range}, so now is a quiet time for a stop.`;
+    const now = usual ? `About ${mtlCount(usual, 'sign off was', 'sign offs were')} recorded from ${mtlHour(hour)} on past days with sign offs${range}.`
+        : `Usually no sign off was recorded from ${mtlHour(hour)} on past days with sign offs${range}.`;
     const top = mtlNum(v.busiestHour);
     const busy = top !== null && top !== hour && mtlNum(v.busiestUsual) ? ` Busiest: ${mtlHour(top)}.` : '';
-    return row(usual ? `about ${usual} an hour` : 'quiet hour', `<p class="mt-why">${now}${busy}</p>`);
+    return row(usual ? `about ${usual}` : 'none usually',`<p class="mt-why">${now}${busy}</p>`);
 }
 
 function mtlSignoff(s) {
@@ -536,12 +537,21 @@ function mtlService(s) {
         const have = Math.min(...['database', 'kiosk'].map((k) => mtlNum(s.checks[k] && s.checks[k].hours) || 0));
         return row('not ready yet', `<p class="mt-why">The usual range needs ${need} hours of checks in the past ${mtlDays(days)}. ${have} so far.</p>`);
     }
-    const checks = [s.checks.database, s.checks.kiosk].filter((c) => c && mtlNum(c.high) !== null);
-    const parts = [one('Database', s.checks.database), one('Kiosk server', s.checks.kiosk)].filter(Boolean);
-    if (!parts.length) return null;
-    const top = Math.max(...checks.map((c) => mtlNum(c.high)));
-    const held = mtlNum(s.held), tried = mtlNum(s.tried);
-    const basis = tried ? ` This range held for ${held} of the last ${tried} hours.` : '';
-    return row(`usually under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${basis}</p>`);
+    const named = [['Database', s.checks.database], ['Kiosk server', s.checks.kiosk]].filter(([name, c]) => one(name, c));
+    if (!named.length) return null;
+    const parts = named.map(([name, c]) => one(name, c));
+    const top = Math.max(...named.map(([, c]) => mtlNum(c.high)));
+    // a forecast only when the replay of every check found its middle closer to the past hours than the hour before
+    const forecast = named.every(([, c]) => c.beats === true);
+    const replay = named.map(([name, c]) => {
+        const tried = mtlNum(c.tried) || 0, usual = mtlNum(c.usualMiss), last = mtlNum(c.lastMiss);
+        if (!tried) return ` ${name}: no hour could be replayed yet.`;
+        const vs = c.beats === true ? `, and its middle guessed each hour closer than the hour before it (off by ${mtlMs(usual)} against ${mtlMs(last)})`
+            : mtlNum(c.compared) && usual !== null && last !== null ? `, but the hour before guessed each hour as well or better (off by ${mtlMs(last)} against ${mtlMs(usual)})`
+                : ', but no hour could be compared with the hour before yet';
+        return ` ${name}: the range held for ${mtlNum(c.held) || 0} of ${tried} hours${vs}.`;
+    }).join('');
+    const lead = forecast ? '' : ' This is the usual range, not a forecast.';
+    return row(`${forecast ? 'usually' : 'usual range'} under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${lead}${replay}</p>`);
 }
 // <Jun Kai end>
