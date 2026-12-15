@@ -57,8 +57,24 @@ test('submissions are counted by what happened to them', () => {
         row(T0, 'error'),
         row(T0, 'daily_limit')
     ]);
-    assert.deepEqual(c, { received: 6, saved: 3, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070 });
-    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null });
+    assert.deepEqual(c, { received: 6, saved: 3, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070, slowestAtLeast: false });
+    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false });
+});
+
+test('a saved sign off with a stage time missing only gives "at least" its total', () => {
+    // the visitor left before the reply: the save went through, the reply time is not known
+    const gone = row(T0, 'client_gone', { feedback_id: 9, save_ms: 3000, reply_ms: null });
+    const partial = impact.countJourneys([row(T0, 'saved'), gone]);
+    assert.equal(partial.slowestMs, 3030);
+    assert.equal(partial.slowestAtLeast, true);
+    // a slower complete row wins, and its total is exact
+    const complete = impact.countJourneys([row(T0, 'saved', { save_ms: 4000 }), gone]);
+    assert.equal(complete.slowestMs, 4070);
+    assert.equal(complete.slowestAtLeast, false);
+    // a tie goes to the complete row
+    const tie = impact.countJourneys([gone, row(T0, 'saved', { save_ms: 2960 })]);
+    assert.equal(tie.slowestMs, 3030);
+    assert.equal(tie.slowestAtLeast, false);
 });
 
 test('open and closed time come from the snapshot in force, across midnight in Singapore', () => {

@@ -48,7 +48,7 @@ const maintenanceImpact = (() => {
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
                 if (d.emailsSent || d.emailsFailed) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + '.');
-                if (Number.isFinite(d.slowestMs)) out.lines.push('The slowest saved sign off took ' + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server.');
+                if (Number.isFinite(d.slowestMs)) out.lines.push('The slowest saved sign off took ' + (d.slowestAtLeast ? 'at least ' : '') + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server' + (d.slowestAtLeast ? ' (one of its steps was not timed)' : '') + '.');
             }
         }
         out.lines.push(opening(r.opening, ctx));

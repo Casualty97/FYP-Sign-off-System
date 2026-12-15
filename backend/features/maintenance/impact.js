@@ -23,7 +23,12 @@ const msOf = (v) => {
     const n = new Date(v).getTime();
     return Number.isFinite(n) ? n : null;
 };
-const sum = (...parts) => parts.reduce((s, v) => s + (Number.isFinite(Number(v)) && v !== null ? Number(v) : 0), 0);
+const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+// a sign off's time on the server; partial: a step was not timed (the visitor left before the reply), so ms is a floor
+const totalOf = (r) => {
+    const parts = [r.line_ms, r.gate_ms, r.save_ms, r.reply_ms];
+    return { ms: parts.reduce((s, v) => s + (known(v) ? Number(v) : 0), 0), partial: !parts.every(known) };
+};
 
 // the save went through: saved, or the visitor's screen left after the feedback got its id (as usualTimes.js)
 const savedRow = (r) => r.outcome === 'saved' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
@@ -44,7 +49,7 @@ function windowOf(incident, now = Date.now()) {
 // The submissions received in the stretch: how many were saved, stopped by the daily limit, failed (an error, or the
 // screen left before the save went through), and what happened to their thank you emails
 function countJourneys(rows) {
-    const out = { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null };
+    const out = { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
         out.received += 1;
         if (savedRow(r)) out.saved += 1;
@@ -53,8 +58,12 @@ function countJourneys(rows) {
         if (r.email_state === 'sent') out.emailsSent += 1;
         else if (r.email_state === 'failed') out.emailsFailed += 1;
         if (savedRow(r)) {
-            const total = sum(r.line_ms, r.gate_ms, r.save_ms, r.reply_ms);
-            if (out.slowestMs === null || total > out.slowestMs) out.slowestMs = total;
+            // the slowest is "at least" only when a row with a step missing is still slower than every complete one
+            const total = totalOf(r);
+            if (out.slowestMs === null || total.ms > out.slowestMs || (total.ms === out.slowestMs && !total.partial)) {
+                out.slowestMs = total.ms;
+                out.slowestAtLeast = total.partial;
+            }
         }
     }
     return out;

@@ -37,6 +37,11 @@ test('the counts are worded with what happened to each sign off', () => {
     assert.deepEqual(out.soft, []);
 });
 
+test('a slowest time with a stage missing is worded as "at least"', () => {
+    const out = words.during(base({ during: { received: 1, saved: 1, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: 3030, slowestAtLeast: true } }), ctx);
+    assert.equal(out.lines[0], 'The slowest saved sign off took at least 3.0 s on the server (one of its steps was not timed).');
+});
+
 test('a read cut at its row limit says "at least", and a day long incident says only its first day counts', () => {
     const out = words.during(base({ cut: true, journeysCut: true, during: { received: 2000, saved: 2000, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: 100 } }), ctx);
     assert.match(out.lead, /^At least 2000 of 2000 sign offs sent in the first day of this incident were saved\.$/);
