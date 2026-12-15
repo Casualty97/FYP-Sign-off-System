@@ -130,7 +130,9 @@ require('./core/securityHeaders').apply(app); // <Jun Kai/> security headers on 
 const { rateLimit } = require('express-rate-limit');
 app.use(rateLimit(require('./core/requestLimit').EVERY_REQUEST));
 // <Jun Kai end>
-const PORT = 3003; // <Jun Kai/> this PC only (127.0.0.1 and ::1); visitors use server.js on port 3000
+// <Jun Kai/> this PC only (127.0.0.1 and ::1); visitors use server.js on port 3000. KIOSK_PORT is only set by the
+// load lab (scripts/load-lab.js), which runs its own copy of this server next to the real one
+const PORT = Number(process.env.KIOSK_PORT) || 3003;
 
 // ==================== NETWORK INTERFACE FUNCTIONS ====================
 

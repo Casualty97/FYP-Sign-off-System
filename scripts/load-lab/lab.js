@@ -4,6 +4,7 @@
 // one line per step, when to stop climbing). No database and no server here, so the unit tests can run them.
 // <Jun Kai start>
 const net = require('net');
+const path = require('path');
 
 const REAL_PORTS = [3000, 3003];        // the real admin and kiosk servers
 const REAL_DB = 'dp_kiosk_db';
@@ -15,6 +16,9 @@ const STEPS_QUICK = [1, 2, 4];
 const STEPS_FULL = [1, 2, 4, 8, 16, 32, 40];
 const STOP_FAIL_SHARE = 0.05;            // stop climbing when more than 5% of the sign offs in a step failed
 const STOP_P95_MS = 30000;               // or when the slowest 5% took longer than 30 seconds
+const MIN_P95_SAMPLES = 20;              // below this a "slowest 5%" is just the slowest one or two, so no p95 is given
+const KIOSK_PORT_OFFSET = 3;             // the lab's own kiosk server runs on the lab port + 3, like 3000 and 3003
+const kioskPortOf = (port) => port + KIOSK_PORT_OFFSET;
 
 const isLoopbackHost = (host) => {
     const h = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -24,14 +28,18 @@ const isLoopbackHost = (host) => {
 // Every reason the run must not start. An empty list means it may.
 function refusals({ port, env }) {
     const out = [];
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) out.push(`Port ${port} is not a usable port (1024 to 65535).`);
+    const top = 65535 - KIOSK_PORT_OFFSET;
+    if (!Number.isInteger(port) || port < 1024 || port > top) out.push(`Port ${port} is not a usable port (1024 to ${top}).`);
     if (REAL_PORTS.includes(port)) out.push(`Port ${port} belongs to the real kiosk. Pick another one with --port.`);
+    else if (REAL_PORTS.includes(kioskPortOf(port))) out.push(`With port ${port} the lab's kiosk server would use port ${kioskPortOf(port)}, which belongs to the real kiosk. Pick another one with --port.`);
     const name = String(env.DB_NAME || '');
     if (!name) out.push('DB_NAME is not set. Set it to the test database, for example dp_kiosk_db_citest.');
     else if (name.toLowerCase() === REAL_DB) out.push(`DB_NAME is ${REAL_DB}, the real visitor database. The lab only runs on a test copy.`);
     else if (!LAB_DB.test(name)) out.push(`DB_NAME ${name} does not end in _citest or _loadlab, so it may hold real visitors.`);
     if (!env.DB_USER) out.push('DB_USER is not set.');
-    if (env.DB_PASSWORD === undefined) out.push('DB_PASSWORD is not set (set it to an empty value if the test account has none).');
+    // an empty value is refused too: the server's database module (backend/core/db.js) then falls back to its own
+    // built in password, so the lab would log in with a password nobody gave it
+    if (!env.DB_PASSWORD) out.push('DB_PASSWORD is not set or empty. The lab needs the test account\'s own password.');
     if (env.DB_HOST && !isLoopbackHost(env.DB_HOST)) out.push(`DB_HOST ${env.DB_HOST} is not this PC. The lab only uses a database on this PC.`);
     return out;
 }
@@ -40,9 +48,10 @@ function refusals({ port, env }) {
 // and Node need to run. Mail, automation, the Bluetooth scanner and the sentiment model are all off.
 const PASS_THROUGH = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE',
     'HOME', 'APPDATA', 'LOCALAPPDATA', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS'];
-function serverEnv({ env, port, nodePath, files, secret, key }) {
+function serverEnv({ env, port, kioskPort, nodePath, files, secret, key }) {
     const out = {};
     for (const name of PASS_THROUGH) if (env[name] !== undefined) out[name] = env[name];
+    if (kioskPort !== undefined) out.KIOSK_PORT = String(kioskPort);
     return Object.assign(out, {
         NODE_ENV: 'production',
         NODE_PATH: nodePath,
@@ -66,6 +75,42 @@ function serverEnv({ env, port, nodePath, files, secret, key }) {
     });
 }
 
+// The two servers the lab runs from its copy, as the real kiosk PC runs them: the main server (tablets send their
+// sign offs to it) and the kiosk server (the wall screens get the tree and its live events from it). Each has its
+// own guard marker and samples file, so the CPU of one is never counted as the other's.
+function serverPlan({ copy, port }) {
+    const at = (...parts) => path.join(copy, ...parts);
+    const shared = { mail: at('mail.jsonl'), outbox: at('outbox.jsonl') };
+    return [
+        { name: 'main', script: at('backend', 'server.js'), port, log: at('server.log'),
+            files: { ...shared, marker: at('guard.json'), samples: at('samples.jsonl') } },
+        { name: 'kiosk', script: at('backend', 'kioskServer.js'), port: kioskPortOf(port), log: at('kiosk-server.log'),
+            files: { ...shared, marker: at('kiosk-guard.json'), samples: at('kiosk-samples.jsonl') } },
+    ];
+}
+
+// What the wall watcher knows about each visitor. A visitor is expected before its sign off is sent, because the
+// wall can fetch the new leaf before the sign off's reply reaches the tablet; registered after the reply, that
+// leaf was missed and only found by the wall's 10 second timed check. The leaf time runs from the reply.
+function wallBook() {
+    const visitors = new Map(); // name -> { repliedAt, seenAt }
+    return {
+        expect: (name) => visitors.set(name, {}),
+        forget: (name) => visitors.delete(name),
+        replied: (name, at) => { const v = visitors.get(name); if (v) v.repliedAt = at; },
+        // one fetch of the tree: every expected visitor whose name is in it counts as seen at that time
+        look: (treeText, at) => {
+            for (const [name, v] of visitors) if (v.seenAt === undefined && treeText.includes(name)) v.seenAt = at;
+        },
+        waiting: () => [...visitors.values()].filter((v) => v.seenAt === undefined).length,
+        leafMs: (name) => {
+            const v = visitors.get(name);
+            if (!v || v.repliedAt === undefined || v.seenAt === undefined) return undefined;
+            return Math.max(0, v.seenAt - v.repliedAt); // seen before the reply arrived: on the wall at the same moment
+        },
+    };
+}
+
 // The value below which the given share of the numbers fall (nearest rank), or null without numbers
 function percentile(values, share) {
     const sorted = values.filter(Number.isFinite).slice().sort((a, b) => a - b);
@@ -73,7 +118,11 @@ function percentile(values, share) {
     const rank = Math.min(sorted.length, Math.max(1, Math.ceil(share * sorted.length)));
     return sorted[rank - 1];
 }
-const spread = (values) => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95), max: percentile(values, 1) });
+// n is how many numbers there were; under MIN_P95_SAMPLES the p95 is left out (null) instead of shown as a guess
+const spread = (values) => {
+    const n = values.filter(Number.isFinite).length;
+    return { n, p50: percentile(values, 0.5), p95: n >= MIN_P95_SAMPLES ? percentile(values, 0.95) : null, max: percentile(values, 1) };
+};
 
 // What went wrong with one request, in words an admin knows
 function failureKind(result) {
@@ -130,6 +179,9 @@ function stopReason(step) {
     if (step.failShare > STOP_FAIL_SHARE) return `${Math.round(step.failShare * 100)}% of the sign offs failed (more than ${STOP_FAIL_SHARE * 100}%)`;
     const p95 = step.ms.total.p95;
     if (p95 !== null && p95 > STOP_P95_MS) return `the slowest 5% of sign offs took ${Math.round(p95 / 1000)} s (more than ${STOP_P95_MS / 1000} s)`;
+    // too few sign offs for a p95: the single slowest one decides, which stops the climb sooner, never later
+    const max = step.ms.total.max;
+    if (p95 === null && max !== null && max > STOP_P95_MS) return `the slowest sign off took ${Math.round(max / 1000)} s (more than ${STOP_P95_MS / 1000} s; too few sign offs for a slowest 5%)`;
     return null;
 }
 
@@ -142,9 +194,11 @@ function verdict(steps) {
     const parts = [
         ['waiting for the save line', (s) => s.server.lineMs.p95],
         ['the database save itself', (s) => s.server.saveMs.p95],
-        ['the photo uploads', (s) => (s.ms.photo.p95 || 0) + (s.ms.processed.p95 || 0)],
+        ['the photo uploads', (s) => (s.ms.photo.p95 === null || s.ms.processed.p95 === null ? null : (s.ms.photo.p95 || 0) + (s.ms.processed.p95 || 0))],
     ];
-    const growth = parts.map(([name, get]) => [name, (get(last) || 0) - (get(first) || 0)]).sort((a, b) => b[1] - a[1]);
+    // a part is only compared when both steps had enough sign offs for a slowest 5%
+    const known = (v) => v !== null && v !== undefined;
+    const growth = parts.map(([name, get]) => [name, known(get(last)) && known(get(first)) ? get(last) - get(first) : 0]).sort((a, b) => b[1] - a[1]);
     const lines = [`The most sign offs a minute was ${best.perMinute}, with ${best.tablets} tablet${best.tablets === 1 ? '' : 's'}.`];
     if (steps.length > 1 && growth[0][1] > 0) {
         lines.push(`From ${first.tablets} to ${last.tablets} tablets, ${growth[0][0]} grew the most (slowest 5% up by ${Math.round(growth[0][1])} ms).`);
@@ -153,6 +207,9 @@ function verdict(steps) {
     const save = last.server.saveMs.p50;
     if (save > 0) lines.push(`At ${last.tablets} tablets one save took about ${Math.round(save)} ms, and saves run one after another, so at that load the kiosk could not sign off more than about ${Math.floor(60000 / save)} visitors a minute.`);
     if (last.peak.loopDelayMs >= 200) lines.push(`The server was held up for up to ${Math.round(last.peak.loopDelayMs)} ms at a time at ${last.tablets} tablets, and every other request waits that long.`);
+    if (steps.some((s) => s.ms.total && s.ms.total.p95 === null && s.signedOff)) {
+        lines.push(`A step with fewer than ${MIN_P95_SAMPLES} sign offs has no slowest 5% figure, because one or two slow sign offs would decide it. Send more visitors per tablet (--per-tablet) to get one.`);
+    }
     if (last.failed) lines.push(`At ${last.tablets} tablets ${last.failed} of ${last.visitors} sign offs failed: ${Object.entries(last.failures).map(([k, n]) => `${n} ${k}`).join(', ')}.`);
     return lines.join(' ');
 }
@@ -165,7 +222,7 @@ const splitCopies = (copies, now) => ({
 });
 
 module.exports = {
-    REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
-    isLoopbackHost, refusals, serverEnv, percentile, failureKind, summariseStep, stopReason, verdict, splitCopies,
+    REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MIN_P95_SAMPLES, KIOSK_PORT_OFFSET, kioskPortOf, serverPlan, wallBook, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
+    isLoopbackHost, refusals, serverEnv, percentile, spread, failureKind, summariseStep, stopReason, verdict, splitCopies,
 };
 // <Jun Kai end>

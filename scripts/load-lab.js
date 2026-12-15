@@ -119,11 +119,10 @@ function caller(base, ca) {
     });
 }
 
-// One wall screen, as the real 2D and 3D walls do it: one live events connection, and the leaves fetched again
-// whenever the server says the tree changed. Reports when each waiting visitor's name first shows up.
+// One wall screen, as the real 2D and 3D walls do it: one live events connection to the kiosk server, and the leaves
+// fetched again whenever it says the tree changed. Reports when each expected visitor's name first shows up.
 function wallWatcher(base, ca, call) {
-    const waiting = new Map(); // name -> reply time
-    const seen = new Map();    // name -> ms from the reply to the leaf
+    const book = lab.wallBook();
     let fetching = false;
     let again = false;
     let stream = null;
@@ -134,12 +133,7 @@ function wallWatcher(base, ca, call) {
         do {
             again = false;
             const r = await call('GET', '/api/tree', { raw: true, timeoutMs: 30000 });
-            const now = Date.now();
-            if (r.status === 200) {
-                for (const [name, at] of waiting) {
-                    if (r.text.includes(name)) { seen.set(name, now - at); waiting.delete(name); }
-                }
-            }
+            if (r.status === 200) book.look(r.text, Date.now());
         } while (again && !closed);
         fetching = false;
     };
@@ -153,12 +147,14 @@ function wallWatcher(base, ca, call) {
         });
         stream.on('error', () => { if (!closed) setTimeout(open, 3000); });
     };
-    const fallback = setInterval(() => { if (waiting.size) look(); }, 10000); // the walls' own timed check
+    const fallback = setInterval(() => { if (book.waiting()) look(); }, 10000); // the walls' own timed check
     open();
     return {
-        expect: (name, at) => waiting.set(name, at),
-        leafMs: (name) => seen.get(name),
-        pending: () => waiting.size,
+        expect: book.expect,
+        replied: book.replied,
+        forget: book.forget,
+        leafMs: book.leafMs,
+        pending: book.waiting,
         close: () => { closed = true; clearInterval(fallback); if (stream) stream.destroy(); },
     };
 }
@@ -177,6 +173,7 @@ async function visitor(ctx, { name, email, localAddress, agent }) {
     const processed = await ctx.call('POST', '/api/feedback/save-processed-photo', { localAddress, agent, body: { photo: ctx.photo, userName: name, device: 'kiosk', theme: 'nature' } });
     ms.processed = processed.ms;
     if (processed.status !== 200) return fail('processed photo', processed);
+    ctx.wall.expect(name); // before sending: the wall may fetch the leaf before the reply gets back here
     const submit = await ctx.call('POST', '/api/feedback/submit-feedback', {
         localAddress, agent, body: {
             userData: {
@@ -188,9 +185,12 @@ async function visitor(ctx, { name, email, localAddress, agent }) {
         },
     });
     ms.submit = submit.ms;
-    if (submit.status !== 200 || !submit.json || !submit.json.success) return fail('sign off', submit);
+    if (submit.status !== 200 || !submit.json || !submit.json.success) {
+        ctx.wall.forget(name);
+        return fail('sign off', submit);
+    }
     ms.total = Date.now() - started;
-    ctx.wall.expect(name, Date.now());
+    ctx.wall.replied(name, Date.now());
     return { ok: true, name, ms };
 }
 
@@ -262,11 +262,33 @@ async function waitFor(check, ms, every = 300) {
 }
 
 const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.round(s / 1000)} s` : `${(s / 1000).toFixed(1)} s`);
+// a p95 with too few numbers behind it is not shown: the column says how many there were instead
+const fmtP95 = (spread) => (spread.p95 === null && spread.n ? `n=${spread.n}` : fmt(spread.p95));
+
+// What the result was measured on, so a number can always be traced to the code and the PC that gave it
+async function runHeader(conn) {
+    let commit = null;
+    let changed = null;
+    try {
+        const git = (...a) => require('child_process').execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', windowsHide: true }).trim();
+        commit = git('rev-parse', 'HEAD');
+        changed = git('status', '--porcelain', '--untracked-files=no').length > 0;
+    } catch { /* not a git folder: left empty */ }
+    let mysql = null;
+    try { [[{ v: mysql }]] = await conn.query('SELECT VERSION() AS v'); } catch { /* left empty */ }
+    const cpus = os.cpus();
+    return {
+        commit, uncommittedChanges: changed, node: process.version, os: `${os.type()} ${os.release()} ${os.arch()}`,
+        cpu: cpus.length ? cpus[0].model.trim() : null, cores: cpus.length, memoryGb: Math.round(os.totalmem() / 1073741824), mysql,
+    };
+}
 
 (async () => {
     const env = process.env;
     const problems = lab.refusals({ port, env });
-    if (!problems.length && !(await portFree(port))) problems.push(`Port ${port} is already in use on this PC. Pick another one with --port.`);
+    for (const p of problems.length ? [] : [port, lab.kioskPortOf(port)]) {
+        if (!(await portFree(p))) problems.push(`Port ${p} is already in use on this PC (the lab uses ${port} and ${lab.kioskPortOf(port)}). Pick another one with --port.`);
+    }
     if (!steps.length) problems.push('--steps has no usable number of tablets (1 to 60).');
     if (problems.length) {
         console.error('The load lab did not start:\n- ' + problems.join('\n- '));
@@ -275,10 +297,10 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
 
     const run = `r${crypto.randomBytes(3).toString('hex')}`;
     const prefix = `${lab.NAME_PREFIX} ${run} `;
-    const result = { run, startedAt: new Date().toISOString(), port, database: env.DB_NAME, steps: [], perTablet, notes: [] };
+    const result = { run, startedAt: new Date().toISOString(), port, kioskPort: lab.kioskPortOf(port), database: env.DB_NAME, steps: [], perTablet, notes: [] };
     let conn = null;
     let copy = null;
-    let server = null;
+    const servers = [];
     let wall = null;
     let exitCode = 0;
     try {
@@ -307,39 +329,55 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
         if (!Number(questions)) throw new Error(`${env.DB_NAME} has no active questions, so a sign off cannot be made`);
 
         copy = makeCopy();
-        const files = { marker: path.join(copy, 'guard.json'), samples: path.join(copy, 'samples.jsonl'), mail: path.join(copy, 'mail.jsonl'), outbox: path.join(copy, 'outbox.jsonl') };
-        const logFile = path.join(copy, 'server.log');
-        const log = fs.openSync(logFile, 'a');
-        server = spawn(process.execPath, ['-r', GUARD, path.join(copy, 'backend', 'server.js')], {
-            cwd: copy, stdio: ['ignore', log, log], windowsHide: true,
-            env: lab.serverEnv({ env, port, nodePath: path.join(ROOT, 'node_modules'), files, secret: crypto.randomBytes(32).toString('hex'), key: crypto.randomBytes(32).toString('hex') }),
-        });
-        fs.closeSync(log);
-        let exited = null;
-        server.on('exit', (code) => { exited = code; });
+        // the main server and the kiosk server, both from the copy and both under the guard, with the same random
+        // key and secret (the real two servers share theirs too)
+        const plan = lab.serverPlan({ copy, port });
+        const files = plan[0].files;
+        const kioskFiles = plan[1].files;
+        const secrets = { secret: crypto.randomBytes(32).toString('hex'), key: crypto.randomBytes(32).toString('hex') };
+        for (const one of plan) {
+            const log = fs.openSync(one.log, 'a');
+            const child = spawn(process.execPath, ['-r', GUARD, one.script], {
+                cwd: copy, stdio: ['ignore', log, log], windowsHide: true,
+                env: lab.serverEnv({ env, port, kioskPort: lab.kioskPortOf(port), nodePath: path.join(ROOT, 'node_modules'), files: one.files, ...secrets }),
+            });
+            fs.closeSync(log);
+            const entry = { ...one, child, exited: null };
+            child.on('exit', (code) => { entry.exited = code; });
+            servers.push(entry);
+        }
 
-        const guard = await waitFor(() => readOrNull(files.marker, true), 30000);
-        if (!guard) throw new Error('the lab server did not confirm that mail is recorded and outside connections are blocked');
-        result.guard = { mail: guard.mail, network: guard.network };
+        for (const one of servers) {
+            const guard = await waitFor(() => readOrNull(one.files.marker, true), 30000);
+            if (!guard) throw new Error(`the lab's ${one.name} server did not confirm that mail is recorded and outside connections are blocked`);
+            if (one.name === 'main') result.guard = { mail: guard.mail, network: guard.network };
+        }
 
+        // each server must answer and name the test database itself: its own answer decides, not the settings it got
         const certFile = path.join(copy, 'backend', 'certs', 'selfsigned.pem');
         let ctx = null;
-        const ready = await waitFor(async () => {
-            if (exited !== null) return 'exited';
-            const ca = readOrNull(certFile) || undefined;
-            const base = `${ca ? 'https' : 'http'}://127.0.0.1:${port}`;
-            const call = caller(base, ca);
-            const r = await call('GET', '/api/test-db', { timeoutMs: 3000 });
-            if (r.status !== 200) return null;
-            ctx = { base, ca, call, lib: ca ? https : http, db: r.json && r.json.database };
-            return 'up';
-        }, 90000, 1000);
-        if (ready !== 'up') {
-            const tail = String(readOrNull(logFile) || '').split('\n').slice(-15).join('\n');
-            throw new Error(`the lab server did not start${ready === 'exited' ? ` (it stopped with code ${exited})` : ''}.\n${tail}`);
+        let kioskCall = null;
+        for (const one of servers) {
+            let db = null;
+            const ready = await waitFor(async () => {
+                if (one.exited !== null) return 'exited';
+                const ca = one.name === 'main' ? readOrNull(certFile) || undefined : undefined; // the kiosk server is plain http
+                const base = `${ca ? 'https' : 'http'}://127.0.0.1:${one.port}`;
+                const call = caller(base, ca);
+                const r = await call('GET', '/api/test-db', { timeoutMs: 3000 });
+                if (r.status !== 200) return null;
+                db = r.json && r.json.database;
+                if (one.name === 'main') ctx = { base, ca, call, lib: ca ? https : http };
+                else kioskCall = { base, call };
+                return 'up';
+            }, 90000, 1000);
+            if (ready !== 'up') {
+                const tail = String(readOrNull(one.log) || '').split('\n').slice(-15).join('\n');
+                throw new Error(`the lab's ${one.name} server did not start${ready === 'exited' ? ` (it stopped with code ${one.exited})` : ''}.\n${tail}`);
+            }
+            if (db !== env.DB_NAME) throw new Error(`the lab's ${one.name} server uses the database ${db}, not ${env.DB_NAME}. Stopped before any visitor.`);
         }
-        // the server's own answer decides, not the settings the lab gave it
-        if (ctx.db !== env.DB_NAME) throw new Error(`the lab server uses the database ${ctx.db}, not ${env.DB_NAME}. Stopped before any visitor.`);
+        result.header = await runHeader(conn);
 
         const sharp = require('sharp');
         // the kiosk sends its camera photo as a PNG (frontend/feedback/js/photo.js); a smooth 1280 x 720 PNG is about as big
@@ -357,12 +395,14 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
             pledge: preset ? { text: preset.text, topic: preset.topic } : { text: 'I pledge to save energy', topic: 'sustainable-living' },
             answers,
         });
-        ctx.wall = wall = wallWatcher(ctx.base, ctx.ca, ctx.call);
-        await sleep(5000); // the wall connects and the server finishes its start up work before the first visitor
+        // the wall screens get the tree from the kiosk server, which checks the database for changes every 2 s
+        ctx.wall = wall = wallWatcher(kioskCall.base, undefined, kioskCall.call);
+        await sleep(5000); // the wall connects and the servers finish their start up work before the first visitor
 
-        console.log(`Load lab ${run}: server on 127.0.0.1:${port}, database ${env.DB_NAME} (${result.visitorsAlreadyInDb} visitors with an email already in it), photo ${result.photoKb} KB.`);
-        console.log(`Steps: ${steps.join(', ')} tablets at once, ${perTablet} visitors each, one after another without a pause.\n`);
-        console.log('tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  leaf p95  peak CPU  loop delay  db waiting');
+        console.log(`Load lab ${run}: main server on 127.0.0.1:${port}, kiosk server (wall) on 127.0.0.1:${lab.kioskPortOf(port)}, database ${env.DB_NAME} (${result.visitorsAlreadyInDb} visitors with an email already in it), photo ${result.photoKb} KB.`);
+        console.log(`Steps: ${steps.join(', ')} tablets at once, ${perTablet} visitors each, one after another without a pause.`);
+        console.log(`A p95 needs at least ${lab.MIN_P95_SAMPLES} numbers; with fewer the column shows how many there were (n=...).\n`);
+        console.log('tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  wall p95  peak CPU  loop delay  db waiting');
         for (const [i, tablets] of steps.entries()) {
             if (stopping) break;
             const stepNo = i + 1;
@@ -376,11 +416,13 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
             const samples = readLines(files.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && s.cpu !== undefined);
             const step = lab.summariseStep({ tablets, visitors, startedAt, endedAt, traces, samples });
             step.leavesMissing = visitors.filter((v) => v.ok && !Number.isFinite(v.leafMs)).length;
+            step.kioskPeakCpuPercent = readLines(kioskFiles.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && Number.isFinite(s.cpu))
+                .reduce((m, s) => Math.max(m, s.cpu), 0);
             result.steps.push(step);
             console.log([
                 String(tablets).padEnd(8), `${step.signedOff}/${step.visitors}`.padEnd(11), String(step.failed).padEnd(7), String(step.perMinute).padEnd(8),
-                `${fmt(step.ms.total.p50)} / ${fmt(step.ms.total.p95)}`.padEnd(18), fmt(step.server.lineMs.p95).padEnd(14), fmt(step.server.saveMs.p95).padEnd(12),
-                fmt(step.leafMs.p95).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting),
+                `${fmt(step.ms.total.p50)} / ${fmtP95(step.ms.total)}`.padEnd(18), fmtP95(step.server.lineMs).padEnd(14), fmtP95(step.server.saveMs).padEnd(12),
+                fmtP95(step.leafMs).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting),
             ].join(' '));
             const why = lab.stopReason(step);
             if (why) { result.stoppedBecause = `Stopped after ${tablets} tablets: ${why}.`; break; }
@@ -389,11 +431,12 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
         if (stopping) result.stoppedBecause = 'Stopped with Ctrl+C.';
         result.verdict = lab.verdict(result.steps);
         const mail = readLines(files.mail);
-        const all = readLines(files.samples);
+        const all = [...readLines(files.samples), ...readLines(kioskFiles.samples)];
         result.mailRecorded = mail.length;
         result.blockedConnections = all.filter((s) => s.blocked).map((s) => `${s.blocked}:${s.port}`);
         result.programmesStarted = [...new Set(all.filter((s) => s.ran).map((s) => s.ran))];
-        result.notes.push('The lab server and the tablets run on the same PC, so they share its CPU.');
+        result.notes.push('The lab servers and the tablets run on the same PC, so they share its CPU.');
+        result.notes.push(`The wall time runs from the sign off's reply to the moment the name is in the tree that the lab's kiosk server (port ${lab.kioskPortOf(port)}) gives a wall screen. That server checks the database for changes every 2 s, so up to 2 s of it is that check, as on the real wall.`);
         result.notes.push('Pledge sentiment used the built in rules (PLEDGE_SENTIMENT_MODE=rules), not the local model.');
         result.notes.push('Each tablet sends its next visitor straight away; real visitors take a minute or more to fill the form, so this is the worst case.');
         result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database: every returning visitor check fails, which costs about as much as on the real kiosk but never matches.');
@@ -407,9 +450,10 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
             try { result.cleanUp = await cleanUp(conn, prefix); } catch (e) { result.cleanUp = { error: e.message }; exitCode = 1; }
             await conn.end().catch(() => {});
         }
-        if (server && server.exitCode === null) {
-            server.kill();
-            await waitFor(() => server.exitCode !== null || server.signalCode !== null, 10000, 200);
+        for (const { child } of servers) {
+            if (child.exitCode !== null) continue;
+            child.kill();
+            await waitFor(() => child.exitCode !== null || child.signalCode !== null, 10000, 200);
         }
         try { result.copy = removeCopy(copy); } catch (e) { result.copy = `not removed: ${e.message}`; }
         result.endedAt = new Date().toISOString();
