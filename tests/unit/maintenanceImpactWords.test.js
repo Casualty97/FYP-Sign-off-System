@@ -73,6 +73,21 @@ test('parts that are not recorded say so instead of showing zero', () => {
     assert.equal(words.during(base(), { ...ctx, test: true }), null);
 });
 
+test('sign offs that could not be recorded are said so, with no number', () => {
+    const db = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null }), ctx);
+    assert.equal(db.lead, 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.');
+    assert.ok(!/\d/.test(db.lead));
+    assert.deepEqual(db.soft, []);
+    const off = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'off', during: null }), ctx);
+    assert.equal(off.lead, 'Sign offs are not being recorded, because sign off timing is switched off (SIGNOFF_TRACE). What visitors met is not known.');
+    // the first sign off after a database outage is still the proof that it works again
+    const after = { end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: false, failedBefore: 0, signOffsKnown: true,
+        firstSignOff: { at: new Date(T + 5 * MIN).toISOString(), afterMs: 5 * MIN, email: null }, firstPassedCheck: null };
+    assert.deepEqual(words.recovery(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null, after }), ctx),
+        ['The first visitor sign off was saved 5 min after it ended (16:15).']);
+    assert.deepEqual(words.recovery(base({ after: { ...after, signOffsKnown: false, firstSignOff: null, failedBefore: null } }), ctx), []);
+});
+
 test('the proof after the end names the first saved sign off, its email and the first passed path check', () => {
     const after = { end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: true, failedBefore: 1,
         firstSignOff: { at: new Date(T + 6 * MIN).toISOString(), afterMs: 6 * MIN, email: 'sent' },

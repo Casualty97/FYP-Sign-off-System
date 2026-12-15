@@ -41,7 +41,11 @@ const maintenanceImpact = (() => {
         const out = { lead: '', lines: [], soft: [] };
         if (r.visitors === 'old') out.lead = 'The sign off records of this time are not kept any more. The kiosk keeps them for 30 days.';
         else if (r.visitors === 'before') out.lead = 'No sign off records go back to this time, so what visitors met is not known.';
-        else if (r.visitors !== 'ok' || !r.during) out.lead = 'The sign off records of this time could not be read.';
+        else if (r.visitors === 'unrecorded') {
+            out.lead = r.unrecordedWhy === 'off'
+                ? 'Sign offs are not being recorded, because sign off timing is switched off (SIGNOFF_TRACE). What visitors met is not known.'
+                : 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.';
+        } else if (r.visitors !== 'ok' || !r.during) out.lead = 'The sign off records of this time could not be read.';
         else {
             const d = r.during;
             if (!d.received) {
@@ -69,7 +73,8 @@ const maintenanceImpact = (() => {
         // closed less than a minute ago: "in the 0 s after it ended" would read oddly
         const fresh = a.lookedMs < 60000;
         const after = (x) => ctx.short(x.afterMs / 1000) + ' after it ended (' + ctx.clock(Date.parse(x.at)) + ')';
-        if (r.visitors === 'ok') {
+        // the server says whether the hour after was recorded (a database outage can end inside it)
+        if (a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok') {
             if (a.firstSignOff) {
                 const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
                 out.push('The first visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : ''));
