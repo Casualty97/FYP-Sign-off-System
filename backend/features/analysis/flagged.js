@@ -42,28 +42,49 @@ function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function keywordMatches(text, keyword) {
-    const normalizedText = normalizeFlaggedText(text).toLowerCase();
-    const normalizedKeyword = normalizeFlaggedText(keyword).toLowerCase();
+// <Jun Kai start>
+// The wall page asks for every feedback row every few seconds, so each word's pattern is built once
+// and kept here, instead of again for every word of every row. Same matches as before.
+const compiledKeywords = new Map();
 
-    if (!normalizedText || !normalizedKeyword) {
+function compileKeyword(keyword) {
+    let compiled = compiledKeywords.get(keyword);
+    if (compiled) return compiled;
+    const normalizedKeyword = normalizeFlaggedText(keyword).toLowerCase();
+    compiled = {
+        normalizedKeyword,
+        pattern: normalizedKeyword && !normalizedKeyword.includes(' ')
+            ? new RegExp(`(^|[^a-z0-9])${escapeRegExp(normalizedKeyword)}([^a-z0-9]|$)`, 'i')
+            : null
+    };
+    if (compiledKeywords.size >= 500) compiledKeywords.clear();
+    compiledKeywords.set(keyword, compiled);
+    return compiled;
+}
+
+// lowerText is already normalized and lower case
+function keywordMatches(lowerText, keyword) {
+    const { normalizedKeyword, pattern } = compileKeyword(keyword);
+
+    if (!lowerText || !normalizedKeyword) {
         return false;
     }
 
-    if (normalizedKeyword.includes(' ')) {
-        return normalizedText.includes(normalizedKeyword);
+    if (!pattern) {
+        return lowerText.includes(normalizedKeyword);
     }
 
-    const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(normalizedKeyword)}([^a-z0-9]|$)`, 'i');
-    return pattern.test(normalizedText);
+    return pattern.test(lowerText);
 }
 
 function getFlaggedKeywordMatches(text, keywords = FLAGGED_FEEDBACK_KEYWORDS) {
     const normalizedText = normalizeFlaggedText(text);
     if (!normalizedText) return [];
 
-    return keywords.filter(keyword => keywordMatches(normalizedText, keyword));
+    const lowerText = normalizedText.toLowerCase();
+    return keywords.filter(keyword => keywordMatches(lowerText, keyword));
 }
+// <Jun Kai end>
 
 function analyzeFlaggedFeedbackText(text, keywords = FLAGGED_FEEDBACK_KEYWORDS) {
     const normalizedText = normalizeFlaggedText(text);
