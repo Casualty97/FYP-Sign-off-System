@@ -15,9 +15,13 @@
 //   the last episode of an incident can have it, because the evidence belongs to the newest episode.
 // - Time to recover: watched time from the episode opening to its resolved event.
 // - An episode written after it was over (past) or closed as a false alarm has neither time.
+// - A false alarm (resolved as one, or given the false alarm verdict) is counted on its own (false_alarms, migration
+//   021), never as a fault or a warning.
 // The source tables are pruned (path checks 8 days, health results retentionDays, incidents keepIncidentsDays), so a
 // day is only worked out while all of its health rounds are kept, and a stored day is never changed again once any of
-// its sources has started to be pruned. A part of a new day whose source is already gone is stored as NULL.
+// its sources has started to be pruned. A part of a new day whose source is already gone is stored as NULL. The one
+// exception: when the false alarm mark of an episode changes, the episode counts of its stored day are worked out
+// again while the day's incidents are all kept, and its health and path numbers stay as stored.
 // <Jun Kai start>
 const settings = require('./settings');
 const { isTest } = require('./fixes');
@@ -35,7 +39,9 @@ const WARNING_DETECTORS = new Set(['spike', 'drift', 'timeOfDay']);
 const OUTAGE_FINGERPRINT = 'services:down:database'; // incidents.js
 const FIRST_RUN_DELAY_MS = 2 * 60 * 1000;
 const EVERY_MS = 60 * 60 * 1000;
-const MISSING_TABLE = '[aiops] table reliability_daily is missing: run npm run db:migrate';
+const MISSING_TABLE = '[aiops] table reliability_daily is missing or older than this code: run npm run db:migrate';
+// a table or a column of a newer migration (021 added false_alarms) is not there yet
+const notMigrated = (error) => !!error && (error.code === 'ER_NO_SUCH_TABLE' || error.code === 'ER_BAD_FIELD_ERROR');
 
 const ms = (value) => {
     if (value === null || value === undefined || value === '') return null;
@@ -168,20 +174,25 @@ function dayRow(day, { health, path, episodes }) {
         const downs = path.filter((p) => p.state === 'down').length;
         Object.assign(row, { path_checks: path.length, path_down: downs, path_uptime_pct: pct(path.length - downs, path.length) });
     } else Object.assign(row, { path_checks: null, path_down: null, path_uptime_pct: null });
-    if (!episodes) {
-        for (const key of ['faults_opened', 'warnings_opened', 'detect_n', 'detect_sum_seconds', 'detect_max_seconds', 'recover_n',
-            'recover_sum_seconds', 'recover_max_seconds']) row[key] = null;
-        return row;
-    }
-    const faults = episodes.filter((e) => Number(e.fault) === 1);
+    return Object.assign(row, episodeCounts(episodes));
+}
+
+const EPISODE_COUNT_KEYS = ['faults_opened', 'warnings_opened', 'false_alarms', 'detect_n', 'detect_sum_seconds', 'detect_max_seconds',
+    'recover_n', 'recover_sum_seconds', 'recover_max_seconds'];
+
+// The episode part of a day's row. A false alarm is counted on its own, never as a fault or a warning. episodes: the
+// episode rows of the day, or null when the incidents of the day are no longer all kept (then every count is NULL).
+function episodeCounts(episodes) {
+    if (!episodes) return Object.fromEntries(EPISODE_COUNT_KEYS.map((key) => [key, null]));
+    const real = episodes.filter((e) => Number(e.false_alarm) !== 1);
+    const faults = real.filter((e) => Number(e.fault) === 1);
     const detect = tally(faults.map((e) => e.detect_seconds));
     const recover = tally(faults.map((e) => e.recover_seconds));
-    Object.assign(row, {
-        faults_opened: faults.length, warnings_opened: episodes.length - faults.length,
+    return {
+        faults_opened: faults.length, warnings_opened: real.length - faults.length, false_alarms: episodes.length - real.length,
         detect_n: detect.n, detect_sum_seconds: detect.sum, detect_max_seconds: detect.max,
         recover_n: recover.n, recover_sum_seconds: recover.sum, recover_max_seconds: recover.max
-    });
-    return row;
+    };
 }
 
 // The days to work out at nowMs: every finished day whose health rounds are all still kept (with the round before
@@ -204,7 +215,7 @@ function daysToWork(nowMs, keep, storedDays) {
 }
 
 const DAY_COLUMNS = ['day', 'rules_version', 'health_rounds', 'watched_seconds', 'down_seconds', 'uptime_pct', 'path_checks', 'path_down',
-    'path_uptime_pct', 'faults_opened', 'warnings_opened', 'detect_n', 'detect_sum_seconds', 'detect_max_seconds', 'recover_n',
+    'path_uptime_pct', 'faults_opened', 'warnings_opened', 'false_alarms', 'detect_n', 'detect_sum_seconds', 'detect_max_seconds', 'recover_n',
     'recover_sum_seconds', 'recover_max_seconds'];
 const EPISODE_COLUMNS = ['event_id', 'incident_id', 'day', 'rules_version', 'detector', 'kind', 'severity', 'fault', 'past', 'false_alarm',
     'started_at', 'opened_at', 'resolved_at', 'detect_seconds', 'recover_seconds'];
@@ -232,7 +243,7 @@ function roundsOf(rows) {
 
 // The whole calculation, without the database. keep: { healthDays, pathDays, incidentDays }; healthRows from the health
 // cut on; paths: timed path checks; saved: stored episode rows; storedDays: Set of stored days.
-// Returns { episodes, days }: the rows to upsert.
+// Returns { episodes, days, recount }: the rows to upsert, and the episode counts of frozen days to write again.
 function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, storedDays }) {
     const healthCut = nowMs - keep.healthDays * DAY_MS;
     const rounds = roundsOf(healthRows).filter((r) => r.t >= healthCut);
@@ -255,10 +266,24 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
         }
     }
     const byEvent = new Map(saved.filter((e) => Number(e.rules_version) === RULES_VERSION).map((e) => [Number(e.event_id), e]));
-    for (const e of episodes) byEvent.set(e.event_id, e);
+    // the days of the episodes whose false alarm mark is not what was stored (a verdict set or taken back since)
+    const marked = new Set();
+    for (const e of episodes) {
+        const before = byEvent.get(e.event_id);
+        if (before && Number(before.false_alarm) !== e.false_alarm) marked.add(e.day);
+        byEvent.set(e.event_id, e);
+    }
     const allEpisodes = [...byEvent.values()].map((e) => ({ ...e, day: e.day instanceof Date ? dayOf(e.day.getTime()) : String(e.day).slice(0, 10) }));
+    const worked = daysToWork(nowMs, keep, storedDays);
 
-    const days = daysToWork(nowMs, keep, storedDays).map(({ day, pathWhole, incidentsWhole }) => {
+    // a frozen day keeps its stored health and path numbers, but its episode counts are worked out again when a
+    // false alarm mark changed, as long as all of the day's incidents are still kept
+    const incidentCut = nowMs - keep.incidentDays * DAY_MS;
+    const recount = [...marked].sort()
+        .filter((day) => storedDays.has(day) && !worked.some((w) => w.day === day) && dayStart(day) >= incidentCut)
+        .map((day) => ({ day, rules_version: RULES_VERSION, ...episodeCounts(allEpisodes.filter((e) => e.day === day)) }));
+
+    const days = worked.map(({ day, pathWhole, incidentsWhole }) => {
         const from = dayStart(day);
         const inDay = (t) => t >= from && t < from + DAY_MS;
         return dayRow(day, {
@@ -267,7 +292,7 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
             episodes: incidentsWhole ? allEpisodes.filter((e) => e.day === day) : null
         });
     });
-    return { episodes, days };
+    return { episodes, days, recount };
 }
 
 const keepDays = () => {
@@ -294,13 +319,18 @@ async function record(nowMs = Date.now()) {
         storedDays: new Set((await all("SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day FROM reliability_daily", [])).map((r) => r.day))
     });
     const stamp = new Date(nowMs);
+    // before the episodes: if this pass stops after the episodes are stored, the next pass would see no changed mark
+    for (const r of result.recount) {
+        await run(`UPDATE reliability_daily SET ${EPISODE_COUNT_KEYS.map((c) => `${c} = ?`).join(', ')}, updated_at = ? WHERE day = ? AND rules_version = ?`,
+            [...EPISODE_COUNT_KEYS.map((c) => r[c]), stamp, r.day, r.rules_version]);
+    }
     if (result.episodes.length) {
         await run(upsertSql('reliability_episodes', EPISODE_COLUMNS), [result.episodes.map((e) => [...EPISODE_COLUMNS.map((c) => e[c]), stamp])]);
     }
     if (result.days.length) {
         await run(upsertSql('reliability_daily', DAY_COLUMNS), [result.days.map((r) => [...DAY_COLUMNS.map((c) => r[c]), stamp])]);
     }
-    return { days: result.days.length, episodes: result.episodes.length };
+    return { days: result.days.length, episodes: result.episodes.length, recounted: result.recount.length };
 }
 
 // GET /api/admin/aiops/reliability: the stored days, newest last
@@ -324,7 +354,7 @@ async function tick() {
         state.lastError = null;
     } catch (error) {
         state.lastError = error.message;
-        if (error.code === 'ER_NO_SUCH_TABLE') {
+        if (notMigrated(error)) {
             if (!state.missingSaid) console.warn(MISSING_TABLE);
             state.missingSaid = true;
         } else console.debug('[aiops] reliability recorder:', error.message);
@@ -352,5 +382,5 @@ function stop() {
 
 const getState = () => ({ lastRun: state.lastRun, lastError: state.lastError });
 
-module.exports = { RULES_VERSION, ROUND_GAP_MS, timeline, sumIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, start, stop, getState };
+module.exports = { RULES_VERSION, notMigrated, ROUND_GAP_MS, timeline, sumIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, start, stop, getState };
 // <Jun Kai end>
