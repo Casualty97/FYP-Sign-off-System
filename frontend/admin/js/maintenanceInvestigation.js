@@ -12,7 +12,8 @@ const maintenanceInvestigation = (() => {
         memory: 'Look at the busiest programmes in section 2 by memory, and whether one of them keeps growing during the day.',
         database: 'Look at the Database line on System Health and at what else uses MySQL at those times.',
         other: 'Look at the other incident that was open. Sorting that one out may stop this one coming back.',
-        admin: 'Look at the admin actions in section 1 and at which setting was changed.'
+        admin: 'Look at the admin actions in section 1 and at which setting was changed.',
+        job: 'Look at when the visitor archive and the clean up of old records run, and whether they can run at a quieter time.'
     };
     const HERE_WORD = { true: 'yes', false: 'no', null: 'not recorded' };
     const pct = (yes, n) => (n ? Math.round((100 * yes) / n) + '%' : '');
@@ -59,15 +60,32 @@ const maintenanceInvestigation = (() => {
         }
         const db = details.database;
         if (db) {
-            out.push(db.slowest ? 'The slowest database check in the half hour before took ' + Math.round(db.slowest.ms) + ' ms at ' + clock(db.slowest.at) + ' (usual: up to ' + Math.round(db.limit) + ' ms, ' + plural(db.checks, 'check') + ')' : 'No database check was stored in the half hour before');
+            const down = Number(db.down) || 0;
+            const usual = db.limit === null || db.limit === undefined ? '' : 'usual: up to ' + Math.round(db.limit) + ' ms, ';
+            if (down) out.push('The database was found down in ' + plural(down, 'check') + ' in the half hour before');
+            if (db.slowest) out.push('The slowest database check in the half hour before took ' + Math.round(db.slowest.ms) + ' ms at ' + clock(db.slowest.at) + ' (' + usual + plural(db.checks, 'check') + ')');
+            else if (!down) out.push('No database check was stored in the half hour before');
         }
         for (const o of Array.isArray(details.other) ? details.other : []) {
             out.push({ pre: 'Already open since ' + clock(o.openedAt) + ': incident #' + o.id + ', ', text: o.title || 'no title' });
         }
         for (const a of Array.isArray(details.admin) ? details.admin : []) {
-            out.push({ pre: 'Admin action at ' + clock(a.at) + ': ', text: a.action || 'not named' });
+            out.push({ pre: 'Setting changed at ' + clock(a.at) + ': ', text: a.action || 'not named' });
+        }
+        for (const a of Array.isArray(details.job) ? details.job : []) {
+            out.push({ pre: 'Archive or clean up job at ' + clock(a.at) + ': ', text: a.action || 'not named' });
         }
         return out;
+    }
+
+    // the control the server ran: the same checks on copies of the history with the incidents at random moments
+    function controlLine(c) {
+        if (!c || !Number(c.repeats)) return '';
+        const start = 'Control: the same checks were run on ' + c.repeats + ' copies of this history with the incidents moved to random moments (seed ' + c.seed;
+        if (!Number(c.ran)) return start + '), but none of the copies had enough normal moments to be checked, so the control could not be made.';
+        return start + ', so the same history always gives the same answer). A condition still passed in ' + c.runsWithAPass + ' of the ' +
+            (c.ran === c.repeats ? String(c.ran) : c.ran + ' copies that had enough normal moments to be checked') + '. ' +
+            (c.trusted ? 'That is no more often than chance allows.' : 'That is more often than chance allows, so treat the patterns above with care.');
     }
 
     // ctx: { test, openedAt (ms), clock(ms) -> "2:05 pm", day(ms) -> "5 Dec" }
@@ -76,10 +94,13 @@ const maintenanceInvestigation = (() => {
         if (!inv) return { state: 'unread', lead: 'The history could not be read, so this incident cannot be compared with earlier ones.' };
         const { clock, day } = ctx;
         const out = { state: inv.state, lead: '', findings: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
-        if (!inv.inHistory) out.notes.push('This incident opened before the stored history began, so it is not one of the incidents counted.');
+        if (inv.falseAlarm) out.notes.push('An admin marked this incident as a false alarm, so it is not one of the incidents counted.');
+        else if (!inv.inHistory) out.notes.push('This incident opened before the stored history began, so it is not one of the incidents counted.');
         else if (Number.isFinite(inv.at) && Number.isFinite(ctx.openedAt) && Math.abs(inv.at - ctx.openedAt) > 60000) {
             out.notes.push('This incident is part of a run of incidents of the same kind that started at ' + clock(inv.at) + '. The checks look at the half hour before that start.');
         }
+        const leftOut = Number(inv.leftOut) || 0;
+        if (leftOut) out.notes.push(plural(leftOut, 'incident') + ' of this kind that an admin marked as a false alarm ' + (leftOut === 1 ? 'is' : 'are') + ' left out of the counts.');
         const need = inv.need || { episodes: 8, normal: 30 };
         if (inv.state === 'not-enough-history') {
             const parts = [];
@@ -139,7 +160,8 @@ const maintenanceInvestigation = (() => {
         out.quality = 'Based on ' + plural(inv.episodes, 'incident') + ' of this kind and ' + plural(inv.normal, 'normal moment') + ' from ' + day(inv.from) + ' to ' + day(inv.to) +
             (inv.splitAt ? ', split into an older part before ' + day(inv.splitAt) + ' and a newer part after it' : '') + '. ' +
             (tests ? plural(tests, 'check was', 'checks were') + ' made (' + plural(checked.length, 'condition') + (times ? ' and ' + plural(times, 'part') + ' of the day' : '') + '), so a pattern only counts when a difference that big would come by chance less than 1 time in ' + Math.round(tests / 0.05) + '. ' : '') +
-            (removed ? 'The time of day check took away ' + plural(removed, 'pattern') + ' that only followed the time of day.' : '');
+            (removed ? 'The time of day check took away ' + plural(removed, 'pattern') + ' that only followed the time of day. ' : '') +
+            controlLine(inv.control);
         out.quality = out.quality.trim();
         return out;
     }
