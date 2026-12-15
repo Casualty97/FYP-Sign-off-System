@@ -367,6 +367,7 @@ CREATE TABLE `reliability_daily` (
   `path_uptime_pct` decimal(6,3) DEFAULT NULL,
   `faults_opened` int unsigned DEFAULT NULL,
   `warnings_opened` int unsigned DEFAULT NULL,
+  `false_alarms` int unsigned DEFAULT NULL,
   `detect_n` int unsigned DEFAULT NULL,
   `detect_sum_seconds` int unsigned DEFAULT NULL,
   `detect_max_seconds` int unsigned DEFAULT NULL,
