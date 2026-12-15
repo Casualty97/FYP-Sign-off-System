@@ -31,6 +31,7 @@ const COLUMNS = [
     { table: 'lost_found_reports', column: 'contact_info_encrypted' },
 ];
 const REAL_DATABASE = 'dp_kiosk_db';
+const DB_SETTINGS = ['DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME'];
 
 function keyBytes(keyHex) {
     return Buffer.from(String(keyHex).slice(0, 64), 'hex');
@@ -116,6 +117,9 @@ async function main(args) {
 
     // the key comes from the file only: a key set in the shell would win over the file at every server start
     if (process.env.ENCRYPTION_KEY) throw new Error('ENCRYPTION_KEY is set in this shell. Open a new window without it and run again.');
+    // the database comes from the same file the key is written to, or one database could get another install's key
+    const shellDb = DB_SETTINGS.filter((name) => process.env[name] !== undefined);
+    if (shellDb.length) throw new Error(`${shellDb.join(', ')} ${shellDb.length > 1 ? 'are' : 'is'} set in this shell. The database must come from ${envFile}: open a new window without ${shellDb.length > 1 ? 'them' : 'it'} and run again.`);
     let envText = '';
     try { envText = fs.readFileSync(envFile, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const fileKey = require('dotenv').parse(envText).ENCRYPTION_KEY;
@@ -238,5 +242,5 @@ if (require.main === module) {
     });
 }
 
-module.exports = { encrypt, decrypt, fingerprint, plan, withKey, DEV_KEY, COLUMNS };
+module.exports = { main, encrypt, decrypt, fingerprint, plan, withKey, DEV_KEY, COLUMNS, DB_SETTINGS };
 // <Jun Kai end>
