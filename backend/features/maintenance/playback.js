@@ -13,7 +13,8 @@ const twinFeed = require('../trace/twinFeed');
 const MIN = 60000;
 const HOUR = 60 * MIN;
 const MAX_SPAN_MS = 24 * HOUR;
-// the health history is kept for 7 days (healthRecorder.js), a day more allows a stretch that starts at its edge
+// the walks and the snapshots are kept for 8 days (checksLog.js, snapshots.js); the health history is kept longer
+// (retentionDays in the anomaly detection settings, 30 by default)
 const MAX_AGE_MS = 8 * 24 * HOUR;
 // rows from before the stretch, so its first moment already has the newest mail login check (every 30 minutes)
 const LEAD_MS = 90 * MIN;
@@ -26,6 +27,7 @@ const MAX_LOAD = 1600;
 // a snapshot is taken every health round (every 300 s by default, about 288 a day); 2,000 still covers a day and the
 // lead when healthEverySeconds is set as low as a minute (about 1,530 rows)
 const MAX_SNAPS = 2000;
+const SNAPS_SQL = 'SELECT UNIX_TIMESTAMP(taken_at) * 1000 AS t, tablets_online, tablets_known, tablets, meant_open, closed_by, UNIX_TIMESTAMP(opens_at) * 1000 AS opens, display, walls{alarms} FROM maintenance_snapshots WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at LIMIT ?';
 // the twin has three tablet stands, and the saved list puts the online tablets first, so the first three are enough
 const STANDS = 3;
 
@@ -69,7 +71,9 @@ function snapOf(r) {
         closedBy: r.closed_by || null,
         opensAt: ms(r.opens),
         display: r.display === '2d' || r.display === '3d' ? r.display : '',
-        walls: walls && typeof walls === 'object' && !Array.isArray(walls) ? walls : null
+        walls: walls && typeof walls === 'object' && !Array.isArray(walls) ? walls : null,
+        // whether a failed check could open an incident then; null before migration 022 saved it
+        alarms: ['on', 'detection-off', 'detector-off'].includes(r.alarms) ? r.alarms : null
     };
 }
 
@@ -93,7 +97,10 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
         Promise.resolve().then(() => journeys(from, to)).catch(() => null),
         // the snapshots and the step reasons only exist after migration 018: before it, or when they cannot be read,
         // the page keeps saying "Not recorded then" for those parts and the rest still plays
-        all('SELECT UNIX_TIMESTAMP(taken_at) * 1000 AS t, tablets_online, tablets_known, tablets, meant_open, closed_by, UNIX_TIMESTAMP(opens_at) * 1000 AS opens, display, walls FROM maintenance_snapshots WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS]).catch(() => null),
+        // (a database without migration 022 is read without the alarms column)
+        all(SNAPS_SQL.replace('{alarms}', ', alarms'), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS])
+            .catch((error) => (error && error.code === 'ER_BAD_FIELD_ERROR' ? all(SNAPS_SQL.replace('{alarms}', ''), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS]) : null))
+            .catch(() => null),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
     ]);
     const detailAt = new Map((reasons || []).map((r) => [ms(r.t), parse(r.step_detail)]));

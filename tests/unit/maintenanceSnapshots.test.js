@@ -82,13 +82,14 @@ test('meant to be open: open, closed by a policy, closed by an admin, or unknown
 
 test('one round becomes one row in the order of the insert, with an unknown display saved as NULL', () => {
     const row = rowOf({ at: AT, results: [tabletCheck([device()])] }, { open: { open: 0, by: 'admin', opensAt: null }, walls: { '2d': null, '3d': null }, display: '3d' });
-    assert.equal(row.length, 9);
+    assert.equal(row.length, 10);
     assert.equal(row[0].toISOString(), AT);
     assert.equal(row[4], 0);
     assert.equal(row[5], 'admin');
     assert.equal(row[6], null);
     assert.equal(row[7], '3d');
     assert.equal(row[8], '{"2d":null,"3d":null}');
+    assert.equal(row[9], null, 'no alarm state given saves NULL');
     assert.equal(rowOf({ at: AT, results: [] }, { display: 'bad' })[7], null);
 });
 
@@ -161,4 +162,64 @@ test('a snapshot that throws costs the round nothing: it is stored, pruned and r
         Object.assign(console, original);
     }
 });
+test('each snapshot saves whether a failed path check could open an incident, and nothing else there', () => {
+    for (const alarms of ['on', 'detection-off', 'detector-off']) assert.equal(rowOf({ at: AT, results: [] }, { alarms })[9], alarms);
+    for (const alarms of ['off', 'unknown', '', 1, null]) assert.equal(rowOf({ at: AT, results: [] }, { alarms })[9], null, String(alarms));
+});
+
+// save() with a fake database and a fake runner, so the alarm state of the live page is what is saved
+async function saveWith({ failAlarms = false, otherError = null, alarms = 'detector-off' } = {}) {
+    const dbPath = require.resolve('../../backend/core/db');
+    const runnerPath = require.resolve('../../backend/features/maintenance/runner');
+    const had = { db: require.cache[dbPath], runner: require.cache[runnerPath] };
+    const inserts = [];
+    const db = {
+        all: (sql, params, cb) => (typeof params === 'function' ? params : cb)(null, []),
+        run: (sql, params, cb) => {
+            if (!sql.startsWith('INSERT')) return cb(null);
+            inserts.push({ sql, params });
+            if (otherError) return cb(Object.assign(new Error('gone'), { code: otherError }));
+            if (failAlarms && sql.includes('alarms')) return cb(Object.assign(new Error('Unknown column'), { code: 'ER_BAD_FIELD_ERROR' }));
+            return cb(null);
+        }
+    };
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: db };
+    require.cache[runnerPath] = { id: runnerPath, filename: runnerPath, loaded: true, exports: { alarms: () => alarms } };
+    const original = { warn: console.warn, debug: console.debug };
+    console.warn = () => {};
+    console.debug = () => {};
+    try {
+        const ok = await require('../../backend/features/maintenance/snapshots').save({ at: AT, results: [] }, { now: () => 0 });
+        return { ok, inserts };
+    } finally {
+        Object.assign(console, original);
+        if (had.db) require.cache[dbPath] = had.db; else delete require.cache[dbPath];
+        if (had.runner) require.cache[runnerPath] = had.runner; else delete require.cache[runnerPath];
+    }
+}
+
+test('a snapshot saves the alarm state the live page shows (runner.js alarms())', async () => {
+    const { ok, inserts } = await saveWith();
+    assert.equal(ok, true);
+    assert.equal(inserts.length, 1);
+    assert.ok(inserts[0].sql.includes('alarms'));
+    assert.equal(inserts[0].params.length, 10);
+    assert.equal(inserts[0].params[9], 'detector-off');
+});
+
+test('a database without migration 022 still saves the snapshot, without the alarm state', async () => {
+    const { ok, inserts } = await saveWith({ failAlarms: true });
+    assert.equal(ok, true);
+    assert.equal(inserts.length, 2);
+    assert.ok(!inserts[1].sql.includes('alarms'));
+    assert.equal(inserts[1].params.length, 9);
+    assert.deepEqual(inserts[1].params, inserts[0].params.slice(0, 9));
+});
+
+test('any other snapshot insert error is not retried without the alarm state', async () => {
+    const { ok, inserts } = await saveWith({ otherError: 'ECONNREFUSED' });
+    assert.equal(ok, false);
+    assert.equal(inserts.length, 1);
+});
+
 // <Jun Kai end>

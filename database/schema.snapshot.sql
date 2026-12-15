@@ -302,6 +302,7 @@ CREATE TABLE `maintenance_snapshots` (
   `opens_at` datetime(3) DEFAULT NULL,
   `display` varchar(4) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `walls` text COLLATE utf8mb4_unicode_ci,
+  `alarms` varchar(16) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_maintenance_snapshots_at` (`taken_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
