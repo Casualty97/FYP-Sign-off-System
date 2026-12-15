@@ -498,6 +498,31 @@ test('buildSelection: who stays in the database, what gets encrypted, what tempo
     assert.equal('contact_info_encrypted' in legacy.records.lostFound[0] || 'contact_info' in legacy.records.lostFound[0], false, 'a preview has no contact details at all');
 });
 
+// <Jun Kai start>
+test('the keyed email lookup hash is never written to an archive, also when the email is left out', async () => {
+    const lookup = { email_lookup: 'f'.repeat(64), email_lookup_iv: 'a'.repeat(32), email_lookup_key: 'b'.repeat(16) };
+    const raw = {
+        feedback: [{ id: 6, user_id: 10, comment: 'x', data_retention: 'temporary', created_at: CREATED },
+            { id: 7, user_id: 12, comment: 'y', data_retention: 'longterm', created_at: CREATED }],
+        answers: [], likes: [],
+        users: [{ id: 10, name: 'Temporary', email_encrypted: 'dd:ee:ff', ...lookup }, { id: 12, name: 'Long term', email_encrypted: 'aa:bb:cc', ...lookup }],
+        userTotals: new Map([[10, { total: 1, temporary: 1 }], [12, { total: 1, temporary: 0 }]]),
+        orphanIds: [], lostFound: [], questions: [], options: []
+    };
+    const plan = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    const selection = writer.buildSelection(raw, plan, { encrypt: fakeEncrypt });
+    assert.deepEqual(selection.records.visitors.map((v) => v.email_encrypted), [null, 'aa:bb:cc'], 'the email rule itself is unchanged');
+    const file = path.join(fs.mkdtempSync(path.join(TMP, 'lookup-')), 'archive.zip.partial');
+    await writer.writeArchive(selection, META, file, () => {});
+    const data = await writer.readArchiveData(file);
+    assert.equal(data.visitors.length, 2);
+    for (const visitor of data.visitors) {
+        for (const column of Object.keys(lookup)) assert.equal(column in visitor, false, `${visitor.name}: ${column} is not archived`);
+    }
+    assert.equal(raw.users[0].email_lookup, lookup.email_lookup, 'the rows read from the database are not changed');
+});
+// <Jun Kai end>
+
 // <Jun Kai start> since migration 010 the contact is stored encrypted: the archive copies it, it never encrypts it twice
 test('buildSelection copies an already encrypted contact as it is and still encrypts a plain one from before', () => {
     const plan = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
