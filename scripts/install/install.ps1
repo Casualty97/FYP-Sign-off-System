@@ -251,10 +251,6 @@ else {
     else { Write-Info 'Start it with: node startAll.js   (Ctrl+C stops it)' }
     Write-Info "Admin page: https://localhost:$port/admin (the browser warns once about the self-signed certificate)"
     Write-Info 'Check it any time with install.cmd -Check; remove it with uninstall.cmd.'
-    if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $Root '.git'))) {
-        & git -C $Root ls-files --error-unmatch backend/.env 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) { Write-Note 'backend\.env is still tracked by git (from the previous team): never commit it, it now holds this PC''s keys' }
-    }
 }
 Write-Host ''
 if ($firewallFailed) { exit 1 }

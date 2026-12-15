@@ -239,11 +239,13 @@ jobs:
         run: node tests/smoke.js --archive
         # <Jun Kai end>
       # <Jun Kai start>
-      # The install scripts on a clean Windows PowerShell 5.1: the read-only check, then dry runs that change nothing
+      # The install scripts on a clean Windows PowerShell 5.1: the read-only check, then dry runs that change nothing.
+      # backend/.env is not in the repository: it starts from the example, as install.cmd does on a new PC
       - name: Install scripts (check and dry runs)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
+          Copy-Item backend\.env.example backend\.env
           .\scripts\install\install.ps1 -Check -NonInteractive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\scripts\install\install.ps1 -DryRun -Role WallPC -NonInteractive
