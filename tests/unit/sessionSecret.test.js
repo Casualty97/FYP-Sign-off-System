@@ -52,6 +52,22 @@ test('two servers starting together end up with the same secret', () => {
     assert.strictEqual(b.SESSION_SECRET, a.SESSION_SECRET);
 });
 
+test('a file the other server created but has not written yet is waited for, not replaced', async () => {
+    const file = tempFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    // a second process writes its value 200 ms later, while ensure() waits
+    const writer = require('child_process').spawn(process.execPath, ['-e',
+        `setTimeout(() => require('fs').writeFileSync(process.argv[1], 'd'.repeat(64)), 200)`, file]);
+    const exited = new Promise((resolve) => writer.once('exit', resolve));
+    const env = {};
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.strictEqual(ensure({ env, file, random: () => 'e'.repeat(64) }), 'file');
+    await exited;
+    assert.strictEqual(env.SESSION_SECRET, 'd'.repeat(64));
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), 'd'.repeat(64));
+});
+
 test('an empty file left by a crash is replaced', () => {
     const file = tempFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });

@@ -37,8 +37,13 @@ function ensure({ env = process.env, file = FILE, random = () => crypto.randomBy
     } catch (error) {
         try {
             if (error.code === 'EEXIST') {
+                // the other server may have created the file and not written it yet: wait up to 2 s for its value
                 let saved = readSecret(file);
-                // an empty or cut short file (a crash while it was written) is replaced, then read back
+                for (let i = 0; !saved && i < 20; i++) {
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+                    saved = readSecret(file);
+                }
+                // still empty or cut short (a crash while it was written): replaced, then read back
                 if (!saved) {
                     fs.writeFileSync(file, `${value}\n`, { mode: 0o600 });
                     saved = readSecret(file);
