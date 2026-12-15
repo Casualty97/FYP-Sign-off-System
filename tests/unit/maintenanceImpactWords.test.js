@@ -73,6 +73,19 @@ test('parts that are not recorded say so instead of showing zero', () => {
     assert.equal(words.during(base(), { ...ctx, test: true }), null);
 });
 
+test('a kiosk server incident words its proof by the kiosk server or a wall screen, and the tablets apart', () => {
+    const counts = { received: 3, saved: 2, limit: 0, failed: 1, emailsSent: 0, emailsFailed: 0, slowestMs: null };
+    const out = words.during(base({ server: 'kiosk', tabletsSaved: 2, during: counts }), ctx);
+    assert.ok(out.lines.includes('The tablets kept working: 2 sign offs were saved through the main server, which does not need the kiosk server.'));
+    const after = (firstSignOff) => ({ end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: false, failedBefore: 0, signOffsKnown: true, firstSignOff, firstPassedCheck: null });
+    assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after({ at: new Date(T + 4 * MIN).toISOString(), afterMs: 4 * MIN, email: 'sent', via: 'wall' }) }), ctx),
+        ['A visitor\'s leaf reached a wall screen 4 min after it ended (16:14). The wall screens load their leaves from the kiosk server.']);
+    assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after({ at: new Date(T + 9 * MIN).toISOString(), afterMs: 9 * MIN, email: null, via: 'kiosk' }) }), ctx),
+        ['The first sign off through the kiosk server was saved 9 min after it ended (16:19).']);
+    assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after(null) }), ctx),
+        ['No sign off went through the kiosk server or reached a wall screen in the hour after it ended.']);
+});
+
 test('sign offs that could not be recorded are said so, with no number', () => {
     const db = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null }), ctx);
     assert.equal(db.lead, 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.');

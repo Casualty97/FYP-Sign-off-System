@@ -231,6 +231,51 @@ test('with sign off timing switched off, a stretch with no rows is "not recorded
     assert.equal(rows.during.saved, 1);
 });
 
+test('for a kiosk server incident only the kiosk server or a wall screen is proof, and tablet sign offs show the tablets kept working', () => {
+    const kiosk = { detector: 'services', kind: 'down', subject: 'kiosk', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const end = T0 + HOUR;
+    const now = T0 + 3 * HOUR;
+    const at = (t) => new Date(t).toISOString();
+    const data = {
+        journeys: [
+            row(T0 + 10 * MIN, 'saved', { server: 'main' }),
+            row(T0 + 20 * MIN, 'saved', { server: 'main' }),
+            row(T0 + 30 * MIN, 'error', { server: 'main' }),
+            row(end + MIN, 'error', { server: 'main' }),
+            row(end + MIN, 'error', { server: 'kiosk' }),
+            // tablets save through the main server: no word about the kiosk server
+            row(end + 2 * MIN, 'saved', { server: 'main', committed_at: at(end + 2 * MIN) }),
+            // its leaf reached the 3D wall 30 s after the save: the walls load their leaves from the kiosk server
+            row(end + 4 * MIN, 'saved', { server: 'main', committed_at: at(end + 4 * MIN), wall2d_ms: null, wall3d_ms: 30000 }),
+            row(end + 9 * MIN, 'saved', { server: 'kiosk', committed_at: at(end + 9 * MIN) })
+        ],
+        walls: [], walks: [], snaps: [], health: [], incidents: []
+    };
+    const r = impact.receipt(kiosk, data, impact.windowOf(kiosk, now), now, T0 - DAY);
+    assert.equal(r.server, 'kiosk');
+    assert.equal(r.during.received, 3);
+    assert.equal(r.tabletsSaved, 2);
+    assert.equal(r.after.firstSignOff.via, 'wall');
+    assert.equal(r.after.firstSignOff.afterMs, 4 * MIN + 30000);
+    // only the kiosk server's own failed sign off counts before the proof
+    assert.equal(r.after.failedBefore, 1);
+    // without a wall screen, the sign off through the kiosk server is the proof
+    const noWall = { ...data, journeys: data.journeys.filter((j) => !j.wall3d_ms) };
+    const k = impact.receipt(kiosk, noWall, impact.windowOf(kiosk, now), now, T0 - DAY);
+    assert.equal(k.after.firstSignOff.via, 'kiosk');
+    assert.equal(k.after.firstSignOff.afterMs, 9 * MIN);
+    // tablet sign offs only: no proof for the kiosk server
+    const tablets = { ...data, journeys: data.journeys.filter((j) => j.server === 'main' && !j.wall3d_ms) };
+    assert.equal(impact.receipt(kiosk, tablets, impact.windowOf(kiosk, now), now, T0 - DAY).after.firstSignOff, null);
+    // any other incident keeps the first saved sign off from either server
+    const other = impact.receipt({ ...kiosk, detector: 'path', kind: 'step', subject: 'save' }, data, impact.windowOf(kiosk, now), now, T0 - DAY);
+    assert.equal(other.server, null);
+    assert.equal(other.tabletsSaved, null);
+    assert.equal(other.after.firstSignOff.via, null);
+    assert.equal(other.after.firstSignOff.afterMs, 2 * MIN);
+    assert.equal(other.after.failedBefore, 2);
+});
+
 test('forIncident reads the incident and the hour after once, and a long incident reads its last hour apart', async () => {
     const calls = [];
     const load = async (from, to) => { calls.push([from, to]); return { journeys: [], walks: [], snaps: [] }; };

@@ -58,6 +58,7 @@ const maintenanceImpact = (() => {
                 if (d.emailsSent || d.emailsFailed) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + '.');
                 if (Number.isFinite(d.slowestMs)) out.lines.push('The slowest saved sign off took ' + (d.slowestAtLeast ? 'at least ' : '') + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server' + (d.slowestAtLeast ? ' (one of its steps was not timed)' : '') + '.');
             }
+            if (r.server === 'kiosk' && r.tabletsSaved) out.lines.push('The tablets kept working: ' + plural(r.tabletsSaved, 'sign off') + (r.tabletsSaved === 1 ? ' was' : ' were') + ' saved through the main server, which does not need the kiosk server.');
         }
         out.lines.push(opening(r.opening, ctx));
         if (r.cut) out.soft.push('This incident lasted longer than a day, so only its first day is counted.');
@@ -74,7 +75,15 @@ const maintenanceImpact = (() => {
         const fresh = a.lookedMs < 60000;
         const after = (x) => ctx.short(x.afterMs / 1000) + ' after it ended (' + ctx.clock(Date.parse(x.at)) + ')';
         // the server says whether the hour after was recorded (a database outage can end inside it)
-        if (a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok') {
+        const signOffsKnown = a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok';
+        if (signOffsKnown && r.server === 'kiosk') {
+            // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again
+            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '';
+            const f = a.firstSignOff;
+            if (f && f.via === 'wall') out.push('A visitor\'s leaf reached a wall screen ' + after(f) + '. The wall screens load their leaves from the kiosk server.' + failed);
+            else if (f) out.push('The first sign off through the kiosk server was saved ' + after(f) + '.' + failed);
+            else out.push((fresh ? 'No sign off has gone through the kiosk server or reached a wall screen since it ended yet.' : 'No sign off went through the kiosk server or reached a wall screen in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : ''));
+        } else if (signOffsKnown) {
             if (a.firstSignOff) {
                 const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
                 out.push('The first visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : ''));

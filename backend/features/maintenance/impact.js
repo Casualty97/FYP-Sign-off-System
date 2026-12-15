@@ -23,11 +23,11 @@ const msOf = (v) => {
     const n = new Date(v).getTime();
     return Number.isFinite(n) ? n : null;
 };
-const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+const isNumber = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
 // a sign off's time on the server; partial: a step was not timed (the visitor left before the reply), so ms is a floor
 const totalOf = (r) => {
     const parts = [r.line_ms, r.gate_ms, r.save_ms, r.reply_ms];
-    return { ms: parts.reduce((s, v) => s + (known(v) ? Number(v) : 0), 0), partial: !parts.every(known) };
+    return { ms: parts.reduce((s, v) => s + (isNumber(v) ? Number(v) : 0), 0), partial: !parts.every(isNumber) };
 };
 
 // the save went through: saved, or the visitor's screen left after the feedback got its id (as usualTimes.js)
@@ -142,6 +142,22 @@ function databaseDownIn(incident, data, a, b, own) {
         || health.some((h) => h.key === 'database' && h.status === 'down' && h.t >= a && h.t <= b);
 }
 
+// The tablets sign off through the main server (port 3000), so a "Kiosk server down" incident does not stop them and
+// their sign offs prove nothing about it. The kiosk server (port 3003) saves the sign offs sent to it, and the wall
+// screens load their leaves from it (trace/wallWatch.js writes when a wall loaded a leaf). The proof of a saved row:
+// { at, via, row }, or null. For any other incident it is the time the row was received.
+const isKioskOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'kiosk';
+function proofOf(r, kioskOnly) {
+    if (!savedRow(r)) return null;
+    if (!kioskOnly) return { at: r.t, via: null, row: r };
+    const committed = msOf(r.committed_at);
+    const walls = [r.wall2d_ms, r.wall3d_ms].filter(isNumber).map(Number).filter((v) => v >= 0);
+    const wallAt = committed !== null && walls.length ? committed + Math.min(...walls) : null;
+    const kioskAt = r.server === 'kiosk' ? r.t : null;
+    if (kioskAt === null && wallAt === null) return null;
+    return kioskAt !== null && (wallAt === null || kioskAt <= wallAt) ? { at: kioskAt, via: 'kiosk', row: r } : { at: wallAt, via: 'wall', row: r };
+}
+
 // The receipt from what the playback read. data: playback.load(from, afterTo or to); recordedFrom: when the oldest
 // sign off row kept was received; now: the time it was read; tracing: whether sign off timing is on now
 // (SIGNOFF_TRACE, traceStore.js). Timing that is off now only hides a stretch that has no rows at all.
@@ -158,6 +174,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
     }
     const visitors = unrecordedWhy ? 'unrecorded' : readable;
     const known = visitors === 'ok';
+    const kioskOnly = isKioskOutage(incident);
     const out = {
         from: new Date(win.from).toISOString(),
         to: new Date(win.to).toISOString(),
@@ -174,6 +191,10 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         journeysCut: Boolean(known && data.journeysCut && data.journeysCut <= win.to),
         // null when the snapshots are not kept any more or there are none (before migration 018)
         opening: now - win.from <= KEEP.snaps && data && Array.isArray(data.snaps) && data.snaps.length ? openingOf(data.snaps, win.from, win.to) : null,
+        // 'kiosk' for a kiosk server incident: its proof must come through the kiosk server (proofOf)
+        server: kioskOnly ? 'kiosk' : null,
+        // for a kiosk server incident, the sign offs the tablets saved through the main server meanwhile
+        tabletsSaved: kioskOnly && known ? journeys.filter((r) => inWindow(r.t) && savedRow(r) && r.server === 'main').length : null,
         after: null
     };
     if (!win.open && win.afterTo !== null) {
@@ -181,7 +202,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const later = (t) => t > end && t <= win.afterTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
         const signOffsKnown = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
-        const firstSaved = signOffsKnown ? journeys.filter((r) => later(r.t) && savedRow(r)).sort((a, b) => a.t - b.t)[0] || null : null;
+        const proofs = signOffsKnown ? journeys.map((r) => proofOf(r, kioskOnly)).filter((p) => p && later(p.at)) : [];
+        const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
+        const counted = (r) => !kioskOnly || r.server === 'kiosk';
         const walksKnown = now - end <= KEEP.walks;
         const firstPass = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t)[0] || null : null;
         out.after = {
@@ -191,8 +214,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             walksKnown,
             // whether the sign offs after the end were recorded, so "none saved" can be told from "not known"
             signOffsKnown,
-            failedBefore: signOffsKnown ? journeys.filter((r) => later(r.t) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.t)).length : null,
-            firstSignOff: firstSaved ? { at: new Date(firstSaved.t).toISOString(), afterMs: firstSaved.t - end, email: firstSaved.email_state || null } : null,
+            failedBefore: signOffsKnown ? journeys.filter((r) => later(r.t) && counted(r) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.at)).length : null,
+            // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
+            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null
         };
     }
