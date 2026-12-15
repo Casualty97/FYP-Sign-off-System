@@ -107,7 +107,9 @@ test('answer times: the range of the hourly medians, and how often the range hel
     const out = o.serviceOutlook(checks(14 * 24, (i) => 10 + (i % 10)), T0);
     assert.equal(out.state, 'ready');
     assert.deepEqual([out.checks.database.low, out.checks.database.usual, out.checks.database.high], [10, 14, 18]);
-    assert.ok(out.tried > 0 && out.held <= out.tried && out.held / out.tried > 0.7, `held ${out.held} of ${out.tried}`);
+    for (const c of [out.checks.database, out.checks.kiosk]) {
+        assert.ok(c.tried > 0 && c.held <= c.tried && c.held / c.tried > 0.7, `held ${c.held} of ${c.tried}`);
+    }
     // a spike reading does not move the hour's median
     const spiky = checks(7 * 24, () => 20).concat([{ check_key: 'database', checked_at: new Date(T0 - 1.2 * HOUR), latency_ms: 9000 },
         { check_key: 'database', checked_at: new Date(T0 - 1.4 * HOUR), latency_ms: 21 }]);
@@ -115,6 +117,30 @@ test('answer times: the range of the hourly medians, and how often the range hel
     // rows of other checks and unreadable rows are left out
     const odd = checks(48, () => 20).concat([{ check_key: 'email', checked_at: new Date(T0), latency_ms: 5 }, { check_key: 'database', checked_at: 'x', latency_ms: 5 }]);
     assert.equal(o.serviceOutlook(odd, T0).checks.database.usual, 20);
+});
+
+test('answer times: the replay counts held and tried for each check, and beats the hour before only when it guessed closer', () => {
+    // 14 days of hourly rows. The database is a flat 20 ms with one 50 ms hour at the end; the kiosk swings 10, 30, 10, 30
+    const rows = Array.from({ length: 14 * 24 }, (_, i) => [
+        { check_key: 'database', checked_at: new Date(T0 - (i + 0.5) * HOUR), latency_ms: i === 0 ? 50 : 20 },
+        { check_key: 'kiosk', checked_at: new Date(T0 - (i + 0.5) * HOUR), latency_ms: i % 2 ? 30 : 10 }]).flat();
+    const out = o.serviceOutlook(rows, T0);
+    assert.equal(out.state, 'ready');
+    assert.equal(out.held, undefined, 'the two checks are not added up');
+    // the 167 hours of the past 7 days each have a full 7 days before them, and the hour before them
+    const db = out.checks.database;
+    assert.deepEqual([db.held, db.tried, db.compared], [166, 167, 167], 'only the 50 ms hour fell outside 20 to 20 ms');
+    assert.deepEqual([db.usualMiss, db.lastMiss, db.beats], [0.2, 0.2, false], 'a tie goes to the simplest guess');
+    const kiosk = out.checks.kiosk;
+    assert.deepEqual([kiosk.held, kiosk.tried, kiosk.compared], [167, 167, 167]);
+    assert.equal(kiosk.lastMiss, 20, 'the hour before is always 20 ms off');
+    assert.ok(kiosk.usualMiss < 20 && kiosk.beats === true, `the middle was off by ${kiosk.usualMiss} ms`);
+    // a smooth climb is guessed better by the hour before, so the range is not a forecast
+    const climb = Array.from({ length: 14 * 24 }, (_, i) => ['database', 'kiosk'].map((key) =>
+        ({ check_key: key, checked_at: new Date(T0 - (i + 0.5) * HOUR), latency_ms: 400 - i }))).flat();
+    const up = o.serviceOutlook(climb, T0).checks.database;
+    assert.deepEqual([up.lastMiss, up.beats], [1, false]);
+    assert.ok(up.usualMiss > 1);
 });
 
 test('load reads the three tables with the time asked for', async () => {
