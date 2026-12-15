@@ -415,6 +415,7 @@ CREATE TABLE `users` (
   `last_visit` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `email_lookup` char(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `email_lookup_iv` char(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `email_lookup_key` char(16) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_last_visit` (`last_visit`),
   KEY `idx_users_email_lookup` (`email_lookup`)

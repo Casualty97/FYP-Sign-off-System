@@ -1,18 +1,20 @@
 // <Jun Kai start>
 // Finds returning visitors without decrypting every stored email. Each email is encrypted with a new random IV, so the
 // same email never gives the same users.email_encrypted value and the old lookups decrypted all of them on every sign
-// off, every passport and every daily limit check (about 0.2 s with 3,663 visitors, growing with each one).
-// users.email_lookup (migration 019) holds a keyed hash of the lowercased email (auth.emailLookup). A lookup now only
-// decrypts the rows whose hash matches, plus rows that are not filled yet: the lookups keep their own decrypt and
-// compare as the final check, so the result is the same as before even while rows are still being filled.
-// A row counts as filled only while email_lookup_iv still equals the IV at the start of email_encrypted, so any code
-// that writes email_encrypted again (a new email, a cleared email, a new key) makes the row a candidate until it is
-// filled again. Until migration 019 is applied, where() adds nothing and the old full decrypt runs.
+// off, every passport and every daily limit check (about 0.2 s with 3,600 visitors, growing with each one).
+// users.email_lookup (migration 019) holds a keyed hash of the lowercased email (auth.emailLookup), or 'undecryptable'
+// for an email this key cannot open (the old lookups could never match those either). A lookup now only decrypts the
+// rows whose hash matches, plus rows that are not filled yet, and keeps its own decrypt and compare as the final
+// check, so the result is the same as before even while rows are still being filled.
+// A row counts as filled only while email_lookup_iv equals the start of email_encrypted and email_lookup_key is this
+// server's key fingerprint, so any code that writes email_encrypted again (a new email, a cleared email, a key
+// rotation) or a server started with another key makes the row a candidate until it is filled again.
+// Until migration 019 is applied, where() adds nothing and the old full decrypt runs.
 const db = require('../../core/db');
 const auth = require('../../core/auth');
 
-const IV_HEX = 32;
-const NOT_FILLED = `email_lookup IS NULL OR email_lookup_iv IS NULL OR email_lookup_iv <> LEFT(email_encrypted, ${IV_HEX})`;
+const UNDECRYPTABLE = 'undecryptable';
+const NOT_FILLED = 'email_lookup IS NULL OR email_lookup_key IS NULL OR email_lookup_key <> ? OR email_lookup_iv IS NULL OR email_lookup_iv <> LEFT(email_encrypted, 32)';
 const RECHECK_MS = 60 * 1000;
 const FILL_EVERY_MS = 30 * 1000;
 const BATCH = 200;
@@ -25,16 +27,17 @@ function side() {
     return db.sidePool('emailLookup', 1).promise();
 }
 
-// Are both columns there? Asked again every minute until they are, so a database migrated while the server runs is
+// Are the columns there? Asked again every minute until they are, so a database migrated while the server runs is
 // picked up without a restart
 function checkColumns() {
     if (ready || checking || Date.now() - checkedAt < RECHECK_MS) return checking || Promise.resolve(ready);
     checkedAt = Date.now();
     checking = side().query(
         `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME IN ('email_lookup', 'email_lookup_iv')`
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'
+           AND COLUMN_NAME IN ('email_lookup', 'email_lookup_iv', 'email_lookup_key')`
     ).then(([rows]) => {
-        ready = Number(rows[0].n) === 2;
+        ready = Number(rows[0].n) === 3;
         return ready;
     }).catch(() => false).finally(() => { checking = null; });
     return checking;
@@ -42,7 +45,7 @@ function checkColumns() {
 checkColumns();
 
 // The extra condition for a SELECT on users that will decrypt and compare each email with `email`. The hash is made
-// from the same string the caller compares, so a row whose hash differs could never have matched.
+// from the same string the caller compares, so a filled row whose hash differs could never have matched.
 function where(email) {
     if (!ready) {
         checkColumns();
@@ -50,29 +53,23 @@ function where(email) {
     }
     const hash = auth.emailLookup(email);
     if (!hash) return { sql: '', params: [] };
-    return { sql: ` AND (${NOT_FILLED} OR email_lookup = ?)`, params: [hash] };
+    return { sql: ` AND (${NOT_FILLED} OR email_lookup = ?)`, params: [auth.keyFingerprint(), hash] };
 }
 
-function ivOf(encrypted) {
-    const iv = String(encrypted || '').split(':')[0];
-    return /^[0-9a-f]{32}$/i.test(iv) ? iv : null;
-}
-
-// rows that would not decrypt with this key, by id and IV, so a sweep does not try them again and again
-const failed = new Set();
 let sweeping = false;
 
 async function sweep() {
-    if (sweeping || !(await checkColumns())) return { filled: 0, failed: 0 };
+    if (sweeping || !(await checkColumns())) return { filled: 0, undecryptable: 0 };
     sweeping = true;
     let filled = 0;
-    let failedNow = 0;
+    let undecryptable = 0;
     try {
         const conn = side();
+        const fingerprint = auth.keyFingerprint();
         // a cleared email also clears its hash
         await conn.query(
-            `UPDATE users SET email_lookup = NULL, email_lookup_iv = NULL
-             WHERE (email_encrypted IS NULL OR email_encrypted = '') AND (email_lookup IS NOT NULL OR email_lookup_iv IS NOT NULL)`
+            `UPDATE users SET email_lookup = NULL, email_lookup_iv = NULL, email_lookup_key = NULL
+             WHERE (email_encrypted IS NULL OR email_encrypted = '') AND email_lookup IS NOT NULL`
         );
         let lastId = 0;
         for (;;) {
@@ -80,26 +77,21 @@ async function sweep() {
                 `SELECT id, email_encrypted FROM users
                  WHERE id > ? AND email_encrypted IS NOT NULL AND email_encrypted <> '' AND (${NOT_FILLED})
                  ORDER BY id LIMIT ${BATCH}`,
-                [lastId]
+                [lastId, fingerprint]
             );
             if (!rows.length) break;
             for (const row of rows) {
                 lastId = row.id;
-                const iv = ivOf(row.email_encrypted);
-                const seen = `${row.id}:${iv}`;
-                if (!iv || failed.has(seen)) continue;
                 const email = auth.tryDecryptEmail(row.email_encrypted);
-                if (email === null || email === '') {
-                    if (failed.size >= 10000) failed.clear();
-                    failed.add(seen);
-                    failedNow++;
-                    continue;
-                }
+                const value = email ? auth.emailLookup(email) : UNDECRYPTABLE;
+                // only if email_encrypted is still the value just decrypted
                 const [result] = await conn.query(
-                    'UPDATE users SET email_lookup = ?, email_lookup_iv = ? WHERE id = ? AND email_encrypted = ?',
-                    [auth.emailLookup(email), iv, row.id, row.email_encrypted]
+                    `UPDATE users SET email_lookup = ?, email_lookup_iv = LEFT(email_encrypted, 32), email_lookup_key = ?
+                     WHERE id = ? AND email_encrypted = ?`,
+                    [value, fingerprint, row.id, row.email_encrypted]
                 );
-                filled += result.affectedRows;
+                if (!result.affectedRows) continue;
+                if (email) filled++; else undecryptable++;
             }
             await new Promise((resolve) => setImmediate(resolve));
         }
@@ -108,8 +100,10 @@ async function sweep() {
     } finally {
         sweeping = false;
     }
-    if (filled) console.log(`Email lookup: filled ${filled} visitor email hash(es)${failedNow ? `, ${failedNow} email(s) could not be decrypted with this key` : ''}`);
-    return { filled, failed: failedNow };
+    if (filled || undecryptable) {
+        console.log(`Email lookup: filled ${filled} visitor email hash(es)${undecryptable ? `, ${undecryptable} email(s) do not decrypt with this key` : ''}`);
+    }
+    return { filled, undecryptable };
 }
 
 let timer = null;
@@ -125,5 +119,5 @@ function stop() {
     timer = null;
 }
 
-module.exports = { where, sweep, start, stop, checkColumns, ivOf, NOT_FILLED };
+module.exports = { where, sweep, start, stop, checkColumns, NOT_FILLED, UNDECRYPTABLE };
 // <Jun Kai end>

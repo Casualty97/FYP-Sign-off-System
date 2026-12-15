@@ -14,28 +14,29 @@ stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false })
 const auth = require('../../backend/core/auth');
 
 // a stand-in for core/db: sidePool().promise().query() answers from a small list of users rows
-function fakeDb(users, { columns = 2 } = {}) {
+function fakeDb(users, { columns = 3 } = {}) {
     const updates = [];
+    const notFilled = (u, fp) => !u.email_lookup || !u.email_lookup_key || u.email_lookup_key !== fp
+        || !u.email_lookup_iv || u.email_lookup_iv !== String(u.email_encrypted).slice(0, 32);
     const conn = {
         async query(sql, params = []) {
             if (/information_schema/.test(sql)) return [[{ n: columns }]];
             if (/^\s*UPDATE users SET email_lookup = NULL/.test(sql)) {
-                let changed = 0;
                 for (const u of users) {
-                    if (!u.email_encrypted && (u.email_lookup || u.email_lookup_iv)) { u.email_lookup = null; u.email_lookup_iv = null; changed++; }
+                    if (!u.email_encrypted && u.email_lookup) Object.assign(u, { email_lookup: null, email_lookup_iv: null, email_lookup_key: null });
                 }
-                return [{ affectedRows: changed }];
+                return [{ affectedRows: 0 }];
             }
             if (/^\s*SELECT id, email_encrypted FROM users/.test(sql)) {
-                const notFilled = (u) => !u.email_lookup || !u.email_lookup_iv || u.email_lookup_iv !== String(u.email_encrypted).slice(0, 32);
-                return [users.filter((u) => u.id > params[0] && u.email_encrypted && notFilled(u)).sort((a, b) => a.id - b.id).slice(0, 200)];
+                const [lastId, fp] = params;
+                return [users.filter((u) => u.id > lastId && u.email_encrypted && notFilled(u, fp)).sort((a, b) => a.id - b.id).slice(0, 200)];
             }
             if (/^\s*UPDATE users SET email_lookup = \?/.test(sql)) {
                 updates.push(params);
-                const u = users.find((x) => x.id === params[2] && x.email_encrypted === params[3]);
+                const [value, fp, id, encrypted] = params;
+                const u = users.find((x) => x.id === id && x.email_encrypted === encrypted);
                 if (!u) return [{ affectedRows: 0 }];
-                u.email_lookup = params[0];
-                u.email_lookup_iv = params[1];
+                Object.assign(u, { email_lookup: value, email_lookup_iv: u.email_encrypted.slice(0, 32), email_lookup_key: fp });
                 return [{ affectedRows: 1 }];
             }
             throw new Error(`unexpected query: ${sql}`);
@@ -69,7 +70,7 @@ test('the email hash ignores case, depends on the key and is 64 hex characters',
 });
 
 test('before the columns exist, where() adds nothing so the old full decrypt runs', async () => {
-    const mod = loadWith(fakeDb([], { columns: 0 }));
+    const mod = loadWith(fakeDb([], { columns: 2 }));
     await mod.checkColumns();
     assert.deepStrictEqual(mod.where('a@b.co'), { sql: '', params: [] });
 });
@@ -79,43 +80,60 @@ test('with the columns, where() keeps rows not filled yet and rows whose hash ma
     await mod.checkColumns();
     const w = mod.where('A@b.co');
     assert.strictEqual(w.sql, ` AND (${mod.NOT_FILLED} OR email_lookup = ?)`);
-    assert.deepStrictEqual(w.params, [auth.emailLookup('a@b.co')]);
+    assert.deepStrictEqual(w.params, [auth.keyFingerprint(), auth.emailLookup('a@b.co')]);
     assert.deepStrictEqual(mod.where(''), { sql: '', params: [] });
     assert.deepStrictEqual(mod.where(undefined), { sql: '', params: [] });
 });
 
-test('the sweep fills decryptable rows, skips the rest and refills a row whose email was written again', async () => {
+test('the sweep fills every row once, marks emails this key cannot open and refills rewritten rows', async () => {
     const good = auth.encryptEmail('Mixed@Case.org');
     const users = [
-        { id: 1, email_encrypted: good, email_lookup: null, email_lookup_iv: null },
-        { id: 2, email_encrypted: encryptWithOtherKey('x@y.z'), email_lookup: null, email_lookup_iv: null },
-        { id: 3, email_encrypted: 'not-an-encrypted-value', email_lookup: null, email_lookup_iv: null },
-        { id: 4, email_encrypted: null, email_lookup: 'f'.repeat(64), email_lookup_iv: 'a'.repeat(32) },
+        { id: 1, email_encrypted: good },
+        { id: 2, email_encrypted: encryptWithOtherKey('x@y.z') },
+        { id: 3, email_encrypted: 'not-an-encrypted-value' },
+        { id: 4, email_encrypted: null, email_lookup: 'f'.repeat(64), email_lookup_iv: 'a'.repeat(32), email_lookup_key: 'k' },
     ];
     const fake = fakeDb(users);
     const mod = loadWith(fake);
-    const first = await mod.sweep();
-    assert.deepStrictEqual(first, { filled: 1, failed: 1 });
+    assert.deepStrictEqual(await mod.sweep(), { filled: 1, undecryptable: 2 });
     assert.strictEqual(users[0].email_lookup, auth.emailLookup('mixed@case.org'));
-    assert.strictEqual(users[0].email_lookup_iv, good.slice(0, 32));
-    assert.deepStrictEqual(fake.updates[0].slice(2), [1, good], 'the fill only writes the value it decrypted');
-    assert.strictEqual(users[1].email_lookup, null);
-    assert.strictEqual(users[2].email_lookup, null);
+    assert.strictEqual(users[0].email_lookup_key, auth.keyFingerprint());
+    assert.deepStrictEqual(fake.updates[0].slice(2), [1, good], 'the fill only writes over the value it decrypted');
+    assert.strictEqual(users[1].email_lookup, mod.UNDECRYPTABLE);
+    assert.strictEqual(users[2].email_lookup, mod.UNDECRYPTABLE);
     assert.strictEqual(users[3].email_lookup, null, 'a cleared email clears its hash');
 
-    // a second sweep does not decrypt the failed row again
-    assert.deepStrictEqual(await mod.sweep(), { filled: 0, failed: 0 });
+    // nothing left to do: the marked rows are not decrypted again
+    assert.deepStrictEqual(await mod.sweep(), { filled: 0, undecryptable: 0 });
 
     // code that writes email_encrypted again (a returning visitor with a new email) leaves the old hash behind
     users[0].email_encrypted = auth.encryptEmail('new@case.org');
-    assert.deepStrictEqual(await mod.sweep(), { filled: 1, failed: 0 });
+    assert.deepStrictEqual(await mod.sweep(), { filled: 1, undecryptable: 0 });
     assert.strictEqual(users[0].email_lookup, auth.emailLookup('new@case.org'));
+
+    // rows filled under another key are filled again for this one
+    for (const u of users) if (u.email_lookup_key) u.email_lookup_key = 'another-key-0000';
+    assert.deepStrictEqual(await mod.sweep(), { filled: 1, undecryptable: 2 });
 });
 
-test('ivOf reads only a 32 character hex IV', async () => {
-    const mod = loadWith(fakeDb([]));
-    assert.strictEqual(mod.ivOf(`${'ab'.repeat(16)}:x:y`), 'ab'.repeat(16));
-    assert.strictEqual(mod.ivOf('short:x:y'), null);
-    assert.strictEqual(mod.ivOf(null), null);
+test('a row changed between the read and the write is left for the next sweep', async () => {
+    const users = [{ id: 7, email_encrypted: auth.encryptEmail('a@b.co') }];
+    const fake = fakeDb(users);
+    const mod = loadWith(fake);
+    const realFind = Array.prototype.find;
+    // the visitor's email is rewritten just before the fill writes
+    users[0].email_encrypted_next = auth.encryptEmail('c@d.co');
+    Array.prototype.find = function (fn) {
+        if (this === users && users[0].email_encrypted_next) { users[0].email_encrypted = users[0].email_encrypted_next; delete users[0].email_encrypted_next; }
+        return realFind.call(this, fn);
+    };
+    try {
+        assert.deepStrictEqual(await mod.sweep(), { filled: 0, undecryptable: 0 });
+    } finally {
+        Array.prototype.find = realFind;
+    }
+    assert.strictEqual(users[0].email_lookup, undefined);
+    assert.deepStrictEqual(await mod.sweep(), { filled: 1, undecryptable: 0 });
+    assert.strictEqual(users[0].email_lookup, auth.emailLookup('c@d.co'));
 });
 // <Jun Kai end>
