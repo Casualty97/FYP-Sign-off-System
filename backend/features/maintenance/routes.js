@@ -15,6 +15,9 @@ const investigation = require('./investigation');
 const impact = require('./impact');
 const playback = require('./playback');
 const resources = require('./resources');
+// the newest kiosk server check and the opening hours: the page names a kiosk server that does not answer even when no
+// incident is open
+const { kioskServer } = require('./kioskStatus');
 const { logAudit } = require('../../core/audit');
 
 const router = express.Router();
@@ -51,7 +54,7 @@ function kioskQuiet() {
 
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run and when the next one is due
 router.get('/status', auth.requireAuth, async (req, res) => {
-    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet() } });
+    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
@@ -66,7 +69,7 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         outlook.current().catch(() => null),
         kioskDown()
     ]);
-    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: ahead, kioskDown: down, kioskQuiet: kioskQuiet() } });
+    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: ahead, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/playback?from=&to=  what was saved in a stretch of up to 24 hours (times in epoch
