@@ -20,12 +20,26 @@ const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const iso = (ms) => new Date(ms).toISOString();
 const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true });
+// policies work in the local time of the PC, so the windows are set around the local hour of START: ON_NOW holds
+// the first hours of every test, OFF_NOW only opens 12 hours later
+const hourAt = (offset) => `${String((new Date(START).getHours() + 24 + offset) % 24).padStart(2, '0')}:00`;
+const policy = (over = {}) => ({
+    id: 1, schedule_name: 'Opening hours', action: 'active', is_active: true, schedule_type: 'daily',
+    start_time: hourAt(-3), end_time: hourAt(9), ...over
+});
+const ON_NOW = policy();
+const OFF_NOW = policy({ schedule_name: 'Evening only', start_time: hourAt(12), end_time: hourAt(13) });
 
 // world: what the fakes answer; the test changes it between checks (dbDown: MySQL does not answer the queries or the
-// store). overrides: other fakes for createRunner. from: the time the server starts
+// store; schedules and kioskClosed: the mode file of Server Schedule; env: the process settings, so
+// KIOSK_AUTOMATION is on whatever the shell says). overrides: other fakes for createRunner. from: the time the
+// server starts
 function setup(world = {}, overrides = {}, from = START) {
     let t = from;
-    const w = { devices: [], names: {}, mode: 'manual', kioskOn: true, heartbeatsMissing: false, samplesError: null, dbDown: false, healthRuns: [], ...world };
+    const w = {
+        devices: [], names: {}, mode: 'manual', schedules: [ON_NOW], kioskClosed: null, env: {},
+        heartbeatsMissing: false, samplesError: null, dbDown: false, healthRuns: [], ...world
+    };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-engine-'));
     const outageFile = path.join(dir, 'aiops-outage.json');
     const restartsFile = path.join(dir, 'starter-restarts.json');
@@ -54,8 +68,8 @@ function setup(world = {}, overrides = {}, from = START) {
         store: () => reachable,
         recorder: () => ({ start() {}, runs: () => w.healthRuns.slice(), latest: () => null, getStatus: () => ({ lastRunAt: null, lastError: null, runCount: 0 }) }),
         hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }),
-        control: () => ({ readModeConfig: () => ({ mode: w.mode }), readSchedulesConfig: () => ({ schedules: [] }) }),
-        policies: () => ({ status: () => ({ on: w.kioskOn }) }),
+        control: () => ({ readModeConfig: () => ({ mode: w.mode, kioskClosed: w.kioskClosed }), readSchedulesConfig: () => ({ schedules: w.schedules }) }),
+        env: () => w.env,
         tabletNames: () => ({ all: () => w.names }),
         settings: () => settings.DEFAULTS,
         audit: () => {},
@@ -124,7 +138,7 @@ test('quiet hours hold a tablet incident, and the end of quiet hours starts the 
         assert.equal((await s.store.list()).length, 1);
 
         // the policies switch the kiosk off in automatic mode: quiet hours
-        Object.assign(s.world, { mode: 'auto', kioskOn: false });
+        Object.assign(s.world, { mode: 'auto', schedules: [OFF_NOW] });
         let result = await s.minutes(30);
         assert.equal(result.states.tablets, 'muted');
         assert.equal(result.resolved, 0);
@@ -132,7 +146,7 @@ test('quiet hours hold a tablet incident, and the end of quiet hours starts the 
         assert.equal(s.runner.getStatus().quietNow, true);
 
         // the kiosk is on again; the tablet is still silent
-        s.world.kioskOn = true;
+        s.world.schedules = [ON_NOW];
         result = await s.minutes(5);
         assert.equal(result.resolved, 0, 'held for the first 10 minutes of watching again');
         assert.match(result.notes.tablets, /Watching again for 4 min/);
@@ -149,6 +163,55 @@ test('quiet hours hold a tablet incident, and the end of quiet hours starts the 
         result = await s.minutes(1);
         assert.equal(result.resolved, 1);
     } finally { s.cleanup(); }
+});
+
+// one check in the given world: whether the kiosk and tablet alarms are muted (quiet hours) and whether the kiosk
+// server may be started by itself. Both come from the answer the kiosk page uses (openState.js)
+async function kioskAnswers(world, overrides = {}) {
+    const s = setup(world, overrides);
+    try {
+        const result = await s.minutes(1);
+        const muted = s.runner.getStatus().quietNow;
+        assert.equal(result.states.tablets === 'muted', muted, 'the tablets detector follows the same answer');
+        return { muted, startAllowed: s.runner.kioskWanted() };
+    } finally { s.cleanup(); }
+}
+const quietHoursOff = { settings: () => ({ ...settings.DEFAULTS, quietHours: false }) };
+
+test('automatic mode with no policy keeps the kiosk open, so nothing is muted and the kiosk server may be started', async () => {
+    assert.deepEqual(await kioskAnswers({ mode: 'auto', schedules: [] }), { muted: false, startAllowed: true });
+    assert.deepEqual(await kioskAnswers({ mode: 'auto', schedules: null }), { muted: false, startAllowed: true });
+});
+
+test('automatic mode with only switched off policies is the same as no policy', async () => {
+    const off = [{ ...OFF_NOW, is_active: false }, { ...OFF_NOW, id: 2, action: 'stop', is_active: 'false' }];
+    assert.deepEqual(await kioskAnswers({ mode: 'auto', schedules: off }), { muted: false, startAllowed: true });
+});
+
+test('a policy in its off hours mutes the alarms only with the quiet hours setting on, and holds the start either way', async () => {
+    assert.deepEqual(await kioskAnswers({ mode: 'auto', schedules: [OFF_NOW] }), { muted: true, startAllowed: false });
+    assert.deepEqual(await kioskAnswers({ mode: 'auto', schedules: [OFF_NOW] }, quietHoursOff), { muted: false, startAllowed: false });
+});
+
+test('a policy in its on hours mutes nothing and allows the start', async () => {
+    assert.deepEqual(await kioskAnswers({ mode: 'auto', schedules: [ON_NOW] }), { muted: false, startAllowed: true });
+});
+
+test('manual mode is never muted, also after Close kiosk, and the kiosk server may still be started', async () => {
+    const closed = { by: 'systemadmin', at: iso(START - HOUR) };
+    assert.deepEqual(await kioskAnswers({ mode: 'manual', schedules: [OFF_NOW], kioskClosed: closed }), { muted: false, startAllowed: true });
+    assert.deepEqual(await kioskAnswers({ mode: 'manual', schedules: [OFF_NOW] }), { muted: false, startAllowed: true });
+});
+
+test('automatic mode with the automation off or in dry run keeps the kiosk open in off hours, so nothing is muted', async () => {
+    for (const value of ['off', 'dry-run', 'OFF']) {
+        assert.deepEqual(await kioskAnswers({ mode: 'auto', schedules: [OFF_NOW], env: { KIOSK_AUTOMATION: value } }), { muted: false, startAllowed: true }, value);
+    }
+});
+
+test('a mode file that cannot be read mutes nothing and starts nothing by itself', async () => {
+    const broken = { control: () => ({ readModeConfig: () => { throw new Error('bad JSON'); }, readSchedulesConfig: () => ({ schedules: [OFF_NOW] }) }) };
+    assert.deepEqual(await kioskAnswers({ mode: 'auto' }, broken), { muted: false, startAllowed: false });
 });
 
 test('a missing heartbeat table means no tablets, not a failed check', async () => {

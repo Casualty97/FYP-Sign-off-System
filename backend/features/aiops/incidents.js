@@ -14,6 +14,9 @@ const VERDICTS = ['correct', 'not-useful', 'false-alarm'];
 const SEEN_EVERY_MS = 10 * 60 * 1000;      // a "seen" line every 10 minutes in the first hour of an incident
 const SEEN_LATER_MS = 60 * 60 * 1000;      // then once an hour, so an incident open for days keeps a short timeline
 const TEST_RESOLVE_MS = 10 * 60 * 1000;
+// the "service down" faults of the two servers (detectors.js) whose false alarm stops keeping them quiet after this
+const DOWN_QUIET_MS = 60 * 60 * 1000;
+const DOWN_QUIET_KEYS = ['services:down:kiosk', 'services:down:database'];
 const LIST_LIMIT = 50;
 const LIST_MAX = 500;
 const MAX = { fingerprint: 120, detector: 30, kind: 40, subject: 120, title: 200, note: 500, name: 50 };
@@ -261,6 +264,10 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     const quietSince = (current, at) => ms(at) - minutesToMs(current.clearAfterMinutes, 10)
         - 2 * 1000 * (Number(current.intervalSeconds) > 0 ? Number(current.intervalSeconds) : 60);
     const quietEntry = (row) => ({ id: row.id, by: row.verdict_by || null, at: iso(row.verdict_at) });
+    // a server that is still down DOWN_QUIET_MS after its false alarm was marked opens a new incident, so one wrong
+    // click cannot leave it down for good; a mark with no saved time stays quiet as before
+    const quietEnded = (row, at) => DOWN_QUIET_KEYS.includes(row.fingerprint) && !!toDate(row.verdict_at)
+        && ms(at) - ms(row.verdict_at) >= DOWN_QUIET_MS;
 
     async function runTick() {
         const current = readSettings() || {};
@@ -293,7 +300,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
                 continue;
             }
             const marked = quietByFingerprint.get(anomaly.fingerprint);
-            if (marked && rank(anomaly.severity) <= rank(marked.severity)) {
+            if (marked && rank(anomaly.severity) <= rank(marked.severity) && !quietEnded(marked, at)) {
                 await store.update(marked.id, { last_seen_at: at });
                 result.quiet++;
                 continue;
@@ -720,5 +727,5 @@ function sqlStore(db) {
     };
 }
 
-module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, LIST_LIMIT, LIST_MAX };
+module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, DOWN_QUIET_MS, LIST_LIMIT, LIST_MAX };
 // <Jun Kai end>

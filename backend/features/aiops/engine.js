@@ -37,7 +37,8 @@ function createRunner(overrides = {}) {
         recorder: () => require('./healthRecorder'),
         hardware: () => require('../hardware/settings'),
         control: () => require('../serverControl/control'),
-        policies: () => require('../serverControl/policies'),
+        openState: () => require('../serverControl/openState'),
+        env: () => process.env,
         tabletNames: () => require('../health/tabletNames'),
         settings: () => settings.read(),
         audit: (action, by, id) => require('../../core/audit').logAudit(action, by, 'incident', id, null),
@@ -93,12 +94,26 @@ function createRunner(overrides = {}) {
     const faultMail = d.faultMail ? d.faultMail(store, current) : createFaultMail({ store, settings: current, now: d.now, linkBase: () => linkBase() });
     const mailLater = (job) => Promise.resolve().then(job).catch((error) => logOnce(`fault emails: ${error.message}`));
 
-    // whether the kiosk is meant to run now: always in manual mode, in automatic mode only while a policy keeps it on
-    // (when this cannot be read, nothing is started by itself)
+    // true while a policy keeps the kiosk closed, from the answer the kiosk page itself shows (openState.js): no enabled
+    // policy, or the automation off or in dry run on this PC, means open. Close kiosk in manual mode is an admin's
+    // closed screen, not a policy. Throws when the mode file cannot be read.
+    function closedByPolicy(now) {
+        const mode = d.control().readModeConfig();
+        const state = d.openState().work({
+            now,
+            env: d.env(),
+            readMode: () => mode.mode,
+            readClosed: () => mode.kioskClosed,
+            readPolicies: () => d.control().readSchedulesConfig().schedules
+        });
+        return !state.open && !state.byAdmin;
+    }
+
+    // whether the kiosk server may be started by itself now: not while a policy keeps the kiosk closed (when this
+    // cannot be read, nothing is started by itself). Close kiosk keeps the kiosk server running, so it still counts.
     function kioskWanted(now) {
         try {
-            if (d.control().readModeConfig().mode !== 'auto') return true;
-            return !!d.policies().status(d.control().readSchedulesConfig().schedules, now).on;
+            return !closedByPolicy(now);
         } catch {
             return false;
         }
@@ -130,12 +145,11 @@ function createRunner(overrides = {}) {
         }
     });
 
-    // In AUTO mode while the policies say the kiosk is off, the kiosk and tablet detectors are muted
+    // while a policy keeps the kiosk closed, the kiosk and tablet detectors are muted (manual mode never is)
     function quietNow(now, conf) {
         if (!conf.quietHours) return false;
         try {
-            if (d.control().readModeConfig().mode !== 'auto') return false;
-            return !d.policies().status(d.control().readSchedulesConfig().schedules, now).on;
+            return closedByPolicy(now);
         } catch {
             return false;
         }
@@ -507,6 +521,8 @@ function createRunner(overrides = {}) {
         start, getStatus, runNow: runTick, applySettings, counts, store, advisor, fixer,
         acknowledge: engine.acknowledge, resolve: engine.resolve, setVerdict, openTest: engine.openTest, learnFrom,
         runFix, quiet: engine.quiet,
+        // whether the kiosk server may be started by itself now (the same answer the automatic fixes get)
+        kioskWanted: () => kioskWanted(d.now()),
         // the saved warnings and errors of the past hours, for the incident file on the Maintenance page
         logs: (hours) => reader.events(hours)
     };
