@@ -57,8 +57,24 @@ test('submissions are counted by what happened to them', () => {
         row(T0, 'error'),
         row(T0, 'daily_limit')
     ]);
-    assert.deepEqual(c, { received: 6, saved: 3, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070 });
-    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null });
+    assert.deepEqual(c, { received: 6, saved: 3, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070, slowestAtLeast: false });
+    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false });
+});
+
+test('a saved sign off with a stage time missing only gives "at least" its total', () => {
+    // the visitor left before the reply: the save went through, the reply time is not known
+    const gone = row(T0, 'client_gone', { feedback_id: 9, save_ms: 3000, reply_ms: null });
+    const partial = impact.countJourneys([row(T0, 'saved'), gone]);
+    assert.equal(partial.slowestMs, 3030);
+    assert.equal(partial.slowestAtLeast, true);
+    // a slower complete row wins, and its total is exact
+    const complete = impact.countJourneys([row(T0, 'saved', { save_ms: 4000 }), gone]);
+    assert.equal(complete.slowestMs, 4070);
+    assert.equal(complete.slowestAtLeast, false);
+    // a tie goes to the complete row
+    const tie = impact.countJourneys([gone, row(T0, 'saved', { save_ms: 2960 })]);
+    assert.equal(tie.slowestMs, 3030);
+    assert.equal(tie.slowestAtLeast, false);
 });
 
 test('open and closed time come from the snapshot in force, across midnight in Singapore', () => {
@@ -150,6 +166,116 @@ test('a stretch from before the oldest sign off record is not counted as "nobody
     assert.equal(impact.visitorsState([], T0, T0, now), 'ok');
 });
 
+// an incidents row as playback.load gives it
+const outage = (from, to, subject = 'database') => ({ id: 90, detector: 'services', kind: 'down', subject, severity: 'critical', openedAt: from, closedAt: to });
+
+test('a database outage is "not recorded", never "nobody signed off", and the first sign off after it is still the proof', () => {
+    // written when the database answered again: opened at the start of the outage, already resolved
+    const inc = { detector: 'services', kind: 'down', subject: 'database', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 20 * MIN).toISOString() };
+    const now = T0 + 3 * HOUR;
+    const data = { journeys: [row(T0 + 25 * MIN, 'saved')], walks: [], snaps: [], health: [], incidents: [outage(T0, T0 + 20 * MIN)] };
+    const r = impact.receipt(inc, data, impact.windowOf(inc, now), now, T0 - DAY);
+    assert.equal(r.visitors, 'unrecorded');
+    assert.equal(r.unrecordedWhy, 'database');
+    assert.equal(r.during, null);
+    assert.equal(r.after.signOffsKnown, true);
+    assert.equal(r.after.firstSignOff.afterMs, 5 * MIN);
+    // the incident row alone is enough, even when the read did not return it
+    assert.equal(impact.receipt(inc, { ...data, incidents: [] }, impact.windowOf(inc, now), now, T0 - DAY).visitors, 'unrecorded');
+});
+
+test('another incident that overlaps a database outage, or database down rounds inside it, is not counted either', () => {
+    const inc = { detector: 'services', kind: 'down', subject: 'kiosk', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const now = T0 + 3 * HOUR;
+    const w = impact.windowOf(inc, now);
+    const quiet = { journeys: [], walks: [], snaps: [], health: [], incidents: [] };
+    assert.equal(impact.receipt(inc, quiet, w, now, T0 - DAY).visitors, 'ok');
+    const overlap = impact.receipt(inc, { ...quiet, incidents: [outage(T0 + 40 * MIN, T0 + 50 * MIN)] }, w, now, T0 - DAY);
+    assert.equal(overlap.visitors, 'unrecorded');
+    assert.equal(overlap.during, null);
+    const rounds = impact.receipt(inc, { ...quiet, health: [{ key: 'database', t: T0 + 10 * MIN, status: 'down', summary: 'Not reachable' }] }, w, now, T0 - DAY);
+    assert.equal(rounds.visitors, 'unrecorded');
+    assert.equal(rounds.unrecordedWhy, 'database');
+    // other checks down, a database round outside the stretch, or an outage of another service change nothing
+    const other = impact.receipt(inc, { ...quiet,
+        health: [{ key: 'kiosk', t: T0 + 10 * MIN, status: 'down' }, { key: 'database', t: T0 - 10 * MIN, status: 'down' }, { key: 'database', t: T0 + 10 * MIN, status: 'ok' }],
+        incidents: [outage(T0 - 2 * HOUR, T0 - HOUR), outage(T0, T0 + HOUR, 'kiosk')] }, w, now, T0 - DAY);
+    assert.equal(other.visitors, 'ok');
+    assert.equal(other.unrecordedWhy, null);
+    assert.equal(other.during.received, 0);
+});
+
+test('a database outage in the hour after the end leaves the first sign off after it not known', () => {
+    const inc = { detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const now = T0 + 3 * HOUR;
+    const data = { journeys: [row(T0 + HOUR + 30 * MIN, 'saved')], walks: [], snaps: [], health: [], incidents: [outage(T0 + HOUR + 5 * MIN, T0 + HOUR + 15 * MIN)] };
+    const r = impact.receipt(inc, data, impact.windowOf(inc, now), now, T0 - DAY);
+    assert.equal(r.visitors, 'ok');
+    assert.equal(r.after.signOffsKnown, false);
+    assert.equal(r.after.firstSignOff, null);
+    assert.equal(r.after.failedBefore, null);
+});
+
+test('with sign off timing switched off, a stretch with no rows is "not recorded"', () => {
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const now = T0 + 3 * HOUR;
+    const w = impact.windowOf(inc, now);
+    const off = impact.receipt(inc, { journeys: [], walks: [], snaps: [] }, w, now, T0 - DAY, { tracing: false });
+    assert.equal(off.visitors, 'unrecorded');
+    assert.equal(off.unrecordedWhy, 'off');
+    assert.equal(off.during, null);
+    assert.equal(off.after.signOffsKnown, false);
+    // rows in the stretch were recorded while it was still on
+    const rows = impact.receipt(inc, { journeys: [row(T0 + 5 * MIN, 'saved')], walks: [], snaps: [] }, w, now, T0 - DAY, { tracing: false });
+    assert.equal(rows.visitors, 'ok');
+    assert.equal(rows.during.saved, 1);
+});
+
+test('for a kiosk server incident only the kiosk server or a wall screen is proof, and tablet sign offs show the tablets kept working', () => {
+    const kiosk = { detector: 'services', kind: 'down', subject: 'kiosk', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const end = T0 + HOUR;
+    const now = T0 + 3 * HOUR;
+    const at = (t) => new Date(t).toISOString();
+    const data = {
+        journeys: [
+            row(T0 + 10 * MIN, 'saved', { server: 'main' }),
+            row(T0 + 20 * MIN, 'saved', { server: 'main' }),
+            row(T0 + 30 * MIN, 'error', { server: 'main' }),
+            row(end + MIN, 'error', { server: 'main' }),
+            row(end + MIN, 'error', { server: 'kiosk' }),
+            // tablets save through the main server: no word about the kiosk server
+            row(end + 2 * MIN, 'saved', { server: 'main', committed_at: at(end + 2 * MIN) }),
+            // its leaf reached the 3D wall 30 s after the save: the walls load their leaves from the kiosk server
+            row(end + 4 * MIN, 'saved', { server: 'main', committed_at: at(end + 4 * MIN), wall2d_ms: null, wall3d_ms: 30000 }),
+            row(end + 9 * MIN, 'saved', { server: 'kiosk', committed_at: at(end + 9 * MIN) })
+        ],
+        walls: [], walks: [], snaps: [], health: [], incidents: []
+    };
+    const r = impact.receipt(kiosk, data, impact.windowOf(kiosk, now), now, T0 - DAY);
+    assert.equal(r.server, 'kiosk');
+    assert.equal(r.during.received, 3);
+    assert.equal(r.tabletsSaved, 2);
+    assert.equal(r.after.firstSignOff.via, 'wall');
+    assert.equal(r.after.firstSignOff.afterMs, 4 * MIN + 30000);
+    // only the kiosk server's own failed sign off counts before the proof
+    assert.equal(r.after.failedBefore, 1);
+    // without a wall screen, the sign off through the kiosk server is the proof
+    const noWall = { ...data, journeys: data.journeys.filter((j) => !j.wall3d_ms) };
+    const k = impact.receipt(kiosk, noWall, impact.windowOf(kiosk, now), now, T0 - DAY);
+    assert.equal(k.after.firstSignOff.via, 'kiosk');
+    assert.equal(k.after.firstSignOff.afterMs, 9 * MIN);
+    // tablet sign offs only: no proof for the kiosk server
+    const tablets = { ...data, journeys: data.journeys.filter((j) => j.server === 'main' && !j.wall3d_ms) };
+    assert.equal(impact.receipt(kiosk, tablets, impact.windowOf(kiosk, now), now, T0 - DAY).after.firstSignOff, null);
+    // any other incident keeps the first saved sign off from either server
+    const other = impact.receipt({ ...kiosk, detector: 'path', kind: 'step', subject: 'save' }, data, impact.windowOf(kiosk, now), now, T0 - DAY);
+    assert.equal(other.server, null);
+    assert.equal(other.tabletsSaved, null);
+    assert.equal(other.after.firstSignOff.via, null);
+    assert.equal(other.after.firstSignOff.afterMs, 2 * MIN);
+    assert.equal(other.after.failedBefore, 2);
+});
+
 test('forIncident reads the incident and the hour after once, and a long incident reads its last hour apart', async () => {
     const calls = [];
     const load = async (from, to) => { calls.push([from, to]); return { journeys: [], walks: [], snaps: [] }; };
@@ -161,6 +287,52 @@ test('forIncident reads the incident and the hour after once, and a long inciden
     calls.length = 0;
     await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, { load, oldest, now });
     assert.deepEqual(calls, [[T0, T0 + DAY], [T0 + 2 * DAY, T0 + 2 * DAY + HOUR]]);
+});
+
+test('a reopened incident is counted from its reopening, not across the healthy time before it', async () => {
+    const inc = { id: 7, opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 4 * HOUR).toISOString() };
+    const events = async (id) => {
+        assert.equal(id, 7);
+        return [
+            { type: 'opened', at: new Date(T0).toISOString() },
+            { type: 'resolved', at: new Date(T0 + HOUR).toISOString() },
+            { type: 'reopened', at: new Date(T0 + 3 * HOUR).toISOString() },
+            { type: 'seen', at: new Date(T0 + 3 * HOUR + 10 * MIN).toISOString() }
+        ];
+    };
+    const calls = [];
+    const load = async (from, to) => {
+        calls.push([from, to]);
+        // one sign off in the first episode, one in the healthy gap, one after the reopening
+        return { journeys: [row(T0 + 30 * MIN, 'error'), row(T0 + 2 * HOUR, 'saved'), row(T0 + 3 * HOUR + 30 * MIN, 'saved')], walks: [], snaps: [] };
+    };
+    const now = T0 + 6 * HOUR;
+    const r = await impact.forIncident(inc, { load, oldest: async () => T0 - DAY, events, now });
+    assert.deepEqual(calls, [[T0 + 3 * HOUR, T0 + 5 * HOUR]]);
+    assert.equal(r.from, new Date(T0 + 3 * HOUR).toISOString());
+    assert.equal(r.reopenedAt, new Date(T0 + 3 * HOUR).toISOString());
+    assert.equal(r.during.received, 1);
+    assert.equal(r.during.saved, 1);
+    // never reopened: no reopenedAt, the start stays opened_at
+    const once = await impact.forIncident(inc, { load: async () => ({ journeys: [], walks: [], snaps: [] }), oldest: async () => T0 - DAY, events: async () => [{ type: 'opened', at: inc.opened_at }], now });
+    assert.equal(once.from, new Date(T0).toISOString());
+    assert.equal(once.reopenedAt, null);
+    // a reopening outside the incident's own times is not trusted
+    const w = impact.windowOf(inc, now, T0 + 5 * HOUR);
+    assert.equal(w.from, T0);
+    assert.equal(w.reopened, false);
+});
+
+test('the incident events that cannot be read give no receipt instead of counting both episodes', async () => {
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+        const inc = { id: 7, opened_at: new Date(T0).toISOString(), resolved_at: null };
+        const r = await impact.forIncident(inc, { load: async () => ({ journeys: [], walks: [], snaps: [] }), oldest: async () => T0, events: async () => { throw new Error('db down'); }, now: T0 + HOUR });
+        assert.equal(r, null);
+    } finally {
+        console.error = quiet;
+    }
 });
 
 test('a failed read gives no receipt instead of breaking the incident file', async () => {

@@ -23,28 +23,45 @@ const msOf = (v) => {
     const n = new Date(v).getTime();
     return Number.isFinite(n) ? n : null;
 };
-const sum = (...parts) => parts.reduce((s, v) => s + (Number.isFinite(Number(v)) && v !== null ? Number(v) : 0), 0);
+const isNumber = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+// a sign off's time on the server; partial: a step was not timed (the visitor left before the reply), so ms is a floor
+const totalOf = (r) => {
+    const parts = [r.line_ms, r.gate_ms, r.save_ms, r.reply_ms];
+    return { ms: parts.reduce((s, v) => s + (isNumber(v) ? Number(v) : 0), 0), partial: !parts.every(isNumber) };
+};
 
 // the save went through: saved, or the visitor's screen left after the feedback got its id (as usualTimes.js)
 const savedRow = (r) => r.outcome === 'saved' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
 
 // The stretch the receipt covers. open: the incident has no end yet. cut: longer than a day, so only its first day
-// is counted. afterTo: the end of the hour after the incident, or now when that hour has not passed.
-function windowOf(incident, now = Date.now()) {
-    const from = msOf(incident && incident.opened_at);
-    if (from === null) return null;
+// is counted. afterTo: the end of the hour after the incident, or now when that hour has not passed. episodeAt: when
+// the current episode began (episodeStart), used when it lies inside the incident's own times; reopened: it was used.
+function windowOf(incident, now = Date.now(), episodeAt = null) {
+    const opened = msOf(incident && incident.opened_at);
+    if (opened === null) return null;
     const end = msOf(incident.resolved_at);
+    const episode = msOf(episodeAt);
+    const reopened = episode !== null && episode > opened && episode <= (end === null ? now : end);
+    const from = reopened ? episode : opened;
     const open = end === null;
     const realTo = Math.max(from, Math.min(open ? now : end, now));
     const to = Math.min(realTo, from + MAX_SPAN_MS);
     const afterTo = open ? null : Math.min(realTo + AFTER_MS, now);
-    return { from, to, realTo, open, cut: realTo > to, afterTo };
+    return { from, to, realTo, open, cut: realTo > to, afterTo, reopened };
+}
+
+// A reopen keeps the incident's first opened_at (aiops/incidents.js reopenIncident), so the current episode starts at
+// its last opened or reopened event, the same way the fault email finds it (aiops/faultMail.js episodeStart)
+function episodeStart(events) {
+    let at = null;
+    for (const event of events || []) if (event.type === 'opened' || event.type === 'reopened') at = event.at;
+    return at;
 }
 
 // The submissions received in the stretch: how many were saved, stopped by the daily limit, failed (an error, or the
 // screen left before the save went through), and what happened to their thank you emails
 function countJourneys(rows) {
-    const out = { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null };
+    const out = { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
         out.received += 1;
         if (savedRow(r)) out.saved += 1;
@@ -53,8 +70,12 @@ function countJourneys(rows) {
         if (r.email_state === 'sent') out.emailsSent += 1;
         else if (r.email_state === 'failed') out.emailsFailed += 1;
         if (savedRow(r)) {
-            const total = sum(r.line_ms, r.gate_ms, r.save_ms, r.reply_ms);
-            if (out.slowestMs === null || total > out.slowestMs) out.slowestMs = total;
+            // the slowest is "at least" only when a row with a step missing is still slower than every complete one
+            const total = totalOf(r);
+            if (out.slowestMs === null || total.ms > out.slowestMs || (total.ms === out.slowestMs && !total.partial)) {
+                out.slowestMs = total.ms;
+                out.slowestAtLeast = total.partial;
+            }
         }
     }
     return out;
@@ -108,32 +129,82 @@ function visitorsState(journeys, recordedFrom, from, now) {
     return 'ok';
 }
 
+// A sign off row is written to the database, so while the database is down none can be written and a failed write is
+// dropped (traceStore.js): no rows then means "not recorded", not "nobody came". The outage shows as a database
+// incident (written already resolved once the database answers again, aiops/incidents.js) or as database rounds that
+// were down. Its times: [from, to] in ms.
+const isDatabaseOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'database';
+function databaseDownIn(incident, data, a, b, own) {
+    if (own && isDatabaseOutage(incident)) return true;
+    const incidents = data && Array.isArray(data.incidents) ? data.incidents : [];
+    const health = data && Array.isArray(data.health) ? data.health : [];
+    return incidents.some((r) => isDatabaseOutage(r) && Number.isFinite(r.openedAt) && r.openedAt < b && (r.closedAt === null || r.closedAt === undefined || r.closedAt > a))
+        || health.some((h) => h.key === 'database' && h.status === 'down' && h.t >= a && h.t <= b);
+}
+
+// The tablets sign off through the main server (port 3000), so a "Kiosk server down" incident does not stop them and
+// their sign offs prove nothing about it. The kiosk server (port 3003) saves the sign offs sent to it, and the wall
+// screens load their leaves from it (trace/wallWatch.js writes when a wall loaded a leaf). The proof of a saved row:
+// { at, via, row }, or null. For any other incident it is the time the row was received.
+const isKioskOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'kiosk';
+function proofOf(r, kioskOnly) {
+    if (!savedRow(r)) return null;
+    if (!kioskOnly) return { at: r.t, via: null, row: r };
+    const committed = msOf(r.committed_at);
+    const walls = [r.wall2d_ms, r.wall3d_ms].filter(isNumber).map(Number).filter((v) => v >= 0);
+    const wallAt = committed !== null && walls.length ? committed + Math.min(...walls) : null;
+    const kioskAt = r.server === 'kiosk' ? r.t : null;
+    if (kioskAt === null && wallAt === null) return null;
+    return kioskAt !== null && (wallAt === null || kioskAt <= wallAt) ? { at: kioskAt, via: 'kiosk', row: r } : { at: wallAt, via: 'wall', row: r };
+}
+
 // The receipt from what the playback read. data: playback.load(from, afterTo or to); recordedFrom: when the oldest
-// sign off row kept was received; now: the time it was read
-function receipt(incident, data, win, now = Date.now(), recordedFrom = null) {
+// sign off row kept was received; now: the time it was read; tracing: whether sign off timing is on now
+// (SIGNOFF_TRACE, traceStore.js). Timing that is off now only hides a stretch that has no rows at all.
+function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true } = {}) {
     const inWindow = (t) => t >= win.from && t <= win.to;
     const journeys = data && Array.isArray(data.journeys) ? data.journeys : null;
     const walks = data && Array.isArray(data.walks) ? data.walks : [];
-    const visitors = visitorsState(journeys, recordedFrom, win.from, now);
+    const readable = visitorsState(journeys, recordedFrom, win.from, now);
+    const noRows = (test) => !journeys.some((r) => test(r.t));
+    let unrecordedWhy = null;
+    if (readable === 'ok') {
+        if (databaseDownIn(incident, data, win.from, win.to, true)) unrecordedWhy = 'database';
+        else if (!tracing && noRows(inWindow)) unrecordedWhy = 'off';
+    }
+    const visitors = unrecordedWhy ? 'unrecorded' : readable;
     const known = visitors === 'ok';
+    const kioskOnly = isKioskOutage(incident);
     const out = {
         from: new Date(win.from).toISOString(),
         to: new Date(win.to).toISOString(),
         open: win.open,
         cut: win.cut,
+        // set when the incident came back: the receipt covers this episode only, from its reopening
+        reopenedAt: win.reopened ? new Date(win.from).toISOString() : null,
         visitors,
+        // why the sign offs were not recorded when visitors is 'unrecorded': 'database' (it was down) or 'off'
+        unrecordedWhy,
         // null unless the visitors state is 'ok'
         during: known ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
         // the read keeps 2000 submissions: a busier stretch is counted up to then, so the page says "at least"
         journeysCut: Boolean(known && data.journeysCut && data.journeysCut <= win.to),
         // null when the snapshots are not kept any more or there are none (before migration 018)
         opening: now - win.from <= KEEP.snaps && data && Array.isArray(data.snaps) && data.snaps.length ? openingOf(data.snaps, win.from, win.to) : null,
+        // 'kiosk' for a kiosk server incident: its proof must come through the kiosk server (proofOf)
+        server: kioskOnly ? 'kiosk' : null,
+        // for a kiosk server incident, the sign offs the tablets saved through the main server meanwhile
+        tabletsSaved: kioskOnly && known ? journeys.filter((r) => inWindow(r.t) && savedRow(r) && r.server === 'main').length : null,
         after: null
     };
     if (!win.open && win.afterTo !== null) {
         const end = win.realTo;
         const later = (t) => t > end && t <= win.afterTo;
-        const firstSaved = known ? journeys.filter((r) => later(r.t) && savedRow(r)).sort((a, b) => a.t - b.t)[0] || null : null;
+        // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
+        const signOffsKnown = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
+        const proofs = signOffsKnown ? journeys.map((r) => proofOf(r, kioskOnly)).filter((p) => p && later(p.at)) : [];
+        const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
+        const counted = (r) => !kioskOnly || r.server === 'kiosk';
         const walksKnown = now - end <= KEEP.walks;
         const firstPass = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t)[0] || null : null;
         out.after = {
@@ -141,8 +212,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null) {
             lookedMs: win.afterTo - end,
             // whether the path check part was recorded at all, so "none passed" can be told from "not known"
             walksKnown,
-            failedBefore: known ? journeys.filter((r) => later(r.t) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.t)).length : null,
-            firstSignOff: firstSaved ? { at: new Date(firstSaved.t).toISOString(), afterMs: firstSaved.t - end, email: firstSaved.email_state || null } : null,
+            // whether the sign offs after the end were recorded, so "none saved" can be told from "not known"
+            signOffsKnown,
+            failedBefore: signOffsKnown ? journeys.filter((r) => later(r.t) && counted(r) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.at)).length : null,
+            // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
+            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null
         };
     }
@@ -158,12 +232,16 @@ const oldestRow = () => new Promise((resolve, reject) => {
     });
 });
 
+// the incident's events, oldest first (the same store the incident file route reads the incident from)
+const eventsOf = (id) => require('../aiops/engine').store.events(id);
+const tracingOn = () => require('../trace/traceStore').tracingOn();
+
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, now = Date.now() } = {}) {
-    const win = windowOf(incident, now);
-    if (!win) return null;
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, now = Date.now() } = {}) {
+    if (!incident || msOf(incident.opened_at) === null) return null;
     try {
+        const win = windowOf(incident, now, incident.id ? episodeStart(await events(incident.id)) : null);
         // one read covers the incident and the hour after it; an incident cut at a day reads its last hour apart, so
         // the read's row caps can never hide the visitors after it
         const [data, recordedFrom] = await Promise.all([load(win.from, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
@@ -171,8 +249,10 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
             const after = await load(win.realTo, win.afterTo);
             data.journeys = data.journeys && after.journeys ? data.journeys.concat(after.journeys) : null;
             data.walks = (data.walks || []).concat(after.walks || []);
+            data.health = (data.health || []).concat(after.health || []);
+            data.incidents = (data.incidents || []).concat(after.incidents || []);
         }
-        return receipt(incident, data, win, now, recordedFrom);
+        return receipt(incident, data, win, now, recordedFrom, { tracing: tracing() });
     } catch (error) {
         console.error('[maintenance] impact receipt failed:', error.message);
         return null;
