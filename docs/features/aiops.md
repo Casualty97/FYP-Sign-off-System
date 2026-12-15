@@ -333,3 +333,20 @@ Limits:
 - The 60 seconds of the follow up reading and the 5 minutes of the mail retry are chosen values. The stored rounds cannot test them, because no reading was taken that soon after a slow answer or a failed login.
 
 Tests: tests/unit/aiopsDetectors.test.js (two slow answers in a row, the follow up reading, the wake round for the database and the mail login, the follow up readings after a wake round, the first 4.5 minutes after a wake round at a 1 minute interval, `markRounds`, a follow up reading is not a health run), tests/unit/aiopsHealthRecorder.test.js (the follow up reading and its limits, a late follow up, the mail retry), tests/unit/aiopsEngine.test.js (the wake gap follows the saved health check interval) and tests/unit/aiopsInput.test.js.
+
+## A fix runs by itself at most 2 times on one incident, 15 Dec 2026
+
+Why: a fix set to Automatic (or to Auto after a wait) was tried again every 10 minutes for as long as its incident stayed open. A start that keeps failing, for example because the kiosk files are broken, would then start the kiosk again and again all day and fill the timeline, while nobody was told that the fix does not help.
+
+Before choosing what to build, the stored incident history was checked (a copy of the kiosk PC's incident tables from 9 Dec 2026: 132 incidents with 704 timeline events). It holds no fix run at all and no "Kiosk server down" incident. The incidents that do happen are memory alarms (90, about the whole PC's memory), "Database slow" (25) and "Mail login failing" (6). The memory and database alarms closed by themselves, and the mail ones need a person (the network or the mail login). So no new automatic fix was added, because none of these has a safe action that the history shows would have helped. The missing guard on the one fix that exists was built instead.
+
+The rule (`MAX_AUTO_TRIES` and `triesUsed` in backend/features/aiops/fixes.js):
+
+- After 2 runs by itself on one incident, the sweep after each check stops running that fix on it. A dry run, a test incident and a run that an admin approved do not use up a try.
+- The tries are counted from the incident's timeline (its `fix` events with `automatic: true`), not from memory, so a restart of the admin server does not give the fix new tries.
+- The count starts again when the incident reopens, the same way the "Auto after a wait" wait does. The newest `reopened` event is now read in every fix mode, not only in "Auto after a wait".
+- The first time the limit is reached, one `fix-stopped` event `{ fix, tries }` goes on the timeline ("Stopped trying to start the kiosk server by itself after 2 tries that did not fix it. A System Admin has to take over.") and one Audit Logs line (AIOPS_INCIDENT_FIX_STOPPED). Later checks add nothing.
+- Approve still works, so an admin can run the fix by hand after looking. The fault email and its reminder after 30 minutes go out as before, so the admins are told.
+- When the timeline cannot be read, the fix counts as having no tries left, so a failing database read never means endless runs.
+
+Tests: tests/unit/aiopsFixes.test.js (2 tries then one stop event and audit line, Approve still works, tries from a server before the restart, dry runs and approved runs not counted, new tries after a reopening, a timeline that cannot be read). They fail on the code before this change.

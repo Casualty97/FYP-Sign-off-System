@@ -1016,6 +1016,9 @@ function miFileSteps(inc, data) {
             case 'fix-done':
                 out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The fix ran' : 'The fix did not work') + (d.message ? ': ' + miNoStop(d.message) : '')]);
                 break;
+            case 'fix-stopped':
+                out.push(['is-bad', ev.at, 'Stopped trying to ' + fixName + ' by itself after ' + (Number(d.tries) || 2) + ' tries that did not fix it. A System Admin has to take over.']);
+                break;
             case 'fix-verified': {
                 const rounds = Array.isArray(d.rounds) ? d.rounds.length : 0;
                 out.push([d.ok ? '' : 'is-bad', ev.at, d.ok ? 'The checks after the fix passed: the wall screen loads again (' + rounds + ' of ' + (Number(d.wanted) || rounds) + ' rounds)'
