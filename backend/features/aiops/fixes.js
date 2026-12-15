@@ -220,13 +220,21 @@ function fixStatus({ running = false, lastFix = null, lastDone = null, lastVerif
     return result.test || result.dryRun ? { state: 'offer' } : { state: 'offer', last: result };
 }
 
+// The level of proof a 'fix-verified' record reached (verifyFix.js): worked out from its outcomes, so a record from
+// before the levels gets one too, and level 4 only with the passed test sign off that backs it
+function fixLevel(v) {
+    const base = v.wall ? 3 : v.service ? 2 : v.action ? 1 : 0;
+    return base === 3 && Number(v.level) === 4 && v.path && v.path.ok === true ? 4 : base;
+}
+
 // What the check after the fix lastDone found, from its 'fix-verified' event, as described above fixStatus
 function fixCheck(lastDone, lastVerified, verifying = false) {
     const ms = (event) => (event ? Date.parse(event.at) || 0 : 0);
     if (verifying) return { state: 'checking' };
     if (!lastDone || !lastVerified || ms(lastVerified) < ms(lastDone)) return null;
     const v = lastVerified.detail || {};
-    return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: lastVerified.at };
+    const path = v.path && typeof v.path === 'object' ? { ok: v.path.ok === true, reason: v.path.reason ? String(v.path.reason) : null } : null;
+    return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, level: fixLevel(v), path, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: lastVerified.at };
 }
 
 // What the page needs to show a fix on one incident

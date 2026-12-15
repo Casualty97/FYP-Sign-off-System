@@ -52,6 +52,12 @@ function createRunner(overrides = {}) {
         // the incident file's history check for the advisor; a script that hands in its own database gets none, so it
         // never reads the real one
         history: overrides.db ? null : (incident) => require('../maintenance/investigation').forIncident(incident),
+        // one run of the visitor path check after a kiosk fix (verifyFix.js level 4); none in a script with its own
+        // database, and none while the runner has not started (it runs in server.js only)
+        pathCheck: overrides.db ? null : () => {
+            const runner = require('../maintenance/runner');
+            return runner.isStarted() ? runner.runNow({ trigger: 'fix' }) : null;
+        },
         ...overrides
     };
     const state = {
@@ -134,13 +140,15 @@ function createRunner(overrides = {}) {
         gapMs: () => d.control().START_GAP_MS,
         audit: d.audit,
         now: d.now,
-        // after a good start, rounds against the started kiosk server prove the wall screen loads again (verifyFix.js)
+        // after a good start, rounds against the started kiosk server prove it serves the wall page and its data, then
+        // one visitor path check tries a test sign off (verifyFix.js)
         verifiers: {
             'start-kiosk': verifyFix.createVerifier({
                 probe: () => {
                     kioskProbe = kioskProbe || verifyFix.makeProbe({ port: d.control().kioskControlConfig.kioskPort });
                     return kioskProbe();
-                }
+                },
+                pathCheck: d.pathCheck ? () => d.pathCheck() : null
             })
         }
     });

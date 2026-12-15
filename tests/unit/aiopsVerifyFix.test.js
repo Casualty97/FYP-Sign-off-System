@@ -61,7 +61,7 @@ test('a kiosk server that does not answer stops the round after the first step',
     const round = await verifyFix.makeProbe({ port })();
     assert.deepEqual(states(round), { status: 'down' });
     assert.match(round.steps.status.summary, /No answer/);
-    assert.deepEqual(verifyFix.judge(true, [round]), { action: true, service: false, wall: false, ok: false });
+    assert.deepEqual(verifyFix.judge(true, [round]), { action: true, service: false, wall: false, submission: false, ok: false, level: 1 });
 });
 
 test('each part of the wall is checked on its own', async () => {
@@ -118,10 +118,10 @@ test('judge: the service and the wall count only when every round passed', () =>
     const { tree, ...withoutTree } = ok.steps;
     assert.equal(tree.state, 'ok');
     assert.equal(verifyFix.judge(true, [{ steps: withoutTree }]).wall, false, 'a round that never asked for the leaf list does not pass the wall');
-    assert.deepEqual(verifyFix.judge(true, [ok, ok, ok]), { action: true, service: true, wall: true, ok: true });
-    assert.deepEqual(verifyFix.judge(true, [ok, wallDown]), { action: true, service: true, wall: false, ok: false });
-    assert.deepEqual(verifyFix.judge(false, [ok]), { action: false, service: false, wall: false, ok: false });
-    assert.deepEqual(verifyFix.judge(true, []), { action: true, service: false, wall: false, ok: false });
+    assert.deepEqual(verifyFix.judge(true, [ok, ok, ok]), { action: true, service: true, wall: true, submission: false, ok: true, level: 3 });
+    assert.deepEqual(verifyFix.judge(true, [ok, wallDown]), { action: true, service: true, wall: false, submission: false, ok: false, level: 2 });
+    assert.deepEqual(verifyFix.judge(false, [ok]), { action: false, service: false, wall: false, submission: false, ok: false, level: 0 });
+    assert.deepEqual(verifyFix.judge(true, []), { action: true, service: false, wall: false, submission: false, ok: false, level: 1 });
 });
 
 test('the verifier runs three rounds with a pause between them and stops at the first failed one', async () => {
@@ -155,5 +155,107 @@ test('the verifier runs three rounds with a pause between them and stops at the 
     const before = await broken.before();
     assert.equal(before.error, 'boom');
     assert.equal((await broken.after(true)).ok, false);
+});
+// a run of the visitor path check (maintenance/runner.js) at a time, with the save step changed as asked
+const pathRun = (at, save = {}) => ({
+    at: new Date(at).toISOString(), trigger: 'fix', state: 'ok',
+    steps: [
+        { key: 'start', label: 'Start screen', state: 'ok', summary: 'The start screen loads' },
+        { key: 'db', label: 'Database', state: 'ok', summary: 'Saved and read back a test row' },
+        { key: 'questions', label: 'Questions', state: 'ok', summary: '8 questions load' },
+        { key: 'save', label: 'Saving a sign off', state: 'ok', summary: 'A test sign off was saved and undone', detail: { preset: 'p1', answers: 8 }, ...save },
+        { key: 'mail', label: 'Mail', state: 'warn', summary: 'The mail login failed' }
+    ]
+});
+const okRound = () => ({ steps: { status: { state: 'ok' }, page: { state: 'ok' }, settings: { state: 'ok' }, leaves: { state: 'ok' }, tree: { state: 'ok' } } });
+
+test('judge: level 4 needs the wall and a fresh test sign off; the outcome stays the wall', () => {
+    const passed = { ok: true };
+    assert.deepEqual(verifyFix.judge(true, [okRound()], passed), { action: true, service: true, wall: true, submission: true, ok: true, level: 4 });
+    assert.deepEqual(verifyFix.judge(true, [okRound()], { ok: false }), { action: true, service: true, wall: true, submission: false, ok: true, level: 3 });
+    const wallDown = { steps: { ...okRound().steps, tree: { state: 'down' } } };
+    assert.equal(verifyFix.judge(true, [wallDown], passed).level, 2, 'a sign off does not count without the wall');
+    assert.equal(verifyFix.judge(true, [wallDown], passed).submission, false);
+    assert.equal(verifyFix.judge(false, [okRound()], passed).level, 0);
+    assert.equal(verifyFix.LEVELS, 5);
+});
+
+test('after the rounds pass, the visitor path check runs once and a fresh test sign off reaches level 4', async () => {
+    let t = Date.parse('2026-12-16T02:00:00Z');
+    const asked = [];
+    const v = verifyFix.createVerifier({
+        probe: async () => okRound(), wait: async (ms) => { t += ms; }, now: () => t,
+        pathCheck: async () => { asked.push(t); return pathRun(t); }
+    });
+    const outcome = await v.after(true);
+    assert.equal(asked.length, 1);
+    assert.equal(outcome.level, 4);
+    assert.equal(outcome.submission, true);
+    assert.equal(outcome.ok, true);
+    assert.deepEqual(outcome.path.steps, { start: 'ok', db: 'ok', questions: 'ok', save: 'ok' });
+    assert.equal(outcome.path.ok, true);
+    assert.equal(outcome.path.reason, null);
+});
+
+test('a path check run from before the rounds ended is asked again, and an old or failed save stays at level 3', async () => {
+    const T = Date.parse('2026-12-16T02:00:00Z');
+    const make = (pathCheck) => verifyFix.createVerifier({ probe: async () => okRound(), wait: async () => {}, now: () => T, pathCheck });
+
+    const runs = [pathRun(T - 60000), pathRun(T + 1000)];
+    let calls = 0;
+    const second = await make(async () => { calls++; return runs.shift(); }).after(true);
+    assert.equal(calls, 2, 'a run handed back from before is not used');
+    assert.equal(second.level, 4);
+
+    const stale = await make(async () => pathRun(T - 60000)).after(true);
+    assert.equal(stale.level, 3);
+    assert.equal(stale.path.ok, false);
+    assert.match(stale.path.reason, /before the fix/);
+
+    const reused = await make(async () => pathRun(T + 1000, { summary: 'A test sign off was saved and undone at 09:12', detail: { reused: true } })).after(true);
+    assert.equal(reused.level, 3);
+    assert.match(reused.path.reason, /earlier pass/);
+
+    const down = await make(async () => pathRun(T + 1000, { state: 'down', summary: 'A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT' })).after(true);
+    assert.equal(down.level, 3);
+    assert.equal(down.ok, true, 'the kiosk fix itself still counts as worked');
+    assert.equal(down.path.steps.save, 'down');
+    assert.equal(down.path.reason, 'Saving a sign off: A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT');
+});
+
+test('a path check that fails, answers nothing or never ends leaves the outcome at level 3', async () => {
+    const T = Date.parse('2026-12-16T02:00:00Z');
+    const make = (pathCheck) => verifyFix.createVerifier({ probe: async () => okRound(), wait: async () => {}, now: () => T, pathCheck, pathLimitMs: 50 });
+    const thrown = await make(async () => { throw new Error('the visitor path check has not started'); }).after(true);
+    assert.equal(thrown.level, 3);
+    assert.equal(thrown.ok, true);
+    assert.match(thrown.path.reason, /has not started/);
+    const none = await make(async () => null).after(true);
+    assert.equal(none.level, 3);
+    assert.match(none.path.reason, /did not run/);
+    const hung = await make(() => new Promise(() => {})).after(true);
+    assert.equal(hung.level, 3);
+    assert.match(hung.path.reason, /No answer/);
+});
+
+test('no path check when the rounds fail, the start failed or none is wired in', async () => {
+    let calls = 0;
+    const pathCheck = async () => { calls++; return pathRun(Date.now()); };
+    const down = { steps: { status: { state: 'down' } } };
+    const failed = await verifyFix.createVerifier({ probe: async () => down, wait: async () => {}, pathCheck }).after(true);
+    assert.equal(failed.level, 1);
+    assert.equal(failed.path, null);
+    await verifyFix.createVerifier({ probe: async () => okRound(), wait: async () => {}, pathCheck }).after(false);
+    assert.equal(calls, 0);
+    const plain = await verifyFix.createVerifier({ probe: async () => okRound(), wait: async () => {} }).after(true);
+    assert.equal(plain.level, 3);
+    assert.equal(plain.path, null);
+});
+
+test('a 2D wall page (one move to /tree/) passes like the 3D one', async () => {
+    const answers = healthy();
+    answers['/tree/'] = { type: 'text/html; charset=UTF-8', body: '<!DOCTYPE html><title>tree</title>' };
+    const round = await roundAgainst(answers);
+    assert.deepEqual(states(round), { status: 'ok', page: 'ok', settings: 'ok', leaves: 'ok', tree: 'ok' });
 });
 // <Jun Kai end>

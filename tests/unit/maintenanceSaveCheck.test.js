@@ -97,6 +97,15 @@ test('Check now always saves again', async () => {
     assert.equal(calls.save, 3);
 });
 
+test('the check after a kiosk fix always saves again, so an older pass never counts for it', async () => {
+    const { check, calls } = fakes();
+    await check.run({ trigger: 'timer' });
+    const after = await check.run({ trigger: 'fix' });
+    assert.equal(calls.save, 2);
+    assert.equal(after.state, 'ok');
+    assert.notEqual((after.detail || {}).reused, true);
+});
+
 test('a save that fails is down and is tried again on the next run', async () => {
     const { check, calls } = fakes({ saveError: Object.assign(new Error('Table is full'), { code: 'ER_RECORD_FILE_FULL' }) });
     const r = await check.run({ trigger: 'timer' });
