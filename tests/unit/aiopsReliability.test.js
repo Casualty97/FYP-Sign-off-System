@@ -136,4 +136,54 @@ test('a day that was not watched at all has no uptime instead of 100 %', () => {
     const row = rel.dayRow('2026-12-01', { health: { rounds: [], segments: [] }, path: [], episodes: [] });
     assert.deepEqual([row.watched_seconds, row.uptime_pct, row.path_uptime_pct, row.faults_opened], [0, null, null, 0]);
 });
+
+test('a false alarm is counted on its own, never as a fault or a warning', () => {
+    const episodes = [
+        { fault: 1, false_alarm: 0, detect_seconds: 60, recover_seconds: 120 },
+        { fault: 1, false_alarm: 1, detect_seconds: null, recover_seconds: null },
+        { fault: 0, false_alarm: 0, detect_seconds: null, recover_seconds: null },
+        { fault: 0, false_alarm: 1, detect_seconds: null, recover_seconds: null }
+    ];
+    const row = rel.dayRow('2026-12-01', { health: null, path: null, episodes });
+    assert.deepEqual([row.faults_opened, row.warnings_opened, row.false_alarms], [1, 1, 2]);
+    assert.deepEqual([row.detect_n, row.recover_n], [1, 1]);
+    const one = rel.dayRow('2026-12-01', { health: null, path: null, episodes: episodes.slice(0, 2) });
+    assert.deepEqual([one.faults_opened, one.false_alarms], [1, 1], 'one real fault and one false alarm');
+    const gone = rel.dayRow('2026-12-01', { health: null, path: null, episodes: null });
+    assert.equal(gone.false_alarms, null, 'no incidents kept for the day: NULL, never zero');
+});
+
+test('a frozen day is counted again when a verdict of one of its episodes changed', () => {
+    const nowMs = Date.parse('2026-12-20T10:00:00Z');
+    const day = '2026-12-05';
+    const open = 4 * 24 * 60 + 60;
+    const incident = { id: 1, fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', severity: 'critical', evidence: '{}' };
+    const events = [
+        { id: 1, incident_id: 1, at: at(open), type: 'opened', detail: '{}' },
+        { id: 2, incident_id: 1, at: at(open + 30), type: 'resolved', detail: '{"auto":true}' }
+    ];
+    const saved = [{ event_id: 1, incident_id: 1, day, rules_version: rel.RULES_VERSION, detector: 'services', kind: 'down', severity: 'critical',
+        fault: 1, past: 0, false_alarm: 0, started_at: null, opened_at: at(open), resolved_at: at(open + 30), detect_seconds: null, recover_seconds: 1800 }];
+    const pass = (verdict) => rel.compute({ nowMs, keep, healthRows: roundsRows(open - 60, open + 120), incidents: [{ ...incident, verdict }], events,
+        paths: [], saved, storedDays: new Set([day]) });
+    const same = pass(null);
+    assert.equal(same.days.some((d) => d.day === day), false, 'the path checks of the day are pruned, so the day is frozen');
+    assert.deepEqual(same.recount, [], 'no verdict changed');
+    const marked = pass('false-alarm');
+    assert.equal(marked.episodes.find((e) => e.event_id === 1).false_alarm, 1);
+    assert.equal(marked.days.some((d) => d.day === day), false, 'the health and path parts of the frozen day stay as stored');
+    assert.equal(marked.recount.length, 1);
+    const row = marked.recount[0];
+    assert.deepEqual([row.day, row.faults_opened, row.warnings_opened, row.false_alarms, row.recover_n], [day, 0, 0, 1, 0]);
+    assert.equal(row.uptime_pct, undefined, 'only the incident counts are written again');
+    const old = rel.compute({ nowMs, keep: { ...keep, incidentDays: 10 }, healthRows: roundsRows(open - 60, open + 120),
+        incidents: [{ ...incident, verdict: 'false-alarm' }], events, paths: [], saved, storedDays: new Set([day]) });
+    assert.deepEqual(old.recount, [], 'the incidents of the day are being pruned, so the day stays as stored');
+});
+
+test('a database without migration 021 counts as not migrated yet, like a missing table', () => {
+    assert.equal(rel.notMigrated({ code: 'ER_BAD_FIELD_ERROR' }), true);
+    assert.equal(rel.notMigrated({ code: 'ER_NO_SUCH_TABLE' }), true);
+    assert.equal(rel.notMigrated({ code: 'ER_ACCESS_DENIED_ERROR' }), false);
+});
 // <Jun Kai end>

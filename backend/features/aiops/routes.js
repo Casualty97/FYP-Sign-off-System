@@ -183,7 +183,7 @@ router.get('/reliability', auth.requireAuth, async (req, res) => {
     try {
         res.json({ success: true, rulesVersion: reliability.RULES_VERSION, days: await reliability.listDays(req.query.days), recorder: reliability.getState() });
     } catch (error) {
-        if (error && error.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ success: false, error: 'The reliability tables are missing: run npm run db:migrate' });
+        if (reliability.notMigrated(error)) return res.status(503).json({ success: false, error: 'The reliability tables are missing or old: run npm run db:migrate' });
         fail(res, error, 'read the reliability numbers');
     }
 });
