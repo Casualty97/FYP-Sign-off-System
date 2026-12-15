@@ -300,6 +300,64 @@ test('a reopened incident waits again: the wait counts from its newest reopening
     assert.equal(await s.fixer.sweep(), 1, '5 minutes after the reopening');
     assert.equal(fixes.autoDue(kioskDown(), 'delayed', START + 41 * MINUTE, null, { sinceMs: START + 40 * MINUTE }), false);
 });
+
+test('a fix runs by itself at most 2 times on one incident, then stops once, says a person has to take over, and Approve still works', async () => {
+    const s = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
+    const id = await s.store.insert(kioskDown());
+    for (let i = 0; i < fixes.MAX_AUTO_TRIES; i++) {
+        assert.equal(await s.fixer.sweep(), 1, `try ${i + 1}`);
+        await flush();
+        s.settle({ success: false, error: 'did not come up' });
+        await flush(); await flush();
+        s.advance(11 * MINUTE);
+    }
+    assert.equal(await s.fixer.sweep(), 0, 'no third try');
+    assert.equal(s.calls.start, 2);
+    const stopped = (await s.store.events(id)).filter((e) => e.type === 'fix-stopped');
+    assert.equal(stopped.length, 1);
+    assert.deepEqual(stopped[0].detail, { fix: 'start-kiosk', tries: 2 });
+    assert.equal(s.calls.audits.filter((a) => a.action === 'AIOPS_INCIDENT_FIX_STOPPED').length, 1);
+
+    s.advance(30 * MINUTE);
+    assert.equal(await s.fixer.sweep(), 0, 'still stopped later');
+    assert.equal((await s.types(id)).filter((t) => t === 'fix-stopped').length, 1, 'the stop is recorded once, not on every check');
+
+    const runs = s.calls.start;
+    s.fixer.run(id, 'start-kiosk', 'Admin');
+    await flush();
+    assert.equal(s.calls.start, runs + 1, 'an admin can still approve the fix');
+});
+
+test('the 2 tries count from the newest reopening, survive a restart of the admin server and skip test and dry runs', async () => {
+    const s = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
+    const id = await s.store.insert(kioskDown());
+    const at = (min) => new Date(START + min * MINUTE).toISOString();
+    // two runs by itself on the first opening, as if a server before this one made them
+    await s.store.addEvent(id, 'fix', { fix: 'start-kiosk', automatic: true }, at(-30));
+    await s.store.addEvent(id, 'fix', { fix: 'start-kiosk', automatic: true }, at(-20));
+    // a dry run and an approved run do not use up a try
+    await s.store.addEvent(id, 'fix', { fix: 'start-kiosk', automatic: true, dryRun: true }, at(-15));
+    await s.store.addEvent(id, 'fix', { fix: 'start-kiosk', by: 'Admin' }, at(-12));
+    assert.equal(await s.fixer.sweep(), 0, 'a fresh fixer still sees the 2 tries on the timeline');
+
+    await s.store.addEvent(id, 'reopened', { severity: 'critical' }, at(-1));
+    assert.equal(await s.fixer.sweep(), 1, 'it came back after it closed: 2 new tries');
+    await flush();
+    s.settle({ success: false, error: 'did not come up' });
+    await flush(); await flush();
+    s.advance(11 * MINUTE);
+    assert.equal(await s.fixer.sweep(), 1, 'second try since the reopening');
+});
+
+test('a timeline that cannot be read counts as no tries left', async () => {
+    const s = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
+    await s.store.insert(kioskDown());
+    s.store.events = async () => { throw new Error('database gone'); };
+    const warn = console.warn;
+    console.warn = () => {};
+    try { assert.equal(await s.fixer.sweep(), 0); } finally { console.warn = warn; }
+    assert.equal(s.calls.start, 0);
+});
 // a verifier whose before round and after outcome the test chooses; calls counts the rounds it was asked for
 function fakeVerifier(outcome) {
     const calls = { before: 0, after: [] };

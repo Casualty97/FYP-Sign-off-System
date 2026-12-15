@@ -25,6 +25,7 @@ const PLAIN = {
     AIOPS_INCIDENT_FIX_AUTO: 'A fix ran by itself on an incident',
     AIOPS_INCIDENT_FIX_VERIFIED: 'The checks after a fix passed',
     AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'The checks after a fix failed',
+    AIOPS_INCIDENT_FIX_STOPPED: 'A fix stopped running by itself after 2 tries',
     // the audit row does not say which answer it was
     AIOPS_INCIDENT_VERDICT: 'An incident was marked real or a false alarm',
     AIOPS_INCIDENT_RESOLVE: 'An incident was closed',

@@ -247,6 +247,7 @@ const AUDIT_SENTENCES = {
     AIOPS_INCIDENT_FIX_AUTO: 'started a fix for incident {id} by itself',
     AIOPS_INCIDENT_FIX_VERIFIED: 'started the fix on incident {id}, and the checks after it passed',
     AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'started the fix on incident {id}, but the checks after it failed',
+    AIOPS_INCIDENT_FIX_STOPPED: 'stopped running the fix on incident {id} by itself after 2 tries, so a person has to take over',
     AIOPS_INCIDENT_ACKNOWLEDGE: 'acknowledged incident {id}',
     AIOPS_INCIDENT_RESOLVE: 'resolved incident {id}',
     AIOPS_INCIDENT_VERDICT: 'gave a verdict on incident {id}',

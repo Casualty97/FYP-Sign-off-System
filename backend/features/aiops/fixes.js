@@ -5,7 +5,8 @@
 // KIOSK_AUTOMATION governs what runs by itself, like the policies: off = nothing runs by itself, dry-run = only
 // recorded. An approval by hand always runs, like the Start kiosk button on Server Schedule (that setting does not
 // stop the button either). A test incident's fix is only recorded, never run. Every run goes on the incident's timeline
-// ('fix' when it starts, 'fix-done' with the result) and into Audit Logs.
+// ('fix' when it starts, 'fix-done' with the result) and into Audit Logs. A fix runs by itself at most MAX_AUTO_TRIES times
+// on one incident ('fix-stopped' after that), so a fix that does not help never loops.
 // <Jun Kai start>
 const FIXES = {
     'start-kiosk': {
@@ -19,6 +20,7 @@ const FIXES = {
 const MODE_LABELS = { ask: 'Ask first', delayed: 'Ask, then automatic after 5 min', auto: 'Automatic' };
 const DELAY_MS = 5 * 60 * 1000;   // "delayed" by default: runs by itself once the incident is this old and nobody approved
 const RETRY_MS = 10 * 60 * 1000;  // an automatic run is not tried again on the same incident sooner than this
+const MAX_AUTO_TRIES = 2;          // after this many runs by itself on one incident (since it last opened) a person takes over
 // test incidents (Send a test incident) start with this; detector 'test' is the single test incident of before 17 Nov 2026
 const TEST_PREFIX = 'test:';
 
@@ -136,6 +138,25 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         }
     }
 
+    // True when the runs by itself on this incident since it last opened reached MAX_AUTO_TRIES. The count comes from the
+    // timeline, so a restart of the admin server does not start it again. The first time, one 'fix-stopped' event and an
+    // audit line say that a person has to take over (Approve still works, and the fault email's reminder still goes out).
+    // A timeline that cannot be read counts as used up, so a broken read never means endless runs.
+    async function triesUsed(id, fixKey, sinceMs) {
+        if (typeof store.events !== 'function') return false;
+        let events;
+        try { events = await store.events(id); } catch (error) { console.warn(`[aiops] could not read the fix tries of incident ${id}: ${error.message}`); return true; }
+        const since = (e) => (Date.parse(e && e.at) || 0) >= sinceMs;
+        const runs = (events || []).filter((e) => e && e.type === 'fix' && since(e) && e.detail && e.detail.automatic && !e.detail.test && !e.detail.dryRun).length;
+        if (runs < MAX_AUTO_TRIES) return false;
+        if (!(events || []).some((e) => e && e.type === 'fix-stopped' && since(e))) {
+            await store.addEvent(id, 'fix-stopped', { fix: fixKey, tries: runs }, iso());
+            record('AIOPS_INCIDENT_FIX_STOPPED', 'automatic (approved in Settings)', id);
+            console.warn(`[aiops] incident ${id}: ${FIXES[fixKey].label} ran by itself ${runs} times and did not fix it, so a person has to take over`);
+        }
+        return true;
+    }
+
     // After every check: the fixes an admin made automatic in the settings. The policies' own start counts too, so the
     // two never start the kiosk within gapMs of each other.
     async function sweep() {
@@ -145,9 +166,8 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         let started = 0;
         const candidates = (await store.listOpen()).filter((incident) => fixFor(incident) && !running.has(incident.id));
         if (!candidates.length) return 0;
-        // a reopened incident waits again: the wait counts from its newest reopening
-        const waiting = candidates.some((incident) => modeOf(conf, fixFor(incident)) === 'delayed');
-        const reopened = waiting && typeof store.latestEvents === 'function'
+        // a reopened incident waits again and gets its tries again: both count from its newest reopening
+        const reopened = typeof store.latestEvents === 'function'
             ? await store.latestEvents(candidates.map((incident) => incident.id), 'reopened').catch(() => ({}))
             : {};
         const delayMs = delayMinutes(conf) * 60000;
@@ -158,6 +178,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
             if (nowMs - lastAttempt() < gap()) continue;
             // already better (the incident closes at the next checks): nothing to run, nothing to record
             if (stillNeeded[fixKey] && !(await Promise.resolve().then(stillNeeded[fixKey]).catch(() => false))) continue;
+            if (await triesUsed(incident.id, fixKey, sinceMs)) continue;
             try {
                 await run(incident.id, fixKey, 'automatic (approved in Settings)', { automatic: true });
                 started++;
@@ -220,5 +241,5 @@ function describeFix(incident, settings, fixer) {
     };
 }
 
-module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, fixCheck, describeFix };
+module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, MAX_AUTO_TRIES, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, fixCheck, describeFix };
 // <Jun Kai end>
