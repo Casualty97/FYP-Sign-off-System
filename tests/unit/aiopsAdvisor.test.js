@@ -52,7 +52,8 @@ test('the answer is checked: three causes at most, a known step, texts cut to si
         action: 'format-the-disk', why: 'because'
     }));
     assert.equal(advice.summary.length, 400);
-    assert.deepEqual(advice.causes, [{ cause: 'plain text cause', likelihood: 'medium' }, { cause: 'b', likelihood: 'high' }, { cause: 'c', likelihood: 'medium' }]);
+    // no history check: the model may not rank any cause above "possible"
+    assert.deepEqual(advice.causes, [{ cause: 'plain text cause', likelihood: 'medium' }, { cause: 'b', likelihood: 'medium' }, { cause: 'c', likelihood: 'medium' }]);
     assert.equal(advice.action, 'none', 'a step that is not on the list becomes none');
     assert.equal(advisor.parseAdvice(JSON.stringify(GOOD)).action, 'run-archive-now');
     const echoed = advisor.parseAdvice(JSON.stringify({ summary: 's', causes: ['Photos piling up', 'close-heavy-apps: Close programs that use a lot of CPU or memory on the server PC', 'review-server-log'] }));
@@ -248,6 +249,36 @@ test('rule-based advice puts only the patterns that were there first, with both 
     const long = advisor.withHistory(base, advisor.historyOf({ state: 'findings', factors: [{ ...REPORT.factors[0], text: 'x'.repeat(300) }] }));
     assert.ok(long.causes[0].cause.length <= 200, 'within the cause size');
     assert.match(long.causes[0].cause, /^x+: seen more often before incidents like this \(11 of 18 incidents, against 88 of 2747 normal moments\)\. A pattern, not proof$/, 'a long condition is cut, never the counts');
+});
+
+test('the model cannot raise a cause the history did not find to "most likely"', async () => {
+    const history = advisor.historyOf(REPORT);
+    const answer = (causes) => JSON.stringify({ summary: 's', causes, action: 'none' });
+    const made = advisor.parseAdvice(answer([{ cause: 'A made up cause', likelihood: 'high' }]), history);
+    assert.deepEqual(made.causes, [{ cause: 'A made up cause', likelihood: 'medium' }]);
+    // a cause that names a pattern the history found keeps its level, and comes first
+    const mixed = advisor.parseAdvice(answer([
+        { cause: 'Photos piling up', likelihood: 'high' },
+        { cause: 'The PC had just woken up (seen before 11 of 18 incidents)', likelihood: 'high' },
+        { cause: 'Low disk', likelihood: 'low' }
+    ]), history);
+    assert.deepEqual(mixed.causes.map((c) => [c.cause.slice(0, 18), c.likelihood]), [['The PC had just wo', 'high'], ['Photos piling up', 'medium'], ['Low disk', 'low']]);
+    // a short cause inside a pattern is no match, and a condition the history did not keep as a pattern is no match
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'woken', likelihood: 'high' }]), history).causes[0].likelihood, 'medium');
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'Memory was above its usual level', likelihood: 'high' }]), history).causes[0].likelihood, 'medium');
+    // a common fragment of a longer pattern is no match either, and no history at all keeps nothing at high
+    const cpu = { patterns: [{ condition: 'CPU use was high for most of the half hour before' }] };
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'for most of the half hour before', likelihood: 'high' }]), cpu).causes[0].likelihood, 'medium');
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'CPU use was high for most of the half hour', likelihood: 'high' }]), cpu).causes[0].likelihood, 'high');
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'The PC had just woken up', likelihood: 'high' }])).causes[0].likelihood, 'medium');
+    // the advisor stores the lowered level, also when the answer did not come through parseAdvice
+    const store = memoryStore();
+    const a = advisor.createAdvisor({ store, settings: ON, now: () => NOW, history: async () => REPORT, ask: async () => ({ ...GOOD }) });
+    const id = await openIncident(store, { fingerprint: 'disk:filling:z' });
+    a.request(id);
+    await idle(a);
+    const stored = (await store.events(id)).filter((e) => e.type === 'advice')[0].detail;
+    assert.deepEqual([stored.source, stored.causes[0].likelihood], ['llm', 'medium']);
 });
 
 test('the advisor asks for the history of each incident and still answers when it cannot be read', async () => {

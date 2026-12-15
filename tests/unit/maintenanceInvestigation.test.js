@@ -55,7 +55,8 @@ test('a finding missing at this incident speaks against it, with both halves and
     assert.match(f.verdict, /does not explain this one/);
     assert.equal(f.look, mi.LOOK.wake);
     assert.match(r.lead, /^1 condition came before incidents of this kind more often .* At this incident it was not there/);
-    assert.match(r.quality, /less than 1 time in 180\. The time of day check left the pattern standing\.$/);
+    assert.match(f.halves, /Newer part: .*\. The pattern also shows inside every part of the day with enough history to check\.$/);
+    assert.match(r.quality, /less than 1 time in 180\.$/);
     assert.match(r.quality, /^Based on 25 incidents of this kind and 2747 normal moments from D-30 to D0, split into an older part before D-10/);
 });
 
@@ -75,18 +76,19 @@ test('a finding that was there fits the pattern; one less often is worded so; on
 });
 
 test('no pattern found lists the conditions checked, and a time of day pattern gets its own line instead', () => {
-    const db = factor('database', { pass: true, held: true, guard: { result: 'follows-time' }, here: false });
+    const db = factor('database', { pass: true, held: true, guard: { result: 'follows-time', bins: [{ key: 'night', usable: false, holds: null }, { key: 'afternoon', usable: true, holds: false }, { key: 'evening', usable: true, holds: true }] }, here: false });
     const morning = factor('morning', { time: true, text: 'It was between 6 am and noon', here: true });
     const r = mi.report(base({ state: 'no-cause-found', factors: [db, morning, factor('wake'), factor('other', { tested: false })] }), ctx);
-    assert.match(r.lead, /^No pattern found in the history: none of the 9 conditions checked/);
+    assert.equal(r.lead, 'No pattern found in the history: none of the 2 conditions checked passed every check. 1 condition showed the same difference in both the older and the newer part of the history, but did not pass a later check.');
     assert.deepEqual(r.tested.map((t) => t.text), ['wake text'], 'time bins, untested ones and the time of day one are not listed');
     assert.equal(r.timeOnly.length, 1);
-    assert.match(r.timeOnly[0], /^Seen more often before these incidents: database text\. But that is only because both happen at the same times of day/);
+    assert.match(r.timeOnly[0], /^Seen more often before these incidents: database text\. But inside the same part of the day the difference is under 20 points in 1 of the 2 parts of the day that could be checked/);
     assert.match(r.quality, /took away 1 pattern that only followed the time of day\.$/);
 });
 
-test('a time of day finding is a single context line, not a condition to fix', () => {
-    const noon = factor('afternoon', { time: true, text: 'It was between noon and 6 pm', pass: true, finding: true, guard: null });
+test('a time of day that passed is a single context line, not a condition to fix', () => {
+    // the backend never makes a time of day a finding: it passes with finding false
+    const noon = factor('afternoon', { time: true, text: 'It was between noon and 6 pm', pass: true, finding: false, guard: null });
     const r = mi.report(base({ state: 'findings', factors: [noon] }), ctx);
     assert.equal(r.findings.length, 0);
     assert.equal(r.context.length, 1);
@@ -108,7 +110,7 @@ test('the measured details name the reading behind each condition', () => {
     assert.equal(lines[2], 'Memory use was not recorded in the half hour before');
     assert.equal(lines[3], 'The slowest database check in the half hour before took 17 ms at T-10 (usual: up to 39 ms, 6 checks)');
     assert.deepEqual(lines[4], { pre: 'Already open since T-6: incident #164, ', text: 'Memory at <91 %>' }, 'a title is kept apart, so the page escapes it');
-    assert.deepEqual(lines[5], { pre: 'Admin action at T-2: ', text: 'changed a setting' });
+    assert.deepEqual(lines[5], { pre: 'Setting changed at T-2: ', text: 'changed a setting' });
     assert.equal(mi.measured({ database: { checks: 0, limit: 39, slowest: null } }, ctx.clock)[0], 'No database check was stored in the half hour before');
 });
 
@@ -118,6 +120,125 @@ test('an incident outside the counts, or part of a longer run, says so', () => {
     const run = mi.report(base({ state: 'findings', factors: [], at: T - 20 * 60000 }), ctx);
     assert.match(run.notes[0], /part of a run of incidents of the same kind that started at T-20/);
     assert.equal(mi.report(base({ state: 'findings', factors: [], at: T - 30000 }), ctx).notes.length, 0, 'a few seconds apart is the same moment');
+});
+
+// The same history the backend counts (evidence.js), sent through JSON like the page gets it. Health rounds every 5
+// minutes; each day the PC sleeps for an hour before wakeHourOf(day) (UTC) and an incident opens a minute after it wakes.
+const ev = require('../../backend/features/maintenance/evidence');
+const MIN = 60000;
+const DAY = 24 * HOUR;
+const T0 = Date.parse('2026-11-01T00:00:00.000Z');
+function wakeData(wakeHourOf, { days = 30, episodes = 24, falseAlarms = [] } = {}) {
+    const rounds = [];
+    const incidents = [];
+    for (let day = 0; day < days; day++) {
+        const wake = T0 + day * DAY + wakeHourOf(day) * HOUR;
+        for (let t = T0 + day * DAY; t < T0 + (day + 1) * DAY; t += 5 * MIN) {
+            if (t > wake - HOUR && t < wake) continue;
+            rounds.push({ at: t, dbMs: 4 });
+        }
+        if (day < episodes) incidents.push({ id: day + 1, detector: 'services', kind: 'slow', subject: 'database', evidence: { rule: 2 }, openedAt: wake + MIN, closedAt: wake + 20 * MIN, verdict: falseAlarms.includes(day + 1) ? 'false-alarm' : null });
+    }
+    return ev.prepare({ incidents, rounds, minutes: [], audits: [] });
+}
+const served = (data, index) => JSON.parse(JSON.stringify(ev.reportFor(data.incidents[index], data)));
+const ctxAt = (inv) => ({ ...ctx, openedAt: inv.at });
+
+test('a time of day check that could not be made says so, and never reads as passed', () => {
+    // the wake-ups move round the clock: 6 incidents in each part of the day, fewer than the 8 one part needs
+    const data = wakeData((day) => [1, 7, 13, 19][day % 4]);
+    const inv = served(data, 20);
+    const wake = inv.factors.find((f) => f.key === 'wake');
+    assert.equal(wake.finding, true);
+    assert.equal(wake.guard.result, 'not-checked');
+    const r = mi.report(inv, ctxAt(inv));
+    assert.doesNotMatch(JSON.stringify(r), /standing/, 'a check that never ran is not reported as passed');
+    assert.match(r.findings[0].halves, /The time of day check could not be made: no part of the day had enough incidents and normal moments\.$/);
+});
+
+test('a time of day check that held gives the parts of the day it was made in', () => {
+    // every incident opens at 1 pm Singapore time, so one part of the day holds all of them
+    const data = wakeData(() => 5);
+    const inv = served(data, 20);
+    assert.equal(inv.factors.find((f) => f.key === 'wake').guard.result, 'holds');
+    const r = mi.report(inv, ctxAt(inv));
+    assert.match(r.findings[0].halves, /The pattern also shows inside the one part of the day with enough history to check\.$/);
+    assert.doesNotMatch(r.quality, /standing/);
+});
+
+test('a time of day that passes is shown as context, never as a pattern', () => {
+    const data = wakeData(() => 5);
+    const inv = served(data, 20);
+    const afternoon = inv.factors.find((f) => f.key === 'afternoon');
+    assert.deepEqual([afternoon.pass, afternoon.finding], [true, false], 'the backend never makes a time of day a finding');
+    const r = mi.report(inv, ctxAt(inv));
+    assert.deepEqual(r.findings.map((f) => f.key), ['wake']);
+    assert.equal(r.context.length, 1);
+    assert.match(r.context[0], /^Incidents of this kind came more often between noon and 6 pm: 24 of 24 incidents \(100%\)/);
+});
+
+test('a condition that only follows the time of day gives the parts it was checked in, and the lead counts the conditions only', () => {
+    // an admin saves a setting every 20 minutes each afternoon, and two in three incidents open in the afternoon
+    const rounds = [];
+    const audits = [];
+    const incidents = [];
+    for (let t = T0; t < T0 + 40 * DAY; t += 5 * MIN) rounds.push({ at: t, dbMs: 4 });
+    for (let day = 0; day < 40; day++) {
+        for (let t = T0 + day * DAY + 4 * HOUR; t < T0 + day * DAY + 10 * HOUR; t += 20 * MIN) audits.push({ at: t, action: 'HEALTH_SETTINGS_UPDATE' });
+        const hourUtc = day % 3 === 2 ? 13 : 6;
+        incidents.push({ id: day + 1, detector: 'spike', kind: 'high', subject: 'gpu', openedAt: T0 + day * DAY + hourUtc * HOUR + 7 * MIN, closedAt: T0 + day * DAY + hourUtc * HOUR + 9 * MIN });
+    }
+    const data = ev.prepare({ incidents, rounds, minutes: [], audits });
+    const inv = served(data, 10);
+    const admin = inv.factors.find((f) => f.key === 'admin');
+    assert.equal(admin.guard.result, 'follows-time');
+    const usable = admin.guard.bins.filter((b) => b.usable);
+    const failed = usable.filter((b) => !b.holds);
+    assert.ok(usable.length >= 1 && failed.length >= 1);
+    const r = mi.report(inv, ctxAt(inv));
+    assert.equal(r.timeOnly.length, 1);
+    assert.equal(r.timeOnly[0], 'Seen more often before these incidents: ' + admin.text.charAt(0).toLowerCase() + admin.text.slice(1) +
+        '. But inside the same part of the day the difference is under 20 points in ' + failed.length + ' of the ' + usable.length + ' parts of the day that could be checked, so this may only follow the time of day. It is not counted as a pattern.');
+    assert.doesNotMatch(r.timeOnly[0], /only because/, 'the check shows less than that');
+    // the lead counts the conditions without the parts of the day, and names the one that failed a later check
+    const conditions = inv.factors.filter((f) => !f.time && f.tested).length;
+    assert.ok(conditions < inv.tests, 'the parts of the day are tested too');
+    assert.equal(r.lead, 'No pattern found in the history: none of the ' + conditions + ' conditions checked passed every check. 1 condition showed the same difference in both the older and the newer part of the history, but did not pass a later check.');
+    assert.match(r.quality, new RegExp(inv.tests + ' checks were made \\(' + conditions + ' conditions and 4 parts of the day\\)'));
+});
+
+test('a down database and a job are measured lines of their own', () => {
+    const down = mi.measured({ database: { checks: 1, down: 2, limit: null, slowest: { at: T - 600000, ms: 4 } } }, ctx.clock);
+    assert.deepEqual(down, ['The database was found down in 2 checks in the half hour before', 'The slowest database check in the half hour before took 4 ms at T-10 (1 check)']);
+    const onlyDown = mi.measured({ database: { checks: 0, down: 1, limit: 39, slowest: null } }, ctx.clock);
+    assert.deepEqual(onlyDown, ['The database was found down in 1 check in the half hour before'], 'a down check is a stored check');
+    const job = mi.measured({ job: [{ at: T - 120000, action: 'VISITOR_ARCHIVE_AUTO' }] }, ctx.clock);
+    assert.deepEqual(job, [{ pre: 'Archive or clean up job at T-2: ', text: 'VISITOR_ARCHIVE_AUTO' }]);
+    // every condition the server can find has a next place to look
+    for (const f of ev.FACTORS.filter((x) => !x.time)) assert.ok(mi.LOOK[f.key], 'LOOK has ' + f.key);
+});
+
+test('an incident marked as a false alarm says so, and the ones left out are counted', () => {
+    const data = wakeData(() => 5, { falseAlarms: [3, 4] });
+    const own = JSON.parse(JSON.stringify(ev.reportFor(data.falseAlarms[0], data)));
+    const r = mi.report(own, ctxAt(own));
+    assert.equal(r.notes[0], 'An admin marked this incident as a false alarm, so it is not one of the incidents counted.');
+    assert.ok(!r.notes.some((n) => /before the stored history began/.test(n)), 'a false alarm is not "before the history"');
+    const other = served(data, 0);
+    assert.deepEqual(mi.report(other, ctxAt(other)).notes, ['2 incidents of this kind that an admin marked as a false alarm are left out of the counts.']);
+});
+
+test('the control is one line with its count, its copies and its seed', () => {
+    const inv = served(wakeData(() => 5), 20);
+    const r = mi.report(inv, ctxAt(inv));
+    assert.deepEqual([inv.control.repeats, inv.control.ran, inv.control.seed], [ev.CONTROL_REPEATS, ev.CONTROL_REPEATS, ev.CONTROL_SEED]);
+    assert.ok(r.quality.endsWith('Control: the same checks were run on ' + ev.CONTROL_REPEATS + ' copies of this history with the incidents moved to random moments (seed ' + ev.CONTROL_SEED +
+        ', so the same history always gives the same answer). A condition still passed in ' + inv.control.runsWithAPass + ' of the ' + ev.CONTROL_REPEATS + '. That is no more often than chance allows.'), r.quality);
+    const shown = (control) => mi.report(base({ state: 'no-cause-found', factors: [factor('cpu')], control }), ctx).quality;
+    assert.match(shown({ repeats: 20, seed: 1, ran: 20, runsWithAPass: 5, trusted: false }), /A condition still passed in 5 of the 20\. That is more often than chance allows, so treat the patterns above with care\.$/);
+    assert.match(shown({ repeats: 20, seed: 1, ran: 12, runsWithAPass: 0, trusted: true }), /A condition still passed in 0 of the 12 copies that had enough normal moments to be checked\./);
+    assert.match(shown({ repeats: 20, seed: 7, ran: 0, runsWithAPass: 0, trusted: null }), /\(seed 7\), but none of the copies had enough normal moments to be checked, so the control could not be made\.$/);
+    assert.doesNotMatch(shown(null), /Control/, 'no control sent, no line');
 });
 
 test('nothing in the wording calls a pattern a cause', () => {

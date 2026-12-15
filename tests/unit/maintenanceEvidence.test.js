@@ -15,7 +15,8 @@ const T0 = Date.parse('2026-11-01T00:00:00.000Z');
 
 // Health rounds every 5 minutes for `days` days. Each day the PC sleeps for an hour before wakeHour (UTC) and a
 // database slow incident opens a minute after it wakes (the first `episodes` days only).
-function wakeHistory({ days = 30, episodes = 24, wakeHour = 5, rule = 2 } = {}) {
+// falseAlarms: ids of the incidents an admin marked as a false alarm
+function wakeHistory({ days = 30, episodes = 24, wakeHour = 5, rule = 2, falseAlarms = [] } = {}) {
     const rounds = [];
     const incidents = [];
     for (let day = 0; day < days; day++) {
@@ -27,7 +28,7 @@ function wakeHistory({ days = 30, episodes = 24, wakeHour = 5, rule = 2 } = {}) 
         if (day < episodes) {
             incidents.push({
                 id: day + 1, detector: 'services', kind: 'slow', subject: 'database', evidence: rule ? { rule } : {},
-                openedAt: wake + MIN, closedAt: wake + 20 * MIN
+                openedAt: wake + MIN, closedAt: wake + 20 * MIN, verdict: falseAlarms.includes(day + 1) ? 'false-alarm' : null
             });
         }
     }
@@ -108,7 +109,7 @@ test('each condition says yes, no or not recorded at a moment', () => {
     const details = ev.detailsAt(at(0), 'reading:gpu', data, limits);
     assert.deepEqual(details.cpu, { minutes: 6, above: 3, limit: 80, highest: 90 });
     assert.deepEqual(details.memory, { minutes: 0, above: 0, limit: 70, highest: null }, 'the page can say no minutes were recorded');
-    assert.deepEqual(details.database, { checks: 2, limit: 20, slowest: { at: at(-20), ms: 50 } });
+    assert.deepEqual(details.database, { checks: 2, down: 0, limit: 20, slowest: { at: at(-20), ms: 50 } });
     assert.deepEqual(details.other, [{ id: 9, title: null, openedAt: at(-50) }]);
     assert.deepEqual(details.admin, [{ at: at(-10), action: 'AIOPS_SETTINGS_UPDATE' }]);
     assert.equal(details.wake, undefined, 'the newest wake round is more than 10 minutes before');
@@ -242,6 +243,206 @@ test('rows saved at the same second are one health round, a lone follow-up readi
         { t: 3000, check_key: 'database', status: 'down', latency_ms: 9 },
         { t: 3000, check_key: 'email', status: 'ok', latency_ms: null }
     ]);
-    assert.deepEqual(rounds, [{ at: 1000, dbMs: 5 }, { at: 3000, dbMs: null }]);
+    assert.deepEqual(rounds, [{ at: 1000, dbMs: 5, dbDown: false }, { at: 3000, dbMs: null, dbDown: true }]);
+});
+
+test('a down database counts as "slower or down", and a round with no database answer stays unknown', () => {
+    const at = (min) => T0 + min * MIN;
+    const limits = { cpu: null, memory: null, database: 10 };
+    const down = ev.prepare({ incidents: [], rounds: [{ at: at(0), dbMs: 4 }, { at: at(5), dbMs: null, dbDown: true }], minutes: [], audits: [] });
+    assert.equal(ev.conditionsAt(at(6), 'reading:gpu', down, limits).database, true);
+    assert.equal(ev.conditionsAt(at(6), 'reading:gpu', down, { ...limits, database: null }).database, true, 'down needs no usual answer time');
+    const details = ev.detailsAt(at(6), 'reading:gpu', down, { ...limits, database: null });
+    assert.deepEqual([details.database.checks, details.database.down], [1, 1]);
+    const unknown = ev.prepare({ incidents: [], rounds: [{ at: at(0), dbMs: null }], minutes: [], audits: [] });
+    assert.equal(ev.conditionsAt(at(1), 'reading:gpu', unknown, limits).database, null);
+    const fast = ev.prepare({ incidents: [], rounds: [{ at: at(0), dbMs: 4 }], minutes: [], audits: [] });
+    assert.equal(ev.conditionsAt(at(1), 'reading:gpu', fast, limits).database, false);
+    // the down alarm itself is not compared with the database check it alarms on
+    assert.equal(ev.conditionsAt(at(6), 'services:down:database', down, limits).database, undefined);
+    assert.match(ev.FACTORS.find((f) => f.key === 'database').text, /slower than usual or found the database down/);
+});
+
+test('a setting change and an archive or clean up job are two conditions, and other actions count for neither', () => {
+    const kinds = ['HEALTH_SETTINGS_UPDATE', 'AIOPS_FIX_MODE_AUTO', 'PARAMETER_LEAF_UPLOADED', 'RETENTION_CLEANUP_RUN', 'VISITOR_ARCHIVE_AUTO', 'DELETE_FEEDBACK', 'LOGIN', 'SOMETHING_NEW'].map(ev.auditKind);
+    assert.deepEqual(kinds, ['setting', 'setting', 'setting', 'job', 'job', 'other', 'other', 'unknown']);
+    const at = (min) => T0 + min * MIN;
+    const data = (action) => ev.prepare({ incidents: [], rounds: [], minutes: [], audits: [{ at: at(0), action }] });
+    const both = (action) => { const is = ev.conditionsAt(at(10), 'reading:gpu', data(action), { cpu: null, memory: null, database: null }); return [is.admin, is.job]; };
+    assert.deepEqual(both('HEALTH_SETTINGS_UPDATE'), [true, false]);
+    assert.deepEqual(both('RETENTION_CLEANUP_RUN'), [false, true], 'a clean up is not a settings change');
+    assert.deepEqual(both('DELETE_FEEDBACK'), [false, false]);
+    assert.deepEqual(both('SOMETHING_NEW'), [false, false]);
+    assert.equal(ev.FACTORS.find((f) => f.key === 'admin').text, 'A setting was changed in the half hour before');
+    const details = ev.detailsAt(at(10), 'reading:gpu', data('VISITOR_ARCHIVE_AUTO'), null);
+    assert.deepEqual([details.admin, details.job.map((a) => a.action)], [[], ['VISITOR_ARCHIVE_AUTO']]);
+});
+
+// every audit action name the backend can write: string names in the lines that write an audit row, a template
+// such as `AIOPS_FIX_MODE_${mode}` as AIOPS_FIX_MODE_*
+function auditActionsInSource() {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const files = [];
+    const walk = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            if (entry.name === 'node_modules' || entry.name === 'data') continue;
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(full); else if (entry.name.endsWith('.js')) files.push(full);
+        }
+    };
+    walk(path.join(__dirname, '..', '..', 'backend'));
+    const WRITES = /\b(logAudit|audit|record)\(|INSERT INTO audit_logs/;
+    const NAME = /['`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)(_?\$\{|['`])/g;
+    const SQL = new Set(['INSERT', 'SELECT', 'UPDATE', 'DELETE', 'VALUES', 'FROM', 'WHERE']);
+    const names = new Set();
+    for (const file of files) {
+        const lines = fs.readFileSync(file, 'utf8').split('\n');
+        lines.forEach((line, i) => {
+            if (!WRITES.test(line)) return;
+            for (const m of lines.slice(i, i + 4).join('\n').matchAll(NAME)) {
+                if (m[1].length < 4 || SQL.has(m[1])) continue;
+                names.add(m[2] === "'" || m[2] === '`' ? m[1] : m[1] + '_*');
+            }
+        });
+    }
+    return names;
+}
+
+test('every audit action the backend writes is on one of the lists, so a new one cannot slip into a condition unseen', () => {
+    const names = auditActionsInSource();
+    // the scan must find names that are known to be there, or an empty result would pass
+    for (const known of ['HEALTH_SETTINGS_UPDATE', 'VISITOR_ARCHIVE_AUTO', 'RETENTION_CLEANUP_RUN', 'LOGIN', 'AI_SETTING_ON', 'AIOPS_FIX_MODE_*', 'ARCHIVE_PHOTOS_DOWNLOAD']) {
+        assert.ok(names.has(known), `the scan finds ${known}`);
+    }
+    assert.ok(names.size > 90, `the scan found ${names.size} actions`);
+    const unknown = [...names].filter((name) => ev.auditKind(name.replace(/\*$/, 'X')) === 'unknown');
+    assert.deepEqual(unknown, [], 'put each new audit action on the SETTINGS, JOBS or OTHER list (or their prefix patterns) in backend/features/maintenance/evidence.js');
+});
+
+test('an incident marked as a false alarm is no episode, is counted as left out, and its own report says so', () => {
+    const data = wakeHistory({ falseAlarms: [3, 4] });
+    const result = ev.investigate('services:slow:database', data);
+    assert.deepEqual([result.episodes, result.leftOut], [22, 2]);
+    assert.deepEqual(data.falseAlarms.map((i) => i.id), [3, 4]);
+    const report = ev.reportFor(data.falseAlarms[0], data);
+    assert.deepEqual([report.inHistory, report.falseAlarm], [false, true]);
+    assert.equal(ev.reportFor(data.incidents[0], data).falseAlarm, false);
+});
+
+test('the edges of "half the minutes above", "another incident open" and "clear of every episode" stay where they were', () => {
+    const at = (min) => T0 + min * MIN;
+    const minutesOf = (cpu) => cpu.map((v, k) => ({ at: at(k), cpu: v, memory: null }));
+    const limits = { cpu: 50, memory: null, database: null };
+    const cpuAt = (cpu, lim = limits) => ev.conditionsAt(at(30), 'reading:gpu', ev.prepare({ incidents: [], rounds: [], minutes: minutesOf(cpu), audits: [] }), lim).cpu;
+    assert.equal(cpuAt([90, 90, 90, 10, 10, 10]), true, 'exactly half of 6 above counts');
+    assert.equal(cpuAt([90, 90, 10, 10, 10, 10]), false, '2 of 6 does not');
+    assert.equal(cpuAt([90, 90, 90, 10, 10]), true, '3 of 5 counts');
+    assert.equal(cpuAt([90, 90, 10, 10, 10]), false, '2 of 5 does not');
+    assert.equal(cpuAt([50, 50, 50, 50, 50, 50]), false, 'a reading equal to the limit is not above it');
+    assert.equal(cpuAt([90, 90, 90, 90]), null, 'fewer than 5 minutes tell nothing');
+    assert.equal(cpuAt([90, 90, 90, 90, null, null]), null, 'a minute with no reading is not counted');
+    assert.equal(cpuAt([90, 90, 90, 10, 10, 10], { ...limits, cpu: null }), null);
+    // the same history asked again with another limit gives the answer for that limit, not a kept one
+    const data = ev.prepare({ incidents: [], rounds: [], minutes: minutesOf([20, 40, 60, 80, 100]), audits: [] });
+    assert.deepEqual([30, 50, 70].map((cpu) => ev.conditionsAt(at(30), 'reading:gpu', data, { ...limits, cpu }).cpu), [true, true, false]);
+    // and another moment of the same history gives the answer for that moment: 3 minutes before it are too few
+    assert.equal(ev.conditionsAt(at(3), 'reading:gpu', data, limits).cpu, null);
+
+    const inc = (id, family, from, to) => ({ id, detector: family === 'cpu' ? 'spike' : 'services', kind: family === 'cpu' ? 'high' : 'slow',
+        subject: family === 'cpu' ? 'cpu' : 'database', evidence: { rule: 2 }, openedAt: at(from), closedAt: to === null ? null : at(to) });
+    const other = ev.prepare({ incidents: [inc(1, 'db', 10, 20), inc(2, 'db', 15, 40), inc(3, 'db', 50, 50), inc(4, 'cpu', 60, 70), inc(5, 'db', 80, null)], rounds: [{ at: at(0) }], minutes: [], audits: [] });
+    assert.equal(other.incidents.length, 5);
+    const cpuFamily = ev.familyOf(inc(9, 'cpu', 0, 1));
+    const openAt = (min) => ev.conditionsAt(at(min), cpuFamily, other, limits).other;
+    assert.deepEqual([10, 11, 20, 39, 40, 50, 65, 80, 81, 100000].map(openAt), [false, true, true, true, false, false, false, false, true, true],
+        'open strictly between its opening and closing, overlaps joined, a zero length or same family incident never counts, a never closed one stays open');
+
+    const rounds = [0, 5, 10, 70, 71, 200, 260, 261, 400].map((min) => ({ at: at(min) }));
+    const episodes = [{ at: at(130), until: at(140) }, { at: at(135), until: at(200) }];
+    assert.equal(ev.CLEAR_MS, HOUR);
+    assert.deepEqual(ev.normalMoments(rounds, episodes).map((r) => (r.at - T0) / MIN), [0, 5, 10, 261, 400],
+        'a round exactly an hour from an episode is not clear, overlapping episodes block their joined hours');
+});
+
+test('the report carries the control: shuffled copies with a fixed seed give the same count every time', (t) => {
+    const data = wakeHistory();
+    let started = Date.now();
+    const report = ev.reportFor(data.incidents[20], data);
+    const first = Date.now() - started;
+    assert.deepEqual(Object.keys(report.control).sort(), ['ran', 'repeats', 'runsWithAPass', 'seed', 'trusted']);
+    assert.deepEqual([report.control.repeats, report.control.seed, report.control.ran], [ev.CONTROL_REPEATS, ev.CONTROL_SEED, ev.CONTROL_REPEATS]);
+    assert.equal(report.control.trusted, true);
+    // a fresh copy of the same history and the same seed give the same control
+    const fresh = wakeHistory();
+    assert.deepEqual(ev.reportFor(fresh.incidents[20], fresh).control, report.control);
+    // the control of one family runs once for one read of the history
+    started = Date.now();
+    ev.reportFor(data.incidents[21], data);
+    const again = Date.now() - started;
+    t.diagnostic(`control of ${ev.CONTROL_REPEATS} shuffles on 30 days of 5 minute rounds: first report ${first} ms, next report of the same family ${again} ms`);
+    assert.ok(again < first, 'the control is kept for the same history');
+    // too little history: no control, so a run that checked nothing never reads as "0 passed"
+    const thin = wakeHistory({ episodes: 5 });
+    assert.equal(ev.reportFor(thin.incidents[0], thin).control, null);
+});
+
+test('the read asks for the verdict and leaves false alarms out of the episodes', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    const asked = [];
+    const query = async (sql) => {
+        asked.push(sql);
+        if (/FROM incidents/.test(sql)) {
+            return [
+                { id: 1, detector: 'spike', kind: 'high', subject: 'cpu', evidence: '{}', opened: T0 + HOUR, closed: T0 + 2 * HOUR, verdict: null },
+                { id: 2, detector: 'spike', kind: 'high', subject: 'cpu', evidence: '{}', opened: T0 + 3 * HOUR, closed: T0 + 4 * HOUR, verdict: 'false-alarm' }
+            ];
+        }
+        if (/health_check_results/.test(sql)) return [{ t: T0, check_key: 'database', status: 'ok', latency_ms: 4 }, { t: T0, check_key: 'kiosk', status: 'ok', latency_ms: 2 }];
+        return [];
+    };
+    const data = await investigation.read(query);
+    assert.match(asked.find((sql) => /FROM incidents/.test(sql)), /\bverdict\b/);
+    assert.deepEqual(data.incidents.map((i) => i.id), [1]);
+    assert.deepEqual(data.falseAlarms.map((i) => i.id), [2]);
+    assert.deepEqual([...data.readIds].sort(), [1, 2]);
+});
+
+test('an incident that is not in the kept history is read again once, and a kept one is not', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    investigation.forget();
+    const reads = [];
+    const reader = async () => { reads.push(1); return { readIds: new Set(reads.length === 1 ? [1] : [1, 2]) }; };
+    await investigation.data(T0, 1, reader);
+    await investigation.data(T0 + MIN, 1, reader);
+    assert.equal(reads.length, 1, 'a known incident uses the kept history');
+    await investigation.data(T0 + 2 * MIN, 2, reader);
+    assert.equal(reads.length, 2, 'a new incident is read again');
+    await investigation.data(T0 + 3 * MIN, 2, reader);
+    assert.equal(reads.length, 2);
+    await investigation.data(T0 + 4 * MIN, 99, reader);
+    await investigation.data(T0 + 5 * MIN, 99, reader);
+    assert.equal(reads.length, 3, 'an id the read does not hold is read again once, not on every open');
+    await investigation.data(T0 + 4 * MIN + investigation.KEEP_MS, 1, reader);
+    assert.equal(reads.length, 4, 'the kept history runs out after 10 minutes, counted from the time it was read');
+    investigation.forget();
+});
+test('a test incident and a false alarm count as read, so opening them again does not read the history again', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    const opened = Math.floor(T0 / 1000);
+    const rows = [
+        { id: 1, fingerprint: 'cpu', detector: 'baseline', kind: 'high', subject: 'cpu', title: 'CPU', evidence: null, verdict: null, opened, closed: null },
+        { id: 2, fingerprint: 'test:drill', detector: 'test', kind: 'down', subject: 'kiosk', title: 'Drill', evidence: null, verdict: null, opened, closed: null },
+        { id: 3, fingerprint: 'mem', detector: 'baseline', kind: 'high', subject: 'memory', title: 'Memory', evidence: null, verdict: 'false-alarm', opened, closed: null }
+    ];
+    const query = async (sql) => (sql.includes('FROM incidents') ? rows : []);
+    const data = await investigation.read(query);
+    assert.deepEqual([...data.readIds].sort(), [1, 2, 3], 'every incident row the read saw, test and false alarm included');
+    investigation.forget();
+    let reads = 0;
+    const reader = async () => { reads++; return investigation.read(query); };
+    for (const id of [3, 3, 3, 2, 2, 2]) await investigation.data(T0 + reads * MIN, id, reader);
+    assert.equal(reads, 1, 'a false alarm and a test incident are opened three times each with one read');
+    investigation.forget();
 });
 // <Jun Kai end>
