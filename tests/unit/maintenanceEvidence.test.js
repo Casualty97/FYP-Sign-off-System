@@ -427,4 +427,22 @@ test('an incident that is not in the kept history is read again once, and a kept
     assert.equal(reads.length, 4, 'the kept history runs out after 10 minutes, counted from the time it was read');
     investigation.forget();
 });
+test('a test incident and a false alarm count as read, so opening them again does not read the history again', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    const opened = Math.floor(T0 / 1000);
+    const rows = [
+        { id: 1, fingerprint: 'cpu', detector: 'baseline', kind: 'high', subject: 'cpu', title: 'CPU', evidence: null, verdict: null, opened, closed: null },
+        { id: 2, fingerprint: 'test:drill', detector: 'test', kind: 'down', subject: 'kiosk', title: 'Drill', evidence: null, verdict: null, opened, closed: null },
+        { id: 3, fingerprint: 'mem', detector: 'baseline', kind: 'high', subject: 'memory', title: 'Memory', evidence: null, verdict: 'false-alarm', opened, closed: null }
+    ];
+    const query = async (sql) => (sql.includes('FROM incidents') ? rows : []);
+    const data = await investigation.read(query);
+    assert.deepEqual([...data.readIds].sort(), [1, 2, 3], 'every incident row the read saw, test and false alarm included');
+    investigation.forget();
+    let reads = 0;
+    const reader = async () => { reads++; return investigation.read(query); };
+    for (const id of [3, 3, 3, 2, 2, 2]) await investigation.data(T0 + reads * MIN, id, reader);
+    assert.equal(reads, 1, 'a false alarm and a test incident are opened three times each with one read');
+    investigation.forget();
+});
 // <Jun Kai end>
