@@ -86,6 +86,7 @@ const { enqueueFeedbackSubmission } = require('./submissionQueue');
 const { isVipTabletSubmission } = require('./vipTablet');
 const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
+const emailLookup = require('./emailLookup'); // only the rows whose email hash matches are decrypted (migration 019)
 // <Jun Kai end>
 
 function normalizeRetentionSelection(retention) {
@@ -1037,12 +1038,13 @@ router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
         return res.status(400).json({ success: false, error: 'Valid email is required' });
     }
 
+    const lookup = emailLookup.where(email); // <Jun Kai/>
     db.all(
         `SELECT id, name, email_encrypted, visit_count, created_at, last_visit
          FROM users
          WHERE email_encrypted IS NOT NULL
-           AND email_encrypted != ''`,
-        [],
+           AND email_encrypted != ''${lookup.sql}`,
+        lookup.params,
         (userErr, users) => {
             if (userErr) {
                 console.error('Visitor passport user lookup failed:', userErr);
@@ -1182,12 +1184,13 @@ async function findUsersByEmail(email) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
     if (!isValidEmail(normalizedEmail)) return [];
 
+    const lookup = emailLookup.where(normalizedEmail); // <Jun Kai/>
     const users = await dbAllAsync(
         `SELECT id, name, email_encrypted, visit_count, created_at, last_visit
          FROM users
          WHERE email_encrypted IS NOT NULL
-           AND email_encrypted != ''`,
-        []
+           AND email_encrypted != ''${lookup.sql}`,
+        lookup.params
     );
 
     return users.filter((user) => {
@@ -1251,7 +1254,8 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
     });
     
     // Find user by email
-    tx.all('SELECT * FROM users WHERE email_encrypted IS NOT NULL', [], (err, allUsers) => {
+    const lookup = emailLookup.where(userData.email); // <Jun Kai/>
+    tx.all(`SELECT * FROM users WHERE email_encrypted IS NOT NULL${lookup.sql}`, lookup.params, (err, allUsers) => {
         if (err) {
             console.error('Error fetching users:', err);
             return callback(err);
