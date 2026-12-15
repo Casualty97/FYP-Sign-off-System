@@ -34,16 +34,28 @@ const totalOf = (r) => {
 const savedRow = (r) => r.outcome === 'saved' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
 
 // The stretch the receipt covers. open: the incident has no end yet. cut: longer than a day, so only its first day
-// is counted. afterTo: the end of the hour after the incident, or now when that hour has not passed.
-function windowOf(incident, now = Date.now()) {
-    const from = msOf(incident && incident.opened_at);
-    if (from === null) return null;
+// is counted. afterTo: the end of the hour after the incident, or now when that hour has not passed. episodeAt: when
+// the current episode began (episodeStart), used when it lies inside the incident's own times; reopened: it was used.
+function windowOf(incident, now = Date.now(), episodeAt = null) {
+    const opened = msOf(incident && incident.opened_at);
+    if (opened === null) return null;
     const end = msOf(incident.resolved_at);
+    const episode = msOf(episodeAt);
+    const reopened = episode !== null && episode > opened && episode <= (end === null ? now : end);
+    const from = reopened ? episode : opened;
     const open = end === null;
     const realTo = Math.max(from, Math.min(open ? now : end, now));
     const to = Math.min(realTo, from + MAX_SPAN_MS);
     const afterTo = open ? null : Math.min(realTo + AFTER_MS, now);
-    return { from, to, realTo, open, cut: realTo > to, afterTo };
+    return { from, to, realTo, open, cut: realTo > to, afterTo, reopened };
+}
+
+// A reopen keeps the incident's first opened_at (aiops/incidents.js reopenIncident), so the current episode starts at
+// its last opened or reopened event, the same way the fault email finds it (aiops/faultMail.js episodeStart)
+function episodeStart(events) {
+    let at = null;
+    for (const event of events || []) if (event.type === 'opened' || event.type === 'reopened') at = event.at;
+    return at;
 }
 
 // The submissions received in the stretch: how many were saved, stopped by the daily limit, failed (an error, or the
@@ -130,6 +142,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null) {
         to: new Date(win.to).toISOString(),
         open: win.open,
         cut: win.cut,
+        // set when the incident came back: the receipt covers this episode only, from its reopening
+        reopenedAt: win.reopened ? new Date(win.from).toISOString() : null,
         visitors,
         // null unless the visitors state is 'ok'
         during: known ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
@@ -167,12 +181,15 @@ const oldestRow = () => new Promise((resolve, reject) => {
     });
 });
 
+// the incident's events, oldest first (the same store the incident file route reads the incident from)
+const eventsOf = (id) => require('../aiops/engine').store.events(id);
+
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, now = Date.now() } = {}) {
-    const win = windowOf(incident, now);
-    if (!win) return null;
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, now = Date.now() } = {}) {
+    if (!incident || msOf(incident.opened_at) === null) return null;
     try {
+        const win = windowOf(incident, now, incident.id ? episodeStart(await events(incident.id)) : null);
         // one read covers the incident and the hour after it; an incident cut at a day reads its last hour apart, so
         // the read's row caps can never hide the visitors after it
         const [data, recordedFrom] = await Promise.all([load(win.from, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);

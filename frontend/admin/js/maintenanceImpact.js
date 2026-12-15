@@ -33,7 +33,11 @@ const maintenanceImpact = (() => {
     function during(r, ctx) {
         if (ctx.test) return null;
         if (!r) return { lead: 'What visitors met could not be read.', lines: [], soft: [] };
-        const span = r.cut ? 'in the first day of this incident' : r.open ? 'since this incident opened' : 'while this incident was open';
+        // a reopened incident is counted from its reopening only (backend/features/maintenance/impact.js windowOf)
+        const back = r.reopenedAt ? ctx.clock(Date.parse(r.reopenedAt)) : null;
+        const span = back
+            ? (r.cut ? 'in the first day after it reopened at ' + back : r.open ? 'since it reopened at ' + back : 'from its reopening at ' + back + ' to its end')
+            : (r.cut ? 'in the first day of this incident' : r.open ? 'since this incident opened' : 'while this incident was open');
         const out = { lead: '', lines: [], soft: [] };
         if (r.visitors === 'old') out.lead = 'The sign off records of this time are not kept any more. The kiosk keeps them for 30 days.';
         else if (r.visitors === 'before') out.lead = 'No sign off records go back to this time, so what visitors met is not known.';

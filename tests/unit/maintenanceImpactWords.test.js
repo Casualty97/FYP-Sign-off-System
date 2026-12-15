@@ -37,6 +37,14 @@ test('the counts are worded with what happened to each sign off', () => {
     assert.deepEqual(out.soft, []);
 });
 
+test('a reopened incident is worded from its reopening', () => {
+    const reopenedAt = new Date(T).toISOString();
+    const counts = { received: 3, saved: 3, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null };
+    assert.equal(words.during(base({ reopenedAt, during: counts }), ctx).lead, '3 of 3 sign offs sent from its reopening at 16:10 to its end were saved.');
+    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'No visitor sent a sign off since it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'No visitor sent a sign off in the first day after it reopened at 16:10.');
+});
+
 test('a slowest time with a stage missing is worded as "at least"', () => {
     const out = words.during(base({ during: { received: 1, saved: 1, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: 3030, slowestAtLeast: true } }), ctx);
     assert.equal(out.lines[0], 'The slowest saved sign off took at least 3.0 s on the server (one of its steps was not timed).');

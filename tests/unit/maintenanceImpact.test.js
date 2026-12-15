@@ -179,6 +179,52 @@ test('forIncident reads the incident and the hour after once, and a long inciden
     assert.deepEqual(calls, [[T0, T0 + DAY], [T0 + 2 * DAY, T0 + 2 * DAY + HOUR]]);
 });
 
+test('a reopened incident is counted from its reopening, not across the healthy time before it', async () => {
+    const inc = { id: 7, opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 4 * HOUR).toISOString() };
+    const events = async (id) => {
+        assert.equal(id, 7);
+        return [
+            { type: 'opened', at: new Date(T0).toISOString() },
+            { type: 'resolved', at: new Date(T0 + HOUR).toISOString() },
+            { type: 'reopened', at: new Date(T0 + 3 * HOUR).toISOString() },
+            { type: 'seen', at: new Date(T0 + 3 * HOUR + 10 * MIN).toISOString() }
+        ];
+    };
+    const calls = [];
+    const load = async (from, to) => {
+        calls.push([from, to]);
+        // one sign off in the first episode, one in the healthy gap, one after the reopening
+        return { journeys: [row(T0 + 30 * MIN, 'error'), row(T0 + 2 * HOUR, 'saved'), row(T0 + 3 * HOUR + 30 * MIN, 'saved')], walks: [], snaps: [] };
+    };
+    const now = T0 + 6 * HOUR;
+    const r = await impact.forIncident(inc, { load, oldest: async () => T0 - DAY, events, now });
+    assert.deepEqual(calls, [[T0 + 3 * HOUR, T0 + 5 * HOUR]]);
+    assert.equal(r.from, new Date(T0 + 3 * HOUR).toISOString());
+    assert.equal(r.reopenedAt, new Date(T0 + 3 * HOUR).toISOString());
+    assert.equal(r.during.received, 1);
+    assert.equal(r.during.saved, 1);
+    // never reopened: no reopenedAt, the start stays opened_at
+    const once = await impact.forIncident(inc, { load: async () => ({ journeys: [], walks: [], snaps: [] }), oldest: async () => T0 - DAY, events: async () => [{ type: 'opened', at: inc.opened_at }], now });
+    assert.equal(once.from, new Date(T0).toISOString());
+    assert.equal(once.reopenedAt, null);
+    // a reopening outside the incident's own times is not trusted
+    const w = impact.windowOf(inc, now, T0 + 5 * HOUR);
+    assert.equal(w.from, T0);
+    assert.equal(w.reopened, false);
+});
+
+test('the incident events that cannot be read give no receipt instead of counting both episodes', async () => {
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+        const inc = { id: 7, opened_at: new Date(T0).toISOString(), resolved_at: null };
+        const r = await impact.forIncident(inc, { load: async () => ({ journeys: [], walks: [], snaps: [] }), oldest: async () => T0, events: async () => { throw new Error('db down'); }, now: T0 + HOUR });
+        assert.equal(r, null);
+    } finally {
+        console.error = quiet;
+    }
+});
+
 test('a failed read gives no receipt instead of breaking the incident file', async () => {
     const quiet = console.error;
     console.error = () => {};
