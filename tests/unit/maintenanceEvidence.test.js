@@ -317,7 +317,7 @@ test('every audit action the backend writes is on one of the lists, so a new one
     }
     assert.ok(names.size > 90, `the scan found ${names.size} actions`);
     const unknown = [...names].filter((name) => ev.auditKind(name.replace(/\*$/, 'X')) === 'unknown');
-    assert.deepEqual(unknown, [], 'put each new audit action on the setting, job or other list in evidence.js');
+    assert.deepEqual(unknown, [], 'put each new audit action on the SETTINGS, JOBS or OTHER list (or their prefix patterns) in backend/features/maintenance/evidence.js');
 });
 
 test('an incident marked as a false alarm is no episode, is counted as left out, and its own report says so', () => {
