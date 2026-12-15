@@ -832,6 +832,71 @@ test('a held false alarm stays quiet while nothing looks at it, a lapsed one lea
     assert.deepEqual(engine.quiet(), {}, 'not seen and not held: the quiet ends');
 });
 
+// a fault marked a false alarm at START that the check keeps seeing every minute for the given minutes
+async function stillSeenAfterFalseAlarm(over, minutes) {
+    const s = setup();
+    s.plant(anomaly(over));
+    await s.engine.tick();
+    const [first] = await s.store.list();
+    await s.engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    const results = [];
+    for (let i = 0; i < minutes; i++) {
+        s.advance(MINUTE);
+        results.push(await s.engine.tick());
+    }
+    return { ...s, first, results };
+}
+const KIOSK_DOWN = { detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down (2 checks in a row)' };
+
+test('a kiosk server marked a false alarm that is still down 59 minutes later stays quiet', async () => {
+    const { store, engine, first, results } = await stillSeenAfterFalseAlarm(KIOSK_DOWN, 59);
+    assert.ok(results.every((r) => r.quiet === 1 && r.opened === 0));
+    assert.equal((await store.list({ status: 'all' })).length, 1);
+    assert.deepEqual(engine.quiet(), { 'services:down:kiosk': { id: first.id, by: 'systemadmin', at: at(0) } });
+});
+
+test('a server marked a false alarm that is still down 61 minutes later opens a new incident', async () => {
+    for (const subject of ['kiosk', 'database']) {
+        const { store, engine, first, results } = await stillSeenAfterFalseAlarm({ ...KIOSK_DOWN, subject }, 61);
+        assert.ok(results.slice(0, 59).every((r) => r.quiet === 1 && r.opened === 0), `${subject}: quiet for the first 59 minutes`);
+        assert.deepEqual(results.slice(59).map((r) => [r.opened, r.merged, r.quiet]), [[1, 0, 0], [0, 1, 0]], `${subject}: a new incident at minute 60, merged after`);
+        const open = await store.list({ status: 'open' });
+        assert.equal(open.length, 1, subject);
+        assert.notEqual(open[0].id, first.id, `${subject}: a new incident, the false alarm is never reopened`);
+        assert.deepEqual([open[0].fingerprint, open[0].verdict, open[0].opened_at], [`services:down:${subject}`, null, at(60 * MINUTE)]);
+        assert.deepEqual([(await store.get(first.id)).status, (await store.get(first.id)).verdict], ['resolved', 'false-alarm']);
+        assert.deepEqual(engine.quiet(), {}, `${subject}: the open incident takes over from the false alarm`);
+    }
+});
+
+test('other faults marked a false alarm stay quiet after 61 minutes, as before', async () => {
+    const others = [
+        {},
+        { detector: 'services', kind: 'slow', subject: 'database' },
+        // a failing mail login does not stop the kiosk, and a mark on it stays until the fault goes away
+        { detector: 'services', kind: 'down', subject: 'email' }
+    ];
+    for (const over of others) {
+        const { store, first, results } = await stillSeenAfterFalseAlarm(over, 61);
+        assert.ok(results.every((r) => r.quiet === 1 && r.opened === 0), first.fingerprint);
+        assert.equal((await store.list({ status: 'all' })).length, 1, first.fingerprint);
+    }
+});
+
+test('a kiosk down false alarm with no saved mark time stays quiet, as before', async () => {
+    const s = setup();
+    s.plant(anomaly(KIOSK_DOWN));
+    await s.engine.tick();
+    const [first] = await s.store.list();
+    await s.engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    await s.store.update(first.id, { verdict_at: null });
+    for (let i = 0; i < 61; i++) {
+        s.advance(MINUTE);
+        assert.equal((await s.engine.tick()).quiet, 1);
+    }
+    assert.equal((await s.store.list({ status: 'all' })).length, 1);
+});
+
 test('a false alarm on a test incident closes it but never keeps a fault quiet', async () => {
     const { engine } = setup();
     const opened = await engine.openTest('systemadmin');
