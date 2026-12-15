@@ -16,6 +16,7 @@ const playbooks = require('./playbooks');
 const fixes = require('./fixes');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
+const reliability = require('./reliability');
 
 const router = express.Router();
 const STATUSES = ['open', 'resolved', 'all'];
@@ -174,6 +175,17 @@ router.get('/processes', auth.requireAuth, async (req, res) => {
         const programmes = await processes.top(by);
         res.json({ success: true, by, programmes: settings.localAiOn() ? programmes : processes.withoutAiKeep(programmes) });
     } catch (error) { fail(res, error, 'read the busiest programmes'); }
+});
+
+// GET /api/admin/aiops/reliability?days=30  the stored reliability numbers of each UTC day (reliability.js), oldest first,
+// with the rules version they were worked out by. Nothing is worked out here: the recorder does that once an hour
+router.get('/reliability', auth.requireAuth, async (req, res) => {
+    try {
+        res.json({ success: true, rulesVersion: reliability.RULES_VERSION, days: await reliability.listDays(req.query.days), recorder: reliability.getState() });
+    } catch (error) {
+        if (error && error.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ success: false, error: 'The reliability tables are missing: run npm run db:migrate' });
+        fail(res, error, 'read the reliability numbers');
+    }
 });
 
 // GET /api/admin/aiops/advisor  the advisor's state, its step list and the models Ollama has (empty when it is not
