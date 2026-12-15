@@ -5,7 +5,7 @@
 const maintenanceVerdict = (() => {
     const KIOSK_DOWN = 'The kiosk server does not answer.';
     // the headline after a fix, from the checks after it (opts.kiosk.head): passed, or the server answers but the wall does not load
-    const KIOSK_HEAD = { back: 'The kiosk server is back up.', wall: 'The wall screen does not load.' };
+    const KIOSK_HEAD = { back: 'The kiosk server is back up.', wall: 'The wall page does not load from the kiosk server.' };
     const STEP = {
         start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.', cap: 'the start screen does not open', part: 'the server' },
         db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.', cap: 'the database gives no answer', part: 'the database' },
@@ -237,6 +237,28 @@ const maintenanceVerdict = (() => {
         return 'No open faults on the visitor path.';
     }
 
-    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, verdict, chips, nodes, total, caption, faultsNote, msText, when };
+    // The level of proof the checks after a kiosk fix reached, of the 5 in aiops/verifyFix.js: worked out from the
+    // outcomes, so an older record gets one too, and level 4 only with the passed test sign off that backs it. The
+    // server's fixCheck() (aiops/fixes.js) does the same.
+    function fixLevel(check) {
+        const c = check || {};
+        const base = c.wall ? 3 : c.service ? 2 : c.action ? 1 : 0;
+        return base === 3 && Number(c.level) === 4 && c.path && c.path.ok === true ? 4 : base;
+    }
+
+    // What the checks after a kiosk fix proved when they passed, as the end of "<fix> worked: ...". It names what was
+    // asked and the level reached, so it never says more than was checked: no browser and no wall screen is involved.
+    function fixProof(check) {
+        const c = check || {};
+        const level = fixLevel(c);
+        const rounds = Number(c.rounds) || 0;
+        let text = 'the kiosk server answers and serves the wall page and its data (checked ' + rounds + (rounds === 1 ? ' time)' : ' times)');
+        if (level >= 4) return text + ', and a test sign off was saved and undone. Proof: level 4 of 5, a real wall screen showing the tree is not checked from this PC.';
+        text += '. Proof: level ' + level + ' of 5, ';
+        if (c.path && c.path.reason) return text + 'level 4 was not reached (' + String(c.path.reason).replace(/[.\s]+$/, '') + ').';
+        return text + 'no test sign off was tried after it.';
+    }
+
+    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, verdict, chips, nodes, total, caption, faultsNote, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>
