@@ -505,10 +505,11 @@ function incidentsWatchAdvice() {
     }, 5000);
 }
 
-// while a fix is starting, the incident is looked at every 4 seconds (for at most 90 seconds)
+// while a fix is starting, the incident is looked at every 4 seconds (for at most 150 seconds)
 function incidentsWatchFix(key) {
     if (incidentsFixTimer) return;
-    // about 30 seconds for the fix and about a minute for the three checks after it
+    // about 30 seconds for the fix, then 3 checks 20 seconds apart and a test sign off of up to 45 seconds
+    // (about 2 minutes at most)
     const until = Date.now() + 150 * 1000;
     incidentsFixTimer = setInterval(() => {
         const entry = incidentsDetail.get(key);

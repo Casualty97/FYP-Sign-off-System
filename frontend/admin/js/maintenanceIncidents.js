@@ -400,7 +400,7 @@ function miFixHtml(inc, data) {
             (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
     }
     if (check && check.state === 'checking') {
-        return '<div class="mt-do">' + badge() + '<p>' + name + miEsc(' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, about a minute.') + '</p><div class="mt-bar"><u></u></div></div>';
+        return '<div class="mt-do">' + badge() + '<p>' + name + miEsc(' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.') + '</p><div class="mt-bar"><u></u></div></div>';
     }
     if (fix && fix.state === 'started') {
         const passed = check && check.state === 'verified' ? ' Checked after it: ' + miEsc(maintenanceVerdict.fixProof(check)) : '';
@@ -725,7 +725,7 @@ function miFixStage(inc) {
 function miCheckStage(fix, pill) {
     const check = fix.check;
     if (!check) return [fix.label + ' finished. The next checks show whether it worked.', pill, true];
-    if (check.state === 'checking') return [fix.label + ' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, about a minute.', pill, true];
+    if (check.state === 'checking') return [fix.label + ' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.', pill, true];
     if (check.state === 'verified') return [fix.label + ' worked: ' + maintenanceVerdict.fixProof(check), 'Fixed', true, 'back'];
     if (!check.service) return [fix.label + ' started, but the kiosk server still does not answer. This one needs a person.', '', false];
     return [fix.label + ' started and the kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];
