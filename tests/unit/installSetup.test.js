@@ -95,10 +95,10 @@ test('the command line options are read', () => {
     assert.equal(setup.parseArgs(['remove-data', '--database', 'dp_kiosk_db', '--non-interactive']).database, 'dp_kiosk_db');
 });
 
-test('removing the data never deletes the archive zips in backend/data/archives', () => {
+test('removing the data never deletes the archive zips or the old keys that open them', () => {
     const steps = setup.dataRemoval(['backend/data', 'logs']);
     assert.deepEqual(steps.map((x) => x.folder), ['backend/data', 'logs'], 'only folders that exist');
-    assert.deepEqual(steps[0].keep, ['archives']);
+    assert.deepEqual(steps[0].keep, ['archives', 'key-rotation']);
     assert.deepEqual(steps[1].keep, []);
     assert.deepEqual(setup.dataRemoval([]), []);
 });

@@ -56,12 +56,12 @@ test('a file the other server created but has not written yet is waited for, not
     const file = tempFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '');
-    // a second process writes its value 200 ms later, while ensure() waits
+    // a second process says it is ready, then writes its value 200 ms later, while ensure() waits
     const writer = require('child_process').spawn(process.execPath, ['-e',
-        `setTimeout(() => require('fs').writeFileSync(process.argv[1], 'd'.repeat(64)), 200)`, file]);
+        `console.log('ready'); setTimeout(() => require('fs').writeFileSync(process.argv[1], 'd'.repeat(64)), 200)`, file]);
     const exited = new Promise((resolve) => writer.once('exit', resolve));
     const env = {};
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => writer.stdout.once('data', resolve)); // a slow start of the process does not count against the 2 s
     assert.strictEqual(ensure({ env, file, random: () => 'e'.repeat(64) }), 'file');
     await exited;
     assert.strictEqual(env.SESSION_SECRET, 'd'.repeat(64));
