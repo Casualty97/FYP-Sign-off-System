@@ -395,6 +395,29 @@ test('after a good start the checks run once and their outcome goes on the timel
     assert.deepEqual(s.calls.audits.map((a) => a.action), ['AIOPS_INCIDENT_FIX', 'AIOPS_INCIDENT_FIX_VERIFIED']);
 });
 
+test('a second fix is refused while the checks after the first one still run, and no action is called', async () => {
+    const v = fakeVerifier({ action: true, service: true, wall: true, ok: true, rounds: [{}, {}, {}], wanted: 3 });
+    const s = setup({ conf: { fixes: { 'start-kiosk': 'auto' } }, verifiers: { 'start-kiosk': v.verifier } });
+    const id = await s.store.insert(kioskDown());
+    await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+    await flush();
+    s.settle({ success: true, message: 'Server started successfully' });
+    await flush(); await flush();
+    assert.equal(s.fixer.isVerifying(id), true);
+    assert.equal(s.fixer.isRunning(id), false, 'the start itself has finished, only the checks run');
+    await assert.rejects(s.fixer.run(id, 'start-kiosk', 'systemadmin'), (error) => error.status === 409 && error.message === 'A fix is still being checked');
+    s.advance(60 * MINUTE);
+    assert.equal(await s.fixer.sweep(), 0, 'the automatic sweep does not start it either');
+    assert.equal(s.calls.start, 1, 'no second start');
+    assert.deepEqual(await s.types(id), ['fix', 'fix-done']);
+    v.finish();
+    await flush(); await flush();
+    assert.equal(s.fixer.isVerifying(id), false);
+    await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+    await flush(); await flush();
+    assert.equal(s.calls.start, 2, 'once the checks are done an approval starts it again');
+});
+
 test('failed checks are recorded as not verified', async () => {
     const v = fakeVerifier({ action: true, service: true, wall: false, ok: false, rounds: [{}], wanted: 3 });
     const s = setup({ verifiers: { 'start-kiosk': v.verifier } });

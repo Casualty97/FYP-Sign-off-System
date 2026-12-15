@@ -90,6 +90,8 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         const test = isTest(incident);
         if ((settings() || {}).offerFixes === false) throw fail(409, 'Fixes are switched off in the incident settings');
         if (running.has(incident.id)) throw fail(409, 'This fix is already running');
+        // a second start now would restart the server the checks are reading, from another tab or a direct request
+        if (verifying.has(incident.id)) throw fail(409, 'A fix is still being checked');
         // only a run by itself asks KIOSK_AUTOMATION; an admin's approval is a press of Start kiosk
         const mode = automatic ? automation() : 'on';
         if (!test && mode === 'off') throw fail(409, 'This PC does not start programmes by itself (KIOSK_AUTOMATION=off in backend/.env), so nothing runs without an approval');
@@ -164,7 +166,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         if (conf.offerFixes === false || automation() === 'off' || !allowAuto()) return 0;
         const nowMs = now().getTime();
         let started = 0;
-        const candidates = (await store.listOpen()).filter((incident) => fixFor(incident) && !running.has(incident.id));
+        const candidates = (await store.listOpen()).filter((incident) => fixFor(incident) && !running.has(incident.id) && !verifying.has(incident.id));
         if (!candidates.length) return 0;
         // a reopened incident waits again and gets its tries again: both count from its newest reopening
         const reopened = typeof store.latestEvents === 'function'
