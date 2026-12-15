@@ -27,8 +27,9 @@ const FILES = {
 };
 const FOLDERS = ['uploads/photos', 'uploads/processed', 'logs', 'backend/cache', 'backend/data'];
 const DATA_FOLDERS = ['backend/data', 'backend/cache', 'logs'];
-// backend/data/archives is the default folder of the Visitor Data Archive zips: -RemoveData never deletes it
-const KEEP_IN_DATA = ['archives'];
+// backend/data/archives is the default folder of the Visitor Data Archive zips: -RemoveData never deletes it.
+// backend/data/key-rotation keeps the old ENCRYPTION_KEY after npm run db:rotate-key, the only key that opens older zips
+const KEEP_IN_DATA = ['archives', 'key-rotation'];
 const AUTOMATION = { laptop: 'off', wallpc: 'on' };
 const NEED_ROOT = 2;
 const NO_PACKAGES = 'packages missing (node_modules): run install.cmd without -SkipNpm, or npm ci';
@@ -408,7 +409,7 @@ async function check() {
 // What -RemoveData deletes: whole folders, except that backend/data loses everything but its archives folder
 function dataRemoval(existing) {
     return DATA_FOLDERS.filter((folder) => existing.includes(folder)).map((folder) => (folder === 'backend/data'
-        ? { folder, keep: KEEP_IN_DATA, text: 'delete the files in backend/data, keeping backend/data/archives (the archive zips)' }
+        ? { folder, keep: KEEP_IN_DATA, text: 'delete the files in backend/data, keeping backend/data/archives (the archive zips) and backend/data/key-rotation (old keys)' }
         : { folder, keep: [], text: `delete the folder ${folder}` }));
 }
 
