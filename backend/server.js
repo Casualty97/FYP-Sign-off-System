@@ -745,6 +745,7 @@ function printServerInfo(isHttps) {
     reliabilityRecorder.start();
     if (process.env.MAINTENANCE_TEST_OUTBOX) console.warn('⚠️  MAINTENANCE_TEST_OUTBOX is set: fault emails are written to that file instead of being sent (tests only)');
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
+    require('./features/feedback/emailLookup').start(); // fills users.email_lookup for visitors saved without it
     // the visitor path check (Maintenance page) asks this server the way a kiosk would, on the address it listens on
     maintenanceRunner.startOnServer({ port: PORT, host: bindHost, cert: sslOptions ? sslOptions.cert : null });
     // <Jun Kai end>

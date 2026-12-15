@@ -501,6 +501,25 @@ function usesDevelopmentKey() {
     return !process.env.ENCRYPTION_KEY;
 }
 
+// The users.email_lookup hash: HMAC-SHA256 of the lowercased email, keyed by a key derived from the email key, so it
+// is never stored and changes with that key. keyHex lets the key rotation tool hash with a new key.
+const lookupKeys = new Map();
+function emailLookupWithKey(keyHex, email) {
+    if (typeof email !== 'string' || email === '') return null;
+    const keyBytes = String(keyHex).slice(0, 64);
+    if (!lookupKeys.has(keyBytes)) {
+        if (lookupKeys.size >= 4) lookupKeys.clear();
+        lookupKeys.set(keyBytes, crypto.createHmac('sha256', Buffer.from(keyBytes, 'hex')).update('email-lookup-v1').digest());
+    }
+    return crypto.createHmac('sha256', lookupKeys.get(keyBytes)).update(email.toLowerCase(), 'utf8').digest('hex');
+}
+
+function emailLookup(email) {
+    return emailLookupWithKey(ENCRYPTION_KEY, email);
+}
+
+module.exports.emailLookupWithKey = emailLookupWithKey;
+module.exports.emailLookup = emailLookup;
 module.exports.keyFingerprint = keyFingerprint;
 module.exports.usesDevelopmentKey = usesDevelopmentKey;
 // <Jun Kai end>
