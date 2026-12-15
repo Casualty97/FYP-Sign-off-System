@@ -109,7 +109,10 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   (less often, missing here or not recorded here) are only counted, so the model never sees them as causes. The prompt
   says a pattern does not prove a cause and that no cause may be claimed from the history when the check found nothing
   or had too little history. The rule-based advice puts the sent patterns first, as "a pattern, not proof", with
-  likelihood medium; a long condition is cut, never its counts. The advice records `historyChecked`. When the check cannot be read,
+  likelihood medium; a long condition is cut, never its counts. The model's answer is held to the same check
+  (`capLikelihood`, since 16 Dec 2026): a cause stays "high" (Most likely on the page) only when its text names a sent
+  pattern, any other "high" becomes "medium" (Possible), and causes that name a pattern come first. The cap runs when
+  the answer is read and again before it is stored. The advice records `historyChecked`. When the check cannot be read,
   the advice is given without it and one warning line is logged.
 - When Ollama is off, slow (120 s) or answers in the wrong shape, rule-based advice per detector is given instead and
   marked as such.
