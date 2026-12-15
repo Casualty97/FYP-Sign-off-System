@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
-// The CPU, Memory and Disk lanes of the Maintenance timeline (maintenanceTimeline.js draws them). The server sends one
+// The CPU, Memory, GPU and Disk lanes of the Maintenance timeline (maintenanceTimeline.js draws them). The server sends one
 // average and one peak per hour of the readings the Hardware page sampler saved (GET /api/admin/maintenance/resources).
 // This file turns them into the shapes of a lane, finds the incidents that mark a lane as abnormal, and works out the
 // stretch the playback loads for a moment the administrator clicked. An hour with no saved reading stays a gap.
@@ -12,17 +12,18 @@ const maintenanceLanes = (() => {
     const PLAY_AGE_MS = 8 * DAY;
     // a little inside the server's 8 day edge, so a slow request is never refused for being a minute too old
     const PLAY_EDGE_MS = 5 * 60000;
-    const LANES = ['cpu', 'memory', 'disk'];
-    const NAME = { cpu: 'CPU', memory: 'Memory', disk: 'Disk' };
+    // the same order as the readings on the rest of the page
+    const LANES = ['cpu', 'memory', 'gpu', 'disk'];
+    const NAME = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };
 
-    // the lane a CPU, memory or disk incident marks, or null. The detectors and their subjects are those of
-    // backend/features/aiops/detectors.js: spikes and unusual hours for CPU and memory, slow growth for memory and disk,
-    // and the disk filling up (no subject). GPU incidents have no lane. Test incidents never mark a lane.
+    // the lane a CPU, memory, GPU or disk incident marks, or null. The detectors and their subjects are those of
+    // backend/features/aiops/detectors.js: spikes and unusual hours for CPU, memory and GPU, slow growth for memory
+    // and disk, and the disk filling up (no subject). Test incidents never mark a lane.
     function laneOf(inc) {
         if (!inc || inc.test) return null;
         const d = inc.detector, s = inc.subject;
         if (d === 'disk') return 'disk';
-        if ((d === 'spike' || d === 'timeOfDay') && (s === 'cpu' || s === 'memory')) return s;
+        if ((d === 'spike' || d === 'timeOfDay') && (s === 'cpu' || s === 'memory' || s === 'gpu')) return s;
         if (d === 'drift' && (s === 'memory' || s === 'disk')) return s;
         return null;
     }

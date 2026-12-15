@@ -1,7 +1,7 @@
 // <Jun Kai start> The timeline and the disk prediction of the Maintenance & Diagnostics page (Role 3). The timeline
 // shows the past 7 days in five lanes: the visitor path check in blocks of 3 hours (Health checks, from the overview's
 // line), every incident with how its fix went (Incidents, from the list that incidents.js loads), and the server PC's
-// CPU, Memory and Disk use as one average per hour (from /api/admin/maintenance/resources, drawn by
+// CPU, Memory, GPU and Disk use as one average per hour (from /api/admin/maintenance/resources, drawn by
 // maintenanceLanes.js), with the stretches their incidents were open marked behind the line. A click on an incident
 // opens its file (maintenanceIncidents.js). A click on the Health checks lane or a CPU, Memory or Disk lane opens the
 // live twin's playback at that moment (mtPlayAt in maintenance.js). The timeline closes to a slim bar and this browser
@@ -10,7 +10,7 @@
 const MTL_KEY = 'mtTimeLine';
 const MTL_DAY = 86400000;
 const MTL_SPAN = 7 * MTL_DAY;
-const MTL_MAX = 100; // incidents.js loads the newest 100 incidents
+const MTL_MAX = INCIDENTS_LIST_LIMIT; // incidents.js loads the incidents of the past 8 days, this many at most
 const MTL_H = 11;
 const MTL_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MTL_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -96,7 +96,7 @@ function mtlBuild() {
         '<div class="mt-lanes" id="mt-lanes">' +
         '<span></span><div class="mt-caps"><span></span></div>' +
         '<span class="mt-name"><b>Health checks</b></span><div class="mt-track" data-k="health" role="img"></div>' +
-        '<span class="mt-name"><b>Incidents</b><em hidden title="The page loads the newest 100 incidents. Older incidents of these 7 days are not drawn.">newest 100</em></span><div class="mt-track" data-k="inc"></div>' +
+        '<span class="mt-name"><b>Incidents</b><em hidden title="The page loads at most ' + MTL_MAX + ' incidents. Older incidents of these 7 days are not drawn on any lane.">newest ' + MTL_MAX + '</em></span><div class="mt-track" data-k="inc"></div>' +
         maintenanceLanes.LANES.map(mtlResLane).join('') +
         '<span></span><div class="mt-axis"></div>' +
         '<div class="mt-over mt-marks"></div></div>';
@@ -239,7 +239,8 @@ function mtlPaint(force) {
     }
     miSet(E.axis, axis);
 
-    // the list holds the open incidents and the most recently closed ones, 100 in all, so a full list says from when it is complete
+    // the list holds the open incidents and those that closed in the past 8 days, MTL_MAX at most, so a full list says
+    // from when it is complete
     // a failed load with nothing loaded before must not read as "0 incidents"
     const st = incidentsError && !list.length ? 'error' : !incidentsLoadedAt ? 'wait' : 'ok';
     const all = mtlShown(now, 'all'), open = all.filter((inc) => !miDone(inc)).length;
@@ -257,20 +258,26 @@ function mtlPaint(force) {
     else if (st === 'wait') incNote = 'Loading';
     else if (!shown.length) incNote = mtl.f === 'fixes' ? 'No fix ran in the past 7 days' : 'No incidents in the past 7 days';
     miSet(E.inc, incNote ? `<span class="mt-lane-note">${incNote}</span>` : '');
-    mtlResPaint(now, list);
+    mtlResPaint(now, list, cut ? cutAt : null);
     mtlMarks();
 }
 
-// the CPU, Memory and Disk lanes: the hourly average as a line, a gap where no reading was saved, and a band for each
+// the CPU, Memory, GPU and Disk lanes: the hourly average as a line, a gap where no reading was saved, and a band for each
 // stretch one of their incidents was open. The name shows the newest average when it is from the last 2 hours.
-function mtlResPaint(now, list) {
+// cutAt: when the incident list was full, the time before which incidents may be missing, so each lane says so
+function mtlResPaint(now, list, cutAt) {
     const R = mtl.res, hours = R.data ? R.data.hours : null;
     maintenanceLanes.LANES.forEach((k) => {
         const L = mtl.el.res[k], name = maintenanceLanes.NAME[k];
         const p = hours ? maintenanceLanes.paths(hours, k, mtl.from, MTL_SPAN, now) : { area: '', line: '' };
         if (L.area.getAttribute('d') !== p.area) L.area.setAttribute('d', p.area);
         if (L.line.getAttribute('d') !== p.line) L.line.setAttribute('d', p.line);
-        const note = !hours ? (R.failed ? 'Could not be read just now' : 'Loading') : !p.line ? 'No readings saved in the past 7 days' : '';
+        // hours only holds hours where some part was read, so other readings with no GPU value in any of them mean
+        // this PC has no GPU source (the sampler saves NULL then)
+        const noGpu = k === 'gpu' && hours && hours.length && !hours.some((h) => h.gpu !== null);
+        const note = !hours ? (R.failed ? 'Could not be read just now' : 'Loading')
+            : !p.line ? (noGpu ? 'No GPU readings saved on this PC' : 'No readings saved in the past 7 days')
+            : cutAt ? 'Incidents before ' + mtlDay(cutAt) + ' not marked' : '';
         L.note.hidden = !note;
         miSet(L.note, note);
         const last = hours ? hours.filter((h) => h[k] !== null && h.t > now - 2 * 3600000).pop() : null;

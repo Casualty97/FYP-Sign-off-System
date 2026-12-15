@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the CPU, Memory and Disk lanes of the Maintenance timeline: the hours the server sends
+// Unit tests for the CPU, Memory, GPU and Disk lanes of the Maintenance timeline: the hours the server sends
 // (backend/features/maintenance/resources.js) and the shapes, marks and playback stretch the page works out from them
 // (frontend/admin/js/maintenanceLanes.js). An hour with nothing saved must stay a gap. Run: npm run test:unit
 // <Jun Kai start>
@@ -26,7 +26,7 @@ test('the server keeps each hour that has a reading, oldest first, and drops an 
     ];
     const hours = resources.hoursOf(rows);
     assert.deepEqual(hours.map((h) => h.t), [T0, T0 + HOUR], 'an hour with no part read and an hour with no samples are left out');
-    assert.deepEqual(hours[0], { t: T0, n: 3, cpu: 8.2, cpuMax: 9, memory: null, memoryMax: null, disk: null, diskMax: null }, 'a part that was not read stays null, never 0');
+    assert.deepEqual(hours[0], { t: T0, n: 3, cpu: 8.2, cpuMax: 9, memory: null, memoryMax: null, gpu: null, gpuMax: null, disk: null, diskMax: null }, 'a part that was not read stays null, never 0');
     assert.equal(hours[1].cpu, 12.3);
     assert.equal(hours[1].memory, 55.6);
     assert.deepEqual(resources.hoursOf(null), []);
@@ -49,14 +49,16 @@ test('the server asks for the past 7 days and 3 hours, from a whole hour', async
     }
 });
 
-test('each lane takes only its own incidents, and test and GPU incidents mark no lane', () => {
+test('each lane takes only its own incidents, GPU spikes mark the GPU lane, and test incidents mark no lane', () => {
     const cases = [
         [{ detector: 'spike', kind: 'high', subject: 'cpu' }, 'cpu'],
         [{ detector: 'timeOfDay', kind: 'high', subject: 'memory' }, 'memory'],
         [{ detector: 'drift', kind: 'rising', subject: 'memory' }, 'memory'],
         [{ detector: 'drift', kind: 'rising', subject: 'disk' }, 'disk'],
         [{ detector: 'disk', kind: 'filling', subject: null }, 'disk'],
-        [{ detector: 'spike', kind: 'high', subject: 'gpu' }, null],
+        [{ detector: 'spike', kind: 'high', subject: 'gpu' }, 'gpu'],
+        [{ detector: 'timeOfDay', kind: 'high', subject: 'gpu' }, 'gpu'],
+        [{ detector: 'spike', kind: 'high', subject: 'gpu', test: true }, null],
         [{ detector: 'services', kind: 'down', subject: 'database' }, null],
         [{ detector: 'spike', kind: 'high', subject: 'cpu', test: true }, null],
         [null, null]
@@ -124,6 +126,33 @@ test('a clicked moment plays back with the moment in the middle, never past now 
     for (const at of [now, now - 7 * 24 * HOUR, old]) {
         const w = lanes.playWindow(at, now);
         assert.ok(w.to - w.from <= 24 * HOUR && w.from <= at && at <= w.to && w.to <= now, `the stretch holds ${at}`);
+    }
+});
+
+test('the GPU lane: the server averages gpu_percent, an hour with only a GPU reading is kept, and a PC with no GPU draws nothing', async () => {
+    assert.deepEqual(lanes.LANES, ['cpu', 'memory', 'gpu', 'disk'], 'the same order as the readings on the page');
+    assert.equal(lanes.NAME.gpu, 'GPU');
+    const rows = [
+        { t: T0 / 1000, n: 2, cpu: null, cpuMax: null, memory: null, memoryMax: null, gpu: '33.33', gpuMax: '80', disk: null, diskMax: null },
+        { t: (T0 + HOUR) / 1000, n: 2, cpu: 10, cpuMax: 10, memory: 20, memoryMax: 20, gpu: null, gpuMax: null, disk: 30, diskMax: 30 }
+    ];
+    const hours = resources.hoursOf(rows);
+    assert.equal(hours.length, 2, 'an hour where only the GPU was read is still an hour with a reading');
+    assert.deepEqual([hours[0].gpu, hours[0].gpuMax, hours[1].gpu], [33.3, 80, null]);
+    assert.equal(lanes.paths(hours, 'gpu', T0, 2 * HOUR).line, 'M0.00 66.7 H500.00', 'the GPU line stops at the hour with no GPU reading');
+    const noGpu = resources.hoursOf([rows[1]]);
+    assert.deepEqual(lanes.paths(noGpu, 'gpu', T0, 2 * HOUR), { area: '', line: '' }, 'a PC that never saved a GPU reading draws no GPU line');
+
+    const dbPath = require.resolve('../../backend/core/db');
+    const asked = [];
+    const had = require.cache[dbPath];
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { all: (sql, params, cb) => { asked.push(sql); cb(null, rows); } } };
+    try {
+        const out = await resources.load(T0 + 2 * HOUR);
+        assert.match(asked[0], /AVG\(gpu_percent\) AS gpu, MAX\(gpu_percent\) AS gpuMax/);
+        assert.equal(out.hours[0].gpu, 33.3);
+    } finally {
+        if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
     }
 });
 // <Jun Kai end>

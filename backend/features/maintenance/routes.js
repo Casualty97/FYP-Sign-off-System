@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Maintenance & Diagnostics API, mounted at /api/admin/maintenance (session required): the visitor path check's state
 // for the header dot, the page overview with the timeline's health checks, the disk prediction and the visitor outlook, the timeline's
-// CPU, Memory and Disk lanes, the incident file, and Check now.
+// CPU, Memory, GPU and Disk lanes, the incident file, and Check now.
 // <Jun Kai start>
 const express = require('express');
 const auth = require('../../core/auth');
@@ -86,7 +86,7 @@ router.get('/playback', auth.requireAuth, async (req, res) => {
 });
 
 // GET /api/admin/maintenance/resources  the server PC readings of the past 7 days as one average and one peak per
-// hour, for the timeline's CPU, Memory and Disk lanes
+// hour, for the timeline's CPU, Memory, GPU and Disk lanes
 router.get('/resources', auth.requireAuth, async (req, res) => {
     try {
         res.json({ success: true, resources: await resources.load() });
