@@ -121,9 +121,32 @@ function isStep(text) {
     return Object.keys(ACTIONS).some((key) => lower === key || lower.startsWith(`${key}:`) || lower.startsWith(`${key} `)) || STEP_TEXTS.some((t) => lower.endsWith(t));
 }
 
+// The evidence ranks, the model only explains: a cause may stay "high" only when it names a pattern the history check
+// found (history.patterns); any other "high" is lowered to "medium". Causes that name a pattern come first.
+const plainOf = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/ +/g, ' ').trim();
+const MIN_MATCH = 12;
+function namesPattern(cause, history) {
+    const text = plainOf(cause);
+    const patterns = history && Array.isArray(history.patterns) ? history.patterns : [];
+    return patterns.some((p) => {
+        const condition = plainOf(p && p.condition);
+        if (condition.length < MIN_MATCH || text.length < MIN_MATCH) return false;
+        return text.includes(condition) || condition.includes(text);
+    });
+}
+function capLikelihood(advice, history) {
+    if (!advice || !Array.isArray(advice.causes)) return advice;
+    const causes = advice.causes.map((c) => {
+        const fits = namesPattern(c.cause, history);
+        return { cause: c, fits, likelihood: c.likelihood === 'high' && !fits ? 'medium' : c.likelihood };
+    });
+    const ordered = causes.filter((c) => c.fits).concat(causes.filter((c) => !c.fits));
+    return { ...advice, causes: ordered.map((c) => ({ ...c.cause, likelihood: c.likelihood })) };
+}
+
 // The model's answer, checked: at most 3 causes, an action from the list (anything else becomes "none"), texts cut
-// to size. null when it is not usable advice.
-function parseAdvice(raw) {
+// to size, and no "high" for a cause the history did not find (capLikelihood). null when it is not usable advice.
+function parseAdvice(raw, history = null) {
     let data = raw;
     if (typeof raw === 'string') {
         try { data = JSON.parse(raw); } catch { return null; }
@@ -138,7 +161,7 @@ function parseAdvice(raw) {
     if (!summary && !causes.length) return null;
     const key = typeof data.action === 'string' ? data.action.trim() : '';
     const action = Object.hasOwn(ACTIONS, key) ? key : 'none';
-    return { summary, causes, action, why: typeof data.why === 'string' ? data.why.trim().slice(0, MAX.why) : '' };
+    return capLikelihood({ summary, causes, action, why: typeof data.why === 'string' ? data.why.trim().slice(0, MAX.why) : '' }, history);
 }
 
 // The rule-based advice with the history's possible causes put first, with both counts (historyOf keeps only the
@@ -180,7 +203,7 @@ function ruleAdvice(incident) {
 }
 
 // One question to Ollama's /api/chat in JSON mode; resolves to the parsed advice or throws
-async function askOllama({ url, model, prompt, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
+async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -192,7 +215,7 @@ async function askOllama({ url, model, prompt, timeoutMs = TIMEOUT_MS, fetchImpl
         });
         if (!response.ok) throw new Error(`Ollama answered HTTP ${response.status}${response.status === 404 ? ` (is the model ${model} pulled?)` : ''}`);
         const body = await response.json();
-        const advice = parseAdvice(body && body.message ? body.message.content : null);
+        const advice = parseAdvice(body && body.message ? body.message.content : null, history);
         if (!advice) throw new Error('the model did not answer in the expected shape');
         return advice;
     } catch (error) {
@@ -234,7 +257,8 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
         try {
             // Local AI models off: Ollama is not asked at all
             if (!localAi) throw new Error(LOCAL_AI_OFF);
-            advice = await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts) });
+            // capped here too, so every model answer is held to the history whatever asked the model
+            advice = capLikelihood(await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts), history: facts }), facts);
         } catch (failure) {
             error = failure.message;
             advice = withHistory(ruleAdvice(incident), facts);
@@ -292,5 +316,5 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
     return { request, sweep, isBusy, getStatus, drain };
 }
 
-module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, evidenceOf, historyOf, buildPrompt, parseAdvice, ruleAdvice, withHistory, askOllama, createAdvisor };
+module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, askOllama, createAdvisor };
 // <Jun Kai end>
