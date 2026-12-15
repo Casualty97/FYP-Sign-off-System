@@ -12,6 +12,9 @@ const schedule = require('./visitorSchedule');
 const FORMAT = 'esg-kiosk-visitor-archive';
 const ENCRYPTED_FIELDS = ['visitors.email_encrypted', 'lostFound.contact_info_encrypted', 'lostFound.feedback_progress_encrypted'];
 const DATA_FILES = { visitors: 'data/visitors.json', feedback: 'data/feedback.json', lostFound: 'data/lost-found.json' };
+// the keyed hash of the email (migration 019) is never archived: with the key it would test a guessed email against an
+// archive whose email was left out, and nothing reads it back from an archive
+const NOT_ARCHIVED = ['email_lookup', 'email_lookup_iv', 'email_lookup_key'];
 
 const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
 const jsonBuffer = (value) => Buffer.from(JSON.stringify(value, null, 2));
@@ -77,7 +80,9 @@ function buildSelection(raw, plan, { encrypt = null } = {}) {
         // legacy rows: only temporary consent on every one of their submissions -> the email is not kept
         const trim = totals.total > 0 && totals.temporary === totals.total && !!user.email_encrypted;
         if (trim) emailsTrimmed++;
-        return { ...user, email_encrypted: trim ? null : user.email_encrypted, keptInDatabase: kept };
+        const row = { ...user, email_encrypted: trim ? null : user.email_encrypted, keptInDatabase: kept };
+        for (const column of NOT_ARCHIVED) delete row[column];
+        return row;
     });
 
     const lostFound = raw.lostFound.map((row) => {

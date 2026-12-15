@@ -270,6 +270,9 @@ async function archiveStep(cookie) {
       const contact = (data.lostFound[0] && data.lostFound[0].contact_info_encrypted) || '';
       check(data.visitors[0] && data.visitors[0].email_encrypted === row.email_encrypted && /^[0-9a-f]+:[0-9a-f]+:[0-9a-f]+$/.test(contact) && !JSON.stringify(data).includes(email),
         'the archive keeps the email as the same ciphertext and the lost & found contact encrypted');
+      // <Jun Kai start>
+      check(data.visitors[0] && !Object.keys(data.visitors[0]).some((key) => key.startsWith('email_lookup')), 'the archive leaves out the keyed email lookup hash');
+      // <Jun Kai end>
       // the viewer needs the password again, and a photo it shows is never kept in the browser cache
       const photoEntry = Object.keys((data.manifest && data.manifest.entries) || {}).find((name) => name.startsWith('photos/')) || '';
       const photoUrl = `${API}/runs/${runId}/photo?entry=${encodeURIComponent(photoEntry)}`;
