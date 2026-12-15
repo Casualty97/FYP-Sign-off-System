@@ -51,7 +51,10 @@ test('the database card shows the unfinished rotation as a line, and its status 
         const pending = await checks.checkDatabase();
         assert.equal(pending.status, 'ok', 'the status is not raised, so the incident engine does not see a database fault');
         assert.equal(pending.detail.hint, keyRotation.MESSAGE);
-        assert.equal(pending.summary, normal.summary);
+        // the summary carries the measured answer time, which differs between two calls
+        const timeless = (text) => String(text).replace(/\d+ ms/g, 'N ms');
+        assert.equal(timeless(pending.summary), timeless(normal.summary));
+        assert.ok(!pending.summary.includes(keyRotation.MESSAGE), 'the line stays out of the summary');
         assert.equal(pending.detail.database, 'test_db');
     } finally {
         keyRotation.unfinished = realUnfinished;

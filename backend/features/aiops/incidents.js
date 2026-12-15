@@ -41,6 +41,9 @@ const rank = (severity) => SEVERITIES.indexOf(severity);
 const minutesToMs = (value, fallback) => (Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : fallback) * 60 * 1000;
 const idOf = (id) => { const n = Number(id); return Number.isInteger(n) && n > 0 ? n : null; };
 const clampLimit = (limit) => { const n = Math.floor(Number(limit)); return Number.isFinite(n) && n > 0 ? Math.min(n, LIST_MAX) : LIST_LIMIT; };
+// the start of a time window for list() (ms, a Date or an ISO time); null when there is none or it cannot be read.
+// The open incidents are always listed; the window only drops incidents that closed before it.
+const sinceOf = (value) => { const date = value === null || value === undefined ? null : toDate(value); return date ? date.getTime() : null; };
 const parseJson = (value) => {
     if (value === null || value === undefined || value === '') return null;
     if (typeof value !== 'string') return value;
@@ -544,9 +547,10 @@ function memoryStore() {
         async get(id) {
             return copy(find(id));
         },
-        async list({ status = 'open', limit } = {}) {
+        async list({ status = 'open', limit, since } = {}) {
             const open = incidents.filter(isOpen).sort(byOpen);
-            const resolved = incidents.filter((row) => row.status === 'resolved').sort(byResolved);
+            const from = sinceOf(since);
+            const resolved = incidents.filter((row) => row.status === 'resolved' && (from === null || ms(row.resolved_at) >= from)).sort(byResolved);
             const rows = status === 'resolved' ? resolved : status === 'all' ? open.concat(resolved) : open;
             return rows.slice(0, clampLimit(limit)).map(copy);
         },
@@ -642,7 +646,9 @@ function sqlStore(db) {
         "SELECT * FROM incidents WHERE status IN ('open', 'acknowledged') ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, last_seen_at DESC, id DESC" + (limit ? ' LIMIT ?' : ''),
         limit ? [limit] : []
     );
-    const resolvedRows = (limit) => all("SELECT * FROM incidents WHERE status = 'resolved' ORDER BY resolved_at DESC, id DESC LIMIT ?", [limit]);
+    const resolvedRows = (limit, from = null) => (from === null
+        ? all("SELECT * FROM incidents WHERE status = 'resolved' ORDER BY resolved_at DESC, id DESC LIMIT ?", [limit])
+        : all("SELECT * FROM incidents WHERE status = 'resolved' AND resolved_at >= ? ORDER BY resolved_at DESC, id DESC LIMIT ?", [new Date(from), limit]));
     return {
         async insert(incident) {
             const row = { ...EMPTY_ROW, ...incident };
@@ -660,12 +666,12 @@ function sqlStore(db) {
             const incidentId = idOf(id);
             return incidentId ? fromRow(await get('SELECT * FROM incidents WHERE id = ?', [incidentId])) : null;
         },
-        async list({ status = 'open', limit } = {}) {
-            const max = clampLimit(limit);
-            if (status === 'resolved') return (await resolvedRows(max)).map(fromRow);
+        async list({ status = 'open', limit, since } = {}) {
+            const max = clampLimit(limit), from = sinceOf(since);
+            if (status === 'resolved') return (await resolvedRows(max, from)).map(fromRow);
             const open = (await openRows(max)).map(fromRow);
             if (status !== 'all' || open.length >= max) return open;
-            return open.concat((await resolvedRows(max - open.length)).map(fromRow));
+            return open.concat((await resolvedRows(max - open.length, from)).map(fromRow));
         },
         async listOpen() {
             return (await openRows(0)).map(fromRow);

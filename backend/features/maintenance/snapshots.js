@@ -2,7 +2,8 @@
 // <Jun Kai start>
 // Saves what the playback of the live twin could not show before (migration 018), once per health round of
 // aiops/healthRecorder.js: the tablets (count, name, last heartbeat, battery), whether the kiosk was meant to be open,
-// the tree the wall screens were set to show and when each wall screen last loaded the leaves. Only these fields are
+// the tree the wall screens were set to show, when each wall screen last loaded the leaves and whether a failed visitor
+// path check could open an incident then (alarms, from migration 022). Only these fields are
 // kept: no device id, network address or browser of a tablet. A part that cannot be read is saved as NULL, so the
 // playback says "Not recorded then" instead of "none". Rows older than 8 days go, the same as maintenance_checks.
 // rowOf, tabletsOf, wallsOf, openOf and cleanReason are pure and unit-tested in tests/unit/maintenanceSnapshots.test.js.
@@ -11,7 +12,10 @@ const db = () => require('../../core/db');
 const KEEP_DAYS = 8;
 const MAX_TABLETS = 20;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
-const INSERT_SQL = 'INSERT INTO maintenance_snapshots (taken_at, tablets_online, tablets_known, tablets, meant_open, closed_by, opens_at, display, walls) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
+const INSERT_SQL = 'INSERT INTO maintenance_snapshots (taken_at, tablets_online, tablets_known, tablets, meant_open, closed_by, opens_at, display, walls, alarms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+// a database without migration 022 still gets the rest of each snapshot
+const INSERT_OLD_SQL = 'INSERT INTO maintenance_snapshots (taken_at, tablets_online, tablets_known, tablets, meant_open, closed_by, opens_at, display, walls) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
+const ALARMS = ['on', 'detection-off', 'detector-off'];
 const WALLS_SQL = 'SELECT kind, watching_since, last_load_at FROM twin_wall_screens';
 let lastPrune = 0;
 let warned = false;
@@ -67,7 +71,7 @@ function openOf(state) {
 }
 
 // one health round ({ at, results }) and the parts read beside it -> the values of INSERT_SQL
-function rowOf(entry, { open = null, walls = null, display = null } = {}) {
+function rowOf(entry, { open = null, walls = null, display = null, alarms = null } = {}) {
     const results = (entry && entry.results) || [];
     const tablets = tabletsOf(results.find((r) => r && r.key === 'tablets'));
     const at = Date.parse(entry && entry.at);
@@ -80,7 +84,8 @@ function rowOf(entry, { open = null, walls = null, display = null } = {}) {
         open ? open.by : null,
         open ? open.opensAt : null,
         display === '2d' || display === '3d' ? display : null,
-        walls ? JSON.stringify(walls) : null
+        walls ? JSON.stringify(walls) : null,
+        ALARMS.includes(alarms) ? alarms : null
     ];
 }
 
@@ -90,6 +95,15 @@ const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, para
 function readOpen() {
     try {
         return openOf(require('../serverControl/openState').work());
+    } catch {
+        return null;
+    }
+}
+
+// the rule of the live page (runner.js alarms()): 'on', 'detection-off' or 'detector-off'
+function readAlarms() {
+    try {
+        return require('./runner').alarms();
     } catch {
         return null;
     }
@@ -116,7 +130,11 @@ function report(error) {
 async function save(entry, { now = Date.now } = {}) {
     try {
         const walls = await all(WALLS_SQL).then(wallsOf, () => null);
-        await run(INSERT_SQL, rowOf(entry, { open: readOpen(), walls, display: readDisplay() }));
+        const row = rowOf(entry, { open: readOpen(), walls, display: readDisplay(), alarms: readAlarms() });
+        await run(INSERT_SQL, row).catch((error) => {
+            if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+            return run(INSERT_OLD_SQL, row.slice(0, -1));
+        });
         if (now() - lastPrune >= PRUNE_EVERY_MS) {
             lastPrune = now();
             await run('DELETE FROM maintenance_snapshots WHERE taken_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [KEEP_DAYS]);

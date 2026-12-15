@@ -186,7 +186,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
-    return { start, stop, runNow, status, overview, lastRun, pathInput, isStarted: () => state.started };
+    return { start, stop, runNow, status, overview, lastRun, pathInput, alarms, isStarted: () => state.started };
 }
 
 // with the level the detection learned from False alarm answers, the same one the incidents use (engine.js effective())

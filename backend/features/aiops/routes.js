@@ -73,12 +73,16 @@ router.get('/status', auth.requireAuth, async (req, res) => {
     } catch (error) { fail(res, error, 'load the status'); }
 });
 
-// GET /api/admin/aiops/incidents?status=open|resolved|all&limit=50  open first, newest first
+// GET /api/admin/aiops/incidents?status=open|resolved|all&limit=50&since=<ISO time>  open first, newest first.
+// since leaves out the incidents that closed before that time (the open ones are always listed), so a page that
+// draws a time window gets every incident of that window instead of only the newest ones
 router.get('/incidents', auth.requireAuth, async (req, res) => {
     const status = req.query.status === undefined ? 'open' : String(req.query.status);
     if (!STATUSES.includes(status)) return res.status(400).json({ success: false, error: 'status must be open, resolved or all' });
+    const since = req.query.since === undefined ? null : Date.parse(String(req.query.since));
+    if (Number.isNaN(since)) return res.status(400).json({ success: false, error: 'since must be a date and time' });
     try {
-        const incidents = await engine.store.list({ status, limit: req.query.limit });
+        const incidents = await engine.store.list({ status, limit: req.query.limit, since });
         // the newest advice and fix of each incident ride along, so the page sees them arrive (the incident row itself
         // does not change)
         const ids = incidents.map((i) => i.id);

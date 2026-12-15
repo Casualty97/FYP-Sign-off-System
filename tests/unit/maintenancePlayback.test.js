@@ -306,4 +306,60 @@ test('the playback answer carries the snapshots and the step reasons, and loses 
         if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
     }
 });
+test('a moment says what the snapshot saved about the fault alarms, and "unknown" when nothing was saved', () => {
+    const at = (alarms) => pb.stateAt({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { alarms })] }, T0).o.alarms;
+    for (const alarms of ['on', 'detection-off', 'detector-off']) assert.equal(at(alarms), alarms);
+    assert.equal(at(null), 'unknown', 'a snapshot from before migration 022');
+    assert.equal(at('bogus'), 'unknown');
+    assert.equal(pb.stateAt({ health: [], walks: [okWalk(T0 - MIN)], incidents: [] }, T0).o.alarms, 'unknown', 'no snapshot at all');
+    assert.equal(pb.stateAt({ health: [], walks: [], incidents: [] }, T0).o.alarms, 'unknown', 'no walk either');
+});
+
+test('the playback status line says when fault alarms were off, and never guesses when nothing was saved', () => {
+    const say = (alarms) => pb.alarmsSay(pb.stateAt({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { alarms })] }, T0).o.alarms);
+    assert.equal(say('on'), '', 'alarms on is the normal case and adds nothing');
+    assert.match(say('detection-off'), /^Fault alarms were off then/);
+    assert.match(say('detector-off'), /Visitor path check alarm was off then/);
+    for (const unknown of [null, 'bogus']) {
+        assert.equal(say(unknown), 'Whether fault alarms were on was not saved then');
+        assert.ok(!/were off then|alarm was off/.test(say(unknown)));
+    }
+});
+
+test('a tablets check with no answer of its own is "not recorded", never "switched off"', () => {
+    const m = pb.model({ health: [row('tablets', T0 - MIN, 'unknown', 'Could not read the heartbeats')], walks: [], incidents: [] }, T0);
+    assert.equal(m.twin.parts.t1.s, 'off');
+    assert.equal(m.twin.parts.t1.sub, pb.NOT_SAVED);
+    assert.ok(!JSON.stringify(m.twin.parts).includes('Switched off'));
+});
+
+test('the snapshot reader keeps a valid alarm state and reads a database without migration 022 the old way', async () => {
+    const pbBack = require('../../backend/features/maintenance/playback');
+    assert.equal(pbBack.snapOf({ t: T0, alarms: 'detector-off' }).alarms, 'detector-off');
+    assert.equal(pbBack.snapOf({ t: T0, alarms: 'off' }).alarms, null);
+    assert.equal(pbBack.snapOf({ t: T0 }).alarms, null);
+    const dbPath = require.resolve('../../backend/core/db');
+    const had = require.cache[dbPath];
+    const asked = [];
+    const all = (sql, params, cb) => {
+        if (!sql.includes('maintenance_snapshots')) return cb(null, []);
+        asked.push(sql);
+        if (sql.includes('alarms')) return cb(Object.assign(new Error('Unknown column'), { code: 'ER_BAD_FIELD_ERROR' }));
+        return cb(null, [{ t: T0, tablets_online: null, tablets_known: null, tablets: null, meant_open: 1, closed_by: null, opens: null, display: '3d', walls: null }]);
+    };
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { all, query: async () => [] } };
+    const pbPath = require.resolve('../../backend/features/maintenance/playback');
+    delete require.cache[pbPath];
+    try {
+        const got = await require(pbPath).load(T0, T0 + MIN, { journeys: async () => [] });
+        assert.equal(asked.length, 2);
+        assert.ok(!asked[1].includes('alarms'));
+        assert.equal(got.snaps.length, 1);
+        assert.equal(got.snaps[0].alarms, null);
+    } finally {
+        delete require.cache[pbPath];
+        if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
+    }
+});
+
 // <Jun Kai end>

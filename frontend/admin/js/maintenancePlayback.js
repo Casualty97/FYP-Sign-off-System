@@ -83,14 +83,17 @@ const maintenancePlayback = (() => {
             if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null };
             return out;
         };
+        // whether a failed check could open an incident then, as the snapshot saved it (migration 022); 'unknown' before
+        // that, so the page promises nothing about incidents for that moment
+        const alarms = snap && ['on', 'detection-off', 'detector-off'].includes(snap.alarms) ? snap.alarms : 'unknown';
         const o = walk ? {
             state: walk.state,
             // the step, its state and (from migration 018 on) its reason were saved, but no times
             lastRun: { at: new Date(num(walk.t)).toISOString(), trigger: walk.trigger, state: walk.state, steps: list(walk.steps).map(stepOf) },
             faults,
             kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null,
-            alarms: 'on'
-        } : { state: 'unknown', lastRun: null, faults, kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null, alarms: 'on' };
+            alarms
+        } : { state: 'unknown', lastRun: null, faults, kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null, alarms };
         return { at: t, o, health, missing, walk: !!walk, snap, openKnown, incidents: open.filter((inc) => !quietAt(inc, t)) };
     }
 
@@ -191,7 +194,7 @@ const maintenancePlayback = (() => {
         } else {
             // with no snapshot only the check's answer was saved, so one stand stands for all the tablets
             const tab = st.health.find((c) => c.key === 'tablets');
-            const word = tab ? ({ ok: ['ok', 'Online'], warn: ['warn', 'None online'], down: ['bad', 'Offline'] }[tab.status] || ['off', 'Switched off']) : ['off', NOT_SAVED];
+            const word = tab ? ({ ok: ['ok', 'Online'], warn: ['warn', 'None online'], down: ['bad', 'Offline'] }[tab.status] || ['off', NOT_SAVED]) : ['off', NOT_SAVED];
             ['t1', 't2', 't3'].forEach((k, i) => { if (parts[k]) parts[k] = i ? { s: 'off', title: 'Tablet ' + (i + 1), em: '', sub: '', hidden: true } : { s: word[0], title: 'Tablets', em: '', sub: word[1], hidden: false }; });
         }
         return { state: st, nodes, chips, twin: out };
@@ -218,6 +221,13 @@ const maintenancePlayback = (() => {
     const journeyTimes = (data, from, to) => list(data && data.journeys).map((j) => num(j && j.t))
         .filter((at) => Number.isFinite(at) && at >= from && at <= to).sort((a, b) => a - b);
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, model, journeysAt, journeyTimes, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    // one line for the playback status about the fault alarms at that moment: nothing when they were on, so the line
+    // only speaks when an incident could not open then or nobody knows
+    const alarmsSay = (alarms) => alarms === 'on' ? ''
+        : alarms === 'detection-off' ? 'Fault alarms were off then (Anomaly detection switched off)'
+            : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
+                : 'Whether fault alarms were on was not saved then';
+
+    return { stateAt, loadAt, stops, gaps, nearest, worst, model, journeysAt, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>

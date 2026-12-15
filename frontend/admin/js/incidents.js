@@ -28,6 +28,12 @@ const incidentsDetailLoading = new Set();
 const incidentsBusiest = new Map();  // 'cpu' | 'memory' -> { at, list } | { at, error } | { loading }
 const incidentsBusiestFor = new Set(); // incidents whose busiest list was asked for since they were chosen
 const incidentsDrawn = new WeakMap(); // element -> its HTML as last drawn
+// The list holds the open incidents and every incident that closed in the past 8 days (the timeline shows 7 days from
+// a 3 hour block edge, so 8 covers it), up to the server's maximum of 500. A full list is cut, and the timeline says so.
+const INCIDENTS_LIST_LIMIT = 500;
+const INCIDENTS_LIST_DAYS = 8;
+const incidentsListUrl = (now) => '/api/admin/aiops/incidents?status=all&limit=' + INCIDENTS_LIST_LIMIT +
+    '&since=' + encodeURIComponent(new Date(now - INCIDENTS_LIST_DAYS * 86400000).toISOString());
 
 const INCIDENT_SEVERITY = { critical: { tone: 'down', label: 'Critical' }, warn: { tone: 'warn', label: 'Attention' }, info: { tone: 'info', label: 'Info' } };
 const INCIDENT_DETECTOR_LABEL = {
@@ -454,7 +460,7 @@ async function loadIncidents(force) {
     try {
         const [status, list] = await Promise.all([
             incidentsFetch('/api/admin/aiops/status'),
-            incidentsFetch('/api/admin/aiops/incidents?status=all&limit=100')
+            incidentsFetch(incidentsListUrl(Date.now()))
         ]);
         incidentsStatus = status.status || {};
         if (incidentsStatus.advisor) incidentsAdvisorOn = incidentsStatus.advisor.on !== false;
@@ -499,10 +505,11 @@ function incidentsWatchAdvice() {
     }, 5000);
 }
 
-// while a fix is starting, the incident is looked at every 4 seconds (for at most 90 seconds)
+// while a fix is starting, the incident is looked at every 4 seconds (for at most 150 seconds)
 function incidentsWatchFix(key) {
     if (incidentsFixTimer) return;
-    // about 30 seconds for the fix and about a minute for the three checks after it
+    // about 30 seconds for the fix, then 3 checks 20 seconds apart and a test sign off of up to 45 seconds
+    // (about 2 minutes at most)
     const until = Date.now() + 150 * 1000;
     incidentsFixTimer = setInterval(() => {
         const entry = incidentsDetail.get(key);
