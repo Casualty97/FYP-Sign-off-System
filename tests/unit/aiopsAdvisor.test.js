@@ -266,6 +266,11 @@ test('the model cannot raise a cause the history did not find to "most likely"',
     // a short cause inside a pattern is no match, and a condition the history did not keep as a pattern is no match
     assert.equal(advisor.parseAdvice(answer([{ cause: 'woken', likelihood: 'high' }]), history).causes[0].likelihood, 'medium');
     assert.equal(advisor.parseAdvice(answer([{ cause: 'Memory was above its usual level', likelihood: 'high' }]), history).causes[0].likelihood, 'medium');
+    // a common fragment of a longer pattern is no match either, and no history at all keeps nothing at high
+    const cpu = { patterns: [{ condition: 'CPU use was high for most of the half hour before' }] };
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'for most of the half hour before', likelihood: 'high' }]), cpu).causes[0].likelihood, 'medium');
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'CPU use was high for most of the half hour', likelihood: 'high' }]), cpu).causes[0].likelihood, 'high');
+    assert.equal(advisor.parseAdvice(answer([{ cause: 'The PC had just woken up', likelihood: 'high' }])).causes[0].likelihood, 'medium');
     // the advisor stores the lowered level, also when the answer did not come through parseAdvice
     const store = memoryStore();
     const a = advisor.createAdvisor({ store, settings: ON, now: () => NOW, history: async () => REPORT, ask: async () => ({ ...GOOD }) });

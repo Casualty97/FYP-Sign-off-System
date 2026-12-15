@@ -131,7 +131,8 @@ function namesPattern(cause, history) {
     return patterns.some((p) => {
         const condition = plainOf(p && p.condition);
         if (condition.length < MIN_MATCH || text.length < MIN_MATCH) return false;
-        return text.includes(condition) || condition.includes(text);
+        // a cause inside the pattern must carry most of it, so a common fragment ("in the half hour before") is no match
+        return text.includes(condition) || (condition.includes(text) && text.length * 3 >= condition.length * 2);
     });
 }
 function capLikelihood(advice, history) {
