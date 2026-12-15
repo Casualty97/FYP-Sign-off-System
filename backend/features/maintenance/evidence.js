@@ -24,17 +24,39 @@ const MIN_MINUTES = 5;
 const MIN_DIFF = 0.2;
 const ALPHA = 0.05;
 
-// sign ins, views, downloads and refused tries change nothing; test tools and answers to an incident are not settings
-const NOT_A_CHANGE = /^(LOGIN|LOGOUT|VIEW_|DOWNLOAD_|DATA_EXPORT_|PASSWORD_|AIOPS_INCIDENT_|AIOPS_TEST_|AIOPS_EXAMPLES_)|_(DENIED|FAILED)$/;
-const isChange = (action) => !NOT_A_CHANGE.test(String(action || ''));
+// Each audit action is a setting change, an archive or clean up job, or other (it changes neither how the kiosk runs
+// nor the database load). An action on no list is unknown and counts for neither; a unit test scans the backend so a
+// new action cannot stay off the lists unseen.
+const SETTINGS = new Set(['ACTIVATE_THEME', 'ADD_OVERLAY', 'ADMIN_IDLE_SIGNOUT_UPDATE', 'AIOPS_FIXES_OFF', 'AIOPS_FIXES_ON',
+    'AIOPS_LOCAL_AI_OFF', 'AIOPS_LOCAL_AI_ON', 'AIOPS_SETTINGS_UPDATE', 'AI_SETTING_OFF', 'AI_SETTING_ON', 'BADGE_EMAIL_TEMPLATES_UPDATED',
+    'DEACTIVATE_ALL_THEMES', 'DELETE_OVERLAY', 'DELETE_QUESTION', 'DELETE_THEME', 'FORM_UI_UPDATED', 'HARDWARE_ALERT_LINES_UPDATE',
+    'HEALTH_SETTINGS_UPDATE', 'KEEP_POLICY_CHANGE', 'PARAMETERS_RESET', 'PARAMETERS_UPDATED', 'SAVE_THEME', 'UNDO_POLICY_CHANGE',
+    'UPDATE_THEME', 'VISITOR_ARCHIVE_SETTINGS']);
+const SETTING_PREFIX = /^(PARAMETER_|AIOPS_FIX_MODE_)/;
+// started by the scheduler or by an admin's button; both make the database work hard for a while
+const JOBS = new Set(['VISITOR_ARCHIVE_AUTO', 'VISITOR_ARCHIVE_RUN', 'VISITOR_ARCHIVE_EXPIRE', 'RETENTION_CLEANUP_RUN', 'DELETE_ARCHIVE_BY_DATE']);
+// sign ins, views, downloads, refused or failed tries, answers to an incident, and changes to users or single records
+const OTHER = new Set(['ADD_USER', 'EDIT_USER', 'DELETE_USER', 'RESTORE_USER', 'PERMANENT_DELETE_USER', 'DELETE_FEEDBACK',
+    'DELETE_ARCHIVE_SELECTED', 'ARCHIVE_BULK_DECRYPT', 'ARCHIVE_PHOTOS_DOWNLOAD', 'EDIT_LOST_FOUND_REPORT', 'VISITOR_ARCHIVE_DECRYPT',
+    'VISITOR_ARCHIVE_DELETE_FILE', 'VISITOR_ARCHIVE_DOWNLOAD', 'VISITOR_ARCHIVE_UNLOCK']);
+const OTHER_PATTERN = /^(LOGIN|LOGOUT|VIEW_|DOWNLOAD_|DATA_EXPORT_|PASSWORD_|AIOPS_INCIDENT_|AIOPS_TEST_|AIOPS_EXAMPLES_)|_(DENIED|FAILED)$/;
+function auditKind(action) {
+    const name = String(action || '');
+    if (OTHER_PATTERN.test(name) || OTHER.has(name)) return 'other';
+    if (SETTINGS.has(name) || SETTING_PREFIX.test(name)) return 'setting';
+    if (JOBS.has(name)) return 'job';
+    return 'unknown';
+}
+const isChange = (action) => auditKind(action) === 'setting';
 
 const FACTORS = [
     { key: 'wake', text: 'The PC had just woken up or the server had just started' },
     { key: 'cpu', text: 'CPU use was high for most of the half hour before' },
     { key: 'memory', text: 'Memory use was high for most of the half hour before' },
-    { key: 'database', text: 'A database check in the half hour before was slower than usual' },
+    { key: 'database', text: 'A database check in the half hour before was slower than usual or found the database down' },
     { key: 'other', text: 'Another kind of incident was already open' },
-    { key: 'admin', text: 'An admin changed a setting in the half hour before' },
+    { key: 'admin', text: 'A setting was changed in the half hour before' },
+    { key: 'job', text: 'An archive or clean up job ran in the half hour before' },
     { key: 'night', time: true, text: 'It was between midnight and 6 am' },
     { key: 'morning', time: true, text: 'It was between 6 am and noon' },
     { key: 'afternoon', time: true, text: 'It was between noon and 6 pm' },
@@ -62,33 +84,37 @@ function familyOf(incident) {
 function skippedFor(family) {
     if (family === 'reading:cpu') return ['cpu'];
     if (family === 'reading:memory') return ['memory'];
-    if (family.startsWith('services:slow:database')) return ['database'];
+    if (family.startsWith('services:slow:database') || family.startsWith('services:down:database')) return ['database'];
     return [];
 }
 
 const finite = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
 
 // raw rows -> sorted lists with times in ms. incidents: { id, detector, kind, subject, evidence, openedAt, closedAt };
-// rounds: full health rounds { at, dbMs }; minutes: hardware minute averages { at, cpu, memory }; audits: { at, action }
+// rounds: full health rounds { at, dbMs, dbDown }; minutes: hardware minute averages { at, cpu, memory }; audits: { at, action }.
+// An incident an admin marked as a false alarm goes to falseAlarms: it is not an episode and not another open incident.
 function prepare(raw) {
     const byAt = (a, b) => a.at - b.at;
-    const rounds = (raw.rounds || []).map((r) => ({ at: Number(r.at), dbMs: finite(r.dbMs) ? Number(r.dbMs) : null }))
+    const rounds = (raw.rounds || []).map((r) => ({ at: Number(r.at), dbMs: finite(r.dbMs) ? Number(r.dbMs) : null, dbDown: r.dbDown === true }))
         .filter((r) => Number.isFinite(r.at)).sort(byAt);
     rounds.forEach((round, i) => {
         round.gap = i === 0 ? null : round.at - rounds[i - 1].at;
         round.wake = i === 0 || round.gap > WAKE_GAP_MS;
     });
     const first = rounds.length ? rounds[0].at : Infinity;
+    // A test incident is sent by hand, so it says nothing about the kiosk. An incident from before the first stored
+    // health round is left out too: nothing normal was recorded around it to compare it with.
+    const kept = (raw.incidents || []).filter((i) => i.detector !== 'test')
+        .map((i) => ({ ...i, openedAt: Number(i.openedAt), closedAt: finite(i.closedAt) ? Number(i.closedAt) : null }))
+        .filter((i) => Number.isFinite(i.openedAt) && i.openedAt >= first).sort((a, b) => a.openedAt - b.openedAt);
     return {
-        // A test incident is sent by hand, so it says nothing about the kiosk. An incident from before the first stored
-        // health round is left out too: nothing normal was recorded around it to compare it with.
-        incidents: (raw.incidents || []).filter((i) => i.detector !== 'test')
-            .map((i) => ({ ...i, openedAt: Number(i.openedAt), closedAt: finite(i.closedAt) ? Number(i.closedAt) : null }))
-            .filter((i) => Number.isFinite(i.openedAt) && i.openedAt >= first).sort((a, b) => a.openedAt - b.openedAt),
+        incidents: kept.filter((i) => i.verdict !== 'false-alarm'),
+        falseAlarms: kept.filter((i) => i.verdict === 'false-alarm'),
         rounds,
         minutes: (raw.minutes || []).map((m) => ({ at: Number(m.at), cpu: finite(m.cpu) ? Number(m.cpu) : null, memory: finite(m.memory) ? Number(m.memory) : null }))
             .filter((m) => Number.isFinite(m.at)).sort(byAt),
-        audits: (raw.audits || []).filter((a) => isChange(a.action)).map((a) => ({ at: Number(a.at), action: String(a.action) })).filter((a) => Number.isFinite(a.at)).sort(byAt)
+        audits: (raw.audits || []).map((a) => ({ at: Number(a.at), action: String(a.action), kind: auditKind(a.action) }))
+            .filter((a) => Number.isFinite(a.at) && (a.kind === 'setting' || a.kind === 'job')).sort(byAt)
     };
 }
 
@@ -151,10 +177,15 @@ function conditionsAt(ms, family, data, limits) {
         const read = minutes.map((m) => m[part]).filter((v) => v !== null);
         out[part] = limits[part] === null || read.length < MIN_MINUTES ? null : read.filter((v) => v > limits[part]).length * 2 >= read.length;
     }
-    const earlier = between(data.rounds, ms - BEFORE_MS, ms - 1).map((round) => round.dbMs).filter((v) => v !== null);
-    out.database = limits.database === null || earlier.length === 0 ? null : earlier.some((v) => v > limits.database);
+    // a database found down counts as yes with or without a usual answer time
+    const rounds = between(data.rounds, ms - BEFORE_MS, ms - 1);
+    const earlier = rounds.map((round) => round.dbMs).filter((v) => v !== null);
+    if (rounds.some((round) => round.dbDown)) out.database = true;
+    else out.database = limits.database === null || earlier.length === 0 ? null : earlier.some((v) => v > limits.database);
     out.other = data.incidents.some((i) => i.openedAt < ms && (i.closedAt === null || i.closedAt > ms) && familyOf(i) !== family);
-    out.admin = between(data.audits, ms - BEFORE_MS, ms).length > 0;
+    const audits = between(data.audits, ms - BEFORE_MS, ms);
+    out.admin = audits.some((a) => a.kind === 'setting');
+    out.job = audits.some((a) => a.kind === 'job');
     const hour = Math.floor(((((ms + SGT_MS) % DAY) + DAY) % DAY) / HOUR);
     out.night = hour < 6;
     out.morning = hour >= 6 && hour < 12;
@@ -221,7 +252,9 @@ function investigate(family, data, options = {}) {
     const episodes = options.episodes || episodesOf(data.incidents, family);
     const normal = normalMoments(data.rounds, episodes);
     const span = data.rounds.length ? { from: data.rounds[0].at, to: data.rounds[data.rounds.length - 1].at } : { from: null, to: null };
-    const base = { family, episodes: episodes.length, normal: normal.length, need: { episodes: MIN_EPISODES, normal: MIN_NORMAL }, ...span };
+    // marked as a false alarm by an admin, so not an episode
+    const leftOut = (data.falseAlarms || []).filter((i) => familyOf(i) === family).length;
+    const base = { family, episodes: episodes.length, leftOut, normal: normal.length, need: { episodes: MIN_EPISODES, normal: MIN_NORMAL }, ...span };
     if (episodes.length < MIN_EPISODES || normal.length < MIN_NORMAL) return { ...base, state: 'not-enough-history', splitAt: null, limits: null, factors: [] };
     const splitAt = episodes[Math.ceil((episodes.length * 2) / 3)].at;
     const limits = limitsOf(data, splitAt);
@@ -274,14 +307,20 @@ function detailsAt(ms, family, data, limits) {
         const read = minutes.map((m) => m[part]).filter((v) => v !== null);
         out[part] = { minutes: read.length, above: read.filter((v) => v > limits[part]).length, limit: limits[part], highest: read.length ? Math.max(...read) : null };
     }
-    if (!skipped.includes('database') && limits && limits.database !== null) {
-        const earlier = between(data.rounds, ms - BEFORE_MS, ms - 1).filter((round) => round.dbMs !== null);
+    const rounds = between(data.rounds, ms - BEFORE_MS, ms - 1);
+    const down = rounds.filter((round) => round.dbDown).length;
+    const limit = limits && limits.database !== null && limits.database !== undefined ? limits.database : null;
+    if (!skipped.includes('database') && (limit !== null || down > 0)) {
+        const earlier = rounds.filter((round) => round.dbMs !== null);
         const slowest = earlier.reduce((best, round) => (!best || round.dbMs > best.dbMs ? round : best), null);
-        out.database = { checks: earlier.length, limit: limits.database, slowest: slowest ? { at: slowest.at, ms: slowest.dbMs } : null };
+        out.database = { checks: earlier.length, down, limit, slowest: slowest ? { at: slowest.at, ms: slowest.dbMs } : null };
     }
     out.other = data.incidents.filter((i) => i.openedAt < ms && (i.closedAt === null || i.closedAt > ms) && familyOf(i) !== family)
         .slice(0, 5).map((i) => ({ id: i.id, title: i.title || null, openedAt: i.openedAt }));
-    out.admin = between(data.audits, ms - BEFORE_MS, ms).slice(-5).map((a) => ({ at: a.at, action: a.action }));
+    const audits = between(data.audits, ms - BEFORE_MS, ms);
+    for (const [key, kind] of [['admin', 'setting'], ['job', 'job']]) {
+        out[key] = audits.filter((a) => a.kind === kind).slice(-5).map((a) => ({ at: a.at, action: a.action }));
+    }
     return out;
 }
 
@@ -292,15 +331,17 @@ function reportFor(incident, data) {
     const found = investigate(family, data);
     const episode = episodesOf(data.incidents, family).find((e) => e.ids.includes(incident.id));
     const at = episode ? episode.at : Number(incident.openedAt);
-    // an incident from before the first stored health round is not in the counts (prepare leaves it out)
+    // an incident from before the first stored health round is not in the counts (prepare leaves it out), and neither
+    // is one an admin marked as a false alarm
     const inHistory = Boolean(episode);
+    const falseAlarm = incident.verdict === 'false-alarm' || (data.falseAlarms || []).some((i) => i.id === incident.id);
     const details = detailsAt(at, family, data, found.limits);
-    if (found.state === 'not-enough-history') return { ...found, at, inHistory, details, supporting: [], against: [], notRecorded: [] };
+    if (found.state === 'not-enough-history') return { ...found, at, inHistory, falseAlarm, details, control: null, supporting: [], against: [], notRecorded: [] };
     const here = conditionsAt(at, family, data, found.limits);
     const factors = found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] }));
     const passed = factors.filter((f) => f.finding);
     return {
-        ...found, at, inHistory, details, factors,
+        ...found, at, inHistory, falseAlarm, details, factors, control: controlFor(family, data),
         supporting: passed.filter((f) => f.here !== null && f.here === f.more).map((f) => f.key),
         against: passed.filter((f) => f.here !== null && f.here !== f.more).map((f) => f.key),
         notRecorded: passed.filter((f) => f.here === null).map((f) => f.key)
@@ -320,13 +361,18 @@ function seeded(seed) {
 }
 
 // The control that can fail: the same counting with every episode moved to a random recorded health round. Random
-// moments have no cause, so a condition that still passes often means the counting cannot be trusted.
+// moments have no cause, so a condition that still passes often means the counting cannot be trusted. ran counts the
+// shuffles that still had enough normal moments to be counted; trusted is null when none had.
+// 20 shuffles take about a second on 30 days of history; 200 took about 30 s, too long for opening an incident file.
+const CONTROL_REPEATS = 20;
+const CONTROL_SEED = 1;
 function control(family, data, options = {}) {
-    const repeats = options.repeats || 200;
-    const random = seeded(options.seed === undefined ? 1 : options.seed);
+    const repeats = options.repeats || CONTROL_REPEATS;
+    const random = seeded(options.seed === undefined ? CONTROL_SEED : options.seed);
     const real = episodesOf(data.incidents, family).length;
     const passes = {};
     let runsWithAPass = 0;
+    let ran = 0;
     for (let i = 0; i < repeats; i++) {
         const episodes = [];
         for (let n = 0; n < real && data.rounds.length; n++) {
@@ -334,14 +380,30 @@ function control(family, data, options = {}) {
             episodes.push({ at, until: at, ids: [] });
         }
         episodes.sort((a, b) => a.at - b.at);
-        const passed = investigate(family, data, { episodes }).factors.filter((f) => f.pass);
+        const result = investigate(family, data, { episodes });
+        if (result.state === 'not-enough-history') continue;
+        ran++;
+        const passed = result.factors.filter((f) => f.pass);
         if (passed.length) runsWithAPass++;
         for (const f of passed) passes[f.key] = (passes[f.key] || 0) + 1;
     }
-    return { repeats, runsWithAPass, passes, trusted: runsWithAPass <= repeats * ALPHA };
+    return { repeats, ran, runsWithAPass, passes, trusted: ran === 0 ? null : runsWithAPass <= ran * ALPHA };
+}
+
+// the control in a report: run once per family for one read of the history (the read is kept for 10 minutes)
+const controls = new WeakMap();
+function controlFor(family, data) {
+    if (!controls.has(data)) controls.set(data, new Map());
+    const kept = controls.get(data);
+    if (!kept.has(family)) {
+        const { repeats, ran, runsWithAPass, trusted } = control(family, data, { repeats: CONTROL_REPEATS, seed: CONTROL_SEED });
+        kept.set(family, { repeats, seed: CONTROL_SEED, ran, runsWithAPass, trusted });
+    }
+    return kept.get(family);
 }
 
 module.exports = {
+    auditKind, CONTROL_REPEATS, CONTROL_SEED,
     familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control,
     timeGuard, FACTORS, MIN_EPISODES, MIN_NORMAL, EPISODE_GAP_MS, BEFORE_MS, CLEAR_MS
 };
