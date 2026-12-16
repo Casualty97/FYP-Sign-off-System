@@ -1127,7 +1127,14 @@ function miFileImpact(extra, inc) {
     if (!extra.file) return wrap('<p class="mt-soft">Counting the sign offs.</p>');
     const r = maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
     if (!r) return '';
-    return wrap('<p><b>' + miEsc(r.lead) + '</b></p>' + r.lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') + r.soft.map((l) => '<p class="mt-soft">' + miEsc(l) + '</p>').join(''));
+    return wrap('<p><b>' + miEsc(r.lead) + '</b></p>' + r.lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') + r.soft.map((l) => '<p class="mt-soft">' + miEsc(l) + '</p>').join('') + miFileTiming(extra.file.impact));
+}
+// the fixed table of where the sign offs spent their time, under what visitors met
+function miFileTiming(impact) {
+    const t = maintenanceImpact.timing(impact && impact.timing, miImpactCtx({}));
+    if (!t) return '';
+    const items = t.causes.map((c) => '<li data-v="' + miEsc(c.verdict) + '"><span class="mt-inv-here">' + miEsc(c.tag) + '</span>' + miEsc(c.claim) + '<small>' + miEsc(c.because) + '</small></li>').join('');
+    return '<h5>Where the sign offs spent their time</h5><p class="mt-soft">' + miEsc(t.lead) + '</p>' + (items ? '<ul class="mt-inv-list mt-time-list">' + items + '</ul>' : '');
 }
 
 // the level of proof the checks after a fix reached, under "How it ended"

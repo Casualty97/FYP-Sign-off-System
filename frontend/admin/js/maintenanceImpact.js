@@ -109,6 +109,24 @@ const maintenanceImpact = (() => {
         return out;
     }
 
-    return { during, recovery, opening, QUIET };
+    // where the sign offs spent their time (file.impact.timing, signOffTimes.js). The server words each cause; this
+    // only adds the heading line and the tag. Gives null when there is nothing to show.
+    const VERDICT = { supported: 'Supported', weakened: 'Weakened', 'ruled-out': 'Ruled out', 'not-checked': 'Not checked' };
+    function timing(t, ctx) {
+        if (!t || typeof t !== 'object') return null;
+        const span = t.signOffs ? ' (' + plural(t.signOffs, 'sign off') + ' in this stretch)' : '';
+        if (t.state === 'too-few') return { lead: 'Too few sign offs were timed while it was open to tell where the time went. At least ' + t.min + ' are needed.', causes: [] };
+        if (t.state === 'failed') return { lead: 'The usual sign off times could not be read, so the times were not compared' + span + '.', causes: [] };
+        if (t.state === 'skipped') {
+            const when = t.at && Number.isFinite(Date.parse(t.at)) ? ' at ' + ctx.clock(Date.parse(t.at)) : '';
+            const how = t.reason === 'database-down' ? 'was not answering' : 'was slow' + (Number.isFinite(t.ms) ? ' (' + t.ms + ' ms)' : '');
+            return { lead: 'Not compared this time. At its last check' + when + ' the database ' + how + ', and reading the usual times would add to its load. Open this incident again once the database is quick.', causes: [] };
+        }
+        if (t.state !== 'judged' || !Array.isArray(t.causes)) return null;
+        const lead = (t.anySlow ? 'Each step of the sign offs compared with its usual time' : 'No step of the sign offs was slower than usual') + span + '.';
+        return { lead, causes: t.causes.map((c) => ({ verdict: c.verdict, tag: VERDICT[c.verdict] || c.verdict, claim: c.claim, because: c.because })) };
+    }
+
+    return { during, recovery, opening, timing, QUIET };
 })();
 // <Jun Kai end>

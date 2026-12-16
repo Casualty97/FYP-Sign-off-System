@@ -88,5 +88,5 @@ async function usualTimes(asked, { run = query, now = Date.now } = {}) {
     return answer;
 }
 
-module.exports = { usualTimes, summarise, percentile, beforeTime, STEPS, DAYS, MIN_TIMES, MAX_ROWS };
+module.exports = { usualTimes, summarise, percentile, wholeMs, beforeTime, STEPS, DAYS, MIN_TIMES, MAX_ROWS };
 // <Jun Kai end>

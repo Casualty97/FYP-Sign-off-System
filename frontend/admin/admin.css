@@ -10971,6 +10971,12 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-inv-list { display: grid; gap: 3px; margin: 0; padding: 0 0 0 16px; font-size: 12.5px; line-height: 1.36; }
 .mt-inv-list small { display: block; font-size: 11px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-inv-note { margin-top: 6px !important; font-style: italic; }
+/* where the sign offs spent their time: one tag per cause, amber when the timings support it */
+.mt-imp h5 { margin: 10px 0 3px; font-size: 12px; font-weight: 700; }
+.mt-time-list { margin-top: 4px; }
+.mt-time-list li[data-v="supported"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
+.mt-time-list li[data-v="ruled-out"] .mt-inv-here { background: color-mix(in srgb, var(--wg-green) 20%, transparent); }
+.mt-time-list li[data-v="not-checked"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
 
 /* the status of the visitor path in the admin header, on every page */
 .mt-status { --c: var(--wg-graphite); position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; height: 32px; padding: 0 12px 0 11px; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 999px; background: transparent; color: var(--l3-head-text); font: inherit; font-size: 12.5px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: border-color 0.25s, background 0.15s; }
