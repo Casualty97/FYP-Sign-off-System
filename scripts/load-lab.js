@@ -2,9 +2,13 @@
 // Owner: Role 3, Jun Kai.
 // Visitor load lab: how many tablets can sign visitors off at the same time before the kiosk slows down or fails,
 // and which part slows down first (the save line, the database save, the photo uploads or the tree update).
-//   npm run load:lab                      1, 2 and 4 tablets at once, 3 visitors each
+//   npm run load:lab                      1, 2 and 4 tablets at once, 10 visitors each
 //   npm run load:lab -- --full            1, 2, 4, 8, 16, 32 and 40 tablets (stops early when it gets too slow)
-//   npm run load:lab -- --steps=1,8,40    your own steps;  --per-tablet=5  visitors per tablet;  --port=3191
+//   npm run load:lab -- --steps=1,8,40    your own steps;  --per-tablet=25  visitors per tablet (1 to 100);  --port=3191
+//   --repeat=3      run the whole list of steps 3 times (1 to 5), to see how much the numbers change between runs
+//   --warm-up=5     visitors sent on one tablet before the first step and left out of the result (0 to 20, default 3)
+//   --no-recovery   skip the recovery step (the first step's load again, 10 s after the last step)
+// A slowest 5% (p95) needs at least 100 sign offs in a step and a typical time (p50) at least 10.
 // It never touches the real kiosk. It refuses to start unless DB_NAME names a test database (ending in _citest or
 // _loadlab) and the port is not 3000 or 3003, then runs its own server from a throwaway copy of the backend in the
 // temp folder, bound to this PC only, with mail replaced by a recorder (scripts/load-lab/guard.js). The database
@@ -25,8 +29,7 @@ const lab = require('./load-lab/lab');
 
 const ROOT = path.resolve(__dirname, '..');
 const GUARD = path.join(__dirname, 'load-lab', 'guard.js');
-const REQUEST_TIMEOUT_MS = 60000;
-const LEAF_WAIT_MS = 20000;
+const { REQUEST_TIMEOUT_MS, LEAF_WAIT_MS } = lab;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // reads a file straight away; null while it is not there yet (or, for JSON, not fully written yet)
 const readOrNull = (file, asJson) => {
@@ -42,10 +45,9 @@ const arg = (name) => {
     return found.includes('=') ? found.slice(found.indexOf('=') + 1) : true;
 };
 const port = Number(arg('port') || lab.DEFAULT_PORT);
-const perTablet = Math.max(1, Math.min(20, Number(arg('per-tablet')) || 3));
-const steps = arg('steps')
-    ? String(arg('steps')).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= 60)
-    : (arg('full') ? lab.STEPS_FULL : lab.STEPS_QUICK);
+const { options, problems: optionProblems } = lab.runOptions(arg);
+const { steps, perTablet } = options;
+const schedule = lab.runSchedule(options);
 
 let stopping = false;
 process.on('SIGINT', () => {
@@ -194,15 +196,15 @@ async function visitor(ctx, { name, email, localAddress, agent }) {
     return { ok: true, name, ms };
 }
 
-async function tablet(ctx, { step, index }) {
-    // 127.77.<step>.<tablet>: a new address for every tablet of every step, so no limit carries over between steps
-    const localAddress = `127.77.${step}.${index + 1}`;
+async function tablet(ctx, { seq, index, count }) {
+    // 127.77.<round>.<tablet>: a new address for every tablet of every round, so no limit carries over between rounds
+    const localAddress = `127.77.${seq}.${index + 1}`;
     const agent = new ctx.lib.Agent({ keepAlive: true, maxSockets: 1, ca: ctx.ca });
     const out = [];
     try {
-        for (let v = 1; v <= perTablet && !stopping; v++) {
-            const name = `${lab.NAME_PREFIX} ${ctx.run} s${step}t${index + 1}v${v}`;
-            const email = `${ctx.run}.s${step}t${index + 1}v${v}@${lab.MAIL_DOMAIN}`;
+        for (let v = 1; v <= count && !stopping; v++) {
+            const name = `${lab.NAME_PREFIX} ${ctx.run} s${seq}t${index + 1}v${v}`;
+            const email = `${ctx.run}.s${seq}t${index + 1}v${v}@${lab.MAIL_DOMAIN}`;
             out.push(await visitor(ctx, { name, email, localAddress, agent }));
         }
     } finally {
@@ -264,15 +266,15 @@ async function waitFor(check, ms, every = 300) {
 const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.round(s / 1000)} s` : `${(s / 1000).toFixed(1)} s`);
 // a p95 with too few numbers behind it is not shown: the column says how many there were instead
 const fmtP95 = (spread) => (spread.p95 === null && spread.n ? `n=${spread.n}` : fmt(spread.p95));
+const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : fmt(spread.p50));
 
 
 (async () => {
     const env = process.env;
-    const problems = lab.refusals({ port, env });
+    const problems = [...lab.refusals({ port, env }), ...optionProblems];
     for (const p of problems.length ? [] : [port, lab.kioskPortOf(port)]) {
         if (!(await portFree(p))) problems.push(`Port ${p} is already in use on this PC (the lab uses ${port} and ${lab.kioskPortOf(port)}). Pick another one with --port.`);
     }
-    if (!steps.length) problems.push('--steps has no usable number of tablets (1 to 60).');
     if (problems.length) {
         console.error('The load lab did not start:\n- ' + problems.join('\n- '));
         process.exit(1);
@@ -280,7 +282,8 @@ const fmtP95 = (spread) => (spread.p95 === null && spread.n ? `n=${spread.n}` : 
 
     const run = `r${crypto.randomBytes(3).toString('hex')}`;
     const prefix = `${lab.NAME_PREFIX} ${run} `;
-    const result = { run, startedAt: new Date().toISOString(), port, kioskPort: lab.kioskPortOf(port), database: env.DB_NAME, steps: [], perTablet, notes: [] };
+    const result = { run, startedAt: new Date().toISOString(), port, kioskPort: lab.kioskPortOf(port), database: env.DB_NAME, steps: [], perTablet,
+        settings: lab.runSettings(options), notes: [] };
     // the header comes first, so even a run that fails to connect or start its servers says what it ran on
     result.header = await lab.runHeader({ root: ROOT });
     let conn = null;
@@ -385,36 +388,36 @@ const fmtP95 = (spread) => (spread.p95 === null && spread.n ? `n=${spread.n}` : 
         await sleep(5000); // the wall connects and the servers finish their start up work before the first visitor
 
         console.log(`Load lab ${run}: main server on 127.0.0.1:${port}, kiosk server (wall) on 127.0.0.1:${lab.kioskPortOf(port)}, database ${env.DB_NAME} (${result.visitorsAlreadyInDb} visitors with an email already in it), photo ${result.photoKb} KB.`);
-        console.log(`Steps: ${steps.join(', ')} tablets at once, ${perTablet} visitors each, one after another without a pause.`);
-        console.log(`A p95 needs at least ${lab.MIN_P95_SAMPLES} numbers; with fewer the column shows how many there were (n=...).\n`);
-        console.log('tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  wall p95  peak CPU  loop delay  db waiting');
-        for (const [i, tablets] of steps.entries()) {
-            if (stopping) break;
-            const stepNo = i + 1;
+        console.log(`Steps: ${steps.join(', ')} tablets at once, ${perTablet} visitors each, one after another without a pause${options.repeat > 1 ? `, the whole list ${options.repeat} times` : ''}.`);
+        console.log(`A p50 needs at least ${lab.MIN_P50_SAMPLES} numbers and a p95 at least ${lab.MIN_P95_SAMPLES}; with fewer the column shows how many there were (n=...).\n`);
+        console.log('round     tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  wall p95  peak CPU  loop delay  db waiting  visitors in db');
+        // one round: its tablets at once, then the wall, the traces and the server samples of that round only
+        const runRound = async (round) => {
             const startedAt = Date.now();
-            const lists = await Promise.all(Array.from({ length: tablets }, (_, index) => tablet(ctx, { step: stepNo, index })));
+            const count = round.perTablet || perTablet;
+            const lists = await Promise.all(Array.from({ length: round.tablets }, (_, index) => tablet(ctx, { seq: round.seq, index, count })));
             const endedAt = Date.now();
             const visitors = lists.flat();
             if (!stopping) await waitFor(() => !wall.pending(), LEAF_WAIT_MS, 250);
             for (const v of visitors) if (v.ok) v.leafMs = wall.leafMs(v.name);
-            const traces = await tracesOf(conn, `${prefix}s${stepNo}t`);
+            const traces = await tracesOf(conn, `${prefix}s${round.seq}t`);
             const samples = readLines(files.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && s.cpu !== undefined);
-            const step = lab.summariseStep({ tablets, visitors, startedAt, endedAt, traces, samples });
+            const step = lab.summariseStep({ tablets: round.tablets, visitors, startedAt, endedAt, traces, samples });
             step.leavesMissing = visitors.filter((v) => v.ok && !Number.isFinite(v.leafMs)).length;
             step.kioskPeakCpuPercent = readLines(kioskFiles.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && Number.isFinite(s.cpu))
                 .reduce((m, s) => Math.max(m, s.cpu), 0);
-            result.steps.push(step);
-            console.log([
-                String(tablets).padEnd(8), `${step.signedOff}/${step.visitors}`.padEnd(11), String(step.failed).padEnd(7), String(step.perMinute).padEnd(8),
-                `${fmt(step.ms.total.p50)} / ${fmtP95(step.ms.total)}`.padEnd(18), fmtP95(step.server.lineMs).padEnd(14), fmtP95(step.server.saveMs).padEnd(12),
-                fmtP95(step.leafMs).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting),
-            ].join(' '));
-            const why = lab.stopReason(step);
-            if (why) { result.stoppedBecause = `Stopped after ${tablets} tablets: ${why}.`; break; }
-            await sleep(3000);
-        }
-        if (stopping) result.stoppedBecause = 'Stopped with Ctrl+C.';
-        result.verdict = lab.verdict(result.steps);
+            return step;
+        };
+        const printRow = (label, step) => console.log([
+            label.padEnd(9), String(step.tablets).padEnd(8), `${step.signedOff}/${step.visitors}`.padEnd(11), String(step.failed).padEnd(7), String(step.perMinute).padEnd(8),
+            `${fmtP50(step.ms.total)} / ${fmtP95(step.ms.total)}`.padEnd(18), fmtP95(step.server.lineMs).padEnd(14), fmtP95(step.server.saveMs).padEnd(12),
+            fmtP95(step.leafMs).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting).padEnd(11), String(step.visitorsInDb ?? ''),
+        ].join(' '));
+        await lab.runRounds({ schedule, repeat: options.repeat, runRound, sleep, isStopping: () => stopping, onRow: printRow, into: result });
+        result.verdict = lab.verdict(result.steps, { recovery: result.recovery || null });
+        const limit = readLines(files.samples).find((s) => Number.isFinite(s.dbLimit));
+        result.dbPoolLimit = limit ? limit.dbLimit : null;
+        result.settingsFiles = lab.fileHashes(path.join(copy, 'backend', 'data'));
         const mail = readLines(files.mail);
         const all = [...readLines(files.samples), ...readLines(kioskFiles.samples)];
         result.mailRecorded = mail.length;
@@ -425,7 +428,7 @@ const fmtP95 = (spread) => (spread.p95 === null && spread.n ? `n=${spread.n}` : 
         result.notes.push('Pledge sentiment used the built in rules (PLEDGE_SENTIMENT_MODE=rules), not the local model.');
         result.notes.push('The lab servers may not start programmes, so their GPU, process list and event log reads (nvidia-smi, PowerShell) fail straight away; the time those reads take on the real kiosk is not in these numbers.');
         result.notes.push('Each tablet sends its next visitor straight away; real visitors take a minute or more to fill the form, so this is the worst case.');
-        result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database. Its email lookup fill is off (EMAIL_LOOKUP_FILL=off), so it never rewrites the lookup of visitors it did not create; every returning visitor check therefore decrypts every stored email and never matches, which costs more than on the real kiosk, where the filled lookup skips most of them.');
+        result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database. Its email lookup fill is off (EMAIL_LOOKUP_FILL=off), so it never rewrites the lookup of visitors it did not create; every returning visitor check therefore decrypts every stored email and never matches, which costs more than on the real kiosk, where the filled lookup skips most of them. That cost also grows with every sign off of the run, so a later round (a higher step, a later repeat, the recovery step) runs on a bigger table than an earlier one; the visitors in db column shows how big it was when each round started.');
     } catch (error) {
         result.error = error.message;
         exitCode = 1;
