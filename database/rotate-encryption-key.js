@@ -11,7 +11,8 @@
 //                                                                            needs --real)
 //
 // Stop the kiosk first (both servers): a server still running with the old key would not find returning visitors
-// and would save new emails with the old key. The tool refuses while anything answers on ports 3000 or 3003.
+// and would save new emails with the old key. The tool refuses while anything answers on ports 3000 or 3003, or on
+// the PORT and KIOSK_PORT of the .env, on 127.0.0.1 and on its BIND_HOST.
 // Order, so that no step can leave values nobody can read:
 //   1. the new key is saved in backend/data/key-rotation/pending.key and the old key in old-key-<fingerprint>.txt
 //   2. one transaction re-encrypts every value (each new value is decrypted again and compared before it is written)
@@ -92,10 +93,27 @@ function writeReplacing(file, text) {
     fs.renameSync(temporary, file);
 }
 
-// true when something answers on 127.0.0.1:port
-function answers(port) {
+// Where a running kiosk would answer: the given ports (3000 and 3003 unless --server-ports is used) plus PORT and
+// KIOSK_PORT from the .env, on 127.0.0.1 and on BIND_HOST when it names one address (server.js then listens only there)
+function serverTargets(fileEnv, ports, portsGiven) {
+    const all = new Set();
+    if (!portsGiven) {
+        for (const name of ['PORT', 'KIOSK_PORT']) {
+            const port = Number(fileEnv[name]);
+            if (Number.isInteger(port) && port > 0 && port < 65536) all.add(port);
+        }
+    }
+    for (const port of ports) all.add(port);
+    const hosts = ['127.0.0.1'];
+    const bind = String(fileEnv.BIND_HOST || '').trim();
+    if (bind && !['0.0.0.0', '::', '127.0.0.1'].includes(bind)) hosts.push(bind);
+    return hosts.flatMap((host) => [...all].map((port) => ({ host, port })));
+}
+
+// true when something answers on host:port
+function answers(host, port) {
     return new Promise((resolve) => {
-        const socket = net.connect({ host: '127.0.0.1', port });
+        const socket = net.connect({ host, port });
         socket.setTimeout(1500);
         socket.once('connect', () => { socket.destroy(); resolve(true); });
         socket.once('timeout', () => { socket.destroy(); resolve(false); });
@@ -187,8 +205,9 @@ async function main(args) {
         if (option(args, '--database') !== where.db) throw new Error(`--apply needs --database ${where.db} (the database this connects to), so the target is named on purpose.`);
         if (where.db === REAL_DATABASE && !args.includes('--real')) throw new Error(`${REAL_DATABASE} is the kiosk's real database: add --real as well, after a backup.`);
         if (unreadableTotal && !args.includes('--leave-unreadable')) throw new Error(`${unreadableTotal} value(s) open with neither key. Nothing was changed. Add --leave-unreadable to leave them as they are.`);
-        for (const port of ports) {
-            if (await answers(port)) throw new Error(`Something answers on port ${port}: stop the kiosk (both servers) first.`);
+        // PORT and BIND_HOST come from the same .env the servers read, so a kiosk moved to another port is found too
+        for (const { host, port } of serverTargets(require('dotenv').parse(envText), ports, option(args, '--server-ports') !== undefined)) {
+            if (await answers(host, port)) throw new Error(`Something answers on ${host}:${port}: stop the kiosk (both servers) first.`);
         }
 
         fs.mkdirSync(folder, { recursive: true });
@@ -242,5 +261,5 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main, encrypt, decrypt, fingerprint, plan, withKey, DEV_KEY, COLUMNS, DB_SETTINGS };
+module.exports = { main, encrypt, decrypt, fingerprint, plan, withKey, serverTargets, answers, DEV_KEY, COLUMNS, DB_SETTINGS };
 // <Jun Kai end>
