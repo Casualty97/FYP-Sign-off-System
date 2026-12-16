@@ -117,9 +117,15 @@ test('the measured details name the reading behind each condition', () => {
 test('an incident outside the counts, or part of a longer run, says so', () => {
     const out = mi.report(base({ state: 'findings', factors: [], inHistory: false }), ctx);
     assert.match(out.notes[0], /before the stored history began/);
-    const run = mi.report(base({ state: 'findings', factors: [], at: T - 20 * 60000 }), ctx);
-    assert.match(run.notes[0], /part of a run of incidents of the same kind that started at T-20/);
-    assert.equal(mi.report(base({ state: 'findings', factors: [], at: T - 30000 }), ctx).notes.length, 0, 'a few seconds apart is the same moment');
+    const run = mi.report(base({ state: 'findings', factors: [], at: T - 20 * 60000, inRun: true, fromOnset: false }), ctx);
+    assert.match(run.notes[0], /part of a run of incidents of the same kind that started at T-20\. The checks/);
+    const runOnset = mi.report(base({ state: 'findings', factors: [], at: T - 27 * 60000, inRun: true, fromOnset: true }), ctx);
+    assert.match(runOnset.notes[0], /started at T-27, when the first failing check was seen\./);
+    // the first incident of its episode with a stored onset: not a run, but the checks look before the onset
+    const onset = mi.report(base({ state: 'findings', factors: [], at: T - 7 * 60000, inRun: false, fromOnset: true }), ctx);
+    assert.equal(onset.notes.length, 1);
+    assert.match(onset.notes[0], /^The first failing check was at T-7, before this incident opened\. .*leave out the minutes when the fault was already there/);
+    assert.equal(mi.report(base({ state: 'findings', factors: [], at: T, inRun: false, fromOnset: false }), ctx).notes.length, 0, 'the first incident of its episode, no onset');
 });
 
 // The same history the backend counts (evidence.js), sent through JSON like the page gets it. Health rounds every 5

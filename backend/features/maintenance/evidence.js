@@ -8,8 +8,10 @@ const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SGT_MS = 8 * HOUR;
-// incidents of one kind that open within this of the one before are one episode
+// an incident of one kind that opens within this of the end of the episode before joins that episode
 const EPISODE_GAP_MS = 30 * MINUTE;
+// a stored onset (the first failing check) further than this before the opening time is not used
+const ONSET_MAX_MS = 60 * MINUTE;
 // how far back from a moment a condition is read
 const BEFORE_MS = 30 * MINUTE;
 // a longer pause between two health rounds means the PC slept or the server was off
@@ -120,12 +122,29 @@ function prepare(raw) {
     };
 }
 
+// The stored onset of an incident: the first failing check its detector saw (evidence.since). A detector waits for
+// two failing checks in a row, so the opening time is about 5 to 10 minutes after it. Only an onset before the
+// opening and at most ONSET_MAX_MS before it is used; otherwise the opening time is the start.
+function onsetOf(incident) {
+    const opened = Number(incident.openedAt);
+    const since = incident.evidence && typeof incident.evidence.since === 'string' ? Date.parse(incident.evidence.since) : NaN;
+    return Number.isFinite(since) && since <= opened && opened - since <= ONSET_MAX_MS ? since : opened;
+}
+
+// An episode is one stretch of trouble of one kind. An incident starts a new episode only when it starts more than
+// EPISODE_GAP_MS after the end of the episode before (the latest closing or opening in it), so a second alarm that
+// opens while the first one is still open joins it. at is the onset of the first incident (fromOnset when that came
+// from a stored onset, not the opening time).
 function episodesOf(incidents, family) {
     const out = [];
     let last = -Infinity;
     for (const incident of incidents) {
         if (familyOf(incident) !== family) continue;
-        if (incident.openedAt - last > EPISODE_GAP_MS) out.push({ at: incident.openedAt, until: incident.openedAt, ids: [] });
+        const start = onsetOf(incident);
+        const before = out[out.length - 1];
+        if (!before || start - Math.max(last, before.until) > EPISODE_GAP_MS) {
+            out.push({ at: start, until: incident.openedAt, fromOnset: start < incident.openedAt, ids: [] });
+        }
         const episode = out[out.length - 1];
         episode.ids.push(incident.id);
         // an incident that is still open blocks everything after it
@@ -432,19 +451,22 @@ function reportFor(incident, data) {
     const family = familyOf(incident);
     const found = investigate(family, data);
     const episode = episodesOf(data.incidents, family).find((e) => e.ids.includes(incident.id));
-    const at = episode ? episode.at : Number(incident.openedAt);
+    const at = episode ? episode.at : onsetOf(incident);
+    // inRun: an earlier incident of the same episode started it; fromOnset: at is a stored onset, not an opening time
+    const inRun = Boolean(episode) && episode.ids[0] !== incident.id;
+    const fromOnset = episode ? episode.fromOnset : at < Number(incident.openedAt);
     // an incident from before the first stored health round is not in the counts (prepare leaves it out), and neither
     // is one an admin marked as a false alarm
     const inHistory = Boolean(episode);
     const falseAlarm = incident.verdict === 'false-alarm' || (data.falseAlarms || []).some((i) => i.id === incident.id);
     const details = detailsAt(at, family, data, found.limits);
-    if (found.state === 'not-enough-history') return { ...found, at, inHistory, falseAlarm, details, control: null, supporting: [], against: [], notRecorded: [] };
+    if (found.state === 'not-enough-history') return { ...found, at, inRun, fromOnset, inHistory, falseAlarm, details, control: null, supporting: [], against: [], notRecorded: [] };
     const here = conditionsAt(at, family, data, found.limits);
     const control = controlFor(family, data);
     const factors = demoted(found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] })), control);
     const passed = factors.filter((f) => f.finding);
     return {
-        ...found, state: stateOf(factors), at, inHistory, falseAlarm, details, factors, control,
+        ...found, state: stateOf(factors), at, inRun, fromOnset, inHistory, falseAlarm, details, factors, control,
         supporting: passed.filter((f) => f.here !== null && f.here === f.more).map((f) => f.key),
         against: passed.filter((f) => f.here !== null && f.here !== f.more).map((f) => f.key),
         notRecorded: passed.filter((f) => f.here === null).map((f) => f.key)
@@ -509,6 +531,6 @@ function controlFor(family, data) {
 module.exports = {
     auditKind, CONTROL_REPEATS, CONTROL_SEED,
     familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control,
-    timeGuard, gradeOf, demoted, FACTORS, MIN_EPISODES, MIN_NORMAL, MIN_NEWER, EPISODE_GAP_MS, BEFORE_MS, CLEAR_MS
+    timeGuard, gradeOf, demoted, onsetOf, FACTORS, MIN_EPISODES, MIN_NORMAL, MIN_NEWER, EPISODE_GAP_MS, ONSET_MAX_MS, BEFORE_MS, CLEAR_MS
 };
 // <Jun Kai end>
