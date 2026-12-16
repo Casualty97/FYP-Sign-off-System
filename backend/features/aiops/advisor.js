@@ -59,12 +59,23 @@ function historyOf(report) {
     // A less often one, one that was missing here and one not recorded here are only counted
     const found = (Array.isArray(report.factors) ? report.factors : []).filter((f) => f && f.finding);
     const fits = found.filter((f) => f.more !== false && f.here === true);
+    // the checks behind each pattern go along too, so the model can tell a strong pattern from a weak one
+    const partOf = (p) => ({ beforeIncidents: share(p && p.incidents), atNormalMoments: share(p && p.normal) });
     out.patterns = fits.slice(0, MAX.causes).map((f) => ({
+        key: f.key,
         condition: cut(f.text, MAX.text),
+        direction: 'more often before incidents',
         beforeIncidents: share(f.all && f.all.incidents),
-        atNormalMoments: share(f.all && f.all.normal)
+        atNormalMoments: share(f.all && f.all.normal),
+        olderPart: partOf(f.older),
+        newerPart: partOf(f.newer),
+        chance: typeof f.p === 'number' ? Number(f.p.toPrecision(2)) : null,
+        timeOfDayCheck: f.guard && f.guard.result ? f.guard.result : 'not-checked'
     }));
     out.otherPatterns = found.length - fits.length;
+    if (typeof report.tests === 'number') out.conditionsCompared = report.tests;
+    const c = report.control;
+    if (c && typeof c.ran === 'number') out.control = { shuffledRuns: c.ran, runsThatFoundAPattern: c.runsWithAPass, trusted: c.trusted };
     return out;
 }
 
@@ -75,7 +86,13 @@ const HISTORY_RULES = [
     'and the newer part of the history, and that was there at this incident too. It does not prove that the condition causes',
     'the incident. You may give it as a possible cause, with its two counts (for example "seen before 11 of 18 incidents,',
     'against 88 of 2747 normal moments"). Never name any other condition from the history as a cause. When checked is not',
-    '"findings" or history.patterns is empty, do not claim the history shows a cause.'
+    '"findings" or history.patterns is empty, do not claim the history shows a cause.',
+    'Each pattern also carries its checks: olderPart and newerPart are the same two counts in each half of the history,',
+    'chance is how likely a split this uneven is by luck (smaller is stronger; it already passed a limit made stricter for',
+    'conditionsCompared conditions), and timeOfDayCheck "holds" means it still shows inside each part of the day with',
+    'enough history, "not-checked" that there was too little history to tell. history.control is the same counting on',
+    'random moments: when trusted is false, say the pattern may be chance. Use these checks only to say how strong a',
+    'pattern is, never to add a cause, and copy numbers exactly.'
 ];
 
 // What the model is told: who it helps, the answer shape, the step list, and the incident as JSON. Only the

@@ -197,9 +197,11 @@ test('the stores hand the advisor earlier examples nobody marked wrong and the n
 // recorded) and one that only passed
 const part = (yes, no, unknown = 0) => ({ yes, no, unknown });
 const REPORT = {
-    state: 'findings', episodes: 25, normal: 2747, need: { episodes: 8, normal: 30 },
+    state: 'findings', episodes: 25, normal: 2747, need: { episodes: 8, normal: 30 }, tests: 9,
+    control: { repeats: 20, seed: 1, ran: 20, runsWithAPass: 1, trusted: true },
     factors: [
-        { key: 'wake', text: 'The PC had just woken up', finding: true, pass: true, more: true, here: true, all: { incidents: part(11, 7, 7), normal: part(88, 2659) } },
+        { key: 'wake', text: 'The PC had just woken up', finding: true, pass: true, more: true, here: true, all: { incidents: part(11, 7, 7), normal: part(88, 2659) },
+            older: { incidents: part(7, 5, 4), normal: part(60, 1800) }, newer: { incidents: part(4, 2, 3), normal: part(28, 859) }, p: 0.000012345, guard: { result: 'holds', bins: [] } },
         { key: 'memory', text: 'Memory was above its usual level', finding: true, pass: true, more: true, here: false, all: { incidents: part(9, 7), normal: part(300, 2447) } },
         { key: 'cpu', text: 'CPU was busy', finding: true, pass: true, more: false, here: false, all: { incidents: part(1, 20, 4), normal: part(900, 1847) } },
         { key: 'tablets', text: 'Every tablet was connected', finding: true, pass: true, more: false, here: true, all: { incidents: part(2, 19), normal: part(1500, 1247) } },
@@ -214,9 +216,22 @@ test('the history check keeps only the patterns seen more often that were there 
     const h = advisor.historyOf(REPORT);
     assert.equal(h.checked, 'findings');
     assert.deepEqual([h.incidentsOfThisKind, h.normalMoments], [25, 2747]);
-    assert.deepEqual(h.patterns, [{ condition: 'The PC had just woken up', beforeIncidents: '11 of 18', atNormalMoments: '88 of 2747' }],
+    assert.deepEqual(h.patterns, [{
+        key: 'wake', condition: 'The PC had just woken up', direction: 'more often before incidents',
+        beforeIncidents: '11 of 18', atNormalMoments: '88 of 2747',
+        olderPart: { beforeIncidents: '7 of 12', atNormalMoments: '60 of 1860' },
+        newerPart: { beforeIncidents: '4 of 6', atNormalMoments: '28 of 887' },
+        chance: 0.000012, timeOfDayCheck: 'holds'
+    }],
         'the unknown ones left out of the counts; missing here, less often (there or not) and not recorded are no cause');
     assert.equal(h.otherPatterns, 4, 'the time of day factor that only passed is not a finding');
+    assert.equal(h.conditionsCompared, 9);
+    assert.deepEqual(h.control, { shuffledRuns: 20, runsThatFoundAPattern: 1, trusted: true });
+    // a report without the checks still gives a readable pattern
+    const bare = advisor.historyOf({ state: 'findings', factors: [{ key: 'wake', text: 'Woke', finding: true, more: true, here: true, all: { incidents: part(3, 1), normal: part(1, 9) } }] });
+    assert.deepEqual([bare.patterns[0].olderPart, bare.patterns[0].chance, bare.patterns[0].timeOfDayCheck], [{ beforeIncidents: 'not counted', atNormalMoments: 'not counted' }, null, 'not-checked']);
+    assert.equal(bare.control, undefined);
+    assert.equal(bare.conditionsCompared, undefined);
     const thin = advisor.historyOf({ state: 'not-enough-history', episodes: 3, normal: 40, need: { episodes: 8, normal: 30 } });
     assert.equal(thin.patterns, undefined);
     assert.match(thin.note, /needs 8 incidents and 30 normal moments/);
@@ -233,6 +248,8 @@ test('the prompt carries the history and the rules that keep a pattern from bein
     assert.ok(!withIt.user.includes('CPU was busy') && !withIt.user.includes('Every tablet'), 'a condition that is no cause never reaches the model');
     assert.match(withIt.system, /does not prove that the condition causes/);
     assert.match(withIt.system, /Never name any other condition from the history as a cause/);
+    assert.equal(JSON.parse(withIt.user).history.patterns[0].timeOfDayCheck, 'holds');
+    assert.match(withIt.system, /never to add a cause/);
 });
 
 test('rule-based advice puts only the patterns that were there first, with both counts', () => {
