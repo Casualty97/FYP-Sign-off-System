@@ -393,6 +393,9 @@ async function archiveStep(cookie) {
     await expect('GET /feedback/js/core.js is served', `${BASE}/feedback/js/core.js`, (r) => r.status === 200 && r.text.length > 1000);
     await expect('GET /admin', `${BASE}/admin`, (r) => r.status === 200 && /\/admin\/js\/core\.js/.test(r.text));
     await expect('GET /admin/js/core.js is served', `${BASE}/admin/js/core.js`, (r) => r.status === 200 && r.text.length > 1000);
+    // <Jun Kai start> the one table of parts and steps comes from the backend, with no sign in, as a script
+    await expect('GET /admin/js/maintenanceDependencies.js is served as a script', `${BASE}/admin/js/maintenanceDependencies.js`, (r) => r.status === 200 && /javascript/.test(r.headers.get('content-type') || '') && r.text.includes('const maintenanceDependencies'));
+    // <Jun Kai end>
     await expect('GET /tree', `${BASE}/tree`, (r) => r.status === 200);
     await expect('GET /pulse', `${BASE}/pulse`, (r) => r.status === 200);
     await expect('GET /feedback on the kiosk server', `${KIOSK}/feedback`, (r) => r.status === 200 && /\/feedback\/js\/core\.js/.test(r.text));

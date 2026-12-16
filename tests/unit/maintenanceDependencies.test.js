@@ -82,4 +82,17 @@ test('every watched part names a real System Health check, and the down incident
     for (const k of keys) assert.ok(watched.has(k), k);
 });
 
+test('the browser gets the same file as a plain script, with nothing that needs Node', () => {
+    const vm = require('vm');
+    const text = read('backend/features/maintenance/dependencies.js');
+    assert.doesNotMatch(text, /require\(/);
+    const ctx = vm.createContext({});
+    const fromPage = vm.runInContext(`${text}\nmaintenanceDependencies;`, ctx);
+    assert.deepEqual(JSON.parse(JSON.stringify(fromPage.STEPS)), JSON.parse(JSON.stringify(deps.STEPS)));
+    assert.match(read('backend/server.js'), /'\/admin\/js\/maintenanceDependencies\.js'/);
+    const admin = read('frontend/admin/admin.html');
+    const at = (name) => admin.indexOf(`<script src="/admin/js/${name}"></script>`);
+    assert.ok(at('maintenanceDependencies.js') > 0, 'the admin page loads it');
+    assert.ok(at('maintenanceDependencies.js') < at('maintenanceVerdict.js'), 'before the verdict, which reads it when it loads');
+});
 // <Jun Kai end>

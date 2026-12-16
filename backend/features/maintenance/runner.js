@@ -9,6 +9,7 @@
 const probes = require('./probes');
 const { detectPath } = require('./detector');
 const saveCheck = require('./saveCheck');
+const dependencies = require('./dependencies');
 
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 const TIMER_MS = 30 * 1000;
@@ -17,16 +18,10 @@ const DEFAULT_EVERY_SECONDS = 300;
 // a step that has not finished well after its own 5 s limit counts as no answer
 const STEP_GUARD_MS = probes.STEP_TIMEOUT_MS + 1000;
 
-// in this order; a step whose part is down is skipped ("needs the database"), so it adds no second problem
-const STEPS = [
-    { key: 'start', label: 'Start screen', parts: ['server'], timed: true },
-    { key: 'db', label: 'Database', parts: ['database'], timed: true },
-    { key: 'questions', label: 'Questions', parts: ['server', 'database'], timed: true },
-    // not timed: a pass is used again for an hour (saveCheck.js), so most runs have no time for it
-    { key: 'save', label: 'Saving a sign off', parts: ['database'], timed: false, guardMs: saveCheck.GUARD_MS },
-    { key: 'mail', label: 'Mail', parts: ['mail'], timed: false }
-];
-const PART_NAME = { server: 'the start screen', database: 'the database', mail: 'mail' };
+// in this order, from the one table of parts and steps (dependencies.js, which the Maintenance page reads too); a step
+// whose part is down is skipped ("needs the database"), so it adds no second problem
+const STEPS = dependencies.STEPS.map((s) => (s.key === 'save' ? Object.assign({}, s, { guardMs: saveCheck.GUARD_MS }) : s));
+const PART_NAME = Object.fromEntries(Object.entries(dependencies.PARTS).filter(([, p]) => p.need).map(([id, p]) => [id, p.need]));
 const RANK = { ok: 0, unknown: 0, skipped: 0, warn: 1, down: 2 };
 
 const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 0) ? s : w), 'ok');
@@ -60,11 +55,11 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         const down = new Set();
         const results = [];
         for (const step of STEPS) {
-            const missing = step.parts.find((part) => down.has(part));
+            const missing = step.needs.find((part) => down.has(part));
             let r;
             if (missing) r = { state: 'skipped', ms: null, summary: `Not checked: needs ${PART_NAME[missing]}`, detail: null };
             else r = await guarded(step, trigger);
-            if (r.state === 'down') step.parts.forEach((part) => down.add(part));
+            if (r.state === 'down') step.needs.forEach((part) => down.add(part));
             results.push({ key: step.key, label: step.label, state: r.state, ms: Number.isFinite(r.ms) ? r.ms : null, summary: String(r.summary || ''), detail: r.detail === undefined ? null : r.detail });
         }
         const totalMs = results.filter((r, i) => STEPS[i].timed && r.ms !== null).reduce((sum, r) => sum + r.ms, 0);
@@ -181,7 +176,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
     function overview() {
         return {
             ...status(),
-            steps: STEPS.map(({ key, label, parts, timed }) => ({ key, label, parts, timed })),
+            steps: STEPS.map(({ key, label, needs, blames, timed }) => ({ key, label, needs, blames, timed })),
             runCount: state.runs.length
         };
     }
