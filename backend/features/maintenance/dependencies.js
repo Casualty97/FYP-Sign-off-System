@@ -61,7 +61,51 @@ const maintenanceDependencies = (() => {
     const unwatchedUsers = (part) => EDGES.filter((e) => e.provider === part && e.kind === 'required' && PARTS[e.user] && !PARTS[e.user].health).map((e) => e.user);
     const drawnEdges = () => EDGES.filter((e) => e.drawn !== false).map((e) => e.key);
 
-    return { PARTS, STEPS, EDGES, stepOf, stepsFor, edgeSteps, unwatchedUsers, drawnEdges };
+    const needsOf = (part) => EDGES.filter((e) => e.user === part && e.kind === 'required').map((e) => e.provider);
+    // every part this part cannot work without, the parts those need too, nearest first
+    const providers = (part) => {
+        const out = [];
+        const queue = needsOf(part);
+        while (queue.length) {
+            const p = queue.shift();
+            if (p === part || out.includes(p)) continue;
+            out.push(p);
+            queue.push(...needsOf(p));
+        }
+        return out;
+    };
+
+    // obs: what the checks saw of each part just now, 'down' or 'ok'. Leave a part out when no check saw it, or when
+    // what was seen is too old to count. Each part gets one state:
+    //   observed   a check saw it down
+    //   unaffected a check saw it working
+    //   expected   no check saw it, and a part it needs was seen down (because: those parts)
+    //   unknown    no check saw it, and nothing it needs was seen down, so nobody can say how it is
+    // A part's own check always wins over what is expected of it. Only required lines carry trouble on, and only
+    // through parts no check saw: a part seen working stops it
+    const walk = (obs) => {
+        const seen = obs || {};
+        const down = (p) => seen[p] === 'down';
+        const out = {};
+        Object.keys(PARTS).forEach((part) => {
+            if (down(part)) { out[part] = { state: 'observed', because: [] }; return; }
+            if (seen[part] === 'ok') { out[part] = { state: 'unaffected', because: [] }; return; }
+            const because = [];
+            const visited = new Set([part]);
+            const queue = needsOf(part);
+            while (queue.length) {
+                const p = queue.shift();
+                if (visited.has(p)) continue;
+                visited.add(p);
+                if (down(p)) because.push(p);
+                else if (seen[p] !== 'ok') queue.push(...needsOf(p));
+            }
+            out[part] = because.length ? { state: 'expected', because } : { state: 'unknown', because: [] };
+        });
+        return out;
+    };
+
+    return { PARTS, STEPS, EDGES, stepOf, stepsFor, edgeSteps, unwatchedUsers, drawnEdges, providers, walk };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = maintenanceDependencies;
