@@ -268,6 +268,7 @@ function mtPaint() {
     mtPaintCaption();
     if (typeof miPaintAll === 'function') miPaintAll();
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o);
+    if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
     mt.twinIn = { o, nodes, chips };
     mtTwinRepaint();
