@@ -1180,6 +1180,22 @@ function incidentsFieldControl(field) {
     return INCIDENT_FIELD_ID[parts[0]] ? document.getElementById(INCIDENT_FIELD_ID[parts[0]]) : null;
 }
 
+const incidentsChangeLine = (c) => `${c.label} ${c.before} → ${c.after}`;
+
+// "Saved: Check every 1 min → 2 min", so the admin sees what really changed
+function incidentsSavedText(changes) {
+    const list = changes || [];
+    if (!list.length) return 'Saved';
+    const more = list.length > 2 ? `; and ${list.length - 2} more` : '';
+    return `Saved: ${list.slice(0, 2).map(incidentsChangeLine).join('; ')}${more}`;
+}
+
+function incidentsConfirmRisk(check) {
+    const lines = ['This save changes:', ...(check.changes || []).map((c) => `• ${incidentsChangeLine(c)}`), ''];
+    (check.warnings || []).forEach((w) => lines.push(w.text));
+    return uiConfirm({ title: 'Save settings that watch the kiosk less?', message: lines.join('\n'), confirmText: 'Save anyway', cancelText: 'Keep editing' });
+}
+
 async function saveIncidentSettings() {
     if (incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsSettingsData) return;
     const payload = readIncidentSettings();
@@ -1190,6 +1206,12 @@ async function saveIncidentSettings() {
     incidentsSettingsStatus('Saving', '');
     let saved = false;
     try {
+        // what this save changes; an allowed value that leaves the kiosk less watched is confirmed first
+        const check = await incidentsFetch('/api/admin/aiops/settings/review', { method: 'POST', body: JSON.stringify(payload) });
+        if ((check.warnings || []).length && !(await incidentsConfirmRisk(check))) {
+            incidentsSettingsStatus('Unsaved changes', 'dirty');
+            return;
+        }
         await incidentsFetch('/api/admin/aiops/settings', { method: 'PUT', body: JSON.stringify(payload) });
         // the drawer stays open; a saved level resets what was learned, so the detector cards are drawn again
         const fresh = await incidentsFetch('/api/admin/aiops/settings').catch(() => null);
@@ -1199,7 +1221,7 @@ async function saveIncidentSettings() {
         }
         incidentsDrawerSnapshot = JSON.stringify(readIncidentSettings());
         incidentsDrawerDirty = false;
-        incidentsSettingsStatus('Saved', 'saved');
+        incidentsSettingsStatus(incidentsSavedText(check.changes), 'saved');
         loadIncidents(true);
         saved = true;
     } catch (error) {
