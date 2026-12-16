@@ -160,12 +160,20 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   (`control.noteStartAttempt`, `START_GAP_MS`), so the two never start the kiosk back to back; Acknowledge pauses it.
   Each run is a `fix` and a `fix-done` event and an Audit Logs line (AIOPS_INCIDENT_FIX, AIOPS_INCIDENT_FIX_AUTO; a mode
   change AIOPS_FIX_MODE_ASK / _DELAYED / _AUTO). `fixStatus` gives the card its state: offer, running, started, failed.
+  Only one run of a fix goes at a time on one incident: the lock is taken before anything is written, so a second
+  approval from another tab, or an automatic run, that arrives at the same moment gets "This fix is already running",
+  and the lock is let go again when the run cannot be recorded. Every run has an attempt id that its `fix`,
+  `fix-done` and `fix-verified` events carry, so the checks of one run never count for another. The timeline also
+  counts as a start record: after a restart of the admin server in the middle of a fix, the new run of the admin
+  server does not start the kiosk again within 10 minutes of an automatic run on the timeline, or within the shared
+  5 minute gap of an approved one. A fix result belongs to the episode it ran in: after the incident reopens, the
+  card offers the fix again instead of the old "started" or "verified" (the timeline still shows the earlier run).
 - `verifyFix.js` (14 Dec 2026): after a start that succeeded, proves it worked instead of waiting for the next health
   checks. It asks the started kiosk server three times, 20 seconds apart, for what the wall screen loads from it:
   `/api/status` (service), then `/tree` (following the move to the chosen 2D or 3D tree), `/api/parameters` and
   `/api/tree/years` (wall). All of it is reads, so no feedback is saved and no email goes out. The rounds stop at the
   first one that fails. One round also runs just before the start, so the record shows what was broken. The outcome
-  is one `fix-verified` event `{ fix, before, action, service, wall, ok, rounds, wanted }` and an Audit Logs line
+  is one `fix-verified` event `{ fix, before, action, service, wall, ok, rounds, wanted, attempt }` and an Audit Logs line
   (AIOPS_INCIDENT_FIX_VERIFIED or AIOPS_INCIDENT_FIX_NOT_VERIFIED). `fixCheck` turns it into `status.check` (checking,
   verified or not-verified, only for the latest run), which the Maintenance page shows on the fix card, the band and
   the timeline. The tablets are not part of it: they use the admin server, which the visitor path check watches.

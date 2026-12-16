@@ -74,6 +74,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
     const running = new Map(); // incident id -> fix key while its start is being checked (up to 30 s)
     const verifying = new Set(); // incident ids whose fixed server is being checked (about 40 s)
     const tried = new Map();   // incident id -> ms of the last automatic run
+    let attempts = 0;          // with the start time, the attempt id that ties a run's events together
     const iso = () => now().toISOString();
     const gap = () => (typeof gapMs === 'function' ? gapMs() : gapMs);
     const record = (action, by, id) => {
@@ -97,14 +98,22 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         if (!test && mode === 'off') throw fail(409, 'This PC does not start programmes by itself (KIOSK_AUTOMATION=off in backend/.env), so nothing runs without an approval');
         if (automatic) tried.set(incident.id, now().getTime());
         const dryRun = !test && mode === 'dry-run';
-        await store.addEvent(incident.id, 'fix', { fix: fixKey, by, automatic, test, dryRun }, iso());
-        record(automatic ? 'AIOPS_INCIDENT_FIX_AUTO' : 'AIOPS_INCIDENT_FIX', by, incident.id);
-        if (test || dryRun) {
-            const message = test ? 'Test incident: nothing was run' : 'Dry run: nothing was started (KIOSK_AUTOMATION=dry-run)';
-            await store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: true, message, test, dryRun }, iso());
-            return { started: true, done: true, test, dryRun };
-        }
+        // the lock goes on before the first await, so a second call that arrives meanwhile gets "already running"
         running.set(incident.id, fixKey);
+        const attempt = `${now().getTime().toString(36)}-${(++attempts).toString(36)}`;
+        try {
+            await store.addEvent(incident.id, 'fix', { fix: fixKey, by, automatic, test, dryRun, attempt }, iso());
+            record(automatic ? 'AIOPS_INCIDENT_FIX_AUTO' : 'AIOPS_INCIDENT_FIX', by, incident.id);
+            if (test || dryRun) {
+                const message = test ? 'Test incident: nothing was run' : 'Dry run: nothing was started (KIOSK_AUTOMATION=dry-run)';
+                await store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: true, message, test, dryRun, attempt }, iso());
+                running.delete(incident.id);
+                return { started: true, done: true, test, dryRun };
+            }
+        } catch (error) {
+            running.delete(incident.id);
+            throw error;
+        }
         noteAttempt(now().getTime());
         const verifier = verifiers[fixKey] || null;
         let before = null;
@@ -114,24 +123,24 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
             .then(() => actions[fixKey]())
             .then((result) => {
                 started = !!(result && result.success);
-                return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300) }, iso());
+                return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300), attempt }, iso());
             })
-            .catch((error) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300) }, iso()))
+            .catch((error) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300), attempt }, iso()))
             .catch((error) => console.warn(`[aiops] could not record the fix result of incident ${incident.id}: ${error.message}`))
             .finally(() => {
                 running.delete(incident.id);
-                if (verifier && started) verify(incident.id, fixKey, by, verifier, before);
+                if (verifier && started) verify(incident.id, fixKey, by, verifier, before, attempt);
             });
         return { started: true, done: false };
     }
 
     // After a good start: the rounds against the fixed server, then one 'fix-verified' event with the before round,
     // the rounds and the three outcomes (action, service, wall)
-    async function verify(id, fixKey, by, verifier, before) {
+    async function verify(id, fixKey, by, verifier, before, attempt) {
         verifying.add(id);
         try {
             const outcome = await verifier.after(true);
-            await store.addEvent(id, 'fix-verified', { fix: fixKey, before, ...outcome }, iso());
+            await store.addEvent(id, 'fix-verified', { fix: fixKey, before, ...outcome, attempt }, iso());
             record(outcome.ok ? 'AIOPS_INCIDENT_FIX_VERIFIED' : 'AIOPS_INCIDENT_FIX_NOT_VERIFIED', by, id);
         } catch (error) {
             console.warn(`[aiops] could not check the fix of incident ${id}: ${error.message}`);
@@ -144,12 +153,18 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
     // timeline, so a restart of the admin server does not start it again. The first time, one 'fix-stopped' event and an
     // audit line say that a person has to take over (Approve still works, and the fault email's reminder still goes out).
     // A timeline that cannot be read counts as used up, so a broken read never means endless runs.
+    // Also true while a start on the timeline is too recent to run again: an automatic one within RETRY_MS, an approved
+    // one within the shared gap. That record outlives a restart of the admin server in the middle of a fix, when this
+    // process has no lock, no `tried` entry and no start record of its own.
     async function triesUsed(id, fixKey, sinceMs) {
         if (typeof store.events !== 'function') return false;
         let events;
         try { events = await store.events(id); } catch (error) { console.warn(`[aiops] could not read the fix tries of incident ${id}: ${error.message}`); return true; }
         const since = (e) => (Date.parse(e && e.at) || 0) >= sinceMs;
-        const runs = (events || []).filter((e) => e && e.type === 'fix' && since(e) && e.detail && e.detail.automatic && !e.detail.test && !e.detail.dryRun).length;
+        const starts = (events || []).filter((e) => e && e.type === 'fix' && since(e) && e.detail && !e.detail.test && !e.detail.dryRun);
+        const newest = starts[starts.length - 1];
+        if (newest && now().getTime() - (Date.parse(newest.at) || 0) < (newest.detail.automatic ? RETRY_MS : gap())) return true;
+        const runs = starts.filter((e) => e.detail.automatic).length;
         if (runs < MAX_AUTO_TRIES) return false;
         if (!(events || []).some((e) => e && e.type === 'fix-stopped' && since(e))) {
             await store.addEvent(id, 'fix-stopped', { fix: fixKey, tries: runs }, iso());
@@ -202,9 +217,14 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
 // After a good start, check says what the rounds against the fixed server found (verifyFix.js): checking while they run,
 // then verified or not-verified with the three outcomes. It is null when no check ran (a fix without one, or the admin
 // server restarted during it), and the page then waits for the health checks as before.
+// sinceMs: when the incident last reopened. A run from before it belongs to the earlier episode, so it does not count
+// here (the timeline still shows it), and a reopened incident is on offer again instead of showing the old result.
 const NO_ANSWER_MS = 2 * 60 * 1000;
-function fixStatus({ running = false, lastFix = null, lastDone = null, lastVerified = null, verifying = false, nowMs = Date.now(), confirmMs = 15 * 60 * 1000 } = {}) {
+function fixStatus({ running = false, lastFix = null, lastDone = null, lastVerified = null, verifying = false, nowMs = Date.now(), confirmMs = 15 * 60 * 1000, sinceMs = 0 } = {}) {
     const ms = (event) => (event ? Date.parse(event.at) || 0 : 0);
+    if (ms(lastFix) < sinceMs) lastFix = null;
+    if (ms(lastDone) < sinceMs) lastDone = null;
+    if (ms(lastVerified) < sinceMs) lastVerified = null;
     const check = () => fixCheck(lastDone, lastVerified, verifying);
     const fixDetail = (lastFix && lastFix.detail) || {};
     const who = { by: fixDetail.by || null, automatic: !!fixDetail.automatic };
@@ -232,7 +252,10 @@ function fixCheck(lastDone, lastVerified, verifying = false) {
     const ms = (event) => (event ? Date.parse(event.at) || 0 : 0);
     if (verifying) return { state: 'checking' };
     if (!lastDone || !lastVerified || ms(lastVerified) < ms(lastDone)) return null;
+    // the checks count only for the run they followed; records from before attempt ids go by time alone
+    const run = (lastDone.detail || {}).attempt;
     const v = lastVerified.detail || {};
+    if (run && v.attempt && run !== v.attempt) return null;
     const path = v.path && typeof v.path === 'object' ? { ok: v.path.ok === true, reason: v.path.reason ? String(v.path.reason) : null } : null;
     return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, level: fixLevel(v), path, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: lastVerified.at };
 }

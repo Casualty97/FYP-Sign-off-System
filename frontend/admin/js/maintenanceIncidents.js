@@ -87,8 +87,9 @@ function miRowOf(data) {
     const advice = last('advice'), fix = last('fix'), done = last('fix-done'), verified = last('fix-verified');
     const fixed = (fix && fix.detail) || {}, ended = (done && done.detail) || {};
     const status = data.fix ? data.fix.status || {} : null;
-    // the checks after a fix count only when they came after its last run
-    const checked = done && verified && Date.parse(verified.at) >= Date.parse(done.at) ? miCheckOf(verified) : null;
+    // the checks after a fix count only when they came after its last run, and (when both carry one) for the same attempt
+    const run = ended.attempt, checkedRun = verified && verified.detail ? verified.detail.attempt : null;
+    const checked = done && verified && Date.parse(verified.at) >= Date.parse(done.at) && !(run && checkedRun && run !== checkedRun) ? miCheckOf(verified) : null;
     return Object.assign({}, data.incident, {
         advice: advice ? Object.assign({ at: advice.at }, advice.detail) : null,
         adviceBusy: false,

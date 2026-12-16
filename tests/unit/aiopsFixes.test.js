@@ -124,7 +124,10 @@ test('an approved fix answers at once, starts the kiosk once and records the res
     assert.equal(s.fixer.isRunning(id), false);
     assert.deepEqual(await s.types(id), ['fix', 'fix-done']);
     const [fix, done] = await s.store.events(id);
-    assert.deepEqual(fix.detail, { fix: 'start-kiosk', by: 'systemadmin', automatic: false, test: false, dryRun: false });
+    const { attempt, ...detail } = fix.detail;
+    assert.deepEqual(detail, { fix: 'start-kiosk', by: 'systemadmin', automatic: false, test: false, dryRun: false });
+    assert.match(attempt, /^[0-9a-z]+-[0-9a-z]+$/);
+    assert.equal(done.detail.attempt, attempt, 'the result carries the attempt of its run');
     assert.equal(done.detail.ok, true);
     assert.equal(done.detail.message, 'Server started successfully');
     assert.deepEqual(s.calls.audits, [{ action: 'AIOPS_INCIDENT_FIX', by: 'systemadmin', id }]);
@@ -479,5 +482,69 @@ test('the check state: checking, verified or not verified, and nothing once the 
     const status = fixes.fixStatus({ lastFix: { type: 'fix', at: at(0), detail: {} }, lastDone: done, lastVerified: good, nowMs: START + 2 * MINUTE });
     assert.equal(status.state, 'started');
     assert.equal(status.check.state, 'verified');
+});
+
+test('two approvals that arrive together start the kiosk once: the second gets "already running"', async () => {
+    const s = setup();
+    const id = await s.store.insert(kioskDown());
+    const answers = await Promise.allSettled([s.fixer.run(id, 'start-kiosk', 'tab one'), s.fixer.run(id, 'start-kiosk', 'tab two')]);
+    await flush();
+    assert.deepEqual(answers.map((a) => a.status).sort(), ['fulfilled', 'rejected']);
+    const refused = answers.find((a) => a.status === 'rejected').reason;
+    assert.equal(refused.status, 409);
+    assert.match(refused.message, /already running/);
+    assert.equal(s.calls.start, 1);
+    assert.deepEqual(await s.types(id), ['fix'], 'one run on the timeline');
+});
+
+test('the lock is let go when the run cannot be recorded, so a later approval still works', async () => {
+    const s = setup();
+    const id = await s.store.insert(kioskDown());
+    const addEvent = s.store.addEvent;
+    s.store.addEvent = async () => { throw new Error('database gone'); };
+    await assert.rejects(s.fixer.run(id, 'start-kiosk', 'systemadmin'), /database gone/);
+    assert.equal(s.fixer.isRunning(id), false);
+    assert.equal(s.calls.start, 0);
+    s.store.addEvent = addEvent;
+    assert.deepEqual(await s.fixer.run(id, 'start-kiosk', 'systemadmin'), { started: true, done: false });
+});
+
+test('a fresh fixer after a restart in the middle of a fix does not start the kiosk again too soon', async () => {
+    const s = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
+    const id = await s.store.insert(kioskDown());
+    const at = (min) => new Date(START + min * MINUTE).toISOString();
+    // the server before this one recorded a run by itself 2 minutes ago and stopped before its answer
+    await s.store.addEvent(id, 'fix', { fix: 'start-kiosk', automatic: true, attempt: 'old-1' }, at(-2));
+    assert.equal(await s.fixer.sweep(), 0, 'the run on the timeline counts like one tried here');
+    assert.equal(s.calls.start, 0);
+    s.advance(7 * MINUTE);
+    assert.equal(await s.fixer.sweep(), 0, '9 minutes after it: still within the 10 minutes between runs');
+    s.advance(MINUTE);
+    assert.equal(await s.fixer.sweep(), 1, '10 minutes after it: the second try');
+
+    // an approved start before the restart keeps the shared 5 minute gap
+    const t = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
+    const other = await t.store.insert(kioskDown());
+    await t.store.addEvent(other, 'fix', { fix: 'start-kiosk', by: 'Admin', attempt: 'old-2' }, at(-4));
+    assert.equal(await t.fixer.sweep(), 0, '4 minutes after an approved start');
+    t.advance(MINUTE);
+    assert.equal(await t.fixer.sweep(), 1, '5 minutes after it');
+});
+
+test('the checks of one attempt never count for another, and a reopened incident is on offer again', () => {
+    const at = (min) => new Date(START + min * MINUTE).toISOString();
+    const fix = { type: 'fix', at: at(0), detail: { attempt: 'a-2' } };
+    const done = { type: 'fix-done', at: at(1), detail: { ok: true, attempt: 'a-2' } };
+    const good = (attempt) => ({ type: 'fix-verified', at: at(2), detail: { ok: true, action: true, service: true, wall: true, rounds: [{}], wanted: 1, attempt } });
+    assert.equal(fixes.fixCheck(done, good('a-2')).state, 'verified');
+    assert.equal(fixes.fixCheck(done, good('a-1')), null, 'checks written later by an earlier attempt');
+    assert.equal(fixes.fixCheck(done, good(undefined)).state, 'verified', 'a record from before attempt ids goes by time');
+
+    const runs = { lastFix: fix, lastDone: done, lastVerified: good('a-2'), nowMs: START + 6 * MINUTE };
+    assert.equal(fixes.fixStatus(runs).check.state, 'verified', 'same episode: the result shows');
+    const reopened = fixes.fixStatus({ ...runs, sinceMs: START + 5 * MINUTE });
+    assert.deepEqual(reopened, { state: 'offer' }, 'reopened after the run: the old verified result no longer shows');
+    assert.equal(fixes.fixStatus({ lastFix: fix, nowMs: START + 6 * MINUTE, sinceMs: START + 5 * MINUTE }).state, 'offer',
+        'a run of the earlier episode with no answer is not "failed" on the new one');
 });
 // <Jun Kai end>
