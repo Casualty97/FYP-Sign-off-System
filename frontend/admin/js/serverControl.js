@@ -339,7 +339,7 @@ function policyPlacementMessage(data, created) {
     return `${name} is priority ${data.position} of ${data.total}.${beaten}`;
 }
 
-function saveSchedule() {
+async function saveSchedule() { // <Jun Kai/> async for the check below
     const policy = readPolicyForm();
     const problem = policyFormProblem(policy);
     if (problem) {
@@ -351,6 +351,12 @@ function saveSchedule() {
     const created = !currentScheduleId;
     const button = document.querySelector('#schedule-modal .modal-submit-btn');
     if (button) button.disabled = true;
+    // <Jun Kai start>
+    if (!(await policyConfirmClose({ kind: 'save', id: currentScheduleId || null, policy }, { title: 'Save this policy?', confirmText: 'Save anyway', cancelText: 'Keep editing' }))) {
+        if (button) button.disabled = false;
+        return;
+    }
+    // <Jun Kai end>
     fetch(created ? '/api/admin/server-schedules' : `/api/admin/server-schedules/${currentScheduleId}`, {
         method: created ? 'POST' : 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -381,9 +387,45 @@ function policyRequest(url, options, failure) {
         });
 }
 
+// <Jun Kai start>
+// Before an Operating Hours change: what it would do. POST /server-schedules/check runs the rules the kiosk uses on a
+// copy of the list and saves nothing. null when the check could not run; the change then goes ahead as it always did.
+function policyCheck(change) {
+    return policyRequest('/api/admin/server-schedules/check', { method: 'POST', body: JSON.stringify(change) }, 'Could not check the change')
+        .catch((error) => {
+            console.warn('⚠️ Operating Hours check skipped:', error.message);
+            return null;
+        });
+}
+
+// The text for a change that closes the kiosk now ('' for any other change): what decides it, when it opens again,
+// which higher policies still win over the saved policy, and the open hours of the next 7 days
+function policyCloseWarning(check) {
+    if (!check || !check.closesNow) return '';
+    const parts = [`This closes the kiosk now. ${check.closedBy ? `"${check.closedBy}" decides this moment.` : 'No Active policy covers this moment.'} ${check.opensAt ? `It opens again ${formatPlannedTime(check.opensAt)}.` : 'No policy opens it again in the coming weeks.'}`];
+    if (check.beatenBy && check.beatenBy.length) parts.push(`Higher policies still win where they overlap: ${check.beatenBy.map((n) => `"${n}"`).join(', ')}.`);
+    if (check.days) {
+        const day = (d) => policyDateText(d.date).replace(/ \d{4}$/, '');
+        parts.push(['Open hours in the next 7 days with this change:',
+            ...check.days.map((d) => `${day(d)}: ${d.open.length ? d.open.map((p) => `${p.from} to ${p.to}`).join(', ') : 'closed'}`)].join('\n'));
+    }
+    return parts.join('\n\n');
+}
+
+// Asks first when the change closes the kiosk now; true when the change should go ahead
+async function policyConfirmClose(change, dialog, message = '') {
+    const warning = policyCloseWarning(await policyCheck(change));
+    if (!warning) return true;
+    return uiConfirm({ danger: true, ...dialog, message: message ? `${message}\n\n${warning}` : warning });
+}
+// <Jun Kai end>
+
 async function deleteSchedule(scheduleId) {
     const policy = schedulesData.find((s) => Number(s.id) === Number(scheduleId));
-    if (!(await uiConfirm({ title: `Delete "${policy ? policy.schedule_name : 'this policy'}"?`, message: 'This cannot be undone.', confirmText: 'Delete', danger: true }))) return; // <Jun Kai/> a kit window instead of the browser's box
+    // <Jun Kai start> the check's warning joins the kit window when deleting closes the kiosk now
+    const warning = policyCloseWarning(await policyCheck({ kind: 'delete', id: scheduleId }));
+    if (!(await uiConfirm({ title: `Delete "${policy ? policy.schedule_name : 'this policy'}"?`, message: warning ? `This cannot be undone.\n\n${warning}` : 'This cannot be undone.', confirmText: 'Delete', danger: true }))) return;
+    // <Jun Kai end>
     policyRequest(`/api/admin/server-schedules/${scheduleId}`, { method: 'DELETE' }, 'Could not delete the policy')
         .then(() => {
             showNotification('Policy deleted', 'success');
@@ -392,8 +434,15 @@ async function deleteSchedule(scheduleId) {
         .catch((error) => showNotification(error.message, 'error'));
 }
 
-function toggleScheduleStatus(scheduleId, newStatus) {
+async function toggleScheduleStatus(scheduleId, newStatus) { // <Jun Kai/> async for the check below
     const policy = schedulesData.find((s) => Number(s.id) === Number(scheduleId));
+    // <Jun Kai start> asks first when this switch closes the kiosk now; No puts the switch back
+    const name = policy ? `"${policy.schedule_name}"` : 'this policy';
+    if (!(await policyConfirmClose({ kind: 'toggle', id: scheduleId, is_active: !!newStatus }, { title: `${newStatus ? 'Enable' : 'Disable'} ${name}?`, confirmText: newStatus ? 'Enable anyway' : 'Disable anyway' }))) {
+        loadSchedules();
+        return;
+    }
+    // <Jun Kai end>
     policyRequest(`/api/admin/server-schedules/${scheduleId}/toggle`, { method: 'PUT', body: JSON.stringify({ is_active: !!newStatus }) }, 'Could not change the policy')
         .then(() => {
             showNotification(`"${policy ? policy.schedule_name : 'Policy'}" ${newStatus ? 'enabled' : 'disabled'}`, 'success');
@@ -406,7 +455,10 @@ function toggleScheduleStatus(scheduleId, newStatus) {
 }
 
 async function enableAllSchedules() {
-    if (!(await uiConfirm({ title: 'Enable every policy?', confirmText: 'Enable all' }))) return; // <Jun Kai/> a kit window instead of the browser's box
+    // <Jun Kai start> a kit window instead of the browser's box, with the check's warning when it closes the kiosk now
+    const warning = policyCloseWarning(await policyCheck({ kind: 'enable-all' }));
+    if (!(await uiConfirm({ title: 'Enable every policy?', message: warning, confirmText: 'Enable all', danger: !!warning }))) return;
+    // <Jun Kai end>
     policyRequest('/api/admin/server-schedules/enable-all', { method: 'POST' }, 'Could not enable the policies')
         .then((data) => {
             showNotification(`${data.enabled_count} polic${data.enabled_count === 1 ? 'y' : 'ies'} enabled`, 'success');
@@ -426,7 +478,11 @@ async function disableAllSchedules() {
 }
 
 async function resetPolicyOrder() {
-    if (!(await uiConfirm({ title: 'Put every policy back in the default order?', message: 'Single dates go first, then days of the week, months and every day, with Stop above Active. Orders you dragged by hand are lost.', confirmText: 'Use the default order' }))) return; // <Jun Kai/> a kit window instead of the browser's box
+    // <Jun Kai start> a kit window instead of the browser's box, with the check's warning when it closes the kiosk now
+    const warning = policyCloseWarning(await policyCheck({ kind: 'default-order' }));
+    const about = 'Single dates go first, then days of the week, months and every day, with Stop above Active. Orders you dragged by hand are lost.';
+    if (!(await uiConfirm({ title: 'Put every policy back in the default order?', message: warning ? `${about}\n\n${warning}` : about, confirmText: 'Use the default order', danger: !!warning }))) return;
+    // <Jun Kai end>
     policyRequest('/api/admin/server-schedules/reorder', { method: 'POST', body: JSON.stringify({ order: 'default' }) }, 'Could not reset the order')
         .then((data) => {
             schedulesData = data.schedules;

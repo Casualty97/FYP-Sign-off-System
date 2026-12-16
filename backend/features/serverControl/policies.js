@@ -217,6 +217,22 @@ function insertIndex(list, policy) {
     return best;
 }
 
+// The list after a save. A new policy (index -1) goes in at insertIndex; an edit keeps its place unless its kind
+// changed. The save routes use this, and so does the check that shows a save before it happens (draftCheck.js).
+function place(list, policy, index = -1) {
+    const out = list.slice();
+    const moved = index === -1 || rank(policy) !== rank(list[index]);
+    if (index !== -1) out.splice(index, 1);
+    out.splice(moved ? insertIndex(out, policy) : index, 0, policy);
+    return { list: out, moved };
+}
+
+// Names of the higher enabled policies with the other action that overlap this one, so they still win there
+function beatenBy(list, policy, from) {
+    return list.slice(0, list.indexOf(policy)).filter((other) => other.is_active !== false
+        && actionOf(other) !== actionOf(policy) && overlaps(other, policy, from)).map((other) => other.schedule_name);
+}
+
 function defaultOrder(list) {
     return list.map((policy, i) => ({ policy, i })).sort((a, b) => rank(b.policy) - rank(a.policy) || a.i - b.i).map((x) => x.policy);
 }
@@ -314,6 +330,6 @@ function normalize(input, previous = {}) {
 module.exports = {
     TYPES, SPECIFICITY, TYPE_LABEL,
     actionOf, isEnabled, parseTime, numberList, localYmd, appliesOn, windowOn, winnerAt, timeline, transitions,
-    decide, offReason, status, wakeTimes, preview, rank, insertIndex, defaultOrder, placementReason, normalize, overlaps, COLORS
+    decide, offReason, status, wakeTimes, preview, rank, insertIndex, place, beatenBy, defaultOrder, placementReason, normalize, overlaps, COLORS
 };
 // <Jun Kai end>
