@@ -114,6 +114,13 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   pattern, any other "high" becomes "medium" (Possible), and causes that name a pattern come first. The cap runs when
   the answer is read and again before it is stored. The advice records `historyChecked`. When the check cannot be read,
   the advice is given without it and one warning line is logged.
+- Since 16 Dec 2026 each sent pattern also carries the checks behind it, so the model can tell a strong pattern from a
+  weak one: `key`, `direction`, the two counts for the older and the newer part (`olderPart`, `newerPart`), `chance`
+  (the Fisher p value, two significant figures) and `timeOfDayCheck` (`holds` or `not-checked`). The history part also
+  has `conditionsCompared` (how many conditions were tested) and `control` (`shuffledRuns`, `runsThatFoundAPattern`,
+  `trusted`, from the same counting on random moments). The prompt says to use these only to say how strong a pattern
+  is, never to add a cause, and to say a pattern may be chance when the control is not trusted. Every number comes
+  from the evidence result, so the page never needs the model to show them.
 - When Ollama is off, slow (120 s) or answers in the wrong shape, rule-based advice per detector is given instead and
   marked as such.
 - When: after every check, an open incident whose newest open, reopen or severity step has no advice after it is
