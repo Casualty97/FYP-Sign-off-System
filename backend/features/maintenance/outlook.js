@@ -6,7 +6,9 @@
 //             the history), and its slowest likely growth is still above zero.
 //   visitors  how many sign offs were usually recorded at this hour (feedback.created_at), on the days that had any.
 //             It counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
-//             number of visitors a stop would turn away.
+//             number of visitors a stop would turn away. A day's hour counts only when the health rounds watched at
+//             least 45 minutes of it and saw no down time, by the watched time rules of the reliability numbers
+//             (aiops/reliability.js). An hour with no rounds or with the kiosk down is left out, not counted as 0.
 //   service   the usual answer time of the database and the wall page checks (health_check_results): the range 8 in
 //             10 hourly medians of the past 7 days fell in. For each check a replay over the past 7 days says how
 //             often the range of the 7 days before an hour held for that hour, and whether the middle of that range
@@ -17,6 +19,7 @@
 // <Jun Kai start>
 const { slopeRange, tOf } = require('./predict');
 const usual = require('../trace/usualTimes');
+const reliability = require('../aiops/reliability');
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -29,6 +32,7 @@ const TREND_DAYS = 6;           // and the trend needs 6 such days: a line needs
 const AHEAD_DAYS = 14;
 const MIN_VISITOR_DAYS = 5;
 const MIN_VISITORS = 30;
+const WATCHED_MIN_MS = 45 * 60 * 1000; // a day's hour counts only with 45 minutes of it watched and none of it down
 const SERVICE_DAYS = 7;
 const MIN_SERVICE_HOURS = 48;
 const SERVICES = ['database', 'kiosk'];
@@ -46,6 +50,9 @@ const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - IN
 const SERVICE_SQL = `SELECT check_key, checked_at, latency_ms FROM health_check_results
     WHERE check_key IN ('database', 'kiosk') AND latency_ms IS NOT NULL AND checked_at >= ? - INTERVAL ${SERVICE_DAYS * 2} DAY
     AND checked_at <= ?`;
+// the health rounds of the same 30 days, and one more hour so the first hour's round before it is known
+const WATCH_SQL = `SELECT checked_at AS at, check_key, status FROM health_check_results
+    WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? - INTERVAL ${DAYS} DAY - INTERVAL 1 HOUR AND checked_at <= ?`;
 
 const msOf = (t) => (t instanceof Date ? t.getTime() : typeof t === 'string' ? Date.parse(t) : Number(t));
 const sgDay = (ms) => Math.floor((ms + SGT_MS) / DAY_MS);
@@ -122,9 +129,12 @@ function lineAt(points, fit, t) {
     return my + fit.gbPerDay * ((t - points[0].t) / DAY_MS - mx);
 }
 
-// times: when each sign off of the past 30 days arrived. For the hour now (Singapore time): on the days with any sign
-// off, the median count in this hour, and the low and high (the 10th and 90th percentile) of those counts.
-function visitorOutlook(times, now) {
+// times: when each sign off of the past 30 days arrived; rounds: the health rounds of those days [{ t, down }]
+// (reliability.roundsOf). For the hour now (Singapore time): on the days with any sign off whose hour was watched
+// with no down time, the median count in this hour, and the low and high (the 10th and 90th percentile) of those
+// counts. watchedDays: the days that counted; leftDays: the days with sign offs whose hour was left out. Fewer than
+// 5 watched days give 'unwatched', never a count.
+function visitorOutlook(times, now, rounds, keptDays = DAYS) {
     const list = (Array.isArray(times) ? times : []).map(msOf).filter(Number.isFinite);
     const counts = new Map();
     for (const t of list) {
@@ -135,10 +145,32 @@ function visitorOutlook(times, now) {
     const hour = sgHour(now);
     const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days: counts.size, hour };
     if (counts.size < MIN_VISITOR_DAYS || list.length < MIN_VISITORS) return { ...base, state: 'learning' };
-    const here = asc(Array.from(counts.values(), (hours) => hours[hour]));
-    const busiest = Array.from({ length: 24 }, (_, h) => Array.from(counts.values()).reduce((s, hours) => s + hours[h], 0));
-    const top = busiest.indexOf(Math.max(...busiest));
-    return { ...base, state: 'ready', usual: pct(here, 0.5), low: pct(here, 0.1), high: pct(here, 0.9), busiestHour: top, busiestUsual: median(Array.from(counts.values(), (hours) => hours[top])) };
+    const segments = reliability.timeline(Array.isArray(rounds) ? rounds : []);
+    // the health rounds older than the System Health keep time (retentionDays) are deleted, so their hours are not
+    // counted at all rather than left out as unwatched. At the full 30 days the window itself ends there
+    const kept = Number.isFinite(Number(keptDays)) && Number(keptDays) > 0 ? Math.min(DAYS, Number(keptDays)) : DAYS;
+    const startOf = (day, h) => day * DAY_MS - SGT_MS + h * HOUR_MS;
+    const old = (day, h) => kept < DAYS && startOf(day, h) < now - kept * DAY_MS;
+    const watchedUp = (day, h) => {
+        if (old(day, h)) return false;
+        const from = startOf(day, h);
+        const { watched, down } = reliability.sumIn(segments, from, from + HOUR_MS);
+        return watched >= WATCHED_MIN_MS && down === 0;
+    };
+    const byHour = Array.from({ length: 24 }, (_, h) => Array.from(counts).filter(([day]) => watchedUp(day, h)).map(([, hours]) => hours[h]));
+    const here = asc(byHour[hour]);
+    const oldDays = Array.from(counts.keys()).filter((day) => old(day, hour)).length;
+    const seen = { watchedDays: here.length, leftDays: counts.size - here.length - oldDays, oldDays, keptDays: kept };
+    if (here.length < MIN_VISITOR_DAYS) return { ...base, ...seen, state: 'unwatched' };
+    // the busiest hour: the highest mean count of the hours with at least 5 watched days (the earliest on a tie)
+    let top = hour;
+    let best = -1;
+    byHour.forEach((list, h) => {
+        if (list.length < MIN_VISITOR_DAYS) return;
+        const mean = list.reduce((s, c) => s + c, 0) / list.length;
+        if (mean > best) [top, best] = [h, mean];
+    });
+    return { ...base, ...seen, state: 'ready', usual: pct(here, 0.5), low: pct(here, 0.1), high: pct(here, 0.9), busiestHour: top, busiestUsual: median(byHour[top]) };
 }
 
 // rows: the database and wall page check times of the past 14 days -> for each check the 10th, 50th and 90th
@@ -191,19 +223,25 @@ function serviceOutlook(rows, now) {
     return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, days: SERVICE_DAYS, checks };
 }
 
+// how many days System Health keeps its checks (AIOps settings, a file, so it also reads while the database is down)
+function keptHealthDays() {
+    try { return Number(require('../aiops/settings').read().retentionDays) || DAYS; } catch { return DAYS; }
+}
+
 const query = async (sql, params) => (await require('../../core/db').sidePool('outlook', 1).promise().query(sql, params))[0];
 
-// all three from the database at time now
+// all three from the database at time now (the visitors part also reads the health rounds that watched each hour)
 async function load({ run = query, now = Date.now() } = {}) {
     const at = new Date(now);
-    const [traces, feedback, service] = await Promise.all([
+    const [traces, feedback, service, watch] = await Promise.all([
         run(TRACE_SQL, [at, at]),
         run(FEEDBACK_SQL, [at, at]),
-        run(SERVICE_SQL, [at, at])
+        run(SERVICE_SQL, [at, at]),
+        run(WATCH_SQL, [at, at])
     ]);
     return {
         signoff: signoffOutlook(traces),
-        visitors: visitorOutlook(feedback.map((r) => r.created_at), now),
+        visitors: visitorOutlook(feedback.map((r) => r.created_at), now, reliability.roundsOf(watch), keptHealthDays()),
         service: serviceOutlook(service, now)
     };
 }
