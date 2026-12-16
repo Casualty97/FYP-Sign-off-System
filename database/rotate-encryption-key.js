@@ -8,7 +8,7 @@
 //   node database/rotate-encryption-key.js                                  dry run: counts, writes nothing
 //   node database/rotate-encryption-key.js --apply --database <name>        does it (the name must be the database
 //                                                                            it connects to; the real one also
-//                                                                            needs --real)
+//                                                                            needs --real --backup <file or folder>)
 //
 // Stop the kiosk first (both servers): a server still running with the old key would not find returning visitors
 // and would save new emails with the old key. The tool refuses while anything answers on ports 3000 or 3003, or on
@@ -126,6 +126,33 @@ function option(args, name) {
     return at >= 0 ? args[at + 1] : undefined;
 }
 
+// --backup for the real database: an export-data.cmd file, a mysqldump file, or an update backup folder in
+// data\backups. The tool makes no copy itself, so no extra copy of visitor data is kept. It can only check that the
+// backup is there, not empty and made in the last 24 hours, not that it can be loaded back.
+const BACKUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+function backupProblem(given, now = Date.now()) {
+    const how = 'Make one first with export-data.cmd or mysqldump, stop the kiosk, then name it with --backup <file or folder>.';
+    if (!given) return `The real database needs --backup: the backup made just before this run. ${how}`;
+    let stat;
+    try {
+        stat = fs.statSync(given);
+    } catch {
+        return `--backup ${given} was not found. ${how}`;
+    }
+    let newest = null;
+    if (stat.isDirectory()) {
+        for (const name of fs.readdirSync(given)) {
+            const s = fs.statSync(path.join(given, name));
+            if (s.isFile() && s.size > 0 && (!newest || s.mtimeMs > newest.mtimeMs)) newest = s;
+        }
+    } else if (stat.isFile() && stat.size > 0) {
+        newest = stat;
+    }
+    if (!newest) return `--backup ${given} is empty. ${how}`;
+    if (now - newest.mtimeMs > BACKUP_MAX_AGE_MS) return `--backup ${given} is more than 24 hours old, so emails saved since then are not in it. ${how}`;
+    return null;
+}
+
 async function main(args) {
     const apply = args.includes('--apply');
     const envFile = path.resolve(option(args, '--env') || path.join(ROOT, 'backend', '.env'));
@@ -203,7 +230,12 @@ async function main(args) {
         }
 
         if (option(args, '--database') !== where.db) throw new Error(`--apply needs --database ${where.db} (the database this connects to), so the target is named on purpose.`);
-        if (where.db === REAL_DATABASE && !args.includes('--real')) throw new Error(`${REAL_DATABASE} is the kiosk's real database: add --real as well, after a backup.`);
+        if (where.db === REAL_DATABASE) {
+            if (!args.includes('--real')) throw new Error(`${REAL_DATABASE} is the kiosk's real database: make a backup first, then add --real --backup <the backup file>.`);
+            const backupNote = backupProblem(option(args, '--backup'));
+            if (backupNote) throw new Error(backupNote);
+            console.log(`Backup named: ${option(args, '--backup')}. This tool only checked that it is there, not empty and recent, not what is inside it.`);
+        }
         if (unreadableTotal && !args.includes('--leave-unreadable')) throw new Error(`${unreadableTotal} value(s) open with neither key. Nothing was changed. Add --leave-unreadable to leave them as they are.`);
         // PORT and BIND_HOST come from the same .env the servers read, so a kiosk moved to another port is found too
         for (const { host, port } of serverTargets(require('dotenv').parse(envText), ports, option(args, '--server-ports') !== undefined)) {
@@ -261,5 +293,5 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main, encrypt, decrypt, fingerprint, plan, withKey, serverTargets, answers, DEV_KEY, COLUMNS, DB_SETTINGS };
+module.exports = { main, encrypt, decrypt, fingerprint, plan, withKey, serverTargets, answers, backupProblem, DEV_KEY, COLUMNS, DB_SETTINGS };
 // <Jun Kai end>
