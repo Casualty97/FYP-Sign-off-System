@@ -497,6 +497,21 @@ async function archiveStep(cookie) {
       }
     }
     // <Jun Kai end>
+    // <Jun Kai start> with every AI feature off (a fresh install, as on the CI server) the Feedback Reports model modes and
+    // Translate to English refuse before a model or Google is used, and Rule-Based Analysis is not refused
+    {
+      const r = await get(`${BASE}/api/admin/ai-settings`, { headers: { cookie } });
+      const s = r.body && r.body.settings;
+      const why = (x) => `${x.status} ${x.text.slice(0, 120)}`;
+      if (s && s.all === false) {
+        await expect('GET /api/admin/feedback-insight-summary in a model mode is refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=qwen`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
+        await expect('GET /api/admin/feedback-sentiment-analysis is refused while AI is off', `${BASE}/api/admin/feedback-sentiment-analysis`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
+        await expect('POST /api/admin/translate is refused while AI is off', `${BASE}/api/admin/translate`, (x) => (x.status === 409 && x.body && x.body.aiOff === true) || why(x), { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ text: 'Bonjour' }) });
+        await expect('GET /api/admin/feedback-insight-summary with Rule-Based Analysis is not refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=rule-based`, (x) => (x.status !== 409 && !(x.body && x.body.localAiOff)) || why(x), { headers: { cookie } });
+      } else if (process.env.CI) fail(`the CI server should start with every AI feature off (${r.status})`);
+      else console.log('  (AI is switched on for this server, so the AI off refusals were not checked)');
+    }
+    // <Jun Kai end>
     // <Jun Kai start> the Tree Animation Demo is the 3D tree with the demo dock added, for signed-in admins only
     await expect('GET /tree-demo without a session is refused', `${BASE}/tree-demo`, (r) => r.status === 401 || `${r.status}`, { redirect: 'manual' });
     await expect('GET /tree-demo sends the 3D tree page with the demo dock', `${BASE}/tree-demo`, (r) => r.status === 200 && r.text.includes('<base href="/3dTree/">')

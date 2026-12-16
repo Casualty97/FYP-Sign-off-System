@@ -435,3 +435,26 @@ The switches decide only whether Ollama may be asked. They no longer decide whet
 Not changed: the AI Settings store and its defaults, so an install where the advisor switch was never saved still counts it as on. Old advice is not marked as out of date. A new opening, reopening or severity change already gets new advice from the sweep.
 
 Tests: tests/unit/aiopsAdvisor.test.js (the advisor off still gives rule advice and asks no model, each of the two switches turned off during a call, an incident queued before the advisor went off).
+
+## Tests in the four AI modes, 17 Dec 2026
+
+What each mode means here: Mode 1 is every AI feature off (a new install), Mode 2 is AI switched on, Mode 3 is AI switched on but the model is not running or answers too slowly, and Mode 4 is AI switched off while the model is still answering.
+
+tests/unit/aiModes.test.js runs one "Kiosk server down" incident through the real engine, the real advisor, the real AI Settings store and the real fixer in all four modes. Each test checks that the AI switches only change where the advice text comes from:
+
+| Mode | The model | The advice | The fix offer | The fix |
+|---|---|---|---|---|
+| 1, every AI feature off | never asked | from the rules, marked "local AI off" | Start kiosk server, needs an admin's approval | runs once an admin approves |
+| 2, AI switched on | asked once | from the model | the same as in Mode 1 | never runs by itself in 10 more minutes |
+| 3, model refused or too slow | asked once | from the rules, with the reason; the status shows the last error | the same as in Mode 1 | runs once an admin approves |
+| 4, switched off during the call | its answer is dropped, and Ask again does not reach it | from the rules, marked "off during"; the earlier model advice keeps its source | the same as in Mode 1 | runs once an admin approves |
+
+- Mode 2 also checks that the incident itself (its fingerprint, severity, title, start time and state) is the same with AI on and off.
+- The incident file wording is checked by loading the page code: model advice from before the switch went off is still shown as the AI adviser's, and the rules advice after it says AI was switched off while the model was answering.
+- A source check makes sure the detectors, the forecasts, the outlook, the incident file, the evidence, the reliability numbers and the fixes do not load the AI Settings store or the advisor, so they cannot change when AI is switched on or off. The same search must find the two places that do load them (engine.js and settings.js), so a miss is a real miss.
+- Each check was seen failing once on purpose: the model asked while AI was off, the answer kept after the switch went off, a fix that ran by itself, a missing reason, the wrong timeline wording, and an AI require added to outlook.js and to fixes.js.
+- tests/smoke.js (CI only, where the server starts with every AI feature off) now also checks that the Feedback Reports model modes and Translate to English answer 409 before a model or Google is used, and that Rule Based Analysis is not refused.
+
+Already covered elsewhere: tests/unit/aiopsAdvisor.test.js (a refused or failing model, each switch turned off during a call, the master switch), tests/unit/aiSettings.test.js (the defaults and the store), tests/unit/aiopsFixes.test.js (when a fix may run by itself).
+
+Limits of these tests: the database, the health checks, the model and the kiosk start are fakes, so they show how the code decides, not how a real Ollama or a real kiosk PC behaves. Not tested: a real Ollama that is stopped or slow, the tablet camera models, and fault simulation (not built). Known gap: in Feedback Reports, a model call that fails or hangs is counted as a "neutral" comment and the calls have no time limit, so Mode 3 there gives a wrong result instead of a clear message.
