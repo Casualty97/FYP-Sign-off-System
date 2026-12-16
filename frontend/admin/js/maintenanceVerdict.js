@@ -20,10 +20,11 @@ const maintenanceVerdict = (() => {
         save: 'The kiosk saves a test sign off through the same code a tablet uses, then undoes it before it is kept. No visitor feedback is touched and no email is sent. A pass counts for an hour, and Check now always saves again.',
         mail: 'Sends visitors their email after feedback. This step reads what the System Health mail check saw when it last signed in. Not timed, because the email goes out after the visitor leaves.'
     };
-    // the box on the map that each step tries. The start screen comes from the admin server (port 3000), so step 1 is
-    // about that box; the kiosk server (port 3003) only feeds the wall and has its own System Health check
-    const PART = { start: 'admin', db: 'database', questions: 'database', save: 'database', mail: 'email' };
-    const stepsFor = (part) => Object.keys(PART).filter((k) => PART[k] === part);
+    // the box on the map that each step tries, from the one table of parts and steps (maintenanceDependencies.js,
+    // loaded before this file). The start screen comes from the admin server (port 3000), so step 1 is about that box;
+    // the kiosk server (port 3003) only feeds the walls and has its own System Health check
+    const PART = Object.fromEntries(maintenanceDependencies.STEPS.map((s) => [s.key, s.blames]));
+    const stepsFor = maintenanceDependencies.stepsFor;
     const toMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
     const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const msText = (v) => (v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(2) + ' s');
@@ -192,11 +193,12 @@ const maintenanceVerdict = (() => {
         out.database = stepBox(['db', 'questions', 'save'], 'Running');
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
-        // these read the database, so while it is down they cannot work either
+        // the boxes no check watches read the database, so while it is down they cannot work either. Which ones comes
+        // from the lines of the one table; the words are the box's own: [while the database is down, otherwise]
         const db = stepOf(o, 'db'), dbDown = !!(db && db.state === 'down');
-        out.tree = dbDown ? { s: 'warn', line: 'Leaves cannot load', title: '' } : { s: 'idle', line: 'Shows the leaves', title: '' };
-        out.archive = dbDown ? { s: 'warn', line: 'Cannot open', title: '' } : { s: 'idle', line: 'Keeps old data', title: '' };
-        out.pledge = dbDown ? { s: 'warn', line: 'Pledges cannot load', title: '' } : { s: 'idle', line: 'Shows the pledges', title: '' };
+        const lost = new Set(dbDown ? maintenanceDependencies.unwatchedUsers('database') : []);
+        const WORDS = { tree: ['Leaves cannot load', 'Shows the leaves'], archive: ['Cannot open', 'Keeps old data'], pledge: ['Pledges cannot load', 'Shows the pledges'] };
+        Object.keys(WORDS).forEach((id) => { out[id] = lost.has(id) ? { s: 'warn', line: WORDS[id][0], title: '' } : { s: 'idle', line: WORDS[id][1], title: '' }; });
         return out;
     }
 

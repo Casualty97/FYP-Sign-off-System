@@ -418,6 +418,13 @@ app.get(['/admin', '/admin/'], (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, 'admin', 'admin.html'));
 });
 
+// <Jun Kai start> the one table of the kiosk's parts and path check steps, shared with the path check. Plain data
+// with no login and no database read, so the Maintenance page still has it while the database is down
+app.get('/admin/js/maintenanceDependencies.js', (req, res) => {
+    res.type('application/javascript').sendFile(path.join(__dirname, 'features', 'maintenance', 'dependencies.js'));
+});
+// <Jun Kai end>
+
 // Serve static files
 // <Jun Kai start> the two tree pages go through their gated routes, not out as plain files (backend/core/pageGates.js)
 app.use(require('./core/pageGates').middleware(paths.FRONTEND));

@@ -1,0 +1,68 @@
+// Owner: Role 3, Jun Kai.
+// The one table of what the kiosk is made of and what needs what, for the Maintenance page and the visitor path check.
+// The path check (runner.js) takes its steps from here, and the page gets this same file from its own route in
+// server.js (/admin/js/maintenanceDependencies.js), which reads no database, so the page still has it during the
+// database outage it explains. The page keeps only where the boxes sit.
+// <Jun Kai start>
+const maintenanceDependencies = (() => {
+    // the boxes of the Maintenance map. health: the System Health check that watches the part itself; a part with
+    // none is not watched, so its state can only be expected from the parts it needs. need: the words of the path
+    // check's "Not checked: needs ..." line
+    const PARTS = {
+        tablets: { name: 'Tablets', health: 'tablets' },
+        admin: { name: 'Admin server', health: 'server', need: 'the start screen' },
+        kiosk: { name: 'Kiosk server', health: 'kiosk' },
+        database: { name: 'Database', health: 'database', need: 'the database' },
+        email: { name: 'Email', health: 'email', need: 'mail' },
+        ai: { name: 'Local AI', health: 'ollama', optional: true },
+        pc: { name: 'Server PC', health: 'disk' },
+        tree: { name: 'Tree wall' },
+        pledge: { name: 'Pledgeboard' },
+        archive: { name: 'Archive' }
+    };
+
+    // the visitor path check, in order. needs: the parts the step cannot run without, so a step is skipped when one of
+    // them was found down earlier in the same run. blames: the one part a failure of the step is put on. The questions
+    // step needs the admin server to answer and the database to read, but by then step 1 has shown the server answers,
+    // so a failure is put on the database
+    const STEPS = [
+        { key: 'start', label: 'Start screen', needs: ['admin'], blames: 'admin', timed: true },
+        { key: 'db', label: 'Database', needs: ['database'], blames: 'database', timed: true },
+        { key: 'questions', label: 'Questions', needs: ['admin', 'database'], blames: 'database', timed: true },
+        // not timed: a pass is used again for an hour (saveCheck.js), so most runs have no time for it
+        { key: 'save', label: 'Saving a sign off', needs: ['database'], blames: 'database', timed: false },
+        { key: 'mail', label: 'Mail', needs: ['email'], blames: 'email', timed: false }
+    ];
+
+    // user needs provider. required: the user cannot do its job without it. optional: the user works without it but
+    // loses something (an email goes out after the visitor has left). conditional: only when a setting turns it on.
+    // path: the visitor path check travels this line, through the steps blamed on the provider. drawn: false for a
+    // line the map does not draw yet. In the order the map draws them, so the paint order stays
+    const EDGES = [
+        { key: 'kt', user: 'tree', provider: 'kiosk', kind: 'required' },
+        { key: 'ia', user: 'admin', provider: 'ai', kind: 'conditional', setting: 'the AI adviser in AI Settings' },
+        { key: 'ae', user: 'admin', provider: 'email', kind: 'optional', path: true },
+        { key: 'dp', user: 'pledge', provider: 'database', kind: 'required' },
+        { key: 'da', user: 'archive', provider: 'database', kind: 'required' },
+        { key: 'ta', user: 'tablets', provider: 'admin', kind: 'required', path: true },
+        { key: 'ad', user: 'admin', provider: 'database', kind: 'required', path: true },
+        { key: 'dt', user: 'tree', provider: 'database', kind: 'required' },
+        // both screens come from the kiosk server, the pledgeboard too
+        { key: 'kp', user: 'pledge', provider: 'kiosk', kind: 'required', drawn: false }
+    ];
+
+    const stepOf = (key) => STEPS.find((s) => s.key === key) || null;
+    // the steps whose failure is put on this part
+    const stepsFor = (part) => STEPS.filter((s) => s.blames === part).map((s) => s.key);
+    // the steps that travel a line of the map
+    const edgeSteps = (key) => { const e = EDGES.find((x) => x.key === key); return e && e.path ? stepsFor(e.provider) : []; };
+    // the parts that cannot do their job while this part is down and that no check of their own watches, so their
+    // trouble is only expected, never seen
+    const unwatchedUsers = (part) => EDGES.filter((e) => e.provider === part && e.kind === 'required' && PARTS[e.user] && !PARTS[e.user].health).map((e) => e.user);
+    const drawnEdges = () => EDGES.filter((e) => e.drawn !== false).map((e) => e.key);
+
+    return { PARTS, STEPS, EDGES, stepOf, stepsFor, edgeSteps, unwatchedUsers, drawnEdges };
+})();
+
+if (typeof module === 'object' && module.exports) module.exports = maintenanceDependencies;
+// <Jun Kai end>
