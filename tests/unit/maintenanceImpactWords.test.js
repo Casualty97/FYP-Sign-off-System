@@ -130,4 +130,31 @@ test('an incident that closed less than a minute ago says "yet" instead of "in t
         'The visitor path check has not passed since it ended yet.'
     ]);
 });
+test('a save that ended late is worded apart from the failed ones', () => {
+    const out = words.during(base({ during: { received: 3, saved: 2, late: 1, limit: 0, failed: 1, emailsSent: 0, emailsFailed: 0, slowestMs: null } }), ctx);
+    assert.equal(out.lead, '2 of 3 sign offs sent while this incident was open were saved.');
+    assert.equal(out.lines[0], "1 sign off was saved late: the save ended over a minute after the visitor's screen had left.");
+    assert.equal(out.lines[1], '1 sign off failed: the save went wrong, or the visitor left the screen before it went through.');
+});
+
+test('the time with no tablet count is said, and only then', () => {
+    const o = { openMs: 60 * MIN, closedMs: 0, unknownMs: 0, tabletsMin: 2, tabletsMax: 2, tabletsKnown: 2 };
+    assert.equal(words.opening({ ...o, tabletsUnknownMs: 0 }, ctx), 'The kiosk was meant to be open the whole time. 2 of 2 tablets were online.');
+    assert.equal(words.opening({ ...o, tabletsUnknownMs: 25 * MIN }, ctx),
+        'The kiosk was meant to be open the whole time. 2 of 2 tablets were online. Whether the tablets were online is not known for 25 min.');
+    assert.equal(words.opening({ ...o, tabletsMin: null, tabletsMax: null, tabletsKnown: null, tabletsUnknownMs: 60 * MIN }, ctx),
+        'The kiosk was meant to be open the whole time. Whether the tablets were online is not recorded.');
+});
+
+test('a passed check that reused a save test from before the end is not worded as proof', () => {
+    const after = (over) => ({ end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: true, failedBefore: 0, signOffsKnown: false, firstSignOff: null, firstPassedCheck: null, ...over });
+    const old = { at: new Date(T + 4 * MIN).toISOString(), afterMs: 4 * MIN, testedAt: new Date(T - 30 * MIN).toISOString() };
+    assert.deepEqual(words.recovery(base({ after: after({ firstPassedOldSave: old }) }), ctx),
+        ['The visitor path check passed 4 min after it ended (16:14), but it reused a save test from 15:40, before the end, so it is not new proof that saving works after the end.']);
+    assert.deepEqual(words.recovery(base({ after: after({ firstPassedOldSave: { ...old, testedAt: null } }) }), ctx),
+        ['The visitor path check passed 4 min after it ended (16:14), but when its save test ran was not recorded, so it is not new proof that saving works after the end.']);
+    const fresh = { at: new Date(T + 30 * MIN).toISOString(), afterMs: 30 * MIN };
+    assert.deepEqual(words.recovery(base({ after: after({ firstPassedOldSave: old, firstPassedCheck: fresh }) }), ctx), ['The visitor path check passed 30 min after it ended (16:40).']);
+});
+
 // <Jun Kai end>

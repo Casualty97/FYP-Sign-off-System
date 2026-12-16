@@ -131,9 +131,12 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
             return { ...last.result, ms: null, summary: `${last.result.summary} at ${clock(last.at)}`, detail: { ...last.result.detail, reused: true } };
         }
         if (running) return result('down', null, 'The last save check has still not finished');
+        const startedAt = now();
         running = check().catch((error) => result('down', null, `The check itself failed: ${reason(error)}`));
         try {
-            const r = await running;
+            let r = await running;
+            // when the test save ran, so a later check that reuses this pass still tells its time (impact.js)
+            if (r.state === 'ok') r = { ...r, detail: { ...(r.detail || {}), testedAt: new Date(startedAt).toISOString() } };
             last = { at: now(), result: r };
             return r;
         } finally {

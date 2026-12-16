@@ -265,23 +265,6 @@ const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.r
 // a p95 with too few numbers behind it is not shown: the column says how many there were instead
 const fmtP95 = (spread) => (spread.p95 === null && spread.n ? `n=${spread.n}` : fmt(spread.p95));
 
-// What the result was measured on, so a number can always be traced to the code and the PC that gave it
-async function runHeader(conn) {
-    let commit = null;
-    let changed = null;
-    try {
-        const git = (...a) => require('child_process').execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', windowsHide: true }).trim();
-        commit = git('rev-parse', 'HEAD');
-        changed = git('status', '--porcelain', '--untracked-files=no').length > 0;
-    } catch { /* not a git folder: left empty */ }
-    let mysql = null;
-    try { [[{ v: mysql }]] = await conn.query('SELECT VERSION() AS v'); } catch { /* left empty */ }
-    const cpus = os.cpus();
-    return {
-        commit, uncommittedChanges: changed, node: process.version, os: `${os.type()} ${os.release()} ${os.arch()}`,
-        cpu: cpus.length ? cpus[0].model.trim() : null, cores: cpus.length, memoryGb: Math.round(os.totalmem() / 1073741824), mysql,
-    };
-}
 
 (async () => {
     const env = process.env;
@@ -298,6 +281,8 @@ async function runHeader(conn) {
     const run = `r${crypto.randomBytes(3).toString('hex')}`;
     const prefix = `${lab.NAME_PREFIX} ${run} `;
     const result = { run, startedAt: new Date().toISOString(), port, kioskPort: lab.kioskPortOf(port), database: env.DB_NAME, steps: [], perTablet, notes: [] };
+    // the header comes first, so even a run that fails to connect or start its servers says what it ran on
+    result.header = await lab.runHeader({ root: ROOT });
     let conn = null;
     let copy = null;
     const servers = [];
@@ -305,6 +290,7 @@ async function runHeader(conn) {
     let exitCode = 0;
     try {
         conn = await labDb(env);
+        result.header = await lab.runHeader({ root: ROOT, conn });
         // a run that was stopped hard (closed window, killed process) could not clean up: its visitors and copy go now,
         // unless another lab is still running (its server writes a sample every 250 ms)
         const copies = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('kiosk-load-lab-')).map((n) => {
@@ -377,7 +363,6 @@ async function runHeader(conn) {
             }
             if (db !== env.DB_NAME) throw new Error(`the lab's ${one.name} server uses the database ${db}, not ${env.DB_NAME}. Stopped before any visitor.`);
         }
-        result.header = await runHeader(conn);
 
         const sharp = require('sharp');
         // the kiosk sends its camera photo as a PNG (frontend/feedback/js/photo.js); a smooth 1280 x 720 PNG is about as big
@@ -434,12 +419,13 @@ async function runHeader(conn) {
         const all = [...readLines(files.samples), ...readLines(kioskFiles.samples)];
         result.mailRecorded = mail.length;
         result.blockedConnections = all.filter((s) => s.blocked).map((s) => `${s.blocked}:${s.port}`);
-        result.programmesStarted = [...new Set(all.filter((s) => s.ran).map((s) => s.ran))];
+        result.programmesBlocked = [...new Set(all.filter((s) => s.refusedRun).map((s) => s.refusedRun))];
         result.notes.push('The lab servers and the tablets run on the same PC, so they share its CPU.');
         result.notes.push(`The wall time runs from the sign off's reply to the moment the name is in the tree that the lab's kiosk server (port ${lab.kioskPortOf(port)}) gives a wall screen. That server checks the database for changes every 2 s, so up to 2 s of it is that check, as on the real wall.`);
         result.notes.push('Pledge sentiment used the built in rules (PLEDGE_SENTIMENT_MODE=rules), not the local model.');
+        result.notes.push('The lab servers may not start programmes, so their GPU, process list and event log reads (nvidia-smi, PowerShell) fail straight away; the time those reads take on the real kiosk is not in these numbers.');
         result.notes.push('Each tablet sends its next visitor straight away; real visitors take a minute or more to fill the form, so this is the worst case.');
-        result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database: every returning visitor check fails, which costs about as much as on the real kiosk but never matches.');
+        result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database. Its email lookup fill is off (EMAIL_LOOKUP_FILL=off), so it never rewrites the lookup of visitors it did not create; every returning visitor check therefore decrypts every stored email and never matches, which costs more than on the real kiosk, where the filled lookup skips most of them.');
     } catch (error) {
         result.error = error.message;
         exitCode = 1;

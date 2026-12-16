@@ -114,6 +114,16 @@ test('each step is saved with its time and its masked reason; a run with no step
     assert.equal(detailOf({ steps: [] }), null);
 });
 
+test('the save step keeps when its test sign off ran, also when it reused an earlier pass', () => {
+    const at = '2026-12-14T15:30:00.000Z';
+    const detail = JSON.parse(detailOf({ steps: [
+        { key: 'save', state: 'ok', ms: null, summary: 'A test sign off was saved and undone at 23:30', detail: { reused: true, testedAt: at } },
+        { key: 'db', state: 'ok', ms: 3, summary: 'Answered', detail: { testedAt: 'not a time' } }
+    ] }));
+    assert.equal(detail[0].testedAt, at);
+    assert.equal('testedAt' in detail[1], false, 'a time that cannot be read is left out');
+});
+
 test('a database without the step_detail column still saves the check, without its reasons', async () => {
     const sent = [];
     const exec = async (sql, params) => {

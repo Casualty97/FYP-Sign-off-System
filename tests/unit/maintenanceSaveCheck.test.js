@@ -73,7 +73,8 @@ test('a pass saves through the real save signature, keeps nothing, and is used a
     const first = await check.run({ trigger: 'timer' });
     assert.equal(first.state, 'ok');
     assert.equal(first.summary, 'A test sign off was saved and undone');
-    assert.deepEqual(first.detail, { preset: 'p1', answers: 3 });
+    // testedAt: when the test save started, so a reused pass still tells it (impact.js)
+    assert.deepEqual(first.detail, { preset: 'p1', answers: 3, testedAt: new Date(START).toISOString() });
     assert.ok(Number.isFinite(first.ms));
     assert.equal(users.length, 0, 'the rollback keeps nothing');
     assert.equal(logs.length, 1);
@@ -84,6 +85,7 @@ test('a pass saves through the real save signature, keeps nothing, and is used a
     assert.equal(reused.ms, null);
     assert.equal(reused.summary, 'A test sign off was saved and undone at 14:00');
     assert.equal(reused.detail.reused, true);
+    assert.equal(reused.detail.testedAt, new Date(START).toISOString(), 'a reused pass keeps the time its test save ran');
     tick(2000);
     await check.run({ trigger: 'timer' });
     assert.equal(calls.save, 2, 'after an hour the timer saves again');

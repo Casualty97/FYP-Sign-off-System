@@ -11,14 +11,19 @@ const path = require('path');
 const crypto = require('crypto');
 
 const FILE = path.join(__dirname, '..', 'data', 'session-secret');
+const MIN_LENGTH = 32;
 
 function readSecret(file) {
     const value = fs.readFileSync(file, 'utf8').trim();
-    return value.length >= 32 ? value : null;
+    return value.length >= MIN_LENGTH ? value : null;
 }
 
 function ensure({ env = process.env, file = FILE, random = () => crypto.randomBytes(32).toString('hex') } = {}) {
-    if (env.SESSION_SECRET) return 'env';
+    if (env.SESSION_SECRET) {
+        // still used (changing it would sign everyone out), but a short typed one is easy to guess; never print it
+        if (env.SESSION_SECRET.length < MIN_LENGTH) console.warn(`⚠️  SESSION_SECRET is shorter than ${MIN_LENGTH} characters, so session cookies are easier to forge. Set a long random value in backend/.env.`);
+        return 'env';
+    }
     try {
         const saved = readSecret(file);
         if (saved) {

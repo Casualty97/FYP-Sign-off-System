@@ -17,6 +17,8 @@ const T0 = Date.parse('2026-12-14T15:30:00.000Z');
 const row = (t, outcome, extra = {}) => ({ t, outcome, feedback_id: outcome === 'saved' ? 1 : null, email_state: null,
     line_ms: 10, gate_ms: 20, save_ms: 30, reply_ms: 40, ...extra });
 const snap = (t, open, online = 2) => ({ t, open, tablets: { online, known: 2, stands: [] } });
+// a passed walk whose save step ran its test sign off at testedAt
+const passed = (t, testedAt) => ({ t, state: 'ok', steps: [{ key: 'save', state: 'ok', testedAt: new Date(testedAt).toISOString() }] });
 
 test('the stretch runs from opened to resolved, and an open incident runs to now', () => {
     const now = T0 + 3 * HOUR;
@@ -57,8 +59,8 @@ test('submissions are counted by what happened to them', () => {
         row(T0, 'error'),
         row(T0, 'daily_limit')
     ]);
-    assert.deepEqual(c, { received: 6, saved: 3, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070, slowestAtLeast: false });
-    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false });
+    assert.deepEqual(c, { received: 6, saved: 3, late: 0, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070, slowestAtLeast: false });
+    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false });
 });
 
 test('a saved sign off with a stage time missing only gives "at least" its total', () => {
@@ -78,7 +80,7 @@ test('a saved sign off with a stage time missing only gives "at least" its total
 });
 
 test('open and closed time come from the snapshot in force, across midnight in Singapore', () => {
-    const o = impact.openingOf([snap(T0 - 20 * MIN, true, 2), snap(T0 + 30 * MIN, false, 1), snap(T0 + 90 * MIN, true, 2)], T0, T0 + HOUR);
+    const o = impact.openingOf([snap(T0 - 20 * MIN, true, 2), snap(T0 + 30 * MIN, false, 1), snap(T0 + 90 * MIN, true, 2)], T0, T0 + HOUR, 2 * HOUR);
     assert.equal(o.openMs, 30 * MIN);
     assert.equal(o.closedMs, 30 * MIN);
     assert.equal(o.unknownMs, 0);
@@ -88,7 +90,7 @@ test('open and closed time come from the snapshot in force, across midnight in S
 });
 
 test('time before the first snapshot, or with no opening state, is unknown', () => {
-    const o = impact.openingOf([snap(T0 + 15 * MIN, null), snap(T0 + 45 * MIN, true)], T0, T0 + HOUR);
+    const o = impact.openingOf([snap(T0 + 15 * MIN, null), snap(T0 + 45 * MIN, true)], T0, T0 + HOUR, 2 * HOUR);
     assert.equal(o.unknownMs, 45 * MIN);
     assert.equal(o.openMs, 15 * MIN);
 });
@@ -106,10 +108,11 @@ test('the receipt counts only the stretch and finds the first saved sign off and
             row(T0 + HOUR + 6 * MIN, 'saved', { email_state: 'sent' }),
             row(T0 + HOUR + 9 * MIN, 'saved')
         ],
-        walks: [{ t: T0 + 30 * MIN, state: 'ok' }, { t: T0 + HOUR + 3 * MIN, state: 'down' }, { t: T0 + HOUR + 8 * MIN, state: 'ok' }],
+        walks: [{ t: T0 + 30 * MIN, state: 'ok' }, { t: T0 + HOUR + 3 * MIN, state: 'down' }, passed(T0 + HOUR + 8 * MIN, T0 + HOUR + 8 * MIN)],
         snaps: [snap(T0 - 10 * MIN, true)]
     };
-    const r = impact.receipt(inc, data, w, now, T0 - DAY);
+    // one snapshot taken every hour, so the one before the stretch holds for all of it
+    const r = impact.receipt(inc, data, w, now, T0 - DAY, { snapEveryMs: HOUR });
     assert.equal(r.visitors, 'ok');
     assert.equal(r.during.received, 2);
     assert.equal(r.during.saved, 1);
@@ -344,5 +347,72 @@ test('a failed read gives no receipt instead of breaking the incident file', asy
     } finally {
         console.error = quiet;
     }
+});
+
+test('a save that ended after the recorder stopped waiting counts as saved late, and is not the proof after the end', () => {
+    const c = impact.countJourneys([row(T0, 'saved'), row(T0, 'saved_late', { feedback_id: 7, save_ms: 70000, reply_ms: null }), row(T0, 'client_gone')]);
+    assert.equal(c.saved, 2);
+    assert.equal(c.late, 1);
+    assert.equal(c.failed, 1, 'only the save that never went through failed');
+    const now = T0 + 3 * HOUR;
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const data = { journeys: [row(T0 + HOUR + 2 * MIN, 'saved_late', { feedback_id: 7 }), row(T0 + HOUR + 9 * MIN, 'saved')], walks: [], snaps: [] };
+    const r = impact.receipt(inc, data, impact.windowOf(inc, now), now, T0 - DAY);
+    assert.equal(r.after.firstSignOff.afterMs, 9 * MIN, 'a save that hung for over a minute does not show the kiosk works again');
+    assert.equal(r.after.failedBefore, 0);
+});
+
+test('a snapshot holds for two snapshot periods only, then the time is not recorded', () => {
+    // snapshots every 5 minutes: the one 30 minutes before the stretch is too old to say anything about it
+    const stale = impact.openingOf([snap(T0 - 30 * MIN, true, 1)], T0, T0 + HOUR, 10 * MIN);
+    assert.equal(stale.openMs, 0);
+    assert.equal(stale.unknownMs, HOUR);
+    assert.equal(stale.tabletsMin, null, 'a snapshot that is too old gives no tablet count');
+    assert.equal(stale.tabletsUnknownMs, HOUR);
+    // the snapshots stopped at 20 minutes in: open until 30 minutes in, then not recorded
+    const stopped = impact.openingOf([snap(T0 - 5 * MIN, true), snap(T0 + 5 * MIN, true), snap(T0 + 15 * MIN, true), snap(T0 + 20 * MIN, true)], T0, T0 + HOUR, 10 * MIN);
+    assert.equal(stopped.openMs, 30 * MIN);
+    assert.equal(stopped.unknownMs, 30 * MIN);
+    assert.equal(stopped.tabletsUnknownMs, 30 * MIN);
+    // the receipt uses two of its snapshot periods
+    const now = T0 + 3 * HOUR;
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const data = { journeys: [], walks: [], snaps: [snap(T0 - 30 * MIN, true)] };
+    assert.equal(impact.receipt(inc, data, impact.windowOf(inc, now), now, T0 - DAY).opening.unknownMs, HOUR);
+    assert.equal(impact.receipt(inc, data, impact.windowOf(inc, now), now, T0 - DAY, { snapEveryMs: HOUR }).opening.openMs, HOUR);
+});
+
+test('the time with no tablet count is told apart', () => {
+    const o = impact.openingOf([snap(T0 - MIN, true), { t: T0 + 20 * MIN, open: true, tablets: null }, snap(T0 + 45 * MIN, true, 1)], T0, T0 + HOUR, 2 * HOUR);
+    assert.equal(o.openMs, HOUR);
+    assert.equal(o.tabletsUnknownMs, 25 * MIN);
+    assert.equal(o.tabletsMin, 1);
+    assert.equal(o.tabletsMax, 2);
+});
+
+test('the incident file reads the snapshot period from the health round setting', async () => {
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const load = async () => ({ journeys: [], walks: [], snaps: [snap(T0 - 30 * MIN, true)] });
+    const opts = { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, now: T0 + 3 * HOUR };
+    assert.equal((await impact.forIncident(inc, { ...opts, snapEvery: () => HOUR })).opening.openMs, HOUR);
+    assert.equal((await impact.forIncident(inc, { ...opts, snapEvery: () => 5 * MIN })).opening.unknownMs, HOUR);
+});
+
+test('a passed check counts as proof only when its save test ran after the end', () => {
+    const now = T0 + 3 * HOUR;
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const end = T0 + HOUR;
+    // the timer check 4 minutes after the end reused the save test from 10 minutes into the incident
+    const walks = [passed(end + 4 * MIN, T0 + 10 * MIN), { t: end + 6 * MIN, state: 'ok', steps: [{ key: 'save', state: 'ok' }] }, passed(end + 30 * MIN, end + 30 * MIN)];
+    const r = impact.receipt(inc, { journeys: [], walks, snaps: [] }, impact.windowOf(inc, now), now, T0 - DAY);
+    assert.equal(r.after.firstPassedCheck.afterMs, 30 * MIN);
+    assert.deepEqual(r.after.firstPassedOldSave, { at: new Date(end + 4 * MIN).toISOString(), afterMs: 4 * MIN, testedAt: new Date(T0 + 10 * MIN).toISOString() });
+    // only old ones: no proof, and the first old one is told
+    const old = impact.receipt(inc, { journeys: [], walks: walks.slice(1, 2), snaps: [] }, impact.windowOf(inc, now), now, T0 - DAY);
+    assert.equal(old.after.firstPassedCheck, null);
+    assert.deepEqual(old.after.firstPassedOldSave, { at: new Date(end + 6 * MIN).toISOString(), afterMs: 6 * MIN, testedAt: null });
+    // a fresh pass first: nothing old to tell
+    const fresh = impact.receipt(inc, { journeys: [], walks: walks.slice(2), snaps: [] }, impact.windowOf(inc, now), now, T0 - DAY);
+    assert.equal(fresh.after.firstPassedOldSave, null);
 });
 // <Jun Kai end>

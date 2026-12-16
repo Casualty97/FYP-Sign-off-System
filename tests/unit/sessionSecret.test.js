@@ -21,6 +21,26 @@ test('a SESSION_SECRET in .env is used as it is', () => {
     assert.ok(!fs.existsSync(file));
 });
 
+test('a SESSION_SECRET shorter than 32 characters is still used but warns once, without showing it', () => {
+    const warned = [];
+    const realWarn = console.warn;
+    console.warn = (...args) => warned.push(args.join(' '));
+    try {
+        const short = { SESSION_SECRET: 'typed-by-hand-123' };
+        assert.strictEqual(ensure({ env: short, file: tempFile() }), 'env');
+        assert.strictEqual(short.SESSION_SECRET, 'typed-by-hand-123');
+        assert.strictEqual(warned.length, 1);
+        assert.match(warned[0], /shorter than 32 characters/);
+        assert.ok(!warned[0].includes('typed-by-hand-123'));
+        assert.ok(!warned[0].includes(String('typed-by-hand-123'.length)));
+        warned.length = 0;
+        assert.strictEqual(ensure({ env: { SESSION_SECRET: 'x'.repeat(32) }, file: tempFile() }), 'env');
+        assert.strictEqual(warned.length, 0);
+    } finally {
+        console.warn = realWarn;
+    }
+});
+
 test('without one, a random secret is saved and the next start reads the same one', () => {
     const file = tempFile();
     const first = {};

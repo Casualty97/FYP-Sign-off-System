@@ -77,11 +77,19 @@ function snapOf(r) {
     };
 }
 
-// the saved reason of each step (step_detail, from migration 018) added to the steps of a walk
+// the saved reason of each step (step_detail, from migration 018) added to the steps of a walk, and when the save
+// step's test sign off ran (testedAt, read by impact.js)
 function withReasons(steps, detail) {
-    const reasons = {};
-    (Array.isArray(detail) ? detail : []).forEach((d) => { if (d && d.key) reasons[d.key] = d.summary || ''; });
-    return steps.map((s) => (reasons[s.key] ? { ...s, summary: reasons[s.key] } : s));
+    const reasons = {}, tested = {};
+    (Array.isArray(detail) ? detail : []).forEach((d) => {
+        if (!d || !d.key) return;
+        reasons[d.key] = d.summary || '';
+        if (typeof d.testedAt === 'string') tested[d.key] = d.testedAt;
+    });
+    return steps.map((s) => {
+        const out = reasons[s.key] ? { ...s, summary: reasons[s.key] } : s;
+        return tested[s.key] ? { ...out, testedAt: tested[s.key] } : out;
+    });
 }
 
 // journeys is swapped in by the tests

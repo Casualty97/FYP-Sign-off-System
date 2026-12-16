@@ -6780,8 +6780,6 @@ input:checked + .slider:before {
 .pa-screen-btn-light { border: 1px solid var(--pa-accent, #4a7c59); background: var(--pa-card-bg); color: var(--pa-accent, #4a7c59); }
 .pa-screen-camera { display: grid; place-items: end center; height: 130px; margin: 6px 0 8px; padding: 8px; border-radius: 10px; background: var(--pa-frame); }
 .pa-screen-camera span { padding: 3px 8px; border-radius: 999px; background: var(--pa-card-bg); color: var(--pa-ink); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
-.pa-screen-social { display: flex; justify-content: center; gap: 8px; margin: 4px 0; }
-.pa-screen-social span { width: 22px; height: 22px; border-radius: 50%; background: var(--pa-accent, #4a7c59); }
 .pa-screen-languages { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .pa-screen-languages span { padding: 4px 9px; border-radius: 999px; background: var(--pa-card-bg); color: var(--pa-ink); font-size: 11px; font-weight: 600; }
 .pa-device-mail { --pa-mail-bg: #ffffff; --pa-mail-photo: #e2e8f0; }

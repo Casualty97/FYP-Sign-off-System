@@ -136,4 +136,19 @@ test('a row changed between the read and the write is left for the next sweep', 
     assert.deepStrictEqual(await mod.sweep(), { filled: 1, undecryptable: 0 });
     assert.strictEqual(users[0].email_lookup, auth.emailLookup('c@d.co'));
 });
+
+test('with EMAIL_LOOKUP_FILL=off (the load lab) start() writes no row, also not rows of other visitors', async () => {
+    const users = [{ id: 3, email_encrypted: encryptWithOtherKey('other@b.co') }, { id: 4, email_encrypted: '', email_lookup: 'old' }];
+    const fake = fakeDb(users);
+    const mod = loadWith(fake);
+    try {
+        mod.start({ env: { EMAIL_LOOKUP_FILL: 'off' } });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+        mod.stop();
+    }
+    assert.deepStrictEqual(fake.updates, []);
+    assert.strictEqual(users[0].email_lookup, undefined);
+    assert.strictEqual(users[1].email_lookup, 'old');
+});
 // <Jun Kai end>
