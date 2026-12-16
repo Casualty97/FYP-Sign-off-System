@@ -1137,7 +1137,12 @@ function miFileHistory(extra, inc) {
     html += (r.notes || []).map((n) => '<p class="mt-soft">' + miEsc(n) + '</p>').join('');
     html += (r.findings || []).map((f) => '<div class="mt-inv-find" data-here="' + miEsc(f.here.replace(' ', '-')) + '"><p><b>' + miEsc(f.title) + '</b></p><p>' + miEsc(f.text) + '</p><p class="mt-soft">' + miEsc(f.halves) + '</p>' +
         '<p><span class="mt-inv-here">At this incident: ' + miEsc(f.here) + '</span> ' + miEsc(f.verdict) + '</p>' + (f.look ? '<p class="mt-soft">Where to look next: ' + miEsc(f.look) + '</p>' : '') + '</div>').join('');
+    if (r.preliminary && r.preliminary.length) {
+        html += '<h5>Seen, but not yet a pattern</h5>' + r.preliminary.map((f) => '<div class="mt-inv-find mt-inv-prelim"><p><b>' + miEsc(f.title) + '</b></p><p>' + miEsc(f.text) + '</p><p class="mt-soft">' + miEsc(f.halves) + '</p>' +
+            (f.missing ? '<p class="mt-soft">What would change this: ' + miEsc(f.missing) + '</p>' : '') + '</div>').join('');
+    }
     html += (r.context || []).map((c) => '<p>' + miEsc(c) + '</p>').join('');
+    html += (r.conflicting || []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
     html += (r.timeOnly || []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
     if (r.tested && r.tested.length) html += '<h5>What was checked</h5><ul class="mt-inv-list">' + r.tested.map((t) => '<li><span>' + miEsc(t.text) + '</span><small>' + miEsc(t.counts) + '</small></li>').join('') + '</ul>';
     if (r.measured && r.measured.length) html += '<h5>Measured around this incident</h5><ul class="mt-inv-list">' + r.measured.map((m) => '<li><span>' + line(m) + '</span></li>').join('') + '</ul>';

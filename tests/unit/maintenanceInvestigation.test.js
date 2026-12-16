@@ -149,11 +149,17 @@ test('a time of day check that could not be made says so, and never reads as pas
     const data = wakeData((day) => [1, 7, 13, 19][day % 4]);
     const inv = served(data, 20);
     const wake = inv.factors.find((f) => f.key === 'wake');
-    assert.equal(wake.finding, true);
     assert.equal(wake.guard.result, 'not-checked');
+    // a check that never ran leaves the condition preliminary, never a pattern
+    assert.deepEqual([wake.finding, wake.grade, wake.gradeWhy], [false, 'preliminary', 'time-not-checked']);
+    assert.equal(inv.state, 'no-cause-found');
     const r = mi.report(inv, ctxAt(inv));
     assert.doesNotMatch(JSON.stringify(r), /standing/, 'a check that never ran is not reported as passed');
-    assert.match(r.findings[0].halves, /The time of day check could not be made: no part of the day had enough incidents and normal moments\.$/);
+    assert.deepEqual(r.findings, []);
+    assert.deepEqual(r.preliminary.map((p) => p.key), ['wake']);
+    assert.match(r.preliminary[0].missing, /^No part of the day had enough incidents and normal moments to check whether it only follows the time of day\./);
+    assert.match(r.lead, /1 condition looks like a pattern, but the evidence is still preliminary\./);
+    assert.ok(!r.tested.some((t) => t.text === wake.text), 'a preliminary condition is not listed again with the tested ones');
 });
 
 test('a time of day check that held gives the parts of the day it was made in', () => {
@@ -235,9 +241,9 @@ test('the control is one line with its count, its copies and its seed', () => {
     assert.ok(r.quality.endsWith('Control: the same checks were run on ' + ev.CONTROL_REPEATS + ' copies of this history with the incidents moved to random moments (seed ' + ev.CONTROL_SEED +
         ', so the same history always gives the same answer). A condition still passed in ' + inv.control.runsWithAPass + ' of the ' + ev.CONTROL_REPEATS + '. That is no more often than chance allows.'), r.quality);
     const shown = (control) => mi.report(base({ state: 'no-cause-found', factors: [factor('cpu')], control }), ctx).quality;
-    assert.match(shown({ repeats: 20, seed: 1, ran: 20, runsWithAPass: 5, trusted: false }), /A condition still passed in 5 of the 20\. That is more often than chance allows, so treat the patterns above with care\.$/);
+    assert.match(shown({ repeats: 20, seed: 1, ran: 20, runsWithAPass: 5, trusted: false }), /A condition still passed in 5 of the 20\. That is more often than chance allows, so no condition is counted as a pattern\.$/);
     assert.match(shown({ repeats: 20, seed: 1, ran: 12, runsWithAPass: 0, trusted: true }), /A condition still passed in 0 of the 12 copies that had enough normal moments to be checked\./);
-    assert.match(shown({ repeats: 20, seed: 7, ran: 0, runsWithAPass: 0, trusted: null }), /\(seed 7\), but none of the copies had enough normal moments to be checked, so the control could not be made\.$/);
+    assert.match(shown({ repeats: 20, seed: 7, ran: 0, runsWithAPass: 0, trusted: null }), /\(seed 7\), but none of the copies had enough normal moments to be checked, so the control could not be made and no condition is counted as a pattern\.$/);
     assert.doesNotMatch(shown(null), /Control/, 'no control sent, no line');
 });
 
@@ -246,5 +252,36 @@ test('nothing in the wording calls a pattern a cause', () => {
     const text = JSON.stringify(mi.report(base({ state: 'findings', factors: all }), ctx)) + JSON.stringify(mi.LOOK);
     assert.doesNotMatch(text, /\bcaused?\b|\bbecause of\b|\broot cause\b/i);
     assert.match(mi.CAVEAT, /does not show which one causes the other/);
+});
+
+test('a preliminary condition says what is still missing, and never shows as a pattern', () => {
+    // the newer part has 2 incidents with a value, fewer than the 4 it needs
+    const thin = factor('wake', { pass: false, held: false, grade: 'preliminary', gradeWhy: 'newer-small', newer: part(1, 1, 0, 5, 15) });
+    const r = mi.report(base({ state: 'no-cause-found', factors: [thin, factor('cpu', { grade: 'insufficient', gradeWhy: 'no-relationship' })] }), ctx);
+    assert.deepEqual(r.findings, []);
+    assert.equal(r.preliminary.length, 1);
+    assert.equal(r.preliminary[0].missing, 'The newer part of the history has only 2 incidents with a recorded value (it needs 4) and 20 normal moments with a recorded value (it needs 30), so it cannot yet show whether the difference holds. More incidents of this kind will settle it.');
+    assert.equal(r.lead, 'No pattern found in the history: none of the 2 conditions checked passed every check. 1 condition looks like a pattern, but the evidence is still preliminary.');
+    assert.deepEqual(r.tested.map((t) => t.text), ['cpu text'], 'the preliminary one is not repeated with the tested ones');
+});
+
+test('older and newer parts that disagree are one line, and not a pattern', () => {
+    const split = factor('memory', { grade: 'conflicting', gradeWhy: 'parts', older: part(9, 1, 0, 100, 900), newer: part(0, 8, 0, 300, 700) });
+    const r = mi.report(base({ state: 'no-cause-found', factors: [split] }), ctx);
+    assert.deepEqual([r.findings, r.preliminary, r.tested], [[], [], []]);
+    assert.equal(r.conflicting.length, 1);
+    assert.match(r.conflicting[0], /^The older and the newer part of the history disagree about memory text: older part .+, newer part .+\. It is not counted as a pattern\.$/);
+});
+
+test('a control that failed or could not be made leads the section, and each condition says why it is not trusted', () => {
+    const demoted = (why) => factor('wake', { pass: true, held: true, p: 1e-12, guard: { result: 'holds' }, grade: 'preliminary', gradeWhy: why });
+    const failed = mi.report(base({ state: 'no-cause-found', factors: [demoted('control')], control: { repeats: 20, seed: 1, ran: 20, runsWithAPass: 6, trusted: false } }), ctx);
+    assert.equal(failed.lead, 'No pattern can be trusted in this history: the counting did not pass its own control check, which found patterns on random moments too often. The conditions below were seen, but they are not counted as patterns.');
+    assert.match(failed.preliminary[0].missing, /^The control found patterns on random moments too often/);
+    assert.deepEqual(failed.findings, []);
+    const none = mi.report(base({ state: 'no-cause-found', factors: [demoted('control-not-made')], control: { repeats: 20, seed: 1, ran: 0, runsWithAPass: 0, trusted: null } }), ctx);
+    assert.match(none.lead, /^No pattern can be trusted in this history: the control check of the counting could not be made\./);
+    assert.equal(none.preliminary[0].missing, 'The control could not be made, so this one is not trusted yet.');
+    assert.match(none.quality, /so the control could not be made and no condition is counted as a pattern\.$/);
 });
 // <Jun Kai end>

@@ -445,4 +445,50 @@ test('a test incident and a false alarm count as read, so opening them again doe
     assert.equal(reads, 1, 'a false alarm and a test incident are opened three times each with one read');
     investigation.forget();
 });
+
+test('each grade has one reason, and only "sufficient" is a finding', () => {
+    const tests = 9;
+    const strong = { tested: true, newerEnough: true, split: false, gapOlder: 0.6, p: 1e-9, pass: true, guard: { result: 'holds' } };
+    const g = (extra) => ev.gradeOf({ ...strong, ...extra }, tests);
+    assert.deepEqual(g({ tested: false }), { grade: 'insufficient', gradeWhy: 'not-tested' });
+    assert.deepEqual(g({ newerEnough: false }), { grade: 'preliminary', gradeWhy: 'newer-small' }, 'a strong older part with a thin newer part');
+    assert.deepEqual(g({ newerEnough: false, gapOlder: 0.1 }), { grade: 'insufficient', gradeWhy: 'newer-small' }, 'a small difference is not even preliminary');
+    assert.deepEqual(g({ newerEnough: false, p: 0.05 / tests }), { grade: 'insufficient', gradeWhy: 'newer-small' }, 'a chance level difference is not even preliminary');
+    assert.deepEqual(g({ split: true, pass: false }), { grade: 'conflicting', gradeWhy: 'parts' });
+    assert.deepEqual(g({ pass: false, guard: null }), { grade: 'no-relationship', gradeWhy: null });
+    assert.deepEqual(g({ guard: { result: 'follows-time' } }), { grade: 'conflicting', gradeWhy: 'time' });
+    assert.deepEqual(g({ guard: { result: 'not-checked' } }), { grade: 'preliminary', gradeWhy: 'time-not-checked' });
+    assert.deepEqual(g({}), { grade: 'sufficient', gradeWhy: null });
+    assert.equal(ev.MIN_NEWER, 4);
+});
+
+test('a pattern in 6 older episodes and 2 newer ones stays preliminary until the newer part has 4', () => {
+    // 8 episodes: the split at two thirds leaves 2 in the newer part
+    const data = wakeHistory({ episodes: 8 });
+    const result = ev.investigate('services:slow:database', data);
+    const wake = result.factors.find((f) => f.key === 'wake');
+    assert.equal(wake.older.incidents.yes, 6);
+    assert.equal(wake.newer.incidents.yes + wake.newer.incidents.no, 2);
+    assert.equal(wake.newerEnough, false);
+    assert.deepEqual([wake.finding, wake.grade, wake.gradeWhy], [false, 'preliminary', 'newer-small']);
+    assert.equal(result.state, 'no-cause-found', 'nothing is a finding yet');
+    // with 12 episodes the newer part has 4, and the same pattern is a finding
+    const more = ev.investigate('services:slow:database', wakeHistory({ episodes: 12 })).factors.find((f) => f.key === 'wake');
+    assert.deepEqual([more.newer.incidents.yes, more.finding, more.grade], [4, true, 'sufficient']);
+});
+
+test('a control that failed or could not be made demotes every finding, and a trusted one changes nothing', () => {
+    const factors = [{ key: 'wake', finding: true, grade: 'sufficient', gradeWhy: null }, { key: 'cpu', finding: false, grade: 'no-relationship', gradeWhy: null }];
+    assert.equal(ev.demoted(factors, { trusted: true }), factors);
+    const failed = ev.demoted(factors, { trusted: false });
+    assert.deepEqual(failed[0], { key: 'wake', finding: false, grade: 'preliminary', gradeWhy: 'control' });
+    assert.equal(failed[1], factors[1], 'a condition that was no finding keeps its grade');
+    assert.equal(ev.demoted(factors, { trusted: null })[0].gradeWhy, 'control-not-made');
+    assert.equal(ev.demoted(factors, null)[0].gradeWhy, 'control-not-made');
+    assert.equal(factors[0].finding, true, 'the input is not changed');
+    // the report of an incident uses it: a trusted control keeps the finding
+    const report = ev.reportFor(wakeHistory().incidents[20], wakeHistory());
+    assert.equal(report.control.trusted, true);
+    assert.equal(report.state, 'findings');
+});
 // <Jun Kai end>
