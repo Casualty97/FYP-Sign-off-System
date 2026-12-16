@@ -371,4 +371,68 @@ test('the snapshot reader keeps a valid alarm state and reads a database without
     }
 });
 
+// the incident stops: snapshots every 5 minutes over a 24 hour stretch, with a gap of 40 minutes before T0
+const fiveMin = (a, b) => { const out = []; for (let t = a; t <= b; t += 5 * MIN) out.push({ t }); return out; };
+const stopsOf = (list) => Object.fromEntries(list.map((s) => [s.key, s]));
+
+test('the incident stops land on a snapshot before it opened, at its worst moment and after it closed', () => {
+    const now = T0 + 6 * 60 * MIN;
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now).map((x) => ({ t: x.t + 20000 })),
+        health: [row('server', T0 + 10 * MIN, 'ok'), row('server', T0 + 20 * MIN, 'down'), row('server', T0 + 30 * MIN, 'warn')], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 60 * MIN }), now));
+    assert.deepEqual([s.before.state, s.worst.state, s.after.state], ['saved', 'saved', 'saved']);
+    // the last snapshot at or before 5 minutes before the opening, the snapshot of the down round, the first one at or
+    // after 5 minutes after the close
+    assert.equal(s.before.t, T0 - 10 * MIN + 20000);
+    assert.ok(s.before.t < T0);
+    assert.equal(s.worst.t, T0 + 20 * MIN + 20000);
+    assert.equal(s.after.t, T0 + 65 * MIN + 20000);
+    assert.ok(s.after.t > T0 + 60 * MIN);
+});
+
+test('a gap in the saving never moves the before stop into the incident or the after stop back into it', () => {
+    const now = T0 + 6 * 60 * MIN;
+    // nothing saved from 40 minutes before the opening until 10 minutes after it, nor in the 30 minutes after the close
+    const snaps = fiveMin(now - 24 * 60 * MIN, now).filter((x) => !(x.t > T0 - 40 * MIN && x.t < T0 + 10 * MIN) && !(x.t > T0 + 60 * MIN && x.t < T0 + 90 * MIN));
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps, health: [row('server', T0 + 30 * MIN, 'down')], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 60 * MIN }), now));
+    assert.equal(s.before.state, 'not-saved');
+    assert.equal(s.before.t, null);
+    assert.equal(s.after.state, 'not-saved');
+    assert.equal(s.worst.state, 'saved');
+});
+
+test('an incident that is still open has no after stop and its worst moment counts up to the end of the stretch', () => {
+    const now = T0 + 60 * MIN;
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now), health: [row('server', T0 + 5 * MIN, 'warn'), row('server', T0 + 50 * MIN, 'down')], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: null }), now));
+    assert.equal(s.after.state, 'open');
+    assert.equal(s.worst.t, T0 + 50 * MIN);
+    assert.equal(s.before.state, 'saved');
+    // closed 2 minutes ago: 5 minutes after the close has not come yet
+    const late = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: now - 2 * MIN }), now));
+    assert.equal(late.after.state, 'not-yet');
+});
+
+test('an incident older than the 8 days of snapshots says so for every stop', () => {
+    const now = T0;
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now), health: [], walks: [] };
+    const old = inc({ openedAt: now - 9 * 24 * 60 * MIN, closedAt: now - 9 * 24 * 60 * MIN + 30 * MIN });
+    assert.deepEqual(pb.incidentStops(data, old, now).map((s) => [s.key, s.state, s.t]), [['before', 'too-old', null], ['worst', 'too-old', null], ['after', 'too-old', null]]);
+});
+
+test('a stop outside the loaded stretch asks for the stretch around it, and no snapshots at all means not saved', () => {
+    const now = T0 + 3 * 24 * 60 * MIN;
+    // the stretch is the last 24 hours, the incident was 2 days before it
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now), health: [], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 30 * MIN }), now));
+    assert.deepEqual([s.before.state, s.worst.state, s.after.state], ['elsewhere', 'elsewhere', 'elsewhere']);
+    assert.equal(s.before.want, T0 - 5 * MIN);
+    assert.equal(s.worst.want, T0);
+    assert.equal(s.after.want, T0 + 35 * MIN);
+    // before migration 018 there are no snapshots: every stop in the stretch is not saved
+    const bare = { from: T0 - 60 * MIN, to: T0 + 120 * MIN, snaps: null, health: [row('server', T0 + 10 * MIN, 'down')], walks: [] };
+    assert.deepEqual(pb.incidentStops(bare, inc({ openedAt: T0, closedAt: T0 + 30 * MIN }), T0 + 120 * MIN).map((x) => x.state), ['not-saved', 'not-saved', 'not-saved']);
+});
+
 // <Jun Kai end>
