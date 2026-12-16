@@ -8,6 +8,7 @@
 // - Down time: watched time after a round where the kiosk server or the database check said down, plus every database
 //   outage that outage.js wrote when the database answered again (from when the checks began to fail until then).
 //   Uptime = (watched - down) / watched.
+// - Coverage (API only, coverage_pct): watched time / the whole day, so a day with missing rounds shows as such.
 // - Visitor path uptime: the timed visitor path checks (maintenance_checks, button runs left out) that were not down.
 // - Episode: an incident from its opened or reopened event to the next resolved event. Test incidents never count.
 //   Faults are the incidents about something broken (services, tablets, visitor path, disk, server errors); the
@@ -366,11 +367,16 @@ async function listDays(days) {
     const n = Math.min(Math.max(Math.round(Number(days)) || 30, 1), 3650);
     const rows = await all(`SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day, ${DAY_COLUMNS.slice(1).join(', ')}, updated_at
         FROM reliability_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY ORDER BY day`, [n]);
-    return rows.map((r) => {
-        const out = { ...r };
-        for (const key of ['uptime_pct', 'path_uptime_pct']) out[key] = r[key] === null ? null : Number(r[key]);
-        return out;
-    });
+    return rows.map(dayOut);
+}
+
+// one stored day for the API. coverage_pct: the share of the day that was watched, so a day with missing rounds (PC
+// off, server stopped, rounds pruned) shows as such; NULL when the day's health part is not known
+function dayOut(r) {
+    const out = { ...r };
+    for (const key of ['uptime_pct', 'path_uptime_pct']) out[key] = r[key] === null ? null : Number(r[key]);
+    out.coverage_pct = r.watched_seconds === null || r.watched_seconds === undefined ? null : pct(Number(r.watched_seconds), DAY_MS / 1000);
+    return out;
 }
 
 const state = { timer: null, first: null, lastRun: null, lastError: null, missingSaid: false };
@@ -410,5 +416,5 @@ function stop() {
 
 const getState = () => ({ lastRun: state.lastRun, lastError: state.lastError });
 
-module.exports = { RULES_VERSION, notMigrated, ROUND_GAP_MS, roundGap, timeline, sumIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, start, stop, getState };
+module.exports = { RULES_VERSION, notMigrated, ROUND_GAP_MS, roundGap, timeline, sumIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, dayOut, start, stop, getState };
 // <Jun Kai end>

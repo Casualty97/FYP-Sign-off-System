@@ -239,6 +239,14 @@ test('with a health check every hour a round counts for two hours, so a day of r
     assert.equal(rel.roundGap(undefined), 15 * MIN);
 });
 
+test('each day in the API says how much of it was watched, so a day with missing rounds shows as such', () => {
+    const half = rel.dayOut({ day: '2026-12-01', watched_seconds: 43200, uptime_pct: '99.500', path_uptime_pct: null });
+    assert.deepEqual([half.coverage_pct, half.uptime_pct, half.path_uptime_pct], [50, 99.5, null]);
+    assert.equal(rel.dayOut({ day: '2026-12-02', watched_seconds: 86400, uptime_pct: '100.000', path_uptime_pct: '100.000' }).coverage_pct, 100);
+    assert.equal(rel.dayOut({ day: '2026-12-03', watched_seconds: 0, uptime_pct: null, path_uptime_pct: null }).coverage_pct, 0, 'not watched at all');
+    assert.equal(rel.dayOut({ day: '2026-12-04', watched_seconds: null, uptime_pct: null, path_uptime_pct: null }).coverage_pct, null, 'health part not known');
+});
+
 test('a database without migration 021 counts as not migrated yet, like a missing table', () => {
     assert.equal(rel.notMigrated({ code: 'ER_BAD_FIELD_ERROR' }), true);
     assert.equal(rel.notMigrated({ code: 'ER_NO_SUCH_TABLE' }), true);
