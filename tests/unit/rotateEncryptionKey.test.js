@@ -107,4 +107,74 @@ test('without database settings in the shell the tool connects to the database o
     assert.match(String(error && error.message), /stopped by the test/);
 });
 
+test('the running kiosk check also tries the PORT, KIOSK_PORT and BIND_HOST of the .env', () => {
+    const shown = (list) => list.map((t) => `${t.host}:${t.port}`).sort();
+    assert.deepStrictEqual(shown(tool.serverTargets({}, [3000, 3003], false)), ['127.0.0.1:3000', '127.0.0.1:3003']);
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '4000', KIOSK_PORT: '4003' }, [3000, 3003], false)),
+        ['127.0.0.1:3000', '127.0.0.1:3003', '127.0.0.1:4000', '127.0.0.1:4003']);
+    // server.js listens only on a BIND_HOST that names one address, so 127.0.0.1 would never answer there
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '4000', BIND_HOST: '192.168.1.20' }, [3000], false)),
+        ['127.0.0.1:3000', '127.0.0.1:4000', '192.168.1.20:3000', '192.168.1.20:4000']);
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '3000', BIND_HOST: '0.0.0.0' }, [3000, 3003], false)), ['127.0.0.1:3000', '127.0.0.1:3003']);
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: 'abc' }, [3000], false)), ['127.0.0.1:3000']);
+    // --server-ports is the whole list, so a test run can leave the real kiosk's ports alone
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '4000' }, [1], true)), ['127.0.0.1:1']);
+});
+
+test('answers() is true only while something listens on that host and port', async () => {
+    const net = require('net');
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+        assert.strictEqual(await tool.answers('127.0.0.1', port), true);
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
+    assert.strictEqual(await tool.answers('127.0.0.1', port), false);
+});
+
+test('--apply refuses while a kiosk answers on the PORT of its .env, before anything is written', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const net = require('net');
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotate-key-'));
+    const envFile = path.join(dir, '.env');
+    fs.writeFileSync(envFile, `DB_NAME=file_db\nPORT=${port}\n`);
+    const saved = {};
+    for (const name of [...tool.DB_SETTINGS, 'ENCRYPTION_KEY']) { saved[name] = process.env[name]; delete process.env[name]; }
+    // a stand in database with no encrypted columns, so the run reaches the running kiosk check
+    const conn = {
+        async query(sql) {
+            if (/SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'file_db', host: 'test', port: 3399 }]];
+            if (/information_schema/.test(sql)) return [[]];
+            throw new Error(`unexpected query: ${sql.slice(0, 40)}`);
+        },
+        async end() {},
+    };
+    const file = require.resolve('mysql2/promise');
+    const before = require.cache[file];
+    require.cache[file] = { id: file, filename: file, loaded: true, exports: { createConnection: async () => conn } };
+    let error = null;
+    try {
+        await tool.main(['--env', envFile, '--apply', '--database', 'file_db']);
+    } catch (e) {
+        error = e;
+    } finally {
+        if (before) require.cache[file] = before; else delete require.cache[file];
+        for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+        await new Promise((resolve) => server.close(resolve));
+    }
+    try {
+        assert.match(String(error && error.message), new RegExp(`Something answers on 127\\.0\\.0\\.1:${port}:`));
+        assert.ok(!fs.existsSync(path.join(dir, 'data', 'key-rotation')), 'nothing may be written');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 // <Jun Kai end>

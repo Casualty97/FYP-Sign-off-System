@@ -4,10 +4,12 @@
 // one line per step, when to stop climbing). No database and no server here, so the unit tests can run them.
 // <Jun Kai start>
 const net = require('net');
+const os = require('os');
 const path = require('path');
 
 const REAL_PORTS = [3000, 3003];        // the real admin and kiosk servers
 const REAL_DB = 'dp_kiosk_db';
+const TEST_DB_PORT = 3306;               // the test MySQL (CI and the dev copy); the installed kiosk's own MySQL is on 3307
 const LAB_DB = /_(citest|loadlab)$/;     // only a database whose name says it is a test copy
 const DEFAULT_PORT = 3190;
 const NAME_PREFIX = 'Load Lab';          // every visitor of a run is "Load Lab <run> <n>", so the clean up finds them
@@ -41,6 +43,9 @@ function refusals({ port, env }) {
     // built in password, so the lab would log in with a password nobody gave it
     if (!env.DB_PASSWORD) out.push('DB_PASSWORD is not set or empty. The lab needs the test account\'s own password.');
     if (env.DB_HOST && !isLoopbackHost(env.DB_HOST)) out.push(`DB_HOST ${env.DB_HOST} is not this PC. The lab only uses a database on this PC.`);
+    // a name check alone can't see which MySQL it is: the installed kiosk's MySQL could hold a *_citest copy too
+    const dbPort = String(env.DB_PORT ?? '').trim();
+    if (dbPort && dbPort !== String(TEST_DB_PORT)) out.push(`DB_PORT ${dbPort} is not the test MySQL port ${TEST_DB_PORT}. The lab only uses the test MySQL.`);
     return out;
 }
 
@@ -58,7 +63,7 @@ function serverEnv({ env, port, kioskPort, nodePath, files, secret, key }) {
         PORT: String(port),
         BIND_HOST: '127.0.0.1',
         DB_HOST: env.DB_HOST || '127.0.0.1',
-        DB_PORT: env.DB_PORT || '3306',
+        DB_PORT: env.DB_PORT || String(TEST_DB_PORT),
         DB_USER: env.DB_USER,
         DB_PASSWORD: env.DB_PASSWORD,
         DB_NAME: env.DB_NAME,
@@ -67,6 +72,8 @@ function serverEnv({ env, port, kioskPort, nodePath, files, secret, key }) {
         KIOSK_AUTOMATION: 'off',
         BLUETOOTH_SCANNER: 'off',
         PLEDGE_SENTIMENT_MODE: 'rules',
+        // the lab's random key can't open the test database's emails, so a fill would rewrite every visitor's hash
+        EMAIL_LOOKUP_FILL: 'off',
         MAINTENANCE_TEST_OUTBOX: files.outbox,
         PASSWORD_RESET_TEST_OUTBOX: files.outbox,
         LOAD_LAB_MARKER: files.marker,
@@ -221,8 +228,27 @@ const splitCopies = (copies, now) => ({
     stale: copies.filter((c) => now - c.lastActiveMs >= LIVE_COPY_MS),
 });
 
+// What a result was measured on, so a number can always be traced to the code and the PC that gave it. The lab
+// builds it before anything can fail, so a run that stops early still says it; conn adds the MySQL version.
+async function runHeader({ root, conn = null, run = require('child_process').execFileSync } = {}) {
+    let commit = null;
+    let changed = null;
+    try {
+        const git = (...a) => String(run('git', ['-C', root, ...a], { encoding: 'utf8', windowsHide: true })).trim();
+        commit = git('rev-parse', 'HEAD');
+        changed = git('status', '--porcelain', '--untracked-files=no').length > 0;
+    } catch { /* not a git folder: left empty */ }
+    let mysql = null;
+    try { [[{ v: mysql }]] = await conn.query('SELECT VERSION() AS v'); } catch { /* no connection yet: left empty */ }
+    const cpus = os.cpus();
+    return {
+        commit, uncommittedChanges: changed, node: process.version, os: `${os.type()} ${os.release()} ${os.arch()}`,
+        cpu: cpus.length ? cpus[0].model.trim() : null, cores: cpus.length, memoryGb: Math.round(os.totalmem() / 1073741824), mysql,
+    };
+}
+
 module.exports = {
-    REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MIN_P95_SAMPLES, KIOSK_PORT_OFFSET, kioskPortOf, serverPlan, wallBook, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
+    runHeader, REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MIN_P95_SAMPLES, KIOSK_PORT_OFFSET, kioskPortOf, serverPlan, wallBook, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
     isLoopbackHost, refusals, serverEnv, percentile, spread, failureKind, summariseStep, stopReason, verdict, splitCopies,
 };
 // <Jun Kai end>
