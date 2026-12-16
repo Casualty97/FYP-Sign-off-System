@@ -193,12 +193,31 @@ const maintenanceVerdict = (() => {
         out.database = stepBox(['db', 'questions', 'save'], 'Running');
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
-        // the boxes no check watches read the database, so while it is down they cannot work either. Which ones comes
-        // from the lines of the one table; the words are the box's own: [while the database is down, otherwise]
-        const db = stepOf(o, 'db'), dbDown = !!(db && db.state === 'down');
-        const lost = new Set(dbDown ? maintenanceDependencies.unwatchedUsers('database') : []);
-        const WORDS = { tree: ['Leaves cannot load', 'Shows the leaves'], archive: ['Cannot open', 'Keeps old data'], pledge: ['Pledges cannot load', 'Shows the pledges'] };
-        Object.keys(WORDS).forEach((id) => { out[id] = lost.has(id) ? { s: 'warn', line: WORDS[id][0], title: '' } : { s: 'idle', line: WORDS[id][1], title: '' }; });
+        // the boxes no check watches: their state is only ever expected from the parts they need (the walk of the one
+        // table), never seen. k: 'expected' or 'unknown' tells the page to draw them apart from a box a check saw.
+        // What counts as seen: the database step of a run that is not too old (state 'unknown' past 3 intervals), and
+        // the kiosk server by the live twin's rule, its own check if fresh, else an open "Kiosk server down" fault
+        const seen = {};
+        const db = stepOf(o, 'db');
+        if (db && o.state !== 'unknown' && (db.state === 'down' || db.state === 'ok')) seen.database = db.state;
+        const kcFresh = kc && !(o && o.kioskServer && o.kioskServer.stale) ? kc.status : null;
+        if (kcFresh === 'down' || (o && o.kioskDown && kcFresh !== 'ok' && kcFresh !== 'warn')) seen.kiosk = 'down';
+        else if (kcFresh === 'ok') seen.kiosk = 'ok';
+        const walked = maintenanceDependencies.walk(seen);
+        const name = (p) => maintenanceDependencies.PARTS[p].name.toLowerCase();
+        // [the words when expected, what the part does]
+        const WORDS = { tree: ['Leaves cannot load', 'It shows the leaves.'], archive: ['Cannot open', 'It keeps old data.'], pledge: ['Pledges cannot load', 'It shows the pledges.'] };
+        Object.keys(WORDS).forEach((id) => {
+            const w = walked[id] || { state: 'unknown', because: [] };
+            if (w.state === 'expected') {
+                const because = w.because.map((p) => 'the ' + name(p));
+                out[id] = { s: 'warn', k: 'expected', line: WORDS[id][0], title: 'Expected, not seen: no check watches the ' + name(id) + ' itself, and ' + list(because) + (because.length > 1 ? ' it needs are' : ' it needs is') + ' down.' };
+                return;
+            }
+            const needs = maintenanceDependencies.providers(id);
+            const allOk = needs.length && needs.every((p) => seen[p] === 'ok');
+            out[id] = { s: 'idle', k: 'unknown', line: 'Not watched', title: WORDS[id][1] + ' No check watches it. ' + (allOk ? 'What it needs, ' + list(needs.map((p) => 'the ' + name(p))) + (needs.length > 1 ? ', are' : ', is') + ' working, but that does not show the ' + name(id) + ' works.' : 'Nothing it needs was seen down, but that does not show it works.') };
+        });
         return out;
     }
 
