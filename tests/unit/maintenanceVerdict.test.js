@@ -292,7 +292,8 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
 });
 
 // the kiosk server's own state as the status route sends it: the newest kiosk health check and whether the kiosk is open
-const withServer = (o, answers, open, more) => Object.assign(o, { kioskServer: { answers, open } }, more);
+// (its check ran 4 minutes ago, the visitor path check 2 minutes ago, so the band's time shows which one it names)
+const withServer = (o, answers, open, more) => Object.assign(o, { kioskServer: { answers, open, checkedAt: new Date(NOW - 4 * 60000).toISOString(), stale: false } }, more);
 const quiet = { id: 9, by: 'systemadmin', at: new Date(NOW - 600000).toISOString() };
 const openDown = { id: 7, since: new Date(NOW - 600000).toISOString() };
 
@@ -304,7 +305,7 @@ test('a kiosk server that does not answer is named even with no open incident: e
     // 2. open, the incident was marked as a false alarm, still down
     const r2 = mv.verdict(withServer(overview(), false, true, { kioskQuiet: quiet }), { now: NOW });
     assert.deepEqual([r2.s, r2.pill, r2.text, r2.dot], ['warn', 'Needs a look', 'The kiosk server is not answering.', 'Needs a look: kiosk server']);
-    assert.match(r2.sub, /^The tablets still work\. systemadmin marked it as a false alarm, so no incident opens\. Checked 2 min ago/);
+    assert.equal(r2.sub, 'The tablets still work. systemadmin marked it as a false alarm, so no incident opens. Checked 4 min ago.');
     assert.match(mv.verdict(withServer(overview(), false, true, { kioskQuiet: { id: 9, by: null, at: null } }), { now: NOW }).sub, /^The tablets still work\. It was marked as a false alarm, so no incident opens\./);
     // 3. open, no incident yet: the band says so, and names anomaly detection when it is off
     const r3 = mv.verdict(withServer(overview(), false, true), { now: NOW });
@@ -342,6 +343,24 @@ test('when the kiosk server answers nothing changes, and an old false alarm mark
     const old = mv.verdict(Object.assign(overview(), { kioskQuiet: quiet }), { now: NOW });
     assert.deepEqual([old.s, old.note], ['ok', undefined]);
     assert.doesNotMatch(old.sub, /still down/);
+});
+
+test('a kiosk server check too old to show the server now is said with its age, and never reads as a pass or a fault', () => {
+    const stale = (o, at) => Object.assign(o, { kioskServer: { answers: null, open: true, checkedAt: at, stale: true } });
+    const v = mv.verdict(stale(overview(), new Date(NOW - 25 * 60000).toISOString()), { now: NOW });
+    assert.deepEqual([v.s, v.pill], ['ok', 'All working'], 'the visitor path still passed, so the pill stays');
+    assert.match(v.sub, / The kiosk server was last checked 25 min ago, so its state now is not known\.$/);
+    const noTime = mv.verdict(stale(overview(), null), { now: NOW });
+    assert.match(noTime.sub, / The kiosk server has not been checked recently, so its state now is not known\.$/);
+    const closed = mv.verdict(stale(overview({ steps: closedSteps(null) }), new Date(NOW - 3 * 3600000).toISOString()), { now: NOW });
+    assert.equal(closed.s, 'meant');
+    assert.match(closed.sub, /The kiosk server was last checked at /);
+    // an open incident or a failed page says its own thing
+    assert.doesNotMatch(mv.verdict(stale(overview(), null), { now: NOW, kiosk: { id: 7 } }).sub, /not known/);
+    assert.equal(mv.verdict(stale(overview(), null), { now: NOW, failed: true }).s, 'off');
+    assert.doesNotMatch(mv.verdict(stale(overview(), null), { now: NOW, failed: true }).sub, /kiosk server/);
+    // a fresh check adds nothing
+    assert.doesNotMatch(mv.verdict(withServer(overview(), true, true), { now: NOW }).sub, /kiosk server/);
 });
 
 test('only a passed path says the tablets work, and a path fault or warning keeps its own words', () => {

@@ -47,10 +47,16 @@ test('over http the start screen and the questions pass, and the detail carries 
     const server = await serve(kioskLike);
     try {
         const request = probes.makeRequester({ port: server.address().port, host: null, cert: null });
-        const start = await probes.startScreen({ request, openState: OPEN, kioskCheck: { status: 'ok', summary: 'Kiosk server answered' } });
+        const checkedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+        const start = await probes.startScreen({ request, openState: OPEN, kioskCheck: { status: 'ok', summary: 'Kiosk server answered', at: checkedAt }, maxAgeMs: 11 * 60 * 1000 });
         assert.equal(start.state, 'ok');
         assert.ok(Number.isFinite(start.ms));
-        assert.deepEqual(start.detail, { open: true, opensAt: null, kiosk: { state: 'ok', summary: 'Kiosk server answered' } });
+        assert.deepEqual(start.detail, { open: true, opensAt: null, kiosk: { state: 'ok', summary: 'Kiosk server answered', at: checkedAt } });
+        // a kiosk check older than the limit is not shown as the state now; the page itself still passes
+        const oldAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+        const old = await probes.startScreen({ request, openState: OPEN, kioskCheck: { status: 'ok', summary: 'Kiosk server answered', at: oldAt }, maxAgeMs: 11 * 60 * 1000 });
+        assert.equal(old.state, 'ok');
+        assert.deepEqual(old.detail.kiosk, { state: 'unknown', summary: 'Not checked recently', at: oldAt });
         const questions = await probes.questions({ request });
         assert.equal(questions.state, 'ok');
         assert.equal(questions.summary, '2 questions load');
@@ -175,5 +181,20 @@ test('mail follows the System Health mail check and has no time of its own', () 
     const bad = probes.mail({ emailCheck: { status: 'down', summary: 'Login refused' } });
     assert.equal(bad.state, 'warn');
     assert.equal(bad.summary, 'Not ready: Login refused');
+});
+
+test('a mail check older than its limit is neither ready nor failing: it says it was not checked recently', () => {
+    const NOW = Date.parse('2026-12-16T06:00:00Z'), MIN = 60 * 1000, LIMIT = 41 * MIN;
+    const at = (ageMs) => new Date(NOW - ageMs).toISOString();
+    for (const status of ['ok', 'down']) {
+        const recent = probes.mail({ emailCheck: { status, summary: 'Login refused', at: at(LIMIT) }, maxAgeMs: LIMIT, now: NOW });
+        assert.equal(recent.state, status === 'ok' ? 'ok' : 'warn', status);
+        const old = probes.mail({ emailCheck: { status, summary: 'Login refused', at: at(LIMIT + 1000) }, maxAgeMs: LIMIT, now: NOW });
+        assert.deepEqual([old.state, old.summary], ['unknown', 'Not checked recently'], status);
+        const noTime = probes.mail({ emailCheck: { status, summary: 'Login refused' }, maxAgeMs: LIMIT, now: NOW });
+        assert.equal(noTime.summary, 'Not checked recently', status);
+    }
+    // mail that is not set up stays "not set up", whatever its age
+    assert.equal(probes.mail({ emailCheck: { status: 'unknown', summary: '', at: at(5 * LIMIT) }, maxAgeMs: LIMIT, now: NOW }).summary, 'Mail is not set up');
 });
 // <Jun Kai end>

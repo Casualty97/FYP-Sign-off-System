@@ -214,11 +214,11 @@ function startOnServer({ port, host, cert }) {
         score: require('../feedback/pledgeSentiment').detectPledgeSentimentRule
     });
     runner.start({
-        start: () => probes.startScreen({ request, openState: () => openState.current(), kioskCheck: healthRecorder.latest('kiosk') }),
+        start: () => probes.startScreen({ request, openState: () => openState.current(), kioskCheck: healthRecorder.latest('kiosk'), maxAgeMs: healthRecorder.maxAgeMs('kiosk') }),
         db: () => probes.database({ pool: db.sidePool('maintenance', 1) }),
         questions: () => probes.questions({ request }),
         save: ({ trigger }) => save.run({ trigger }),
-        mail: () => probes.mail({ emailCheck: healthRecorder.latest('email') })
+        mail: () => probes.mail({ emailCheck: healthRecorder.latest('email'), maxAgeMs: healthRecorder.maxAgeMs('email') })
     });
 }
 

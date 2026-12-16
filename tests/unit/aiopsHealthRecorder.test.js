@@ -101,6 +101,11 @@ test('the mail login is checked every 30 minutes, and an account that is not set
     const second = await recorder.runNow();
     assert.equal(second.results.some((r) => r.key === 'email'), false, 'no mail check 5 minutes later');
     assert.equal(recorder.latest('email').status, 'unknown', 'latest() looks back past runs without it');
+    // and gives the time of the round that holds it, not the newest round's time
+    assert.equal(recorder.latest('email').at, first.at);
+    assert.equal(recorder.latest('kiosk').at, second.at);
+    assert.notEqual(first.at, second.at);
+    assert.equal(first.results.find((r) => r.key === 'email').at, undefined, 'the stored result itself is not changed');
     advance(EMAIL_EVERY_MS);
     const third = await recorder.runNow();
     assert.equal(third.results.some((r) => r.key === 'email'), true);
@@ -338,5 +343,13 @@ test('the prune runs once an hour', async () => {
     advance(PRUNE_EVERY_MS);
     await recorder.runNow();
     assert.equal(prunes(), 2);
+});
+
+test('a result counts as current for two health rounds and a minute, and mail for its 30 minutes on top', () => {
+    const { recorder } = fakes({ settings: { healthEverySeconds: 120, retentionDays: 7 } });
+    assert.equal(recorder.maxAgeMs('kiosk'), (2 * 120 + 60) * 1000);
+    assert.equal(recorder.maxAgeMs('email'), EMAIL_EVERY_MS + (2 * 120 + 60) * 1000);
+    // the default interval when the settings give none
+    assert.equal(fakes().recorder.maxAgeMs('kiosk'), (2 * 300 + 60) * 1000);
 });
 // <Jun Kai end>

@@ -62,9 +62,18 @@ function requestFailed(error, start) {
     return result('down', elapsed(start), code === 'TIMEOUT' ? error.message : `No answer: ${code || error.message}`);
 }
 
+// A System Health result (healthRecorder.latest, with at) older than maxAgeMs, or with no readable time, does not show
+// the state now. With no maxAgeMs the age is not checked (the runner always gives one).
+function tooOld(check, maxAgeMs, now) {
+    if (!Number.isFinite(maxAgeMs)) return false;
+    const at = Date.parse(check.at);
+    return !Number.isFinite(at) || (Number.isFinite(now) ? now : Date.now()) - at > maxAgeMs;
+}
+const NOT_RECENT = 'Not checked recently';
+
 // 1. The start screen: the kiosk page itself (/feedback, which the static files answer with a redirect to /feedback/). The detail says whether the schedule has the kiosk open now and what
-// the System Health check last saw of the kiosk server (:3003)
-async function startScreen({ request, openState, kioskCheck }) {
+// the System Health check last saw of the kiosk server (:3003), with when it saw it
+async function startScreen({ request, openState, kioskCheck, maxAgeMs, now }) {
     const start = process.hrtime.bigint();
     let answer;
     try {
@@ -75,7 +84,9 @@ async function startScreen({ request, openState, kioskCheck }) {
     const ms = elapsed(start);
     let open = null;
     try { open = openState(); } catch { open = null; }
-    const kiosk = kioskCheck ? { state: kioskCheck.status, summary: kioskCheck.summary } : null;
+    const kiosk = !kioskCheck ? null
+        : tooOld(kioskCheck, maxAgeMs, now) ? { state: 'unknown', summary: NOT_RECENT, at: kioskCheck.at || null }
+            : { state: kioskCheck.status, summary: kioskCheck.summary, at: kioskCheck.at || null };
     const detail = { open: open ? open.open !== false : null, opensAt: open ? open.opensAt || null : null, kiosk };
     if (answer.status !== 200) return result('down', ms, `The start screen answered ${answer.status}`, detail);
     if (!/text\/html/i.test(answer.type)) return result('down', ms, 'The start screen did not answer with a page', detail);
@@ -127,10 +138,12 @@ async function questions({ request }) {
     return result('ok', ms, `${list.length} question${list.length === 1 ? '' : 's'} load`, { count: list.length });
 }
 
-// 4. Mail: what the System Health mail check last saw (it logs in every 30 minutes). No time and no login of its own
-function mail({ emailCheck }) {
+// 4. Mail: what the System Health mail check last saw (it logs in every 30 minutes). No time and no login of its own.
+// A result older than maxAgeMs (the 30 minutes plus two health rounds and a minute) is not shown as ready or failing.
+function mail({ emailCheck, maxAgeMs, now }) {
     if (!emailCheck) return result('unknown', null, 'Not checked yet');
     if (emailCheck.status === 'unknown') return result('unknown', null, 'Mail is not set up');
+    if (tooOld(emailCheck, maxAgeMs, now)) return result('unknown', null, NOT_RECENT);
     if (emailCheck.status === 'ok') return result('ok', null, 'Ready to send');
     return result('warn', null, `Not ready: ${emailCheck.summary || 'the mail login failed'}`);
 }
