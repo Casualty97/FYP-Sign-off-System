@@ -24,8 +24,11 @@ function kioskPage({ language = 'en', search = '', framed = false, saved = {} } 
     const texts = {};
     const shown = {};
     const classes = [];
+    const bearPages = [];
     const page = {
-        texts, shown, classes,
+        texts, shown, classes, bearPages,
+        activeFlowPageId: null,
+        updateRpBearCompanion: (pageId) => bearPages.push(pageId),
         currentLanguage: language,
         kioskParameters: {},
         kioskParametersLoadPromise: Promise.resolve(),
@@ -69,6 +72,7 @@ test('the saved start screen title and subtitle stay after the language code wri
     assert.equal(page.texts['form-landing-title'], 'Welcome to the open house');
     assert.equal(page.texts['form-landing-subtitle'], 'One minute of your time.');
     assert.ok(page.classes.includes('kiosk-settings-applied'));
+    assert.deepEqual(page.bearPages, ['landing-page']);
 });
 
 test('the saved title shows in English only: another language keeps its translation, and English gets it back', async () => {
@@ -122,6 +126,7 @@ test('a preview shows the values that are not saved yet, and an emptied title go
     const sent = page.showKioskPreviewDraft({ landingTitle: 'Not saved yet', showLandingPageQRCode: false, layout: { landingPanelWidth: 800 } });
     await read;
     assert.equal(await sent, true);
+    assert.deepEqual(page.bearPages, []);
     assert.equal(page.texts['form-landing-title'], 'Not saved yet');
     assert.equal(page.texts['form-landing-subtitle'], 'One minute of your time.', 'a part that is left out stays as saved');
     assert.equal(page.shown['land-page-qrcode'], 'none');
@@ -129,5 +134,13 @@ test('a preview shows the values that are not saved yet, and an emptied title go
 
     await page.showKioskPreviewDraft({ landingTitle: '' });
     assert.equal(page.texts['form-landing-title'], STANDARD.en['form-landing-title']);
+});
+test('a late settings response does not reopen the landing page during feedback', async () => {
+    const page = kioskPage({ saved: SAVED });
+    const read = page.applyFormUIConfig();
+    page.activeFlowPageId = 'feedback-page';
+    await read;
+    assert.deepEqual(page.shown, {});
+    assert.deepEqual(page.bearPages, []);
 });
 // <Jun Kai end>
