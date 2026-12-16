@@ -333,6 +333,15 @@ test('a tablets check with no answer of its own is "not recorded", never "switch
     assert.ok(!JSON.stringify(m.twin.parts).includes('Switched off'));
 });
 
+test('a saved walk step keeps its reason and the time its test sign off ran', () => {
+    const pbBack = require('../../backend/features/maintenance/playback');
+    const at = '2026-12-14T15:30:00.000Z';
+    const steps = pbBack.withReasons([{ key: 'db', state: 'ok' }, { key: 'save', state: 'ok' }], [
+        { key: 'db', summary: 'Answered' }, { key: 'save', summary: 'A test sign off was saved and undone', testedAt: at }
+    ]);
+    assert.deepEqual(steps, [{ key: 'db', state: 'ok', summary: 'Answered' }, { key: 'save', state: 'ok', summary: 'A test sign off was saved and undone', testedAt: at }]);
+});
+
 test('the snapshot reader keeps a valid alarm state and reads a database without migration 022 the old way', async () => {
     const pbBack = require('../../backend/features/maintenance/playback');
     assert.equal(pbBack.snapOf({ t: T0, alarms: 'detector-off' }).alarms, 'detector-off');
