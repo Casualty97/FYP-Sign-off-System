@@ -7817,6 +7817,7 @@ const { readSchedulesConfig, writeSchedulesConfig, readModeConfig, writeModeConf
 // The rules live in features/serverControl/policies.js.
 const schedulePolicies = require('../serverControl/policies');
 const kioskOpenState = require('../serverControl/openState'); // whether the kiosk page is open now (Close kiosk, policies)
+const policyDraftCheck = require('../serverControl/draftCheck'); // what a change would do, before it is saved
 // every save below is recorded before and after, so Maintenance & Diagnostics can undo a save that closed the kiosk
 router.use('/server-schedules', require('../serverControl/policyChanges').middleware);
 
@@ -7827,11 +7828,8 @@ function placement(list, policy) {
   const index = list.indexOf(policy);
   const below = list[index + 1] || null;
   const above = index > 0 ? list[index - 1] : null;
-  const beatenBy = list.slice(0, index).filter((other) => other.is_active !== false
-    && schedulePolicies.actionOf(other) !== schedulePolicies.actionOf(policy)
-    && schedulePolicies.overlaps(other, policy, new Date())).map((other) => other.schedule_name);
   return {
-    beatenBy,
+    beatenBy: schedulePolicies.beatenBy(list, policy, new Date()),
     position: index + 1,
     total: list.length,
     placedAbove: below && schedulePolicies.rank(policy) > schedulePolicies.rank(below) ? below.schedule_name : null,
@@ -7866,7 +7864,7 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
       created_by: req.session?.user?.username || 'unknown',
       created_at: new Date().toLocaleString('sv-SE')
     };
-    config.schedules.splice(schedulePolicies.insertIndex(config.schedules, policy), 0, policy);
+    config.schedules = schedulePolicies.place(config.schedules, policy).list;
     if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
     console.debug(`✅ Policy "${policy.schedule_name}" added (${policy.action}, ${policy.schedule_type})`);
     res.json({ success: true, message: 'Policy created', schedule: policy, ...placement(config.schedules, policy) });
@@ -7890,13 +7888,9 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
       return res.status(400).json({ success: false, error: `A policy called "${checked.policy.schedule_name}" already exists` });
     }
     const updated = { ...existing, ...checked.policy, id: existing.id, updated_at: new Date().toLocaleString('sv-SE') };
-    const moved = schedulePolicies.rank(updated) !== schedulePolicies.rank(existing);
-    if (moved) {
-      config.schedules.splice(index, 1);
-      config.schedules.splice(schedulePolicies.insertIndex(config.schedules, updated), 0, updated);
-    } else {
-      config.schedules[index] = updated;
-    }
+    const placed = schedulePolicies.place(config.schedules, updated, index);
+    const moved = placed.moved;
+    config.schedules = placed.list;
     if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
     const where = placement(config.schedules, updated);
     if (!moved) { where.placedAbove = null; where.reason = null; }
@@ -7953,6 +7947,20 @@ router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
     res.status(500).json({ success: false, error: 'Failed to build the preview' });
+  }
+});
+
+// POST /api/admin/server-schedules/check  { kind, id, policy, is_active }  what a change would do, before the page saves
+// it: closes the kiosk now or not, which higher policies still beat it, the open hours of the next 7 days. Writes nothing
+// (the change record above only keeps saves that changed the list).
+router.post('/server-schedules/check', auth.requireAdmin, (req, res) => {
+  try {
+    const result = policyDraftCheck.check(req.body || {});
+    if (result.error) return res.status(result.status || 400).json({ success: false, error: result.error });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    console.error('❌ Error checking the policy change:', err);
+    res.status(500).json({ success: false, error: 'Failed to check the change' });
   }
 });
 // <Jun Kai end>
