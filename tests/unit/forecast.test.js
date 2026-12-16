@@ -149,7 +149,7 @@ test('up to 2 days ahead the forecast works on 10 minute steps, further ahead on
     for (const hours of [49, 72, 168, 720, 8760]) assert.equal(forecast.usesDailyAverages(hours), true, `${hours} h on daily averages`);
 });
 
-test('horizonCheck: dependable once the samples go back as far as the forecast looks ahead', () => {
+test('horizonCheck: not rough once the samples go back as far as the forecast looks ahead', () => {
     const week = forecast.horizonCheck({ horizonHours: 24, historyHours: 200, retentionDays: 30 });
     assert.deepEqual([week.rough, week.reason], [false, null]);
     // a month ahead with samples kept for 30 days: the oldest sample hovers around 720 hours, which still counts
@@ -176,5 +176,83 @@ test('diskReady gives a full date only once the readings span 6 days', () => {
     assert.equal(forecast.diskReady(forecast.diskForecast(run(5.9), 200)), false);
     assert.equal(forecast.diskReady(forecast.diskForecast(run(6), 200)), true);
     assert.equal(forecast.diskReady(null), false);
+});
+
+// The replay check (17 Dec 2026): 10-minute buckets, a forecast an hour (6 buckets) ahead
+const BUCKET = 600000;
+const START = 1700000000000 - (1700000000000 % BUCKET);
+function seeded(seed) { let s = seed; return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
+const series = (n, f) => Array.from({ length: n }, (_, i) => ({ t: START + i * BUCKET, cpu: f(i) }));
+const hourAhead = (buckets, extra = {}) => forecast.replayCheck(buckets, 'cpu', 6, { bucketMs: BUCKET, windowMs: 24 * 3600000, ...extra });
+
+test('replayCheck: a random walk loses to the last reading held flat, so no line is kept', () => {
+    const rand = seeded(7);
+    let v = 50;
+    const check = hourAhead(series(144 * 10, () => { v = Math.min(95, Math.max(5, v + (rand() - 0.5) * 4)); return v; }));
+    assert.equal(check.verdict, 'loses');
+    assert.equal(check.starts, 96); // capped at the newest 96 starting points
+    assert.ok(check.errors.forecast >= check.errors.last, JSON.stringify(check.errors));
+    const line = { points: [{ t: 1, value: 50, low: 45, high: 55 }] };
+    assert.equal(forecast.keepIfChecked(line, check), null);
+});
+
+test('replayCheck: a slow steady rise and fall beats both simple guesses, so the line is kept', () => {
+    const rand = seeded(11);
+    const check = hourAhead(series(144 * 10, (i) => { const p = i % 576; return 40 + (p < 288 ? p : 576 - p) * 0.05 + (rand() - 0.5) * 0.4; }));
+    assert.equal(check.verdict, 'beats');
+    assert.ok(check.errors.forecast <= Math.min(check.errors.last, check.errors.sameTime), JSON.stringify(check.errors));
+    assert.ok(check.band >= forecast.BAND_MIN_COVERAGE, `band ${check.band}`);
+    const line = { points: [{ t: 1, value: 50, low: 45, high: 55 }] };
+    assert.deepEqual(forecast.keepIfChecked(line, check), { ...line, band: true });
+});
+
+test('keepIfChecked drops a band that held too rarely but keeps the line', () => {
+    const line = { rmse: 1, points: [{ t: 1, value: 50, low: 45, high: 55 }, { t: 2, value: 51, low: 44, high: 58 }] };
+    const kept = forecast.keepIfChecked(line, { verdict: 'beats', band: 0.6 });
+    assert.equal(kept.band, false);
+    assert.deepEqual(kept.points, [{ t: 1, value: 50 }, { t: 2, value: 51 }]);
+    assert.equal(forecast.keepIfChecked(line, { verdict: 'unchecked', band: 0.9 }), null);
+    assert.equal(forecast.keepIfChecked(null, { verdict: 'beats', band: 0.9 }), null);
+});
+
+test('replayCheck: too few separate starting points is unchecked, not a loss', () => {
+    // 30 hours of a steady rise: at most 29 hour-long stretches, fewer than the 48 needed
+    const check = hourAhead(series(180, (i) => 20 + i * 0.1));
+    assert.equal(check.verdict, 'unchecked');
+    assert.ok(check.starts < forecast.CHECK_MIN_STARTS);
+    assert.equal(check.needed, 48);
+    assert.equal(check.errors, null);
+    assert.equal(forecast.enoughChecks(47), false);
+    assert.equal(forecast.enoughChecks(48), true);
+});
+
+test('replayCheck: starting points are one horizon apart and skip the stretches the PC slept through', () => {
+    const rand = seeded(3);
+    const full = series(144 * 10, () => 50 + rand());
+    // the PC asleep for the last 2 days: those buckets are missing
+    const slept = full.filter((b) => b.t < START + 144 * 8 * BUCKET);
+    const a = hourAhead(full, { maxStarts: 1000 });
+    const b = hourAhead(slept, { maxStarts: 1000 });
+    // 10 days of hour-long stretches, less the first day that has too little history before it
+    assert.ok(a.starts > 200 && a.starts <= 240, `starts ${a.starts}`);
+    assert.ok(b.starts < a.starts - 40, `starts ${b.starts} against ${a.starts}`);
+});
+
+test('unbrokenRun keeps only the buckets after the last gap', () => {
+    const buckets = [0, 1, 2, 5, 6, 7].map((i) => ({ t: i * BUCKET }));
+    assert.deepEqual(forecast.unbrokenRun(buckets, BUCKET).map((b) => b.t / BUCKET), [5, 6, 7]);
+    assert.deepEqual(forecast.unbrokenRun(buckets, BUCKET, 2).map((b) => b.t / BUCKET), [0, 1, 2]);
+});
+
+test('pastRange describes the same time of day on earlier days and needs 3 of them', () => {
+    const day = 86400000;
+    const at = START + 20 * day;
+    // one reading at the same clock time on each of the 5 days before, and noise 6 hours away that must be left out
+    const buckets = [1, 2, 3, 4, 5].flatMap((d) => [{ t: at - d * day, cpu: d * 10 }, { t: at - d * day + 6 * 3600000, cpu: 99 }]);
+    const range = forecast.pastRange(buckets, 'cpu', at);
+    assert.deepEqual(range, { median: 30, low: 14, high: 46, days: 5 });
+    assert.equal(forecast.pastRange(buckets.slice(0, 4), 'cpu', at), null);
+    assert.deepEqual(forecast.pastDailyRange([10, null, 20, 30]), { median: 20, low: 12, high: 28, days: 3 });
+    assert.equal(forecast.pastDailyRange([10, 20]), null);
 });
 // <Jun Kai end>
