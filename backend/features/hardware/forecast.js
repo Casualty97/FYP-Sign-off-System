@@ -1,8 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // Usage forecasting for the Hardware page, statistics only (no AI, as agreed with the supervisor):
 // Holt's damped trend (double exponential smoothing) for CPU, memory and GPU, a straight-line fit for
-// the disk, daily averages for forecasts more than 2 days ahead, and the check that tells a dependable forecast from
-// a rough guide. Pure functions, unit-tested in tests/unit/forecast.test.js.
+// the disk, daily averages for forecasts more than 2 days ahead, the check of how far back the history goes, and the
+// replay check that decides whether a forecast line is drawn at all. Pure functions, unit-tested in tests/unit/forecast.test.js.
 // <Jun Kai start>
 const ALPHAS = [0.2, 0.35, 0.5, 0.65, 0.8];
 const BETAS = [0.02, 0.05, 0.1, 0.2, 0.3];
@@ -158,7 +158,7 @@ function dailyForecast(values, days, maxPoints = 200) {
     return { ...result, points, stepDays };
 }
 
-// A forecast is dependable for about as far ahead as the stored samples go back (5 % short still counts: the
+// The history is long enough once the stored samples go back as far as the forecast looks ahead (5 % short counts: the
 // hourly clean-up keeps the oldest sample hovering around the keep period).
 // rough: the history is shorter than the horizon. reason 'history': it gets there by waiting (waitHours);
 // reason 'retention': samples are deleted before it can (neededRetentionDays is the keep period that would do).
@@ -173,7 +173,130 @@ function horizonCheck({ horizonHours, historyHours, retentionDays, keptForGood =
     return { ...base, rough: true, reason: 'history', waitHours: Math.ceil(horizonHours - history) };
 }
 
+// The unbroken run of buckets [{ t (ms) }] that ends at index end: a gap of more than one and a half buckets (the PC
+// was hibernated) is not a step. Used by the live forecast and by the replay check, so both see the same history.
+function unbrokenRun(buckets, bucketMs, end = buckets.length - 1) {
+    let cut = end;
+    while (cut > 0 && buckets[cut].t - buckets[cut - 1].t <= bucketMs * 1.5) cut--;
+    return buckets.slice(Math.max(0, cut), end + 1);
+}
+
+function median(values) {
+    const s = values.slice().sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+// value at fraction q of the sorted list, straight line between neighbours
+function quantile(sorted, q) {
+    const at = (sorted.length - 1) * q;
+    const low = Math.floor(at);
+    return sorted[low] + (sorted[Math.min(sorted.length - 1, low + 1)] - sorted[low]) * (at - low);
+}
+
+// The replay check (17 Dec 2026). A line is only drawn for a part whose forecast beat two simple guesses on this PC's
+// own past samples: the last reading held flat, and the median of the same time on up to 7 earlier days. The forecast
+// is made again from past starting points as if it were then, each starting point one horizon apart so the checked
+// stretches do not overlap and every one counts once. Too few starting points means it cannot be checked yet, which
+// is not the same as a forecast that lost: both draw no line, and the page says which. The band of a forecast that
+// wins is kept only when it held often enough (it aims at about 80 %); BAND_MIN_COVERAGE is the floor.
+const CHECK_MIN_STARTS = 48;
+const CHECK_MAX_STARTS = 96;
+const BAND_MIN_COVERAGE = 0.7;
+const SAME_TIME_DAYS = 7;
+const SAME_TIME_MIN_DAYS = 3;
+const DAY_MS = 86400000;
+
+// Enough non-overlapping checks to say anything: shared by every "beats the simple guess" rule
+const enoughChecks = (n, needed = CHECK_MIN_STARTS) => n >= needed;
+
+// buckets: [{ t (ms), [key]: number|null }] oldest first, bucketMs apart with gaps where the PC slept.
+// steps: the horizon in buckets; windowMs: how much history the live forecast reads (the same here).
+// Returns { verdict: 'beats' | 'loses' | 'unchecked', starts, needed, errors: { forecast, last, sameTime }, band }
+// where errors are the mean absolute error in percentage points and band is the share of readings inside the band.
+function replayCheck(buckets, key, steps, { bucketMs, windowMs, minStarts = CHECK_MIN_STARTS, maxStarts = CHECK_MAX_STARTS } = {}) {
+    const index = new Map(buckets.map((b, i) => [b.t, i]));
+    const valueAt = (t) => { const i = index.get(t); return i === undefined ? null : buckets[i][key]; };
+    const sums = { forecast: 0, last: 0, sameTime: 0 };
+    let starts = 0; let inBand = 0; let banded = 0;
+    const lastT = buckets.length ? buckets[buckets.length - 1].t : 0;
+    for (let origin = lastT - steps * bucketMs; buckets.length && origin >= buckets[0].t && starts < maxStarts; origin -= steps * bucketMs) {
+        const at = index.get(origin);
+        if (at === undefined) continue;
+        const history = unbrokenRun(buckets, bucketMs, at).filter((b) => b.t > origin - windowMs).map((b) => b[key]);
+        const result = holtForecast(history, steps);
+        if (!result) continue;
+        const last = history[history.length - 1];
+        const errors = { forecast: 0, last: 0, sameTime: 0 };
+        let seen = 0; let hits = 0;
+        for (let h = 1; h <= steps; h++) {
+            const t = origin + h * bucketMs;
+            const actual = valueAt(t);
+            if (!Number.isFinite(actual)) continue;
+            const earlier = [];
+            for (let d = 1; d <= SAME_TIME_DAYS; d++) {
+                const v = t - d * DAY_MS <= origin ? valueAt(t - d * DAY_MS) : null;
+                if (Number.isFinite(v)) earlier.push(v);
+            }
+            const sameTime = earlier.length >= SAME_TIME_MIN_DAYS ? median(earlier) : last;
+            const p = result.points[h - 1];
+            errors.forecast += Math.abs(p.value - actual);
+            errors.last += Math.abs(last - actual);
+            errors.sameTime += Math.abs(sameTime - actual);
+            if (actual >= p.low && actual <= p.high) hits++;
+            seen++;
+        }
+        // a starting point counts only when most of what followed it was measured (the PC was not asleep)
+        if (seen < steps * 0.8) continue;
+        for (const k of Object.keys(sums)) sums[k] += errors[k] / seen;
+        inBand += hits; banded += seen; starts++;
+    }
+    const out = { starts, needed: minStarts, errors: null, band: banded ? Math.round((100 * inBand) / banded) / 100 : null };
+    if (!enoughChecks(starts, minStarts)) return { ...out, verdict: 'unchecked' };
+    // compared before rounding, so two close errors cannot tie or swap; a tie counts as a loss
+    const verdict = sums.forecast < Math.min(sums.last, sums.sameTime) ? 'beats' : 'loses';
+    const errors = { forecast: round1(sums.forecast / starts), last: round1(sums.last / starts), sameTime: round1(sums.sameTime / starts) };
+    return { ...out, errors, verdict };
+}
+
+// A part's forecast series is only sent when it beat the simple guesses (check from replayCheck); its band (low and
+// high on every point) only when the band held at least BAND_MIN_COVERAGE of the time. band: false tells the page.
+function keepIfChecked(series, check) {
+    if (!series || !check || check.verdict !== 'beats') return null;
+    if (check.band !== null && check.band >= BAND_MIN_COVERAGE) return { ...series, band: true };
+    return { ...series, band: false, points: series.points.map((p) => ({ t: p.t, value: p.value })) };
+}
+
+// What past days showed at one time of day: every bucket within half an hour of atT's clock time on the days before
+// it (up to `days`), as { median, low (10th percentile), high (90th percentile), days }. Null with fewer than 3 days.
+// This describes the past, it is never a forecast.
+function pastRange(buckets, key, atT, { days = 14, halfWindowMs = 1800000 } = {}) {
+    const clock = ((atT % DAY_MS) + DAY_MS) % DAY_MS;
+    const values = []; const seenDays = new Set();
+    for (const b of buckets) {
+        if (b.t >= atT - halfWindowMs || b.t < atT - days * DAY_MS - halfWindowMs || !Number.isFinite(b[key])) continue;
+        const diff = Math.abs((((b.t % DAY_MS) + DAY_MS) % DAY_MS) - clock);
+        if (Math.min(diff, DAY_MS - diff) > halfWindowMs) continue;
+        values.push(b[key]);
+        seenDays.add(Math.round((atT - b.t) / DAY_MS));
+    }
+    if (seenDays.size < SAME_TIME_MIN_DAYS) return null;
+    const sorted = values.sort((a, b) => a - b);
+    return { median: round1(median(sorted)), low: round1(quantile(sorted, 0.1)), high: round1(quantile(sorted, 0.9)), days: seenDays.size };
+}
+
+// The same for daily averages: the spread of the days themselves
+function pastDailyRange(values) {
+    const clean = values.filter(Number.isFinite);
+    if (clean.length < SAME_TIME_MIN_DAYS) return null;
+    const sorted = clean.slice().sort((a, b) => a - b);
+    return { median: round1(median(sorted)), low: round1(quantile(sorted, 0.1)), high: round1(quantile(sorted, 0.9)), days: clean.length };
+}
+
 function round1(n) { return Math.round(n * 10) / 10; }
 
-module.exports = { holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages };
+module.exports = {
+    holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages,
+    unbrokenRun, replayCheck, keepIfChecked, pastRange, pastDailyRange, enoughChecks, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
+};
 // <Jun Kai end>

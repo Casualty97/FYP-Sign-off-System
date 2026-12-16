@@ -148,3 +148,27 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
 - The trend cap above now matters for 1 hour to 2 days ahead.
 - Tests: forecast.test.js checks the boundary (48 hours on steps, 49 hours and more on daily averages); the smoke test asks
   horizon=48 (steps) and horizon=168 (daily).
+
+## Replay check before a CPU, memory or GPU line is drawn, 17 Dec 2026
+- A replay over the saved samples of 9 Dec 2026 showed that the Holt forecast was no closer than the last reading held
+  flat for CPU and memory, at every length tried. The page drew a dashed line and a band anyway, so it looked more
+  certain than it was.
+- Now the server replays the forecast on this PC's own samples before it sends a line (`replayCheck` in forecast.js,
+  `replayChecks` in routes.js). It makes the forecast again from earlier starting points, each one forecast length
+  apart so the stretches do not overlap, and compares it with two simple guesses: the last reading held flat, and the
+  median of the same time on up to 7 earlier days. A starting point counts only when at least 80 % of the stretch after
+  it was measured.
+- The answer per part is `beats`, `loses` or `unchecked`. Fewer than 48 starting points (`CHECK_MIN_STARTS`, the shared
+  `enoughChecks` rule) is `unchecked`, which is not the same as a loss. Only `beats` keeps the line (`keepIfChecked`).
+  The band is kept only when the readings fell inside it at least 70 % of the time (`BAND_MIN_COVERAGE`).
+- More than 2 days ahead CPU, memory and GPU are always `unchecked`, because 48 stretches of 3 days or more would need
+  months of history. They show no line there either.
+- When a part has no line, the graph says why, the card says "no forecast line", and the facts box shows what past days
+  showed instead: the median and the 10th to 90th percentile of the same time of day (or of the daily averages more than
+  2 days ahead), labelled as past days and never as a forecast (`pastRange` and `pastDailyRange`).
+- The words above the graph follow the part shown: a part with no line says the graph gives the reason, and a part whose
+  band was dropped says why there is no shaded band. When CPU, memory and GPU all have no line for different reasons,
+  the graph with every part asks for a click on a part, because one sentence cannot hold three reasons.
+- The check reads every kept 10-minute average, so its answer is cached for 10 minutes like the long forecast.
+- The disk forecast is not changed by this check.
+- The rough guide note is now called "Short history", and the `dependableAt` field of the history check is now `reachesAt`.

@@ -4581,7 +4581,7 @@
                             <div class="inc-drawer-body" id="hardware-drawer-body">
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Forecast sampling</div>
-                                    <div class="hw-drawer-text">The graphs and the forecast are built from these samples. A forecast is dependable for about as far ahead as the samples go back. Forecasts more than 2 days ahead also use the daily summaries, which are kept for good.</div>
+                                    <div class="hw-drawer-text">The graphs and the forecast are built from these samples. A forecast needs samples going back at least as far as it looks ahead, and a CPU, memory or GPU forecast line is only drawn once it has beaten simple guesses when replayed on these samples. Forecasts more than 2 days ahead also use the daily summaries, which are kept for good.</div>
                                     <div class="hw-drawer-fields">
                                         <div class="ui-field">
                                             <label class="ui-label" for="hardware-interval">Sample every</label>
