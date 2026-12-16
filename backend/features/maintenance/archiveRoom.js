@@ -130,6 +130,7 @@ function reader({
     defaultFolder = () => require('../archive/visitorFiles').DEFAULT_FOLDER,
     diskNow = () => predict.current(),
     uploads = () => uploadsSize(),
+    busy = () => require('../archive/visitorRunner').isBusy(),
     clock = Date.now
 } = {}) {
     let cache = { at: -Infinity, value: null };
@@ -144,13 +145,19 @@ function reader({
             uploads().catch(() => null),
             diskNow().catch(() => null)
         ]);
-        return room({ settings, preview, sameDrive, uploads: size, disk });
+        return { ...room({ settings, preview, sameDrive, uploads: size, disk }), measuredAt: new Date(clock()).toISOString() };
     }
     return async function current() {
+        // nothing is read while an archive run is going on, and the sizes from before it are dropped, so the first
+        // read after the run measures again
+        if (busy()) {
+            cache = { at: -Infinity, value: null };
+            return { state: 'busy', measuredAt: new Date(clock()).toISOString() };
+        }
         if (clock() - cache.at < CACHE_MS) return cache.value;
         if (!running) {
             running = load()
-                .then((value) => { cache = { at: clock(), value }; return value; })
+                .then((value) => { if (!busy()) cache = { at: clock(), value }; return value; })
                 .catch(() => { cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value }; return cache.value; })
                 .finally(() => { running = null; });
         }

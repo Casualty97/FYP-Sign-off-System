@@ -46,6 +46,12 @@ test('the full date with extra space matches the disk forecast and moves the rig
     assert.equal(daysWithExtra(FILLING, NaN), null);
 });
 
+test('the full date with no extra space matches a wobbly disk forecast', () => {
+    const wobbly = diskOutlook(Array.from({ length: 12 * 24 + 1 }, (_, i) => ({ t: T0 + i * HOUR, v: Math.round((61.3 + (0.137 * i) / 24 + 0.4 * Math.sin(i * 1.7) + 0.6 * (Math.floor(i / 24) % 2 ? 1 : -1)) * 10) / 10 })), 118.7);
+    assert.ok(['filling', 'far'].includes(wobbly.state), wobbly.state);
+    assert.equal(daysWithExtra(wobbly, 0), wobbly.days);
+});
+
 test('on the project drive the zip takes back what the deleted photos free', () => {
     const r = room({ settings: SETTINGS, preview: PREVIEW, sameDrive: true, uploads: { bytes: 5 * GB, files: 90, capped: false }, disk: FILLING });
     assert.equal(r.state, 'ready');
@@ -144,6 +150,7 @@ test('the reader caches for 10 minutes, retries a failed preview after a minute 
     let calls = 0;
     let fail = false;
     let seen = null;
+    let running = false;
     const current = reader({
         readSettings: () => SETTINGS,
         criteriaOf: () => ({ types: ['feedback', 'lostFound'], feedbackBefore: 'x' }),
@@ -151,10 +158,12 @@ test('the reader caches for 10 minutes, retries a failed preview after a minute 
         defaultFolder: () => paths.ROOT,
         diskNow: async () => FILLING,
         uploads: async () => ({ bytes: 1, files: 1, capped: false }),
+        busy: () => running,
         clock: () => now
     });
     const first = await current();
     assert.equal(first.state, 'ready');
+    assert.equal(first.measuredAt, new Date(0).toISOString());
     assert.equal(first.sameDrive, true);
     assert.equal(seen.feedbackBefore, 'x');
     now += CACHE_MS - 1;
@@ -173,6 +182,16 @@ test('the reader caches for 10 minutes, retries a failed preview after a minute 
     await current();
     assert.equal(calls, 3);
 
+    // an archive run: nothing is read, and the first read after it measures again even inside the 10 minutes
+    running = true;
+    const during = await current();
+    assert.equal(during.state, 'busy');
+    assert.equal(calls, 3);
+    running = false;
+    now += 1000;
+    await current();
+    assert.equal(calls, 4);
+
     let asked = 0;
     const offReader = reader({
         readSettings: () => ({ ...SETTINGS, feedback: { ...SETTINGS.feedback, enabled: false }, lostFound: { ...SETTINGS.lostFound, enabled: false } }),
@@ -181,6 +200,7 @@ test('the reader caches for 10 minutes, retries a failed preview after a minute 
         defaultFolder: () => paths.ROOT,
         diskNow: async () => { throw new Error('no disk'); },
         uploads: async () => { throw new Error('no folder'); },
+        busy: () => false,
         clock: () => 0
     });
     const off = await offReader();

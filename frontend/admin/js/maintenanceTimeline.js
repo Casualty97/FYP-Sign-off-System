@@ -728,12 +728,15 @@ function mtlRoom() {
         return s.failed || (r && r.state === 'unknown') ? row('could not be read', '<p class="mt-why">The archive sizes could not be read just now. The page asks again in a moment.</p>')
             : row('checking', '<p class="mt-why">Measuring what an archive would free.</p>');
     }
+    if (r.state === 'busy') return row('archive running', '<p class="mt-why">An archive run is going on now, so nothing is measured. The sizes are measured again after it ends.</p>');
     const kept = [r.keep && r.keep.feedback && `feedback ${mtlKeep(r.keep.feedback)}`, r.keep && r.keep.lostFound && `lost and found ${mtlKeep(r.keep.lostFound)}`].filter(Boolean).join(', ');
     const parts = [];
     const tail = [];
     tail.push('<p class="mt-why">');
     if (r.deleteAfter && r.state === 'ready') tail.push('Deleted records free no disk space at once, because the database keeps the size of its files, so they are not counted. ');
     if (mtlNum(r.uploadsBytes) !== null) tail.push(`All visitor photos together take about ${mtlBytes(r.uploadsBytes)}${r.uploadsCapped ? ' (only the first 50,000 files were counted)' : ''}. `);
+    const at = Date.parse(r.measuredAt);
+    if (Number.isFinite(at)) tail.push(`Measured ${mtlDay(at)}, ${mtlClock(at)}. `);
     tail.push('This only measures: nothing is archived or deleted here. Runs start on the Archive page.</p>');
     if (r.state === 'off') {
         parts.push('<p class="mt-why">The Archive settings switch off both feedback and lost and found records, so an archive would free nothing.</p>');
