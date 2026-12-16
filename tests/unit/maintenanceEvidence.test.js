@@ -489,21 +489,22 @@ test('while the database is slow or down, opening an incident starts no new hist
     const down = await investigation.forIncident(incident, { reader: safe, now: T0, dbCheck: () => ({ key: 'database', status: 'down', latencyMs: null, at }) });
     assert.equal(down.reason, 'database-down');
 
-    // a quick database, no recent result, or a failing look at it: the history is read as before
     assert.equal(reads, 0, 'a skip reads nothing');
-    await investigation.data(T0, 7, safe);
-    assert.ok(reads > 0);
-    const before = reads;
-    for (const dbCheck of [() => ({ status: 'ok', at }), () => null, () => { throw new Error('no recorder'); }]) {
+    // a quick database, no recent result, or a failing look at it: with nothing kept, the history is read as before
+    for (const [name, dbCheck] of [['ok', () => ({ status: 'ok', at })], ['none', () => null], ['throws', () => { throw new Error('no recorder'); }]]) {
+        investigation.forget();
+        const was = reads;
         const r = await investigation.forIncident(incident, { reader: safe, now: T0 + MIN, dbCheck });
-        assert.ok(r && r.state !== 'skipped', 'not skipped');
+        assert.ok(r && r.state !== 'skipped', name + ': not skipped');
+        assert.ok(reads > was, name + ': read');
     }
     // a kept read is still used while the database is slow, because it adds no load
-    const kept = await investigation.forIncident(incident, { reader: safe, now: T0 + MIN, dbCheck: () => ({ status: 'warn', latencyMs: 1500, at }) });
+    const before = reads;
+    const kept = await investigation.forIncident(incident, { reader: safe, now: T0 + 2 * MIN, dbCheck: () => ({ status: 'warn', latencyMs: 1500, at }) });
     assert.notEqual(kept.state, 'skipped');
-    assert.equal(reads, before, 'the kept read served every open');
+    assert.equal(reads, before, 'the kept read served the open');
     // once the kept read runs out, a slow database skips again, and the skip itself is never kept
-    const later = T0 + investigation.KEEP_MS + MIN;
+    const later = T0 + MIN + investigation.KEEP_MS + MIN;
     assert.equal((await investigation.forIncident(incident, { reader: safe, now: later, dbCheck: () => ({ status: 'warn', at }) })).state, 'skipped');
     assert.equal(reads, before);
     await investigation.forIncident(incident, { reader: safe, now: later, dbCheck: () => ({ status: 'ok', at }) });
@@ -519,6 +520,10 @@ test('only a recent database result counts as the state now', () => {
     assert.equal(investigation.databaseNow(T0, recorder({ ...fresh, at: new Date(T0 - 6 * MIN).toISOString() })), null, 'too old');
     assert.equal(investigation.databaseNow(T0, recorder({ ...fresh, at: 'never' })), null, 'no readable time');
     assert.equal(investigation.databaseNow(T0, recorder(null)), null, 'not checked yet');
+    // the real recorder has what databaseNow asks for, so a renamed export cannot quietly switch the skip off
+    const real = require('../../backend/features/aiops/healthRecorder');
+    assert.equal(typeof real.latest, 'function');
+    assert.ok(Number.isFinite(real.maxAgeMs('database')));
 });
 
 test('a test incident and a false alarm count as read, so opening them again does not read the history again', async () => {
