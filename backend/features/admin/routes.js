@@ -250,7 +250,6 @@
 
 const express = require('express');
 const { normalizeVipTabletIp } = require('../feedback/vipTablet');
-const axios = require('axios');
 const router = express.Router();
 const auth = require('../../core/auth');
 // <Jun Kai start>
@@ -309,6 +308,7 @@ const { toSgtDay } = require('../archive/visitorSchedule');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 // the Local AI models switch of the incident settings: off, the analysis modes that run a model are refused
 const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings page
+const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -2026,104 +2026,26 @@ async function analyzeWithXenova(text, signal) {
         }
         return 'neutral';
     } catch (error) {
-        console.error(
-            '❌ Xenova analysis error:',
-            error
-        );
-        return 'neutral';
+        // <Jun Kai start> a failure stops the analysis with a clear message instead of counting the comment as neutral
+        throw feedbackModels.unavailable('Xenova AI', error, signal);
+        // <Jun Kai end>
     }
 }
 
-// LocalGPT Analysis Engine
+// <Jun Kai start> the three Ollama engines: the same prompt and models, now with a time limit, and a failure stops the
+// analysis instead of being counted as neutral (feedbackModels.js)
 async function analyzeWithLocalGPT(text, signal) {
-    try {
-        throwIfAnalysisAborted(signal);
-        const prompt = `Reply ONLY with one word: positive, negative, or neutral. Text: "${text}" `;
-
-        const response = await axios.post(
-            (process.env.OLLAMA_URL || 'http://127.0.0.1:11434') + '/api/generate',
-            { model: 'phi3', prompt, stream: false },
-            { signal }
-        );
-
-        throwIfAnalysisAborted(signal);
-
-        const result = String(response.data.response || '').trim().toLowerCase();
-        if (result.includes('positive')) {
-            return 'positive';
-        }
-        if (result.includes('negative')) {
-            return 'negative';
-        }
-        return 'neutral';
-
-    } catch (error) {
-        console.error('❌ LocalGPT analysis error:', error);
-        return 'neutral';
-    }
+    return feedbackModels.askOllama({ name: 'LocalGPT', model: 'phi3', text, signal });
 }
 
-// Qwen Analysis Engine
 async function analyzeWithQwen(text, signal) {
-    try {
-        throwIfAnalysisAborted(signal);
-        const prompt = `Reply ONLY with one word: positive, negative, or neutral. Text: "${text}" `;
-        
-        const response = await axios.post((process.env.OLLAMA_URL || 'http://127.0.0.1:11434') + '/api/generate', {
-            model: 'qwen2.5:3b',
-            prompt,
-            stream: false
-        }, {
-            signal
-        });
-
-        throwIfAnalysisAborted(signal);
-
-        const result = String(response.data.response || '').trim().toLowerCase();
-        if (result.includes('positive')) {
-            return 'positive';
-        }
-
-        if (result.includes('negative')) {
-            return 'negative';
-        }
-
-        return 'neutral';
-
-    } catch (error) {
-        console.error('❌ Qwen analysis error:', error.message);
-        return 'neutral';
-    }
+    return feedbackModels.askOllama({ name: 'Qwen AI', model: 'qwen2.5:3b', text, signal });
 }
 
-// Gemma Analysis Engine
 async function analyzeWithGemma(text, signal) {
-    try {
-        throwIfAnalysisAborted(signal);
-        const response = await axios.post((process.env.OLLAMA_URL || 'http://127.0.0.1:11434') + '/api/generate', {
-            model: 'gemma2:2b',
-            prompt: `Reply ONLY with one word: positive, negative, or neutral. Text: "${text}" `,
-            stream: false
-        }, {
-            signal
-        });
-
-        throwIfAnalysisAborted(signal);
-
-        const result = String(response.data.response || '').trim().toLowerCase();
-        if (result.includes('positive')) {
-            return 'positive';
-        }
-        if (result.includes('negative')) {
-            return 'negative';
-        }
-        return 'neutral';
-
-    } catch (error) {
-        console.error('❌ Gemma analysis error:', error.message);
-        return 'neutral';
-    }
+    return feedbackModels.askOllama({ name: 'Gemma AI', model: 'gemma2:2b', text, signal });
 }
+// <Jun Kai end>
 
 
 // Master Classifier
@@ -2559,43 +2481,31 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
                 ? await feedbackAnalysisCacheStore.getMany(mode, modelName, uniqueItems.map(item => item.text))
                 : new Map();
 
-            const analysisByText = new Map();
-            const cacheWrites = [];
+            // <Jun Kai start> a failed model call stops the run with a clear message (it used to count as neutral and be
+            // cached), and switching the model modes off on the AI Settings page stops a running analysis
+            const usesModel = modelModes.includes(mode);
+            const run = await feedbackModels.analyseAll({
+                items: uniqueItems,
+                cached: cachedItems,
+                classify: (text) => classifySentiment(text, mode, signal),
+                signal,
+                stillOn: () => !usesModel || aiSettings.on('reportModels')
+            });
+            const analysisByText = run.byText;
+            const cacheWrites = cacheableMode ? run.fresh.map(({ text, sentiment }) => ({ mode, modelName, text, sentiment })) : [];
 
-            for (const item of uniqueItems) {
-                throwIfAnalysisAborted(signal);
-
-                const cached = cachedItems.get(item.normalizedText);
-                if (cached) {
-                    analysisByText.set(item.normalizedText, cached.sentiment);
-                    continue;
-                }
-
-                let sentiment = 'neutral';
-                try {
-                    sentiment = await classifySentiment(item.text, mode, signal);
-                } catch (err) {
-                    if (err.name === 'AbortError') {
-                        return;
-                    }
-                    console.error('❌ classifySentiment failed:', err.message);
-                }
-
-                analysisByText.set(item.normalizedText, sentiment);
-
-                if (cacheableMode) {
-                    cacheWrites.push({
-                        mode,
-                        modelName,
-                        text: item.text,
-                        sentiment
-                    });
-                }
-            }
-
+            // the answers that did come back are kept, so the next try only asks the model about the rest
             if (cacheWrites.length > 0) {
                 await feedbackAnalysisCacheStore.saveMany(cacheWrites);
             }
+            if (run.switchedOff) {
+                return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true });
+            }
+            if (run.failure) {
+                console.error(`❌ Feedback analysis stopped: ${run.failure}`);
+                return res.status(503).json({ success: false, error: feedbackModels.failureText(run.failure, analysisByText.size, uniqueItems.length), modelUnavailable: true });
+            }
+            // <Jun Kai end>
 
             const items = rawItems.map(item => {
                 const normalizedText = feedbackAnalysisCacheStore.normalizeAnalysisText(item.text);
