@@ -13,7 +13,7 @@ const scheduler = require('../serverControl/scheduler');
 const emailService = require('../email/service');
 // <Jun Kai start>
 const tabletNames = require('./tabletNames');
-const keyRotation = require('../../core/keyRotation');
+const keyCheck = require('../../core/keyCheck');
 // the alert lines of each part (Hardware page, Alert lines) and when a tablet counts as offline (Tablets, Offline after)
 const hardwareSettings = require('../hardware/settings');
 const aiopsSettings = require('../aiops/settings');
@@ -66,9 +66,10 @@ async function checkDatabase() {
     try {
         const { value, ms } = await timed(() => withTimeout(query('get', 'SELECT VERSION() AS version, DATABASE() AS name', []), 5000, 'MySQL'));
         // <Jun Kai start>
-        // a key rotation that stopped half way is shown as a line on this card; the status stays the database's own,
-        // because the incident engine and the reliability numbers read it as "the database answers"
-        const hint = keyRotation.unfinished() ? keyRotation.MESSAGE : undefined;
+        // a missing or broken email key, a key rotation that stopped half way, and stored emails the key cannot open are
+        // shown as a line on this card; the status stays the database's own, because the incident engine and the
+        // reliability numbers read it as "the database answers"
+        const hint = await keyCheck.cardHint().catch(() => undefined);
         return { ...base, status: ms > 1000 ? 'warn' : 'ok', summary: `MySQL ${value.version} answered in ${ms} ms`, detail: { database: value.name, host: process.env.DB_HOST || 'localhost', hint }, latencyMs: ms };
         // <Jun Kai end>
     } catch (error) {
