@@ -290,6 +290,24 @@ Limits:
 
 Tests: tests/unit/starterRestarts.test.js (the file: cleaning, held, oldest first, at most 10), tests/unit/aiopsIncidents.test.js (the incident, the wording, writing it twice, the cooldown and the false alarm) and tests/unit/aiopsEngine.test.js (when a restart is written, held or not held, the database not answering, the detection switched off, another error).
 
+## A new install starts with every AI feature off, 16 Dec 2026
+- The AI Settings page keeps its switches in backend/data/ai-settings.json (backend/features/aiSettings/store.js). When
+  that file does not exist yet (a new install, or a copy of the repo that never saved a switch), the store now writes it
+  with every switch off, the switch for all AI features included, and also writes the incident advisor off in
+  aiops-settings.json. Before, a missing file was written with everything on, so a new kiosk used AI without anyone
+  choosing it.
+- An existing ai-settings.json is never changed by a read, so a kiosk where an admin already switched AI on keeps it on.
+- Anything the store cannot trust counts as off: a file that cannot be read or is not a JSON object (the page then says
+  "The AI settings file on the server could not be read, so every AI feature counts as off", and the server logs it
+  once), a switch whose value is not true or false, a switch the file does not mention, and a feature name the store
+  does not know. Such a file is left as it is until an admin saves a switch, which writes a new one.
+- A read error other than "file not found" (for example the file being replaced at that moment) also counts as off for
+  that one read. That is the safe direction: AI is off for a moment, never on by mistake.
+- Switching AI on only lets the AI features run. It does not let any fix run by itself; automatic fixes have their own
+  setting, chosen once per fix (ask, delayed or automatic) in aiops-settings.json, which the AI switches never read.
+- Tests: tests/unit/aiSettings.test.js (no file, the old Local AI models switch, an existing file left as it is, a
+  partly written file, a damaged file, an unknown feature).
+
 ## Updates that the installer put back, 8 Dec 2026
 
 An update runs while the kiosk is stopped, so no check of the anomaly detection can see it. When the installer puts the previous version back (see "Update, in order" in command-line-install.md), the put back is now written as one incident that is already over.

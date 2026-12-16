@@ -4,7 +4,9 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const advisor = require('../../backend/features/aiops/advisor');
+const realAdvisor = require('../../backend/features/aiops/advisor');
+// each test sets the AI switches itself (all on unless it says otherwise), never this PC's own ai-settings.json
+const advisor = { ...realAdvisor, createAdvisor: (options) => realAdvisor.createAdvisor({ aiAllOn: () => true, ...options }) };
 const { memoryStore } = require('../../backend/features/aiops/incidents');
 
 const NOW = Date.UTC(2026, 10, 12, 6, 0);
