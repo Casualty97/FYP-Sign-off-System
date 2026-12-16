@@ -23,6 +23,8 @@ const MIN_MINUTES = 5;
 // a condition counts only when incidents and normal moments differ by 20 points in the older and in the newer part
 const MIN_DIFF = 0.2;
 const ALPHA = 0.05;
+// the newer part must have this many incidents with a known value before a difference there counts
+const MIN_NEWER = 4;
 
 // Each audit action is a setting change, an archive or clean up job, or other (it changes neither how the kiosk runs
 // nor the database load). An action on no list is unknown and counts for neither; a unit test scans the backend so a
@@ -341,8 +343,10 @@ function investigate(family, data, options = {}) {
         const gapOlder = tested ? rateOf(older.incidents) - rateOf(older.normal) : null;
         const gapNewer = tested ? rateOf(newer.incidents) - rateOf(newer.normal) : null;
         const held = tested && Math.sign(gapOlder) === Math.sign(gapNewer) && Math.abs(gapOlder) >= MIN_DIFF - 1e-9 && Math.abs(gapNewer) >= MIN_DIFF - 1e-9;
+        const newerEnough = newer.incidents.yes + newer.incidents.no >= MIN_NEWER && newer.normal.yes + newer.normal.no >= MIN_NORMAL;
+        const split = tested && Math.abs(gapOlder) >= MIN_DIFF - 1e-9 && Math.abs(gapNewer) >= MIN_DIFF - 1e-9 && Math.sign(gapOlder) !== Math.sign(gapNewer);
         return {
-            key: f.key, text: f.text, time: f.time === true, older, newer, all, tested, held,
+            key: f.key, text: f.text, time: f.time === true, older, newer, all, tested, held, newerEnough, split, gapOlder,
             more: tested ? rateOf(all.incidents) > rateOf(all.normal) : null,
             p: tested ? fisher(all.incidents.yes, all.incidents.no, all.normal.yes, all.normal.no) : null
         };
@@ -351,12 +355,32 @@ function investigate(family, data, options = {}) {
     for (const f of factors) {
         f.pass = f.held && f.p < ALPHA / tests;
         f.guard = f.pass && !f.time ? timeGuard(f.key, f.more, incidentRows, normalRows) : null;
-        // a time of day is context, and a condition that only follows the time of day explains nothing
-        f.finding = f.pass && !f.time && f.guard.result !== 'follows-time';
+        // a time of day is context and gets no grade; only a "sufficient" condition is a finding
+        Object.assign(f, f.time ? { grade: null, gradeWhy: null } : gradeOf(f, tests));
+        f.finding = f.grade === 'sufficient';
+        delete f.gapOlder;
     }
     factors.sort((a, b) => Number(b.finding) - Number(a.finding) || Number(b.pass) - Number(a.pass) || (a.p === null ? 2 : a.p) - (b.p === null ? 2 : b.p));
-    return { ...base, state: factors.some((f) => f.finding) ? 'findings' : 'no-cause-found', splitAt, limits, tests, factors };
+    return { ...base, state: stateOf(factors), splitAt, limits, tests, factors };
 }
+
+// One grade per condition (not for a time of day). Only "sufficient" may be offered as a possible cause.
+// insufficient: too few counts to tell. preliminary: it looks like a pattern but one check is still missing.
+// conflicting: the two parts of the history disagree, or it only follows the time of day. no-relationship: checked, no pattern.
+function gradeOf(f, tests) {
+    if (!f.tested) return { grade: 'insufficient', gradeWhy: 'not-tested' };
+    if (!f.newerEnough) {
+        const olderStrong = Math.abs(f.gapOlder) >= MIN_DIFF - 1e-9 && f.p < ALPHA / tests;
+        return { grade: olderStrong ? 'preliminary' : 'insufficient', gradeWhy: 'newer-small' };
+    }
+    if (f.split) return { grade: 'conflicting', gradeWhy: 'parts' };
+    if (!f.pass) return { grade: 'no-relationship', gradeWhy: null };
+    if (f.guard.result === 'follows-time') return { grade: 'conflicting', gradeWhy: 'time' };
+    if (f.guard.result === 'not-checked') return { grade: 'preliminary', gradeWhy: 'time-not-checked' };
+    return { grade: 'sufficient', gradeWhy: null };
+}
+
+const stateOf = (factors) => (factors.some((f) => f.finding) ? 'findings' : 'no-cause-found');
 
 // What was measured at one moment, so the report shows the reading behind each yes or no. It never changes a count.
 // The engine can open an incident a second or two before the health round of the same wake-up is stored; that round
@@ -394,6 +418,14 @@ function detailsAt(ms, family, data, limits) {
     return out;
 }
 
+// A control that failed, or could not be made, leaves no condition trusted enough to be a finding: each one that was
+// "sufficient" becomes "preliminary" and says why
+function demoted(factors, control) {
+    if (control && control.trusted === true) return factors;
+    const why = control && control.trusted === false ? 'control' : 'control-not-made';
+    return factors.map((f) => (f.finding ? { ...f, grade: 'preliminary', gradeWhy: why, finding: false } : f));
+}
+
 // The investigation of one incident: its family's result, and for each condition whether it was there at this incident.
 // A condition that passed and was there supports the finding; one that passed and was missing here speaks against it.
 function reportFor(incident, data) {
@@ -408,10 +440,11 @@ function reportFor(incident, data) {
     const details = detailsAt(at, family, data, found.limits);
     if (found.state === 'not-enough-history') return { ...found, at, inHistory, falseAlarm, details, control: null, supporting: [], against: [], notRecorded: [] };
     const here = conditionsAt(at, family, data, found.limits);
-    const factors = found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] }));
+    const control = controlFor(family, data);
+    const factors = demoted(found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] })), control);
     const passed = factors.filter((f) => f.finding);
     return {
-        ...found, at, inHistory, falseAlarm, details, factors, control: controlFor(family, data),
+        ...found, state: stateOf(factors), at, inHistory, falseAlarm, details, factors, control,
         supporting: passed.filter((f) => f.here !== null && f.here === f.more).map((f) => f.key),
         against: passed.filter((f) => f.here !== null && f.here !== f.more).map((f) => f.key),
         notRecorded: passed.filter((f) => f.here === null).map((f) => f.key)
@@ -476,6 +509,6 @@ function controlFor(family, data) {
 module.exports = {
     auditKind, CONTROL_REPEATS, CONTROL_SEED,
     familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control,
-    timeGuard, FACTORS, MIN_EPISODES, MIN_NORMAL, EPISODE_GAP_MS, BEFORE_MS, CLEAR_MS
+    timeGuard, gradeOf, demoted, FACTORS, MIN_EPISODES, MIN_NORMAL, MIN_NEWER, EPISODE_GAP_MS, BEFORE_MS, CLEAR_MS
 };
 // <Jun Kai end>

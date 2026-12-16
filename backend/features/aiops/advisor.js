@@ -64,7 +64,11 @@ function historyOf(report) {
     // only a condition seen more often before these incidents that was there at this one too may be a possible cause.
     // A less often one, one that was missing here and one not recorded here are only counted
     const found = (Array.isArray(report.factors) ? report.factors : []).filter((f) => f && f.finding);
-    const fits = found.filter((f) => f.more !== false && f.here === true);
+    // a control that failed or could not be made leaves no pattern to offer (reportFor already demotes them; this
+    // keeps a report from anywhere else to the same rule)
+    const c = report.control;
+    const distrusted = Boolean(c) && c.trusted !== true;
+    const fits = distrusted ? [] : found.filter((f) => f.more !== false && f.here === true);
     // the checks behind each pattern go along too, so the model can tell a strong pattern from a weak one
     const partOf = (p) => ({ beforeIncidents: share(p && p.incidents), atNormalMoments: share(p && p.normal) });
     out.patterns = fits.slice(0, MAX.causes).map((f) => ({
@@ -80,7 +84,6 @@ function historyOf(report) {
     }));
     out.otherPatterns = found.length - fits.length;
     if (typeof report.tests === 'number') out.conditionsCompared = report.tests;
-    const c = report.control;
     if (c && typeof c.ran === 'number') out.control = { shuffledRuns: c.ran, runsThatFoundAPattern: c.runsWithAPass, trusted: c.trusted };
     return out;
 }
@@ -96,9 +99,9 @@ const HISTORY_RULES = [
     'Each pattern also carries its checks: olderPart and newerPart are the same two counts in each half of the history,',
     'chance is how likely a split this uneven is by luck (smaller is stronger; it already passed a limit made stricter for',
     'conditionsCompared conditions), and timeOfDayCheck "holds" means it still shows inside each part of the day with',
-    'enough history, "not-checked" that there was too little history to tell. history.control is the same counting on',
-    'random moments: when trusted is false, say the pattern may be chance. Use these checks only to say how strong a',
-    'pattern is, never to add a cause, and copy numbers exactly.'
+    'enough history ("not-checked" means that check is missing, so call the pattern weak). history.control is the same',
+    'counting on random moments; patterns are only sent when it passed. Conditions that only look like a pattern so far',
+    'are never sent. Use these checks only to say how strong a pattern is, never to add a cause, and copy numbers exactly.'
 ];
 
 // What the model is told: who it helps, the answer shape, the step list, and the incident as JSON. Only the

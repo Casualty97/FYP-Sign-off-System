@@ -82,10 +82,27 @@ const maintenanceInvestigation = (() => {
     function controlLine(c) {
         if (!c || !Number(c.repeats)) return '';
         const start = 'Control: the same checks were run on ' + c.repeats + ' copies of this history with the incidents moved to random moments (seed ' + c.seed;
-        if (!Number(c.ran)) return start + '), but none of the copies had enough normal moments to be checked, so the control could not be made.';
+        if (!Number(c.ran)) return start + '), but none of the copies had enough normal moments to be checked, so the control could not be made and no condition is counted as a pattern.';
         return start + ', so the same history always gives the same answer). A condition still passed in ' + c.runsWithAPass + ' of the ' +
             (c.ran === c.repeats ? String(c.ran) : c.ran + ' copies that had enough normal moments to be checked') + '. ' +
-            (c.trusted ? 'That is no more often than chance allows.' : 'That is more often than chance allows, so treat the patterns above with care.');
+            (c.trusted ? 'That is no more often than chance allows.' : 'That is more often than chance allows, so no condition is counted as a pattern.');
+    }
+
+    // why a condition is only preliminary, and what would change that; the counts come from the server
+    function stillMissing(f) {
+        const why = f.gradeWhy;
+        if (why === 'newer-small') {
+            const n = (Number(f.newer && f.newer.incidents && f.newer.incidents.yes) || 0) + (Number(f.newer && f.newer.incidents && f.newer.incidents.no) || 0);
+            const m = (Number(f.newer && f.newer.normal && f.newer.normal.yes) || 0) + (Number(f.newer && f.newer.normal && f.newer.normal.no) || 0);
+            const short = [];
+            if (n < 4) short.push(plural(n, 'incident') + ' with a recorded value (it needs 4)');
+            if (m < 30) short.push(plural(m, 'normal moment') + ' with a recorded value (it needs 30)');
+            return 'The newer part of the history has only ' + (short.join(' and ') || 'too few counts') + ', so it cannot yet show whether the difference holds. More incidents of this kind will settle it.';
+        }
+        if (why === 'time-not-checked') return 'No part of the day had enough incidents and normal moments to check whether it only follows the time of day. More incidents of this kind will let that check run.';
+        if (why === 'control') return 'The control found patterns on random moments too often, so this one is not trusted. It is counted again each time the history is read.';
+        if (why === 'control-not-made') return 'The control could not be made, so this one is not trusted yet.';
+        return '';
     }
 
     // ctx: { test, openedAt (ms), clock(ms) -> "2:05 pm", day(ms) -> "5 Dec" }
@@ -93,7 +110,7 @@ const maintenanceInvestigation = (() => {
         if (ctx.test) return null;
         if (!inv) return { state: 'unread', lead: 'The history could not be read, so this incident cannot be compared with earlier ones.' };
         const { clock, day } = ctx;
-        const out = { state: inv.state, lead: '', findings: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
+        const out = { state: inv.state, lead: '', findings: [], preliminary: [], conflicting: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
         if (inv.falseAlarm) out.notes.push('An admin marked this incident as a false alarm, so it is not one of the incidents counted.');
         else if (!inv.inHistory) out.notes.push('This incident opened before the stored history began, so it is not one of the incidents counted.');
         else if (Number.isFinite(inv.at) && Number.isFinite(ctx.openedAt) && Math.abs(inv.at - ctx.openedAt) > 60000) {
@@ -133,6 +150,20 @@ const maintenanceInvestigation = (() => {
                 look: LOOK[f.key] || ''
             });
         }
+        // seen, but one check is still missing: never offered as a pattern, and each line says what would change that
+        for (const f of conditions.filter((x) => x.grade === 'preliminary')) {
+            out.preliminary.push({
+                key: f.key,
+                title: f.text,
+                text: 'Seen ' + often(f) + ' before incidents of this kind than at normal moments: ' + counts(f.all) + '.',
+                halves: 'Older part of the history: ' + counts(f.older) + '. Newer part: ' + counts(f.newer) + '.',
+                missing: stillMissing(f)
+            });
+        }
+        for (const f of conditions.filter((x) => x.grade === 'conflicting' && x.gradeWhy === 'parts')) {
+            out.conflicting.push('The older and the newer part of the history disagree about ' + lower(f.text).replace(/\.$/, '') + ': older part ' + counts(f.older) +
+                ', newer part ' + counts(f.newer) + '. It is not counted as a pattern.');
+        }
         for (const f of factors.filter((x) => x.pass && x.guard && x.guard.result === 'follows-time')) {
             const usable = usableParts(f);
             const failed = usable.filter((b) => !b.holds).length;
@@ -142,11 +173,19 @@ const maintenanceInvestigation = (() => {
         const checked = conditions.filter((f) => f.tested);
         if (inv.state === 'no-cause-found') {
             // held: the same difference in both parts of the history, then stopped by the chance test or the time of day check
-            const later = checked.filter((f) => f.held && !f.finding).length;
+            const later = checked.filter((f) => f.held && !f.finding && f.grade !== 'preliminary' && f.gradeWhy !== 'parts').length;
+            const seen = out.preliminary.length;
+            const control = inv.control || {};
+            const distrusted = factors.some((f) => f.gradeWhy === 'control' || f.gradeWhy === 'control-not-made');
             out.lead = !checked.length ? 'No pattern found in the history: no condition was recorded often enough in both the older and the newer part of the history to be checked.'
-                : 'No pattern found in the history: none of the ' + plural(checked.length, 'condition') + ' checked passed every check.' +
-                (later ?' ' + plural(later, 'condition') + ' showed the same difference in both the older and the newer part of the history, but did not pass a later check.' : '');
-            out.tested = conditions.filter((f) => f.tested && !(f.pass && f.guard && f.guard.result === 'follows-time')).map((f) => ({ text: f.text, counts: counts(f.all) }));
+                : distrusted ? 'No pattern can be trusted in this history: ' + (control.trusted === false ? 'the counting did not pass its own control check, which found patterns on random moments too often.'
+                    : 'the control check of the counting could not be made.') + ' The conditions below were seen, but they are not counted as patterns.'
+                    : 'No pattern found in the history: none of the ' + plural(checked.length, 'condition') + ' checked passed every check.' +
+                    (seen ? ' ' + plural(seen, 'condition') + (seen === 1 ? ' looks' : ' look') + ' like a pattern, but the evidence is still preliminary.' : '') +
+                    (later ? ' ' + plural(later, 'condition') + ' showed the same difference in both the older and the newer part of the history, but did not pass a later check.' : '');
+            // the ones listed above (preliminary, the two parts disagree, only the time of day) are not repeated here
+            out.tested = conditions.filter((f) => f.tested && !(f.pass && f.guard && f.guard.result === 'follows-time') && f.grade !== 'preliminary' && f.gradeWhy !== 'parts')
+                .map((f) => ({ text: f.text, counts: counts(f.all) }));
         } else {
             const supporting = out.findings.filter((f) => f.here === 'yes').length;
             const against = out.findings.filter((f) => f.here === 'no').length;

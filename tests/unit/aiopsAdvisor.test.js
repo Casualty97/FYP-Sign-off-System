@@ -294,7 +294,13 @@ test('the history check keeps only the patterns seen more often that were there 
     assert.deepEqual([bare.patterns[0].olderPart, bare.patterns[0].chance, bare.patterns[0].timeOfDayCheck], [{ beforeIncidents: 'not counted', atNormalMoments: 'not counted' }, null, 'not-checked']);
     assert.equal(bare.control, undefined);
     assert.equal(bare.conditionsCompared, undefined);
-    const thin = advisor.historyOf({ state: 'not-enough-history', episodes: 3, normal: 40, need: { episodes: 8, normal: 30 } });
+    // a control that failed or could not be made sends no pattern, even from a report that still marks one as found
+    for (const trusted of [false, null]) {
+        const h = advisor.historyOf({ ...REPORT, control: { ...REPORT.control, trusted } });
+        assert.deepEqual(h.patterns, [], 'trusted ' + trusted);
+        assert.equal(h.control.trusted, trusted);
+    }
+    const thin =advisor.historyOf({ state: 'not-enough-history', episodes: 3, normal: 40, need: { episodes: 8, normal: 30 } });
     assert.equal(thin.patterns, undefined);
     assert.match(thin.note, /needs 8 incidents and 30 normal moments/);
     assert.deepEqual(advisor.historyOf({ state: 'no-cause-found', episodes: 20, normal: 900, factors: [] }).patterns, []);
