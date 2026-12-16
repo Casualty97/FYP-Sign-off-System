@@ -13,7 +13,8 @@ everything from a web page. Built by the AY2025/26 FYP team; enhanced by the cur
 | Admin | any browser | `https://<pc-ip>:3000/admin` (seeded login: `systemadmin`, change it and add its email on Users, so "Forgot password?" can reset it) |
 
 MySQL 8.4 runs on the PC (port 3306 for a development copy, 3307 for a kiosk installed from the offline package).
-Ollama is optional: the Incidents advisor and three Feedback Reports modes use it. The AI Settings page switches the
+Ollama is optional: the Incidents advisor and three Feedback Reports modes use it. A new install starts with every AI
+feature off. The AI Settings page switches the
 local AI models (Ollama and the pledge sentiment model) on or off for the whole app.
 
 ## Install the kiosk (offline package)
