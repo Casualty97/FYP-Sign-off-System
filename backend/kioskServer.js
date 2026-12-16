@@ -97,6 +97,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '.env'), quiet:
 require('./core/log').setupLogging(); // request chatter only with LOG_LEVEL=debug
 require('./core/log').captureEvents('kiosk'); // warnings and errors also go to logs/app-events-kiosk.jsonl for the anomaly detection
 require('./core/sessionSecret').ensure(); // the same secret as server.js (backend/data/session-secret when .env has none)
+require('./core/keyCheck').warnAtStart(); // this server saves the visitor emails, so a wrong key matters here first
 // <Jun Kai end>
 const express = require('express');
 const http = require('http');
