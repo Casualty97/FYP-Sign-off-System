@@ -47,7 +47,7 @@ The runs of the last 24 hours stay in memory, and a restart starts that history 
 
 Since migration 018 the row also keeps each step's time and reason in the column step_detail, so a past check can say why a step passed or failed. A mail address or a database login in a reason (anything with an @ in it) is saved as "(address)", and a reason is cut to 120 characters. A database that has not had migration 018 yet saves the check without its reasons instead of not at all.
 
-With every health round of the AIOps recorder (once a minute by default) the server also saves one snapshot in the table maintenance_snapshots (backend/features/maintenance/snapshots.js), so the live twin's playback can later show what it could not show before:
+With every health round of the AIOps recorder (every 5 minutes by default, the setting healthEverySeconds) the server also saves one snapshot in the table maintenance_snapshots (backend/features/maintenance/snapshots.js), so the live twin's playback can later show what it could not show before:
 - the tablets: how many were online and known, and for at most 20 of them the name, online or not, the last heartbeat, the battery level and whether it was charging. The device id, network address, browser and page of a tablet are not saved.
 - whether the kiosk was meant to be open (from the operating hours, or a Close kiosk by an admin), the policy that closed it, or "admin", and when it opens again
 - the tree the wall screens were set to show (2D or 3D) and, for each wall screen, when it started being watched and when it last loaded the leaves
