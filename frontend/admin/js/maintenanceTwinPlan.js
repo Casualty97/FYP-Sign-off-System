@@ -124,6 +124,8 @@ const maintenanceTwinPlan = (() => {
         // the readings stay normal and it closes itself, and the screens work again in that time.
         const running = !!checks.kiosk && (checks.kiosk.status === 'ok' || checks.kiosk.status === 'warn');
         const kioskBad = kiosk.s === 'bad' && !running;
+        // the screens the kiosk server serves, from the lines of the one table (maintenanceDependencies.js)
+        const lost = new Set(kioskBad ? maintenanceDependencies.unwatchedUsers('kiosk') : []);
         const parts = Object.assign(stands(checks.tablets, closed, closedText(n.kiosk)), {
             admin: admin(n.admin, Array.isArray(chips) ? chips : [], failed),
             kiosk,
@@ -132,8 +134,8 @@ const maintenanceTwinPlan = (() => {
             archive: part(n.archive),
             email: part(n.email),
             // both screens come from the kiosk server, so they cannot load while it is down
-            pledge: kioskBad ? { s: 'warn', sub: 'Kiosk server down' } : part(n.pledge),
-            tree: wall(n.tree, walls, display, wallsLoaded, now, kioskBad)
+            pledge: lost.has('pledge') ? { s: 'warn', sub: 'Kiosk server down' } : part(n.pledge),
+            tree: wall(n.tree, walls, display, wallsLoaded, now, lost.has('tree'))
         });
         return { parts, cut: kioskBad };
     }

@@ -10,6 +10,8 @@ const vm = require('node:vm');
 
 const usual = require('../../backend/features/trace/usualTimes');
 const page = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTwinPlan.js'), 'utf8');
+// the page loads the one table of parts and steps before these scripts (admin.html)
+globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const plan = vm.runInThisContext(`${page}\nmaintenanceTwinPlan;`, { filename: 'maintenanceTwinPlan.js' });
 
 // a saved submission with these step times

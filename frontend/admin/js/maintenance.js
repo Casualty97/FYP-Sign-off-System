@@ -5,7 +5,7 @@
 // on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
     tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. Step 1 starts here, the way a visitor starts.' },
-    // the steps of each box come from the one table in maintenanceVerdict.js (PART). The start screen comes from the
+    // the steps of each box come from the one table of parts and steps (maintenanceDependencies.js). The start screen comes from the
     // admin server, so it sits on the path row; the kiosk server only feeds the walls and sits above it
     admin: { name: 'Admin server', icon: 'server', col: 'k', row: 1, steps: maintenanceVerdict.stepsFor('admin'), about: 'Serves the tablets and these admin pages, and keeps every fault the kiosk finds and what was done about it.' },
     ai: { name: 'Local AI', icon: 'brain', col: 'd', row: 0, about: 'Runs on the server PC and gives the AI adviser its suggestions. It needs no internet.' },
@@ -19,9 +19,10 @@ const MT_NODES = {
 };
 const MT_COLS = { a: ['tablets'], k: ['kiosk', 'admin', 'pc'], d: ['ai', 'database', 'archive'], o: ['email', 'tree', 'pledge'] };
 const MT_ROWS = [['kiosk', 'ai', 'email'], ['tablets', 'admin', 'database', 'tree'], ['pc', 'archive', 'pledge']];
-const MT_EDGES = ['kt', 'ia', 'ae', 'dp', 'da', 'ta', 'ad', 'dt'];
+// the lines between the boxes come from the same table, in the order they are painted
+const MT_EDGES = maintenanceDependencies.drawnEdges();
 // the line each step travels, to the box the step tries: a line is dashed when every step on it could not be checked
-const MT_EDGE_STEPS = { ta: maintenanceVerdict.stepsFor('admin'), ad: maintenanceVerdict.stepsFor('database'), ae: maintenanceVerdict.stepsFor('email') };
+const MT_EDGE_STEPS = Object.fromEntries(maintenanceDependencies.EDGES.filter((e) => e.path).map((e) => [e.key, maintenanceDependencies.edgeSteps(e.key)]));
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 

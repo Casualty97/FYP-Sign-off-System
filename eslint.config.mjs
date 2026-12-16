@@ -67,6 +67,12 @@ export default [
     files: ['frontend/admin/js/twin/*.js'],
     languageOptions: { sourceType: 'module', ecmaVersion: 2024 },
   },
+  // The admin page also loads the one table of the kiosk's parts and steps, which lives with the path check in the
+  // backend (backend/features/maintenance/dependencies.js) and comes to the page from its own route in server.js.
+  {
+    files: ['frontend/admin/js/*.js'],
+    languageOptions: { globals: { maintenanceDependencies: 'readonly' } },
+  },
   // <Jun Kai end>
   {
     files: ['frontend/feedback/js/*.js'],

@@ -9,6 +9,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+// the page loads the one table of parts and steps before these scripts (admin.html)
+globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const mv = vm.runInThisContext(`${read('maintenanceVerdict.js')}\nmaintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
 const plan = vm.runInThisContext(`${read('maintenanceTwinPlan.js')}\nmaintenanceTwinPlan;`, { filename: 'maintenanceTwinPlan.js' });
 

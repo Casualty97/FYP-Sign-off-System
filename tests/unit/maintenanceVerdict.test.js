@@ -9,6 +9,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceVerdict.js'), 'utf8');
+// the page loads the one table of parts and steps before these scripts (admin.html)
+globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const mv = vm.runInThisContext(`${SCRIPT}\nmaintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
 
 const NOW = Date.parse('2026-12-05T06:00:00Z');
@@ -410,7 +412,7 @@ test('one table says which box each step belongs to', () => {
 test('the incident panel sends each step to the same box as the table', () => {
     // the panel script binds itself to the page only when the page parts are there, so it loads here with none
     const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
-    const ctx = vm.createContext({ document: { getElementById: () => null } });
+    const ctx = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies });
     vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     const { miPartOf } = vm.runInContext(`${read('maintenanceIncidents.js')}\n({ miPartOf });`, ctx, { filename: 'maintenanceIncidents.js' });
     assert.equal(miPartOf({ detector: 'path', kind: 'fault', subject: 'start' }), 'admin');
@@ -488,7 +490,7 @@ test('after a kiosk fix: the words name what was checked and the level of 5 it r
 
 test('the incident file names the level the checks after a fix reached, in its header line and under "How it ended"', () => {
     const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
-    const ctx = vm.createContext({ document: { getElementById: () => null } });
+    const ctx = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies });
     vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     // the page's own escaper, from analysis.js
     const escaper = read('analysis.js').match(/function escapeHtml\(text\) \{[^}]*\}/)[0];
