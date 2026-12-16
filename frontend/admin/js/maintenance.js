@@ -243,6 +243,8 @@ function mtPaint() {
     Object.keys(MT_NODES).forEach((id) => {
         const n = nodes[id], el = E.node[id];
         if (el.dataset.s !== n.s) el.dataset.s = n.s;
+        // expected or unknown: a box no check watches, drawn apart from one a check saw
+        if (n.k) el.dataset.k = n.k; else delete el.dataset.k;
         el.classList.toggle('is-busy', mt.checking && !!MT_NODES[id].steps);
         if (id === 'pc') { el.title = (n.title ? 'Disk: ' + n.title + '. ' : '') + 'Click to see the server PC.'; return; }
         if (E.line[id].textContent !== n.line) E.line[id].textContent = n.line;

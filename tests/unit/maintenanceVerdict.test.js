@@ -199,6 +199,36 @@ test('the boxes: steps from the run, the rest from System Health, database users
     assert.ok(Object.values(empty).every((x) => x.s === 'idle'), JSON.stringify(empty));
 });
 
+test('the boxes no check watches are expected from what they need, else not watched, and never green', () => {
+    const dbDown = withStep('db', { state: 'down', ms: null, summary: 'The database did not answer' });
+    const kiosk = (status) => [{ key: 'kiosk', status, summary: 'x' }];
+    // the database down: all three expected, each saying it was not seen
+    const bad = mv.nodes(overview({ state: 'down', steps: dbDown }), kiosk('ok'));
+    assert.deepEqual([bad.tree.k, bad.tree.line], ['expected', 'Leaves cannot load']);
+    assert.equal(bad.tree.title, 'Expected, not seen: no check watches the tree wall itself, and the database it needs is down.');
+    assert.deepEqual([bad.archive.k, bad.archive.line, bad.pledge.line], ['expected', 'Cannot open', 'Pledges cannot load']);
+    // the kiosk server down: the tree and the pledgeboard need it, the archive does not
+    const kd = mv.nodes(overview(), kiosk('down'));
+    assert.deepEqual([kd.tree.s, kd.tree.k, kd.pledge.k, kd.archive.k], ['warn', 'expected', 'expected', 'unknown']);
+    assert.match(kd.tree.title, /the kiosk server it needs is down\.$/);
+    // both down: both named, nearest first
+    const both = mv.nodes(overview({ state: 'down', steps: dbDown }), kiosk('down'));
+    assert.match(both.tree.title, /the kiosk server and the database it needs are down\.$/);
+    // everything it needs seen working still is not proof: idle, never ok
+    const fine = mv.nodes(overview(), kiosk('ok'));
+    assert.deepEqual([fine.tree.s, fine.tree.k, fine.tree.line], ['idle', 'unknown', 'Not watched']);
+    assert.equal(fine.tree.title, 'It shows the leaves. No check watches it. What it needs, the kiosk server and the database, are working, but that does not show the tree wall works.');
+    // a run too old to trust (state unknown) and a stale kiosk check count as not seen
+    const old = mv.nodes(Object.assign(overview({ state: 'unknown', steps: dbDown }), { kioskServer: { stale: true } }), kiosk('down'));
+    assert.deepEqual([old.tree.k, old.archive.k, old.pledge.k], ['unknown', 'unknown', 'unknown']);
+    assert.match(old.tree.title, /Nothing it needs was seen down/);
+    // an open "Kiosk server down" fault with no fresh running check still counts as down
+    const open = mv.nodes(Object.assign(overview(), { kioskDown: { id: 7 } }), null);
+    assert.deepEqual([open.tree.k, open.archive.k], ['expected', 'unknown']);
+    // but a fresh check that finds it running again wins over the open fault
+    assert.equal(mv.nodes(Object.assign(overview(), { kioskDown: { id: 7 } }), kiosk('ok')).tree.k, 'unknown');
+});
+
 test('the total and the caption', () => {
     assert.deepEqual(mv.total(overview()), { s: 'ok', b: '200 ms', small: 'steps 1 to 3' });
     assert.deepEqual(mv.total(overview(), true), { s: 'busy', b: 'Checking', small: 'now' });
