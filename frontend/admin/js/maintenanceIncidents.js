@@ -344,6 +344,22 @@ function miFlagHtml(inc) {
     return '<div class="mt-flag"><span><b>Flagged:</b> ' + miT(miFlag(inc)) + '</span>' + again + '</div>';
 }
 
+// Another open incident on a part this incident's part cannot work without (the required lines of the one table,
+// maintenanceDependencies.providers). Only a hint to look there first: both stay open and keep their own tone
+const miReal = (i) => !!i && !i.test && i.detector !== 'test' && i.verdict !== 'false-alarm';
+function miLinkedHtml(inc) {
+    if (miDone(inc) || !miReal(inc)) return '';
+    const part = miPartOf(inc);
+    if (!part) return '';
+    const needs = maintenanceDependencies.providers(part);
+    const linked = miOpen().filter((i) => i !== inc && miReal(i) && needs.includes(miPartOf(i)));
+    if (!linked.length) return '';
+    const name = (p) => maintenanceDependencies.PARTS[p].name.toLowerCase();
+    return '<p class="mt-soft"><b>May be caused by:</b> ' + linked.map((i) => '<button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(i.id) + '">' +
+        miT(miNoStop(i.title || 'Incident #' + i.id)) + '</button>').join(', ') + '. The ' + miEsc(name(part)) + ' cannot work without the ' +
+        miEsc(needs.filter((p) => linked.some((i) => miPartOf(i) === p)).map(name).join(' or the ')) + ', so look there first. This closes no incident.</p>';
+}
+
 function miCauseHtml(cause) {
     const low = cause.likelihood === 'low';
     return '<div class="mt-cause"><span class="mt-likely' + (low ? ' is-low' : '') + '">' + (INCIDENT_LIKELY[cause.likelihood] || 'Possible') + '</span><span>' + miT(cause.cause) + '</span></div>';
@@ -489,7 +505,7 @@ function miFaultView(fault) {
     const step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     miText(P.sub, (step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path. ' : '') +
         (done ? 'Closed ' + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
-    miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + '</section>');
+    miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + '</section>');
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
@@ -502,16 +518,20 @@ function miPartView(fault) {
     const node = maintenanceVerdict.nodes(o, mt.health)[id] || { s: 'idle', line: '', title: '' };
     const flagged = node.s === 'fail' || node.s === 'warn';
     const about = N.about || (N.steps || []).map((k) => maintenanceVerdict.ABOUT[k]).filter(Boolean).join(' ');
-    fault.dataset.tone = node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : 'green';
+    // expected or unknown: no check watches this box, so the panel never says it works (k from maintenanceVerdict.nodes)
+    const unwatched = node.k === 'expected' || node.k === 'unknown';
+    fault.dataset.tone = node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : node.s === 'ok' ? 'green' : 'grey';
     fault.classList.remove('is-failed');
-    miSet(P.tag, '<i></i>' + (flagged ? 'Flagged' : 'Nothing flagged'));
+    miSet(P.tag, '<i></i>' + (node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not watched' : flagged ? 'Flagged' : 'Nothing flagged'));
     miText(P.title, N.name);
-    miText(P.sub, o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '');
+    miText(P.sub, !unwatched && o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '');
     const again = '<button type="button" class="mt-btn" data-act="again"' + (mt.checking ? ' disabled>Checking' : '>Check again') + '</button>';
     const said = [id === 'pc' ? 'disk' : miLower(String(node.line || '')), miLower(miNoStop(node.title))].filter(Boolean).join(', ');
-    const flag = flagged
-        ? '<span><b>Flagged:</b> ' + miEsc(said || 'its check needs a look') + '</span>'
-        : '<span><b>Nothing flagged.</b> ' + (id === 'pc' ? 'The disk is normal.' : 'It works as usual.') + '</span>';
+    const flag = unwatched
+        ? '<span><b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not watched.') + '</b> ' + miEsc(node.title) + '</span>'
+        : flagged
+            ? '<span><b>Flagged:</b> ' + miEsc(said || 'its check needs a look') + '</span>'
+            : '<span><b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'It works as usual.') : miEsc(node.line ? node.line + '.' : 'Not checked.')) + '</span>';
     const since = Date.now() - 7 * MI_DAY;
     const last = incidentsList.filter((i) => miDone(i) && miPartOf(i) === id && (miMs(i.resolved_at) || 0) >= since)
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
