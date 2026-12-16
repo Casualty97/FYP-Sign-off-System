@@ -10754,6 +10754,10 @@ html[data-theme="dark"] .mt-twin {
 .mt-out-tog svg { flex: 0 0 auto; color: var(--wg-soft); transition: transform 0.2s ease-out; }
 .mt-out-tog[aria-expanded="true"] svg { transform: rotate(180deg); }
 .mt-out-more { padding: 0 6px 4px 36px; }
+/* the maintenance window row: the 1, 2 or 4 hour choice, its paragraphs and the fill button */
+.mt-win-h { margin: 2px 0 6px; }
+.mt-out-more .mt-why + .mt-why { margin-top: 6px; }
+.mt-win-fill { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 @media (max-width: 520px) {
     /* a phone: Predicted and Done by itself each take the full width, one above the other */
     .mt-side > .mt-ahead, .mt-side > .mt-feed { grid-column: 1 / -1; }

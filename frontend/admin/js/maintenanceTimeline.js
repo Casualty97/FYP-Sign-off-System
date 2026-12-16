@@ -422,6 +422,7 @@ function mtPaintAhead(o) {
     }
     const d = o.disk, learning = !!d && d.state === 'learning';
     const say = learning ? 'needs ' + mtlDays(mtlNum(d.readyDays) || 6) + ' of readings' : 'looks ' + mtlDays(mtlNum(d && d.aheadDays) || 14) + ' ahead';
+    mtlWinLoad(false);
     const html = `<div class="mt-ahead-top"><h3>Predicted</h3><span>${say}</span></div>` + mtlPred(d, Date.now()) + mtlOutlook(o.outlook);
     if (miSet(box, html) || box.hidden) {
         box.hidden = false;
@@ -482,8 +483,8 @@ const mtlOpenRows = new Set();
 // nothing while the outlook could not be read (null) or the server has none (undefined), so no made-up number shows.
 // One short row per forecast keeps the "Done by itself" list beside it in view; a click on a row shows its reasons.
 function mtlOutlook(a) {
-    if (!a || typeof a !== 'object') return '';
-    const rows = [mtlSignoff(a.signoff), mtlVisitors(a.visitors), mtlService(a.service)].filter(Boolean);
+    const got = !!a && typeof a === 'object';
+    const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow()].filter(Boolean);
     if (!rows.length) return '';
     return '<article class="mt-card mt-pred mt-out" data-k="outlook">' + rows.map((r) => {
         const open = mtlOpenRows.has(r.k);
@@ -494,6 +495,8 @@ function mtlOutlook(a) {
 }
 
 function mtlOutToggle(event) {
+    const act = event.target.closest('[data-act^="win-"]');
+    if (act) { mtlWinAct(act); return; }
     const tog = event.target.closest('.mt-out-tog');
     if (!tog) return;
     const k = tog.dataset.act.slice('outlook-'.length);
@@ -575,5 +578,104 @@ function mtlService(s) {
     }).join('');
     const lead = forecast ? '' : ' This is the usual range, not a forecast.';
     return row(`${forecast ? 'usually' : 'usual range'} under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${lead}${replay}</p>`);
+}
+
+// The maintenance window (GET /api/admin/maintenance/windows, windows.js): a time the Operating Hours already keep the
+// kiosk closed, and the open time with the fewest recorded sign offs. It only recommends. The fill button opens the
+// normal New policy form on Operating Hours with a dated Stop policy, and nothing changes until the admin saves it.
+const mtlWin = { hours: 2, data: null, at: 0, busy: false, failed: false };
+const MTL_WIN_MS = 5 * 60 * 1000;
+
+async function mtlWinLoad(force) {
+    if (mtlWin.busy || (!force && Date.now() - mtlWin.at < MTL_WIN_MS)) return;
+    mtlWin.busy = true;
+    mtlWin.at = Date.now();
+    const hours = mtlWin.hours;
+    try {
+        const data = await incidentsFetch('/api/admin/maintenance/windows?hours=' + hours);
+        mtlWin.data = data.windows || null;
+        mtlWin.failed = false;
+    } catch (err) {
+        if (err.status === 401) return;
+        mtlWin.failed = true;
+        mtlWin.at = Date.now() - MTL_WIN_MS + 30000; // asks again in 30 seconds
+    } finally {
+        mtlWin.busy = false;
+    }
+    if (hours !== mtlWin.hours) { mtlWinLoad(true); return; } // the admin picked another length meanwhile
+    if (mtl.o) mtPaintAhead(mtl.o);
+}
+
+function mtlClock(ms) {
+    const d = new Date(ms), h = d.getHours(), m = d.getMinutes();
+    return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+function mtlWindow() {
+    const row = (value, more) => ({ k: 'window', icon: 'calendar', name: 'Maintenance window', value, more });
+    const pick = '<div class="mt-view mt-win-h" role="group" aria-label="Length of the window">' +
+        [1, 2, 4].map((h) => `<button type="button" data-act="win-h" data-h="${h}" aria-pressed="${mtlWin.hours === h}">${h} ${h === 1 ? 'hour' : 'hours'}</button>`).join('') + '</div>';
+    const w = mtlWin.data;
+    if (!w || mtlNum(w.hours) !== mtlWin.hours) {
+        return mtlWin.failed ? row('could not be read', pick + '<p class="mt-why">The recommendation could not be read just now. The page asks again in a moment.</p>')
+            : row('checking', pick + '<p class="mt-why">Checking the next 7 days.</p>');
+    }
+    const at = (iso) => Date.parse(iso);
+    const span = (s) => `${mtlDay(at(s.start))}, ${mtlClock(at(s.start))} to ${mtlClock(at(s.end))}`;
+    const ck = w.checks || {};
+    const parts = [pick];
+    const c = w.closed;
+    if (c) {
+        const by = c.closedBy ? `by the policy &quot;${miEsc(c.closedBy)}&quot;` : 'because no Active policy covers that time';
+        parts.push(`<p class="mt-why"><b>Already closed: ${span(c)}.</b> The Operating Hours keep the kiosk closed to visitors then, ${by}, so no change is needed. The kiosk server and the admin page keep running.</p>`);
+    } else {
+        parts.push(`<p class="mt-why">${ck.policies === 'in-force' ? 'The Operating Hours keep the kiosk closed for this long at no time in the next 7 days.' : 'The Operating Hours do not set opening hours now, so the kiosk is never closed by them.'}</p>`);
+    }
+    const quiet = Array.isArray(w.quiet) ? w.quiet : [];
+    const usual = (s) => Math.round(mtlNum(s.score) || 0);
+    const recorded = (n) => (n ? `about ${mtlCount(n, 'sign off is', 'sign offs are')} usually recorded` : 'usually no sign off is recorded');
+    if (quiet.length) {
+        const first = quiet[0];
+        const all = Array.isArray(first.hours) ? first.hours.length : 0;
+        const open = Array.isArray(first.hours) ? first.hours.filter((h) => !h.closed).length : 0;
+        const which = open === all ? (all === 1 ? 'The kiosk is open to visitors in that hour' : all === 2 ? 'Both hours are open to visitors' : `All ${all} hours are open to visitors`)
+            : `Only ${open} of its ${all} hours ${open === 1 ? 'is' : 'are'} open to visitors, the rest are already closed`;
+        const next = quiet.length > 1 ? ` Next quietest, with the usual sign offs: ${quiet.slice(1).map((s) => `${span(s)} (${usual(s)})`).join(', ')}.` : '';
+        parts.push(`<p class="mt-why"><b>Quietest time to close: ${span(first)}.</b> ${which}. In ${open === 1 ? 'that hour' : 'those hours'} ${recorded(usual(first))}, going by past days the kiosk was open and watched by the health checks.${next}</p>`);
+        if (first.fill) {
+            parts.push('<p class="mt-why mt-win-fill"><button type="button" class="ui-btn ui-btn-secondary" data-act="win-fill">Fill a Stop policy</button> ' +
+                'Opens a new Stop policy on Operating Hours for this time. Nothing changes until you save it there.</p>');
+        }
+    } else if (ck.openState !== 'checked') {
+        parts.push('<p class="mt-why">No quiet time is ranked, because the past opening hours could not be read. A closed hour is never taken as quiet: the kiosk server keeps running while the kiosk is closed, so nobody signs off then anyway.</p>');
+    } else {
+        const ne = w.notEnough || {};
+        const need = mtlNum(ne.needDays) || 5, have = mtlNum(ne.fewestDays);
+        parts.push(`<p class="mt-why">No quiet time is ranked yet. Each open hour needs ${mtlCount(need, 'past day', 'past days')} when the kiosk was open and watched${have !== null ? `, and the hour with the fewest has ${mtlCount(have, 'day', 'days')}` : ''}. A closed hour is never taken as quiet, because nobody can sign off then.</p>`);
+    }
+    const said = [
+        ck.archive === 'checked' ? 'it avoids the automatic archive runs' : ck.archive === 'off' ? 'automatic archive is off' : 'the automatic archive runs could not be read, so check Archive yourself',
+        ck.disk === 'checked' ? (w.fullAt ? `it ends before the disk is forecast to fill (${mtlDay(at(w.fullAt))})` : 'the disk is not forecast to fill') : ck.disk === 'learning' ? 'the disk forecast is still learning, so the disk was not checked' : 'the disk forecast could not be read, so the disk was not checked'
+    ];
+    parts.push(`<p class="mt-why">Also checked: ${said.join('; ')}. Sign offs are not a count of visitors. This only recommends: nothing is scheduled.</p>`);
+    const value = c ? `closed ${mtlDay(at(c.start))}, ${mtlClock(at(c.start))}` : quiet.length ? `quiet ${mtlDay(at(quiet[0].start))}, ${mtlClock(at(quiet[0].start))}` : 'none ranked yet';
+    return row(value, parts.join(''));
+}
+
+function mtlWinAct(el) {
+    if (el.dataset.act === 'win-h') {
+        const h = Number(el.dataset.h);
+        if (![1, 2, 4].includes(h) || h === mtlWin.hours) return;
+        mtlWin.hours = h;
+        mtlWinLoad(true);
+        mtPaintAhead(mtl.o);
+        return;
+    }
+    const q = mtlWin.data && Array.isArray(mtlWin.data.quiet) ? mtlWin.data.quiet[0] : null;
+    if (el.dataset.act !== 'win-fill' || !q || !q.fill || typeof showAddScheduleModal !== 'function') return;
+    showPage('server-schedule');
+    showAddScheduleModal();
+    fillPolicyForm({ ...q.fill, is_active: true, color: policyFreeColor() });
+    updateFormFields();
 }
 // <Jun Kai end>
