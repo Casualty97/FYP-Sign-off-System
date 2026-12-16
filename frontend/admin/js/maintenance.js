@@ -739,8 +739,9 @@ function mtPlayGo(want, stop) {
         : !(p.data.journeys || []).length ? 'No feedback was recorded in this stretch'
             : n ? n + ' feedback since the moment before' + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
     const st = maintenancePlayback.stateAt(p.data, t), alarms = maintenancePlayback.alarmsSay(st.o.alarms);
-    // a moment picked on the slider chooses the incident open then, unless the chosen one is still open
-    if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id))) p.pin = st.incidents[0];
+    // a moment picked on the slider chooses the incident open then, unless the chosen one is still open in the same
+    // stretch (a reopened incident is a new stretch, with its own three stops)
+    if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
     mtPlayStopsShow(p, stop);
     P.say.textContent = (stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler

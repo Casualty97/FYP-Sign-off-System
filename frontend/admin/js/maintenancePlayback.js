@@ -53,10 +53,17 @@ const maintenancePlayback = (() => {
     }
 
     // an incident counts at t when it had opened and not yet closed. A false alarm only counts as one from the moment it
-    // was marked, so a later answer never changes how an earlier moment looked
-    function openAt(inc, t) {
-        const opened = num(inc.openedAt), closed = num(inc.closedAt);
-        return Number.isFinite(opened) && opened <= t && !(Number.isFinite(closed) && closed <= t);
+    // was marked, so a later answer never changes how an earlier moment looked.
+    // episodeAt gives the stretch it was open in at t, as { from, to } (to is null while it is still open), or null. A
+    // reopened incident has one stretch for each time it was open (spans, from its events), so the hours between a
+    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used
+    function episodeAt(inc, t) {
+        const spans = Array.isArray(inc.spans) && inc.spans.length ? inc.spans : [[inc.openedAt, inc.closedAt]];
+        for (const s of spans) {
+            const from = num(s && s[0]), to = num(s && s[1]);
+            if (Number.isFinite(from) && from <= t && !(Number.isFinite(to) && to <= t)) return { from, to: Number.isFinite(to) ? to : null };
+        }
+        return null;
     }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
@@ -74,7 +81,13 @@ const maintenancePlayback = (() => {
             else missing.push(key);
         });
         const walk = latest(list(d.walks).filter(Boolean), t, WALK_FOR_MS);
-        const open = list(d.incidents).filter((inc) => inc && openAt(inc, t));
+        // each open incident as it was in that stretch: openedAt and closedAt are the stretch's own times, so "since"
+        // and the three stops follow the time it was open then, not its first opening
+        const open = [];
+        list(d.incidents).forEach((inc) => {
+            const ep = inc && episodeAt(inc, t);
+            if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }));
+        });
         // the same rules as the live faults (runner.js faults()): path incidents, one for each step
         const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault')
             .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
