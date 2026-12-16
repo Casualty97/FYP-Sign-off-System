@@ -10578,6 +10578,15 @@ html[data-theme="dark"] .mt-twin {
 .mt-play-marks { position: absolute; left: 8px; right: 8px; top: 1px; height: 5px; pointer-events: none; }
 .mt-play-marks i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--tw-blue); opacity: .75; }
 .mt-play-say { flex: 0 1 auto; font-size: 10.5px; color: var(--wg-soft); }
+/* the three stops of the incident open at the moment shown: before it, its worst moment and after it */
+.mt-play-inc { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.mt-play-inc[hidden] { display: none; }
+.mt-play-inc-name { flex: 0 1 auto; min-width: 0; max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 650; color: var(--wg-ink); }
+.mt-play-inc button { flex: 0 0 auto; height: 22px; padding: 0 8px; border: 1px solid var(--wg-line); border-radius: 8px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 11px; cursor: pointer; }
+.mt-play-inc button:hover:not(:disabled) { background: var(--theme-card-bg); }
+.mt-play-inc button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
+.mt-play-inc button[aria-pressed="true"] { border-color: var(--l3-link, #2563eb); font-weight: 650; }
+.mt-play-inc button:disabled { cursor: default; color: var(--wg-soft); background: transparent; border-style: dashed; }
 .mt-play-tag { position: absolute; top: 6px; right: 8px; z-index: 3; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--tw-amber); background: var(--tw-chip); font-size: 10.5px; font-weight: 650; color: var(--tw-ink); pointer-events: none; }
 .mt-twin-stage.compact .mt-play-tag { top: auto; bottom: 6px; }
 /* the chip of a new feedback dot: it takes the pointer (the other labels let it through to the 3D view) and a click

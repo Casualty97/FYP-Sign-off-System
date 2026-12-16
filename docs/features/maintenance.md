@@ -54,6 +54,13 @@ With every health round of the AIOps recorder (every 5 minutes by default, the s
 
 A part that could not be read is saved as NULL, so the playback says "Not recorded then" instead of "none"; no tablets at all is saved as 0 of 0. The playback uses the newest snapshot of the last 15 minutes before the moment. It draws the first three saved tablets, online ones first, as the tablet stands and counts the rest from the saved totals, it draws the wall screen part like the live twin, and it says "Open then" or "Closed then" for the kiosk. A moment with no snapshot (before migration 018, or a gap) keeps the older view: one stand for all the tablets, the wall screens "Not recorded then" and step 1 only as "Path check passed". Each walk of the visitor path check also keeps the reason of every step (maintenance_checks.step_detail), and the playback shows it on the step's chip. Rows older than 8 days are deleted once an hour. A snapshot that cannot be saved costs the health round nothing: the round is still stored and pruned.
 
+When the moment shown has an open incident, the playback shows a row with that incident's title and three stops (maintenancePlayback.incidentStops in frontend/admin/js/maintenancePlayback.js, with the buttons in maintenance.js):
+- "5 min before": the last snapshot at least 5 minutes before the incident opened, and no more than 15 minutes earlier than that.
+- "Worst moment": the worst saved moment while the incident was open (health checks and visitor path checks, from when it opened to when it closed, or to the end of the stretch while it is still open), placed on the saved snapshot nearest to it inside the incident.
+- "5 min after": the first snapshot at least 5 minutes after the incident closed, and no more than 15 minutes later than that.
+
+A stop never jumps to the other side of the incident. A stop with no saved moment cannot be pressed and says why: "not saved then" (a gap in the snapshots), "still open" (no after stop yet), "not reached yet" (5 minutes after the close have not passed) or "older than the 8 days kept". A stop outside the 24 hours loaded loads the 24 hours around it and lands on it. The chosen incident stays the same while its stops are used, so "5 min before" does not lose the row; moving the slider to a moment where a different incident is open, and the chosen one is not, chooses that one instead.
+
 The state is the worst step: down, then warn, then ok. Skipped steps and mail that is not set up do not count. The state is unknown before the first run, and when the last run is older than 3 intervals.
 
 **Routes** (all need a signed in admin)
