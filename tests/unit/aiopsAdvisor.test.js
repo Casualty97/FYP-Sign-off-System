@@ -128,13 +128,23 @@ test('an open incident gets advice once after each new step; a failing model giv
     assert.equal(failing.getStatus().lastSource, 'rules');
 });
 
-test('switched off it asks nothing; "Ask again" waits 30 s; a resolved incident gets no advice', async () => {
+test('switched off it asks nothing but the rules still answer; "Ask again" waits 30 s; a resolved incident gets no advice', async () => {
     const store = memoryStore();
     let now = NOW;
     const id = await openIncident(store);
-    const off = advisor.createAdvisor({ store, settings: () => ({ enabled: true, advisor: { enabled: false } }), now: () => now, ask: async () => GOOD });
-    assert.equal(await off.sweep(), 0);
-    assert.deepEqual(off.request(id, { force: true }), { queued: false, reason: 'off' });
+    let offAsked = 0;
+    const off = advisor.createAdvisor({ store, settings: () => ({ enabled: true, advisor: { enabled: false } }), now: () => now, ask: async () => { offAsked++; return GOOD; }, aiAllOn: () => true });
+    assert.equal(off.getStatus().mayAsk, false);
+    assert.equal(await off.sweep(), 1, 'the sweep still queues the incident for rule advice');
+    await idle(off);
+    const ruled = (await store.events(id)).filter((e) => e.type === 'advice');
+    assert.equal(offAsked, 0, 'the model was not asked');
+    assert.deepEqual([ruled.length, ruled[0].detail.source, ruled[0].detail.advisorOff, ruled[0].detail.fallbackReason], [1, 'rules', true, advisor.ADVISOR_OFF]);
+    assert.equal(off.request(id, { force: true }).queued, false, '"Ask again" right after the rule advice waits');
+    now += 30000;
+    assert.equal(off.request(id, { force: true }).queued, true, 'the route no longer refuses with the adviser off');
+    await idle(off);
+    assert.equal(offAsked, 0);
     const masterOff = advisor.createAdvisor({ store, settings: () => ({ enabled: false, advisor: { enabled: true } }), now: () => now, ask: async () => GOOD });
     assert.equal(masterOff.request(id).queued, true, 'Anomaly detection off leaves the advisor on: it has its own switch');
     await idle(masterOff);
@@ -170,6 +180,56 @@ test('with Local AI models off Ollama is never asked: the advice is rule-based a
     assert.deepEqual([advice[0].detail.source, advice[0].detail.model, advice[0].detail.localAiOff, advice[0].detail.fallbackReason], ['rules', null, true, advisor.LOCAL_AI_OFF]);
     assert.equal(advice[0].detail.action, 'run-archive-now', 'the rule-based step for a filling disk');
     assert.equal(advisor.createAdvisor({ store, settings: ON, ask: async () => GOOD }).getStatus().localAi, true, 'on unless exactly false');
+});
+
+// a fake model that answers only when the test lets it
+function heldModel() {
+    const calls = [];
+    const ask = () => new Promise((resolve) => calls.push(() => resolve(GOOD)));
+    const until = async (n) => { for (let i = 0; i < 100 && calls.length < n; i++) await new Promise((r) => setImmediate(r)); assert.equal(calls.length, n, `the model was asked ${n} time(s)`); };
+    return { calls, ask, until };
+}
+
+for (const [name, turnOff] of [
+    ['the adviser switch', (s) => { s.advisor.enabled = false; }],
+    ['the AI Settings switch for all AI', (s) => { s.all = false; }]
+]) {
+    test(`${name} turned off while the model answers: the answer is dropped and the rules answer`, async () => {
+        const store = memoryStore();
+        const s = { enabled: true, all: true, advisor: { enabled: true, model: 'qwen2.5:3b' } };
+        const model = heldModel();
+        const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask: model.ask, aiAllOn: () => s.all });
+        const id = await openIncident(store);
+        a.request(id);
+        await model.until(1);
+        turnOff(s);
+        model.calls[0]();
+        await idle(a);
+        const advice = (await store.events(id)).filter((e) => e.type === 'advice');
+        assert.deepEqual([advice.length, advice[0].detail.source, advice[0].detail.model, advice[0].detail.offDuring, advice[0].detail.fallbackReason],
+            [1, 'rules', null, true, advisor.OFF_DURING]);
+        assert.equal(advice[0].detail.action, 'run-archive-now', 'the rule step, not the model step');
+    });
+}
+
+test('an incident queued before the adviser went off is not sent to the model', async () => {
+    const store = memoryStore();
+    const s = { enabled: true, advisor: { enabled: true, model: 'qwen2.5:3b' } };
+    const model = heldModel();
+    const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask: model.ask, aiAllOn: () => true });
+    const first = await openIncident(store);
+    const second = await openIncident(store, { fingerprint: 'disk:filling:second' });
+    a.request(first);
+    a.request(second);
+    await model.until(1);
+    s.advisor.enabled = false;
+    model.calls[0]();
+    await idle(a);
+    assert.equal(model.calls.length, 1, 'the queued incident did not reach the model');
+    const second0 = (await store.events(second)).filter((e) => e.type === 'advice')[0];
+    assert.deepEqual([second0.detail.source, second0.detail.advisorOff, second0.detail.fallbackReason], ['rules', true, advisor.ADVISOR_OFF]);
+    s.advisor.enabled = true;
+    assert.equal(a.getStatus().mayAsk, true, 'switched on again, the model may be asked');
 });
 
 test('the stores hand the advisor earlier examples nobody marked wrong and the newest advice per incident', async () => {

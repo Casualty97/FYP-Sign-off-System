@@ -7,6 +7,8 @@
 // rule-based advice is given instead. Each answer is kept as an 'advice' event on the incident's timeline.
 // Its own switch (advisor.enabled) in the incident settings; Anomaly detection off does not touch it. With Local AI
 // models off (localAi) it never asks Ollama and gives the rule-based advice.
+// <Jun Kai/> The switches only decide whether Ollama may be asked, read right before the call and again when the answer
+// comes back; rule advice is written whatever they say.
 // <Jun Kai start>
 const ACTIONS = {
     none: 'Nothing to do yet: keep an eye on it',
@@ -25,6 +27,10 @@ const TIMEOUT_MS = 120 * 1000;      // a 3B model on a CPU can take a minute
 const AGAIN_AFTER_MS = 30 * 1000;   // "Ask again" for one incident at most this often
 const ADVISED = new Set(['opened', 'reopened', 'severity']); // events after which an incident needs (new) advice
 const LOCAL_AI_OFF = 'AI is switched off on the AI Settings page'; // <Jun Kai/>
+// <Jun Kai start>
+const ADVISOR_OFF = 'The AI adviser is switched off';
+const OFF_DURING = 'AI was switched off while the model was answering, so its answer was not used';
+// <Jun Kai end>
 
 const cut = (value, max) => String(value === null || value === undefined ? '' : value).slice(0, max);
 
@@ -254,7 +260,9 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
         const current = settings() || {};
         const advisor = current.advisor || {};
         // <Jun Kai/> localAi: the old switch (kept for old settings files) and the AI Settings switch for all AI features
-        return { on: advisor.enabled !== false, localAi: current.localAi !== false && aiAllOn(), model: advisor.model || 'qwen2.5:3b' };
+        const on = advisor.enabled !== false, localAi = current.localAi !== false && aiAllOn();
+        // mayAsk: whether Ollama may be asked right now
+        return { on, localAi, mayAsk: on && localAi, model: advisor.model || 'qwen2.5:3b' };
     };
 
     async function adviseOne(id) {
@@ -267,22 +275,26 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
             try { report = await history(incident); } catch (failure) { console.warn(`[aiops] history for incident ${id} could not be read: ${failure.message}`); }
         }
         const facts = historyOf(report);
-        const { model, localAi } = conf();
+        const { model, localAi, on } = conf();
         const started = now();
         let advice;
         let source = 'llm';
         let error = null;
         try {
-            // Local AI models off: Ollama is not asked at all
+            // Local AI models or the adviser off: Ollama is not asked at all
             if (!localAi) throw new Error(LOCAL_AI_OFF);
+            if (!on) throw new Error(ADVISOR_OFF);
             // capped here too, so every model answer is held to the history whatever asked the model
-            advice = capLikelihood(await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts), history: facts }), facts);
+            const answer = capLikelihood(await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts), history: facts }), facts);
+            // a switch turned off during the call (up to 120 s): the answer is dropped and the rules answer instead
+            if (!conf().mayAsk) throw new Error(OFF_DURING);
+            advice = answer;
         } catch (failure) {
             error = failure.message;
             advice = withHistory(ruleAdvice(incident), facts);
             source = 'rules';
         }
-        const detail = { source, model: source === 'llm' ? model : null, ...advice, actionText: ACTIONS[advice.action] || ACTIONS.none, seconds: Math.round((now() - started) / 100) / 10, ...(error ? { fallbackReason: cut(error, 200) } : {}), ...(localAi ? {} : { localAiOff: true }), ...(facts ? { historyChecked: facts.checked } : {}) };
+        const detail = { source, model: source === 'llm' ? model : null, ...advice, actionText: ACTIONS[advice.action] || ACTIONS.none, seconds: Math.round((now() - started) / 100) / 10, ...(error ? { fallbackReason: cut(error, 200) } : {}), ...(localAi ? {} : { localAiOff: true }), ...(on ? {} : { advisorOff: true }), ...(error === OFF_DURING ? { offDuring: true } : {}), ...(facts ? { historyChecked: facts.checked } : {}) };
         await store.addEvent(id, 'advice', detail, new Date(now()).toISOString());
         state.lastAt = new Date(now()).toISOString();
         state.lastSource = source;
@@ -304,7 +316,6 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
 
     // queue one incident; force: the admin pressed "Ask again" (at most every 30 s per incident)
     function request(id, { force = false } = {}) {
-        if (!conf().on) return { queued: false, reason: 'off' };
         const key = Number(id);
         if (queue.includes(key) || state.busy === key) return { queued: true, reason: 'already' };
         const last = askedAt.get(key) || 0;
@@ -317,7 +328,6 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
 
     // after every check: an open incident whose newest open / reopen / severity step has no advice after it gets one
     async function sweep() {
-        if (!conf().on) return 0;
         let added = 0;
         for (const incident of await store.listOpen()) {
             const events = await store.events(incident.id);
@@ -334,5 +344,5 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
     return { request, sweep, isBusy, getStatus, drain };
 }
 
-module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, askOllama, createAdvisor };
+module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, ADVISOR_OFF, OFF_DURING, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, askOllama, createAdvisor };
 // <Jun Kai end>
