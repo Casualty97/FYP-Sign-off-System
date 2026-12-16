@@ -144,6 +144,7 @@ const timer = setInterval(() => {
         loopP99Ms: Math.round(loop.percentile(99) / 1e5) / 10,
         dbInUse: all !== null && free !== null ? all - free : null,
         dbWaiting: p ? size(p._connectionQueue) : null,
+        dbLimit: p && p.config && Number.isFinite(p.config.connectionLimit) ? p.config.connectionLimit : null,
     });
     loop.reset();
 }, 250);

@@ -128,12 +128,16 @@ test('percentiles use the nearest rank and ignore values that are not numbers', 
     assert.equal(lab.percentile([], 0.5), null);
 });
 
-test('a p95 is only given with at least 20 numbers, and the count is always there', () => {
-    const nineteen = Array.from({ length: 19 }, (_, i) => (i + 1) * 100);
-    assert.deepEqual(lab.spread(nineteen), { n: 19, p50: 1000, p95: null, max: 1900 });
-    const twenty = [...nineteen, 2000];
-    assert.deepEqual(lab.spread(twenty), { n: 20, p50: 1000, p95: 1900, max: 2000 });
-    assert.equal(lab.MIN_P95_SAMPLES, 20);
+test('a p95 is only given with at least 100 numbers and a p50 with at least 10, and the count is always there', () => {
+    assert.equal(lab.MIN_P95_SAMPLES, 100);
+    assert.equal(lab.MIN_P50_SAMPLES, 10);
+    const upTo = (n) => Array.from({ length: n }, (_, i) => (i + 1) * 10);
+    assert.deepEqual(lab.spread(upTo(9)), { n: 9, p50: null, p95: null, max: 90 });
+    assert.deepEqual(lab.spread(upTo(10)), { n: 10, p50: 50, p95: null, max: 100 });
+    // 20 numbers used to be enough for a p95; the slowest 5% of 20 is one sign off, so it is not any more
+    assert.deepEqual(lab.spread(upTo(20)), { n: 20, p50: 100, p95: null, max: 200 });
+    assert.deepEqual(lab.spread(upTo(99)), { n: 99, p50: 500, p95: null, max: 990 });
+    assert.deepEqual(lab.spread(upTo(100)), { n: 100, p50: 500, p95: 950, max: 1000 });
 });
 
 test('failures are named the way an admin would say them', () => {
@@ -162,7 +166,8 @@ test('a step summary counts sign offs a minute, failures, server traces and the 
     assert.equal(step.failShare, 0.25);
     assert.equal(step.perMinute, 6);
     assert.equal(step.seconds, 30);
-    assert.deepEqual(step.ms.total, { n: 3, p50: 3000, p95: null, max: 4000 }); // 3 sign offs: too few for a p95
+    assert.deepEqual(step.ms.total, { n: 3, p50: null, p95: null, max: 4000 }); // 3 sign offs: too few for a p50 or a p95
+    assert.deepEqual(step.totalsMs, [2000, 3000, 4000], 'the raw times are kept so repeats can be pooled');
     assert.equal(step.leavesSeen, 2);
     assert.deepEqual(step.failures, { 'server error': 1 });
     assert.equal(step.server.lineMs.p95, null);
@@ -185,14 +190,17 @@ test('the climb stops when too many fail or the slowest sign offs take too long'
     assert.match(lab.stopReason(failing), /50% of the sign offs failed/);
     const slow = lab.summariseStep({ tablets: 16, visitors: [visit(2000), visit(31000)], startedAt: 0, endedAt: 40000 });
     assert.match(lab.stopReason(slow), /slowest sign off took 31 s .*too few sign offs/);
-    // with 20 or more sign offs the slowest 5% decides (the 19th of 20), so one slow sign off alone does not stop it
+    // with 100 or more sign offs the slowest 5% decides (the 95th of 100), so five slow sign offs alone do not stop it
     const many = (slow, slowMs) => lab.summariseStep({
         tablets: 16, startedAt: 0, endedAt: 60000,
-        visitors: [...Array.from({ length: 20 - slow }, () => visit(2000)), ...Array.from({ length: slow }, () => visit(slowMs))],
+        visitors: [...Array.from({ length: 100 - slow }, () => visit(2000)), ...Array.from({ length: slow }, () => visit(slowMs))],
     });
-    assert.equal(lab.stopReason(many(1, 31000)), null);
-    assert.equal(lab.stopReason(many(2, 29000)), null);
-    assert.match(lab.stopReason(many(2, 31000)), /slowest 5% of sign offs took 31 s/);
+    assert.equal(lab.stopReason(many(5, 31000)), null);
+    assert.equal(lab.stopReason(many(6, 29000)), null);
+    assert.match(lab.stopReason(many(6, 31000)), /slowest 5% of sign offs took 31 s/);
+    // 99 sign offs is still too few, so the single slowest one decides
+    const ninetyNine = lab.summariseStep({ tablets: 16, startedAt: 0, endedAt: 60000, visitors: [...Array.from({ length: 98 }, () => visit(2000)), visit(31000)] });
+    assert.match(lab.stopReason(ninetyNine), /slowest sign off took 31 s .*too few sign offs/);
 });
 
 test('the verdict does not call a part "grown" when the first step had too few sign offs to measure it', () => {
@@ -203,7 +211,7 @@ test('the verdict does not call a part "grown" when the first step had too few s
     });
     const text = lab.verdict([step(1, null), step(4, 3000)]);
     assert.doesNotMatch(text, /grew the most/);
-    assert.match(text, /fewer than 20 sign offs has no slowest 5%/);
+    assert.match(text, /fewer than 100 sign offs has no slowest 5%.*--per-tablet, up to 50.*--repeat/);
 });
 
 test('a temp copy that changed in the last 5 minutes counts as a lab that is still running', () => {
@@ -262,13 +270,19 @@ test('the report names what each run was measured on and never shows a p95 from 
     });
     const header = { commit: 'a'.repeat(40), uncommittedChanges: false, node: 'v24.0.0', os: 'Windows_NT 10 x64', cpu: 'Test CPU', cores: 8, memoryGb: 16, mysql: '8.4.0' };
     const text = buildReport([
-        { run: 'r2', startedAt: '2026-12-16T02:00:00.000Z', database: 'dp_kiosk_db_citest', port: 3200, kioskPort: 3203, perTablet: 30, header, steps: [stepOf(1, 30, 2500)] },
+        { run: 'r2', startedAt: '2026-12-16T02:00:00.000Z', database: 'dp_kiosk_db_citest', port: 3200, kioskPort: 3203, perTablet: 30, header, steps: [stepOf(1, 120, 2500)] },
         { run: 'r1', startedAt: '2026-12-16T01:00:00.000Z', database: 'dp_kiosk_db_citest', port: 3200, perTablet: 5, steps: [stepOf(1, 5, null)] },
         { run: 'r3', startedAt: '2026-12-16T03:00:00.000Z', database: 'dp_kiosk_db_citest', port: 3200, perTablet: 5, error: 'the lab server did not start\nlog tail' },
+        // an older result file kept a p95 from 20 numbers on; the report goes by the count, so 30 is too few now
+        { run: 'r0', startedAt: '2026-12-16T00:00:00.000Z', database: 'dp_kiosk_db_citest', port: 3200, perTablet: 30, steps: [stepOf(1, 30, 2700)] },
     ], { generatedAt: 'fixed' });
     assert.match(text, /They are not a capacity promise for the real kiosk\./);
-    assert.match(text, /from 3 result files/);
+    assert.match(text, /from 4 result files/);
     assert.ok(text.indexOf('Run r1') < text.indexOf('Run r2') && text.indexOf('Run r2') < text.indexOf('Run r3'), 'oldest run first');
+    assert.match(text, /too few samples \(30\)/);
+    assert.doesNotMatch(text, /2\.7 s/, 'a p95 from 30 numbers in an old file is not shown');
+    assert.match(text, /at least 10 numbers.*at least 100/);
+    assert.doesNotMatch(text, /at least 20 numbers/);
     assert.match(text, /commit aaaaaaaaaaaa, *\n|commit aaaaaaaaaaaa\n/);
     assert.match(text, /Test CPU, 8 cores, 16 GB memory/);
     assert.match(text, /MySQL 8\.4\.0/);
@@ -279,6 +293,124 @@ test('the report names what each run was measured on and never shows a p95 from 
     assert.match(text, /This run failed before it finished: the lab server did not start\n/);
     assert.doesNotMatch(text, /log tail/);
     assert.match(buildReport([], { generatedAt: 'fixed' }), /No result files were found/);
+});
+
+test('run options take whole numbers in range and refuse anything else instead of quietly changing it', () => {
+    const from = (args) => lab.runOptions((name) => args[name]);
+    const plain = from({});
+    assert.deepEqual(plain.problems, []);
+    assert.deepEqual(plain.options, { steps: lab.STEPS_QUICK, perTablet: 10, repeat: 1, warmUp: 3, recovery: true });
+    const given = from({ 'per-tablet': '50', repeat: '3', 'warm-up': '0', 'no-recovery': true, steps: '1, 8,40' });
+    assert.deepEqual(given.problems, []);
+    assert.deepEqual(given.options, { steps: [1, 8, 40], perTablet: 50, repeat: 3, warmUp: 0, recovery: false });
+    assert.deepEqual(from({ full: true }).options.steps, lab.STEPS_FULL);
+    for (const [name, raw] of [['per-tablet', '0'], ['per-tablet', '51'], ['per-tablet', 'abc'], ['per-tablet', '2.5'], ['per-tablet', true], ['per-tablet', ''],
+        ['repeat', '0'], ['repeat', '6'], ['warm-up', '-1'], ['warm-up', '21']]) {
+        const { problems } = from({ [name]: raw });
+        assert.equal(problems.length, 1, `--${name}=${raw}`);
+        assert.match(problems[0], new RegExp(`^--${name}=.* is not usable: give a whole number from`));
+    }
+    for (const raw of ['0', '61', '1,,2', 'a', '', true]) assert.match(from({ steps: raw }).problems[0] || '', /--steps=.* is not usable/, `--steps=${raw}`);
+    // 3 rounds of 60 steps, 5 times, is more rounds than the lab allows
+    const tooMany = from({ steps: Array.from({ length: 60 }, (_, i) => i + 1).join(','), repeat: '5' });
+    assert.match(tooMany.problems.join(' '), /would have 302 rounds, more than 250/);
+});
+
+test('every round gets its own number, the warm up goes first and the recovery round repeats the first step', () => {
+    const { rounds, recovery } = lab.runSchedule({ steps: [1, 4], repeat: 2, warmUp: 3, recovery: true });
+    assert.deepEqual(rounds, [
+        { seq: 1, kind: 'warm-up', tablets: 1, perTablet: 3 },
+        { seq: 2, kind: 'step', repeat: 1, tablets: 1 },
+        { seq: 3, kind: 'step', repeat: 1, tablets: 4 },
+        { seq: 4, kind: 'step', repeat: 2, tablets: 1 },
+        { seq: 5, kind: 'step', repeat: 2, tablets: 4 },
+    ]);
+    assert.deepEqual(recovery, { seq: 6, kind: 'recovery', tablets: 1 });
+    const bare = lab.runSchedule({ steps: [2], repeat: 1, warmUp: 0, recovery: false });
+    assert.deepEqual(bare, { rounds: [{ seq: 1, kind: 'step', repeat: 1, tablets: 2 }], recovery: null });
+    // the round number becomes the third part of a tablet's 127.77.<seq>.x address, so the biggest allowed run must stay under 256
+    const biggest = lab.runOptions((name) => ({ steps: Array.from({ length: 49 }, (_, i) => i + 1).join(','), repeat: '5', 'warm-up': '20' })[name]);
+    assert.deepEqual(biggest.problems, []);
+    const plan = lab.runSchedule(biggest.options);
+    const seqs = [...plan.rounds.map((r) => r.seq), plan.recovery.seq];
+    assert.equal(new Set(seqs).size, seqs.length, 'no two rounds share a number');
+    assert.ok(Math.max(...seqs) <= lab.MAX_ROUNDS && lab.MAX_ROUNDS < 256);
+});
+
+const timed = (tablets, perMinute, totals, extra = {}) => ({
+    tablets, perMinute, visitors: totals.length, signedOff: totals.length, failed: 0, failures: {},
+    totalsMs: totals, ms: { total: lab.spread(totals), photo: { p95: null }, processed: { p95: null } },
+    server: { lineMs: { p95: null }, saveMs: { n: 0, p50: null, p95: null } }, peak: { loopDelayMs: 0 }, ...extra,
+});
+
+test('repeats of the same step size are pooled, and the spread of sign offs a minute between them is given', () => {
+    const steps = [timed(1, 30, [1000, 2000], { repeat: 1 }), timed(4, 50, [3000], { repeat: 1 }), timed(1, 34.5, [1500], { repeat: 2 }), timed(4, 41, [3500], { repeat: 2 })];
+    const groups = lab.acrossRepeats(steps);
+    assert.deepEqual(groups.map((g) => [g.tablets, g.repeats, g.perMinute]), [[1, 2, { low: 30, high: 34.5 }], [4, 2, { low: 41, high: 50 }]]);
+    assert.equal(groups[0].total.n, 3, 'all sign off times of the same size pooled');
+    assert.deepEqual(lab.acrossRepeats([timed(1, 30, [1000])]), [], 'a single run has nothing to compare');
+    assert.deepEqual(lab.acrossRepeats([timed(1, 30, [1000]), timed(1, 31, [1000])]), [], 'steps from an older file without a repeat number are not grouped');
+    assert.match(lab.verdict(steps), /differed by up to 9 \(41 to 50 at 4 tablets\), so a smaller difference between two runs may be chance/);
+});
+
+test('the recovery line says what it measured and never claims the kiosk recovered', () => {
+    const tens = (ms) => Array.from({ length: 10 }, () => ms);
+    const first = timed(1, 30, tens(1000));
+    const line = lab.recoveryLine(first, timed(1, 28, tens(1400)));
+    assert.match(line, /a sign off typically took 1\.4 s \(10 sign offs\), against 1\.0 s \(10 sign offs\) in the first step/);
+    const thin = lab.recoveryLine(first, { ...timed(1, 5, [900, 950]), failed: 1, visitors: 3 });
+    assert.match(thin, /had 2 sign offs against 10 in the first step, fewer than 10 .* does not show whether the kiosk got back to its first speed\. 1 of 3 failed\./);
+    for (const text of [line, thin]) assert.doesNotMatch(text, /recovered|back to normal|healthy/i);
+    assert.match(lab.verdict([first], { recovery: timed(1, 28, tens(1400)) }), /In the recovery step/);
+    assert.doesNotMatch(lab.verdict([first]), /recovery/);
+});
+
+test('the saved settings come from a fixed list with no login, and only listed settings files are fingerprinted', () => {
+    const settings = lab.runSettings({ steps: [1, 2], perTablet: 10, repeat: 2, warmUp: 3, recovery: true });
+    assert.equal(settings.visitorsPerTablet, 10);
+    assert.equal(settings.minP95Samples, 100);
+    for (const key of Object.keys(settings)) assert.doesNotMatch(key, /pass|secret|key|token|user|host/i, key);
+    const text = JSON.stringify(settings);
+    for (const v of Object.values(TEST_ENV)) if (v.length > 2) assert.ok(!text.includes(v), 'no environment value is copied in');
+    assert.ok(!lab.HASHED_SETTINGS.some((f) => /email|remember|credential|token/i.test(f)), 'the mail login and remembered sign ins are never read');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'load-lab-hash-test-'));
+    try {
+        fs.writeFileSync(path.join(dir, 'health-settings.json'), '{"a":1}');
+        fs.writeFileSync(path.join(dir, 'emailConfig.json'), '{"x":1}');
+        const hashes = lab.fileHashes(dir);
+        assert.deepEqual(Object.keys(hashes), ['health-settings.json']);
+        assert.match(hashes['health-settings.json'], /^[0-9a-f]{12}$/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    assert.deepEqual(lab.fileHashes(path.join(os.tmpdir(), 'load-lab-no-such-folder')), {});
+});
+
+test('the report shows the workload, the warm up, the repeats and the recovery round of a newer result', () => {
+    const { buildReport } = require('../../scripts/load-lab/report');
+    const hundred = (ms) => Array.from({ length: 100 }, () => ms);
+    const withServer = (s) => ({ ...s, server: { lineMs: lab.spread([]), saveMs: lab.spread([]) }, leafMs: lab.spread([]), peak: { cpuPercent: 30 } });
+    const settings = lab.runSettings({ steps: [1, 2], perTablet: 50, repeat: 2, warmUp: 3, recovery: true });
+    const header = { commit: 'b'.repeat(40), node: 'v24.0.0', os: 'x', cpu: 'Test CPU', cores: 8, memoryGb: 16, mysql: '8.4.0',
+        database: { bufferPoolMb: 128, flushLogAtCommit: 1, maxConnections: 151 } };
+    const steps = [withServer(timed(1, 30, hundred(1000), { repeat: 1 })), withServer(timed(2, 44, hundred(1200), { repeat: 1 })),
+        withServer(timed(1, 32, hundred(1100), { repeat: 2 })), withServer(timed(2, 40, hundred(1300), { repeat: 2 }))];
+    const recovery = withServer(timed(1, 29, hundred(1050)));
+    const text = buildReport([{
+        run: 'r9', startedAt: '2026-12-17T00:00:00.000Z', database: 'dp_kiosk_db_loadlab', port: 3190, kioskPort: 3193, perTablet: 50, settings, header,
+        settingsFiles: { 'health-settings.json': 'abcdef012345' }, dbPoolLimit: 10,
+        warmUp: { visitors: 3, signedOff: 3, failed: 0, seconds: 4 },
+        steps, recovery, verdict: lab.verdict(steps, { recovery }),
+    }], { generatedAt: 'fixed' });
+    assert.match(text, /Workload: steps of 1, 2 tablets, 50 visitors per tablet, the whole list run 2 times/);
+    assert.match(text, /MySQL settings: buffer pool 128 MB, innodb_flush_log_at_trx_commit 1, max_connections 151/);
+    assert.match(text, /at most 10 at once/);
+    assert.match(text, /health-settings\.json abcdef012345/);
+    assert.match(text, /Warm up, left out of the numbers below: 3 of 3 visitors/);
+    assert.match(text, /\| Repeat \| Tablets \|/);
+    assert.match(text, /\| 2 \| 2 \| 100\/100 \|/);
+    assert.match(text, /\| recovery \| 1 \| 100\/100 \|/);
+    assert.match(text, /Across repeats/);
+    assert.match(text, /\| 2 \| 2 \| 40 to 44 \|/);
+    assert.match(text, /In the recovery step/);
 });
 
 // The guard runs in a real child process, the way the lab server loads it
@@ -407,6 +539,12 @@ test('the run header names the commit, Node, the CPU, cores and memory even with
     assert.equal(full.mysql, '8.4.0');
     assert.equal(full.commit, 'a'.repeat(40));
     assert.equal(full.uncommittedChanges, true);
+    // a connection that gives no MySQL settings leaves them empty instead of NaN
+    assert.deepEqual(full.database, { bufferPoolMb: null, flushLogAtCommit: null, maxConnections: null });
+    assert.equal(early.database, null);
+    const withSettings = { query: async (sql) => (/@@innodb/.test(sql) ? [[{ pool: '134217728', flush: 1, maxConn: 151 }]] : [[{ v: '8.4.0' }]]) };
+    const tuned = await lab.runHeader({ root, conn: withSettings, run: fake });
+    assert.deepEqual(tuned.database, { bufferPoolMb: 128, flushLogAtCommit: 1, maxConnections: 151 });
     const noGit = await lab.runHeader({ root, run: () => { throw new Error('git is not there'); } });
     assert.equal(noGit.commit, null);
     assert.equal(noGit.uncommittedChanges, null);
