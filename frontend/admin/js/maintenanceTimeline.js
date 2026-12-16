@@ -423,6 +423,7 @@ function mtPaintAhead(o) {
     const d = o.disk, learning = !!d && d.state === 'learning';
     const say = learning ? 'needs ' + mtlDays(mtlNum(d.readyDays) || 6) + ' of readings' : 'looks ' + mtlDays(mtlNum(d && d.aheadDays) || 14) + ' ahead';
     mtlWinLoad(false);
+    mtlRoomLoad();
     const html = `<div class="mt-ahead-top"><h3>Predicted</h3><span>${say}</span></div>` + mtlPred(d, Date.now()) + mtlOutlook(o.outlook);
     if (miSet(box, html) || box.hidden) {
         box.hidden = false;
@@ -484,7 +485,7 @@ const mtlOpenRows = new Set();
 // One short row per forecast keeps the "Done by itself" list beside it in view; a click on a row shows its reasons.
 function mtlOutlook(a) {
     const got = !!a && typeof a === 'object';
-    const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow()].filter(Boolean);
+    const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);
     if (!rows.length) return '';
     return '<article class="mt-card mt-pred mt-out" data-k="outlook">' + rows.map((r) => {
         const open = mtlOpenRows.has(r.k);
@@ -677,5 +678,100 @@ function mtlWinAct(el) {
     showAddScheduleModal();
     fillPolicyForm({ ...q.fill, is_active: true, color: policyFreeColor() });
     updateFormFields();
+}
+
+// ---- what an archive would free on the disk (System Admin only, like the Archive page) ----
+// Measured sizes from /api/admin/maintenance/archive-room: the photo files a run with the Archive settings would delete,
+// the zip it would write, and the disk forecast's days to full before and after. It only measures.
+const mtlRoomState = { data: null, at: 0, busy: false, failed: false, denied: false };
+const MTL_ROOM_MS = 5 * 60 * 1000;
+const mtlIsSysAdmin = () => sessionStorage.getItem('userRole') === 'system_admin';
+
+async function mtlRoomLoad() {
+    const s = mtlRoomState;
+    if (!mtlIsSysAdmin() || s.denied || s.busy || Date.now() - s.at < MTL_ROOM_MS) return;
+    s.busy = true;
+    s.at = Date.now();
+    try {
+        const data = await incidentsFetch('/api/admin/maintenance/archive-room');
+        s.data = data.room || null;
+        s.failed = !s.data;
+    } catch (err) {
+        if (err.status === 401) return;
+        if (err.status === 403) s.denied = true;
+        else {
+            s.failed = true;
+            s.at = Date.now() - MTL_ROOM_MS + 30000; // asks again in 30 seconds
+        }
+    } finally {
+        s.busy = false;
+    }
+    if (mtl.o) mtPaintAhead(mtl.o);
+}
+
+function mtlBytes(n) {
+    const a = Math.abs(n), MB = 1024 * 1024;
+    if (!a) return '0 MB';
+    if (a >= 1024 * MB) return mtlGb(a / (1024 * MB));
+    if (a >= MB) return (a >= 10 * MB ? Math.round(a / MB) : (a / MB).toFixed(1)) + ' MB';
+    return Math.max(1, Math.round(a / 1024)) + ' KB';
+}
+
+const mtlKeep = (k) => (k ? miEsc(mtlCount(Number(k.amount), String(k.unit).replace(/s$/, ''), String(k.unit))) : null);
+
+function mtlRoom() {
+    const s = mtlRoomState;
+    if (!mtlIsSysAdmin() || s.denied) return null;
+    const row = (value, more, warn) => ({ k: 'room', icon: 'archive', name: 'Archive and disk space', value, more, warn });
+    const r = s.data;
+    if (!r || r.state === 'unknown') {
+        return s.failed || (r && r.state === 'unknown') ? row('could not be read', '<p class="mt-why">The archive sizes could not be read just now. The page asks again in a moment.</p>')
+            : row('checking', '<p class="mt-why">Measuring what an archive would free.</p>');
+    }
+    if (r.state === 'busy') return row('archive running', '<p class="mt-why">An archive run is going on now, so nothing is measured. The sizes are measured again after it ends.</p>');
+    const kept = [r.keep && r.keep.feedback && `feedback ${mtlKeep(r.keep.feedback)}`, r.keep && r.keep.lostFound && `lost and found ${mtlKeep(r.keep.lostFound)}`].filter(Boolean).join(', ');
+    const parts = [];
+    const tail = [];
+    tail.push('<p class="mt-why">');
+    if (r.deleteAfter && r.state === 'ready') tail.push('Deleted records free no disk space at once, because the database keeps the size of its files, so they are not counted. ');
+    if (mtlNum(r.uploadsBytes) !== null) tail.push(`All visitor photos together take about ${mtlBytes(r.uploadsBytes)}${r.uploadsCapped ? ' (only the first 50,000 files were counted)' : ''}. `);
+    const at = Date.parse(r.measuredAt);
+    if (Number.isFinite(at)) tail.push(`Measured ${mtlDay(at)}, ${mtlClock(at)}. `);
+    tail.push('This only measures: nothing is archived or deleted here. Runs start on the Archive page.</p>');
+    if (r.state === 'off') {
+        parts.push('<p class="mt-why">The Archive settings switch off both feedback and lost and found records, so an archive would free nothing.</p>');
+        return row('nothing to archive', parts.join('') + tail.join(''));
+    }
+    if (r.state === 'none') {
+        parts.push(`<p class="mt-why"><b>No record is old enough to archive.</b> The Archive settings keep ${kept}, so an archive now would free nothing.</p>`);
+        return row('frees nothing now', parts.join('') + tail.join(''));
+    }
+    const c = r.counts || {};
+    const what = [c.feedback && mtlCount(c.feedback, 'feedback', 'feedback'), c.lostFound && mtlCount(c.lostFound, 'lost and found record', 'lost and found records')].filter(Boolean).join(' and ');
+    const first = r.oldest ? new Date(r.oldest) : null;
+    const since = first && !isNaN(first) ? `, the oldest from ${first.getDate()} ${MTL_MON[first.getMonth()]} ${first.getFullYear()}` : '';
+    parts.push(`<p class="mt-why"><b>An archive now would take ${what}</b>${since}. The Archive settings keep ${kept}.</p>`);
+    const space = [];
+    if (r.deleteAfter) space.push(`It deletes their photo files, about ${mtlBytes(r.photosFreedBytes)}. A photo that a kept record still uses stays, so this is the most it frees.`);
+    else space.push('Delete after archive is off, so the records and their photos stay and nothing is freed.');
+    const until = r.keepFiles ? `until the Archive settings remove it after ${mtlKeep(r.keepFiles)}` : 'until someone removes it, because the Archive settings keep zip files forever';
+    if (r.sameDrive === true) space.push(`The zip file, about ${mtlBytes(r.zipBytes)}, is saved on this same drive and stays there ${until}.`);
+    else if (r.sameDrive === false) space.push('The zip file is saved on another drive, so it takes nothing from this one.');
+    else space.push('Whether the archive folder is on this drive could not be told, so the zip file is not counted.');
+    const net = mtlNum(r.freedBytes);
+    if (net !== null) space.push(net > 0 ? `In all it frees about ${mtlBytes(net)} on this drive.` : net < 0 ? `In all it uses about ${mtlBytes(-net)} more on this drive.` : 'In all it frees nothing on this drive.');
+    parts.push(`<p class="mt-why">${space.join(' ')}</p>`);
+    const now = mtlNum(r.daysNow), after = mtlNum(r.daysAfter);
+    let date;
+    if (r.diskState === 'learning') date = 'The disk forecast is still learning, so no full date can move yet.';
+    else if (r.diskState === 'steady') date = 'The disk is not filling up, so there is no full date to move.';
+    else if (!r.diskState) date = 'The disk forecast could not be read, so no full date is shown.';
+    else if (now === null || after === null) date = 'No full date is worked out without the zip file size on this drive.';
+    else if (after === now) date = `This does not move the disk forecast: full in about ${mtlDays(now)} either way.`;
+    else date = `<b>The disk forecast moves from full in about ${mtlDays(now)} to about ${mtlDays(after)}.</b>`;
+    parts.push(`<p class="mt-why">${date}</p>`);
+    const freed = net;
+    const value = freed === null ? `frees at most ${mtlBytes(r.photosFreedBytes)}` : freed > 0 ? `frees about ${mtlBytes(freed)}` : freed < 0 ? `uses about ${mtlBytes(-freed)}` : 'frees nothing';
+    return row(value, parts.join('') + tail.join(''), freed !== null && freed < 0);
 }
 // <Jun Kai end>

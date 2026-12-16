@@ -90,6 +90,17 @@ function diskOutlook(points, totalGb) {
     return { ...out, state: soonest <= AHEAD_DAYS ? 'filling' : 'far' };
 }
 
+// days until full when extraGb more space were free (less when it is negative), worked out the same way as
+// forecast.diskForecast so extraGb 0 gives back disk.days; null when the disk is not growing or still learning
+function daysWithExtra(disk, extraGb) {
+    if (!disk || !['filling', 'far'].includes(disk.state)) return null;
+    const rate = Number(disk.gbPerDay);
+    const total = Number(disk.totalGb);
+    const used = Number(disk.usedGb);
+    if (!(rate >= 0.01) || !Number.isFinite(total) || !Number.isFinite(used) || !Number.isFinite(extraGb)) return null;
+    return Math.max(0, Math.round((total - used + extraGb) / rate));
+}
+
 // the newest prediction: the readings are read again every 10 minutes, and a slow or failed read gives the last answer
 function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {}) {
     let cache = { at: -Infinity, value: null };
@@ -123,5 +134,5 @@ function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {
 
 const current = predictor();
 
-module.exports = { current, predictor, slopeRange, dailyMeans, diskOutlook, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
+module.exports = { current, predictor, slopeRange, dailyMeans, diskOutlook, daysWithExtra, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
 // <Jun Kai end>

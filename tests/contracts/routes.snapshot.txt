@@ -366,6 +366,7 @@ PUT    /api/admin/health/tablets/:deviceId/name  (backend/features/health/routes
 GET    /api/admin/maintenance/status  (backend/features/maintenance/routes.js)
 GET    /api/admin/maintenance/overview  (backend/features/maintenance/routes.js)
 GET    /api/admin/maintenance/windows  (backend/features/maintenance/routes.js)
+GET    /api/admin/maintenance/archive-room  (backend/features/maintenance/routes.js)
 GET    /api/admin/maintenance/playback  (backend/features/maintenance/routes.js)
 GET    /api/admin/maintenance/resources  (backend/features/maintenance/routes.js)
 GET    /api/admin/maintenance/incident-file/:id  (backend/features/maintenance/routes.js)
