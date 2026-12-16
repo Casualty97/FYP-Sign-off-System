@@ -159,7 +159,7 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
   median of the same time on up to 7 earlier days. A starting point counts only when at least 80 % of the stretch after
   it was measured.
 - The answer per part is `beats`, `loses` or `unchecked`. Fewer than 48 starting points (`CHECK_MIN_STARTS`, the shared
-  `enoughChecks` rule) is `unchecked`, which is not the same as a loss. Only `beats` keeps the line (`keepIfChecked`).
+  `enoughChecks` rule) is `unchecked`, which is not the same as a loss. Only `beats` keeps the line (`keepIfChecked`). `beats` needs the forecast's total miss to be at least 10 % smaller than the better of the two guesses (`beatsGuess`, `BEAT_MARGIN`, 17 Dec 2026), so a near tie is a loss. The Maintenance page's sign off time and answer times rows use the same rule.
   The band is kept only when the readings fell inside it at least 70 % of the time (`BAND_MIN_COVERAGE`).
 - More than 2 days ahead CPU, memory and GPU are always `unchecked`, because 48 stretches of 3 days or more would need
   months of history. They show no line there either.

@@ -48,6 +48,13 @@ test('sign off time: a steady rise is shown, with a range that holds the true ri
     assert.equal(out.tried, 7);
 });
 
+test('sign off time: a clean rise over too few replayed days is not called a rise yet', () => {
+    // 9 days: 3 to fit the line and only 6 replayed, one short of the 7 needed
+    const out = o.signoffOutlook(days(9, 5, (d) => 100 + 20 * d));
+    assert.equal(out.state, 'steady');
+    assert.equal(o.TREND_MIN_REPLAYED, 7);
+});
+
 test('sign off time: one slow day at the end is not called a rise', () => {
     // flat for 9 days, then one bad day: the line guesses the past no better than the median
     const out = o.signoffOutlook(days(10, 5, (d) => (d === 9 ? 400 : 100)));
@@ -199,6 +206,21 @@ test('answer times: the replay counts held and tried for each check, and beats t
     const up = o.serviceOutlook(climb, T0).checks.database;
     assert.deepEqual([up.lastMiss, up.beats], [1, false]);
     assert.ok(up.usualMiss > 1);
+});
+
+test('answer times: a middle that guessed closer over too few compared hours does not beat the hour before', () => {
+    // only every other hour has a row, except the newest 12 hours, so only 12 hours have the hour before them
+    const rows = [];
+    for (let i = 0; i < 14 * 24; i++) {
+        if (i >= 12 && i % 2) continue;
+        for (const key of ['database', 'kiosk']) rows.push({ check_key: key, checked_at: new Date(T0 - (i + 0.5) * HOUR), latency_ms: i % 2 ? 30 : 10 });
+    }
+    const out = o.serviceOutlook(rows, T0);
+    assert.equal(out.needCompared, 48);
+    const k = out.checks.kiosk;
+    assert.equal(k.compared, 12);
+    assert.ok(k.usualMiss < k.lastMiss, `the middle was off by ${k.usualMiss} ms against ${k.lastMiss} ms`);
+    assert.equal(k.beats, false, '12 compared hours are fewer than the 48 needed');
 });
 
 test('load reads the three tables with the time asked for', async () => {
