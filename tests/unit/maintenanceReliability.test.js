@@ -1,0 +1,130 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the Reliability card of the Maintenance page (frontend/admin/js/maintenanceReliability.js): which days
+// it shows, how each day's cells read and what the totals line says. The days are stored rows put through the server's
+// own reliability.dayOut, so the card is tested against the shape the API really answers. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const rel = require('../../backend/features/aiops/reliability');
+
+const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceReliability.js'), 'utf8');
+const card = vm.runInThisContext(`${src}\nmaintenanceReliability;`, { filename: 'maintenanceReliability.js' });
+
+const NOW = Date.parse('2026-12-16T12:00:00Z');
+// one stored day as the recorder writes it; the defaults are a fully watched quiet day by the current rules
+const stored = (day, x = {}) => rel.dayOut({
+    day, rules_version: rel.RULES_VERSION, health_rounds: 288, watched_seconds: 86400, down_seconds: 0, uptime_pct: '100.000',
+    closed_watched_seconds: null, closed_down_seconds: null, path_checks: 96, path_down: 0, path_uptime_pct: '100.000',
+    faults_opened: 0, warnings_opened: 0, false_alarms: 0, detect_n: 0, detect_sum_seconds: null, detect_max_seconds: null,
+    recover_n: 0, recover_sum_seconds: null, recover_max_seconds: null, ...x
+});
+const week = (over = {}) => ['09', '10', '11', '12', '13', '14', '15'].map((d) => stored(`2026-12-${d}`, over[d]));
+const totals = (days) => card.summary(card.pick(days, NOW));
+
+test('the card shows the 7 finished UTC days before today, oldest first, and marks a day not stored yet', () => {
+    const days = card.pick([stored('2026-12-15'), stored('2026-12-16'), stored('2026-12-01')], NOW);
+    assert.deepEqual(days.map((d) => d.day), ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15']);
+    assert.equal(days[6].missing, undefined);
+    assert.equal(days.filter((d) => d.missing).length, 6);
+    assert.equal(card.cells(days[0]).watched.text, 'not counted yet');
+});
+
+test('a day label comes from the date itself, not from the browser time zone', () => {
+    assert.equal(card.label('2026-12-15'), 'Tue 15 Dec');
+    assert.equal(card.label('2027-01-01'), 'Fri 1 Jan');
+});
+
+test('durations switch unit where the rounded value would read wrong', () => {
+    assert.equal(card.dur(59.4), '59 s');
+    assert.equal(card.dur(59.6), '1 min');
+    assert.equal(card.dur(3569), '59 min');
+    assert.equal(card.dur(3570), '1 h');
+    assert.equal(card.dur(5400), '1.5 h');
+});
+
+test('a share that is not whole never rounds to 100% or 0%', () => {
+    assert.equal(card.pct(100), '100%');
+    assert.equal(card.pct(99.96), '99.9%');
+    assert.equal(card.pct(0.04), '0.1%');
+    assert.equal(card.pct(0), '0%');
+    assert.equal(card.pct(null), null);
+});
+
+test('watched time not kept, none watched and some watched read differently', () => {
+    assert.equal(card.cells(stored('2026-12-15', { watched_seconds: null, down_seconds: null, uptime_pct: null })).watched.text, 'not kept');
+    const none = card.cells(stored('2026-12-15', { health_rounds: 0, watched_seconds: 0, uptime_pct: null }));
+    assert.equal(none.watched.text, 'none');
+    assert.equal(none.uptime.text, '', 'a day with nothing watched has no uptime, not 100% or 0%');
+    assert.equal(card.cells(stored('2026-12-15', { watched_seconds: 27095 })).watched.text, '7.5 h');
+});
+
+test('uptime is red only with down time, and then says how long', () => {
+    const quiet = card.cells(stored('2026-12-15')).uptime;
+    assert.deepEqual([quiet.text, quiet.s, quiet.sub], ['100%', '', undefined]);
+    const down = card.cells(stored('2026-12-15', { watched_seconds: 27095, down_seconds: 1203, uptime_pct: '95.560' })).uptime;
+    assert.deepEqual([down.text, down.s, down.sub], ['95.6%', 'bad', 'down 20 min']);
+});
+
+test('the visitor path keeps not kept apart from none ran', () => {
+    assert.equal(card.cells(stored('2026-12-15', { path_checks: null, path_down: null, path_uptime_pct: null })).path.text, 'not kept');
+    assert.equal(card.cells(stored('2026-12-15', { path_checks: 0, path_uptime_pct: null })).path.text, 'none ran');
+    const down = card.cells(stored('2026-12-15', { path_checks: 11, path_down: 1, path_uptime_pct: '90.909' })).path;
+    assert.deepEqual([down.text, down.s], ['1 of 11 down', 'bad']);
+});
+
+test('time to recover says when only some faults of a day were measured', () => {
+    assert.equal(card.cells(stored('2026-12-15')).recover.text, '', 'no fault, nothing to recover');
+    const all = card.cells(stored('2026-12-15', { faults_opened: 2, recover_n: 2, recover_sum_seconds: 1684, recover_max_seconds: 842 })).recover;
+    assert.deepEqual([all.text, all.sub], ['14 min', undefined]);
+    const some = card.cells(stored('2026-12-15', { faults_opened: 2, recover_n: 1, recover_sum_seconds: 842, recover_max_seconds: 842 })).recover;
+    assert.deepEqual([some.text, some.sub], ['14 min', '1 of 2']);
+    assert.equal(card.cells(stored('2026-12-15', { faults_opened: 1 })).recover.text, 'not measured');
+    assert.equal(card.cells(stored('2026-12-15', { faults_opened: null, warnings_opened: null, false_alarms: null, recover_n: null })).recover.text, 'not kept');
+});
+
+test('the totals add down time over watched time and count hours only for days whose watched time is known', () => {
+    const t = totals(week({
+        12: { watched_seconds: null, down_seconds: null, uptime_pct: null },
+        13: { health_rounds: 0, watched_seconds: 0, uptime_pct: null },
+        14: { watched_seconds: 43200, down_seconds: 1200, uptime_pct: '97.222' }
+    }));
+    assert.deepEqual([t.days, t.known, t.notKept, t.unwatched], [7, 6, 1, 1]);
+    assert.equal(t.watched, 4 * 86400 + 43200);
+    assert.equal(Math.round(t.uptime * 1000) / 1000, Math.round(((t.watched - 1200) / t.watched) * 100000) / 1000);
+    assert.equal(card.line(t), 'Watched 108 h of 144 h · down 20 min (99.7% up) · 0 faults');
+    const notes = card.notes(t);
+    assert.ok(notes.some((s) => s.startsWith('1 day had no watched time kept')));
+    assert.ok(notes.some((s) => s.startsWith('1 day had no health check saved')));
+});
+
+test('days worked out by older rules are shown but left out of the totals', () => {
+    const t = totals(week({ '09': { rules_version: rel.RULES_VERSION - 1, down_seconds: 600, faults_opened: 1, recover_n: 1, recover_sum_seconds: 600 } }));
+    assert.deepEqual([t.days, t.older, t.down, t.faults, t.recoverN], [6, 1, 0, 0, 0]);
+    assert.ok(card.cells(card.pick(week({ '09': { rules_version: rel.RULES_VERSION - 1 } }), NOW)[0]).older);
+    assert.ok(card.notes(t).some((s) => s.includes('older rules')));
+});
+
+test('the line never claims more than the stored days hold', () => {
+    assert.equal(card.line(totals([])), 'No day counted by the current rules yet.');
+    const unkept = { watched_seconds: null, down_seconds: null, uptime_pct: null };
+    assert.equal(card.line(totals(week(Object.fromEntries(['09', '10', '11', '12', '13', '14', '15'].map((d) => [d, unkept]))))),
+        'The watched time of these days was not kept.');
+    const off = { health_rounds: 0, watched_seconds: 0, uptime_pct: null };
+    assert.equal(card.line(totals(week(Object.fromEntries(['09', '10', '11', '12', '13', '14', '15'].map((d) => [d, off]))))),
+        'No health check was saved on these days.');
+});
+
+test('the line says how many faults have a recover time and the notes say the same for detect', () => {
+    const t = totals(week({
+        11: { faults_opened: 1, detect_n: 1, detect_sum_seconds: 40, recover_n: 1, recover_sum_seconds: 900, recover_max_seconds: 900 },
+        14: { faults_opened: 2, recover_n: 1, recover_sum_seconds: 842, recover_max_seconds: 842 }
+    }));
+    assert.equal(card.line(t), 'Watched 168 h of 168 h · no down time seen · 3 faults, 15 min to recover on average (2 of 3 measured)');
+    const notes = card.notes(t);
+    assert.ok(notes.includes('Time to recover is known for 2 of 3 faults: a fault that is still open, or that was written after it was over, has none.'));
+    assert.ok(notes.some((s) => s.startsWith('Time to detect is known for 1 of 3 faults (40 s on average)')));
+});
+// <Jun Kai end>
