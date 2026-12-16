@@ -96,9 +96,16 @@ const maintenanceVerdict = (() => {
             v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
         }
         // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
-        // open }). Closed on purpose stays closed with one line about it; open, it needs a look. The reason no incident
-        // is open: a false alarm mark (o.kioskQuiet: { id, by, at }) or anomaly detection switched off
+        // open, checkedAt, stale }). Closed on purpose stays closed with one line about it; open, it needs a look. The
+        // reason no incident is open: a false alarm mark (o.kioskQuiet: { id, by, at }) or anomaly detection switched off.
+        // The time named is the kiosk server check's own, not the visitor path check's.
         const ks = o && o.kioskServer;
+        const ksAt = ks ? toMs(ks.checkedAt) : NaN;
+        const ksChecked = Number.isFinite(ksAt) ? ' Checked ' + ago(ksAt, now) + '.' : '';
+        if (ks && ks.stale && !kiosk && reached && ['ok', 'meant', 'off'].includes(v.s)) {
+            // a check too old to show the server now (System Health has not run lately) is said, never read as a pass
+            v.sub += ' The kiosk server ' + (Number.isFinite(ksAt) ? 'was last checked ' + ago(ksAt, now) : 'has not been checked recently') + ', so its state now is not known.';
+        }
         if (ks && ks.answers === false && !kiosk && reached && ['ok', 'meant', 'off'].includes(v.s)) {
             if (v.s === 'meant' || ks.open === false) {
                 v.note = 'The kiosk server is not running now.';
@@ -106,7 +113,7 @@ const maintenanceVerdict = (() => {
             } else {
                 const marked = o.kioskQuiet;
                 const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.' : 'No incident is open for it.';
-                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: (v.s === 'ok' ? 'The tablets still work. ' : '') + why + (o.lastRun ? ' ' + checkedPart(o, now) : ''), dot: 'Needs a look: kiosk server' };
+                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: (v.s === 'ok' ? 'The tablets still work. ' : '') + why + ksChecked, dot: 'Needs a look: kiosk server' };
             }
         }
         v.base = v.s;

@@ -225,18 +225,23 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
 
     const runs = () => state.runs.slice();
 
-    // the newest result of one check, looking back past runs that do not hold it (email is only checked every 30 min)
+    // the newest result of one check, looking back past runs that do not hold it (email is only checked every 30 min),
+    // with at: the time of the round that holds it
     function latest(key) {
         for (let i = state.runs.length - 1; i >= 0; i--) {
             const found = state.runs[i].results.find((r) => r.key === key);
-            if (found) return found;
+            if (found) return { ...found, at: state.runs[i].at };
         }
         return null;
     }
 
+    // how old a result of latest() may be and still count as the current state: two rounds and a minute, so one late
+    // round is not enough. Mail is checked every 30 minutes in a round, so its limit adds those 30 minutes.
+    const maxAgeMs = (key) => (key === 'email' ? EMAIL_EVERY_MS : 0) + 2 * everySeconds() * 1000 + 60 * 1000;
+
     const getStatus = () => ({ lastRunAt: state.lastRunAt, lastError: state.lastError, runCount: state.runCount });
 
-    return { start, applySettings, runNow, runs, latest, getStatus };
+    return { start, applySettings, runNow, runs, latest, maxAgeMs, getStatus };
 }
 
 const recorder = createRecorder({
