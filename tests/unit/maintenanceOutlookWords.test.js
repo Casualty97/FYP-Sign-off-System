@@ -1,7 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for the words of the outlook rows in the Predicted box (frontend/admin/js/maintenanceTimeline.js):
 // the sign offs of this hour are worded as sign offs that were recorded, never as visitors a stop would turn away,
-// and the answer time range is only called more than the usual range when its replay beat the hour before.
+// the answer time range is only called more than the usual range when its replay beat the hour before, and the disk
+// and sign off time ranges are called a rough spread, never "most likely".
 // Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -13,7 +14,7 @@ const vm = require('node:vm');
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTimeline.js'), 'utf8');
 // the page loads incidents.js before this file, and the timeline reads its INCIDENTS_LIST_LIMIT
 const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500 };
-const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService });`, box, { filename: 'maintenanceTimeline.js' });
+const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService, mtlPred, mtlSignoff });`, box, { filename: 'maintenanceTimeline.js' });
 const text = (row) => `${row.name} ${row.value} ${row.more}`;
 
 test('sign offs at this hour: counts recorded sign offs and never says what a stop would cost', () => {
@@ -57,5 +58,24 @@ test('answer times: a range is only a forecast when its middle guessed closer th
     const none = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ compared: 0, beats: false, usualMiss: null, lastMiss: null }), kiosk: check() } });
     assert.equal(none.value, 'usual range under 18 ms');
     assert.match(none.more, /Database: the range held for 140 of 160 hours, but no hour could be compared with the hour before yet\./);
+});
+
+test('disk and sign off time ranges are a rough spread, never "most likely"', () => {
+    const now = Date.UTC(2026, 11, 16, 4);
+    const base = { spanDays: 8, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };
+    const filling = words.mtlPred({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: 13 }, now);
+    assert.match(filling, /With the day to day ups and downs seen so far: between <b>8 and 13 days<\/b>/);
+    assert.match(filling, /It is not a probability, and it has not been checked against what the disk did later\./);
+    const open = words.mtlPred({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: null }, now);
+    assert.match(open, /not before <b>8 days<\/b>/);
+    assert.match(open, /not a probability/);
+    const far = words.mtlPred({ ...base, state: 'far', days: 40, daysLow: 30, daysHigh: 60 }, now);
+    assert.match(far, /Full in about <b>40 days<\/b>, with the day to day ups and downs seen so far between 30 and 60 days\./);
+    assert.match(far, /not a probability/);
+    const exact = words.mtlPred({ ...base, state: 'far', days: 40, daysLow: 40, daysHigh: 40 }, now);
+    assert.ok(!/not a probability/.test(exact), 'no range, so no note about one');
+    const rising = words.mtlSignoff({ state: 'rising', n: 40, msPerDay: 30, lowPerDay: 10, highPerDay: 50, aheadDays: 14, inAhead: 900, tried: 5, lineMiss: 20, flatMiss: 40 });
+    assert.match(rising.more, /10 ms to 50 ms a day \(a rough spread, not a probability\)/);
+    for (const html of [filling, open, far, exact, rising.more]) assert.ok(!/most likely/i.test(html), html);
 });
 // <Jun Kai end>

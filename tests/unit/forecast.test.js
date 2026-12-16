@@ -168,4 +168,13 @@ test('horizonCheck: a short history is rough and says whether waiting or a longe
     const fresh = forecast.horizonCheck({ horizonHours: 24, historyHours: 0, retentionDays: 30 });
     assert.deepEqual([fresh.rough, fresh.reason, fresh.waitHours], [true, 'history', 24]);
 });
+
+test('diskReady gives a full date only once the readings span 6 days', () => {
+    const hour = 3600 * 1000;
+    const run = (days) => Array.from({ length: Math.round(days * 24) + 1 }, (_, i) => ({ t: i * hour, v: 100 + i * 0.5 }));
+    assert.equal(forecast.DISK_READY_DAYS, 6);
+    assert.equal(forecast.diskReady(forecast.diskForecast(run(5.9), 200)), false);
+    assert.equal(forecast.diskReady(forecast.diskForecast(run(6), 200)), true);
+    assert.equal(forecast.diskReady(null), false);
+});
 // <Jun Kai end>

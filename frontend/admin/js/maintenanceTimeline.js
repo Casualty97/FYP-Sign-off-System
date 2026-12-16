@@ -448,17 +448,21 @@ function mtlPred(d, now) {
     const days = Math.max(0, mtlNum(d.days) || 0), low = mtlNum(d.daysLow), high = mtlNum(d.daysHigh);
     const why = `<p class="mt-why">Why: it grew ${mtlGb(mtlNum(d.gbPerDay) || 0)} a day over the last ${span}. ${free} is free.</p>`;
     const between = (a, b) => (b > 3650 ? mtlDays(a) + ' and ' + mtlDays(b) : a + ' and ' + mtlDays(b));
+    // the range is how far the daily averages spread around the straight line, not a probability, and it has not been
+    // checked against later readings, so it is worded as a rough spread
+    const rough = '<p class="mt-why">The range is a rough spread worked out from how much the daily averages move around a straight line. It is not a probability, and it has not been checked against what the disk did later.</p>';
     if (d.state === 'filling') {
         let range = '';
-        if (low !== null && high !== null && low === high) range = `Most likely in <b>${mtlDays(low)}</b>: ${mtlDay(now + low * MTL_DAY)}`;
-        else if (low !== null && high !== null && high <= 3650) range = `Most likely between <b>${between(low, high)}</b>: ${mtlRange(low, high, now)}`;
-        else if (low !== null) range = `Most likely not before <b>${mtlDays(low)}</b>: ${mtlDay(now + low * MTL_DAY)} at the earliest. The growth is too uneven to give a latest day.`;
-        return card(days < 1 ? 'Disk full within a day' : 'Disk full in about ' + mtlDays(Math.round(days)), (range ? `<p class="mt-range">${range}</p>` : '') + why);
+        if (low !== null && high !== null && low === high) range = `With the day to day ups and downs seen so far: in <b>${mtlDays(low)}</b>, ${mtlDay(now + low * MTL_DAY)}`;
+        else if (low !== null && high !== null && high <= 3650) range = `With the day to day ups and downs seen so far: between <b>${between(low, high)}</b>, ${mtlRange(low, high, now)}`;
+        else if (low !== null) range = `With the day to day ups and downs seen so far: not before <b>${mtlDays(low)}</b>, ${mtlDay(now + low * MTL_DAY)} at the earliest. The growth is too uneven to give a latest day.`;
+        return card(days < 1 ? 'Disk full within a day' : 'Disk full in about ' + mtlDays(Math.round(days)), (range ? `<p class="mt-range">${range}</p>` : '') + why + (range ? rough : ''));
     }
     let far = `Full in about <b>${mtlDays(Math.round(days))}</b>`;
-    if (low !== null && high !== null && low !== high) far += ', most likely between ' + between(low, high);
-    else if (low !== null && high === null) far += ', most likely not before ' + mtlDays(low);
-    return card('Disk: not expected to fill within ' + mtlDays(mtlNum(d.aheadDays) || 14), `<p class="mt-range">${far}.</p>` + why);
+    const spread = low !== null && (high === null || low !== high);
+    if (low !== null && high !== null && low !== high) far += ', with the day to day ups and downs seen so far between ' + between(low, high);
+    else if (low !== null && high === null) far += ', with the day to day ups and downs seen so far not before ' + mtlDays(low);
+    return card('Disk: not expected to fill within ' + mtlDays(mtlNum(d.aheadDays) || 14), `<p class="mt-range">${far}.</p>` + why + (spread ? rough : ''));
 }
 
 // ---- the sign off time, sign offs at this hour and answer time outlook (backend/features/maintenance/outlook.js) ----
@@ -531,7 +535,7 @@ function mtlSignoff(s) {
         return row(`steady, about ${mtlMs(mtlNum(s.median) || 0)}`, `<p class="mt-why">Why: half of ${n} recent sign offs took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}, and no rise is clear.</p>`);
     }
     const per = mtlNum(s.msPerDay) || 0, low = mtlNum(s.lowPerDay) || 0, high = mtlNum(s.highPerDay) || 0;
-    return row(`slower by ${mtlMs(per)} a day`, `<p class="mt-range">Most likely ${mtlMs(low)} to ${mtlMs(high)} a day. In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +
+    return row(`slower by ${mtlMs(per)} a day`, `<p class="mt-range">With the day to day ups and downs seen so far: ${mtlMs(low)} to ${mtlMs(high)} a day (a rough spread, not a probability). In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +
         `<p class="mt-why">Why: on ${mtlNum(s.tried) || 0} past days a line through the daily times guessed better than the usual time (off by ${mtlMs(mtlNum(s.lineMiss) || 0)} against ${mtlMs(mtlNum(s.flatMiss) || 0)}).</p>`, true);
 }
 

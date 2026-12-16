@@ -225,6 +225,14 @@ function hardwareBackWords(hours) {
     return `${months} month${months === 1 ? '' : 's'}`;
 }
 
+// "Needs 4 more days of disk readings (2 of 6 recorded)", from the server's diskWait
+function hardwareDiskWait(wait) {
+    const need = Number(wait && wait.readyDays) || 6;
+    const have = Math.min(need, Math.max(0, Math.floor(Number(wait && wait.recordedDays) || 0)));
+    const more = Math.max(1, need - have);
+    return `Needs ${more} more ${more === 1 ? 'day' : 'days'} of disk readings (${have} of ${need} recorded)`;
+}
+
 function hardwareDaysWords(days) {
     return days > 3650 ? '10+ years' : `${days} day${days === 1 ? '' : 's'}`;
 }
@@ -904,8 +912,9 @@ function hardwareForecastInfo(forecast, latest) {
         else if (end.t <= now) reason = 'Waiting for new samples';
         parts[key] = { ready: !reason, end: reason ? null : end, reason };
     }
-    // the disk fits a line through hourly averages (up to 2 days ahead) or daily ones (further ahead): it needs two of them
-    parts.disk = { ready: !!f.disk, disk: f.disk || null, reason: f.disk ? '' : daily ? 'Needs 2 days with samples' : 'Needs a few hours of samples' };
+    // the disk fits a line through hourly averages (up to 2 days ahead) or daily ones (further ahead); the server sends a
+    // full date only once the readings span diskWait.readyDays, the same wait as the Maintenance page
+    parts.disk = { ready: !!f.disk, disk: f.disk || null, reason: f.disk ? '' : hardwareDiskWait(f.diskWait) };
     return { hours, words: hardwareHorizonWords(hours), daily, parts, basedOn: f.basedOnPoints || 0, method: f.method || '', check: f.check || null };
 }
 

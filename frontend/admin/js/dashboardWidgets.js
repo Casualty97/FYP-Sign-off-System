@@ -550,7 +550,12 @@ const dashboardWidgets = (function () {
                 const state = waiting('hwSeries');
                 if (state) return instead(state, 'The disk forecast');
                 const series = got('hwSeries').value, forecast = series.forecast || {}, disk = forecast.disk;
-                if (!disk) return say('Forecast not ready: ' + (forecast.basis === 'daily' ? 'needs 2 days with samples.' : 'needs a few hours of samples.'));
+                if (!disk) {
+                    // the same wait as the Hardware and Maintenance pages: a full date only once the readings span diskWait.readyDays
+                    const wait = forecast.diskWait || {}, need = count(wait.readyDays) || 6;
+                    const have = Math.min(need, Math.max(0, Math.floor(count(wait.recordedDays) || 0))), more = Math.max(1, need - have);
+                    return say('Forecast not ready: needs ' + more + ' more ' + (more === 1 ? 'day' : 'days') + ' of disk readings (' + have + ' of ' + need + ' recorded).');
+                }
                 const days = disk.daysUntilFull === null || disk.daysUntilFull === undefined ? null : Math.max(0, Math.round(Number(disk.daysUntilFull)));
                 const head = days === null ? word('Not growing') : days > 3650 ? word('10+ years') : value(days, days === 1 ? 'day' : 'days');
                 const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
