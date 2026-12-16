@@ -151,11 +151,13 @@ function visitorsState(journeys, recordedFrom, from, now) {
 // incident (written already resolved once the database answers again, aiops/incidents.js) or as database rounds that
 // were down. Its times: [from, to] in ms.
 const isDatabaseOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'database';
+// a reopened outage was down only in the stretches it was open (spans, playback.js), not in the gaps between them
+const downStretches = (r) => (Array.isArray(r.spans) && r.spans.length ? r.spans : [[r.openedAt, r.closedAt]]);
 function databaseDownIn(incident, data, a, b, own) {
     if (own && isDatabaseOutage(incident)) return true;
     const incidents = data && Array.isArray(data.incidents) ? data.incidents : [];
     const health = data && Array.isArray(data.health) ? data.health : [];
-    return incidents.some((r) => isDatabaseOutage(r) && Number.isFinite(r.openedAt) && r.openedAt < b && (r.closedAt === null || r.closedAt === undefined || r.closedAt > a))
+    return incidents.some((r) => isDatabaseOutage(r) && downStretches(r).some(([opened, closed]) => Number.isFinite(opened) && opened < b && (closed === null || closed === undefined || closed > a)))
         || health.some((h) => h.key === 'database' && h.status === 'down' && h.t >= a && h.t <= b);
 }
 

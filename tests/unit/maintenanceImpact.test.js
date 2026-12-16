@@ -206,6 +206,13 @@ test('another incident that overlaps a database outage, or database down rounds 
     assert.equal(other.visitors, 'ok');
     assert.equal(other.unrecordedWhy, null);
     assert.equal(other.during.received, 0);
+    // a reopened outage counts only in the stretches it was open: resolved before this incident, reopened after it
+    const gap = { ...outage(T0 - 2 * HOUR, null), spans: [[T0 - 2 * HOUR, T0 - HOUR], [T0 + 170 * MIN, null]] };
+    const between = impact.receipt(inc, { ...quiet, incidents: [gap] }, w, now, T0 - DAY);
+    assert.equal(between.visitors, 'ok');
+    assert.equal(between.unrecordedWhy, null);
+    const inside = { ...gap, spans: [[T0 - 2 * HOUR, T0 - HOUR], [T0 + 30 * MIN, T0 + 40 * MIN]] };
+    assert.equal(impact.receipt(inc, { ...quiet, incidents: [inside] }, w, now, T0 - DAY).unrecordedWhy, 'database');
 });
 
 test('a database outage in the hour after the end leaves the first sign off after it not known', () => {

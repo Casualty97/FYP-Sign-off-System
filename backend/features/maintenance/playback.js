@@ -22,6 +22,9 @@ const LEAD_MS = 90 * MIN;
 const MAX_HEALTH = 8000;
 const MAX_WALKS = 2000;
 const MAX_INCIDENTS = 500;
+// an incident has an opened event plus a reopened and a resolved one for each time it came back (14 at most on the
+// kiosk PC by 16 Dec 2026), so 20 for each of the 500 incidents
+const MAX_EPISODE_EVENTS = 10000;
 // the server PC readings (hardware_samples) go out as one average a minute, so a day is at most 1,440 rows
 const MAX_LOAD = 1600;
 // a snapshot is taken every health round (every 300 s by default, about 288 a day); 2,000 still covers a day and the
@@ -92,8 +95,43 @@ function withReasons(steps, detail) {
     });
 }
 
-// journeys is swapped in by the tests
-async function load(from, to, { journeys = twinFeed.between } = {}) {
+// The stretches an incident was really open, oldest first, as [from, to] pairs (to is null while it is still open),
+// from its opened, reopened and resolved events. A reopened incident keeps its first opening time and only its last
+// closing time on the incidents row, so without these the playback shows it open through the hours it was resolved.
+// An episode still open on the events but closed on the row ends at the row's closing time. null when the events
+// give no episode (the page then uses the row's opening and closing times).
+function spansOf(events, closedAt) {
+    const out = [];
+    let start = null;
+    for (const e of events || []) {
+        if (!e || !Number.isFinite(e.t)) continue;
+        if (e.type === 'resolved') {
+            if (start !== null) out.push([start, e.t]);
+            start = null;
+        } else if (start === null) start = e.t;
+    }
+    if (start !== null) out.push([start, Number.isFinite(closedAt) && closedAt >= start ? closedAt : null]);
+    return out.length ? out : null;
+}
+
+// the opened, reopened and resolved events of the incidents read, by incident id. When the cap is reached the last
+// incident read may have lost some of its events, so it gets none and falls back to its row's times
+async function episodeEvents(ids) {
+    if (!ids.length) return { byId: new Map(), capped: false };
+    const rows = await all("SELECT incident_id, UNIX_TIMESTAMP(at) * 1000 AS t, type FROM incident_events WHERE incident_id IN (?) AND type IN ('opened', 'reopened', 'resolved') ORDER BY incident_id, at, id LIMIT ?", [ids, MAX_EPISODE_EVENTS]);
+    const capped = rows.length >= MAX_EPISODE_EVENTS;
+    const cut = capped && rows.length ? rows[rows.length - 1].incident_id : null;
+    const byId = new Map();
+    rows.forEach((r) => {
+        if (r.incident_id === cut) return;
+        if (!byId.has(r.incident_id)) byId.set(r.incident_id, []);
+        byId.get(r.incident_id).push({ t: ms(r.t), type: r.type });
+    });
+    return { byId, capped };
+}
+
+// journeys and readEpisodes are swapped in by the tests
+async function load(from, to, { journeys = twinFeed.between, readEpisodes = episodeEvents } = {}) {
     const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
         all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
@@ -112,6 +150,9 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
     ]);
     const detailAt = new Map((reasons || []).map((r) => [ms(r.t), parse(r.step_detail)]));
+    const shown = incidents.filter((r) => !isTest(r));
+    // events that cannot be read leave every incident on its row's times, as before
+    const episodes = await readEpisodes(shown.map((r) => r.id)).catch(() => null);
     const fb = traces === null ? null : traces.map((r) => ({ ...r, t: r.received_at ? new Date(r.received_at).getTime() : null }))
         .filter((r) => Number.isFinite(r.t));
     // a stretch with more feedback than the read keeps is cut at the last one read, so the page can say so after it
@@ -122,16 +163,20 @@ async function load(from, to, { journeys = twinFeed.between } = {}) {
         health: health.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' })),
         walks: walks.map((r) => ({ t: ms(r.t), state: r.state, trigger: r.run_trigger, steps: withReasons(stepsOf(r.steps), detailAt.get(ms(r.t))) })),
         snaps: snaps === null ? null : snaps.map(snapOf),
-        incidents: incidents.filter((r) => !isTest(r)).map((r) => ({
-            id: r.id, detector: r.detector, kind: r.kind, subject: r.subject, severity: r.severity, title: r.title,
-            openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t)
-        })),
+        incidents: shown.map((r) => {
+            const out = {
+                id: r.id, detector: r.detector, kind: r.kind, subject: r.subject, severity: r.severity, title: r.title,
+                openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t)
+            };
+            const spans = episodes ? spansOf(episodes.byId.get(r.id), out.closedAt) : null;
+            return spans ? { ...out, spans } : out;
+        }),
         load: load === null ? null : load.map((r) => ({ t: Number(r.m) * MIN, cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
         journeys: fb,
         journeysCut: cut,
-        capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS
+        capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS || Boolean(episodes && episodes.capped)
     };
 }
 
-module.exports = { span, load, stepsOf, snapOf, withReasons, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
+module.exports = { span, load, stepsOf, snapOf, withReasons, spansOf, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
 // <Jun Kai end>
