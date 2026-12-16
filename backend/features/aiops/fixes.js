@@ -63,6 +63,71 @@ function autoDue(incident, mode, nowMs, lastTriedMs, { delayMs = DELAY_MS, since
     return true;
 }
 
+// The real starts on an incident's timeline since it last opened (sinceMs): a test or a dry run started nothing.
+// runs counts the ones that ran by itself. The fixer and the incident card both count with this, so they agree.
+function triesOf(events, sinceMs = 0) {
+    const starts = (events || []).filter((e) => e && e.type === 'fix' && (Date.parse(e.at) || 0) >= sinceMs && e.detail && !e.detail.test && !e.detail.dryRun);
+    return { newest: starts[starts.length - 1] || null, runs: starts.filter((e) => e.detail.automatic).length };
+}
+
+// How far the runs by itself on one incident are, from its full timeline, for the incident card. Read only: the fixer
+// decides with its own checks (above), and these add to them, so notBefore is the earliest time, never a promise.
+// tries left, and notBefore only while a run by itself can still come: automation on, an automatic mode, the incident
+// open (not acknowledged), not a test, and tries left.
+function fixLimits(incident, events, { mode, automation, sinceMs = 0, delayMs = DELAY_MS, gapMs = 5 * 60 * 1000 } = {}) {
+    const { newest, runs } = triesOf(events, sinceMs);
+    const left = Math.max(0, MAX_AUTO_TRIES - runs);
+    const out = { max: MAX_AUTO_TRIES, used: Math.min(runs, MAX_AUTO_TRIES), left, notBefore: null };
+    const can = automation === 'on' && (mode === 'auto' || mode === 'delayed') && incident && incident.status === 'open' && !isTest(incident) && left > 0;
+    if (!can) return out;
+    let at = 0;
+    if (mode === 'delayed') at = Math.max(Date.parse(incident.opened_at) || 0, sinceMs || 0) + delayMs;
+    if (newest) at = Math.max(at, (Date.parse(newest.at) || 0) + (newest.detail.automatic ? RETRY_MS : gapMs));
+    out.notBefore = at ? new Date(at).toISOString() : null;
+    return out;
+}
+
+// What a fix does and the rules it runs under, as plain text for the incident card ("How this fix works"). Plain data:
+// nothing reads it to decide anything, and every rule in it is one the code above or the module named already checks.
+// n: the numbers that live elsewhere, passed in by the route so the text follows them: delayMinutes (settings),
+// gapMinutes (serverControl START_GAP_MS), confirmMinutes (the routes' confirmMs), rounds and roundGapSeconds
+// (verifyFix.js), remindMinutes (faultMail.js).
+const PROCEDURES = {
+    'start-kiosk': (n) => ({
+        runsOn: 'Kiosk server down: the health checks cannot reach the kiosk server.',
+        who: 'A System Admin, with Approve and start on the incident. It runs by itself only when a System Admin chose "Automatic" or "Ask, then automatic" for it in Detection settings.',
+        byHand: [
+            'The incident is not resolved, and Offer fixes is on in Detection settings.',
+            'The same fix is not already running or being checked on this incident.',
+            'A test incident only records the approval. Nothing is started.'
+        ],
+        byItself: [
+            'KIOSK_AUTOMATION is on on this PC (dry-run only records what would run, off runs nothing by itself).',
+            '"Automatic" runs at the next check. "Ask, then automatic" waits ' + n.delayMinutes + ' minutes after the incident opened (or opened again) for an approval first.',
+            'The incident is open. Acknowledge means someone is on it, so nothing runs by itself after that.',
+            'Operating Hours do not keep the kiosk closed now. Close kiosk still counts as wanted, because the kiosk server keeps running then.',
+            'The kiosk server is still not running when the run is due.',
+            'No kiosk server start in the last ' + n.gapMinutes + ' minutes, from this fix, an approval or Operating Hours.',
+            'Not a test incident.'
+        ],
+        steps: [
+            'Checks the kiosk server once, so the record shows what was broken.',
+            'Starts the kiosk server program, the same start as Start kiosk on Operating Hours.',
+            'Writes the start and its result on the incident timeline, and the start in Audit Logs.'
+        ],
+        check: 'After a good start it asks the kiosk server ' + n.rounds + ' times, ' + n.roundGapSeconds + ' seconds apart, whether it answers and serves the wall page and its data, then makes one test sign off that is undone and sends no email. It counts as worked once the wall page and its data load. The incident closes once the health checks see the kiosk too, usually within ' + n.confirmMinutes + ' minutes.',
+        timeLimit: 'A start with no answer after ' + (NO_ANSWER_MS / 60000) + ' minutes counts as failed.',
+        tries: 'Runs by itself at most ' + MAX_AUTO_TRIES + ' times on one incident, counted since it last opened. Approvals do not count.',
+        wait: 'At least ' + (RETRY_MS / 60000) + ' minutes between two runs by itself on the same incident.',
+        givesUp: 'After ' + MAX_AUTO_TRIES + ' runs by itself that did not fix it, the timeline and Audit Logs say a person has to take over. Approve and start still works. When Fault emails is on, every active admin with an email address got an email when the fault opened, and a reminder follows ' + n.remindMinutes + ' minutes later unless someone acknowledges the incident.',
+        undo: 'None. Starting a kiosk server that is down changes no visitor data and no setting, so there is nothing to undo.'
+    })
+};
+
+function fixProcedure(fixKey, numbers) {
+    return PROCEDURES[fixKey] ? PROCEDURES[fixKey](numbers) : null;
+}
+
 // store: the incident store; settings(): the aiops settings; actions: { fixKey: async () => ({ success, message|error }) };
 // lastAttempt() / noteAttempt(): the kiosk start record shared with the policies (serverControl/control.js); gapMs (a
 // number or a function): no automatic start sooner than this after any start; automation(): 'on' | 'off' | 'dry-run';
@@ -161,10 +226,8 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         let events;
         try { events = await store.events(id); } catch (error) { console.warn(`[aiops] could not read the fix tries of incident ${id}: ${error.message}`); return true; }
         const since = (e) => (Date.parse(e && e.at) || 0) >= sinceMs;
-        const starts = (events || []).filter((e) => e && e.type === 'fix' && since(e) && e.detail && !e.detail.test && !e.detail.dryRun);
-        const newest = starts[starts.length - 1];
+        const { newest, runs } = triesOf(events, sinceMs);
         if (newest && now().getTime() - (Date.parse(newest.at) || 0) < (newest.detail.automatic ? RETRY_MS : gap())) return true;
-        const runs = starts.filter((e) => e.detail.automatic).length;
         if (runs < MAX_AUTO_TRIES) return false;
         if (!(events || []).some((e) => e && e.type === 'fix-stopped' && since(e))) {
             await store.addEvent(id, 'fix-stopped', { fix: fixKey, tries: runs }, iso());
@@ -274,5 +337,5 @@ function describeFix(incident, settings, fixer) {
     };
 }
 
-module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, MAX_AUTO_TRIES, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, fixCheck, describeFix };
+module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, MAX_AUTO_TRIES, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, fixCheck, describeFix, triesOf, fixLimits, fixProcedure, NO_ANSWER_MS };
 // <Jun Kai end>

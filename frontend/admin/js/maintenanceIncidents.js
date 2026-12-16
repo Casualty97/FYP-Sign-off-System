@@ -65,8 +65,10 @@ function miSet(el, html) {
     if (!el || mi.html.get(el) === html) return false;
     const active = document.activeElement;
     const held = active && el.contains(active) && active.dataset ? active.dataset.act : null;
+    const opened = el.querySelector('details.mt-proc[open]') !== null;
     mi.html.set(el, html);
     el.innerHTML = html;
+    if (opened) el.querySelectorAll('details.mt-proc').forEach((d) => { d.open = true; });
     if (held) {
         const again = el.querySelector('[data-act="' + held + '"]');
         if (again) again.focus();
@@ -175,7 +177,8 @@ function miFix(inc, data) {
         return {
             label: full.label, state: st.state || 'offer', by: st.by || null, automatic: !!st.automatic, at: st.at || null,
             message: st.message || '', test: !!(full.test || st.test), dryRun: !!st.dryRun, last: st.last || null, check: st.check || null,
-            mode: full.mode, delay: full.delayMinutes || 5, automation: full.automation, minutes: full.confirmMinutes || 15
+            mode: full.mode, delay: full.delayMinutes || 5, automation: full.automation, minutes: full.confirmMinutes || 15,
+            procedure: full.procedure || null, limits: full.limits || null
         };
     }
     if (inc.fix) {
@@ -409,7 +412,7 @@ function miFixHtml(inc, data) {
         const steps = miStepsOf(data, true);
         const again = admin && !done && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
         return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix did not work.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + (fix.message ? ' ' + miT(miSentence(fix.message)) : '') + '</p>' +
-            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
+            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + miProcedureHtml(fix) + '</div>';
     }
     const check = fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
     if (check && check.state === 'not-verified' && !done) {
@@ -417,7 +420,7 @@ function miFixHtml(inc, data) {
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
         const what = check.service ? 'The kiosk server answers, but the wall page or its data does not load from it.' : 'The kiosk server still does not answer.';
         return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '. ' + what + '</p>' +
-            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
+            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + miProcedureHtml(fix) + '</div>';
     }
     if (check && check.state === 'checking') {
         return '<div class="mt-do">' + badge() + '<p>' + name + miEsc(' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.') + '</p><div class="mt-bar"><u></u></div></div>';
@@ -440,8 +443,9 @@ function miFixHtml(inc, data) {
         else say = admin ? 'Fixes need approval, so it waits for you.' : 'It waits for a System Admin to approve it.';
         if (fix.test) say += admin ? ' This is a test incident, so approving it starts nothing.' : ' This is a test incident, so nothing is started.';
         if (fix.last && fix.last.at) say += ' The run ' + miAt(fix.last.at) + ' did not bring it back.';
+        if (self && (fix.mode === 'auto' || fix.mode === 'delayed')) say = miSelfLimits(inc, fix, say);
         const approve = admin ? '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="approve">' + (fix.test ? 'Approve' : 'Approve and start') + '</button></div>' : '';
-        return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + '</div>';
+        return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + miProcedureHtml(fix) + '</div>';
     }
     if (done) {
         const end = miEnding(inc, data);
@@ -452,6 +456,35 @@ function miFixHtml(inc, data) {
     const off = data && data.fixKind;
     return '<div class="mt-do"><p>' + (off ? '<b>Fixes are switched off.</b> A System Admin can switch them on in Detection settings.' : '<b>No fix can run for this one.</b> A person has to do it.') + '</p></div>' +
         (steps ? '<div class="mt-next"><h5>What to try</h5>' + steps + '</div>' : '');
+}
+
+// The runs by itself on an incident with an automatic mode, from the server's fixLimits (fixes.js). The time is the
+// earliest one: the fixer also waits for its other rules (Operating Hours, another kiosk start), so it says "not before".
+function miSelfLimits(inc, fix, say) {
+    const lim = fix.limits;
+    if (!lim) return say;
+    if (inc.status === 'acknowledged') return 'It does not run by itself now, because the incident was acknowledged.';
+    if (lim.left === 0) return 'It ran by itself ' + lim.used + ' times and did not fix it, so it waits for a System Admin now.';
+    const tries = ' At most ' + lim.max + ' runs by itself on this incident: ' + lim.left + ' left.';
+    const next = miMs(lim.notBefore);
+    if (next === null || next <= Date.now()) return say + tries;
+    // a run by itself has to wait, so "within a minute" or "N minutes after it opened" would not be true now
+    const before = fix.last && fix.last.at ? ' The run ' + miAt(fix.last.at) + ' did not bring it back.' : '';
+    return 'If nobody approves it, it runs by itself not before ' + maintenanceVerdict.when(next, next) + '.' + before + tries;
+}
+
+// "How this fix works": the rules the fix runs under, from the server's fixProcedure (fixes.js). Folded, read only.
+function miProcedureHtml(fix) {
+    const p = fix && fix.procedure;
+    if (!p) return '';
+    const list = (items, tag) => '<' + tag + '>' + (items || []).map((t) => '<li>' + miEsc(t) + '</li>').join('') + '</' + tag + '>';
+    const row = (term, body) => '<dt>' + miEsc(term) + '</dt><dd>' + body + '</dd>';
+    return '<details class="mt-proc"><summary>How this fix works</summary><dl>' +
+        row('Runs on', miEsc(p.runsOn)) + row('Who can run it', miEsc(p.who)) +
+        row('Before an approval runs', list(p.byHand, 'ul')) + row('Before it runs by itself', list(p.byItself, 'ul')) +
+        row('Steps', list(p.steps, 'ol')) + row('Check after', miEsc(p.check)) + row('Time limit', miEsc(p.timeLimit)) +
+        row('Tries', miEsc(p.tries)) + row('Wait between tries', miEsc(p.wait)) + row('When it gives up', miEsc(p.givesUp)) +
+        row('Undo', miEsc(p.undo)) + '</dl></details>';
 }
 
 function miFalseHint(inc) {

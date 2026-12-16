@@ -10858,6 +10858,14 @@ html[data-theme="dark"] .mt-twin {
 .mt-next ol.inc-steps { gap: 3px; padding-left: 18px; font-size: 12px; line-height: 1.38; color: inherit; }
 .mt-next ol.inc-steps kbd { min-width: 18px; padding: 0 5px; font-size: 10.5px; line-height: 15px; }
 .mt-do .mt-next { margin: 5px 0 0; padding: 5px 0 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; }
+/* "How this fix works": the rules a fix runs under, folded under the fix */
+.mt-proc { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--wg-line); font-size: 12px; line-height: 1.38; }
+.mt-proc > summary { cursor: pointer; width: fit-content; font-weight: 700; color: var(--wg-soft); }
+.mt-proc > summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: 2px; border-radius: 4px; }
+.mt-proc dl { margin: 5px 0 0; }
+.mt-proc dt { margin-top: 5px; font-weight: 700; }
+.mt-proc dd { margin: 1px 0 0; overflow-wrap: anywhere; }
+.mt-proc ul, .mt-proc ol { margin: 0; padding-left: 18px; }
 
 /* the incident file: a sheet from the right with what changed before the incident, the readings at that moment and how it ended */
 .mt-shade { position: fixed; z-index: 70; inset: 0; background: var(--mt-shade); animation: mt-fade 0.2s ease-out; }
