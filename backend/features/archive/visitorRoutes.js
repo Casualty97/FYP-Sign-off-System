@@ -15,6 +15,7 @@ const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
 const writer = require('./visitorWriter');
 const runner = require('./visitorRunner');
+const settingsReview = require('./settingsReview'); // <Jun Kai/> warnings for risky settings
 
 const router = express.Router();
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
@@ -260,14 +261,28 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
             }
             await checkPassword(req, body.password, 'settings');
         }
+        const { warnings } = settingsReview.review(previous, settings, { now, state: runner.readAutomationState() }); // <Jun Kai/>
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
-        if (!expiring.length) return res.json({ success: true, settings });
+        if (!expiring.length) return res.json({ success: true, settings, warnings });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;
-        res.json({ success: true, settings, expired });
+        res.json({ success: true, settings, expired, warnings });
     } catch (error) { fail(res, error, 'settings save'); }
 });
+
+// <Jun Kai start>
+// What a save of this body would warn about (a short keep period with delete on, an automatic run in opening hours).
+// Saves nothing; the page asks the admin to confirm before the PUT when there is a warning.
+router.post('/settings/review', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    try {
+        const previous = settingsStore.read();
+        const result = settingsStore.validate(req.body || {}, previous);
+        if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
+        res.json({ success: true, ...settingsReview.review(previous, result.settings, { state: runner.readAutomationState() }) });
+    } catch (error) { fail(res, error, 'settings check'); }
+});
+// <Jun Kai end>
 
 router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
