@@ -126,6 +126,8 @@ test('visitors: an hour the kiosk was meant to be closed is left out, never coun
     assert.deepEqual([three.state, three.watchedDays, three.usual], ['unwatched', 4, undefined], 'only 4 open days: no count at all');
     const two = o.visitorOutlook(times, NOW, seven.rounds, closedOn([0, 1]));
     assert.deepEqual([two.state, two.watchedDays, two.usual], ['ready', 5, 4]);
+    const partly = o.visitorOutlook(times, NOW, seven.rounds, snaps(7, { closed: (t) => [0, 1, 2].some((d) => within(t, d, 10, 0, 10)) }));
+    assert.deepEqual([partly.state, partly.watchedDays], ['unwatched', 4], 'an hour closed for its first 10 minutes is left out too, though 50 open minutes were watched');
 });
 
 test('visitors: an hour with no known open state is left out', () => {
