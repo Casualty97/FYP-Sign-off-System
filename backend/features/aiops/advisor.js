@@ -101,8 +101,9 @@ const HISTORY_RULES = [
     'chance is how likely a split this uneven is by luck (smaller is stronger; it already passed a limit made stricter for',
     'conditionsCompared conditions), and timeOfDayCheck "holds" means it still shows inside each part of the day with',
     'enough history ("not-checked" means that check is missing, so call the pattern weak). history.control is the same',
-    'counting on random moments; patterns are only sent when it passed. Conditions that only look like a pattern so far',
-    'are never sent. Use these checks only to say how strong a pattern is, never to add a cause, and copy numbers exactly.'
+    'counting on random moments at the same times of day; patterns are only sent when it passed. Conditions that only',
+    'look like a pattern so far are never sent. Use these checks only to say how strong a pattern is,',
+    'never to add a cause, and copy numbers exactly.'
 ];
 
 // What the model is told: who it helps, the answer shape, the step list, and the incident as JSON. Only the
