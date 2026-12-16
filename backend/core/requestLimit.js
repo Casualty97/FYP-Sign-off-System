@@ -100,7 +100,21 @@ const manualChecks = rateLimit({
     limit: 10,
     message: answer('Too many checks from this address. Wait a minute and try again.')
 });
+// Check now on the Health page (?refresh=email): each one is a real login to the mail provider. It has its own count,
+// because one answer carries every check: past 5 in 5 minutes the answer still comes, with the email result kept from
+// the last login, so the other cards never go blank. A plain load of the page is never counted.
+const EMAIL_REFRESHES = 5;
+const emailRefreshes = rateLimit({
+    ...common,
+    windowMs: 5 * 60 * 1000,
+    limit: EMAIL_REFRESHES,
+    skip: (req) => req.query.refresh !== 'email',
+    handler: (req, res, next) => {
+        req.emailRefreshLimited = true;
+        next();
+    }
+});
 // <Jun Kai end>
 
-module.exports = { EVERY_REQUEST, passwordChecks, heavyWork, kioskForms, visitorLookup, resetRequests, resetChecks, manualChecks };
+module.exports = { EVERY_REQUEST, passwordChecks, heavyWork, kioskForms, visitorLookup, resetRequests, resetChecks, manualChecks, emailRefreshes, EMAIL_REFRESHES };
 // <Jun Kai end>

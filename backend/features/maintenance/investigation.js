@@ -63,10 +63,12 @@ let missed = new Set();
 
 // One read at a time; the ones asked for while it runs wait for the same answer. An incident opened after the kept
 // read is not in it, so asking for its id reads the history again. now and reader are stand ins for the unit tests.
+const held = (now, id) => Boolean(kept) && now - keptAt < KEEP_MS && (id === null || (kept.readIds && kept.readIds.has(id)) || missed.has(id));
+// whether data() would start a new read of the four tables (no kept answer for this id, and no read running to join)
+const wouldRead = (now, id) => !held(now, id) && !reading;
+
 async function data(now = Date.now(), id = null, reader = read) {
-    const fresh = kept && now - keptAt < KEEP_MS;
-    const known = id === null || (kept && kept.readIds && kept.readIds.has(id)) || missed.has(id);
-    if (fresh && known) return kept;
+    if (held(now, id)) return kept;
     if (!reading) {
         reading = reader().then((result) => {
             kept = result;
@@ -79,14 +81,36 @@ async function data(now = Date.now(), id = null, reader = read) {
     return reading;
 }
 
-// the investigation for one incident row (as incidents.js gives it), or null for a test incident or a failed read
-async function forIncident(incident) {
+// The newest System Health result of the database (healthRecorder.latest), when it is recent enough to show the state
+// now (maxAgeMs). An old result or none says nothing, so the history is read as before.
+function databaseNow(now = Date.now(), recorder = require('../aiops/healthRecorder')) {
+    const check = recorder.latest('database');
+    const at = check ? Date.parse(check.at) : NaN;
+    return Number.isFinite(at) && now - at <= recorder.maxAgeMs('database') ? check : null;
+}
+
+// While the database is slow (over 1 second, the card's amber) or down, four whole table reads would add to its load,
+// so no new read starts. A kept read or one already running is still used. The answer says it was not read and why;
+// it is never kept, so the next open after the database is quick again reads as usual.
+function skipFor(now, id, check) {
+    if (!check || (check.status !== 'warn' && check.status !== 'down') || !wouldRead(now, id)) return null;
+    return { state: 'skipped', reason: check.status === 'down' ? 'database-down' : 'database-slow', at: check.at, ms: check.latencyMs };
+}
+
+// the investigation for one incident row (as incidents.js gives it), { state: 'skipped' } while the database is slow
+// or down (skipFor), or null for a test incident or a failed read. dbCheck and reader: stand ins for databaseNow and
+// read in the unit tests
+async function forIncident(incident, { now = Date.now(), dbCheck = databaseNow, reader = read } = {}) {
     if (!incident || isTest(incident)) return null;
     try {
+        let check = null;
+        try { check = dbCheck(now); } catch { check = null; }
+        const skipped = skipFor(now, incident.id, check);
+        if (skipped) return skipped;
         const report = evidence.reportFor({
             id: incident.id, detector: incident.detector, kind: incident.kind, subject: incident.subject,
             evidence: objectOf(incident.evidence), openedAt: new Date(incident.opened_at).getTime(), verdict: incident.verdict || null
-        }, await data(Date.now(), incident.id));
+        }, await data(now, incident.id, reader));
         return report;
     } catch (error) {
         console.error('[maintenance] investigation failed:', error.message);
@@ -96,5 +120,5 @@ async function forIncident(incident) {
 
 function forget() { kept = null; keptAt = 0; missed = new Set(); }
 
-module.exports = { forIncident, roundsOf, read, data, forget, KEEP_MS };
+module.exports = { forIncident, roundsOf, read, data, forget, databaseNow, KEEP_MS };
 // <Jun Kai end>

@@ -101,4 +101,16 @@ test('only the admin pages get the script rule, and the other rules stay on ever
         }
     });
 });
+
+test('Check now for the email card counts only refresh=email, and past the limit the answer still comes, marked limited', async () => {
+    await withApp((app) => {
+        app.get('/health', requestLimit.emailRefreshes, (req, res) => res.json({ forced: req.query.refresh === 'email' && !req.emailRefreshLimited, limited: !!req.emailRefreshLimited }));
+    }, async (base) => {
+        const get = async (q) => { const r = await fetch(`${base}/health${q}`); return { status: r.status, ...(await r.json()) }; };
+        for (let i = 0; i < 50; i++) assert.deepEqual(await get(''), { status: 200, forced: false, limited: false }, 'a plain load is never counted');
+        for (let i = 0; i < requestLimit.EMAIL_REFRESHES; i++) assert.deepEqual(await get('?refresh=email'), { status: 200, forced: true, limited: false }, `Check now ${i + 1}`);
+        assert.deepEqual(await get('?refresh=email'), { status: 200, forced: false, limited: true }, 'one more is not a new mail login, and is not a 429');
+        assert.deepEqual(await get(''), { status: 200, forced: false, limited: false }, 'a plain load after the limit is not marked');
+    });
+});
 // <Jun Kai end>

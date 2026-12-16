@@ -51,7 +51,8 @@ function healthDetailLines(check) {
         case 'disk': return [d.path ? { text: `Project drive ${healthDriveName(d.path)}`, title: d.path } : null];
         // <Jun Kai end>
         case 'kiosk': return [d.status ? `Probe: ${d.status}` : null, d.hint];
-        case 'email': return [d.sender ? `Sender ${d.sender}` : null, d.error ? `Error: ${d.error}` : null, d.hint];
+        case 'email': return [check.limited ? 'Check now was pressed 5 times in 5 minutes, so this is the kept result. Try again in a few minutes.' : null,
+            d.sender ? `Sender ${d.sender}` : null, d.error ? `Error: ${d.error}` : null, d.hint];
         // <Jun Kai start>
         // CPU and memory are the summary; the graphs and the forecast live on the Hardware page
         case 'server': return [
@@ -100,7 +101,7 @@ const HEALTH_NOTES = {
     database: ['MySQL database', '<div>Sends the database one small question and times the answer. Slower than 1 second is amber. No answer within 5 seconds is red.</div>'],
     kiosk: ['Kiosk server', '<div>Asks for the kiosk\'s feedback page on port 3003. Any answer except a server error counts as running.</div><div>The kiosk server is the second program that npm start runs, beside the admin server. It gives the wall screen on this PC its pages. The tablets load theirs from the admin server, so they keep working while the kiosk server is down.</div>'],
     ollama: ['Ollama (local AI)', '<div>Asks Ollama on this PC which AI models are installed. No model is amber, no answer within 4 seconds is red. When Local AI models is switched off in the incident settings, this card is grey and Ollama is not asked.</div><div>It has no 24 hour strip, because it is checked only while this page is open.</div>'],
-    email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once.</div>'],
+    email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once, up to 5 times in 5 minutes; after that it shows the kept result.</div>'],
     disk: ['Disk space', '<div>The used share of the drive the project is on. It turns amber and red at the alert lines set on the Hardware page (85 % and 95 % unless changed).</div>'],
     server: ['Server PC', '<div>CPU use measured over 0.4 seconds and the memory in use. Amber and red follow the alert lines of the Hardware page, where the graphs and the forecast are.</div>'],
     tablets: ['Tablets', '<div>Counts the kiosk screens that reported in time. Amber when none of the known tablets reported within Offline after, grey when no tablet has reported yet.</div><div>The table under the cards lists each tablet, with its name and when it last reported.</div>'],

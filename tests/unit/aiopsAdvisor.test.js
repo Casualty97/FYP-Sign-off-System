@@ -275,6 +275,7 @@ const REPORT = {
 test('the history check keeps only the patterns seen more often that were there at this incident, and counts the rest', () => {
     assert.equal(advisor.historyOf(null), null);
     assert.equal(advisor.historyOf({}), null);
+    assert.equal(advisor.historyOf({ state: 'skipped', reason: 'database-slow' }), null, 'a history left unread gives the model nothing');
     const h = advisor.historyOf(REPORT);
     assert.equal(h.checked, 'findings');
     assert.deepEqual([h.incidentsOfThisKind, h.normalMoments], [25, 2747]);

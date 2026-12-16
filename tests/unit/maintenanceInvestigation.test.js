@@ -32,6 +32,15 @@ test('a test incident gets no section, and an unread history says so', () => {
     assert.match(r.lead, /could not be read/);
 });
 
+test('a history left out while the database was slow or down says so, and does not read as a failure', () => {
+    const slow = mi.report({ state: 'skipped', reason: 'database-slow', at: new Date(T).toISOString(), ms: 1800 }, ctx);
+    assert.equal(slow.state, 'skipped');
+    assert.match(slow.lead, /^Not compared with earlier incidents this time\. At its last check \(T0\) the database was slow \(1800 ms\)/);
+    assert.doesNotMatch(slow.lead, /could not be read/);
+    const down = mi.report({ state: 'skipped', reason: 'database-down', at: 'bad', ms: null }, ctx);
+    assert.match(down.lead, /At its last check the database was not answering, and/);
+});
+
 test('not enough history names what is missing, and still shows what was measured', () => {
     const r = mi.report(base({ state: 'not-enough-history', episodes: 6, normal: 3105, limits: null, splitAt: null, details: { wake: { at: T + 1000, pause: 27 * HOUR, after: true }, other: [], admin: [] } }), ctx);
     assert.equal(r.lead, 'Not enough history yet to compare this incident with earlier ones: 6 of the 8 incidents of this kind it needs.');

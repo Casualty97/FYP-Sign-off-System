@@ -984,14 +984,16 @@ function mtFitFeed() {
 
 // ---- the incident file ----
 
-// again: read once more while the old file stays on screen (an open incident's receipt after the incident closed)
+// again: read once more while the old file stays on screen (an open incident's receipt after the incident closed).
+// A file whose history was left out while the database was slow (investigation 'skipped') is read again on the next open.
 async function miLoadFile(id, again) {
     const key = String(id), have = mi.files.get(key);
-    if (!again && have && (have.file || have.loading)) return;
+    if (!again && have && ((have.file && !have.retry) || have.loading)) return;
     if (!again) mi.files.set(key, { loading: true });
     try {
         const data = await incidentsFetch(`/api/admin/maintenance/incident-file/${encodeURIComponent(key)}`);
-        mi.files.set(key, { file: data.file || {}, again: Boolean(again) });
+        const file = data.file || {};
+        mi.files.set(key, { file, again: Boolean(again), retry: Boolean(file.investigation && file.investigation.state === 'skipped') });
     } catch (error) {
         if (!again) mi.files.set(key, { error: true });
     }
