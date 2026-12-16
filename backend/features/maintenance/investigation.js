@@ -107,11 +107,14 @@ async function forIncident(incident, { now = Date.now(), dbCheck = databaseNow, 
         try { check = dbCheck(now); } catch { check = null; }
         const skipped = skipFor(now, incident.id, check);
         if (skipped) return skipped;
-        const report = evidence.reportFor({
+        const row = {
             id: incident.id, detector: incident.detector, kind: incident.kind, subject: incident.subject,
             evidence: objectOf(incident.evidence), openedAt: new Date(incident.opened_at).getTime(), verdict: incident.verdict || null
-        }, await data(now, incident.id, reader));
-        return report;
+        };
+        const history = await data(now, incident.id, reader);
+        // the control runs in steps first, so the server keeps answering while it counts; reportFor then reuses it
+        await evidence.controlReady(evidence.familyOf(row), history);
+        return evidence.reportFor(row, history);
     } catch (error) {
         console.error('[maintenance] investigation failed:', error.message);
         return null;

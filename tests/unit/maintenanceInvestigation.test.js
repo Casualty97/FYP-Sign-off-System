@@ -253,7 +253,7 @@ test('the control is one line with its count, its copies and its seed', () => {
     const inv = served(wakeData(() => 5), 20);
     const r = mi.report(inv, ctxAt(inv));
     assert.deepEqual([inv.control.repeats, inv.control.ran, inv.control.seed], [ev.CONTROL_REPEATS, ev.CONTROL_REPEATS, ev.CONTROL_SEED]);
-    assert.ok(r.quality.endsWith('Control: the same checks were run on ' + ev.CONTROL_REPEATS + ' copies of this history with the incidents moved to random moments (seed ' + ev.CONTROL_SEED +
+    assert.ok(r.quality.endsWith('Control: the same checks were run on ' + ev.CONTROL_REPEATS + ' copies of this history with the incidents moved to random moments at the same times of day (seed ' + ev.CONTROL_SEED +
         ', so the same history always gives the same answer). A condition still passed in ' + inv.control.runsWithAPass + ' of the ' + ev.CONTROL_REPEATS + '. That is no more often than chance allows.'), r.quality);
     const shown = (control) => mi.report(base({ state: 'no-cause-found', factors: [factor('cpu')], control }), ctx).quality;
     assert.match(shown({ repeats: 20, seed: 1, ran: 20, runsWithAPass: 5, trusted: false }), /A condition still passed in 5 of the 20\. That is more often than chance allows, so no condition is counted as a pattern\.$/);
