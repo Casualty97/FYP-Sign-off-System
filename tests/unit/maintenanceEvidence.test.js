@@ -284,6 +284,66 @@ test('the control with random moments passes nothing on history where the incide
     assert.deepEqual(ev.control('services:slow:database', wakeHistory(), { repeats: 20, seed: 7 }), control);
 });
 
+// incidents every evening at 8 pm, and a clean up job every 10 minutes from 6 pm to midnight (Singapore time)
+function eveningJobHistory({ days = 30 } = {}) {
+    const rounds = [];
+    const incidents = [];
+    const audits = [];
+    for (let day = 0; day < days; day++) {
+        const midnight = T0 + day * DAY - 8 * HOUR;
+        for (let t = midnight; t < midnight + DAY; t += 5 * MIN) rounds.push({ at: t, dbMs: 4 });
+        for (let t = midnight + 18 * HOUR; t < midnight + DAY; t += 10 * MIN) audits.push({ at: t, action: 'RETENTION_CLEANUP_RUN' });
+        if (day < 24) {
+            const at = midnight + 20 * HOUR + 2 * MIN;
+            incidents.push({ id: day + 1, detector: 'services', kind: 'slow', subject: 'database', evidence: { rule: 2 }, openedAt: at, closedAt: at + 10 * MIN, verdict: null });
+        }
+    }
+    return ev.prepare({ incidents, rounds, minutes: [], audits });
+}
+
+test('the control keeps the real times of day, so a condition that only comes with the evening fails it', () => {
+    // random moments over the whole day are mostly outside the evening, where the job never runs, so they would not
+    // show the job; moments drawn in the evening do, so the control fails and no condition here is trusted
+    const control = ev.control('services:slow:database', eveningJobHistory(), { repeats: 20, seed: 7 });
+    assert.equal(control.ran, 20);
+    assert.ok(control.passes.job >= 18, `the job passed in ${control.passes.job} of 20 evening copies`);
+    assert.equal(control.trusted, false);
+    // a time of day passes in every copy by design and is never counted
+    assert.deepEqual(Object.keys(control.passes), ['job']);
+});
+
+test('a copy moves every episode to its own health round in the same part of the day, or is not counted at all', () => {
+    const data = wakeHistory();
+    const real = ev.episodesOf(data.incidents, 'services:slow:database');
+    const byPart = [[], [], [], []];
+    for (const round of data.rounds) byPart[ev.partOfDay(round.at)].push(round);
+    const random = (() => { let n = 0; return () => ((n++ * 0.618034) % 1); })();
+    const copy = ev.drawEpisodes(real, byPart, random);
+    assert.equal(copy.length, real.length);
+    assert.deepEqual(copy.map((e) => ev.partOfDay(e.at)).sort(), real.map((e) => ev.partOfDay(e.at)).sort());
+    for (let i = 1; i < copy.length; i++) assert.ok(copy[i].at - copy[i - 1].at > ev.EPISODE_GAP_MS, 'two picks closer than one episode gap');
+    // too few free rounds in that part of the day: no copy, never a pick from another part or a round used twice
+    const part = ev.partOfDay(real[0].at);
+    assert.ok(real.every((e) => ev.partOfDay(e.at) === part));
+    const only = (rounds) => byPart.map((pool, i) => (i === part ? rounds : pool));
+    assert.equal(ev.drawEpisodes(real, only(byPart[part].slice(0, 3)), random), null);
+    assert.equal(ev.drawEpisodes(real, only([]), random), null);
+});
+
+test('the incident file runs the control in steps, shares one run and lets reportFor reuse it', async () => {
+    const data = wakeHistory();
+    let between = 0;
+    const tick = setInterval(() => { between++; }, 0);
+    const [a, b] = await Promise.all([ev.controlReady('services:slow:database', data), ev.controlReady('services:slow:database', data)]);
+    clearInterval(tick);
+    assert.equal(a, b, 'two files opened at once share one run');
+    assert.ok(between > 0, 'other work ran while the control counted');
+    assert.deepEqual([a.repeats, a.seed, a.trusted], [ev.CONTROL_REPEATS, ev.CONTROL_SEED, true]);
+    assert.equal(ev.reportFor(data.incidents[3], data).control, a, 'reportFor finds the kept control and does not count again');
+    // a family with too few episodes for a control is not run
+    assert.equal(await ev.controlReady('services:slow:database', wakeHistory({ episodes: 3 })), null);
+});
+
 test('rows saved at the same second are one health round, a lone follow-up reading is not, and a down database has no answer time', () => {
     const rounds = roundsOf([
         { t: 1000, check_key: 'database', status: 'ok', latency_ms: 5 },

@@ -485,52 +485,106 @@ function seeded(seed) {
     };
 }
 
-// The control that can fail: the same counting with every episode moved to a random recorded health round. Random
-// moments have no cause, so a condition that still passes often means the counting cannot be trusted. ran counts the
-// shuffles that still had enough normal moments to be counted; trusted is null when none had.
-// 20 shuffles take under a second on 30 days of a busy test history and about 3.5 s on 90 days, the first time a
-// family is opened after a read; on the kiosk's real history the slowest family took under 0.2 s.
-const CONTROL_REPEATS = 20;
+// the 6 hour part of the day of a moment in Singapore time: 0 night, 1 morning, 2 afternoon, 3 evening (as conditionsAt)
+const partOfDay = (ms) => Math.floor(((((ms + SGT_MS) % DAY) + DAY) % DAY) / (6 * HOUR));
+
+// One copy of the history for the control: every real episode moves to a random health round in the same part of the
+// day, and no two picks are within EPISODE_GAP_MS of each other, so a round is never used twice and the copy keeps the
+// real mix of times of day. null when a part of the day has no free round left, so that copy is not counted.
+const PICK_TRIES = 50;
+function drawEpisodes(real, byPart, random) {
+    const picked = [];
+    for (const episode of real) {
+        const pool = byPart[partOfDay(episode.at)];
+        let at = null;
+        for (let tries = 0; tries < PICK_TRIES && at === null && pool.length; tries++) {
+            const candidate = pool[Math.floor(random() * pool.length)].at;
+            if (picked.every((p) => Math.abs(p - candidate) > EPISODE_GAP_MS)) at = candidate;
+        }
+        if (at === null) return null;
+        picked.push(at);
+    }
+    return picked.sort((a, b) => a - b).map((at) => ({ at, until: at, ids: [] }));
+}
+
+// The control that can fail: the same counting with every episode moved to a random recorded health round at the same
+// time of day. Random moments have no cause, so a condition that still passes often means the counting cannot be
+// trusted. ran counts the copies that could be drawn and still had enough normal moments to be counted; trusted is null
+// when none had. The steps yield after every copy, so controlReady can let the server answer other requests between them.
+const CONTROL_REPEATS = 100;
 const CONTROL_SEED = 1;
-function control(family, data, options = {}) {
+function* controlSteps(family, data, options = {}) {
     const repeats = options.repeats || CONTROL_REPEATS;
     const random = seeded(options.seed === undefined ? CONTROL_SEED : options.seed);
-    const real = episodesOf(data.incidents, family).length;
+    const real = episodesOf(data.incidents, family);
+    const byPart = [[], [], [], []];
+    for (const round of data.rounds) byPart[partOfDay(round.at)].push(round);
     const passes = {};
     let runsWithAPass = 0;
     let ran = 0;
     for (let i = 0; i < repeats; i++) {
-        const episodes = [];
-        for (let n = 0; n < real && data.rounds.length; n++) {
-            const at = data.rounds[Math.floor(random() * data.rounds.length)].at;
-            episodes.push({ at, until: at, ids: [] });
-        }
-        episodes.sort((a, b) => a.at - b.at);
+        if (i > 0) yield;
+        const episodes = drawEpisodes(real, byPart, random);
+        if (!episodes) continue;
         const result = investigate(family, data, { episodes });
         if (result.state === 'not-enough-history') continue;
         ran++;
-        const passed = result.factors.filter((f) => f.pass);
+        // the copies keep the real times of day on purpose, so a time of day always "passes" in them and says nothing;
+        // it is never a finding either, so only the other conditions are counted
+        const passed = result.factors.filter((f) => f.pass && !f.time);
         if (passed.length) runsWithAPass++;
         for (const f of passed) passes[f.key] = (passes[f.key] || 0) + 1;
     }
     return { repeats, ran, runsWithAPass, passes, trusted: ran === 0 ? null : runsWithAPass <= ran * ALPHA };
 }
+function control(family, data, options = {}) {
+    const steps = controlSteps(family, data, options);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+}
 
 // the control in a report: run once per family for one read of the history (the read is kept for 10 minutes)
 const controls = new WeakMap();
-function controlFor(family, data) {
+const keptFor = (data) => {
     if (!controls.has(data)) controls.set(data, new Map());
-    const kept = controls.get(data);
-    if (!kept.has(family)) {
-        const { repeats, ran, runsWithAPass, trusted } = control(family, data, { repeats: CONTROL_REPEATS, seed: CONTROL_SEED });
-        kept.set(family, { repeats, seed: CONTROL_SEED, ran, runsWithAPass, trusted });
-    }
+    return controls.get(data);
+};
+const shown = ({ repeats, ran, runsWithAPass, trusted }) => ({ repeats, seed: CONTROL_SEED, ran, runsWithAPass, trusted });
+function controlFor(family, data) {
+    const kept = keptFor(data);
+    if (!kept.has(family)) kept.set(family, shown(control(family, data, { repeats: CONTROL_REPEATS, seed: CONTROL_SEED })));
     return kept.get(family);
+}
+
+// The same control for the incident file, run in steps that give the server back between copies, so other requests
+// are answered while it counts. Two files of the same family opened at once share one run. reportFor then finds the
+// result kept and does not count again. A family without enough episodes for a control is not run here.
+const running = new WeakMap();
+async function controlReady(family, data) {
+    const kept = keptFor(data);
+    if (kept.has(family)) return kept.get(family);
+    if (episodesOf(data.incidents, family).length < MIN_EPISODES) return null;
+    if (!running.has(data)) running.set(data, new Map());
+    const pending = running.get(data);
+    if (!pending.has(family)) {
+        pending.set(family, (async () => {
+            const steps = controlSteps(family, data, { repeats: CONTROL_REPEATS, seed: CONTROL_SEED });
+            let step = steps.next();
+            while (!step.done) {
+                await new Promise((resolve) => setImmediate(resolve));
+                step = steps.next();
+            }
+            kept.set(family, shown(step.value));
+            return kept.get(family);
+        })().finally(() => pending.delete(family)));
+    }
+    return pending.get(family);
 }
 
 module.exports = {
     auditKind, CONTROL_REPEATS, CONTROL_SEED,
-    familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control,
+    familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control, controlReady, drawEpisodes, partOfDay,
     timeGuard, gradeOf, demoted, onsetOf, FACTORS, MIN_EPISODES, MIN_NORMAL, MIN_NEWER, EPISODE_GAP_MS, ONSET_MAX_MS, BEFORE_MS, CLEAR_MS
 };
 // <Jun Kai end>

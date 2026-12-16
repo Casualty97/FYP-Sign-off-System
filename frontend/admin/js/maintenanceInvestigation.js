@@ -81,7 +81,7 @@ const maintenanceInvestigation = (() => {
     // the control the server ran: the same checks on copies of the history with the incidents at random moments
     function controlLine(c) {
         if (!c || !Number(c.repeats)) return '';
-        const start = 'Control: the same checks were run on ' + c.repeats + ' copies of this history with the incidents moved to random moments (seed ' + c.seed;
+        const start = 'Control: the same checks were run on ' + c.repeats + ' copies of this history with the incidents moved to random moments at the same times of day (seed ' + c.seed;
         if (!Number(c.ran)) return start + '), but none of the copies had enough normal moments to be checked, so the control could not be made and no condition is counted as a pattern.';
         return start + ', so the same history always gives the same answer). A condition still passed in ' + c.runsWithAPass + ' of the ' +
             (c.ran === c.repeats ? String(c.ran) : c.ran + ' copies that had enough normal moments to be checked') + '. ' +
