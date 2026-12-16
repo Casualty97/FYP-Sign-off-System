@@ -117,7 +117,7 @@ const MUSIC_EXTENSIONS = ['.mp3', '.ogg', '.oga', '.wav', '.m4a', '.aac', '.webm
 const MUSIC_MAX_MB = 30;
 const AMBIENT_SOUNDS = [['ambientRiver', 'River water'], ['ambientBirds', 'Birds'], ['ambientWind', 'Forest wind'],
   ['ambientRain', 'Gentle rain'], ['ambientInsects', 'Night insects']];
-const { DEFAULT_SCREEN_SIZE, normalizeScreenSize } = require('./screenSize');
+const { DEFAULT_SCREEN_SIZE, normalizeScreenSize, safeScreenSize } = require('./screenSize');
 const MAX_SAVED_VIEWS = 12;
 const VIEW_ZOOM_MIN = 0.5;
 const VIEW_ZOOM_MAX = 2.5;
@@ -444,6 +444,7 @@ function mergeTree3dParameters(current, changes) {
     ...changes,
     badgeLeafColors: { ...DEFAULT_BADGE_LEAF_COLORS, ...(base.badgeLeafColors || {}), ...(changes.badgeLeafColors || {}) },
     titleBox: { ...DEFAULT_TITLE_BOX, ...(base.titleBox || {}), ...(changes.titleBox || {}) },
+    screenSize: safeScreenSize(changes.screenSize ?? base.screenSize),
     rainArea: WEATHER_AREA // an older saved place (All Singapore, another area) becomes Woodlands
   };
 }

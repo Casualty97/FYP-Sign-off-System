@@ -41,13 +41,14 @@ async function applyFormUIConfig() {
     startScreenText.title = typeof config.landingTitle === 'string' ? config.landingTitle : '';
     startScreenText.subtitle = typeof config.landingSubtitle === 'string' ? config.landingSubtitle : '';
     applyStartScreenText();
-    showStartPage(Boolean(config.showLandingPageQRCode));
+    if (!activeFlowPageId) showStartPage(Boolean(config.showLandingPageQRCode));
     // <Jun Kai end>
   } catch (error) {
     console.error('Error applying form UI configuration:', error);
   } finally {
     // <Jun Kai/> a start page shows only once the settings picked it, or failed to (feedback.css, "While the page loads")
     document.documentElement.classList.add('kiosk-settings-applied');
+    if (!activeFlowPageId && !isKioskPreview()) updateRpBearCompanion('landing-page');
     startScreenReadDone(); // <Jun Kai/> the admin page's preview may hand over its values now (showKioskPreviewDraft)
   }
 }
@@ -260,7 +261,6 @@ function getFeatureFlags() {
         //pledge feature flag removed (zihan)
         badgeEmailEnabled: true,
         thankYouEmailEnabled: true,
-        socialSharingEnabled: true,
         floatingLanguageSelectorEnabled: false,
         ...(kioskParameters.featureFlags || {})
     };

@@ -109,7 +109,8 @@ function createQuestionElement(question, questionNumber) {
             `;
             break;
             
-        case 'rating':
+        case 'rating': {
+            const { ratingPoor, ratingGood } = translations[currentLanguage] || translations.en;
             questionHTML += `
                 <div class="rating-buttons" style="margin-top: 10px;">
                     ${[1, 2, 3, 4, 5].map(star => `
@@ -118,12 +119,17 @@ function createQuestionElement(question, questionNumber) {
                             class="rating-btn question-rating" 
                             data-question-id="${question.id}"
                             data-rating="${star}"
+                            ${star === 1 || star === 5 ? `aria-describedby="q${question.id}-rating-${star}"` : ''}
                             onclick="selectQuestionRating(${question.id}, ${star}, this); resetInactivityTimer()"
                             ${question.is_required ? 'data-required="true"' : ''}
                         >
                             ${star}
                         </button>
                     `).join('')}
+                </div>
+                <div class="rating-scale-labels">
+                    <span id="q${question.id}-rating-1" data-rating-endpoint="poor">${ratingPoor}</span>
+                    <span id="q${question.id}-rating-5" data-rating-endpoint="good">${ratingGood}</span>
                 </div>
                 <input 
                     type="hidden" 
@@ -133,7 +139,8 @@ function createQuestionElement(question, questionNumber) {
                 >
             `;
             break;
-            
+        }
+
         case 'choice':
             if (question.options && question.options.length > 0) {
                 questionHTML += `

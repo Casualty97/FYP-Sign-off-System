@@ -76,7 +76,6 @@
     "pledgeEnabled": true,
     "badgeEmailEnabled": true,
     "thankYouEmailEnabled": true,
-    "socialSharingEnabled": true,
     "floatingLanguageSelectorEnabled": false
   },
   "validationRules": {
