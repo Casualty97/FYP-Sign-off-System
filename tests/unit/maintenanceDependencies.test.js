@@ -95,4 +95,78 @@ test('the browser gets the same file as a plain script, with nothing that needs 
     assert.ok(at('maintenanceDependencies.js') > 0, 'the admin page loads it');
     assert.ok(at('maintenanceDependencies.js') < at('maintenanceVerdict.js'), 'before the verdict, which reads it when it loads');
 });
+
+test('providers: what each part cannot work without, over required lines only, the parts further back too', () => {
+    assert.deepEqual(deps.providers('tree'), ['kiosk', 'database']);
+    assert.deepEqual(deps.providers('pledge'), ['database', 'kiosk']);
+    assert.deepEqual(deps.providers('archive'), ['database']);
+    assert.deepEqual(deps.providers('tablets'), ['admin', 'database'], 'the tablets need the admin server, which needs the database');
+    assert.deepEqual(deps.providers('admin'), ['database'], 'mail is optional and the local AI depends on a setting, so neither counts');
+    assert.deepEqual(deps.providers('database'), []);
+    assert.deepEqual(deps.providers('nothing'), []);
+});
+
+const states = (w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, v.because.length ? `${v.state}:${v.because.join('+')}` : v.state]));
+
+test('walk: nothing seen means every part is unknown, never fine', () => {
+    assert.ok(Object.values(deps.walk({})).every((v) => v.state === 'unknown'));
+    assert.ok(Object.values(deps.walk()).every((v) => v.state === 'unknown'));
+    assert.deepEqual(Object.keys(deps.walk({})).sort(), Object.keys(deps.PARTS).sort());
+});
+
+test('walk: with every watched part working, the three unwatched parts stay unknown, not fine', () => {
+    const all = { tablets: 'ok', admin: 'ok', kiosk: 'ok', database: 'ok', email: 'ok', ai: 'ok', pc: 'ok' };
+    const s = states(deps.walk(all));
+    assert.deepEqual([s.tree, s.pledge, s.archive], ['unknown', 'unknown', 'unknown']);
+    assert.equal(s.database, 'unaffected');
+});
+
+test('walk: the database seen down makes the parts that need it and have no check expected, with the database as the reason', () => {
+    const s = states(deps.walk({ database: 'down', kiosk: 'ok', admin: 'ok', tablets: 'ok' }));
+    assert.equal(s.database, 'observed');
+    assert.equal(s.tree, 'expected:database');
+    assert.equal(s.pledge, 'expected:database');
+    assert.equal(s.archive, 'expected:database');
+    assert.equal(s.admin, 'unaffected', 'a part whose own check says working stays working, whatever it needs');
+    assert.equal(s.tablets, 'unaffected');
+});
+
+test('walk: the kiosk server seen down makes the tree wall and the pledgeboard expected, not the archive', () => {
+    const s = states(deps.walk({ kiosk: 'down', database: 'ok' }));
+    assert.equal(s.tree, 'expected:kiosk');
+    assert.equal(s.pledge, 'expected:kiosk');
+    assert.equal(s.archive, 'unknown', 'the archive needs only the database, which was seen working');
+});
+
+test('walk: both down lists both reasons, nearest line first', () => {
+    const s = states(deps.walk({ kiosk: 'down', database: 'down' }));
+    assert.equal(s.tree, 'expected:kiosk+database');
+    assert.equal(s.pledge, 'expected:database+kiosk');
+});
+
+test('walk: an own observation beats what is expected', () => {
+    const s = states(deps.walk({ database: 'down', tablets: 'ok' }));
+    assert.equal(s.tablets, 'unaffected');
+    const t = states(deps.walk({ database: 'down', tablets: 'down' }));
+    assert.equal(t.tablets, 'observed');
+});
+
+test('walk: trouble carries on through a part no check saw, and stops at a part seen working', () => {
+    assert.equal(states(deps.walk({ database: 'down' })).tablets, 'expected:database', 'the admin server was not seen, so the tablets may lose it too');
+    assert.equal(states(deps.walk({ database: 'down', admin: 'ok' })).tablets, 'unknown', 'the admin server was seen answering');
+});
+
+test('walk: optional and setting dependent lines carry nothing', () => {
+    const s = states(deps.walk({ email: 'down', ai: 'down' }));
+    assert.equal(s.admin, 'unknown');
+    assert.equal(s.tablets, 'unknown');
+    assert.equal(s.email, 'observed');
+});
+
+test('walk: an old or missing reading counts as not seen, so it can never make a part look fine', () => {
+    const s = states(deps.walk({ database: undefined, kiosk: 'stale' }));
+    assert.equal(s.database, 'unknown');
+    assert.equal(s.kiosk, 'unknown');
+    assert.equal(s.tree, 'unknown');
+});
 // <Jun Kai end>
