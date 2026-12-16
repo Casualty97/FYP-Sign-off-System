@@ -177,4 +177,73 @@ test('--apply refuses while a kiosk answers on the PORT of its .env, before anyt
     }
 });
 
+test('--backup must name a backup that is there, not empty and from the last 24 hours', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backup-check-'));
+    try {
+        const file = path.join(dir, 'kiosk.sql');
+        fs.writeFileSync(file, '-- dump');
+        const empty = path.join(dir, 'empty.sql');
+        fs.writeFileSync(empty, '');
+        const folder = path.join(dir, 'update-backup');
+        fs.mkdirSync(folder);
+        const now = Date.now();
+        assert.match(tool.backupProblem(undefined, now), /needs --backup/);
+        assert.match(tool.backupProblem(path.join(dir, 'missing.sql'), now), /was not found/);
+        assert.match(tool.backupProblem(empty, now), /is empty/);
+        assert.match(tool.backupProblem(folder, now), /is empty/, 'a folder with no file in it is no backup');
+        assert.equal(tool.backupProblem(file, now), null);
+        fs.writeFileSync(path.join(folder, 'database.sql'), '-- dump');
+        assert.equal(tool.backupProblem(folder, now), null, 'an update backup folder with a file in it counts');
+        assert.match(tool.backupProblem(file, now + 25 * 60 * 60 * 1000), /more than 24 hours old/);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('--apply on the real database refuses without --real and a backup, before anything is written', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotate-real-'));
+    const envFile = path.join(dir, '.env');
+    fs.writeFileSync(envFile, 'DB_NAME=dp_kiosk_db\n');
+    const saved = {};
+    for (const name of [...tool.DB_SETTINGS, 'ENCRYPTION_KEY']) { saved[name] = process.env[name]; delete process.env[name]; }
+    // a stand in for MySQL that answers as the real database with no encrypted columns; nothing real is opened
+    const conn = {
+        async query(sql) {
+            if (/SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'dp_kiosk_db', host: 'test', port: 3399 }]];
+            if (/information_schema/.test(sql)) return [[]];
+            throw new Error(`unexpected query: ${sql.slice(0, 40)}`);
+        },
+        async end() {},
+    };
+    const file = require.resolve('mysql2/promise');
+    const before = require.cache[file];
+    require.cache[file] = { id: file, filename: file, loaded: true, exports: { createConnection: async () => conn } };
+    const run = async (extra) => {
+        // a run loads the .env into process.env, and the next run would read that as a database set in the shell
+        for (const name of tool.DB_SETTINGS) delete process.env[name];
+        try {
+            await tool.main(['--env', envFile, '--apply', '--database', 'dp_kiosk_db', '--server-ports', '1', ...extra]);
+            return null;
+        } catch (e) {
+            return e;
+        }
+    };
+    try {
+        assert.match(String((await run([])).message), /make a backup first, then add --real --backup/);
+        assert.match(String((await run(['--real'])).message), /needs --backup/);
+        assert.match(String((await run(['--real', '--backup', path.join(dir, 'none.sql')])).message), /was not found/);
+        assert.deepEqual(fs.readdirSync(dir), ['.env'], 'nothing is written before the backup check passes');
+    } finally {
+        if (before) require.cache[file] = before; else delete require.cache[file];
+        for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 // <Jun Kai end>
