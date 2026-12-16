@@ -62,7 +62,7 @@ router.get('/status', auth.requireAuth, async (req, res) => {
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
 // in 3 hour blocks for the timeline (line), the disk prediction (disk) and the sign off time, visitors and answer time
 // outlook (outlook). Each is null while the database cannot
-// answer, so the page shows no made-up number.
+// answer, so the page shows no made-up number. While the kiosk is closed now, visitors says 'closed' (outlook.closedNow)
 router.get('/overview', auth.requireAuth, async (req, res) => {
     const [week, line, disk, ahead, down] = await Promise.all([
         checksLog.week().catch(() => null),
@@ -71,7 +71,10 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         outlook.current().catch(() => null),
         kioskDown()
     ]);
-    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: ahead, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    let open = null;
+    try { open = require('../serverControl/openState').current(); } catch { open = null; }
+    const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, open, Date.now()) } : ahead;
+    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // <Jun Kai start>

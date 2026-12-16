@@ -4,11 +4,14 @@
 //             whether that time is rising. "Rising" is said only when a straight line through the daily medians
 //             would have guessed each past day clearly better than the plain median of the days before it (a replay
 //             over at least 7 days), and its slowest likely growth is still above zero.
-//   visitors  how many sign offs were usually recorded at this hour (feedback.created_at), on the days that had any.
-//             It counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
-//             number of visitors a stop would turn away. A day's hour counts only when the health rounds watched at
-//             least 45 minutes of it and saw no down time, by the watched time rules of the reliability numbers
-//             (aiops/reliability.js). An hour with no rounds or with the kiosk down is left out, not counted as 0.
+//   visitors  how many sign offs were usually recorded at this hour (feedback.created_at) over the past 8 days. It
+//             counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
+//             number of visitors a stop would turn away. A day's hour counts only when the snapshots saved with the
+//             health rounds say the kiosk was meant to be open then (maintenance_snapshots.meant_open, kept 8 days)
+//             and the rounds watched at least 45 minutes of it with no down time (evidenceByHour, the same hours the
+//             quiet window ranking in windows.js uses). An open, watched hour with no sign off counts as 0; a closed
+//             hour, an hour with no known open state, no rounds or the kiosk down is left out. While the kiosk is
+//             closed right now the answer is 'closed' (closedNow).
 //   service   the usual answer time of the database and the wall page checks (health_check_results): the range 8 in
 //             10 hourly medians of the past 7 days fell in. For each check a replay over the past 7 days says how
 //             often the range of the 7 days before an hour held for that hour, and whether the middle of that range
@@ -38,6 +41,7 @@ const AHEAD_DAYS = 14;
 const MIN_VISITOR_DAYS = 5;
 const MIN_VISITORS = 30;
 const WATCHED_MIN_MS = 45 * 60 * 1000; // a day's hour counts only with 45 minutes of it watched and none of it down
+const EVIDENCE_DAYS = 9;        // the snapshots are kept 8 days (snapshots.js); one more so the oldest full day is read
 const SERVICE_DAYS = 7;
 const MIN_SERVICE_HOURS = 48;
 const MIN_COMPARED_HOURS = 48;  // hours compared with the hour before, needed before the range can beat that guess
@@ -52,13 +56,14 @@ const TRACE_SQL = `SELECT received_at, line_ms, gate_ms, save_ms, reply_ms FROM 
         ROW_NUMBER() OVER (PARTITION BY DATE(CONVERT_TZ(received_at, '+00:00', '+08:00')) ORDER BY received_at DESC, id DESC) AS k
     FROM submission_traces WHERE outcome = 'saved' AND received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ?) t
     WHERE k <= ${DAY_TRACES}`;
-const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${DAYS} DAY AND created_at <= ?`;
+const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY AND created_at <= ?`;
+const SNAP_SQL = `SELECT taken_at AS at, meant_open FROM maintenance_snapshots WHERE taken_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND taken_at <= ?`;
 const SERVICE_SQL = `SELECT check_key, checked_at, latency_ms FROM health_check_results
     WHERE check_key IN ('database', 'kiosk') AND latency_ms IS NOT NULL AND checked_at >= ? - INTERVAL ${SERVICE_DAYS * 2} DAY
     AND checked_at <= ?`;
 // the health rounds of the same 30 days, and one more hour so the first hour's round before it is known
 const WATCH_SQL = `SELECT checked_at AS at, check_key, status FROM health_check_results
-    WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? - INTERVAL ${DAYS} DAY - INTERVAL 1 HOUR AND checked_at <= ?`;
+    WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND checked_at <= ?`;
 
 const msOf = (t) => (t instanceof Date ? t.getTime() : typeof t === 'string' ? Date.parse(t) : Number(t));
 const sgDay = (ms) => Math.floor((ms + SGT_MS) / DAY_MS);
@@ -135,48 +140,74 @@ function lineAt(points, fit, t) {
     return my + fit.gbPerDay * ((t - points[0].t) / DAY_MS - mx);
 }
 
-// times: when each sign off of the past 30 days arrived; rounds: the health rounds of those days [{ t, down }]
-// (reliability.roundsOf). For the hour now (Singapore time): on the days with any sign off whose hour was watched
-// with no down time, the median count in this hour, and the low and high (the 10th and 90th percentile) of those
-// counts. watchedDays: the days that counted; leftDays: the days with sign offs whose hour was left out. Fewer than
-// 5 watched days give 'unwatched', never a count.
-function visitorOutlook(times, now, rounds, keptDays = DAYS) {
-    const list = (Array.isArray(times) ? times : []).map(msOf).filter(Number.isFinite);
+// rows -> evidence per Singapore hour of the day: for every full past hour of the past EVIDENCE_DAYS with a known open
+// state, watched for at least 45 minutes and nothing down, the sign offs in it. Answers 24 lists of counts. Shared by
+// the visitors outlook and the quiet window ranking (windows.js), so both count the same hours
+function evidenceByHour({ times, rounds, snaps, now }) {
+    const byHour = Array.from({ length: 24 }, () => []);
+    if (!Array.isArray(snaps)) return byHour;
+    const sorted = (Array.isArray(rounds) ? rounds : []).filter((r) => Number.isFinite(r.t)).sort((a, b) => a.t - b.t);
+    const segments = reliability.timeline(reliability.withOpen(sorted, snaps));
     const counts = new Map();
-    for (const t of list) {
-        const day = sgDay(t);
-        if (!counts.has(day)) counts.set(day, new Array(24).fill(0));
-        counts.get(day)[sgHour(t)] += 1;
+    for (const t of times || []) {
+        const ms = msOf(t);
+        if (!Number.isFinite(ms)) continue;
+        const key = Math.floor(ms / HOUR_MS);
+        counts.set(key, (counts.get(key) || 0) + 1);
     }
+    const last = Math.floor(now / HOUR_MS) * HOUR_MS; // the hour now is not over yet
+    let first = 0;
+    for (let from = last - EVIDENCE_DAYS * DAY_MS; from < last; from += HOUR_MS) {
+        const to = from + HOUR_MS;
+        let open = 0;
+        let other = 0;
+        let down = 0;
+        while (first < segments.length && segments[first].to <= from) first++;
+        for (let i = first; i < segments.length && segments[i].from < to; i++) {
+            const s = segments[i];
+            const part = Math.min(s.to, to) - Math.max(s.from, from);
+            if (part <= 0) continue;
+            if (s.down) down += part;
+            if (s.open === true) open += part;
+            else other += part;
+        }
+        if (down === 0 && other === 0 && open >= WATCHED_MIN_MS) byHour[sgHour(from)].push(counts.get(from / HOUR_MS) || 0);
+    }
+    return byHour;
+}
+
+// times: when each sign off of the past 9 days arrived; rounds: the health rounds of those days [{ t, down }]
+// (reliability.roundsOf); snaps: the snapshots saved with them [{ at, meant_open }], null when the table is not there.
+// For the hour now (Singapore time): the median count in this hour over the past days the kiosk was meant to be open
+// then and watched with no down time (evidenceByHour), and the low and high (the 10th and 90th percentile) of those
+// counts. A day with no sign off in such an hour counts as 0. watchedDays: the days that counted. Fewer than 5 give
+// 'unwatched', never a count.
+function visitorOutlook(times, now, rounds, snaps) {
+    const list = (Array.isArray(times) ? times : []).map(msOf).filter((t) => Number.isFinite(t) && t >= now - EVIDENCE_DAYS * DAY_MS && t <= now);
+    const days = new Set(list.map(sgDay)).size;
     const hour = sgHour(now);
-    const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days: counts.size, hour };
-    if (counts.size < MIN_VISITOR_DAYS || list.length < MIN_VISITORS) return { ...base, state: 'learning' };
-    const segments = reliability.timeline(Array.isArray(rounds) ? rounds : []);
-    // the health rounds older than the System Health keep time (retentionDays) are deleted, so their hours are not
-    // counted at all rather than left out as unwatched. At the full 30 days the window itself ends there
-    const kept = Number.isFinite(Number(keptDays)) && Number(keptDays) > 0 ? Math.min(DAYS, Number(keptDays)) : DAYS;
-    const startOf = (day, h) => day * DAY_MS - SGT_MS + h * HOUR_MS;
-    const old = (day, h) => kept < DAYS && startOf(day, h) < now - kept * DAY_MS;
-    const watchedUp = (day, h) => {
-        if (old(day, h)) return false;
-        const from = startOf(day, h);
-        const { watched, down } = reliability.sumIn(segments, from, from + HOUR_MS);
-        return watched >= WATCHED_MIN_MS && down === 0;
-    };
-    const byHour = Array.from({ length: 24 }, (_, h) => Array.from(counts).filter(([day]) => watchedUp(day, h)).map(([, hours]) => hours[h]));
+    const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days, hour, spanDays: EVIDENCE_DAYS - 1 };
+    if (days < MIN_VISITOR_DAYS || list.length < MIN_VISITORS) return { ...base, state: 'learning' };
+    const byHour = evidenceByHour({ times: list, rounds, snaps, now });
     const here = asc(byHour[hour]);
-    const oldDays = Array.from(counts.keys()).filter((day) => old(day, hour)).length;
-    const seen = { watchedDays: here.length, leftDays: counts.size - here.length - oldDays, oldDays, keptDays: kept };
-    if (here.length < MIN_VISITOR_DAYS) return { ...base, ...seen, state: 'unwatched' };
+    if (here.length < MIN_VISITOR_DAYS) return { ...base, watchedDays: here.length, state: 'unwatched' };
     // the busiest hour: the highest mean count of the hours with at least 5 watched days (the earliest on a tie)
     let top = hour;
     let best = -1;
-    byHour.forEach((list, h) => {
-        if (list.length < MIN_VISITOR_DAYS) return;
-        const mean = list.reduce((s, c) => s + c, 0) / list.length;
+    byHour.forEach((counts, h) => {
+        if (counts.length < MIN_VISITOR_DAYS) return;
+        const mean = counts.reduce((s, c) => s + c, 0) / counts.length;
         if (mean > best) [top, best] = [h, mean];
     });
-    return { ...base, ...seen, state: 'ready', usual: pct(here, 0.5), low: pct(here, 0.1), high: pct(here, 0.9), busiestHour: top, busiestUsual: median(byHour[top]) };
+    return { ...base, watchedDays: here.length, state: 'ready', usual: pct(here, 0.5), low: pct(here, 0.1), high: pct(here, 0.9), busiestHour: top, busiestUsual: median(byHour[top]) };
+}
+
+// visitors: the visitorOutlook answer (cached up to 10 minutes); state: serverControl/openState.current(), read on
+// every request. While the Operating Hours or an admin keep the kiosk closed now, no sign offs are expected, so the
+// answer is 'closed' instead of a count or "not watched"
+function closedNow(visitors, state, now) {
+    if (!visitors || !state || state.open !== false) return visitors;
+    return { state: 'closed', hour: sgHour(now), byAdmin: !!state.byAdmin };
 }
 
 // rows: the database and wall page check times of the past 14 days -> for each check the 10th, 50th and 90th
@@ -229,25 +260,26 @@ function serviceOutlook(rows, now) {
     return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, needCompared: MIN_COMPARED_HOURS, days: SERVICE_DAYS, checks };
 }
 
-// how many days System Health keeps its checks (AIOps settings, a file, so it also reads while the database is down)
-function keptHealthDays() {
-    try { return Number(require('../aiops/settings').read().retentionDays) || DAYS; } catch { return DAYS; }
-}
-
 const query = async (sql, params) => (await require('../../core/db').sidePool('outlook', 1).promise().query(sql, params))[0];
 
-// all three from the database at time now (the visitors part also reads the health rounds that watched each hour)
+// all three from the database at time now (the visitors part also reads the health rounds that watched each hour and
+// the snapshots that say whether the kiosk was meant to be open then). A snapshots table that is not there yet
+// (migration 018) gives snaps null, so no hour has a known open state; any other failure fails the whole read
 async function load({ run = query, now = Date.now() } = {}) {
     const at = new Date(now);
-    const [traces, feedback, service, watch] = await Promise.all([
+    const [traces, feedback, service, watch, snaps] = await Promise.all([
         run(TRACE_SQL, [at, at]),
         run(FEEDBACK_SQL, [at, at]),
         run(SERVICE_SQL, [at, at]),
-        run(WATCH_SQL, [at, at])
+        run(WATCH_SQL, [at, at]),
+        run(SNAP_SQL, [at, at]).catch((error) => {
+            if (reliability.notMigrated(error)) return null;
+            throw error;
+        })
     ]);
     return {
         signoff: signoffOutlook(traces),
-        visitors: visitorOutlook(feedback.map((r) => r.created_at), now, reliability.roundsOf(watch), keptHealthDays()),
+        visitors: visitorOutlook(feedback.map((r) => r.created_at), now, reliability.roundsOf(watch), snaps),
         service: serviceOutlook(service, now)
     };
 }
@@ -287,7 +319,7 @@ function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS } = {}) {
 const current = outlooker();
 
 module.exports = {
-    current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, serviceOutlook, signoffMs, sgHour, median,
-    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, MIN_COMPARED_HOURS, TREND_MIN_REPLAYED, WATCHED_MIN_MS, CACHE_MS
+    current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, evidenceByHour, closedNow, serviceOutlook, signoffMs, sgHour, median,
+    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, MIN_COMPARED_HOURS, TREND_MIN_REPLAYED, WATCHED_MIN_MS, EVIDENCE_DAYS, CACHE_MS
 };
 // <Jun Kai end>

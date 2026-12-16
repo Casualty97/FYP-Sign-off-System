@@ -18,29 +18,33 @@ const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService, mtlPred, 
 const text = (row) => `${row.name} ${row.value} ${row.more}`;
 
 test('sign offs at this hour: counts recorded sign offs and never says what a stop would cost', () => {
-    const busy = words.mtlVisitors({ state: 'ready', hour: 10, usual: 4, low: 2, high: 6, busiestHour: 14, busiestUsual: 7 });
+    const busy = words.mtlVisitors({ state: 'ready', hour: 10, usual: 4, low: 2, high: 6, busiestHour: 14, busiestUsual: 7, watchedDays: 7, spanDays: 8 });
     assert.equal(busy.name, 'Sign offs at this hour');
     assert.equal(busy.value, 'about 4');
-    assert.match(busy.more, /About 4 sign offs were recorded from 10 to 11 am on past days with sign offs \(2 to 6\)\./);
+    assert.match(busy.more, /About 4 sign offs were recorded from 10 to 11 am on past days the kiosk was open then \(2 to 6\)\. Counted on 7 of the past 8 days\./);
     assert.match(busy.more, /Busiest: 2 to 3 pm\./);
-    const one = words.mtlVisitors({ state: 'ready', hour: 10, usual: 1, low: 1, high: 1 });
-    assert.match(one.more, /About 1 sign off was recorded from 10 to 11 am on past days with sign offs\./);
-    const quiet = words.mtlVisitors({ state: 'ready', hour: 3, usual: 0, low: 0, high: 0 });
+    assert.match(busy.more, /A closed hour, an hour with no saved opening state \(kept 8 days\), no health checks or the kiosk down is left out/);
+    const one = words.mtlVisitors({ state: 'ready', hour: 10, usual: 1, low: 1, high: 1, watchedDays: 5 });
+    assert.match(one.more, /About 1 sign off was recorded from 10 to 11 am on past days the kiosk was open then\. Counted on 5 of the past 8 days\./);
+    const quiet = words.mtlVisitors({ state: 'ready', hour: 3, usual: 0, low: 0, high: 0, watchedDays: 6 });
     assert.equal(quiet.value, 'none usually');
-    assert.match(quiet.more, /Usually no sign off was recorded from 3 to 4 am on past days with sign offs\./);
-    const learning = words.mtlVisitors({ state: 'learning', needDays: 5, need: 30, days: 2, n: 7 });
+    assert.match(quiet.more, /Usually no sign off was recorded from 3 to 4 am on past days the kiosk was open then\./);
+    const bare = words.mtlVisitors({ state: 'ready', hour: 10, usual: 4, low: 4, high: 4 });
+    assert.ok(!/Counted on/.test(bare.more), 'no day count given, none said');
+    const learning = words.mtlVisitors({ state: 'learning', needDays: 5, need: 30, days: 2, n: 7, spanDays: 8 });
     assert.equal(learning.value, 'not ready yet');
-    const unwatched = words.mtlVisitors({ state: 'unwatched', hour: 12, needDays: 5, watchedDays: 4, leftDays: 2 });
-    assert.equal(unwatched.value, 'not watched');
-    assert.match(unwatched.more, /watched 12 to 1 pm with the kiosk up on only 4 past days with sign offs, and 5 are needed\./);
-    assert.ok(!/about|none usually|\d+ sign offs? (was|were) recorded/i.test(unwatched.more), 'no count when the hour was not watched');
-    const left = words.mtlVisitors({ state: 'ready', hour: 10, usual: 4, low: 4, high: 4, watchedDays: 5, leftDays: 1 });
-    assert.match(left.more, /1 other day was left out\. An hour with no health checks or with the kiosk down is left out/);
-    assert.ok(!/left out/.test(busy.more), 'nothing left out, nothing said');
-    const old = words.mtlVisitors({ state: 'unwatched', hour: 12, watchedDays: 3, leftDays: 0, oldDays: 3, keptDays: 3 });
-    assert.match(old.more, /3 older days are not counted, because System Health keeps its checks for only 3 days\./);
-    assert.ok(!/older day/.test(busy.more), 'no old days, nothing said');
-    for (const row of [busy, one, quiet, learning, unwatched, left]) {
+    assert.match(learning.more, /Known after 30 sign offs on at least 5 of the past 8 days\. 2 days and 7 sign offs so far\./);
+    const unwatched = words.mtlVisitors({ state: 'unwatched', hour: 12, needDays: 5, watchedDays: 4, spanDays: 8 });
+    assert.equal(unwatched.value, 'too few days');
+    assert.match(unwatched.more, /Only past hours when the kiosk was meant to be open and the health checks watched it with the kiosk up count\. 12 to 1 pm had that on only 4 of the past 8 days, and 5 are needed\./);
+    assert.ok(!/about|none usually|\d+ sign offs? (was|were) recorded/i.test(unwatched.more), 'no count when too few days were open and watched');
+    const closed = words.mtlVisitors({ state: 'closed', hour: 22, byAdmin: false });
+    assert.equal(closed.value, 'closed now');
+    assert.match(closed.more, /The kiosk is closed now \(the Operating Hours keep it closed\), so no sign offs are expected at this hour\./);
+    const shut = words.mtlVisitors({ state: 'closed', hour: 10, byAdmin: true });
+    assert.match(shut.more, /\(an admin closed it\)/);
+    assert.ok(!/about|none usually|\d+ sign offs? (was|were) recorded/i.test(closed.more + shut.more), 'no count while closed');
+    for (const row of [busy, one, quiet, bare, learning, unwatched, closed, shut]) {
         assert.ok(!/visitor|turn|stop|quiet time/i.test(text(row)), text(row));
     }
 });
