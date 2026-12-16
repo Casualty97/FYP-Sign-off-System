@@ -202,6 +202,31 @@ test('after retentionDays was raised, a stored day and a stored episode whose ro
     assert.equal(out.days.find((d) => d.day === '2026-12-14').watched_seconds, 0, 'a day that was never stored is still worked out, as a day not watched');
 });
 
+test('a reopen keeps the detect time and the outage start stored for the episode before it', () => {
+    const nowMs = T0 + 1.5 * DAY;
+    const outage = { id: 1, fingerprint: 'services:down:database', detector: 'services', kind: 'down', severity: 'critical' };
+    const first = [
+        { id: 1, incident_id: 1, at: at(300), type: 'opened', detail: '{}' },
+        { id: 2, incident_id: 1, at: at(320), type: 'resolved', detail: '{"auto":true,"reason":"database-back"}' }
+    ];
+    const pass1 = rel.compute({ nowMs, keep, healthRows: roundsRows(0, 600), incidents: [{ ...outage, evidence: JSON.stringify({ since: at(280).toISOString() }) }],
+        events: first, paths: [], saved: [], storedDays: new Set() });
+    assert.equal(pass1.episodes[0].detect_seconds, 20 * 60);
+    assert.equal(pass1.days.find((d) => d.day === '2026-12-01').down_seconds, 40 * 60, 'down from the since (280) to the database answering (320)');
+
+    // the outage comes back: the evidence now names the start of the new episode
+    const again = [...first,
+        { id: 3, incident_id: 1, at: at(400), type: 'reopened', detail: '{}' },
+        { id: 4, incident_id: 1, at: at(420), type: 'resolved', detail: '{"auto":true,"reason":"database-back"}' }];
+    const pass2 = rel.compute({ nowMs, keep, healthRows: roundsRows(0, 600), incidents: [{ ...outage, evidence: JSON.stringify({ since: at(390).toISOString() }) }],
+        events: again, paths: [], saved: pass1.episodes, storedDays: new Set(pass1.days.map((d) => d.day)) });
+    const byEvent = new Map(pass2.episodes.map((e) => [e.event_id, e]));
+    assert.equal(byEvent.get(1).detect_seconds, 20 * 60, 'the first episode keeps its 20 minutes');
+    assert.equal(byEvent.get(1).started_at.getTime(), at(280).getTime());
+    assert.equal(byEvent.get(3).detect_seconds, 10 * 60);
+    assert.equal(pass2.days.find((d) => d.day === '2026-12-01').down_seconds, (40 + 30) * 60, 'both outages from their own since');
+});
+
 test('a database without migration 021 counts as not migrated yet, like a missing table', () => {
     assert.equal(rel.notMigrated({ code: 'ER_BAD_FIELD_ERROR' }), true);
     assert.equal(rel.notMigrated({ code: 'ER_NO_SUCH_TABLE' }), true);

@@ -12,7 +12,8 @@
 //   Faults are the incidents about something broken (services, tablets, visitor path, disk, server errors); the
 //   usage patterns (sudden spikes, slow creep, unusual for the time of day) are warnings and only counted.
 // - Time to detect: watched time from the start the evidence names (since or firstSeen) to the episode opening. Only
-//   the last episode of an incident can have it, because the evidence belongs to the newest episode.
+//   the last episode of an incident gets it from the evidence, because the evidence belongs to the newest episode; an
+//   earlier episode keeps the start stored for it while it was the last one.
 // - Time to recover: watched time from the episode opening to its resolved event.
 // - An episode written after it was over (past) or closed as a false alarm has neither time.
 // - A false alarm (resolved as one, or given the false alarm verdict) is counted on its own (false_alarms, migration
@@ -98,8 +99,9 @@ function evidenceStart(evidence) {
     return ms(e.since) ?? ms(e.firstSeen);
 }
 
-// incident + its events -> episodes [{ eventId, openedAt, resolvedAt, past, falseAlarm, startedAt }]
-function episodesOf(incident, events) {
+// incident + its events -> episodes [{ eventId, openedAt, resolvedAt, past, falseAlarm, startedAt }]. savedStarts:
+// Map of event id -> the start stored for that episode, kept when the evidence no longer names it (after a reopen)
+function episodesOf(incident, events, savedStarts = new Map()) {
     const list = (events || []).filter((e) => ms(e.at) !== null).sort((a, b) => ms(a.at) - ms(b.at) || Number(a.id) - Number(b.id));
     const out = [];
     let open = null;
@@ -121,6 +123,7 @@ function episodesOf(incident, events) {
     const start = evidenceStart(incident && incident.evidence);
     const before = out.length > 1 ? out[out.length - 2].resolvedAt : null;
     if (last && start !== null && start <= last.openedAt && (before === null || start >= before)) last.startedAt = start;
+    for (const ep of out) if (ep.startedAt === null && savedStarts.has(ep.eventId)) ep.startedAt = savedStarts.get(ep.eventId);
     return out;
 }
 
@@ -141,11 +144,11 @@ function episodeRow(incident, ep, segments) {
 // the database outages that outage.js wrote once the database answered again, as down intervals: no health round can
 // be saved while the database is down, so these are the only record of that time. An outage that was already open
 // is resolved with the reason database-back; its down time starts at the since of the evidence when it has one.
-function outagesOf(incidents, eventsById) {
+function outagesOf(incidents, eventsById, savedStarts) {
     const out = [];
     for (const incident of incidents) {
         if (incident.fingerprint !== OUTAGE_FINGERPRINT) continue;
-        for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)))) {
+        for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)), savedStarts)) {
             if (ep.resolvedAt === null) continue;
             if (ep.past) out.push({ from: ep.openedAt, to: ep.resolvedAt });
             else if (ep.reason === 'database-back') out.push({ from: Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt), to: ep.resolvedAt });
@@ -262,14 +265,17 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
         if (!eventsById.has(key)) eventsById.set(key, []);
         eventsById.get(key).push({ ...e, detail: parse(e.detail) });
     }
-    const segments = timeline(rounds, outagesOf(real, eventsById));
+    const byEvent = new Map(saved.filter((e) => Number(e.rules_version) === RULES_VERSION).map((e) => [Number(e.event_id), e]));
+    // a reopen gives the evidence start to the new episode, so an earlier one keeps the start it was stored with
+    const savedStarts = new Map();
+    for (const [eventId, e] of byEvent) if (ms(e.started_at) !== null) savedStarts.set(eventId, ms(e.started_at));
+    const segments = timeline(rounds, outagesOf(real, eventsById, savedStarts));
 
     // an episode is only (re)measured while the health rounds from its start on are all kept, and a stored one that
     // starts before the oldest kept round keeps its stored times
-    const byEvent = new Map(saved.filter((e) => Number(e.rules_version) === RULES_VERSION).map((e) => [Number(e.event_id), e]));
     const episodes = [];
     for (const incident of real) {
-        for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)))) {
+        for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)), savedStarts)) {
             const start = ep.startedAt ?? ep.openedAt;
             if (start - ROUND_GAP_MS < healthCut) continue;
             if (byEvent.has(ep.eventId) && start - ROUND_GAP_MS < firstRound) continue;
