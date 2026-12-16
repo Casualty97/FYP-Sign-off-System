@@ -281,7 +281,7 @@ function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS } = {}) {
 const current = outlooker();
 
 module.exports = {
-    current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, serviceOutlook, signoffMs,
-    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, CACHE_MS
+    current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, serviceOutlook, signoffMs, sgHour, median,
+    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, WATCHED_MIN_MS, CACHE_MS
 };
 // <Jun Kai end>
