@@ -19,7 +19,9 @@
 //   021), never as a fault or a warning.
 // The source tables are pruned (path checks 8 days, health results retentionDays, incidents keepIncidentsDays), so a
 // day is only worked out while all of its health rounds are kept, and a stored day is never changed again once any of
-// its sources has started to be pruned. A part of a new day whose source is already gone is stored as NULL. The one
+// its sources has started to be pruned. retentionDays can have been lower before, so a stored day that now has fewer
+// rounds than it was stored with, and a stored episode that starts before the oldest kept round, stay as stored.
+// A part of a new day whose source is already gone is stored as NULL. The one
 // exception: when the false alarm mark of an episode changes, the episode counts of its stored day are worked out
 // again while the day's incidents are all kept, and its health and path numbers stay as stored.
 // <Jun Kai start>
@@ -242,11 +244,16 @@ function roundsOf(rows) {
 }
 
 // The whole calculation, without the database. keep: { healthDays, pathDays, incidentDays }; healthRows from the health
-// cut on; paths: timed path checks; saved: stored episode rows; storedDays: Set of stored days.
+// cut on; paths: timed path checks; saved: stored episode rows; storedDays: Set of stored days; storedRounds: Map of
+// stored day -> its stored health_rounds.
 // Returns { episodes, days, recount }: the rows to upsert, and the episode counts of frozen days to write again.
-function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, storedDays }) {
+function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, storedDays, storedRounds = new Map() }) {
     const healthCut = nowMs - keep.healthDays * DAY_MS;
     const rounds = roundsOf(healthRows).filter((r) => r.t >= healthCut);
+    // retentionDays can have been lower before, so the oldest round still kept is the real start of the kept rounds
+    const firstRound = rounds.reduce((min, r) => Math.min(min, r.t), Infinity);
+    const roundsPerDay = new Map();
+    for (const r of rounds) roundsPerDay.set(dayOf(r.t), (roundsPerDay.get(dayOf(r.t)) || 0) + 1);
     const real = incidents.map((i) => ({ ...i, evidence: parse(i.evidence) })).filter((i) => !isTest(i));
     const eventsById = new Map();
     for (const e of events) {
@@ -257,15 +264,18 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
     }
     const segments = timeline(rounds, outagesOf(real, eventsById));
 
-    // an episode is only (re)measured while the health rounds from its start on are all kept
+    // an episode is only (re)measured while the health rounds from its start on are all kept, and a stored one that
+    // starts before the oldest kept round keeps its stored times
+    const byEvent = new Map(saved.filter((e) => Number(e.rules_version) === RULES_VERSION).map((e) => [Number(e.event_id), e]));
     const episodes = [];
     for (const incident of real) {
         for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)))) {
-            if ((ep.startedAt ?? ep.openedAt) - ROUND_GAP_MS < healthCut) continue;
+            const start = ep.startedAt ?? ep.openedAt;
+            if (start - ROUND_GAP_MS < healthCut) continue;
+            if (byEvent.has(ep.eventId) && start - ROUND_GAP_MS < firstRound) continue;
             episodes.push(episodeRow(incident, ep, segments));
         }
     }
-    const byEvent = new Map(saved.filter((e) => Number(e.rules_version) === RULES_VERSION).map((e) => [Number(e.event_id), e]));
     // the days of the episodes whose false alarm mark is not what was stored (a verdict set or taken back since)
     const marked = new Set();
     for (const e of episodes) {
@@ -274,7 +284,9 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
         byEvent.set(e.event_id, e);
     }
     const allEpisodes = [...byEvent.values()].map((e) => ({ ...e, day: e.day instanceof Date ? dayOf(e.day.getTime()) : String(e.day).slice(0, 10) }));
-    const worked = daysToWork(nowMs, keep, storedDays);
+    // a stored day is never worked out again with fewer health rounds than it was stored with: they were pruned
+    const worked = daysToWork(nowMs, keep, storedDays)
+        .filter(({ day }) => !storedRounds.has(day) || (roundsPerDay.get(day) || 0) >= Number(storedRounds.get(day)));
 
     // a frozen day keeps its stored health and path numbers, but its episode counts are worked out again when a
     // false alarm mark changed, as long as all of the day's incidents are still kept
@@ -308,6 +320,7 @@ const keepDays = () => {
 async function record(nowMs = Date.now()) {
     const keep = keepDays();
     const healthCut = new Date(nowMs - keep.healthDays * DAY_MS);
+    const stored = await all("SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day, health_rounds FROM reliability_daily", []);
     const result = compute({
         nowMs,
         keep,
@@ -316,7 +329,8 @@ async function record(nowMs = Date.now()) {
         events: await all("SELECT id, incident_id, at, type, detail FROM incident_events WHERE type IN ('opened', 'reopened', 'resolved')", []),
         paths: await all("SELECT checked_at AS at, state FROM maintenance_checks WHERE run_trigger = 'timer' AND checked_at >= ?", [healthCut]),
         saved: await all(`SELECT ${EPISODE_COLUMNS.join(', ')} FROM reliability_episodes WHERE day >= DATE(?)`, [healthCut]),
-        storedDays: new Set((await all("SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day FROM reliability_daily", [])).map((r) => r.day))
+        storedDays: new Set(stored.map((r) => r.day)),
+        storedRounds: new Map(stored.map((r) => [r.day, r.health_rounds]))
     });
     const stamp = new Date(nowMs);
     // before the episodes: if this pass stops after the episodes are stored, the next pass would see no changed mark

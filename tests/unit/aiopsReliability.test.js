@@ -181,6 +181,27 @@ test('a frozen day is counted again when a verdict of one of its episodes change
     assert.deepEqual(old.recount, [], 'the incidents of the day are being pruned, so the day stays as stored');
 });
 
+const dayMin = (day) => (Date.parse(`${day}T00:00:00Z`) - T0) / MIN;
+
+test('after retentionDays was raised, a stored day and a stored episode whose rounds are gone stay as stored', () => {
+    // retentionDays was 3 until now and is 30 now, so only the rounds of the last 3 days are kept
+    const nowMs = Date.parse('2026-12-20T10:00:00Z');
+    const open = dayMin('2026-12-15') + 60;
+    const incident = { id: 1, fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', severity: 'critical', evidence: '{}' };
+    const events = [
+        { id: 1, incident_id: 1, at: at(open), type: 'opened', detail: '{}' },
+        { id: 2, incident_id: 1, at: at(open + 30), type: 'resolved', detail: '{"auto":true}' }
+    ];
+    const saved = [{ event_id: 1, incident_id: 1, day: '2026-12-15', rules_version: rel.RULES_VERSION, detector: 'services', kind: 'down', severity: 'critical',
+        fault: 1, past: 0, false_alarm: 0, started_at: null, opened_at: at(open), resolved_at: at(open + 30), detect_seconds: null, recover_seconds: 1800 }];
+    const out = rel.compute({ nowMs, keep, healthRows: roundsRows(dayMin('2026-12-17') + 600, dayMin('2026-12-20') + 600), incidents: [incident], events,
+        paths: [], saved, storedDays: new Set(['2026-12-15', '2026-12-18']), storedRounds: new Map([['2026-12-15', 288], ['2026-12-18', 288]]) });
+    assert.equal(out.days.some((d) => d.day === '2026-12-15'), false, 'its 288 rounds are gone, so the stored numbers stay');
+    assert.deepEqual(out.episodes.map((e) => e.event_id), [], 'the stored recover time (1800 s) is not measured again on no rounds');
+    assert.equal(out.days.find((d) => d.day === '2026-12-18').health_rounds, 288, 'a stored day with all its rounds is still worked out again');
+    assert.equal(out.days.find((d) => d.day === '2026-12-14').watched_seconds, 0, 'a day that was never stored is still worked out, as a day not watched');
+});
+
 test('a database without migration 021 counts as not migrated yet, like a missing table', () => {
     assert.equal(rel.notMigrated({ code: 'ER_BAD_FIELD_ERROR' }), true);
     assert.equal(rel.notMigrated({ code: 'ER_NO_SUCH_TABLE' }), true);
