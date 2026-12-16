@@ -1,0 +1,207 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for where the sign offs spent their time (backend/features/maintenance/signOffTimes.js) and its wording on
+// the incident file (frontend/admin/js/maintenanceImpact.js timing). Every reader is a stand in: nothing here reaches a
+// database. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const times = require('../../backend/features/maintenance/signOffTimes');
+const impact = require('../../backend/features/maintenance/impact');
+const usual = require('../../backend/features/trace/usualTimes');
+
+const front = (name, value) => vm.runInThisContext(`${fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8')}\n${value};`, { filename: name });
+const plan = front('maintenanceTwinPlan.js', 'maintenanceTwinPlan');
+const words = front('maintenanceImpact.js', 'maintenanceImpact');
+
+const MIN = 60000;
+const T0 = Date.UTC(2026, 11, 14, 2, 0);
+const win = { from: T0, to: T0 + 30 * MIN };
+const receipt = (extra) => ({ visitors: 'ok', journeysCut: false, from: new Date(win.from).toISOString(), to: new Date(win.to).toISOString(), ...extra });
+const step = (median, p90) => ({ n: 40, median, p90, floor: 25 });
+const PAST = { steps: { line: step(2, 6), gate: step(3, 8), save: step(40, 90), reply: step(4, 10) } };
+// one saved sign off; usual times unless the test says otherwise
+const sign = (i, extra = {}) => ({ t: T0 + (i + 1) * MIN, outcome: 'saved', feedback_id: i + 1, line_ms: 2, gate_ms: 3, save_ms: 40, reply_ms: 4, waited_behind: 0, ...extra });
+const rows = (n, extra) => Array.from({ length: n }, (_, i) => sign(i, typeof extra === 'function' ? extra(i) : extra));
+const INC = { id: 1, detector: 'services', kind: 'down', subject: 'kiosk' };
+const DB_SLOW = { id: 2, detector: 'services', kind: 'slow', subject: 'database' };
+const quick = () => ({ status: 'ok', latencyMs: 4, at: new Date(T0).toISOString() });
+
+// every reader stubbed, with a count of how often each one was used
+function readers(over = {}) {
+    const used = { usual: 0, archives: 0, db: 0 };
+    const opts = {
+        now: T0 + 60 * MIN,
+        dbCheck: () => { used.db += 1; return over.db === undefined ? quick() : over.db; },
+        readUsual: async () => { used.usual += 1; if (over.usualFails) throw new Error('no usual'); return over.past || PAST; },
+        archivesIn: async () => { used.archives += 1; if (over.archivesFail) throw new Error('no archives'); return over.archives || []; }
+    };
+    return { opts, used };
+}
+const run = (inc, data, over, extra) => {
+    times.forget();
+    const r = readers(over);
+    return times.forStretch(inc, receipt(extra), data, win, r.opts).then((out) => ({ out, used: r.used }));
+};
+const cause = (out, key) => out.causes.find((c) => c.cause === key);
+
+test('a slow save gate while an archive run was deleting supports the archive cause', async () => {
+    const { out, used } = await run(INC, { journeys: rows(5, { gate_ms: 900 }), health: [] }, { archives: [{ s: T0 - MIN, f: T0 + 20 * MIN, status: 'done' }] });
+    assert.equal(out.state, 'judged');
+    assert.equal(out.anySlow, true);
+    assert.equal(out.signOffs, 5);
+    assert.deepEqual(out.causes.map((c) => c.cause), times.CAUSES);
+    assert.equal(cause(out, 'gate').verdict, 'supported');
+    assert.match(cause(out, 'gate').because, /middle time of 900 ms, usually 3 ms/);
+    assert.match(cause(out, 'gate').because, /archive run was going from/);
+    assert.equal(cause(out, 'queue').verdict, 'ruled-out');
+    assert.equal(cause(out, 'save').verdict, 'ruled-out');
+    assert.equal(cause(out, 'hidden').verdict, 'not-checked');
+    assert.equal(used.archives, 1);
+});
+
+test('a slow gate with no archive run recorded is only weakened, and unreadable runs are not checked', async () => {
+    const none = await run(INC, { journeys: rows(5, { gate_ms: 900 }), health: [] }, { archives: [] });
+    assert.equal(cause(none.out, 'gate').verdict, 'weakened');
+    assert.match(cause(none.out, 'gate').because, /no archive run was recorded.*slow database makes the gate slow too/);
+    const failed = await run(INC, { journeys: rows(5, { gate_ms: 900 }), health: [] }, { archivesFail: true });
+    assert.equal(cause(failed.out, 'gate').verdict, 'not-checked');
+    assert.match(cause(failed.out, 'gate').because, /could not be read/);
+    // the archive runs are only read when the gate is slow
+    const other = await run(INC, { journeys: rows(5, { save_ms: 900 }), health: [] });
+    assert.equal(other.used.archives, 0);
+});
+
+test('a slow queue is weakened when each save was slow too, and supported when the saves were usual', async () => {
+    const health = [{ check_key: 'database', t: T0 + 5 * MIN, status: 'warn' }, { check_key: 'database', t: T0 + 10 * MIN, status: 'ok' }, { check_key: 'cpu', t: T0 + 5 * MIN, status: 'warn' }];
+    const both = await run(INC, { journeys: rows(6, (i) => ({ line_ms: 400, save_ms: 700, waited_behind: i % 2 })), health });
+    assert.equal(cause(both.out, 'queue').verdict, 'weakened');
+    assert.match(cause(both.out, 'queue').because, /3 of 6 sign offs waited behind another save/);
+    assert.equal(cause(both.out, 'save').verdict, 'supported');
+    assert.match(cause(both.out, 'save').because, /cannot tell them apart/);
+    assert.match(cause(both.out, 'save').because, /slow or down 1 of 2 times/);
+    const line = await run(INC, { journeys: rows(4, { line_ms: 400, waited_behind: 1 }), health: [] });
+    assert.equal(cause(line.out, 'queue').verdict, 'supported');
+    assert.match(cause(line.out, 'queue').because, /4 of 4 sign offs waited/);
+});
+
+test('nothing is ruled out when the usual times are not known yet', async () => {
+    const few = { steps: { line: { ...step(2, 6), n: 5 }, gate: { ...step(3, 8), n: 5 }, save: { n: 5, median: null, p90: null, floor: 25 }, reply: { ...step(4, 10), n: 19 } } };
+    // nothing judged slow and not a slow database incident: nothing to explain
+    assert.equal((await run(INC, { journeys: rows(5, { gate_ms: 900 }), health: [] }, { past: few })).out, null);
+    const { out } = await run(DB_SLOW, { journeys: rows(5), health: [] }, { past: few });
+    assert.equal(out.state, 'judged');
+    assert.equal(out.anySlow, false);
+    for (const c of out.causes) assert.equal(c.verdict, 'not-checked', c.cause);
+    assert.match(cause(out, 'reply').because, /19 earlier sign offs were timed.*20 are needed/);
+});
+
+test('too few timed sign offs are never judged, and say so only for a slow database incident', async () => {
+    assert.equal((await run(INC, { journeys: rows(2, { gate_ms: 900 }), health: [] })).out, null);
+    const { out, used } = await run(DB_SLOW, { journeys: rows(2), health: [] });
+    assert.deepEqual({ state: out.state, min: out.min, signOffs: out.signOffs }, { state: 'too-few', min: 3, signOffs: 2 });
+    assert.deepEqual(used, { usual: 0, archives: 0, db: 0 });
+    // an empty stretch is not "nobody was slowed"
+    assert.equal((await run(DB_SLOW, { journeys: [], health: [] })).out.state, 'too-few');
+    // three sign offs but only one with a save time: that step is not judged
+    const { out: part } = await run(DB_SLOW, { journeys: rows(3, (i) => (i ? { outcome: 'error', feedback_id: null } : {})), health: [] });
+    assert.equal(cause(part, 'save').verdict, 'not-checked');
+    assert.match(cause(part, 'save').because, /Only 1 timed sign off in this stretch/);
+});
+
+test('while the database is slow or down nothing new is read', async () => {
+    const at = new Date(T0 + 40 * MIN).toISOString();
+    const slow = await run(DB_SLOW, { journeys: rows(5, { save_ms: 900 }), health: [] }, { db: { status: 'warn', latencyMs: 1800, at } });
+    assert.deepEqual({ state: slow.out.state, reason: slow.out.reason, ms: slow.out.ms, at: slow.out.at }, { state: 'skipped', reason: 'database-slow', ms: 1800, at });
+    assert.deepEqual(slow.used, { usual: 0, archives: 0, db: 1 });
+    const down = await run(DB_SLOW, { journeys: rows(5, { save_ms: 900 }), health: [] }, { db: { status: 'down', latencyMs: null, at } });
+    assert.equal(down.out.reason, 'database-down');
+    // an unknown or quick database reads as normal
+    const unknown = await run(DB_SLOW, { journeys: rows(5, { save_ms: 900 }), health: [] }, { db: null });
+    assert.equal(unknown.out.state, 'judged');
+});
+
+test('a failed read of the usual times says so, and an unknown stretch gives nothing', async () => {
+    assert.equal((await run(DB_SLOW, { journeys: rows(5), health: [] }, { usualFails: true })).out.state, 'failed');
+    times.forget();
+    assert.equal(await times.forStretch(DB_SLOW, receipt({ visitors: 'unrecorded' }), { journeys: rows(5) }, win, readers().opts), null);
+    assert.equal(await times.forStretch(DB_SLOW, null, { journeys: rows(5) }, win, readers().opts), null);
+    // sign offs outside the stretch are not counted
+    const outside = rows(5).map((r) => ({ ...r, t: r.t + 2 * 30 * MIN }));
+    assert.equal((await run(DB_SLOW, { journeys: outside, health: [] })).out.signOffs, 0);
+});
+
+test('a read cut at its row limit never rules a cause out', async () => {
+    const { out } = await run(INC, { journeys: rows(5, { gate_ms: 900 }), health: [] }, { archives: [{ s: T0, f: null, status: 'deleting' }] }, { journeysCut: true });
+    assert.equal(out.cut, true);
+    assert.equal(cause(out, 'gate').verdict, 'supported');
+    assert.match(cause(out, 'gate').because, /had not finished/);
+    for (const key of ['queue', 'save', 'reply']) {
+        assert.equal(cause(out, key).verdict, 'not-checked', key);
+        assert.match(cause(out, key).because, /row limit/);
+    }
+});
+
+test('the usual times before one stretch are read once and kept', async () => {
+    times.forget();
+    const r = readers();
+    const data = { journeys: rows(5, { gate_ms: 900 }), health: [] };
+    await times.forStretch(INC, receipt(), data, win, r.opts);
+    await times.forStretch(INC, receipt(), data, win, r.opts);
+    assert.equal(r.used.usual, 1);
+    await times.forStretch(INC, receipt(), data, win, { ...r.opts, now: r.opts.now + 11 * MIN });
+    assert.equal(r.used.usual, 2);
+    times.forget();
+});
+
+test('a step is slow by the same rule as the journey sheet', () => {
+    const steps = [step(40, 90), { n: 40, median: 3, p90: 8, floor: 25 }, { n: 19, median: 3, p90: 8, floor: 25 }, { n: 20, median: 100, p90: 100, floor: 0 }];
+    for (const s of steps) {
+        for (const ms of [0, 3, 8, 9, 27, 28, 40, 65, 90, 91, 114, 115, 116, 1000]) {
+            const page = plan.usual(ms, s, usual.MIN_TIMES);
+            const here = times.judge({ n: 5, median: ms }, s);
+            assert.equal(here.state, page.state, `ms ${ms} step ${JSON.stringify(s)}`);
+        }
+    }
+});
+
+test('the incident receipt asks for the timing only with the real reader or a timer passed in', async () => {
+    const inc = { id: 3, detector: 'services', kind: 'slow', subject: 'database', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 30 * MIN).toISOString() };
+    const load = async () => ({ journeys: rows(5, { gate_ms: 900 }), walks: [], snaps: [], health: [] });
+    const base = { load, oldest: async () => T0 - 24 * 60 * MIN, events: async () => [], tracing: () => true, snapEvery: () => 60000, now: T0 + 60 * MIN };
+    const plain = await impact.forIncident(inc, base);
+    assert.equal(plain.visitors, 'ok');
+    assert.equal(plain.timing, null);
+    const seen = [];
+    const given = await impact.forIncident(inc, { ...base, timing: async (i, rc, data, w, o) => { seen.push([i.id, rc.visitors, data.journeys.length, w.from, o.now]); return { state: 'judged', causes: [] }; } });
+    assert.deepEqual(given.timing, { state: 'judged', causes: [] });
+    assert.deepEqual(seen, [[3, 'ok', 5, T0, T0 + 60 * MIN]]);
+    // a timer that fails leaves the receipt as it was
+    const broken = await impact.forIncident(inc, { ...base, timing: async () => { throw new Error('boom'); } });
+    assert.equal(broken.timing, null);
+    assert.equal(broken.visitors, 'ok');
+});
+
+test('the incident file words every state without counting again', () => {
+    const ctx = { clock: (ms) => 'T' + Math.round((ms - T0) / MIN) };
+    assert.equal(words.timing(null, ctx), null);
+    assert.match(words.timing({ state: 'too-few', min: 3, signOffs: 2 }, ctx).lead, /Too few sign offs.*At least 3/);
+    assert.match(words.timing({ state: 'failed', signOffs: 5 }, ctx).lead, /could not be read.*\(5 sign offs in this stretch\)/);
+    const slow = words.timing({ state: 'skipped', reason: 'database-slow', at: new Date(T0 + 40 * MIN).toISOString(), ms: 1800, signOffs: 5 }, ctx);
+    assert.match(slow.lead, /^Not compared this time\. At its last check at T40 the database was slow \(1800 ms\)/);
+    assert.deepEqual(slow.causes, []);
+    assert.match(words.timing({ state: 'skipped', reason: 'database-down', at: 'bad' }, ctx).lead, /At its last check the database was not answering/);
+    const judged = words.timing({ state: 'judged', anySlow: true, signOffs: 1, causes: [{ cause: 'gate', claim: 'c', verdict: 'ruled-out', because: 'b' }, { cause: 'hidden', claim: 'h', verdict: 'not-checked', because: 'n' }] }, ctx);
+    assert.match(judged.lead, /\(1 sign off in this stretch\)/);
+    assert.deepEqual(judged.causes.map((c) => c.tag), ['Ruled out', 'Not checked']);
+    assert.match(words.timing({ state: 'judged', anySlow: false, causes: [] }, ctx).lead, /^No step of the sign offs was slower than usual\.$/);
+});
+
+test('no test here loaded the database module', () => {
+    const loaded = Object.keys(require.cache).filter((k) => /[\\/]core[\\/]db\.js$/.test(k));
+    assert.deepEqual(loaded, []);
+});
+// <Jun Kai end>

@@ -282,7 +282,7 @@ const snapEveryOf = () => {
 
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, snapEvery = snapEveryOf, now = Date.now() } = {}) {
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, snapEvery = snapEveryOf, now = Date.now(), timing } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
         const win = windowOf(incident, now, incident.id ? episodeStart(await events(incident.id)) : null);
@@ -298,7 +298,17 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         }
         let snapEveryMs = SNAP_EVERY_MS;
         try { snapEveryMs = snapEvery(); } catch { /* the default period */ }
-        return receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), snapEveryMs });
+        const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), snapEveryMs });
+        // where the sign offs spent their time (signOffTimes.js). It reads the usual times, so it runs only with the
+        // real reader or when a test passes its own; a part that fails leaves timing null and the receipt as it is.
+        const timer = timing !== undefined ? timing : load === playback.load ? require('./signOffTimes').forStretch : null;
+        out.timing = null;
+        if (timer) {
+            try { out.timing = await timer(incident, out, data, win, { now }); } catch (error) {
+                console.error('[maintenance] sign off times failed:', error.message);
+            }
+        }
+        return out;
     } catch (error) {
         console.error('[maintenance] impact receipt failed:', error.message);
         return null;
