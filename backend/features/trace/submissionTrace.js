@@ -52,6 +52,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         let waitedBehind = null;
         let finished = false;
         let written = null;
+        let row = null;
         let emailStartedAt = null;
         let email = null;
 
@@ -71,6 +72,16 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             written.then((ok) => ok && traceStore.safely(() => store.setEmail(key, result)));
         }
 
+        // The visitor's screen left and the save ended after the recorder stopped waiting (goneWaitMs), so the row went
+        // in as client_gone without a feedback id. It is put right as saved_late, and a thank you email that ends
+        // later is added after that write.
+        function savedLate(id) {
+            if (!written || !row || row.outcome !== 'client_gone' || row.feedbackId !== null) return;
+            feedbackId = id;
+            const late = { ...row, feedbackId: id, saveMs: gap('gate_passed', 'committed'), committedAt: new Date(steps.committed), outcome: 'saved_late' };
+            written = written.then((ok) => ok && traceStore.safely(() => store.savedLate(late)));
+        }
+
         return {
             mark(step, detail) {
                 if (step === 'email_start' || step === 'email_done') return emailStep(step, detail);
@@ -81,6 +92,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                     if (!finished) feedbackId = id;
                 }
                 steps[step] = now();
+                if (step === 'committed' && finished) savedLate(detail.feedbackId);
                 if (step === 'line_left') waitedBehind = releases.filter((at) => at > steps.received).length;
                 if (step === 'released') {
                     releases.push(steps.released);
@@ -92,7 +104,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 finished = true;
                 const outcome = outcomeFor(status, gone, steps.line_left !== undefined);
                 if (!outcome) return;
-                written = traceStore.safely(() => store.addTrace({
+                row = {
                     feedbackId,
                     server,
                     source,
@@ -106,7 +118,8 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                     waitedBehind,
                     emailState: email ? email.state : null,
                     emailMs: email ? email.ms : null
-                }));
+                };
+                written = traceStore.safely(() => store.addTrace(row));
             }
         };
     }
