@@ -181,6 +181,72 @@ test('a frozen day is counted again when a verdict of one of its episodes change
     assert.deepEqual(old.recount, [], 'the incidents of the day are being pruned, so the day stays as stored');
 });
 
+const dayMin = (day) => (Date.parse(`${day}T00:00:00Z`) - T0) / MIN;
+
+test('after retentionDays was raised, a stored day and a stored episode whose rounds are gone stay as stored', () => {
+    // retentionDays was 3 until now and is 30 now, so only the rounds of the last 3 days are kept
+    const nowMs = Date.parse('2026-12-20T10:00:00Z');
+    const open = dayMin('2026-12-15') + 60;
+    const incident = { id: 1, fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', severity: 'critical', evidence: '{}' };
+    const events = [
+        { id: 1, incident_id: 1, at: at(open), type: 'opened', detail: '{}' },
+        { id: 2, incident_id: 1, at: at(open + 30), type: 'resolved', detail: '{"auto":true}' }
+    ];
+    const saved = [{ event_id: 1, incident_id: 1, day: '2026-12-15', rules_version: rel.RULES_VERSION, detector: 'services', kind: 'down', severity: 'critical',
+        fault: 1, past: 0, false_alarm: 0, started_at: null, opened_at: at(open), resolved_at: at(open + 30), detect_seconds: null, recover_seconds: 1800 }];
+    const out = rel.compute({ nowMs, keep, healthRows: roundsRows(dayMin('2026-12-17') + 600, dayMin('2026-12-20') + 600), incidents: [incident], events,
+        paths: [], saved, storedDays: new Set(['2026-12-15', '2026-12-18']), storedRounds: new Map([['2026-12-15', 288], ['2026-12-18', 288]]) });
+    assert.equal(out.days.some((d) => d.day === '2026-12-15'), false, 'its 288 rounds are gone, so the stored numbers stay');
+    assert.deepEqual(out.episodes.map((e) => e.event_id), [], 'the stored recover time (1800 s) is not measured again on no rounds');
+    assert.equal(out.days.find((d) => d.day === '2026-12-18').health_rounds, 288, 'a stored day with all its rounds is still worked out again');
+    assert.equal(out.days.find((d) => d.day === '2026-12-14').watched_seconds, 0, 'a day that was never stored is still worked out, as a day not watched');
+});
+
+test('a reopen keeps the detect time and the outage start stored for the episode before it', () => {
+    const nowMs = T0 + 1.5 * DAY;
+    const outage = { id: 1, fingerprint: 'services:down:database', detector: 'services', kind: 'down', severity: 'critical' };
+    const first = [
+        { id: 1, incident_id: 1, at: at(300), type: 'opened', detail: '{}' },
+        { id: 2, incident_id: 1, at: at(320), type: 'resolved', detail: '{"auto":true,"reason":"database-back"}' }
+    ];
+    const pass1 = rel.compute({ nowMs, keep, healthRows: roundsRows(0, 600), incidents: [{ ...outage, evidence: JSON.stringify({ since: at(280).toISOString() }) }],
+        events: first, paths: [], saved: [], storedDays: new Set() });
+    assert.equal(pass1.episodes[0].detect_seconds, 20 * 60);
+    assert.equal(pass1.days.find((d) => d.day === '2026-12-01').down_seconds, 40 * 60, 'down from the since (280) to the database answering (320)');
+
+    // the outage comes back: the evidence now names the start of the new episode
+    const again = [...first,
+        { id: 3, incident_id: 1, at: at(400), type: 'reopened', detail: '{}' },
+        { id: 4, incident_id: 1, at: at(420), type: 'resolved', detail: '{"auto":true,"reason":"database-back"}' }];
+    const pass2 = rel.compute({ nowMs, keep, healthRows: roundsRows(0, 600), incidents: [{ ...outage, evidence: JSON.stringify({ since: at(390).toISOString() }) }],
+        events: again, paths: [], saved: pass1.episodes, storedDays: new Set(pass1.days.map((d) => d.day)) });
+    const byEvent = new Map(pass2.episodes.map((e) => [e.event_id, e]));
+    assert.equal(byEvent.get(1).detect_seconds, 20 * 60, 'the first episode keeps its 20 minutes');
+    assert.equal(byEvent.get(1).started_at.getTime(), at(280).getTime());
+    assert.equal(byEvent.get(3).detect_seconds, 10 * 60);
+    assert.equal(pass2.days.find((d) => d.day === '2026-12-01').down_seconds, (40 + 30) * 60, 'both outages from their own since');
+});
+
+test('with a health check every hour a round counts for two hours, so a day of rounds is watched all day', () => {
+    const hourly = [];
+    for (let m = 0; m < 1440; m += 60) hourly.push({ at: at(m), check_key: 'kiosk', status: 'ok' }, { at: at(m), check_key: 'database', status: 'ok' });
+    const out = rel.compute({ nowMs: T0 + 1.5 * DAY, keep: { ...keep, roundGapMs: rel.roundGap(3600) }, healthRows: hourly, incidents: [], events: [], paths: [],
+        saved: [], storedDays: new Set() });
+    const day = out.days.find((d) => d.day === '2026-12-01');
+    assert.deepEqual([day.health_rounds, day.watched_seconds, day.uptime_pct], [24, 24 * 3600, 100], 'not 24 times 15 minutes');
+    assert.equal(rel.roundGap(3600), 2 * 60 * MIN);
+    assert.equal(rel.roundGap(300), 15 * MIN, 'the default 300 s keeps the 15 minutes it always had');
+    assert.equal(rel.roundGap(undefined), 15 * MIN);
+});
+
+test('each day in the API says how much of it was watched, so a day with missing rounds shows as such', () => {
+    const half = rel.dayOut({ day: '2026-12-01', watched_seconds: 43200, uptime_pct: '99.500', path_uptime_pct: null });
+    assert.deepEqual([half.coverage_pct, half.uptime_pct, half.path_uptime_pct], [50, 99.5, null]);
+    assert.equal(rel.dayOut({ day: '2026-12-02', watched_seconds: 86400, uptime_pct: '100.000', path_uptime_pct: '100.000' }).coverage_pct, 100);
+    assert.equal(rel.dayOut({ day: '2026-12-03', watched_seconds: 0, uptime_pct: null, path_uptime_pct: null }).coverage_pct, 0, 'not watched at all');
+    assert.equal(rel.dayOut({ day: '2026-12-04', watched_seconds: null, uptime_pct: null, path_uptime_pct: null }).coverage_pct, null, 'health part not known');
+});
+
 test('a database without migration 021 counts as not migrated yet, like a missing table', () => {
     assert.equal(rel.notMigrated({ code: 'ER_BAD_FIELD_ERROR' }), true);
     assert.equal(rel.notMigrated({ code: 'ER_NO_SUCH_TABLE' }), true);
