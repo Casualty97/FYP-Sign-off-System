@@ -110,6 +110,13 @@ const maintenanceInvestigation = (() => {
         if (ctx.test) return null;
         if (!inv) return { state: 'unread', lead: 'The history could not be read, so this incident cannot be compared with earlier ones.' };
         const { clock, day } = ctx;
+        // the server left the read out on purpose (investigation.js skipFor): nothing was compared, and it was not a failure
+        if (inv.state === 'skipped') {
+            const at = Date.parse(inv.at);
+            const how = inv.reason === 'database-down' ? 'was not answering' : 'was slow' + (Number.isFinite(inv.ms) ? ' (' + inv.ms + ' ms)' : '');
+            return { state: 'skipped', lead: 'Not compared with earlier incidents this time. At its last check' + (Number.isFinite(at) ? ' (' + clock(at) + ')' : '') + ' the database ' + how +
+                ', and reading the whole history would add to its load. Open this incident again once the database is quick.' };
+        }
         const out = { state: inv.state, lead: '', findings: [], preliminary: [], conflicting: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
         if (inv.falseAlarm) out.notes.push('An admin marked this incident as a false alarm, so it is not one of the incidents counted.');
         else if (!inv.inHistory) out.notes.push('This incident opened before the stored history began, so it is not one of the incidents counted.');

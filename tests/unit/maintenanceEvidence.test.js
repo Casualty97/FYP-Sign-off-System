@@ -476,6 +476,51 @@ test('an incident that is not in the kept history is read again once, and a kept
     assert.equal(reads.length, 4, 'the kept history runs out after 10 minutes, counted from the time it was read');
     investigation.forget();
 });
+test('while the database is slow or down, opening an incident starts no new history read and says why', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    investigation.forget();
+    let reads = 0;
+    const query = async () => { reads++; return []; };
+    const safe = () => investigation.read(query);
+    const incident = { id: 7, detector: 'baseline', kind: 'high', subject: 'cpu', evidence: null, opened_at: new Date(T0).toISOString() };
+    const at = new Date(T0 - MIN).toISOString();
+    const slow = await investigation.forIncident(incident, { reader: safe, now: T0, dbCheck: () => ({ key: 'database', status: 'warn', latencyMs: 1800, at }) });
+    assert.deepEqual(slow, { state: 'skipped', reason: 'database-slow', at, ms: 1800 });
+    const down = await investigation.forIncident(incident, { reader: safe, now: T0, dbCheck: () => ({ key: 'database', status: 'down', latencyMs: null, at }) });
+    assert.equal(down.reason, 'database-down');
+
+    // a quick database, no recent result, or a failing look at it: the history is read as before
+    assert.equal(reads, 0, 'a skip reads nothing');
+    await investigation.data(T0, 7, safe);
+    assert.ok(reads > 0);
+    const before = reads;
+    for (const dbCheck of [() => ({ status: 'ok', at }), () => null, () => { throw new Error('no recorder'); }]) {
+        const r = await investigation.forIncident(incident, { reader: safe, now: T0 + MIN, dbCheck });
+        assert.ok(r && r.state !== 'skipped', 'not skipped');
+    }
+    // a kept read is still used while the database is slow, because it adds no load
+    const kept = await investigation.forIncident(incident, { reader: safe, now: T0 + MIN, dbCheck: () => ({ status: 'warn', latencyMs: 1500, at }) });
+    assert.notEqual(kept.state, 'skipped');
+    assert.equal(reads, before, 'the kept read served every open');
+    // once the kept read runs out, a slow database skips again, and the skip itself is never kept
+    const later = T0 + investigation.KEEP_MS + MIN;
+    assert.equal((await investigation.forIncident(incident, { reader: safe, now: later, dbCheck: () => ({ status: 'warn', at }) })).state, 'skipped');
+    assert.equal(reads, before);
+    await investigation.forIncident(incident, { reader: safe, now: later, dbCheck: () => ({ status: 'ok', at }) });
+    assert.ok(reads > before, 'quick again: read at once');
+    investigation.forget();
+});
+
+test('only a recent database result counts as the state now', () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    const recorder = (check) => ({ latest: (key) => (key === 'database' ? check : null), maxAgeMs: () => 5 * MIN });
+    const fresh = { key: 'database', status: 'warn', at: new Date(T0 - 4 * MIN).toISOString() };
+    assert.equal(investigation.databaseNow(T0, recorder(fresh)), fresh);
+    assert.equal(investigation.databaseNow(T0, recorder({ ...fresh, at: new Date(T0 - 6 * MIN).toISOString() })), null, 'too old');
+    assert.equal(investigation.databaseNow(T0, recorder({ ...fresh, at: 'never' })), null, 'no readable time');
+    assert.equal(investigation.databaseNow(T0, recorder(null)), null, 'not checked yet');
+});
+
 test('a test incident and a false alarm count as read, so opening them again does not read the history again', async () => {
     const investigation = require('../../backend/features/maintenance/investigation');
     const opened = Math.floor(T0 / 1000);

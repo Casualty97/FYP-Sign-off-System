@@ -54,8 +54,9 @@ function evidenceOf(incident) {
 // What the recorded history says about incidents of this kind (the investigation of maintenance/evidence.js), cut
 // down for the model. The statistics pick the patterns and count them; the model only puts them into words
 function historyOf(report) {
-    if (!report || typeof report !== 'object' || !report.state) return null;
-    const out = { checked: report.state, incidentsOfThisKind: report.episodes, normalMoments: report.normal };
+    // skipped: the history was not read (the database was slow, investigation.js), so the model gets no history part
+    if (!report || typeof report !== 'object' || !report.state || report.state === 'skipped') return null;
+    const out ={ checked: report.state, incidentsOfThisKind: report.episodes, normalMoments: report.normal };
     if (report.state === 'not-enough-history') {
         const need = report.need || {};
         return { ...out, note: `Too little history to look for patterns yet (it needs ${need.episodes} incidents and ${need.normal} normal moments).` };
