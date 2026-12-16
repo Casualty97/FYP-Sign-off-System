@@ -37,6 +37,9 @@ test('sign offs at this hour: counts recorded sign offs and never says what a st
     const left = words.mtlVisitors({ state: 'ready', hour: 10, usual: 4, low: 4, high: 4, watchedDays: 5, leftDays: 1 });
     assert.match(left.more, /1 other day was left out\. An hour with no health checks or with the kiosk down is left out/);
     assert.ok(!/left out/.test(busy.more), 'nothing left out, nothing said');
+    const old = words.mtlVisitors({ state: 'unwatched', hour: 12, watchedDays: 3, leftDays: 0, oldDays: 3, keptDays: 3 });
+    assert.match(old.more, /3 older days are not counted, because System Health keeps its checks for only 3 days\./);
+    assert.ok(!/older day/.test(busy.more), 'no old days, nothing said');
     for (const row of [busy, one, quiet, learning, unwatched, left]) {
         assert.ok(!/visitor|turn|stop|quiet time/i.test(text(row)), text(row));
     }

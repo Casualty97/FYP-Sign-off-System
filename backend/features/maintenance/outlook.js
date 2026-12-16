@@ -134,7 +134,7 @@ function lineAt(points, fit, t) {
 // with no down time, the median count in this hour, and the low and high (the 10th and 90th percentile) of those
 // counts. watchedDays: the days that counted; leftDays: the days with sign offs whose hour was left out. Fewer than
 // 5 watched days give 'unwatched', never a count.
-function visitorOutlook(times, now, rounds) {
+function visitorOutlook(times, now, rounds, keptDays = DAYS) {
     const list = (Array.isArray(times) ? times : []).map(msOf).filter(Number.isFinite);
     const counts = new Map();
     for (const t of list) {
@@ -146,14 +146,21 @@ function visitorOutlook(times, now, rounds) {
     const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days: counts.size, hour };
     if (counts.size < MIN_VISITOR_DAYS || list.length < MIN_VISITORS) return { ...base, state: 'learning' };
     const segments = reliability.timeline(Array.isArray(rounds) ? rounds : []);
+    // the health rounds older than the System Health keep time (retentionDays) are deleted, so their hours are not
+    // counted at all rather than left out as unwatched. At the full 30 days the window itself ends there
+    const kept = Number.isFinite(Number(keptDays)) && Number(keptDays) > 0 ? Math.min(DAYS, Number(keptDays)) : DAYS;
+    const startOf = (day, h) => day * DAY_MS - SGT_MS + h * HOUR_MS;
+    const old = (day, h) => kept < DAYS && startOf(day, h) < now - kept * DAY_MS;
     const watchedUp = (day, h) => {
-        const from = day * DAY_MS - SGT_MS + h * HOUR_MS;
+        if (old(day, h)) return false;
+        const from = startOf(day, h);
         const { watched, down } = reliability.sumIn(segments, from, from + HOUR_MS);
         return watched >= WATCHED_MIN_MS && down === 0;
     };
     const byHour = Array.from({ length: 24 }, (_, h) => Array.from(counts).filter(([day]) => watchedUp(day, h)).map(([, hours]) => hours[h]));
     const here = asc(byHour[hour]);
-    const seen = { watchedDays: here.length, leftDays: counts.size - here.length };
+    const oldDays = Array.from(counts.keys()).filter((day) => old(day, hour)).length;
+    const seen = { watchedDays: here.length, leftDays: counts.size - here.length - oldDays, oldDays, keptDays: kept };
     if (here.length < MIN_VISITOR_DAYS) return { ...base, ...seen, state: 'unwatched' };
     // the busiest hour: the highest mean count of the hours with at least 5 watched days (the earliest on a tie)
     let top = hour;
@@ -216,6 +223,11 @@ function serviceOutlook(rows, now) {
     return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, days: SERVICE_DAYS, checks };
 }
 
+// how many days System Health keeps its checks (AIOps settings, a file, so it also reads while the database is down)
+function keptHealthDays() {
+    try { return Number(require('../aiops/settings').read().retentionDays) || DAYS; } catch { return DAYS; }
+}
+
 const query = async (sql, params) => (await require('../../core/db').sidePool('outlook', 1).promise().query(sql, params))[0];
 
 // all three from the database at time now (the visitors part also reads the health rounds that watched each hour)
@@ -229,7 +241,7 @@ async function load({ run = query, now = Date.now() } = {}) {
     ]);
     return {
         signoff: signoffOutlook(traces),
-        visitors: visitorOutlook(feedback.map((r) => r.created_at), now, reliability.roundsOf(watch)),
+        visitors: visitorOutlook(feedback.map((r) => r.created_at), now, reliability.roundsOf(watch), keptHealthDays()),
         service: serviceOutlook(service, now)
     };
 }

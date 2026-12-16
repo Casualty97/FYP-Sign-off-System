@@ -128,6 +128,18 @@ test('visitors: an hour with down time or under 45 watched minutes is left out',
     assert.deepEqual([fifty.state, fifty.watchedDays], ['ready', 6]);
 });
 
+test('visitors: days older than the System Health keep time are not counted, not left out', () => {
+    const times = arrivals(6, [10, 10, 10, 10, 15]);
+    const noon = at(6, 12);
+    const short = o.visitorOutlook(times, noon, rounds(7), 3);
+    assert.deepEqual([short.state, short.watchedDays, short.leftDays, short.oldDays, short.keptDays], ['unwatched', 3, 0, 3, 3], 'kept 3 days: days 0 to 2 are too old');
+    const full = o.visitorOutlook(times, noon, rounds(7), 30);
+    assert.deepEqual([full.state, full.watchedDays, full.leftDays, full.oldDays, full.keptDays], ['ready', 6, 0, 0, 30]);
+    assert.equal(o.visitorOutlook(times, noon, rounds(7), 90).keptDays, 30, 'never more than the 30 days read');
+    assert.equal(o.visitorOutlook(times, noon, rounds(7)).keptDays, 30, 'no keep time given is the full window');
+    assert.equal(o.visitorOutlook(times, noon, rounds(7), 'x').keptDays, 30);
+});
+
 test('visitors: the busiest hour only counts hours with 5 watched days', () => {
     // 6 days: two at 10 am, six at 3 pm
     const times = arrivals(6, [10, 10, 15, 15, 15, 15, 15, 15]);

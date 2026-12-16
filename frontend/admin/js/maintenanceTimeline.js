@@ -514,9 +514,12 @@ function mtlVisitors(v) {
     const hour = mtClamp(Math.floor(mtlNum(v.hour) || 0), 0, 23), usual = mtlNum(v.usual) || 0, low = mtlNum(v.low) || 0, high = mtlNum(v.high) || 0;
     const left = mtlNum(v.leftDays) || 0;
     const why = 'An hour with no health checks or with the kiosk down is left out, because nothing saved then does not mean nobody came.';
+    // days older than the System Health keep time have no health checks left to tell
+    const old = mtlNum(v.oldDays) || 0, keep = mtlNum(v.keptDays) || 0;
+    const oldText = old && keep ? ` ${mtlCount(old, 'older day is', 'older days are')} not counted, because System Health keeps its checks for only ${mtlCount(keep, 'day', 'days')}.` : '';
     if (v.state === 'unwatched') {
         const seen = mtlNum(v.watchedDays) || 0;
-        return row('not watched', `<p class="mt-why">The health checks watched ${mtlHour(hour)} with the kiosk up on only ${mtlCount(seen, 'past day', 'past days')} with sign offs, and ${mtlNum(v.needDays) || 5} are needed. ${why}</p>`);
+        return row('not watched', `<p class="mt-why">The health checks watched ${mtlHour(hour)} with the kiosk up on only ${mtlCount(seen, 'past day', 'past days')} with sign offs, and ${mtlNum(v.needDays) || 5} are needed. ${why}${oldText}</p>`);
     }
     const range = low !== high ? ` (${low} to ${high})` : '';
     const now = usual ? `About ${mtlCount(usual, 'sign off was', 'sign offs were')} recorded from ${mtlHour(hour)} on past days with sign offs${range}.`
@@ -524,7 +527,7 @@ function mtlVisitors(v) {
     const top = mtlNum(v.busiestHour);
     const busy = top !== null && top !== hour && mtlNum(v.busiestUsual) ? ` Busiest: ${mtlHour(top)}.` : '';
     const out = left ? ` ${mtlCount(left, 'other day was', 'other days were')} left out. ${why}` : '';
-    return row(usual ? `about ${usual}` : 'none usually',`<p class="mt-why">${now}${busy}${out}</p>`);
+    return row(usual ? `about ${usual}` : 'none usually', `<p class="mt-why">${now}${busy}${out}${oldText}</p>`);
 }
 
 function mtlSignoff(s) {
