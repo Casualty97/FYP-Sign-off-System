@@ -23,44 +23,12 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const AHEAD_DAYS = 7;
 const SIZES = [1, 2, 4];
-const EVIDENCE_DAYS = 9;   // the snapshots are kept 8 days (snapshots.js); one more so the oldest full day is read
+const EVIDENCE_DAYS = outlook.EVIDENCE_DAYS; // the snapshots are kept 8 days (snapshots.js); one more so the oldest full day is read
 const TOP = 3;             // quiet slots listed
 const MIN_DAYS = outlook.MIN_VISITOR_DAYS;
 
-// rows -> evidence per Singapore hour of the day: for every full past hour with a known open state, watched for
-// at least 45 minutes and nothing down, the sign offs in it. Answers 24 lists of counts.
-function evidenceByHour({ times, rounds, snaps, now }) {
-    const byHour = Array.from({ length: 24 }, () => []);
-    if (!Array.isArray(snaps)) return byHour;
-    const sorted = (Array.isArray(rounds) ? rounds : []).filter((r) => Number.isFinite(r.t)).sort((a, b) => a.t - b.t);
-    const segments = reliability.timeline(reliability.withOpen(sorted, snaps));
-    const counts = new Map();
-    for (const t of times || []) {
-        const ms = t instanceof Date ? t.getTime() : Date.parse(t);
-        if (!Number.isFinite(ms)) continue;
-        const key = Math.floor(ms / HOUR_MS);
-        counts.set(key, (counts.get(key) || 0) + 1);
-    }
-    const last = Math.floor(now / HOUR_MS) * HOUR_MS; // the hour now is not over yet
-    let first = 0;
-    for (let from = last - EVIDENCE_DAYS * DAY_MS; from < last; from += HOUR_MS) {
-        const to = from + HOUR_MS;
-        let open = 0;
-        let other = 0;
-        let down = 0;
-        while (first < segments.length && segments[first].to <= from) first++;
-        for (let i = first; i < segments.length && segments[i].from < to; i++) {
-            const s = segments[i];
-            const part = Math.min(s.to, to) - Math.max(s.from, from);
-            if (part <= 0) continue;
-            if (s.down) down += part;
-            if (s.open === true) open += part;
-            else other += part;
-        }
-        if (down === 0 && other === 0 && open >= outlook.WATCHED_MIN_MS) byHour[outlook.sgHour(from)].push(counts.get(from / HOUR_MS) || 0);
-    }
-    return byHour;
-}
+// rows -> evidence per Singapore hour of the day (outlook.evidenceByHour, shared with the visitors outlook)
+const evidenceByHour = outlook.evidenceByHour;
 
 const pad = (n) => String(n).padStart(2, '0');
 const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;

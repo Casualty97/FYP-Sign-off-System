@@ -507,31 +507,32 @@ function mtlOutToggle(event) {
 }
 
 // how many sign offs were usually recorded in this hour. Only what was saved: a quiet hour and a stopped kiosk both
-// save nothing, so it is never worded as visitors a stop would turn away. Only days whose hour the health checks
-// watched with the kiosk up count; 'unwatched' means too few such days, so no count is shown.
+// save nothing, so it is never worded as visitors a stop would turn away. Only past days when the kiosk was meant to be
+// open in this hour and the health checks watched it with the kiosk up count; 'unwatched' means too few such days, so
+// no count is shown. 'closed': the kiosk is closed to visitors right now, so no sign offs are expected.
 function mtlVisitors(v) {
     const row = (value, more) => ({ k: 'visitors', icon: 'users', name: 'Sign offs at this hour', value, more });
+    if (v && v.state === 'closed') {
+        const by = v.byAdmin ? 'an admin closed it' : 'the Operating Hours keep it closed';
+        return row('closed now', `<p class="mt-why">The kiosk is closed now (${by}), so no sign offs are expected at this hour.</p>`);
+    }
+    const span = mtlNum(v && v.spanDays) || 8;
     if (!v || !['ready', 'unwatched'].includes(v.state)) {
         const days = mtlNum(v && v.days) || 0, n = mtlNum(v && v.n) || 0;
-        return row('not ready yet', `<p class="mt-why">Known after ${mtlNum(v && v.needDays) || 5} days and ${mtlNum(v && v.need) || 30} sign offs. ${mtlCount(days, 'day', 'days')} and ${mtlCount(n, 'sign off', 'sign offs')} so far.</p>`);
+        return row('not ready yet', `<p class="mt-why">Known after ${mtlNum(v && v.need) || 30} sign offs on at least ${mtlNum(v && v.needDays) || 5} of the past ${span} days. ${mtlCount(days, 'day', 'days')} and ${mtlCount(n, 'sign off', 'sign offs')} so far.</p>`);
     }
     const hour = mtClamp(Math.floor(mtlNum(v.hour) || 0), 0, 23), usual = mtlNum(v.usual) || 0, low = mtlNum(v.low) || 0, high = mtlNum(v.high) || 0;
-    const left = mtlNum(v.leftDays) || 0;
-    const why = 'An hour with no health checks or with the kiosk down is left out, because nothing saved then does not mean nobody came.';
-    // days older than the System Health keep time have no health checks left to tell
-    const old = mtlNum(v.oldDays) || 0, keep = mtlNum(v.keptDays) || 0;
-    const oldText = old && keep ? ` ${mtlCount(old, 'older day is', 'older days are')} not counted, because System Health keeps its checks for only ${mtlCount(keep, 'day', 'days')}.` : '';
+    const seen = mtlNum(v.watchedDays) || 0;
+    const why = `A closed hour, an hour with no saved opening state (kept ${span} days), no health checks or the kiosk down is left out, because nothing saved then does not mean nobody came.`;
     if (v.state === 'unwatched') {
-        const seen = mtlNum(v.watchedDays) || 0;
-        return row('not watched', `<p class="mt-why">The health checks watched ${mtlHour(hour)} with the kiosk up on only ${mtlCount(seen, 'past day', 'past days')} with sign offs, and ${mtlNum(v.needDays) || 5} are needed. ${why}${oldText}</p>`);
+        return row('too few days', `<p class="mt-why">Only past hours when the kiosk was meant to be open and the health checks watched it with the kiosk up count. ${mtlHour(hour)} had that on only ${seen} of the past ${span} days, and ${mtlNum(v.needDays) || 5} are needed. ${why}</p>`);
     }
     const range = low !== high ? ` (${low} to ${high})` : '';
-    const now = usual ? `About ${mtlCount(usual, 'sign off was', 'sign offs were')} recorded from ${mtlHour(hour)} on past days with sign offs${range}.`
-        : `Usually no sign off was recorded from ${mtlHour(hour)} on past days with sign offs${range}.`;
+    const now = usual ? `About ${mtlCount(usual, 'sign off was', 'sign offs were')} recorded from ${mtlHour(hour)} on past days the kiosk was open then${range}.`
+        : `Usually no sign off was recorded from ${mtlHour(hour)} on past days the kiosk was open then${range}.`;
     const top = mtlNum(v.busiestHour);
     const busy = top !== null && top !== hour && mtlNum(v.busiestUsual) ? ` Busiest: ${mtlHour(top)}.` : '';
-    const out = left ? ` ${mtlCount(left, 'other day was', 'other days were')} left out. ${why}` : '';
-    return row(usual ? `about ${usual}` : 'none usually', `<p class="mt-why">${now}${busy}${out}${oldText}</p>`);
+    return row(usual ? `about ${usual}` : 'none usually', `<p class="mt-why">${now}${seen ? ` Counted on ${seen} of the past ${span} days.` : ''}${busy} ${why}</p>`);
 }
 
 function mtlSignoff(s) {
