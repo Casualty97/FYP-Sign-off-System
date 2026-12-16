@@ -166,6 +166,9 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
 - When a part has no line, the graph says why, the card says "no forecast line", and the facts box shows what past days
   showed instead: the median and the 10th to 90th percentile of the same time of day (or of the daily averages more than
   2 days ahead), labelled as past days and never as a forecast (`pastRange` and `pastDailyRange`).
+- The words above the graph follow the part shown: a part with no line says the graph gives the reason, and a part whose
+  band was dropped says why there is no shaded band. When CPU, memory and GPU all have no line for different reasons,
+  the graph with every part asks for a click on a part, because one sentence cannot hold three reasons.
 - The check reads every kept 10-minute average, so its answer is cached for 10 minutes like the long forecast.
 - The disk forecast is not changed by this check.
 - The rough guide note is now called "Short history", and the `dependableAt` field of the history check is now `reachesAt`.

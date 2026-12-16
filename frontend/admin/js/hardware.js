@@ -662,10 +662,13 @@ function renderHardwareSeries(data) {
         HARDWARE_METRICS.forEach((key, i) => hardwarePaint(together.data.datasets.slice(i * 4, i * 4 + 4), key)); // <Jun Kai/>
         // <Jun Kai start>
         together.$hardwareNow = forecastMode ? now : null;
-        // CPU, memory and GPU wait for the same samples: one sentence for the three, even when the disk has its line
+        // CPU, memory and GPU wait for the same samples: one sentence for the three, even when the disk has its line. When
+        // the replay check gave them different reasons (17 Dec 2026), each reason is on the part's own graph instead
         const diskLine = !!(hardwareCharts.disk && hardwareCharts.disk.data.datasets[1].data.length);
-        const waiting = forecastMode && !drawn ? hardwareWaitingText('cpu', info, shown.length > 0) : null;
-        together.$hardwareWaiting = waiting && diskLine ? waiting.replace(/^No forecast yet/, 'No CPU, memory or GPU forecast yet') : waiting;
+        let waiting = forecastMode && !drawn ? hardwareWaitingText('cpu', info, shown.length > 0) : null;
+        const reasons = new Set(['cpu', 'memory', 'gpu'].map((key) => info.parts[key].reason).filter((r) => r !== 'No GPU reading on this PC'));
+        if (waiting && shown.length && reasons.size > 1) waiting = 'No CPU, memory or GPU forecast line. Click a part to see why.';
+        together.$hardwareWaiting = waiting && diskLine ? waiting.replace(/^No forecast (yet|line)/, 'No CPU, memory or GPU forecast $1') : waiting;
         // <Jun Kai end>
         together.$hardwareTheme = theme;
         together.$hardwareSpans = spans;
@@ -808,8 +811,15 @@ function hardwarePartWords() {
     // Forecast mode the words also say what the dashed line is, and the legend shows the forecast
     const allStart = forecastMode ? 'Every part on one graph: measured up to now, then the dashed forecast.' : 'Every part on one graph.';
     const allText = hardwareLinesDiffer() ? `${allStart} The alert lines differ by part: click a part on the left to see it with its own.` : `${allStart} Click a part on the left to see it on its own.`;
+    // what the dashed line and band of CPU, memory or GPU are, or that there is none (the replay check, 17 Dec 2026)
+    const shown = hardwareLastForecast && hardwarePart !== 'all' && hardwarePart !== 'disk'
+        ? hardwareForecastInfo(hardwareLastForecast, hardwareLatest(hardwareLastOverview && hardwareLastOverview.latest)).parts[hardwarePart] : null;
+    const lineText = !shown ? ' The dashed line is the forecast, the shaded band its typical error.'
+        : !shown.ready ? ' No forecast line: the graph says why.'
+            : shown.band ? ' The dashed line is the forecast, the shaded band its typical error.'
+                : ' The dashed line is the forecast. No shaded band: in past checks the range held too rarely.';
     const partText = hardwarePart === 'disk' ? (forecastMode ? hardwareDiskForecastText : HARDWARE_PART_TEXT.disk)
-        : `${HARDWARE_PART_TEXT[hardwarePart]}${forecastMode ? ' The dashed line is the forecast, the shaded band its typical error.' : ''}`;
+        : `${HARDWARE_PART_TEXT[hardwarePart]}${forecastMode ? lineText : ''}`;
     const tableText = forecastMode ? 'The measured averages before now, every part, newest first. The forecast is only on the graph.' : 'The same averages as the graph, every part, newest first.';
     if (words) words.textContent = hardwareTableOpen ? tableText : hardwarePart === 'all' ? allText : partText;
     const legend = document.getElementById('hardware-legend-forecast');
