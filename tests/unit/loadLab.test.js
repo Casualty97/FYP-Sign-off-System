@@ -347,14 +347,17 @@ child.on('close', () => {
       try { results.push('execFileSync out=' + String(cp.execFileSync(process.execPath, ['-e', 'console.log(123)'])).trim()); } catch (e) { results.push('execFileSync ' + e.code); }
       const s = cp.spawnSync(process.execPath, ['-e', 'console.log(123)'], { encoding: 'utf8' });
       results.push('spawnSync ' + (s.error && s.error.code) + ' out=' + String(s.stdout).trim());
-      console.log(results.join('|'));
+      const forked = cp.fork('no-such-lab-module.js', [], { silent: true });
+      let forkError = 'none';
+      forked.on('error', (e) => { forkError = e.code; });
+      forked.on('exit', () => { results.push('fork ' + forkError); console.log(results.join('|')); });
     });
   });
 });`;
     const { run, samples } = runGuarded(script, true);
     assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout.trim(), 'spawn ELOADLAB|spawn out=|execFile ELOADLAB out=|exec ELOADLAB out=|execSync ELOADLAB|execFileSync ELOADLAB|spawnSync ELOADLAB out=');
-    assert.equal(samples.split('\n').filter((line) => line.includes('"refusedRun"')).length, 6);
+    assert.equal(run.stdout.trim(), 'spawn ELOADLAB|spawn out=|execFile ELOADLAB out=|exec ELOADLAB out=|execSync ELOADLAB|execFileSync ELOADLAB|spawnSync ELOADLAB out=|fork ELOADLAB');
+    assert.equal(samples.split('\n').filter((line) => line.includes('"refusedRun"')).length, 7);
 });
 
 test('the lab refuses a database port that is not the test MySQL', () => {

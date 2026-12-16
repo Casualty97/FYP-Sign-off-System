@@ -423,6 +423,7 @@ const fmtP95 = (spread) => (spread.p95 === null && spread.n ? `n=${spread.n}` : 
         result.notes.push('The lab servers and the tablets run on the same PC, so they share its CPU.');
         result.notes.push(`The wall time runs from the sign off's reply to the moment the name is in the tree that the lab's kiosk server (port ${lab.kioskPortOf(port)}) gives a wall screen. That server checks the database for changes every 2 s, so up to 2 s of it is that check, as on the real wall.`);
         result.notes.push('Pledge sentiment used the built in rules (PLEDGE_SENTIMENT_MODE=rules), not the local model.');
+        result.notes.push('The lab servers may not start programmes, so their GPU, process list and event log reads (nvidia-smi, PowerShell) fail straight away; the time those reads take on the real kiosk is not in these numbers.');
         result.notes.push('Each tablet sends its next visitor straight away; real visitors take a minute or more to fill the form, so this is the worst case.');
         result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database. Its email lookup fill is off (EMAIL_LOOKUP_FILL=off), so it never rewrites the lookup of visitors it did not create; every returning visitor check therefore decrypts every stored email and never matches, which costs more than on the real kiosk, where the filled lookup skips most of them.');
     } catch (error) {
