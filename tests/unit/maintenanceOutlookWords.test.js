@@ -30,7 +30,17 @@ test('sign offs at this hour: counts recorded sign offs and never says what a st
     assert.match(quiet.more, /Usually no sign off was recorded from 3 to 4 am on past days with sign offs\./);
     const learning = words.mtlVisitors({ state: 'learning', needDays: 5, need: 30, days: 2, n: 7 });
     assert.equal(learning.value, 'not ready yet');
-    for (const row of [busy, one, quiet, learning]) {
+    const unwatched = words.mtlVisitors({ state: 'unwatched', hour: 12, needDays: 5, watchedDays: 4, leftDays: 2 });
+    assert.equal(unwatched.value, 'not watched');
+    assert.match(unwatched.more, /watched 12 to 1 pm with the kiosk up on only 4 past days with sign offs, and 5 are needed\./);
+    assert.ok(!/about|none usually|\d+ sign offs? (was|were) recorded/i.test(unwatched.more), 'no count when the hour was not watched');
+    const left = words.mtlVisitors({ state: 'ready', hour: 10, usual: 4, low: 4, high: 4, watchedDays: 5, leftDays: 1 });
+    assert.match(left.more, /1 other day was left out\. An hour with no health checks or with the kiosk down is left out/);
+    assert.ok(!/left out/.test(busy.more), 'nothing left out, nothing said');
+    const old = words.mtlVisitors({ state: 'unwatched', hour: 12, watchedDays: 3, leftDays: 0, oldDays: 3, keptDays: 3 });
+    assert.match(old.more, /3 older days are not counted, because System Health keeps its checks for only 3 days\./);
+    assert.ok(!/older day/.test(busy.more), 'no old days, nothing said');
+    for (const row of [busy, one, quiet, learning, unwatched, left]) {
         assert.ok(!/visitor|turn|stop|quiet time/i.test(text(row)), text(row));
     }
 });

@@ -80,15 +80,73 @@ test('visitors: not ready below 5 days or 30 sign offs', () => {
     assert.deepEqual([none.state, none.n, none.days, none.need, none.needDays], ['learning', 0, 0, 30, 5]);
 });
 
+// health rounds every 5 minutes over count days from the first arrival day, minus the ones skip names; down marks a
+// round that saw the kiosk or the database down
+const START = Date.parse('2026-12-01T00:00:00.000Z') - 8 * HOUR;
+const at = (d, h, m = 0) => START + d * DAY + h * HOUR + m * 60000;
+const rounds = (count, { skip = () => false, down = () => false } = {}) => {
+    const out = [];
+    for (let t = START; t < START + count * DAY; t += 5 * 60000) if (!skip(t)) out.push({ t, down: down(t) });
+    return out;
+};
+// is t inside day d's hour h, from minute from to minute to
+const within = (t, d, h, from = 0, to = 60) => t >= at(d, h, from) && t < at(d, h, to);
+
 test('visitors: the usual count for this hour in Singapore, and the busiest hour', () => {
     // 6 days: four at 10 am, one at 3 pm
-    const out = o.visitorOutlook(arrivals(6, [10, 10, 10, 10, 15]), T0);
+    const out = o.visitorOutlook(arrivals(6, [10, 10, 10, 10, 15]), T0, rounds(6));
     assert.equal(out.hour, 10, 'T0 is 10 am in Singapore');
     assert.equal(out.state, 'ready');
-    assert.deepEqual([out.usual, out.low, out.high], [4, 4, 4]);
+    assert.deepEqual([out.usual, out.low, out.high, out.watchedDays, out.leftDays], [4, 4, 4, 6, 0]);
     assert.deepEqual([out.busiestHour, out.busiestUsual], [10, 4]);
-    const later = o.visitorOutlook(arrivals(6, [10, 10, 10, 10, 15]), T0 + 2 * HOUR);
-    assert.deepEqual([later.hour, later.usual], [12, 0], 'a quiet hour is 0, not left out');
+    const later = o.visitorOutlook(arrivals(6, [10, 10, 10, 10, 15]), T0 + 2 * HOUR, rounds(6));
+    assert.deepEqual([later.hour, later.usual], [12, 0], 'a watched quiet hour is 0, not left out');
+});
+
+test('visitors: an hour the health rounds did not watch is left out, not counted as 0', () => {
+    const times = arrivals(6, [10, 10, 10, 10, 15]);
+    const noon = T0 + 2 * HOUR;
+    const gap = (days) => rounds(6, { skip: (t) => days.some((d) => within(t, d, 12)) });
+    const two = o.visitorOutlook(times, noon, gap([0, 1]));
+    assert.deepEqual([two.state, two.watchedDays, two.leftDays, two.usual], ['unwatched', 4, 2, undefined], 'only 4 watched days: no count at all');
+    const one = o.visitorOutlook(times, noon, gap([0]));
+    assert.deepEqual([one.state, one.watchedDays, one.leftDays, one.usual], ['ready', 5, 1, 0]);
+    const none = o.visitorOutlook(times, noon, []);
+    assert.deepEqual([none.state, none.watchedDays, none.leftDays], ['unwatched', 0, 6], 'no rounds at all: nothing was watched');
+    assert.equal(o.visitorOutlook(times, noon).state, 'unwatched', 'no rounds given is not watched either');
+});
+
+test('visitors: an hour with down time or under 45 watched minutes is left out', () => {
+    const times = arrivals(6, [10, 10, 10, 10, 15]);
+    const noon = T0 + 2 * HOUR;
+    const downed = o.visitorOutlook(times, noon, rounds(6, { down: (t) => [0, 1].some((d) => within(t, d, 12, 30, 35)) }));
+    assert.deepEqual([downed.state, downed.watchedDays], ['unwatched', 4], 'one down round leaves its hour out');
+    // the round at 11:55 counts until 12:10, so 12:00 to 12:30 missing leaves 40 minutes and 12:00 to 12:20 leaves 50
+    const forty = o.visitorOutlook(times, noon, rounds(6, { skip: (t) => [0, 1].some((d) => within(t, d, 12, 0, 30)) }));
+    assert.deepEqual([forty.state, forty.watchedDays], ['unwatched', 4]);
+    const fifty = o.visitorOutlook(times, noon, rounds(6, { skip: (t) => [0, 1].some((d) => within(t, d, 12, 0, 20)) }));
+    assert.deepEqual([fifty.state, fifty.watchedDays], ['ready', 6]);
+});
+
+test('visitors: days older than the System Health keep time are not counted, not left out', () => {
+    const times = arrivals(6, [10, 10, 10, 10, 15]);
+    const noon = at(6, 12);
+    const short = o.visitorOutlook(times, noon, rounds(7), 3);
+    assert.deepEqual([short.state, short.watchedDays, short.leftDays, short.oldDays, short.keptDays], ['unwatched', 3, 0, 3, 3], 'kept 3 days: days 0 to 2 are too old');
+    const full = o.visitorOutlook(times, noon, rounds(7), 30);
+    assert.deepEqual([full.state, full.watchedDays, full.leftDays, full.oldDays, full.keptDays], ['ready', 6, 0, 0, 30]);
+    assert.equal(o.visitorOutlook(times, noon, rounds(7), 90).keptDays, 30, 'never more than the 30 days read');
+    assert.equal(o.visitorOutlook(times, noon, rounds(7)).keptDays, 30, 'no keep time given is the full window');
+    assert.equal(o.visitorOutlook(times, noon, rounds(7), 'x').keptDays, 30);
+});
+
+test('visitors: the busiest hour only counts hours with 5 watched days', () => {
+    // 6 days: two at 10 am, six at 3 pm
+    const times = arrivals(6, [10, 10, 15, 15, 15, 15, 15, 15]);
+    const all = o.visitorOutlook(times, T0, rounds(6));
+    assert.deepEqual([all.busiestHour, all.busiestUsual], [15, 6]);
+    const thin = o.visitorOutlook(times, T0, rounds(6, { skip: (t) => [0, 1].some((d) => within(t, d, 15)) }));
+    assert.deepEqual([thin.state, thin.usual, thin.busiestHour, thin.busiestUsual], ['ready', 2, 10, 2], '3 pm was watched on 4 days only');
 });
 
 // hourly check rows for both checks: perHour readings an hour for hours, with ms from msOf(hourIndex)
@@ -149,10 +207,12 @@ test('load reads the three tables with the time asked for', async () => {
         seen.push([sql.split(/\s+/).slice(0, 8).join(' '), params[0].getTime()]);
         if (/submission_traces/.test(sql)) return [];
         if (/FROM feedback/.test(sql)) return [{ created_at: new Date(T0) }];
+        if (/checked_at AS at/.test(sql)) return [];
         return checks(48, () => 20);
     };
     const out = await o.load({ run, now: T0 });
-    assert.equal(seen.length, 3);
+    assert.equal(seen.length, 4);
+    assert.ok(seen.some(([sql]) => /checked_at AS at/.test(sql)), 'the health rounds are read for the visitors part');
     assert.ok(seen.every(([, t]) => t === T0));
     assert.deepEqual([out.signoff.state, out.visitors.n, out.service.state], ['learning', 1, 'ready']);
 });
