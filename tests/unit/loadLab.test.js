@@ -328,4 +328,68 @@ const server = net.createServer().listen(0, '127.0.0.1', async () => {
     assert.match(samples, /"port":3000/);
     assert.match(samples, /"port":3003/);
 });
+
+test('the guard blocks every way of starting a programme, and the blocked runs fail without crashing the server', () => {
+    const script = `
+const cp = require('child_process');
+const results = [];
+const child = cp.spawn(process.execPath, ['-e', 'console.log(123)']);
+let got = '';
+child.stdout.on('data', (d) => { got += d; });
+child.on('error', (e) => results.push('spawn ' + e.code));
+child.on('close', () => {
+  results.push('spawn out=' + got.trim());
+  cp.execFile(process.execPath, ['-e', 'console.log(123)'], (error, stdout) => {
+    results.push('execFile ' + (error && error.code) + ' out=' + String(stdout).trim());
+    cp.exec('echo 123', (error2, stdout2) => {
+      results.push('exec ' + (error2 && error2.code) + ' out=' + String(stdout2).trim());
+      try { results.push('execSync out=' + String(cp.execSync('echo 123')).trim()); } catch (e) { results.push('execSync ' + e.code); }
+      try { results.push('execFileSync out=' + String(cp.execFileSync(process.execPath, ['-e', 'console.log(123)'])).trim()); } catch (e) { results.push('execFileSync ' + e.code); }
+      const s = cp.spawnSync(process.execPath, ['-e', 'console.log(123)'], { encoding: 'utf8' });
+      results.push('spawnSync ' + (s.error && s.error.code) + ' out=' + String(s.stdout).trim());
+      console.log(results.join('|'));
+    });
+  });
+});`;
+    const { run, samples } = runGuarded(script, true);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), 'spawn ELOADLAB|spawn out=|execFile ELOADLAB out=|exec ELOADLAB out=|execSync ELOADLAB|execFileSync ELOADLAB|spawnSync ELOADLAB out=');
+    assert.equal(samples.split('\n').filter((line) => line.includes('"refusedRun"')).length, 6);
+});
+
+test('the lab refuses a database port that is not the test MySQL', () => {
+    assert.deepEqual(lab.refusals({ port: 3190, env: { ...TEST_ENV, DB_PORT: '3306' } }), []);
+    assert.deepEqual(lab.refusals({ port: 3190, env: { ...TEST_ENV, DB_PORT: '' } }), []);
+    for (const dbPort of ['3307', '3308', 'abc', '03306']) {
+        assert.match(lab.refusals({ port: 3190, env: { ...TEST_ENV, DB_PORT: dbPort } }).join(' '), /is not the test MySQL port 3306/, dbPort);
+    }
+});
+
+test('the lab server never fills the email lookup, so it cannot rewrite visitors it did not create', () => {
+    const files = { outbox: 'o.jsonl', marker: 'm.json', samples: 's.jsonl', mail: 'mail.jsonl' };
+    const out = lab.serverEnv({ env: TEST_ENV, port: 3190, nodePath: 'N', files, secret: 's', key: 'k' });
+    assert.equal(out.EMAIL_LOOKUP_FILL, 'off');
+    assert.equal(out.DB_PORT, '3306');
+});
+
+test('the run header names the commit, Node, the CPU, cores and memory even without a database, and MySQL with one', async () => {
+    const root = path.join(__dirname, '..', '..');
+    const early = await lab.runHeader({ root });
+    assert.equal(early.node, process.version);
+    assert.equal(early.cores, os.cpus().length);
+    assert.ok(early.cores > 0);
+    assert.equal(typeof early.cpu, 'string');
+    assert.equal(early.memoryGb, Math.round(os.totalmem() / 1073741824));
+    assert.equal(early.mysql, null);
+    assert.ok(early.commit === null || /^[0-9a-f]{40}$/.test(early.commit), String(early.commit));
+    const conn = { query: async () => [[{ v: '8.4.0' }]] };
+    const fake = (file, args) => (args.includes('rev-parse') ? 'a'.repeat(40) + '\n' : ' M x.js\n');
+    const full = await lab.runHeader({ root, conn, run: fake });
+    assert.equal(full.mysql, '8.4.0');
+    assert.equal(full.commit, 'a'.repeat(40));
+    assert.equal(full.uncommittedChanges, true);
+    const noGit = await lab.runHeader({ root, run: () => { throw new Error('git is not there'); } });
+    assert.equal(noGit.commit, null);
+    assert.equal(noGit.uncommittedChanges, null);
+});
 // <Jun Kai end>
