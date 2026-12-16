@@ -20,6 +20,7 @@ const resources = require('./resources');
 const { kioskServer } = require('./kioskStatus');
 const { logAudit } = require('../../core/audit');
 const windows = require('./windows'); // <Jun Kai/>
+const archiveRoom = require('./archiveRoom');
 
 const router = express.Router();
 
@@ -97,6 +98,14 @@ router.get('/windows', auth.requireAuth, async (req, res) => {
     const admin = !!(req.session && req.session.user && req.session.user.role === 'system_admin');
     if (!admin) answer.quiet = answer.quiet.map((q) => ({ ...q, fill: null }));
     res.json({ success: true, windows: { ...answer, records: rows ? 'read' : 'unreadable' } });
+});
+// GET /api/admin/maintenance/archive-room  what an archive with the Archive page's current settings would change on
+// the project drive the disk forecast measures (archiveRoom.js): measured photo and zip sizes and the full date
+// before and after. System Admin only, like the archive preview. Reads only, never starts a run.
+router.get('/archive-room', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    const room = await archiveRoom.current().catch(() => null);
+    if (!room) return res.status(503).json({ success: false, error: 'The archive sizes could not be read just now.' });
+    res.json({ success: true, room });
 });
 // <Jun Kai end>
 
