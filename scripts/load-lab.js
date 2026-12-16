@@ -4,7 +4,7 @@
 // and which part slows down first (the save line, the database save, the photo uploads or the tree update).
 //   npm run load:lab                      1, 2 and 4 tablets at once, 10 visitors each
 //   npm run load:lab -- --full            1, 2, 4, 8, 16, 32 and 40 tablets (stops early when it gets too slow)
-//   npm run load:lab -- --steps=1,8,40    your own steps;  --per-tablet=25  visitors per tablet (1 to 50);  --port=3191
+//   npm run load:lab -- --steps=1,8,40    your own steps;  --per-tablet=25  visitors per tablet (1 to 100);  --port=3191
 //   --repeat=3      run the whole list of steps 3 times (1 to 5), to see how much the numbers change between runs
 //   --warm-up=5     visitors sent on one tablet before the first step and left out of the result (0 to 20, default 3)
 //   --no-recovery   skip the recovery step (the first step's load again, 10 s after the last step)
@@ -403,7 +403,6 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
             const traces = await tracesOf(conn, `${prefix}s${round.seq}t`);
             const samples = readLines(files.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && s.cpu !== undefined);
             const step = lab.summariseStep({ tablets: round.tablets, visitors, startedAt, endedAt, traces, samples });
-            if (round.repeat) step.repeat = round.repeat;
             step.leavesMissing = visitors.filter((v) => v.ok && !Number.isFinite(v.leafMs)).length;
             step.kioskPeakCpuPercent = readLines(kioskFiles.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && Number.isFinite(s.cpu))
                 .reduce((m, s) => Math.max(m, s.cpu), 0);
@@ -414,31 +413,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
             `${fmtP50(step.ms.total)} / ${fmtP95(step.ms.total)}`.padEnd(18), fmtP95(step.server.lineMs).padEnd(14), fmtP95(step.server.saveMs).padEnd(12),
             fmtP95(step.leafMs).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting),
         ].join(' '));
-        for (const [i, round] of schedule.rounds.entries()) {
-            if (stopping) break;
-            const step = await runRound(round);
-            if (round.kind === 'warm-up') {
-                // the first visitors after a start meet cold caches and fresh connections: kept apart from the climb
-                result.warmUp = { visitors: step.visitors, signedOff: step.signedOff, failed: step.failed, seconds: step.seconds };
-                printRow('warm up', step);
-            } else {
-                result.steps.push(step);
-                printRow(options.repeat > 1 ? `repeat ${round.repeat}` : '', step);
-                const why = lab.stopReason(step);
-                if (why) { result.stoppedBecause = `Stopped after ${round.tablets} tablets${options.repeat > 1 ? ` in repeat ${round.repeat}` : ''}: ${why}.`; break; }
-            }
-            if (i < schedule.rounds.length - 1) await sleep(lab.STEP_PAUSE_MS);
-        }
-        // the first step's load again after a pause, also after a stop for being too slow, to see whether the kiosk
-        // gets back to its first speed. Not after Ctrl+C, and not when no step finished (nothing to compare with).
-        if (schedule.recovery && result.steps.length && !stopping) {
-            await sleep(lab.RECOVERY_PAUSE_MS);
-            if (!stopping) {
-                result.recovery = await runRound(schedule.recovery);
-                printRow('recovery', result.recovery);
-            }
-        }
-        if (stopping) result.stoppedBecause = 'Stopped with Ctrl+C.';
+        await lab.runRounds({ schedule, repeat: options.repeat, runRound, sleep, isStopping: () => stopping, onRow: printRow, into: result });
         result.verdict = lab.verdict(result.steps, { recovery: result.recovery || null });
         const limit = readLines(files.samples).find((s) => Number.isFinite(s.dbLimit));
         result.dbPoolLimit = limit ? limit.dbLimit : null;

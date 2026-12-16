@@ -31,10 +31,11 @@ const STEP_PAUSE_MS = 3000;              // pause between two steps
 const RECOVERY_PAUSE_MS = 10000;         // pause after the last step before the recovery step
 // the options of a run: visitors per tablet, repeats of the whole step list and warm up visitors. The address
 // limit is 1000 requests a minute and a visitor sends 4, so 50 visitors on one tablet address stay far below it.
-const PER_TABLET = { min: 1, max: 50, fallback: 10 };
+const PER_TABLET = { min: 1, max: 100, fallback: 10 }; // 100 lets the 1 tablet step reach a p95
 const REPEAT = { min: 1, max: 5, fallback: 1 };
 const WARM_UP = { min: 0, max: 20, fallback: 3 };
 const MAX_ROUNDS = 250;                  // each round gets its own 127.77.<round>.x addresses
+const MAX_VISITORS = 20000;              // made up visitors in one run, warm up and recovery included
 const KIOSK_PORT_OFFSET = 3;             // the lab's own kiosk server runs on the lab port + 3, like 3000 and 3003
 const kioskPortOf = (port) => port + KIOSK_PORT_OFFSET;
 
@@ -233,8 +234,15 @@ function verdict(steps, { recovery = null } = {}) {
     if (save > 0 && saves >= MIN_SAVE_SAMPLES) lines.push(`At ${last.tablets} tablets one save took about ${Math.round(save)} ms (typical of ${saves} saves), and saves run one after another, so at that load the kiosk could not sign off more than about ${Math.floor(60000 / save)} visitors a minute.`);
     else if (saves > 0) lines.push(`At ${last.tablets} tablets only ${saves} save${saves === 1 ? ' was' : 's were'} timed, fewer than ${MIN_SAVE_SAMPLES}, so no visitors a minute limit is given. Send more visitors per tablet (--per-tablet) to get one.`);
     if (last.peak.loopDelayMs >= 200) lines.push(`The server was held up for up to ${Math.round(last.peak.loopDelayMs)} ms at a time at ${last.tablets} tablets, and every other request waits that long.`);
-    if (steps.some((s) => s.ms.total && s.signedOff && (s.ms.total.n || 0) < MIN_P95_SAMPLES)) {
-        lines.push(`A step with fewer than ${MIN_P95_SAMPLES} sign offs has no slowest 5% figure, because a few slow sign offs would decide it. Send more visitors per tablet (--per-tablet, up to ${PER_TABLET.max}) or repeat the steps (--repeat) to get one.`);
+    const thin = steps.filter((s) => s.ms.total && s.signedOff && (s.ms.total.n || 0) < MIN_P95_SAMPLES);
+    if (thin.length) {
+        // each step's own sign offs decide its p95, so the step with the fewest tablets needs the most visitors per tablet
+        const fewest = Math.min(...thin.map((s) => s.tablets));
+        const need = Math.ceil(MIN_P95_SAMPLES / fewest);
+        lines.push(`A step with fewer than ${MIN_P95_SAMPLES} sign offs has no slowest 5% figure, because a few slow sign offs would decide it. `
+            + (need <= PER_TABLET.max
+                ? `For a figure at ${fewest} tablet${fewest === 1 ? '' : 's'}, send at least ${need} visitors per tablet (--per-tablet=${need}).`
+                : `At ${fewest} tablet${fewest === 1 ? '' : 's'} even the most visitors per tablet (${PER_TABLET.max}) is not enough for one.`));
     }
     if (last.failed) lines.push(`At ${last.tablets} tablets ${last.failed} of ${last.visitors} sign offs failed: ${Object.entries(last.failures).map(([k, n]) => `${n} ${k}`).join(', ')}.`);
     const repeated = acrossRepeats(steps);
@@ -283,8 +291,8 @@ function runOptions(get) {
     const whole = (name, { min, max, fallback }) => {
         const raw = get(name);
         if (raw === undefined) return fallback;
-        const n = Number(raw);
-        if (raw === true || raw === '' || !Number.isInteger(n) || n < min || n > max) {
+        const n = /^\d+$/.test(String(raw)) ? Number(raw) : NaN;
+        if (!Number.isInteger(n) || n < min || n > max) {
             problems.push(`--${name}=${raw === true ? '' : raw} is not usable: give a whole number from ${min} to ${max}.`);
             return fallback;
         }
@@ -298,12 +306,15 @@ function runOptions(get) {
     if (rawSteps !== undefined) {
         const list = String(rawSteps === true ? '' : rawSteps).split(',').map((s) => s.trim());
         const bad = list.filter((s) => !/^\d+$/.test(s) || Number(s) < 1 || Number(s) > 60);
-        if (!list.length || bad.length) problems.push(`--steps=${rawSteps === true ? '' : rawSteps} is not usable: give numbers of tablets from 1 to 60, like --steps=1,8,40.`);
+        const twice = list.length !== new Set(list.map(Number)).size;
+        if (!list.length || bad.length || twice) problems.push(`--steps=${rawSteps === true ? '' : rawSteps} is not usable: give numbers of tablets from 1 to 60, each number once, like --steps=1,8,40.`);
         else steps = list.map(Number);
     }
     const recovery = !get('no-recovery');
     const rounds = (warmUp ? 1 : 0) + steps.length * repeat + (recovery ? 1 : 0);
     if (rounds > MAX_ROUNDS) problems.push(`The run would have ${rounds} rounds, more than ${MAX_ROUNDS}. Use fewer steps or repeats.`);
+    const visitors = warmUp + perTablet * (steps.reduce((a, b) => a + b, 0) * repeat + (recovery ? steps[0] : 0));
+    if (visitors > MAX_VISITORS) problems.push(`The run would make ${visitors} visitors, more than ${MAX_VISITORS}. Use fewer visitors per tablet, steps or repeats.`);
     return { options: { steps, perTablet, repeat, warmUp, recovery }, problems };
 }
 
@@ -316,6 +327,41 @@ function runSchedule({ steps, repeat, warmUp, recovery }) {
     if (warmUp) rounds.push({ seq: ++seq, kind: 'warm-up', tablets: 1, perTablet: warmUp });
     for (let r = 1; r <= repeat; r++) for (const tablets of steps) rounds.push({ seq: ++seq, kind: 'step', repeat: r, tablets });
     return { rounds, recovery: recovery ? { seq: ++seq, kind: 'recovery', tablets: steps[0] } : null };
+}
+
+// Runs the rounds of a schedule in order. runRound(round) does one round and gives its step summary, sleep(ms)
+// waits, isStopping() is true after Ctrl+C and onRow(label, step) prints a line. Passed in, so the order can be
+// tested without a server. Each finished round goes into `into` straight away, so a run that fails half way still
+// saves what it measured.
+async function runRounds({ schedule, repeat = 1, runRound, sleep, isStopping = () => false, onRow = () => {}, into = {} }) {
+    const out = Object.assign(into, { warmUp: null, steps: Array.isArray(into.steps) ? into.steps : [], stoppedBecause: null, recovery: null });
+    for (const [i, round] of schedule.rounds.entries()) {
+        if (isStopping()) break;
+        const step = await runRound(round);
+        if (round.kind === 'warm-up') {
+            // the first visitors after a start meet cold caches and fresh connections: kept apart from the climb
+            out.warmUp = { visitors: step.visitors, signedOff: step.signedOff, failed: step.failed, seconds: step.seconds };
+            onRow('warm up', step);
+        } else {
+            if (round.repeat) step.repeat = round.repeat;
+            out.steps.push(step);
+            onRow(repeat > 1 ? `repeat ${round.repeat}` : '', step);
+            const why = stopReason(step);
+            if (why) { out.stoppedBecause = `Stopped after ${round.tablets} tablets${repeat > 1 ? ` in repeat ${round.repeat}` : ''}: ${why}.`; break; }
+        }
+        if (i < schedule.rounds.length - 1) await sleep(STEP_PAUSE_MS);
+    }
+    // the first step's load again after a pause, also after a stop for being too slow, to see whether the kiosk
+    // gets back to its first speed. Not after Ctrl+C, and not when no step finished (nothing to compare with).
+    if (schedule.recovery && out.steps.length && !isStopping()) {
+        await sleep(RECOVERY_PAUSE_MS);
+        if (!isStopping()) {
+            out.recovery = await runRound(schedule.recovery);
+            onRow('recovery', out.recovery);
+        }
+    }
+    if (isStopping()) out.stoppedBecause = 'Stopped with Ctrl+C.';
+    return out;
 }
 
 // Every setting that shapes the numbers, from a fixed list, so no login or key can end up in a saved result
@@ -388,6 +434,6 @@ module.exports = {
     runHeader, REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MIN_P95_SAMPLES, MIN_P50_SAMPLES, KIOSK_PORT_OFFSET, kioskPortOf, serverPlan, wallBook, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
     REQUEST_TIMEOUT_MS, LEAF_WAIT_MS, STEP_PAUSE_MS, RECOVERY_PAUSE_MS, PER_TABLET, REPEAT, WARM_UP, MAX_ROUNDS, HASHED_SETTINGS,
     isLoopbackHost, refusals, serverEnv, percentile, spread, failureKind, summariseStep, stopReason, verdict, recoveryLine, splitCopies,
-    acrossRepeats, runOptions, runSchedule, runSettings, fileHashes,
+    acrossRepeats, runOptions, runSchedule, runRounds, runSettings, fileHashes, MAX_VISITORS,
 };
 // <Jun Kai end>

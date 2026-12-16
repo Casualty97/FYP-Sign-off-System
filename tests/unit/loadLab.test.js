@@ -211,7 +211,71 @@ test('the verdict does not call a part "grown" when the first step had too few s
     });
     const text = lab.verdict([step(1, null), step(4, 3000)]);
     assert.doesNotMatch(text, /grew the most/);
-    assert.match(text, /fewer than 100 sign offs has no slowest 5%.*--per-tablet, up to 50.*--repeat/);
+    // the 1 tablet step is the thin one, so it needs all 100 sign offs from its one tablet
+    assert.match(text, /fewer than 100 sign offs has no slowest 5%.*at 1 tablet, send at least 100 visitors per tablet \(--per-tablet=100\)/);
+    const thinAtFour = lab.verdict([{ ...step(4, 3000), visitors: 40, signedOff: 40, ms: { ...step(4).ms, total: { n: 40, p95: null } } }]);
+    assert.match(thinAtFour, /at 4 tablets, send at least 25 visitors per tablet \(--per-tablet=25\)/);
+});
+
+test('the busiest part is named when both steps are built from real sign offs at the most visitors per tablet', () => {
+    // the 1 tablet step is the one that limits the p95: the largest --per-tablet must be enough for it
+    assert.ok(lab.PER_TABLET.max >= lab.MIN_P95_SAMPLES, 'a 1 tablet step must be able to reach a p95');
+    const built = (tablets, lineMs) => {
+        const count = tablets * lab.PER_TABLET.max;
+        return lab.summariseStep({
+            tablets, startedAt: 0, endedAt: 60000,
+            visitors: Array.from({ length: count }, () => visit(2000)),
+            traces: Array.from({ length: count }, () => ({ line_ms: lineMs, gate_ms: 1, save_ms: 50, waited_behind: 0 })),
+        });
+    };
+    const steps = [built(1, 100), built(4, 1600)];
+    assert.ok(steps[0].server.lineMs.p95 !== null && steps[0].ms.photo.p95 !== null, 'the first step has its p95 figures');
+    assert.match(lab.verdict(steps), /From 1 to 4 tablets, waiting for the save line grew the most \(slowest 5% up by 1500 ms\)/);
+});
+
+test('the rounds run in order: warm up kept apart, a pause between rounds, none after the last, recovery after a stop', async () => {
+    const fake = (slowAt = null) => {
+        const log = [];
+        const runRound = async (round) => {
+            log.push(`round ${round.seq} ${round.kind}`);
+            const slow = round.tablets === slowAt;
+            return lab.summariseStep({ tablets: round.tablets, startedAt: 0, endedAt: 60000,
+                visitors: Array.from({ length: 10 }, () => visit(slow ? 40000 : 2000)) });
+        };
+        const sleep = async (ms) => { log.push(`sleep ${ms}`); };
+        return { log, runRound, sleep };
+    };
+    const schedule = lab.runSchedule({ steps: [1, 4], repeat: 2, warmUp: 3, recovery: true });
+    const a = fake();
+    const rows = [];
+    const out = await lab.runRounds({ schedule, repeat: 2, runRound: a.runRound, sleep: a.sleep, onRow: (label) => rows.push(label) });
+    assert.deepEqual(a.log, ['round 1 warm-up', `sleep ${lab.STEP_PAUSE_MS}`, 'round 2 step', `sleep ${lab.STEP_PAUSE_MS}`, 'round 3 step',
+        `sleep ${lab.STEP_PAUSE_MS}`, 'round 4 step', `sleep ${lab.STEP_PAUSE_MS}`, 'round 5 step', `sleep ${lab.RECOVERY_PAUSE_MS}`, 'round 6 recovery']);
+    assert.deepEqual(rows, ['warm up', 'repeat 1', 'repeat 1', 'repeat 2', 'repeat 2', 'recovery']);
+    assert.equal(out.steps.length, 4, 'the warm up is not one of the steps');
+    assert.deepEqual(out.steps.map((s) => s.repeat), [1, 1, 2, 2]);
+    assert.deepEqual(out.warmUp, { visitors: 10, signedOff: 10, failed: 0, seconds: 60 });
+    assert.equal(out.recovery.tablets, 1);
+    assert.equal(out.stoppedBecause, null);
+
+    // too slow at 4 tablets: the climb stops there, and the recovery round still runs after its pause
+    const b = fake(4);
+    const into = { steps: [] };
+    const stepsArray = into.steps;
+    await lab.runRounds({ schedule: lab.runSchedule({ steps: [1, 4, 8], repeat: 1, warmUp: 0, recovery: true }), runRound: b.runRound, sleep: b.sleep, into });
+    assert.deepEqual(b.log, ['round 1 step', `sleep ${lab.STEP_PAUSE_MS}`, 'round 2 step', `sleep ${lab.RECOVERY_PAUSE_MS}`, 'round 4 recovery']);
+    assert.match(into.stoppedBecause, /^Stopped after 4 tablets: /);
+    assert.equal(into.steps, stepsArray, 'the finished steps stay in the caller\'s array, so a run that fails later still saves them');
+    assert.equal(into.steps.length, 2);
+
+    // Ctrl+C after the first round: nothing more runs, no recovery
+    const c = fake();
+    let stopping = false;
+    const runRound = async (round) => { const s = await c.runRound(round); stopping = true; return s; };
+    const stopped = await lab.runRounds({ schedule: lab.runSchedule({ steps: [1, 4], repeat: 1, warmUp: 0, recovery: true }), runRound, sleep: c.sleep, isStopping: () => stopping });
+    assert.deepEqual(c.log, ['round 1 step', `sleep ${lab.STEP_PAUSE_MS}`]);
+    assert.equal(stopped.recovery, null);
+    assert.equal(stopped.stoppedBecause, 'Stopped with Ctrl+C.');
 });
 
 test('a temp copy that changed in the last 5 minutes counts as a lab that is still running', () => {
@@ -304,13 +368,19 @@ test('run options take whole numbers in range and refuse anything else instead o
     assert.deepEqual(given.problems, []);
     assert.deepEqual(given.options, { steps: [1, 8, 40], perTablet: 50, repeat: 3, warmUp: 0, recovery: false });
     assert.deepEqual(from({ full: true }).options.steps, lab.STEPS_FULL);
-    for (const [name, raw] of [['per-tablet', '0'], ['per-tablet', '51'], ['per-tablet', 'abc'], ['per-tablet', '2.5'], ['per-tablet', true], ['per-tablet', ''],
+    assert.deepEqual(from({ 'per-tablet': '100' }).options.perTablet, 100);
+    for (const [name, raw] of [['per-tablet', '0'], ['per-tablet', '101'], ['per-tablet', 'abc'], ['per-tablet', '2.5'], ['per-tablet', true], ['per-tablet', ''],
+        ['per-tablet', '1e1'], ['per-tablet', '0x10'], ['per-tablet', ' 5'], ['per-tablet', '+5'],
         ['repeat', '0'], ['repeat', '6'], ['warm-up', '-1'], ['warm-up', '21']]) {
         const { problems } = from({ [name]: raw });
         assert.equal(problems.length, 1, `--${name}=${raw}`);
         assert.match(problems[0], new RegExp(`^--${name}=.* is not usable: give a whole number from`));
     }
-    for (const raw of ['0', '61', '1,,2', 'a', '', true]) assert.match(from({ steps: raw }).problems[0] || '', /--steps=.* is not usable/, `--steps=${raw}`);
+    for (const raw of ['0', '61', '1,,2', 'a', '', true, '4,4', '1,4,04']) assert.match(from({ steps: raw }).problems[0] || '', /--steps=.* is not usable/, `--steps=${raw}`);
+    // the built in lists fit inside the visitor limit at the default; a huge run is refused before it makes anyone
+    assert.deepEqual(from({ full: true }).problems, []);
+    const huge = from({ steps: '60', 'per-tablet': '100', repeat: '5' });
+    assert.match(huge.problems.join(' '), new RegExp(`would make 36003 visitors, more than ${lab.MAX_VISITORS}`));
     // 3 rounds of 60 steps, 5 times, is more rounds than the lab allows
     const tooMany = from({ steps: Array.from({ length: 60 }, (_, i) => i + 1).join(','), repeat: '5' });
     assert.match(tooMany.problems.join(' '), /would have 302 rounds, more than 250/);
@@ -329,7 +399,8 @@ test('every round gets its own number, the warm up goes first and the recovery r
     const bare = lab.runSchedule({ steps: [2], repeat: 1, warmUp: 0, recovery: false });
     assert.deepEqual(bare, { rounds: [{ seq: 1, kind: 'step', repeat: 1, tablets: 2 }], recovery: null });
     // the round number becomes the third part of a tablet's 127.77.<seq>.x address, so the biggest allowed run must stay under 256
-    const biggest = lab.runOptions((name) => ({ steps: Array.from({ length: 49 }, (_, i) => i + 1).join(','), repeat: '5', 'warm-up': '20' })[name]);
+    // (1 visitor per tablet keeps it under the visitor limit, so only the round count is tested here)
+    const biggest = lab.runOptions((name) => ({ steps: Array.from({ length: 49 }, (_, i) => i + 1).join(','), repeat: '5', 'warm-up': '20', 'per-tablet': '1' })[name]);
     assert.deepEqual(biggest.problems, []);
     const plan = lab.runSchedule(biggest.options);
     const seqs = [...plan.rounds.map((r) => r.seq), plan.recovery.seq];
