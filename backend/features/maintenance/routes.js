@@ -19,6 +19,7 @@ const resources = require('./resources');
 // incident is open
 const { kioskServer } = require('./kioskStatus');
 const { logAudit } = require('../../core/audit');
+const windows = require('./windows'); // <Jun Kai/>
 
 const router = express.Router();
 
@@ -71,6 +72,33 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
     ]);
     res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: ahead, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
+
+// <Jun Kai start>
+// GET /api/admin/maintenance/windows?hours=1|2|4  the recommended maintenance window of the next 7 days
+// (windows.js). Recommends only. fill (the fields of a dated Stop policy for the quiet slot) is only sent to a System
+// Admin while the policies set the opening hours; saving it is the normal Operating Hours save
+router.get('/windows', auth.requireAuth, async (req, res) => {
+    const hours = Number(req.query.hours || 2);
+    if (!windows.SIZES.includes(hours)) return res.status(400).json({ success: false, error: 'hours must be 1, 2 or 4' });
+    const now = Date.now();
+    let list = null;
+    try { list = require('../serverControl/openState').policiesInForce(); } catch { list = null; }
+    let archiveRuns = null;
+    let archiveOn = false;
+    try {
+        const settingsReview = require('../archive/settingsReview');
+        const auto = require('../archive/visitorSettings').read().automatic;
+        archiveOn = !!(auto && auto.enabled);
+        archiveRuns = archiveOn ? settingsReview.nextRuns(auto, require('../archive/visitorRunner').readAutomationState(), new Date(now)) : [];
+    } catch { archiveRuns = null; }
+    const [rows, disk] = await Promise.all([windows.rows().catch(() => null), predict.current().catch(() => null)]);
+    const evidence = rows ? windows.evidenceByHour({ ...rows, now: rows.at }) : null;
+    const answer = windows.recommend({ now, hours, list, evidence: rows && rows.snaps ? evidence : null, archiveRuns, archiveOn, disk, tickMs: require('../archive/settingsReview').TICK_MINUTES * 60 * 1000 });
+    const admin = !!(req.session && req.session.user && req.session.user.role === 'system_admin');
+    if (!admin) answer.quiet = answer.quiet.map((q) => ({ ...q, fill: null }));
+    res.json({ success: true, windows: { ...answer, records: rows ? 'read' : 'unreadable' } });
+});
+// <Jun Kai end>
 
 // GET /api/admin/maintenance/playback?from=&to=  what was saved in a stretch of up to 24 hours (times in epoch
 // milliseconds), for the playback of the live twin
