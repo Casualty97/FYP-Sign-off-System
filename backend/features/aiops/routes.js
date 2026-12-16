@@ -48,6 +48,24 @@ function fixOn(incident, conf, runs = {}) {
     return { ...fix, status, confirmMinutes: Math.round(confirmMs(conf) / 60000) };
 }
 
+// <Jun Kai start>
+// For the incident card: the rules the fix runs under (fixes.fixProcedure, plain text) and how far its runs by itself
+// are on this incident (fixes.fixLimits, from the whole timeline). Read only: the fixer checks its own rules.
+function fixRules(incident, fix, events, reopened) {
+    const gapMs = require('../serverControl/control').START_GAP_MS;
+    const { ROUNDS, GAP_MS } = require('./verifyFix');
+    const { REMIND_AFTER_MS } = require('./faultMail');
+    const procedure = fixes.fixProcedure(fix.key, {
+        delayMinutes: fix.delayMinutes, gapMinutes: Math.round(gapMs / 60000), confirmMinutes: fix.confirmMinutes,
+        rounds: ROUNDS, roundGapSeconds: Math.round(GAP_MS / 1000), remindMinutes: Math.round(REMIND_AFTER_MS / 60000)
+    });
+    const limits = fixes.fixLimits(incident, events, {
+        mode: fix.mode, automation: fix.automation, sinceMs: reopened ? Date.parse(reopened.at) || 0 : 0, delayMs: fix.delayMinutes * 60000, gapMs
+    });
+    return { procedure, limits };
+}
+// <Jun Kai end>
+
 // How a fix that ran turned out, for the list ("Fixed by an approved start"), or null
 function fixRun(fixEvent, doneEvent, verifiedEvent = null) {
     if (!doneEvent) return null;
@@ -117,6 +135,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const last = (type) => events.filter((e) => e.type === type).pop() || null;
         const lastAdvice = last('advice');
         const fix = fixOn(incident, conf, { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened') });
+        if (fix) Object.assign(fix, fixRules(incident, fix, events, last('reopened'))); // <Jun Kai/>
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
         res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident) }, events, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
