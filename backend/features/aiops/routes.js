@@ -17,6 +17,7 @@ const fixes = require('./fixes');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
+const settingsReview = require('./settingsReview');
 
 const router = express.Router();
 const STATUSES = ['open', 'resolved', 'all'];
@@ -238,6 +239,16 @@ router.get('/settings', auth.requireAuth, (req, res) => {
     });
 });
 
+// POST /api/admin/aiops/settings/review  (system_admin) what a save of this body would change, and the warnings for
+// allowed values that leave the kiosk less watched. Saves nothing: the page shows it before the PUT
+router.post('/settings/review', auth.requireAdmin, (req, res) => {
+    const result = settings.validate(req.body);
+    if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
+    try {
+        res.json({ success: true, ...settingsReview.review(settings.read(), result.settings) });
+    } catch (error) { fail(res, error, 'check the settings'); }
+});
+
 // PUT /api/admin/aiops/settings  (system_admin) the whole settings object, or only the keys that change
 router.put('/settings', auth.requireAdmin, (req, res) => {
     const result = settings.validate(req.body);
@@ -245,6 +256,8 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
     try {
         // a level the admin saves wins over what the verdicts taught that detector
         const before = settings.read();
+        // the same warnings the page showed first, also for a save that did not come from the page
+        const { warnings } = settingsReview.review(before, result.settings);
         const changed = settings.DETECTORS.map((x) => x.key).filter((key) => before.detectors[key].sensitivity !== result.settings.detectors[key].sensitivity);
         if (changed.length) learning.resetFor(changed);
         settings.write(result.settings);
@@ -257,7 +270,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         if (before.offerFixes !== result.settings.offerFixes) logAudit(result.settings.offerFixes ? 'AIOPS_FIXES_ON' : 'AIOPS_FIXES_OFF', who(req), 'aiops', null, req);
         // the local AI models switched on or off for the whole app (the advisor, Feedback Reports, System Health)
         if (before.localAi !== result.settings.localAi) logAudit(result.settings.localAi ? 'AIOPS_LOCAL_AI_ON' : 'AIOPS_LOCAL_AI_OFF', who(req), 'aiops', null, req);
-        res.json({ success: true, settings: result.settings });
+        res.json({ success: true, settings: result.settings, warnings });
     } catch (error) { fail(res, error, 'save the settings'); }
 });
 
