@@ -390,7 +390,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         console.log(`Load lab ${run}: main server on 127.0.0.1:${port}, kiosk server (wall) on 127.0.0.1:${lab.kioskPortOf(port)}, database ${env.DB_NAME} (${result.visitorsAlreadyInDb} visitors with an email already in it), photo ${result.photoKb} KB.`);
         console.log(`Steps: ${steps.join(', ')} tablets at once, ${perTablet} visitors each, one after another without a pause${options.repeat > 1 ? `, the whole list ${options.repeat} times` : ''}.`);
         console.log(`A p50 needs at least ${lab.MIN_P50_SAMPLES} numbers and a p95 at least ${lab.MIN_P95_SAMPLES}; with fewer the column shows how many there were (n=...).\n`);
-        console.log('round     tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  wall p95  peak CPU  loop delay  db waiting');
+        console.log('round     tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  wall p95  peak CPU  loop delay  db waiting  visitors in db');
         // one round: its tablets at once, then the wall, the traces and the server samples of that round only
         const runRound = async (round) => {
             const startedAt = Date.now();
@@ -411,7 +411,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         const printRow = (label, step) => console.log([
             label.padEnd(9), String(step.tablets).padEnd(8), `${step.signedOff}/${step.visitors}`.padEnd(11), String(step.failed).padEnd(7), String(step.perMinute).padEnd(8),
             `${fmtP50(step.ms.total)} / ${fmtP95(step.ms.total)}`.padEnd(18), fmtP95(step.server.lineMs).padEnd(14), fmtP95(step.server.saveMs).padEnd(12),
-            fmtP95(step.leafMs).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting),
+            fmtP95(step.leafMs).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting).padEnd(11), String(step.visitorsInDb ?? ''),
         ].join(' '));
         await lab.runRounds({ schedule, repeat: options.repeat, runRound, sleep, isStopping: () => stopping, onRow: printRow, into: result });
         result.verdict = lab.verdict(result.steps, { recovery: result.recovery || null });
@@ -428,7 +428,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         result.notes.push('Pledge sentiment used the built in rules (PLEDGE_SENTIMENT_MODE=rules), not the local model.');
         result.notes.push('The lab servers may not start programmes, so their GPU, process list and event log reads (nvidia-smi, PowerShell) fail straight away; the time those reads take on the real kiosk is not in these numbers.');
         result.notes.push('Each tablet sends its next visitor straight away; real visitors take a minute or more to fill the form, so this is the worst case.');
-        result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database. Its email lookup fill is off (EMAIL_LOOKUP_FILL=off), so it never rewrites the lookup of visitors it did not create; every returning visitor check therefore decrypts every stored email and never matches, which costs more than on the real kiosk, where the filled lookup skips most of them.');
+        result.notes.push('The lab server has its own random encryption key, so it cannot read the emails already in the test database. Its email lookup fill is off (EMAIL_LOOKUP_FILL=off), so it never rewrites the lookup of visitors it did not create; every returning visitor check therefore decrypts every stored email and never matches, which costs more than on the real kiosk, where the filled lookup skips most of them. That cost also grows with every sign off of the run, so a later round (a higher step, a later repeat, the recovery step) runs on a bigger table than an earlier one; the visitors in db column shows how big it was when each round started.');
     } catch (error) {
         result.error = error.message;
         exitCode = 1;

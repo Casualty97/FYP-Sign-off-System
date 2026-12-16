@@ -226,7 +226,7 @@ function verdict(steps, { recovery = null } = {}) {
     const growth = parts.map(([name, get]) => [name, known(get(last)) && known(get(first)) ? get(last) - get(first) : 0]).sort((a, b) => b[1] - a[1]);
     const lines = [`The most sign offs a minute was ${best.perMinute}, with ${best.tablets} tablet${best.tablets === 1 ? '' : 's'}.`];
     if (steps.length > 1 && growth[0][1] > 0) {
-        lines.push(`From ${first.tablets} to ${last.tablets} tablets, ${growth[0][0]} grew the most (slowest 5% up by ${Math.round(growth[0][1])} ms).`);
+        lines.push(`From ${first.tablets} to ${last.tablets} tablets, ${growth[0][0]} grew the most (slowest 5% up by ${Math.round(growth[0][1])} ms).${biggerTable(first, last)}`);
     }
     // saves run one at a time, so the time one save takes at a load sets the most sign offs a minute at that load
     const save = last.server.saveMs.p50;
@@ -248,7 +248,8 @@ function verdict(steps, { recovery = null } = {}) {
     const repeated = acrossRepeats(steps);
     if (repeated.length) {
         const widest = repeated.reduce((w, g) => (g.perMinute.high - g.perMinute.low > w.perMinute.high - w.perMinute.low ? g : w));
-        lines.push(`Between repeats the sign offs a minute at the same number of tablets differed by up to ${Math.round((widest.perMinute.high - widest.perMinute.low) * 10) / 10} (${widest.perMinute.low} to ${widest.perMinute.high} at ${widest.tablets} tablet${widest.tablets === 1 ? '' : 's'}), so a smaller difference between two runs may be chance.`);
+        const same = steps.filter((s) => s.tablets === widest.tablets);
+        lines.push(`Between repeats the sign offs a minute at the same number of tablets differed by up to ${Math.round((widest.perMinute.high - widest.perMinute.low) * 10) / 10} (${widest.perMinute.low} to ${widest.perMinute.high} at ${widest.tablets} tablet${widest.tablets === 1 ? '' : 's'}), so a smaller difference between two runs may be chance.${biggerTable(same[0], same[same.length - 1])}`);
     }
     if (recovery) lines.push(recoveryLine(first, recovery));
     return lines.join(' ');
@@ -264,7 +265,17 @@ function recoveryLine(first, recovery) {
     if (a.p50 === null || b.p50 === null) {
         return `The recovery step (${recovery.tablets} tablet${recovery.tablets === 1 ? '' : 's'} again after the climb) had ${b.n} sign off${b.n === 1 ? '' : 's'} against ${a.n} in the first step, fewer than ${MIN_P50_SAMPLES} in at least one of them, so it does not show whether the kiosk got back to its first speed.${failed}`;
     }
-    return `In the recovery step (${recovery.tablets} tablet${recovery.tablets === 1 ? '' : 's'} again after the climb) a sign off typically took ${sec(b.p50)} (${b.n} sign offs), against ${sec(a.p50)} (${a.n} sign offs) in the first step.${failed}`;
+    return `In the recovery step (${recovery.tablets} tablet${recovery.tablets === 1 ? '' : 's'} again after the climb) a sign off typically took ${sec(b.p50)} (${b.n} sign offs), against ${sec(a.p50)} (${a.n} sign offs) in the first step.${failed}${biggerTable(first, recovery)}`;
+}
+
+// The lab server's email lookup fill is off, so every daily limit check decrypts every stored visitor email, and each
+// round starts with more visitors in the database than the one before (visitorsInDb, set by runRounds). Said next to
+// every comparison of an earlier round with a later one, so a slower later round is not read as load alone.
+function biggerTable(earlier, later) {
+    const a = earlier && earlier.visitorsInDb;
+    const b = later && later.visitorsInDb;
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return '';
+    return ` The later round started with at least ${b} visitors in the database against ${a} for the earlier one, and the lab server reads every stored email in each daily limit check, so part of this difference can come from the bigger table and not from the load.`;
 }
 
 // Steps of the same size from different repeats side by side: the lowest and highest sign offs a minute, and the
@@ -335,9 +346,18 @@ function runSchedule({ steps, repeat, warmUp, recovery }) {
 // saves what it measured.
 async function runRounds({ schedule, repeat = 1, runRound, sleep, isStopping = () => false, onRow = () => {}, into = {} }) {
     const out = Object.assign(into, { warmUp: null, steps: Array.isArray(into.steps) ? into.steps : [], stoppedBecause: null, recovery: null });
+    // visitors in the database when each round starts: the ones there before the run plus this run's sign offs so far
+    // (a failed sign off may have left a row too, so it is "at least")
+    let inDb = Number.isFinite(into.visitorsAlreadyInDb) ? into.visitorsAlreadyInDb : 0;
+    const run = async (round) => {
+        const step = await runRound(round);
+        step.visitorsInDb = inDb;
+        inDb += step.signedOff || 0;
+        return step;
+    };
     for (const [i, round] of schedule.rounds.entries()) {
         if (isStopping()) break;
-        const step = await runRound(round);
+        const step = await run(round);
         if (round.kind === 'warm-up') {
             // the first visitors after a start meet cold caches and fresh connections: kept apart from the climb
             out.warmUp = { visitors: step.visitors, signedOff: step.signedOff, failed: step.failed, seconds: step.seconds };
@@ -356,7 +376,7 @@ async function runRounds({ schedule, repeat = 1, runRound, sleep, isStopping = (
     if (schedule.recovery && out.steps.length && !isStopping()) {
         await sleep(RECOVERY_PAUSE_MS);
         if (!isStopping()) {
-            out.recovery = await runRound(schedule.recovery);
+            out.recovery = await run(schedule.recovery);
             onRow('recovery', out.recovery);
         }
     }

@@ -231,6 +231,27 @@ test('the busiest part is named when both steps are built from real sign offs at
     const steps = [built(1, 100), built(4, 1600)];
     assert.ok(steps[0].server.lineMs.p95 !== null && steps[0].ms.photo.p95 !== null, 'the first step has its p95 figures');
     assert.match(lab.verdict(steps), /From 1 to 4 tablets, waiting for the save line grew the most \(slowest 5% up by 1500 ms\)/);
+    assert.doesNotMatch(lab.verdict(steps), /The later round/, 'steps without the database counts say nothing about them');
+});
+
+test('every comparison of an earlier round with a later one says the later round ran on a bigger table', () => {
+    const tens = (ms) => Array.from({ length: 10 }, () => ms);
+    const grown = (tablets, lineMs, inDb, extra = {}) => ({
+        ...timed(tablets, 30, tens(2000), extra), visitorsInDb: inDb,
+        server: { lineMs: { p95: lineMs }, saveMs: { n: 0, p50: null, p95: null } },
+    });
+    const bigger = /The later round started with at least (\d+) visitors in the database against (\d+) for the earlier one, and the lab server reads every stored email in each daily limit check/g;
+    const said = (text) => [...text.matchAll(bigger)].map((m) => `${m[1]}>${m[2]}`);
+    // climb: first step 500 in the database, the last 540; the repeats of 1 tablet: 500 then 520; recovery 560
+    const steps = [grown(1, 100, 500, { repeat: 1 }), grown(4, 1600, 510, { repeat: 1 }), grown(1, 100, 520, { repeat: 2, perMinute: 40 }), grown(4, 1600, 540, { repeat: 2 })];
+    const text = lab.verdict(steps, { recovery: grown(1, 100, 560) });
+    assert.match(text, /grew the most \(slowest 5% up by 1500 ms\)\. The later round started with at least 540 visitors in the database against 500/);
+    assert.match(text, /may be chance\. The later round started with at least 520 visitors in the database against 500/);
+    assert.match(text, /in the first step\. The later round started with at least 560 visitors in the database against 500/);
+    assert.deepEqual(said(text), ['540>500', '520>500', '560>500']);
+    // an older result file without the counts says nothing about them
+    const old = steps.map(({ visitorsInDb, ...s }) => s);
+    assert.deepEqual(said(lab.verdict(old, { recovery: grown(1, 100, undefined) })), []);
 });
 
 test('the rounds run in order: warm up kept apart, a pause between rounds, none after the last, recovery after a stop', async () => {
@@ -257,16 +278,20 @@ test('the rounds run in order: warm up kept apart, a pause between rounds, none 
     assert.deepEqual(out.warmUp, { visitors: 10, signedOff: 10, failed: 0, seconds: 60 });
     assert.equal(out.recovery.tablets, 1);
     assert.equal(out.stoppedBecause, null);
+    // each round starts with the sign offs of every round before it in the database, warm up included
+    assert.deepEqual(out.steps.map((s) => s.visitorsInDb), [10, 20, 30, 40]);
+    assert.equal(out.recovery.visitorsInDb, 50);
 
     // too slow at 4 tablets: the climb stops there, and the recovery round still runs after its pause
     const b = fake(4);
-    const into = { steps: [] };
+    const into = { steps: [], visitorsAlreadyInDb: 500 };
     const stepsArray = into.steps;
     await lab.runRounds({ schedule: lab.runSchedule({ steps: [1, 4, 8], repeat: 1, warmUp: 0, recovery: true }), runRound: b.runRound, sleep: b.sleep, into });
     assert.deepEqual(b.log, ['round 1 step', `sleep ${lab.STEP_PAUSE_MS}`, 'round 2 step', `sleep ${lab.RECOVERY_PAUSE_MS}`, 'round 4 recovery']);
     assert.match(into.stoppedBecause, /^Stopped after 4 tablets: /);
     assert.equal(into.steps, stepsArray, 'the finished steps stay in the caller\'s array, so a run that fails later still saves them');
     assert.equal(into.steps.length, 2);
+    assert.deepEqual([...into.steps.map((s) => s.visitorsInDb), into.recovery.visitorsInDb], [500, 510, 520], 'counted from the visitors there before the run');
 
     // Ctrl+C after the first round: nothing more runs, no recovery
     const c = fake();
