@@ -415,8 +415,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     }
 
     // the database answers again after an outage outage.js counted: one database incident that is already over. One
-    // still open for the database takes the times and closes; one closed within the cooldown opens and closes again
-    // (the same episode rule as a tick); otherwise a new one is written with the times of the outage
+    // still open for the database takes the times and closes; one closed within the cooldown opens and closes again,
+    // unless it was marked a false alarm (the same episode rule as a tick); otherwise a new one is written with the
+    // times of the outage
     async function recordOutage(record) {
         if (!record || typeof record !== 'object') return null;
         const since = Number(record.since);
@@ -440,7 +441,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         const earlier = cooldownMs > 0 ? await store.findResolvedSince(OUTAGE_FINGERPRINT, since - cooldownMs) : null;
         // written already: the server stopped after the incident was saved but before outage.js heard about it
         if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
-        if (earlier) {
+        // a false alarm is never reopened: its verdict would sit on a real outage
+        if (earlier && earlier.verdict !== 'false-alarm') {
             await store.update(earlier.id, { ...facts, ...closed, occurrences: (Number(earlier.occurrences) || 1) + 1, acknowledged_at: null, acknowledged_by: null });
             await store.addEvent(earlier.id, 'reopened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
             await store.addEvent(earlier.id, 'resolved', back, untilAt);

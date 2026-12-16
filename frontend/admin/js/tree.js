@@ -163,7 +163,7 @@ async function saveTreeParameters() {
 // -screenHeight; prefix 'param' (2D) or 'tree3d' (3D).
 const SCREEN_SIZE_PRESETS = [
     ['auto', 'Auto: fit the screen', null, null],
-    ['led-wall-7x2', 'ESG Centre LED wall, 7 m × 2 m (7:2)', 7, 2],
+    ['led-wall-6x2', 'RP Xperience Centre LED wall, 6 m × 2 m (3:1)', 6, 2],
     ['hd-16x9', 'Standard screen, 16:9 (1920 × 1080)', 1920, 1080],
     ['ultrawide-21x9', 'Ultra-wide screen, 21:9', 21, 9],
     ['super-ultrawide-32x9', 'Super ultra-wide screen, 32:9', 32, 9],

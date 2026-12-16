@@ -54,6 +54,7 @@ const path = require('path');
 const paths = require('../../core/paths');
 const { contentSettings: defaultContentSettings } = require('../../config/defaults/parametersConfig.json');
 const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d');
+const { safeScreenSize } = require('./screenSize');
 
 const CONFIG_FILE = paths.dataFile('parametersConfig.json');
 
@@ -118,7 +119,6 @@ const DEFAULT_CONFIG = {
     pledgeEnabled: true,
     badgeEmailEnabled: true,
     thankYouEmailEnabled: true,
-    socialSharingEnabled: true,
     floatingLanguageSelectorEnabled: false
   },
   // Centralized validation rules configurable from the admin panel (DONE BY CAEDEN)
@@ -266,7 +266,11 @@ function mergeWithDefaults(config) {
     emailContent: { ...DEFAULT_CONFIG.emailContent, ...(config.emailContent || {}) },
     featureFlags: { ...DEFAULT_CONFIG.featureFlags, ...(config.featureFlags || {}) },
     validationRules: { ...DEFAULT_CONFIG.validationRules, ...(config.validationRules || {}) },
-    treeParameters: { ...DEFAULT_CONFIG.treeParameters, ...(config.treeParameters || {}) },
+    treeParameters: {
+      ...DEFAULT_CONFIG.treeParameters,
+      ...(config.treeParameters || {}),
+      screenSize: safeScreenSize(config.treeParameters?.screenSize)
+    },
     tree3dParameters: mergeTree3dParameters(config.tree3dParameters, {}),
     feedbackPageStyle: { ...DEFAULT_CONFIG.feedbackPageStyle, ...(config.feedbackPageStyle || {}) },
     badgeLeafStyles: {
