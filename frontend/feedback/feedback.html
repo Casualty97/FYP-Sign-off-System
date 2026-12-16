@@ -141,7 +141,7 @@
     </style>
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-    <link rel="stylesheet" href="/feedback/feedback.css?v=esg-colours-1">
+    <link rel="stylesheet" href="/feedback/feedback.css?v=feedback-contrast-1">
 </head>
 <body>
     <!-- Global language switcher: click/tap or use Alt+1 English, Alt+2 Chinese, Alt+3 Malay, Alt+4 Tamil (Done by Caeden) -->
@@ -223,6 +223,7 @@
                     <h1 id="form-landing-title">Let's turn your ideas into reality</h1>
                     
                     <p class="subtitle" id="form-landing-subtitle">Share your thoughts and help us improve our services. Your feedback matters.</p>
+                    <p class="landing-optional-feedback" id="landing-optional-feedback">Feedback is optional, but your pledge matters.</p>
 
                     <!-- Live visitor count restored on start screen (DONE BY NICK) -->
                     <div class="landing-visitor-count" aria-live="polite">
@@ -241,7 +242,7 @@
                     </div>
 
                     <button class="cta-button" id="start-feedback-btn" onclick="showConsentPage()">
-                        Start Feedback Form
+                        Start Pledge Feedback Form
                         <span class="arrow">→</span>
                     </button>
 
@@ -275,6 +276,7 @@
                     <h1 id="form-landing-title-qrcode" data-text-target="form-landing-title">Let's turn your ideas into reality</h1>
             
                     <p class="subtitle" id="form-landing-subtitle-qrcode" data-text-target="form-landing-subtitle">Share your thoughts and help us improve our services. Your feedback matters.</p>
+                    <p class="landing-optional-feedback" data-text-target="landing-optional-feedback">Feedback is optional, but your pledge matters.</p>
 
                     <!-- Live visitor count restored on QR start screen (DONE BY NICK) -->
                     <div class="landing-visitor-count" aria-live="polite">
@@ -293,7 +295,7 @@
                     </div>
 
                     <button class="cta-button" id="start-feedback-btn-qrcode" data-text-target="start-feedback-btn" onclick="showConsentPage()">
-                        Start Feedback Form
+                        Start Pledge Feedback Form
                         <span class="arrow">→</span>
                     </button>
 
@@ -388,7 +390,7 @@
                 </div>
                 <div class="experience-step-copy">
                     <h2 class="consent-title" id="feedback-title">Share Your Feedback</h2>
-                    <p class="consent-description" id="feedback-description">A few quick taps. Honest answers are perfect.</p>
+                    <p class="consent-description" id="feedback-description">Feedback is optional, but your pledge matters.</p>
                 </div>
                 <button type="button" id="skip-feedback-button" class="feedback-skip-action" onclick="skipFeedback()">
                     <span id="skip-feedback-text">Skip Feedback</span>
@@ -958,7 +960,7 @@
                     <span id="back-from-confirmation-text">Back</span>
                 </button>
                 <button type="button" class="consent-button" onclick="finalSubmit()">
-                    <span id="submit-feedback-text">Submit Feedback</span>
+                    <span id="submit-feedback-text">Submit</span>
                 </button>
             </div>
         </div>
@@ -1095,35 +1097,6 @@
                 Thank you for contributing to our sustainability journey at Republic Polytechnic!
             </p>
 
-            <!-- Added by XY: social media sharing section for kiosk pledge visibility - done by XY -->
-            <div id="thankyou-share-section" class="social-share-section" style="margin-bottom: 20px; display: none;">
-                <h3 style="font-size: 18px; margin-bottom: 12px; color: #1f2937;">Share your pledge on social media</h3>
-                <p id="thankyou-share-status" style="font-size: 14px; color: #475569; margin-bottom: 16px; line-height: 1.6;">
-                    Invite others to join the sustainability movement after your thank-you email is queued.
-                </p>
-                <div style="display: flex; flex-wrap: wrap; gap: 20px; justify-content: center;">
-                    <button type="button" onclick="sharePledge('twitter')"
-                        style="flex: 1 1 200px; min-width: 180px; padding: 14px 18px; border-radius: 16px; border: none; color: white; background: #1da1f2; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 12px 24px rgba(29,161,242,0.18);">
-                        <i class="fab fa-twitter"></i>
-                        Share on Twitter
-                    </button>
-                    <button type="button" onclick="sharePledge('whatsapp')"
-                        style="flex: 1 1 200px; min-width: 180px; padding: 14px 18px; border-radius: 16px; border: none; color: white; background: #25D366; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 12px 24px rgba(37,211,102,0.18);">
-                        <i class="fab fa-whatsapp"></i>
-                        Share on WhatsApp
-                    </button>
-                    <button type="button" onclick="sharePledge('instagram')"
-                        style="flex: 1 1 200px; min-width: 180px; padding: 14px 18px; border-radius: 16px; border: none; color: white; background: linear-gradient(135deg, #833ab4 0%, #fd1d1d 50%, #fcb045 100%); font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 12px 24px rgba(204,24,136,0.18);">
-                        <i class="fab fa-instagram"></i>
-                        Share on Instagram
-                    </button>
-                    <button type="button" onclick="copyShareText()"
-                        style="flex: 1 1 100%; min-width: 240px; padding: 14px 18px; border-radius: 16px; border: 1px solid #10B981; background: white; color: #047857; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 12px 24px rgba(15,23,42,0.08);">
-                        Copy Share Text
-                    </button>
-                </div>
-            </div>
-
             <button class="consent-button" id="submit-another-btn" onclick="submitAnother()" style="background: #34d399;">
                 Submit Another Feedback
             </button>
@@ -1220,7 +1193,7 @@
     <!-- facial detection (Done by Yu Kang) -->
     <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
     <script src="/feedback/js/core.js"></script>
-    <script src="/feedback/js/bear.js?v=orange-trim-1"></script>
+    <script src="/feedback/js/bear.js?v=visitor-welcome-1"></script>
     <script src="/feedback/js/lostFound.js"></script>
     <script src="/feedback/js/flowPages.js"></script>
     <script src="/feedback/js/faceDetect.js"></script>
@@ -1228,16 +1201,16 @@
     <script src="/feedback/js/background.js"></script> <!--zihan-->
     <script src="/feedback/js/init.js"></script>
     <script src="/feedback/js/inactivity.js"></script>
-    <script src="/feedback/js/questions.js"></script>
+    <script src="/feedback/js/questions.js?v=visitor-welcome-1"></script>
     <script src="/feedback/js/pledgeDropdown.js?v=esg-colours-1"></script> <!--zihan-->
     <script src="/feedback/js/submit.js?v=esg-multiple-1"></script>
     <script src="/feedback/js/photo.js"></script>
     <script src="/feedback/js/overlays.js"></script>
-    <script src="/feedback/js/navigation.js?v=kiosk-refresh-1"></script>
+    <script src="/feedback/js/navigation.js?v=visitor-welcome-1"></script>
     <script src="/feedback/js/backNavigation.js"></script>
     <script src="/feedback/js/events.js"></script>
-    <script src="/feedback/js/config.js"></script>
-    <script src="/feedback/js/language.js?v=visitor-actions-1"></script>
+    <script src="/feedback/js/config.js?v=visitor-welcome-1"></script>
+    <script src="/feedback/js/language.js?v=feedback-contrast-1"></script>
     <script src="/feedback/js/heartbeat.js"></script>
 </body>
 </html>

@@ -3,15 +3,15 @@
 // 2D Tree Display; 3D: tree3dParameters.screenSize in 3D Scene Controls):
 //   { preset, width, height }
 //   preset 'auto'   - the tree fits whatever screen it is on (the browser window), the default
-//   a named preset  - that shape, e.g. the ESG Centre's 7 m x 2 m LED wall
-//   'custom'        - the admin's own width and height, in any unit (7 and 2 metres, or 3840 and 1080 pixels)
+//   a named preset  - that shape, e.g. the RP Xperience Centre's 6 m x 2 m LED wall
+//   'custom'        - the admin's own width and height, in any unit (6 and 2 metres, or 3840 and 1080 pixels)
 // Only the shape (width : height) matters: the tree page draws in that shape as large as the window allows,
 // centred, black outside it (frontend/tree/tree.js applyScreenShape, frontend/3dTree/screen-shape.js). This is
 // for a display that is fed a picture of another shape, as an LED wall's controller often is.
 
 const SCREEN_PRESETS = Object.freeze({
     auto: { label: 'Auto: fit the screen', width: null, height: null },
-    'led-wall-7x2': { label: 'ESG Centre LED wall, 7 m × 2 m (7:2)', width: 7, height: 2 },
+    'led-wall-6x2': { label: 'RP Xperience Centre LED wall, 6 m × 2 m (3:1)', width: 6, height: 2 },
     'hd-16x9': { label: 'Standard screen, 16:9 (1920 × 1080)', width: 1920, height: 1080 },
     'ultrawide-21x9': { label: 'Ultra-wide screen, 21:9', width: 21, height: 9 },
     'super-ultrawide-32x9': { label: 'Super ultra-wide screen, 32:9', width: 32, height: 9 },
@@ -35,7 +35,8 @@ function screenSizeError(message) {
 function normalizeScreenSize(value) {
     if (value === undefined || value === null || value === '') return { ...DEFAULT_SCREEN_SIZE };
     if (typeof value !== 'object') throw screenSizeError('Screen size must be a preset or a width and height');
-    const preset = String(value.preset ?? 'auto').trim().toLowerCase();
+    const requestedPreset = String(value.preset ?? 'auto').trim().toLowerCase();
+    const preset = requestedPreset === 'led-wall-7x2' ? 'led-wall-6x2' : requestedPreset;
     if (!Object.prototype.hasOwnProperty.call(SCREEN_PRESETS, preset)) throw screenSizeError('Unknown screen size preset');
     if (preset === 'auto') return { ...DEFAULT_SCREEN_SIZE };
     if (preset !== 'custom') return { preset, width: SCREEN_PRESETS[preset].width, height: SCREEN_PRESETS[preset].height };

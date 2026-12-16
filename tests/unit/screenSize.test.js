@@ -11,7 +11,8 @@ test('nothing chosen is Auto: the tree fits the screen', () => {
 });
 
 test('a preset gets its own shape, whatever width and height come with it', () => {
-    assert.deepEqual(normalizeScreenSize({ preset: 'led-wall-7x2' }), { preset: 'led-wall-7x2', width: 7, height: 2 });
+    assert.deepEqual(normalizeScreenSize({ preset: 'led-wall-6x2' }), { preset: 'led-wall-6x2', width: 6, height: 2 });
+    assert.deepEqual(normalizeScreenSize({ preset: 'led-wall-7x2' }), { preset: 'led-wall-6x2', width: 6, height: 2 });
     assert.deepEqual(normalizeScreenSize({ preset: 'upright-9x16', width: 1, height: 1 }), { preset: 'upright-9x16', width: 1080, height: 1920 });
     assert.ok(Object.keys(SCREEN_PRESETS).includes('custom'));
 });
