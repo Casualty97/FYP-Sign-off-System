@@ -360,12 +360,15 @@ function miAdviserHtml(inc) {
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
     else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('');
     else if (advice) inner = '<div class="mt-none"><b>No likely cause found</b><span>' + (advice.summary ? miT(advice.summary) : 'Nothing in the readings or the earlier incidents explains this.') + '</span></div>';
-    else if (!on) inner = '<p class="mt-soft">The AI adviser is switched off in Detection settings.</p>';
-    else if (done) inner = '<p class="mt-soft">The AI adviser was not asked about this one.</p>';
+    else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
+    // AI off: the built in rules still answer
+    else if (!on) inner = '<p class="mt-soft">AI is switched off, so the built in rules give the advice.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
     else inner = '<p class="mt-soft">The AI adviser has not looked at this one yet.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
-    const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">Ask again</button>' : '';
-    const from = advice ? (advice.source === 'llm' ? 'From the local AI' + (advice.model ? ' (' + advice.model + ')' : '') : 'From the built in rules') + ', ' + miClock(advice.at) : '';
-    return '<div class="mt-adv"><div class="mt-adv-head"' + (from ? ' title="' + miEsc(from) + '"' : '') + '>' + uiIcon('brain', 14) + '<b>AI adviser</b>' + again + '</div>' + inner + '</div>';
+    const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">' + (advice.source === 'llm' ? 'Ask again' : 'Ask the AI adviser') + '</button>' : '';
+    // the box is titled by where its advice came from, not by the feature
+    const fromAi = advice ? advice.source === 'llm' : on;
+    const from = advice ? (fromAi ? 'From the local AI' + (advice.model ? ' (' + advice.model + ')' : '') : 'From the built in rules' + (advice.fallbackReason ? ' (' + advice.fallbackReason + ')' : '')) + ', ' + miClock(advice.at) : '';
+    return '<div class="mt-adv"><div class="mt-adv-head"' + (from ? ' title="' + miEsc(from) + '"' : '') + '>' + uiIcon(fromAi ? 'brain' : 'clipboard', 14) + '<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>' + again + '</div>' + inner + '</div>';
 }
 
 function miStepsOf(data, afterFail) {
@@ -1010,7 +1013,7 @@ function miFileSteps(inc, data) {
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : 'Found it again']);
                 break;
             case 'advice':
-                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : '')]);
+                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : d.advisorOff ? ', because the AI adviser is switched off' : d.offDuring ? ', because AI was switched off while the model was answering' : '')]);
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';

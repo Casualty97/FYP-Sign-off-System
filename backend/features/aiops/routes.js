@@ -165,8 +165,8 @@ router.post('/incidents/:id/advice', auth.requireAuth, async (req, res) => {
         const incident = await engine.store.get(id);
         if (!incident) return notFound(res);
         if (incident.status === 'resolved') return res.status(400).json({ success: false, error: 'This incident is resolved: there is nothing to advise on' });
+        // with AI off the built in rules answer, so the advisor never refuses here
         const result = engine.advisor.request(id, { force: true });
-        if (!result.queued && result.reason === 'off') return res.status(409).json({ success: false, error: 'The advisor is switched off in the settings' });
         if (!result.queued && result.reason === 'soon') return res.status(429).json({ success: false, error: 'The advisor was asked a moment ago: wait half a minute' });
         res.json({ success: true, queued: true });
     } catch (error) { fail(res, error, 'ask the advisor'); }

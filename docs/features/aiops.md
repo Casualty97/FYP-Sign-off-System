@@ -226,8 +226,8 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   cached); System Health's Ollama card says Off without contacting Ollama (health/checks.js, status `off`); the Task
   Manager steps stop saying to keep Ollama running (playbooks.helpFor `localAi`) and the busiest programmes list stops
   marking it keep (processes.withoutAiKeep).
-- With this switch off, no AI model runs on this PC for the admin pages, whatever the advisor switch says; with the
-  advisor off too there is no advice at all. Not covered: two kiosk features keep their own models (Role 1's pledge
+- With this switch off, no AI model runs on this PC for the admin pages, whatever the advisor switch says. Since 16 Dec
+  2026 the rule-based advice is written even with the advisor off too (see the last section). Not covered: two kiosk features keep their own models (Role 1's pledge
   check at submission and face detection on the tablets), and Translate to English calls Google's online translation.
 - A change is audited as AIOPS_LOCAL_AI_ON or AIOPS_LOCAL_AI_OFF.
 
@@ -400,3 +400,17 @@ What the rules give on the kiosk PC's history (a copy of the source tables from 
 - Incident 160 (Database slow): it opened on 11 Dec and resolved on 13 Dec. Only 900 s of that was watched, so its time to recover is 900 s.
 
 Tests: tests/unit/aiopsReliability.test.js (watched time and the 15 minute cap, the kiosk and database rounds, the outages, the episodes and which one gets the evidence start, watched time for detect and recover, a whole pass with a test incident left out, which days are worked out again, NULL for a missing part and for a day with no watched time).
+
+## The AI switches are read when the model is asked, and the rules always answer, 16 Dec 2026
+
+The switches decide only whether Ollama may be asked. They no longer decide whether an incident gets advice.
+
+- `conf().mayAsk` in advisor.js is true only when the advisor's own switch (`advisor.enabled`), the old Local AI models switch and the AI Settings switch for all AI features are all on. `adviseOne` reads it right before the call to Ollama. An incident that was queued while the switches were on, and reaches the front of the queue after one of them went off, gets rule advice and is never sent to Ollama. The advice is marked `advisorOff` or `localAiOff`.
+- The switches are read again when Ollama answers. A call can take up to 120 s. If a switch went off during the call, the model's answer is dropped and rule advice is saved instead, marked `offDuring`, with the reason in `fallbackReason`.
+- `request()` and `sweep()` no longer stop when the advisor is switched off, so every open incident still gets rule advice. `POST /api/admin/aiops/incidents/:id/advice` no longer answers 409 for a switched off advisor: it queues the incident and the rules answer.
+- The advice box on the Maintenance & Diagnostics page is titled by where its advice came from: "AI adviser" with the brain icon for an Ollama answer, "Advice from rules" with a clipboard icon for rule advice. Before, every box said "AI adviser" and only the tooltip said the advice came from the rules. With AI off and no advice yet, the box says the built in rules give the advice and its button is "Get advice from the rules". On rule advice, the link in the box head is "Ask the AI adviser" while the model may be asked.
+- The incident timeline says why the rules answered: the local AI was off, the AI adviser was off, or AI was switched off while the model was answering.
+
+Not changed: the AI Settings store and its defaults, so an install where the advisor switch was never saved still counts it as on. Old advice is not marked as out of date. A new opening, reopening or severity change already gets new advice from the sweep.
+
+Tests: tests/unit/aiopsAdvisor.test.js (the advisor off still gives rule advice and asks no model, each of the two switches turned off during a call, an incident queued before the advisor went off).

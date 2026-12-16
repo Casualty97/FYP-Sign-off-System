@@ -463,7 +463,8 @@ async function loadIncidents(force) {
             incidentsFetch(incidentsListUrl(Date.now()))
         ]);
         incidentsStatus = status.status || {};
-        if (incidentsStatus.advisor) incidentsAdvisorOn = incidentsStatus.advisor.on !== false;
+        // whether the local AI may be asked now: the adviser's own switch and the AI Settings switches
+        if (incidentsStatus.advisor) incidentsAdvisorOn = incidentsStatus.advisor.on !== false && incidentsStatus.advisor.mayAsk !== false;
         incidentsList = Array.isArray(list.incidents) ? list.incidents : [];
         incidentsError = null;
         incidentsForgetGone();
