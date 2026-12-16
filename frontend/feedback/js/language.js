@@ -4,10 +4,14 @@
 
 const translations = {
     en: {
+        landingOptionalFeedback: "Feedback is optional, but your pledge matters.",
+        bearyWelcome: "Hi, I’m Beary! Welcome to the RP Xperience Centre.",
+        ratingPoor: "Poor",
+        ratingGood: "Good",
         brandText: "RP Xperience Centre Feedback Portal",
         landingTitle: "Let's turn your ideas into reality",
         landingSubtitle: "Share your thoughts and help us improve our services. Your feedback matters.",
-        startButton: "Start Feedback Form",
+        startButton: "Start Pledge Feedback Form",
         pledgeboardButton: "📜 View Pledgeboards",
         qrHeader: "Scan for Mobile Feedback",
         qrDescription: "Point your mobile camera here to open the feedback form on your phone",
@@ -32,9 +36,9 @@ const translations = {
         home: "Home", // Home button translation done by nick
 
         feedbackTitle: "Share Your Feedback",
-        feedbackDescription: "A few quick taps. Honest answers are perfect.",
+        feedbackDescription: "Feedback is optional, but your pledge matters.",
         continueToPledge: "Continue to Pledge",
-        skipFeedback: "Skip Feedback",
+        skipFeedback: "Skip Feedback → Pledge",
         feedbackSkipped: "Feedback skipped",
 
         pledgeTitle: "Make Your Pledge",
@@ -92,7 +96,7 @@ const translations = {
         confirmPrimaryConsent: "Primary Consent:",
         confirmPrimaryConsentReady: "✅ Given",
         confirmationNote: "💡 You can go back to change the theme if needed",
-        submitFeedback: "Submit Feedback",
+        submitFeedback: "Submit",
 
         thankYouTitle: "Thank You! ☀️",
         thankYouMessage: "Your feedback has been recorded and a new leaf has been added to our digital tree!",
@@ -103,10 +107,14 @@ const translations = {
     },
 
     ms: {
+        landingOptionalFeedback: "Maklum balas adalah pilihan, tetapi ikrar anda penting.",
+        bearyWelcome: "Hai, saya Beary! Selamat datang ke RP Xperience Centre.",
+        ratingPoor: "Kurang baik",
+        ratingGood: "Baik",
         brandText: "Portal Maklum Balas Komuniti",
         landingTitle: "Mari jadikan idea anda satu kenyataan",
         landingSubtitle: "Kongsikan pandangan anda dan bantu kami menambah baik perkhidmatan kami. Maklum balas anda penting.",
-        startButton: "Mula Borang Maklum Balas",
+        startButton: "Mula Borang Ikrar dan Maklum Balas",
         pledgeboardButton: "📜 Lihat Papan Ikrar",
         qrHeader: "Imbas untuk Maklum Balas Mudah Alih",
         qrDescription: "Halakan kamera telefon anda di sini untuk membuka borang maklum balas pada telefon anda",
@@ -131,9 +139,9 @@ const translations = {
         home: "Home", // Home button translation done by nick
 
         feedbackTitle: "Kongsi Maklum Balas Anda",
-        feedbackDescription: "Pandangan anda membantu kami menambah baik dan melayani anda dengan lebih baik",
+        feedbackDescription: "Maklum balas adalah pilihan, tetapi ikrar anda penting.",
         continueToPledge: "Teruskan ke Ikrar",
-        skipFeedback: "Langkau Maklum Balas",
+        skipFeedback: "Langkau Maklum Balas → Ikrar",
         feedbackSkipped: "Maklum Balas Dilangkau",
 
         pledgeTitle: "Buat Ikrar Anda",
@@ -186,7 +194,7 @@ const translations = {
         confirmPrimaryConsent: "Persetujuan Utama:",
         confirmPrimaryConsentReady: "✅ Diberikan",
         confirmationNote: "💡 Anda boleh kembali untuk menukar tema jika perlu",
-        submitFeedback: "Hantar Maklum Balas",
+        submitFeedback: "Hantar",
 
         thankYouTitle: "Terima Kasih! ☀️",
         thankYouMessage: "Maklum balas anda telah direkodkan dan daun baharu telah ditambah pada pokok digital kami!",
@@ -197,10 +205,14 @@ const translations = {
     },
 
     zh: {
+        landingOptionalFeedback: "反馈是可选的，但您的承诺很重要。",
+        bearyWelcome: "您好，我是 Beary！欢迎来到 RP Xperience Centre。",
+        ratingPoor: "差",
+        ratingGood: "好",
         brandText: "社区反馈平台",
         landingTitle: "让您的想法成为现实",
         landingSubtitle: "分享您的想法，帮助我们改进服务。您的反馈很重要。",
-        startButton: "开始反馈表",
+        startButton: "开始填写承诺和反馈表",
         pledgeboardButton: "📜 查看承诺板",
         qrHeader: "扫描以使用手机反馈",
         qrDescription: "请将手机相机对准此处以在手机上打开反馈表",
@@ -225,9 +237,9 @@ const translations = {
         home: "Home", // Home button translation done by nick
 
         feedbackTitle: "分享您的反馈",
-        feedbackDescription: "您的意见帮助我们改进并更好地为您服务",
+        feedbackDescription: "反馈是可选的，但您的承诺很重要。",
         continueToPledge: "继续承诺",
-        skipFeedback: "跳过反馈",
+        skipFeedback: "跳过反馈 → 承诺",
         feedbackSkipped: "已跳过反馈",
 
         pledgeTitle: "作出您的承诺",
@@ -280,7 +292,7 @@ const translations = {
         confirmPrimaryConsent: "主要同意：",
         confirmPrimaryConsentReady: "✅ 已给予",
         confirmationNote: "💡 如有需要，您可以返回更改主题",
-        submitFeedback: "提交反馈",
+        submitFeedback: "提交",
 
         thankYouTitle: "谢谢您！☀️",
         thankYouMessage: "您的反馈已被记录，我们的数字树上新增了一片叶子！",
@@ -291,10 +303,14 @@ const translations = {
     },
 
     ta: {
+        landingOptionalFeedback: "பின்னூட்டம் விருப்பத்திற்குரியது, ஆனால் உங்கள் உறுதிமொழி முக்கியம்.",
+        bearyWelcome: "வணக்கம், நான் Beary! RP Xperience Centre-க்கு வரவேற்கிறோம்.",
+        ratingPoor: "மோசம்",
+        ratingGood: "நன்று",
         brandText: "சமூக கருத்து தளம்",
         landingTitle: "உங்கள் எண்ணங்களை நனவாக்கலாம்",
         landingSubtitle: "உங்கள் கருத்துகளை பகிர்ந்து எங்கள் சேவைகளை மேம்படுத்த உதவுங்கள். உங்கள் பின்னூட்டம் முக்கியமானது.",
-        startButton: "பின்னூட்டப் படிவத்தை தொடங்கு",
+        startButton: "உறுதிமொழி மற்றும் பின்னூட்டப் படிவத்தைத் தொடங்கவும்",
         pledgeboardButton: "📜 உறுதிமொழி பலகையை காண்க",
         qrHeader: "மொபைல் பின்னூட்டத்திற்காக ஸ்கேன் செய்யவும்",
         qrDescription: "உங்கள் தொலைபேசியில் பின்னூட்டப் படிவத்தைத் திறக்க உங்கள் கேமராவை இங்கு நோக்குங்கள்",
@@ -319,9 +335,9 @@ const translations = {
         home: "Home", // Home button translation done by nick
 
         feedbackTitle: "உங்கள் பின்னூட்டத்தை பகிரவும்",
-        feedbackDescription: "உங்கள் கருத்துக்கள் எங்களை மேம்படுத்தவும் உங்களுக்கு சிறப்பாக சேவை செய்யவும் உதவுகின்றன",
+        feedbackDescription: "பின்னூட்டம் விருப்பத்திற்குரியது, ஆனால் உங்கள் உறுதிமொழி முக்கியம்.",
         continueToPledge: "உறுதிமொழிக்கு தொடர்க",
-        skipFeedback: "பின்னூட்டத்தை தவிர்க்கவும்",
+        skipFeedback: "பின்னூட்டத்தைத் தவிர்க்கவும் → உறுதிமொழி",
         feedbackSkipped: "பின்னூட்டம் தவிர்க்கப்பட்டது",
 
         pledgeTitle: "உங்கள் உறுதிமொழியை வழங்கவும்",
@@ -374,7 +390,7 @@ const translations = {
         confirmPrimaryConsent: "முதன்மை ஒப்புதல்:",
         confirmPrimaryConsentReady: "✅ வழங்கப்பட்டது",
         confirmationNote: "💡 தேவைப்பட்டால் தீமையை மாற்ற நீங்கள் பின்னோக்கி செல்லலாம்",
-        submitFeedback: "பின்னூட்டத்தை சமர்ப்பிக்கவும்",
+        submitFeedback: "சமர்ப்பிக்கவும்",
 
         thankYouTitle: "நன்றி! ☀️",
         thankYouMessage: "உங்கள் பின்னூட்டம் பதிவு செய்யப்பட்டுள்ளது மற்றும் எங்கள் டிஜிட்டல் மரத்தில் ஒரு புதிய இலை சேர்க்கப்பட்டுள்ளது!",
@@ -541,6 +557,11 @@ function updateProgressLanguage() {
 
 function translateRenderedQuestions() {
     const dynamicText = getDynamicLanguageText();
+    const { ratingPoor, ratingGood } = translations[currentLanguage];
+
+    document.querySelectorAll('#questions-container [data-rating-endpoint]').forEach(label => {
+        label.textContent = label.dataset.ratingEndpoint === 'poor' ? ratingPoor : ratingGood;
+    });
 
     document.querySelectorAll('#questions-container .question-label').forEach(label => {
         const original = label.dataset.originalText;
@@ -573,6 +594,7 @@ function applyTranslations() {
     setText('brand-text', t.brandText);
     setText('form-landing-title', t.landingTitle);
     setText('form-landing-subtitle', t.landingSubtitle);
+    setText('landing-optional-feedback', t.landingOptionalFeedback);
     setText('start-feedback-btn', t.startButton);
     setText('view-pledgeboards-btn', t.pledgeboardButton);
     setText('qr-header-text', t.qrHeader);
@@ -694,8 +716,8 @@ function setLanguage(lang) {
     localStorage.setItem('kioskLanguage', lang);
     document.documentElement.lang = lang;
     applyTranslations();
-    if (activeFlowPageId) { // Refresh multilingual RP guide after language switch (DONE BY NICK)
-        updateRpBearCompanion(activeFlowPageId);
+    if (rpBearLastPageId) {
+        updateRpBearCompanion(rpBearLastPageId);
     }
 }
 

@@ -4556,7 +4556,7 @@ textarea::placeholder {
 }
 
 .rp-bear-companion:hover .rp-bear-guide,
-.rp-bear-companion.is-speaking .rp-bear-guide {
+.rp-bear-companion:is(.is-speaking, .is-landing-guide) .rp-bear-guide {
     opacity: 1;
     transform: translateY(0) scale(1);
     pointer-events: auto;
@@ -5682,3 +5682,22 @@ html:not(.kiosk-status-known) :is(#land-page-no-qrcode, #land-page-qrcode) {
     }
 }
 /* <Jun Kai end> */
+
+.landing-optional-feedback {
+    margin: 12px 0 0;
+    padding-inline-start: 12px;
+    border-inline-start: 3px solid var(--experience-lime);
+    color: #f3ffe8;
+    font-weight: 650;
+}
+.rating-scale-labels {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 6px;
+    color: var(--kiosk-muted);
+    font-size: .875rem;
+    font-weight: 650;
+}
+#rp-bear-progress[hidden],
+html:not(.kiosk-status-known) .rp-bear-companion.is-landing-guide { display: none; }

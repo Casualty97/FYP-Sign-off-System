@@ -206,7 +206,6 @@ function updateParameterPreview() {
     setPreviewText(preview, 'thanks-message', message || subtitle);
     setPreviewText(preview, 'thanks-footer', getInputValue('param-thankYouFooter'));
     showPreviewPart(preview, 'thanks-subtitle', !message && Boolean(subtitle));
-    showPreviewPart(preview, 'social', getCheckedValue('flag-socialSharingEnabled'));
 
     const name = 'Alex';
     const personal = (value, fallback) => (value || fallback).replace(/\{name\}/g, name);
@@ -604,7 +603,6 @@ function populateParameterForm(config) {
     //pledge enabled checkbox removed (zihan)
     setCheckedValue('flag-badgeEmailEnabled', flags.badgeEmailEnabled);
     setCheckedValue('flag-thankYouEmailEnabled', flags.thankYouEmailEnabled);
-    setCheckedValue('flag-socialSharingEnabled', flags.socialSharingEnabled);
     setCheckedValue('flag-floatingLanguageSelectorEnabled', flags.floatingLanguageSelectorEnabled === true);
 
     setCheckedValue('rule-nameRequired', rules.nameRequired);
@@ -834,7 +832,6 @@ function collectParameterForm() {
             //pledge enabled get checked value removed (zihan)
             badgeEmailEnabled: getCheckedValue('flag-badgeEmailEnabled'),
             thankYouEmailEnabled: getCheckedValue('flag-thankYouEmailEnabled'),
-            socialSharingEnabled: getCheckedValue('flag-socialSharingEnabled'),
             floatingLanguageSelectorEnabled: getCheckedValue('flag-floatingLanguageSelectorEnabled')
         },
         // Centralized validation rules controlled by admin configuration (DONE BY CAEDEN)

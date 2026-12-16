@@ -401,6 +401,8 @@ function updateProgressIndicator(activePageId) {
 }
 
 function getRpBearPageMessage(pageId) {
+    if (pageId === 'landing-page') return (translations[currentLanguage] || translations.en).bearyWelcome;
+
     return RP_BEAR_LOCALIZED_MESSAGES[currentLanguage]?.[pageId] ||
         RP_BEAR_PAGE_GUIDES[pageId]?.[1] ||
         'I am here if you need a nudge.';
@@ -421,10 +423,10 @@ function playRpBearGuide(pageId) {
     });
 }
 
-function updateRpBearVoiceToggle() { // RP guide voice toggle UI (DONE BY NICK)
+function updateRpBearVoiceToggle(pageId = rpBearLastPageId) { // RP guide voice toggle UI (DONE BY NICK)
     const toggle = document.getElementById('rp-bear-voice-toggle');
     if (!toggle) return;
-    toggle.hidden = currentLanguage !== 'en';
+    toggle.hidden = currentLanguage !== 'en' || pageId === 'landing-page';
     toggle.style.display = toggle.hidden ? 'none' : '';
     if (toggle.hidden) rpBearGuideAudio?.pause();
     toggle.setAttribute('aria-pressed', rpBearVoiceEnabled ? 'true' : 'false');
@@ -503,9 +505,11 @@ function updateRpBearCompanion(pageId) { // changes made by nick
     const progress = document.getElementById('rp-bear-progress');
     if (!companion) return;
 
-    const shouldShow = FLOW_PAGE_IDS.includes(pageId);
+    const isLanding = pageId === 'landing-page';
+    const shouldShow = isLanding || FLOW_PAGE_IDS.includes(pageId);
     companion.hidden = !shouldShow;
-    updateRpBearVoiceToggle();
+    companion.classList.toggle('is-landing-guide', isLanding);
+    updateRpBearVoiceToggle(pageId);
 
     if (!shouldShow) {
         rpBearGuideAudio?.pause();
@@ -517,7 +521,10 @@ function updateRpBearCompanion(pageId) { // changes made by nick
         return;
     }
 
-    if (progress) progress.textContent = getRpBearStepText(pageId);
+    if (progress) {
+        progress.hidden = isLanding;
+        if (!isLanding) progress.textContent = getRpBearStepText(pageId);
+    }
     setRpBearMood(pageId === 'confirmation-page' ? 'thinking' : null);
     const pageChanged = pageId !== rpBearLastPageId;
     setRpBearSpeech(getRpBearPageMessage(pageId), pageChanged);
@@ -541,7 +548,7 @@ function setupRpBearCompanion() { // changes made by nick
             return;
         }
 
-        const pageId = activeFlowPageId || getVisibleFlowPageId();
+        const pageId = activeFlowPageId || rpBearLastPageId || getVisibleFlowPageId();
         const animation = RP_BEAR_ANIMATIONS[rpBearInteractionCount % RP_BEAR_ANIMATIONS.length];
         rpBearInteractionCount += 1;
         playRpBearAnimation(companion, animation);

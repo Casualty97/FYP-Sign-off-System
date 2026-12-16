@@ -203,9 +203,6 @@ function finalSubmit() {
         setupJourneyPassport(submissionData);
         setupKeepsakeDownload(submissionData); // Downloadable visitor keepsake (DONE BY NICK)
 
-        // Set up social share content for the thank-you page based on combined email queue status.
-        setupSocialShare(submissionData);
-        
         // Reset button
         submitBtn.innerHTML = originalText;
         submitBtn.disabled = false;
@@ -264,19 +261,6 @@ function downloadVisitorKeepsake() { // Download saved keepsake from thank-you p
     link.click();
     link.remove();
     resetInactivityTimer();
-}
-
-// Build share text and social media links for the final thank-you page
-// Added by XY: social media sharing implementation
-function getShareText() {
-    const pledgeText = (userData.pledge || '').trim();
-    if (userData.pledgeSkipped) {
-        return 'I shared feedback with the Republic Polytechnic sustainability initiative! #RPGreen #Sustainability #ESG';
-    }
-    const topicList = formatPledgeTopicList(userData.pledgeTopics || (userData.pledgeTopic ? [userData.pledgeTopic] : []));
-    const topicText = topicList ? ` (${topicList})` : '';
-    const pledgeMessage = pledgeText ? `I just pledged: "${pledgeText}"${topicText}.` : 'I just made a sustainability pledge.';
-    return `${pledgeMessage} Join me in supporting the Republic Polytechnic sustainability initiative! #RPGreen #Sustainability #ESG`;
 }
 
 const BADGE_LEAF_REWARDS = {
@@ -1008,76 +992,6 @@ function setupJourneyPassport(data) {
     }, 160);
 }
 
-function sharePledge(platform) {
-    const text = getShareText();
-    const encodedText = encodeURIComponent(text);
-    let shareUrl = '';
-
-    // Instagram share handling and share text fallback - done by XY
-    if (platform === 'twitter') {
-        shareUrl = `https://twitter.com/intent/tweet?text=${encodedText}`;
-    } else if (platform === 'whatsapp') {
-        shareUrl = `https://wa.me/?text=${encodedText}`;
-    } else if (platform === 'instagram') {
-        if (navigator.share) {
-            navigator.share({
-                title: 'My RP Xperience Centre Pledge',
-                text: text,
-                url: window.location.href
-            }).catch(() => {
-                copyShareText();
-                showShareStatus('Instagram share is available by copying text and pasting it into your Instagram story or post.');
-            });
-            return;
-        }
-        copyShareText();
-        showShareStatus('Instagram cannot open directly. The share text has been copied so you can paste it into Instagram.');
-        return;
-    } else {
-        return;
-    }
-
-    window.open(shareUrl, '_blank', 'noopener,noreferrer');
-}
-
-function showShareStatus(message) { // Inline social share notice instead of browser alert - changes made by nick
-    const shareStatus = document.getElementById('thankyou-share-status');
-    if (!shareStatus) return;
-    shareStatus.textContent = message;
-    shareStatus.style.display = 'block';
-}
-
-function copyShareText() {
-    const text = getShareText();
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(() => {
-            showShareStatus('Share text copied to clipboard. Paste it into any social app!');
-        }).catch(() => {
-            showShareStatus('Unable to copy automatically. Please use manual share.');
-        });
-    } else {
-        showShareStatus('Clipboard not available. Please copy the text manually.');
-    }
-}
-
-function setupSocialShare(data) {
-    const shareSection = document.getElementById('thankyou-share-section');
-    const shareStatus = document.getElementById('thankyou-share-status');
-    if (!shareSection || !shareStatus) return;
-
-    if (getFeatureFlags().socialSharingEnabled === false) {
-        shareSection.style.display = 'none';
-        return;
-    }
-
-    const emailStatusText = data?.emailQueued
-        ? 'Your combined thank-you email is being queued and will be sent shortly. You can still share your pledge now.'
-        : 'Share your pledge with others and help grow the sustainability movement.';
-
-    shareStatus.textContent = emailStatusText;
-    shareSection.style.display = 'block';
-}
-
 function isCelebrationDemoMode() {
     return new URLSearchParams(window.location.search).get('celebrationDemo') === '1';
 }
@@ -1166,7 +1080,6 @@ function showCelebrationDemoIfRequested() {
     setupBadgeReward(submissionData);
     setupCelebrationMoment(submissionData);
     setupJourneyPassport(submissionData);
-    setupSocialShare(submissionData);
 }
 
 // Reset everything and return to landing page for new submission
