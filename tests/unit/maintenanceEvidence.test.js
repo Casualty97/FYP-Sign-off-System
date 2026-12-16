@@ -64,7 +64,7 @@ test('test incidents and incidents from before the first health round are left o
     assert.deepEqual(data.audits.map((a) => a.action), ['HEALTH_SETTINGS_UPDATE']);
 });
 
-test('incidents within 30 minutes of the one before are one episode, and an open incident blocks what follows', () => {
+test('an incident within 30 minutes of the end of the episode before joins it, and an open incident takes in what follows', () => {
     const at = (min) => T0 + min * MIN;
     const incidents = [
         { id: 1, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(0), closedAt: at(5) },
@@ -74,12 +74,61 @@ test('incidents within 30 minutes of the one before are one episode, and an open
         { id: 5, detector: 'spike', kind: 'high', subject: 'cpu', openedAt: at(30), closedAt: at(31) }
     ];
     const episodes = ev.episodesOf(incidents, 'reading:memory');
-    assert.deepEqual(episodes.map((e) => e.ids), [[1, 2, 3], [4]]);
+    // incident 4 opens while incident 3 is still open: the same stretch of trouble, not a second episode
+    assert.deepEqual(episodes.map((e) => e.ids), [[1, 2, 3, 4]]);
     assert.equal(episodes[0].at, at(0));
+    assert.equal(episodes[0].fromOnset, false);
     assert.equal(episodes[0].until, Infinity);
     const rounds = [at(-90), at(-30), at(300), at(400)].map((t) => ({ at: t }));
     // only the round more than an hour before the first episode is normal; the open incident covers the rest
     assert.deepEqual(ev.normalMoments(rounds, episodes).map((r) => r.at), [at(-90)]);
+});
+
+test('the gap to a new episode is measured from the end of the episode before, not from its last opening', () => {
+    const at = (min) => T0 + min * MIN;
+    const incidents = [
+        { id: 1, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(0), closedAt: at(100) },
+        // 120 minutes after the opening before, but 20 after its end: the same episode
+        { id: 2, detector: 'drift', kind: 'rising', subject: 'memory', openedAt: at(120), closedAt: at(125) },
+        // 35 minutes after the end of the episode: a new one
+        { id: 3, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(160), closedAt: at(165) },
+        // exactly 30 minutes after the end: still the same episode
+        { id: 4, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(195), closedAt: at(196) }
+    ];
+    assert.deepEqual(ev.episodesOf(incidents, 'reading:memory').map((e) => [e.ids, (e.at - T0) / MIN, (e.until - T0) / MIN]),
+        [[[1, 2], 0, 125], [[3, 4], 160, 196]]);
+});
+
+test('an episode starts at the stored onset when the detector recorded one', () => {
+    const at = (min) => T0 + min * MIN;
+    const iso = (min) => new Date(at(min)).toISOString();
+    const db = (id, opened, since, closed = opened + 5) =>
+        ({ id, detector: 'services', kind: 'slow', subject: 'database', evidence: since === undefined ? { rule: 2 } : { rule: 2, since }, openedAt: at(opened), closedAt: at(closed) });
+    assert.equal(ev.onsetOf(db(1, 100, iso(92))), at(92), 'the first failing check, 8 minutes before the opening');
+    assert.equal(ev.onsetOf(db(1, 100, iso(40))), at(40), 'exactly an hour before is still used');
+    assert.equal(ev.onsetOf(db(1, 100, iso(39))), at(100), 'more than an hour before: the opening time');
+    assert.equal(ev.onsetOf(db(1, 100, iso(101))), at(100), 'after the opening: the opening time');
+    assert.equal(ev.onsetOf(db(1, 100, 'not a time')), at(100));
+    assert.equal(ev.onsetOf(db(1, 100)), at(100), 'no onset stored');
+    assert.equal(ev.onsetOf({ ...db(1, 100), evidence: null }), at(100));
+
+    const episodes = ev.episodesOf([db(1, 100, iso(92)), db(2, 110, iso(104)), db(3, 300)], 'services:slow:database');
+    assert.deepEqual(episodes.map((e) => [e.ids, (e.at - T0) / MIN, e.fromOnset]), [[[1, 2], 92, true], [[3], 300, false]]);
+    // an onset within 30 minutes of the end of the episode before joins it, even when the opening is later than that
+    const joined = ev.episodesOf([db(1, 0, undefined, 10), db(2, 45, iso(38))], 'services:slow:database');
+    assert.deepEqual(joined.map((e) => e.ids), [[1, 2]]);
+
+    // the report looks before the onset, and says whether the incident started its episode
+    const rounds = [];
+    for (let m = -600; m <= 400; m += 5) rounds.push({ at: at(m), dbMs: 3 });
+    const data = ev.prepare({ incidents: [db(1, 100, iso(92)), db(2, 110, iso(104))], rounds, minutes: [], audits: [] });
+    const first = ev.reportFor(data.incidents[0], data);
+    assert.deepEqual([first.at, first.inRun, first.fromOnset], [at(92), false, true]);
+    const second = ev.reportFor(data.incidents[1], data);
+    assert.deepEqual([second.at, second.inRun, second.fromOnset], [at(92), true, true]);
+    const plain = ev.prepare({ incidents: [db(5, 100)], rounds, minutes: [], audits: [] });
+    const r = ev.reportFor(plain.incidents[0], plain);
+    assert.deepEqual([r.at, r.inRun, r.fromOnset], [at(100), false, false]);
 });
 
 test('each condition says yes, no or not recorded at a moment', () => {
