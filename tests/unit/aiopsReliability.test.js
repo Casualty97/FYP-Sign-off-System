@@ -227,6 +227,18 @@ test('a reopen keeps the detect time and the outage start stored for the episode
     assert.equal(pass2.days.find((d) => d.day === '2026-12-01').down_seconds, (40 + 30) * 60, 'both outages from their own since');
 });
 
+test('with a health check every hour a round counts for two hours, so a day of rounds is watched all day', () => {
+    const hourly = [];
+    for (let m = 0; m < 1440; m += 60) hourly.push({ at: at(m), check_key: 'kiosk', status: 'ok' }, { at: at(m), check_key: 'database', status: 'ok' });
+    const out = rel.compute({ nowMs: T0 + 1.5 * DAY, keep: { ...keep, roundGapMs: rel.roundGap(3600) }, healthRows: hourly, incidents: [], events: [], paths: [],
+        saved: [], storedDays: new Set() });
+    const day = out.days.find((d) => d.day === '2026-12-01');
+    assert.deepEqual([day.health_rounds, day.watched_seconds, day.uptime_pct], [24, 24 * 3600, 100], 'not 24 times 15 minutes');
+    assert.equal(rel.roundGap(3600), 2 * 60 * MIN);
+    assert.equal(rel.roundGap(300), 15 * MIN, 'the default 300 s keeps the 15 minutes it always had');
+    assert.equal(rel.roundGap(undefined), 15 * MIN);
+});
+
 test('a database without migration 021 counts as not migrated yet, like a missing table', () => {
     assert.equal(rel.notMigrated({ code: 'ER_BAD_FIELD_ERROR' }), true);
     assert.equal(rel.notMigrated({ code: 'ER_NO_SUCH_TABLE' }), true);
