@@ -10,6 +10,7 @@ const history = require('./history');
 const db = require('../../core/db');
 const healthSettings = require('./settings');
 const { logAudit } = require('../../core/audit');
+const requestLimit = require('../../core/requestLimit');
 // <Jun Kai end>
 
 const router = express.Router();
@@ -19,7 +20,7 @@ const userKey = (req) => (req.session && req.session.user && req.session.user.id
 
 // GET /api/admin/health[?refresh=email][&all=1]  the checks this admin shows (all=1: every check, for scripts);
 // refresh=email re-runs the (cached) SMTP login test
-router.get('/', auth.requireAuth, async (req, res) => {
+router.get('/', auth.requireAuth, requestLimit.emailRefreshes, async (req, res) => {
     try {
         const hidden = layout.hiddenFor(userKey(req));
         if (req.query.only === 'tablets') {
@@ -27,7 +28,9 @@ router.get('/', auth.requireAuth, async (req, res) => {
             const tablets = hidden.includes('tablets') ? null : await checks.checkTablets();
             return res.json({ success: true, tablets });
         }
-        const health = await checks.runAll({ refreshEmail: req.query.refresh === 'email', skip: req.query.all === '1' ? [] : hidden });
+        const health = await checks.runAll({ refreshEmail: req.query.refresh === 'email' && !req.emailRefreshLimited, skip: req.query.all === '1' ? [] : hidden });
+        // Check now asked too often (requestLimit.emailRefreshes): the email result is the kept one, and the card says why
+        if (req.emailRefreshLimited) health.checks = health.checks.map((c) => (c.key === 'email' ? { ...c, limited: true } : c));
         res.json({ success: true, health: { ...health, hidden } });
     } catch (error) {
         console.error('❌ Health checks failed:', error);
