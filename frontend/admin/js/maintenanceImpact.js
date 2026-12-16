@@ -26,6 +26,11 @@ const maintenanceImpact = (() => {
                 ? ' ' + o.tabletsMin + ' of ' + plural(o.tabletsKnown, 'tablet') + (o.tabletsMin === 1 ? ' was' : ' were') + ' online.'
                 : ' Between ' + o.tabletsMin + ' and ' + o.tabletsMax + ' of ' + plural(o.tabletsKnown, 'tablet') + ' were online.';
         }
+        // the snapshots stopped, or a snapshot could not read the tablets (impact.js openingOf)
+        if (o.tabletsUnknownMs > 0) {
+            if (Number.isFinite(o.tabletsMin)) text += ' Whether the tablets were online is not known for ' + s(o.tabletsUnknownMs) + '.';
+            else if (parts.length) text += ' Whether the tablets were online is not recorded.';
+        }
         return text;
     }
 
@@ -53,6 +58,7 @@ const maintenanceImpact = (() => {
                 out.soft.push(QUIET);
             } else {
                 out.lead = (r.journeysCut ? 'At least ' : '') + d.saved + ' of ' + plural(d.received, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
+                if (d.late) out.lines.push(plural(d.late, 'sign off') + (d.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
                 if (d.emailsSent || d.emailsFailed) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + '.');
@@ -92,8 +98,12 @@ const maintenanceImpact = (() => {
             }
         }
         if (a.walksKnown) {
+            // a pass that reused a save test from before the end does not prove saving works again (impact.js)
+            const old = a.firstPassedOldSave;
+            const oldWhy = old && old.testedAt ? 'it reused a save test from ' + ctx.clock(Date.parse(old.testedAt)) + ', before the end' : 'when its save test ran was not recorded';
             out.push(a.firstPassedCheck
                 ? 'The visitor path check passed ' + after(a.firstPassedCheck) + '.'
+                : old ? 'The visitor path check passed ' + after(old) + ', but ' + oldWhy + ', so it is not new proof that saving works after the end.'
                 : fresh ? 'The visitor path check has not passed since it ended yet.' : 'The visitor path check did not pass in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
         }
         return out;

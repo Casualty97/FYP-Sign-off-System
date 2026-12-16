@@ -56,6 +56,12 @@ test('each step only counts the past submissions where that step really happened
     assert.equal(usual.summarise(rows.concat(range(1, 19).map(() => saved(1, { wall3d_ms: 0 })))).wall3d.median, 0);
 });
 
+test('a save that ended late counts for the save step but has no reply', () => {
+    const steps = usual.summarise([saved(10), saved(10, { outcome: 'saved_late', feedback_id: 7, save_ms: 70000, reply_ms: null })]);
+    assert.equal(steps.save.n, 2);
+    assert.equal(steps.reply.n, 1);
+});
+
 test('summarise takes numbers as text, skips missing and broken ones, and copes with no rows', () => {
     const steps = usual.summarise([saved('12'), saved(''), saved('x'), saved(undefined)]);
     assert.equal(steps.line.n, 1);

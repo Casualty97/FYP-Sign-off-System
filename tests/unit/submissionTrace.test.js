@@ -69,6 +69,8 @@ function rowsStore() {
     const store = { rows: [], emails: [], cleanUps: 0 };
     store.addTrace = async (row) => { store.rows.push(row); };
     store.setEmail = async (key, email) => { store.emails.push({ key, email }); };
+    store.lates = [];
+    store.savedLate = async (row) => { store.lates.push(row); };
     store.cleanUp = async () => { store.cleanUps++; };
     return store;
 }
@@ -328,6 +330,37 @@ test('a tablet that leaves while its submission waits: the row is written after 
     assert.deepEqual(store.rows[0], row);
 });
 
+test('a save that ends after the wait for a tablet that left is put right as saved late, once', async (t) => {
+    const store = rowsStore();
+    const tracer = createTracer(store, { tracingOn: () => true, goneWaitMs: 30 });
+    const atGate = deferred();
+    const hold = deferred();
+    const left = deferred();
+    const done = deferred();
+    const gate = openGate(async () => { atGate.resolve(); await hold.promise; });
+    const app = await startApp(tracer, gate, { arrived: (req, res) => res.on('close', left.resolve), saved: done.resolve });
+    t.after(app.close);
+    const controller = new AbortController();
+    post(app.url, { device: 'gone' }, controller.signal).catch(() => {});
+    await atGate.promise;
+    controller.abort();
+    await left.promise;
+    await waitFor(() => store.rows.length === 1);
+    assert.equal(store.lates.length, 0, 'nothing to put right before the save ends');
+    hold.resolve();
+    await done.promise;
+    await waitFor(() => store.lates.length === 1);
+    await settle();
+    const [first] = store.rows;
+    const [late] = store.lates;
+    assert.equal(store.lates.length, 1);
+    assert.equal(late.outcome, 'saved_late');
+    assert.ok(Number.isInteger(late.feedbackId) && late.feedbackId > 0, 'the late save keeps its feedback id');
+    assert.ok(late.committedAt instanceof Date);
+    assert.equal(late.server, first.server);
+    assert.deepEqual(late.receivedAt, first.receivedAt, 'the same submission as the row written after the wait');
+});
+
 test('a trace store that throws or rejects never reaches the submission', async (t) => {
     const warn = t.mock.method(console, 'warn', () => {});
     const loose = [];
@@ -433,5 +466,20 @@ test('each statement gets one value per question mark, and a wall time is checke
     assert.deepEqual(asked[5].params, ['3d', 1]);
     assert.deepEqual(asked[6].params, ['2d', 0]);
     assert.match(asked[7].sql, /INTERVAL 30 DAY/);
+});
+
+test('a late save writes its row with the id first, then removes the old row that had no id', async () => {
+    const made = new Date('2026-12-08T09:00:00.000Z');
+    asked.length = 0;
+    await traceStore.store.savedLate({
+        feedbackId: 6, server: 'kiosk', source: 'mobile', receivedAt: made, lineMs: 1, gateMs: 2, saveMs: 61000, replyMs: null,
+        committedAt: made, outcome: 'saved_late', waitedBehind: 0, emailState: null, emailMs: null
+    });
+    assert.equal(asked.length, 2);
+    for (const { sql, params } of asked) assert.equal((sql.match(/\?/g) || []).length, (params || []).length, sql);
+    assert.match(asked[0].sql, /^INSERT INTO submission_traces/);
+    assert.deepEqual(asked[0].params, [6, 'kiosk', 'mobile', made, 1, 2, 61000, null, made, 'saved_late', 0, null, null]);
+    assert.match(asked[1].sql, /^DELETE FROM submission_traces WHERE feedback_id IS NULL AND outcome = 'client_gone'/);
+    assert.deepEqual(asked[1].params, ['kiosk', made]);
 });
 // <Jun Kai end>

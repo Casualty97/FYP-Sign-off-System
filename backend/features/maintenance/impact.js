@@ -10,6 +10,9 @@
 const playback = require('./playback');
 
 const MIN = 60000;
+// a snapshot is taken every health round (healthEverySeconds, 300 s by default, snapshots.js); one holds for two rounds
+const SNAP_EVERY_MS = 5 * MIN;
+const HOLD_MS = 2 * SNAP_EVERY_MS;
 // how long after the end the receipt looks for a visitor and a passed path check
 const AFTER_MS = 60 * MIN;
 // the same day the playback can show at once; a longer incident is counted over its first day only
@@ -30,8 +33,9 @@ const totalOf = (r) => {
     return { ms: parts.reduce((s, v) => s + (isNumber(v) ? Number(v) : 0), 0), partial: !parts.every(isNumber) };
 };
 
-// the save went through: saved, or the visitor's screen left after the feedback got its id (as usualTimes.js)
-const savedRow = (r) => r.outcome === 'saved' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
+// the save went through: saved, saved late (it ended over a minute after the visitor's screen left, traceStore.js), or
+// the visitor's screen left after the feedback got its id (as usualTimes.js)
+const savedRow = (r) => r.outcome === 'saved' || r.outcome === 'saved_late' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
 
 // The stretch the receipt covers. open: the incident has no end yet. cut: longer than a day, so only its first day
 // is counted. afterTo: the end of the hour after the incident, or now when that hour has not passed. episodeAt: when
@@ -58,15 +62,17 @@ function episodeStart(events) {
     return at;
 }
 
-// The submissions received in the stretch: how many were saved, stopped by the daily limit, failed (an error, or the
-// screen left before the save went through), and what happened to their thank you emails
+// The submissions received in the stretch: how many were saved (late: of those, how many ended over a minute after the
+// visitor's screen left), stopped by the daily limit, failed (an error, or the screen left before the save went
+// through), and what happened to their thank you emails
 function countJourneys(rows) {
-    const out = { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false };
+    const out = { received: 0, saved: 0, late: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
         out.received += 1;
         if (savedRow(r)) out.saved += 1;
         else if (r.outcome === 'daily_limit') out.limit += 1;
         else out.failed += 1;
+        if (r.outcome === 'saved_late') out.late += 1;
         if (r.email_state === 'sent') out.emailsSent += 1;
         else if (r.email_state === 'failed') out.emailsFailed += 1;
         if (savedRow(r)) {
@@ -81,31 +87,42 @@ function countJourneys(rows) {
     return out;
 }
 
-// How long the kiosk was meant to be open in the stretch, from the snapshots. A snapshot holds until the next one;
-// the newest snapshot from before the stretch (the playback reads 90 minutes back) gives the start. Time with no
-// snapshot yet, or with an unknown opening state, counts as unknown.
-function openingOf(snaps, from, to) {
+// How long the kiosk was meant to be open in the stretch, from the snapshots. A snapshot holds until the next one, but
+// for holdMs at most (two snapshot periods): after that the snapshots stopped, so the time is not recorded. The newest
+// snapshot from before the stretch (the playback reads 90 minutes back) gives the start. Time with no snapshot in force,
+// or with an unknown opening state, counts as unknown; tabletsUnknownMs is the time the tablets online are not known.
+function openingOf(snaps, from, to, holdMs = HOLD_MS) {
     if (!Array.isArray(snaps)) return null;
     const list = snaps.filter((s) => Number.isFinite(s.t)).sort((a, b) => a.t - b.t);
-    const out = { openMs: 0, closedMs: 0, unknownMs: 0, tabletsMin: null, tabletsMax: null, tabletsKnown: null };
+    const out = { openMs: 0, closedMs: 0, unknownMs: 0, tabletsMin: null, tabletsMax: null, tabletsKnown: null, tabletsUnknownMs: 0 };
     let at = from, state = null;
     for (const s of list) {
         if (s.t <= from) { state = s; continue; }
         if (s.t > to) break;
-        add(out, state, s.t - at);
+        hold(out, state, at, s.t, holdMs);
         at = s.t;
         state = s;
     }
-    add(out, state, to - at);
-    // the tablets online in the stretch, from the snapshot in force at its start and every one taken in it
+    hold(out, state, at, to, holdMs);
+    // the tablets online in the stretch, from the snapshot in force at its start (unless it is too old) and every one
+    // taken in it
     const start = firstBefore(list, from);
-    for (const s of list.filter((x) => x.t <= to && (x === start || x.t > from))) {
+    const fresh = start && from < start.t + holdMs ? start : null;
+    for (const s of list.filter((x) => x.t <= to && (x === fresh || x.t > from))) {
         if (!s.tablets) continue;
         out.tabletsMin = out.tabletsMin === null ? s.tablets.online : Math.min(out.tabletsMin, s.tablets.online);
         out.tabletsMax = out.tabletsMax === null ? s.tablets.online : Math.max(out.tabletsMax, s.tablets.online);
         out.tabletsKnown = s.tablets.known;
     }
     return out;
+}
+// the snapshot state from a to b: it holds until state.t + holdMs, and the rest of the span is not recorded
+function hold(out, state, a, b, holdMs) {
+    if (b <= a) return;
+    const until = state ? Math.min(b, Math.max(a, state.t + holdMs)) : a;
+    add(out, state, until - a);
+    add(out, null, b - until);
+    out.tabletsUnknownMs += (state && state.tablets ? 0 : until - a) + (b - until);
 }
 function add(out, state, span) {
     if (span <= 0) return;
@@ -148,7 +165,8 @@ function databaseDownIn(incident, data, a, b, own) {
 // { at, via, row }, or null. For any other incident it is the time the row was received.
 const isKioskOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'kiosk';
 function proofOf(r, kioskOnly) {
-    if (!savedRow(r)) return null;
+    // a save that ended over a minute after the visitor's screen left does not show the kiosk working again
+    if (!savedRow(r) || r.outcome === 'saved_late') return null;
     if (!kioskOnly) return { at: r.t, via: null, row: r };
     const committed = msOf(r.committed_at);
     const walls = [r.wall2d_ms, r.wall3d_ms].filter(isNumber).map(Number).filter((v) => v >= 0);
@@ -158,10 +176,22 @@ function proofOf(r, kioskOnly) {
     return kioskAt !== null && (wallAt === null || kioskAt <= wallAt) ? { at: kioskAt, via: 'kiosk', row: r } : { at: wallAt, via: 'wall', row: r };
 }
 
+// when the save test of a walk ran (saveCheck.js testedAt, carried by checksLog.js and playback.js); null for a walk
+// saved before that was recorded
+const testedAtOf = (walk) => {
+    const save = (walk.steps || []).find((s) => s && s.key === 'save');
+    return save ? msOf(save.testedAt) : null;
+};
+const savedAfter = (walk, end) => {
+    const at = testedAtOf(walk);
+    return at !== null && at > end;
+};
+
 // The receipt from what the playback read. data: playback.load(from, afterTo or to); recordedFrom: when the oldest
 // sign off row kept was received; now: the time it was read; tracing: whether sign off timing is on now
-// (SIGNOFF_TRACE, traceStore.js). Timing that is off now only hides a stretch that has no rows at all.
-function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true } = {}) {
+// (SIGNOFF_TRACE, traceStore.js). Timing that is off now only hides a stretch that has no rows at all. snapEveryMs: how
+// often a snapshot is taken (the health round).
+function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true, snapEveryMs = SNAP_EVERY_MS } = {}) {
     const inWindow = (t) => t >= win.from && t <= win.to;
     const journeys = data && Array.isArray(data.journeys) ? data.journeys : null;
     const walks = data && Array.isArray(data.walks) ? data.walks : [];
@@ -190,7 +220,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         // the read keeps 2000 submissions: a busier stretch is counted up to then, so the page says "at least"
         journeysCut: Boolean(known && data.journeysCut && data.journeysCut <= win.to),
         // null when the snapshots are not kept any more or there are none (before migration 018)
-        opening: now - win.from <= KEEP.snaps && data && Array.isArray(data.snaps) && data.snaps.length ? openingOf(data.snaps, win.from, win.to) : null,
+        opening: now - win.from <= KEEP.snaps && data && Array.isArray(data.snaps) && data.snaps.length ? openingOf(data.snaps, win.from, win.to, 2 * snapEveryMs) : null,
         // 'kiosk' for a kiosk server incident: its proof must come through the kiosk server (proofOf)
         server: kioskOnly ? 'kiosk' : null,
         // for a kiosk server incident, the sign offs the tablets saved through the main server meanwhile
@@ -206,7 +236,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
         const walksKnown = now - end <= KEEP.walks;
-        const firstPass = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t)[0] || null : null;
+        // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
+        // works again when its save test ran after the end; passes before that one are oldSave
+        const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t) : [];
+        const firstPass = walksKnown ? passes.find((w) => savedAfter(w, end)) || null : null;
+        const oldSave = passes.find((w) => !savedAfter(w, end) && (!firstPass || w.t < firstPass.t)) || null;
         out.after = {
             end: new Date(end).toISOString(),
             lookedMs: win.afterTo - end,
@@ -217,7 +251,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             failedBefore: signOffsKnown ? journeys.filter((r) => later(r.t) && counted(r) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.at)).length : null,
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
             firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
-            firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null
+            firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null,
+            // a pass before that one whose save test ran before the end (testedAt), or at a time not recorded (null)
+            firstPassedOldSave: oldSave ? { at: new Date(oldSave.t).toISOString(), afterMs: oldSave.t - end, testedAt: testedAtOf(oldSave) === null ? null : new Date(testedAtOf(oldSave)).toISOString() } : null
         };
     }
     return out;
@@ -235,10 +271,16 @@ const oldestRow = () => new Promise((resolve, reject) => {
 // the incident's events, oldest first (the same store the incident file route reads the incident from)
 const eventsOf = (id) => require('../aiops/engine').store.events(id);
 const tracingOn = () => require('../trace/traceStore').tracingOn();
+// the snapshot period from the health round setting. Never below the default: a round made shorter since then would
+// otherwise turn snapshots of that time into "not recorded"
+const snapEveryOf = () => {
+    const seconds = Number(require('../aiops/settings').read().healthEverySeconds);
+    return Math.max(Number.isFinite(seconds) ? seconds * 1000 : 0, SNAP_EVERY_MS);
+};
 
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, now = Date.now() } = {}) {
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, snapEvery = snapEveryOf, now = Date.now() } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
         const win = windowOf(incident, now, incident.id ? episodeStart(await events(incident.id)) : null);
@@ -252,7 +294,9 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
             data.health = (data.health || []).concat(after.health || []);
             data.incidents = (data.incidents || []).concat(after.incidents || []);
         }
-        return receipt(incident, data, win, now, recordedFrom, { tracing: tracing() });
+        let snapEveryMs = SNAP_EVERY_MS;
+        try { snapEveryMs = snapEvery(); } catch { /* the default period */ }
+        return receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), snapEveryMs });
     } catch (error) {
         console.error('[maintenance] impact receipt failed:', error.message);
         return null;

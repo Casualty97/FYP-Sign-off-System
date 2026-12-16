@@ -41,6 +41,12 @@ const WALL_SEEN_SQL = {
     wall3d_at = IF(submission_traces.wall3d_at >= ? - INTERVAL 2 SECOND, submission_traces.wall3d_at, seen.wall3d_at)`
 };
 
+// A save that ended after the recorder stopped waiting for a visitor's screen that left: its row went in without a
+// feedback id, as client_gone. The row goes in again with the id as saved_late (ADD_TRACE_SQL keeps any wall time the
+// wall PC wrote for that id meanwhile), and then the old row without an id goes.
+const DROP_GONE_SQL = `DELETE FROM submission_traces
+    WHERE feedback_id IS NULL AND outcome = 'client_gone' AND server = ? AND received_at = ? LIMIT 1`;
+
 const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, last_load_at) VALUES (?, NOW(3), NOW(3)) AS fresh
     ON DUPLICATE KEY UPDATE
     watching_since = IF(?, fresh.watching_since, twin_wall_screens.watching_since),
@@ -57,6 +63,11 @@ const store = {
     },
     setEmail(key, email) {
         return query(SET_EMAIL_SQL, [email.state, email.ms, key.feedbackId, key.receivedAt]);
+    },
+    // the new row first, so a failed write leaves the old row instead of none
+    async savedLate(row) {
+        await store.addTrace(row);
+        return query(DROP_GONE_SQL, [row.server, row.receivedAt]);
     },
     wallSeen(kind, feedbackId, createdAt) {
         const since = createdAt instanceof Date && !Number.isNaN(createdAt.getTime()) ? createdAt : new Date(0);

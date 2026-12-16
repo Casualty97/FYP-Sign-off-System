@@ -25,6 +25,11 @@ function rowOf(run) {
     return [new Date(run.at), String(run.state || 'unknown').slice(0, 10), String(run.trigger || 'timer').slice(0, 10), steps];
 }
 
+const testedAtOf = (step) => {
+    const at = step.detail && typeof step.detail.testedAt === 'string' ? Date.parse(step.detail.testedAt) : NaN;
+    return Number.isFinite(at) ? new Date(at).toISOString() : null;
+};
+
 // each step with its time and reason, saved in step_detail (migration 018) so a past check can say why a step failed;
 // an address in a reason is masked. null when the run has no steps.
 function detailOf(run) {
@@ -34,7 +39,9 @@ function detailOf(run) {
         key: String(step.key).slice(0, 20),
         state: String(step.state || 'unknown').slice(0, 10),
         ms: Number.isFinite(step.ms) ? Math.round(step.ms) : null,
-        summary: cleanReason(step.summary)
+        summary: cleanReason(step.summary),
+        // when the save step's test sign off ran, also when the step reused an earlier pass (saveCheck.js)
+        ...(testedAtOf(step) ? { testedAt: testedAtOf(step) } : {})
     })));
 }
 
