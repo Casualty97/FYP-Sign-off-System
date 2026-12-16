@@ -907,16 +907,25 @@ test('a false alarm on a test incident closes it but never keeps a fault quiet',
     assert.deepEqual(engine.quiet(), {});
 });
 
-test('a database outage after a false alarm on the database incident is saved the way it always was', async () => {
+test('a database outage after a false alarm on the database incident is a new incident, like a restart', async () => {
     const s = setup();
     const id = await s.engine.recordOutage({ since: START, until: START + 4 * MINUTE, lastFailedAt: START + 3 * MINUTE, failures: 4, endKnown: true });
     s.advance(5 * MINUTE);
     await s.engine.setVerdict(id, 'false-alarm', 'systemadmin');
     assert.deepEqual((await s.store.events(id)).map((e) => e.type), ['opened', 'resolved', 'verdict'], 'closed already: only the verdict is added');
-    assert.equal(await s.engine.recordOutage({ since: START + 14 * MINUTE, until: START + 20 * MINUTE, lastFailedAt: START + 19 * MINUTE, failures: 6, endKnown: true }), id);
-    const row = await s.store.get(id);
-    assert.deepEqual([row.status, row.occurrences, row.verdict, row.resolved_at], ['resolved', 2, 'false-alarm', at(20 * MINUTE)]);
-    assert.deepEqual((await s.store.events(id)).slice(3).map((e) => [e.type, e.detail.past || e.detail.reason]), [['reopened', true], ['resolved', 'database-back']]);
+    const next = { since: START + 14 * MINUTE, until: START + 20 * MINUTE, lastFailedAt: START + 19 * MINUTE, failures: 6, endKnown: true };
+    const newId = await s.engine.recordOutage(next);
+    assert.notEqual(newId, id, 'inside the cooldown, but the false alarm is not reopened');
+    const marked = await s.store.get(id);
+    assert.deepEqual([marked.status, marked.occurrences, marked.verdict, marked.resolved_at], ['resolved', 1, 'false-alarm', at(4 * MINUTE)]);
+    assert.deepEqual((await s.store.events(id)).map((e) => e.type), ['opened', 'resolved', 'verdict'], 'the false alarm is left as it was');
+    const row = await s.store.get(newId);
+    assert.deepEqual([row.fingerprint, row.status, row.occurrences, row.verdict, row.opened_at, row.resolved_at],
+        [incidents.OUTAGE_FINGERPRINT, 'resolved', 1, null, at(14 * MINUTE), at(20 * MINUTE)]);
+    assert.deepEqual((await s.store.events(newId)).map((e) => [e.type, e.at, e.detail.past || e.detail.reason]),
+        [['opened', at(14 * MINUTE), true], ['resolved', at(20 * MINUTE), 'database-back']]);
+    assert.equal(await s.engine.recordOutage(next), newId, 'the same outage is never saved twice');
+    assert.equal((await s.store.list({ status: 'all' })).length, 2);
 });
 
 // a restart of the admin server by startAll.js, as starterRestarts.js hands it over: it ended at START, the new run was up 3 seconds later
