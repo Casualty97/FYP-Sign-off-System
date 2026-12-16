@@ -451,10 +451,42 @@ tests/unit/aiModes.test.js runs one "Kiosk server down" incident through the rea
 
 - Mode 2 also checks that the incident itself (its fingerprint, severity, title, start time and state) is the same with AI on and off.
 - The incident file wording is checked by loading the page code: model advice from before the switch went off is still shown as the AI adviser's, and the rules advice after it says AI was switched off while the model was answering.
-- A source check makes sure the detectors, the forecasts, the outlook, the incident file, the evidence, the reliability numbers and the fixes do not load the AI Settings store or the advisor, so they cannot change when AI is switched on or off. The same search must find the two places that do load them (engine.js and settings.js), so a miss is a real miss.
+- A source check makes sure the detectors, the forecasts, the outlook, the incident file, the evidence, the reliability numbers and the fixes do not load the AI Settings store or the advisor. incidents.js, reliability.js and outlook.js do read the AIOps settings file for their timings and how many days to keep, and that file also holds the local AI switch, but none of the three reads that switch. The same search must find the two places that do load the AI parts (engine.js and settings.js), so a miss is a real miss.
 - Each check was seen failing once on purpose: the model asked while AI was off, the answer kept after the switch went off, a fix that ran by itself, a missing reason, the wrong timeline wording, and an AI require added to outlook.js and to fixes.js.
 - tests/smoke.js (CI only, where the server starts with every AI feature off) now also checks that the Feedback Reports model modes and Translate to English answer 409 before a model or Google is used, and that Rule Based Analysis is not refused.
 
 Already covered elsewhere: tests/unit/aiopsAdvisor.test.js (a refused or failing model, each switch turned off during a call, the master switch), tests/unit/aiSettings.test.js (the defaults and the store), tests/unit/aiopsFixes.test.js (when a fix may run by itself).
 
-Limits of these tests: the database, the health checks, the model and the kiosk start are fakes, so they show how the code decides, not how a real Ollama or a real kiosk PC behaves. Not tested: a real Ollama that is stopped or slow, the tablet camera models, and fault simulation (not built). Known gap: in Feedback Reports, a model call that fails or hangs is counted as a "neutral" comment and the calls have no time limit, so Mode 3 there gives a wrong result instead of a clear message.
+Limits of these tests: the database, the health checks, the model and the kiosk start are fakes, so they show how the code decides, not how a real Ollama or a real kiosk PC behaves. Not tested: a real Ollama that is stopped or slow, the tablet camera models, and fault simulation (not built).
+
+What each AI feature has tests for, mode by mode ("not tested" means no automatic test covers it yet):
+
+| Feature | Mode 1, all off | Mode 2, on | Mode 3, model fails | Mode 4, off during a call |
+|---|---|---|---|---|
+| Incident advisor and fixes | aiModes.test.js | aiModes.test.js | aiModes.test.js | aiModes.test.js |
+| Feedback Reports model modes | smoke.js (409) | feedbackModels.test.js (a fake model) | feedbackModels.test.js | feedbackModels.test.js |
+| Feedback Reports Xenova sentiment page | smoke.js (409) | not tested | not tested | not tested |
+| Translate to English | smoke.js (409) | not tested | not tested | not tested |
+| Pledge wall sentiment check | aiSettings.test.js (word rules only) | not tested | not tested | not tested |
+
+## Feedback Reports when the model cannot answer, 17 Dec 2026
+
+The Feedback Reports page can analyse the visitor comments with a local model (Xenova AI, Qwen AI, Gemma AI or LocalGPT) instead of the rules. Before this change, a comment whose model call failed was counted as "neutral" and saved in the analysis cache as if the model had answered, and an Ollama call had no time limit, so a stopped or hanging model gave a wrong result that looked real.
+
+How it works now (backend/features/admin/feedbackModels.js, called by the feedback insight route in admin/routes.js):
+
+- Each Ollama call has a time limit of 60 s, which also leaves time for the first call to load the model.
+- The first call that fails or runs out of time stops the whole analysis. The page shows the error with the model's name and the reason, for example "Qwen AI is not available (Ollama is not running)", how many comments were done before it stopped, and that it can try again or use Rule Based Analysis. No chart is shown, so nothing is counted as neutral because of the error.
+- Answers that did come back are still saved in the cache, so the next try only asks the model about the rest. A failure is never saved.
+- A run that is replaced by a newer one, or that the page leaves, is a cancel, not a failure, so it never shows as a dead model.
+- The AI Settings switch for the report models is read again before and after each comment. Switching it off during an analysis stops it with the same "switched off" answer as a new request, and an answer that comes back after the switch went off is dropped.
+- The Xenova engine goes through the same failure check.
+
+tests/unit/feedbackModels.test.js covers a refused model, a timeout, a missing model, a server error, a cancel, the stop at the first failure, the cache, and the switch going off during a run, with a fake HTTP call. A source check makes sure none of the four engines in routes.js returns "neutral" after a failure. Each check was seen failing once on purpose: no time limit, a failure returned as neutral, a cancel reported as a failure (in the call and in the run), a run that carried on after a failure, no check after the answer, the old Xenova catch, and the switch check removed from the route.
+
+Limits and known gaps:
+
+- Not tested against a real Ollama or a real Xenova model; the calls are fakes.
+- Old "neutral" answers that were cached from failed calls before this change are still in the analysis cache. They cannot be told apart from real neutral answers, so they were left as they are.
+- The separate Xenova sentiment page (/feedback-sentiment-analysis) already stopped with an error when the model failed, so it was not changed, and it still has no time limit.
+- Translate to English (the previous team's code, not changed here) still has no time limit on its call to Google.
