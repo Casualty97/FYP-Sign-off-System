@@ -103,7 +103,7 @@ const maintenanceImpact = (() => {
             const oldWhy = old && old.testedAt ? 'it reused a save test from ' + ctx.clock(Date.parse(old.testedAt)) + ', before the end' : 'when its save test ran was not recorded';
             out.push(a.firstPassedCheck
                 ? 'The visitor path check passed ' + after(a.firstPassedCheck) + '.'
-                : old ? 'The visitor path check passed ' + after(old) + ', but ' + oldWhy + ', so it does not show that saving works again.'
+                : old ? 'The visitor path check passed ' + after(old) + ', but ' + oldWhy + ', so it is not new proof that saving works after the end.'
                 : fresh ? 'The visitor path check has not passed since it ended yet.' : 'The visitor path check did not pass in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
         }
         return out;

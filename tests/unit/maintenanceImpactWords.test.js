@@ -150,9 +150,9 @@ test('a passed check that reused a save test from before the end is not worded a
     const after = (over) => ({ end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: true, failedBefore: 0, signOffsKnown: false, firstSignOff: null, firstPassedCheck: null, ...over });
     const old = { at: new Date(T + 4 * MIN).toISOString(), afterMs: 4 * MIN, testedAt: new Date(T - 30 * MIN).toISOString() };
     assert.deepEqual(words.recovery(base({ after: after({ firstPassedOldSave: old }) }), ctx),
-        ['The visitor path check passed 4 min after it ended (16:14), but it reused a save test from 15:40, before the end, so it does not show that saving works again.']);
+        ['The visitor path check passed 4 min after it ended (16:14), but it reused a save test from 15:40, before the end, so it is not new proof that saving works after the end.']);
     assert.deepEqual(words.recovery(base({ after: after({ firstPassedOldSave: { ...old, testedAt: null } }) }), ctx),
-        ['The visitor path check passed 4 min after it ended (16:14), but when its save test ran was not recorded, so it does not show that saving works again.']);
+        ['The visitor path check passed 4 min after it ended (16:14), but when its save test ran was not recorded, so it is not new proof that saving works after the end.']);
     const fresh = { at: new Date(T + 30 * MIN).toISOString(), afterMs: 30 * MIN };
     assert.deepEqual(words.recovery(base({ after: after({ firstPassedOldSave: old, firstPassedCheck: fresh }) }), ctx), ['The visitor path check passed 30 min after it ended (16:40).']);
 });
