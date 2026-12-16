@@ -38,7 +38,7 @@ const translations = {
         feedbackTitle: "Share Your Feedback",
         feedbackDescription: "Feedback is optional, but your pledge matters.",
         continueToPledge: "Continue to Pledge",
-        skipFeedback: "Skip Feedback → Pledge",
+        skipFeedback: "Skip Feedback",
         feedbackSkipped: "Feedback skipped",
 
         pledgeTitle: "Make Your Pledge",
@@ -141,7 +141,7 @@ const translations = {
         feedbackTitle: "Kongsi Maklum Balas Anda",
         feedbackDescription: "Maklum balas adalah pilihan, tetapi ikrar anda penting.",
         continueToPledge: "Teruskan ke Ikrar",
-        skipFeedback: "Langkau Maklum Balas → Ikrar",
+        skipFeedback: "Langkau Maklum Balas",
         feedbackSkipped: "Maklum Balas Dilangkau",
 
         pledgeTitle: "Buat Ikrar Anda",
@@ -239,7 +239,7 @@ const translations = {
         feedbackTitle: "分享您的反馈",
         feedbackDescription: "反馈是可选的，但您的承诺很重要。",
         continueToPledge: "继续承诺",
-        skipFeedback: "跳过反馈 → 承诺",
+        skipFeedback: "跳过反馈",
         feedbackSkipped: "已跳过反馈",
 
         pledgeTitle: "作出您的承诺",
@@ -337,7 +337,7 @@ const translations = {
         feedbackTitle: "உங்கள் பின்னூட்டத்தை பகிரவும்",
         feedbackDescription: "பின்னூட்டம் விருப்பத்திற்குரியது, ஆனால் உங்கள் உறுதிமொழி முக்கியம்.",
         continueToPledge: "உறுதிமொழிக்கு தொடர்க",
-        skipFeedback: "பின்னூட்டத்தைத் தவிர்க்கவும் → உறுதிமொழி",
+        skipFeedback: "பின்னூட்டத்தைத் தவிர்க்கவும்",
         feedbackSkipped: "பின்னூட்டம் தவிர்க்கப்பட்டது",
 
         pledgeTitle: "உங்கள் உறுதிமொழியை வழங்கவும்",
