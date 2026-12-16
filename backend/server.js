@@ -113,7 +113,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '.env'), quiet:
 require('./core/log').setupLogging(); // request chatter only with LOG_LEVEL=debug
 require('./core/log').captureEvents('server'); // warnings and errors also go to logs/app-events-server.jsonl for the anomaly detection
 require('./core/sessionSecret').ensure(); // without SESSION_SECRET in .env: a random one saved in backend/data, never the public string
-if (require('./core/keyRotation').unfinished()) console.warn(`⚠️  ${require('./core/keyRotation').MESSAGE}`);
+require('./core/keyCheck').warnAtStart(); // the email key, an unfinished key rotation and the database login; warnings only
 // <Jun Kai end>
 const express = require('express');
 const https = require('https');

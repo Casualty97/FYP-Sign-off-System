@@ -38,6 +38,8 @@ test('the database card shows the unfinished rotation as a line, and its status 
     const hadDb = require.cache[dbPath];
     const hadChecks = require.cache[checksPath];
     const realUnfinished = keyRotation.unfinished;
+    const hadKey = process.env.ENCRYPTION_KEY;
+    process.env.ENCRYPTION_KEY = 'ab'.repeat(32); // a well formed key, so only the rotation can add a line
     require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { get: (sql, params, cb) => cb(null, { version: '8.4.0', name: 'test_db' }) } };
     delete require.cache[checksPath];
     try {
@@ -58,6 +60,7 @@ test('the database card shows the unfinished rotation as a line, and its status 
         assert.equal(pending.detail.database, 'test_db');
     } finally {
         keyRotation.unfinished = realUnfinished;
+        if (hadKey === undefined) delete process.env.ENCRYPTION_KEY; else process.env.ENCRYPTION_KEY = hadKey;
         delete require.cache[checksPath];
         if (hadChecks) require.cache[checksPath] = hadChecks;
         if (hadDb) require.cache[dbPath] = hadDb; else delete require.cache[dbPath];
