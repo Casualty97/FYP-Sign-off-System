@@ -223,17 +223,33 @@ test('the verdict names the best step, the part that grew the most, the save lim
     const step = (tablets, perMinute, lineP95, saveP50, loop, failed = 0) => ({
         tablets, perMinute, failed, visitors: 12, failures: failed ? { 'no answer in time': failed } : {},
         ms: { photo: { p95: 100 }, processed: { p95: 100 } },
-        server: { lineMs: { p95: lineP95 }, saveMs: { p50: saveP50, p95: saveP50 } },
+        server: { lineMs: { p95: lineP95 }, saveMs: { n: 12, p50: saveP50, p95: saveP50 } },
         peak: { loopDelayMs: loop },
     });
     const text = lab.verdict([step(1, 39, 0, 500, 100), step(4, 48, 3600, 1000, 900, 2)]);
     assert.match(text, /most sign offs a minute was 48, with 4 tablets/);
     assert.match(text, /waiting for the save line grew the most/);
-    assert.match(text, /At 4 tablets one save took about 1000 ms, .* at that load the kiosk could not sign off more than about 60 visitors a minute/);
+    assert.match(text, /At 4 tablets one save took about 1000 ms \(typical of 12 saves\), .* at that load the kiosk could not sign off more than about 60 visitors a minute/);
     assert.match(text, /held up for up to 900 ms/);
     assert.match(text, /2 of 12 sign offs failed: 2 no answer in time/);
     assert.match(lab.verdict([]), /No step finished/);
     assert.doesNotMatch(lab.verdict([step(1, 39, 0, 500, 100)]), /grew the most|held up/);
+});
+
+test('the verdict gives no visitors a minute limit from fewer than 10 timed saves', () => {
+    const step = (saves) => ({
+        tablets: 2, perMinute: 8, failed: 0, visitors: 3, failures: {},
+        ms: { photo: { p95: null }, processed: { p95: null } },
+        server: { lineMs: { p95: null }, saveMs: { n: saves, p50: saves ? 400 : null, p95: null } },
+        peak: { loopDelayMs: 0 },
+    });
+    for (const saves of [1, 3, 9]) {
+        const text = lab.verdict([step(saves)]);
+        assert.doesNotMatch(text, /could not sign off more than/, `${saves} saves`);
+        assert.match(text, new RegExp(`only ${saves} saves? (was|were) timed, fewer than 10, so no visitors a minute limit is given`));
+    }
+    assert.match(lab.verdict([step(10)]), /could not sign off more than about 150 visitors a minute/);
+    assert.doesNotMatch(lab.verdict([step(0)]), /could not sign off|saves? (was|were) timed/, 'no timed save at all gives neither line');
 });
 
 test('the report names what each run was measured on and never shows a p95 from too few samples', () => {

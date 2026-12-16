@@ -19,6 +19,7 @@ const STEPS_FULL = [1, 2, 4, 8, 16, 32, 40];
 const STOP_FAIL_SHARE = 0.05;            // stop climbing when more than 5% of the sign offs in a step failed
 const STOP_P95_MS = 30000;               // or when the slowest 5% took longer than 30 seconds
 const MIN_P95_SAMPLES = 20;              // below this a "slowest 5%" is just the slowest one or two, so no p95 is given
+const MIN_SAVE_SAMPLES = 10;             // below this one slow or fast save moves the typical save time too much to give a limit
 const KIOSK_PORT_OFFSET = 3;             // the lab's own kiosk server runs on the lab port + 3, like 3000 and 3003
 const kioskPortOf = (port) => port + KIOSK_PORT_OFFSET;
 
@@ -212,7 +213,9 @@ function verdict(steps) {
     }
     // saves run one at a time, so the time one save takes at a load sets the most sign offs a minute at that load
     const save = last.server.saveMs.p50;
-    if (save > 0) lines.push(`At ${last.tablets} tablets one save took about ${Math.round(save)} ms, and saves run one after another, so at that load the kiosk could not sign off more than about ${Math.floor(60000 / save)} visitors a minute.`);
+    const saves = last.server.saveMs.n || 0;
+    if (save > 0 && saves >= MIN_SAVE_SAMPLES) lines.push(`At ${last.tablets} tablets one save took about ${Math.round(save)} ms (typical of ${saves} saves), and saves run one after another, so at that load the kiosk could not sign off more than about ${Math.floor(60000 / save)} visitors a minute.`);
+    else if (save > 0) lines.push(`At ${last.tablets} tablets only ${saves} save${saves === 1 ? ' was' : 's were'} timed, fewer than ${MIN_SAVE_SAMPLES}, so no visitors a minute limit is given. Send more visitors per tablet (--per-tablet) to get one.`);
     if (last.peak.loopDelayMs >= 200) lines.push(`The server was held up for up to ${Math.round(last.peak.loopDelayMs)} ms at a time at ${last.tablets} tablets, and every other request waits that long.`);
     if (steps.some((s) => s.ms.total && s.ms.total.p95 === null && s.signedOff)) {
         lines.push(`A step with fewer than ${MIN_P95_SAMPLES} sign offs has no slowest 5% figure, because one or two slow sign offs would decide it. Send more visitors per tablet (--per-tablet) to get one.`);
