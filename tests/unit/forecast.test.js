@@ -226,6 +226,17 @@ test('replayCheck: too few separate starting points is unchecked, not a loss', (
     assert.equal(forecast.enoughChecks(48), true);
 });
 
+test('beatsGuess: the forecast must miss at least 10 % less than the simple guess', () => {
+    assert.equal(forecast.BEAT_MARGIN, 0.1);
+    assert.equal(forecast.beatsGuess(89, 100), true);
+    assert.equal(forecast.beatsGuess(90, 100), false, 'exactly 10 % less is not enough');
+    assert.equal(forecast.beatsGuess(95, 100), false, 'a near tie is not a win');
+    assert.equal(forecast.beatsGuess(100, 100), false, 'a tie is a loss');
+    assert.equal(forecast.beatsGuess(0, 0), false, 'two perfect guesses are a tie');
+    assert.equal(forecast.beatsGuess(NaN, 100), false);
+    assert.equal(forecast.beatsGuess(10, null), false);
+});
+
 test('replayCheck: starting points are one horizon apart and skip the stretches the PC slept through', () => {
     const rand = seeded(3);
     const full = series(144 * 10, () => 50 + rand());

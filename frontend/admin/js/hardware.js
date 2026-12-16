@@ -919,7 +919,7 @@ function hardwareReplayReason(replay, hours) {
     if (replay.daily) return 'This far ahead the forecast cannot be checked against past samples';
     if (replay.verdict === 'loses') {
         const guess = replay.errors && replay.errors.sameTime < replay.errors.last ? 'the same time on earlier days' : 'the last reading held flat';
-        return `Replayed on this PC's past samples, the forecast was no closer than ${guess}`;
+        return `Replayed on this PC's past samples, the forecast was not clearly closer than ${guess}`;
     }
     return `It is checked once there are ${replay.needed} past stretches of ${hardwareHorizonWords(hours)} to replay it on (${replay.starts} so far)`;
 }

@@ -59,12 +59,15 @@ test('answer times: each check says how often its own range held', () => {
 test('answer times: a range is only a forecast when its middle guessed closer than the hour before', () => {
     const beat = words.mtlService({ state: 'ready', days: 7, checks: { database: check(), kiosk: check() } });
     assert.equal(beat.value, 'usually under 18 ms');
-    assert.match(beat.more, /Database: the range held for 140 of 160 hours, and its middle guessed each hour closer than the hour before it \(off by 2 ms against 3 ms\)\./);
+    assert.match(beat.more, /Database: the range held for 140 of 160 hours, and its middle guessed each hour clearly closer than the hour before it \(off by 2 ms against 3 ms\)\./);
     assert.ok(!/not a forecast/.test(beat.more));
     const lost = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ beats: false, usualMiss: 4, lastMiss: 3 }), kiosk: check() } });
     assert.equal(lost.value, 'usual range under 18 ms');
     assert.match(lost.more, /This is the usual range, not a forecast\./);
-    assert.match(lost.more, /Database: the range held for 140 of 160 hours, but the hour before guessed each hour as well or better \(off by 3 ms against 4 ms\)\./);
+    assert.match(lost.more, /Database: the range held for 140 of 160 hours, but its middle did not guess each hour clearly closer than the hour before it \(off by 4 ms against 3 ms\)\./);
+    const few = words.mtlService({ state: 'ready', days: 7, needCompared: 48, checks: { database: check({ compared: 12, beats: false }), kiosk: check() } });
+    assert.equal(few.value, 'usual range under 18 ms', 'too few compared hours is not a forecast');
+    assert.match(few.more, /Database: the range held for 140 of 160 hours, but only 12 hours of the 48 needed could be compared with the hour before yet\./);
     const none = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ compared: 0, beats: false, usualMiss: null, lastMiss: null }), kiosk: check() } });
     assert.equal(none.value, 'usual range under 18 ms');
     assert.match(none.more, /Database: the range held for 140 of 160 hours, but no hour could be compared with the hour before yet\./);

@@ -572,9 +572,13 @@ function mtlService(s) {
     const replay = named.map(([name, c]) => {
         const tried = mtlNum(c.tried) || 0, usual = mtlNum(c.usualMiss), last = mtlNum(c.lastMiss);
         if (!tried) return ` ${name}: no hour could be replayed yet.`;
-        const vs = c.beats === true ? `, and its middle guessed each hour closer than the hour before it (off by ${mtlMs(usual)} against ${mtlMs(last)})`
-            : mtlNum(c.compared) && usual !== null && last !== null ? `, but the hour before guessed each hour as well or better (off by ${mtlMs(last)} against ${mtlMs(usual)})`
-                : ', but no hour could be compared with the hour before yet';
+        // the same rule as the server (outlook.js): enough compared hours, then a miss clearly smaller than the hour before
+        const compared = mtlNum(c.compared) || 0, needCompared = mtlNum(s.needCompared) || 48;
+        const vs = c.beats === true ? `, and its middle guessed each hour clearly closer than the hour before it (off by ${mtlMs(usual)} against ${mtlMs(last)})`
+            : !compared ? ', but no hour could be compared with the hour before yet'
+                : compared < needCompared ? `, but only ${mtlCount(compared, 'hour', 'hours')} of the ${needCompared} needed could be compared with the hour before yet`
+                    : usual !== null && last !== null ? `, but its middle did not guess each hour clearly closer than the hour before it (off by ${mtlMs(usual)} against ${mtlMs(last)})`
+                        : ', but no hour could be compared with the hour before yet';
         return ` ${name}: the range held for ${mtlNum(c.held) || 0} of ${tried} hours${vs}.`;
     }).join('');
     const lead = forecast ? '' : ' This is the usual range, not a forecast.';

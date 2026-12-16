@@ -2,8 +2,8 @@
 // The visitor side of the Predicted box on Maintenance and Diagnostics, next to the disk prediction (predict.js):
 //   signoff   how long the kiosk takes to save a sign off (submission_traces: line, gate, save and reply added up), and
 //             whether that time is rising. "Rising" is said only when a straight line through the daily medians
-//             would have guessed each past day better than the plain median of the days before it (a replay over
-//             the history), and its slowest likely growth is still above zero.
+//             would have guessed each past day clearly better than the plain median of the days before it (a replay
+//             over at least 7 days), and its slowest likely growth is still above zero.
 //   visitors  how many sign offs were usually recorded at this hour (feedback.created_at), on the days that had any.
 //             It counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
 //             number of visitors a stop would turn away. A day's hour counts only when the health rounds watched at
@@ -13,13 +13,16 @@
 //             10 hourly medians of the past 7 days fell in. For each check a replay over the past 7 days says how
 //             often the range of the 7 days before an hour held for that hour, and whether the middle of that range
 //             guessed the hour closer than the simplest guess, the hour before it. Only a check whose middle beat
-//             that guess lets the page call the range a forecast; otherwise it is only the usual range.
+//             that guess over at least 48 compared hours lets the page call the range a forecast; otherwise it is only
+//             the usual range. Both replays use the rule of the Hardware forecast (hardware/forecast.js): enough
+//             checks, and a miss at least 10 % smaller than the simple guess.
 // Every part says how much history it has and says "not ready" below its minimum, so no number is made up from a
 // few points. Statistics only, no AI. The pure functions are unit-tested in tests/unit/maintenanceOutlook.test.js.
 // <Jun Kai start>
 const { slopeRange, tOf } = require('./predict');
 const usual = require('../trace/usualTimes');
 const reliability = require('../aiops/reliability');
+const { enoughChecks, beatsGuess } = require('../hardware/forecast');
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -28,13 +31,16 @@ const DAYS = 30;                // the 30 days submission_traces keeps
 const MIN_SIGNOFFS = usual.MIN_TIMES; // the same 20 the journey sheet needs before it has a usual time
 const MIN_SIGNOFF_DAYS = 3;
 const DAY_MIN = 3;              // a day counts in the trend with at least 3 sign offs
-const TREND_DAYS = 6;           // and the trend needs 6 such days: a line needs 3 to fit, the other 3 are replayed
+const TREND_FIT_DAYS = 3;       // a line needs 3 such days to fit
+const TREND_MIN_REPLAYED = 7;   // and at least 7 more days are replayed before "rising" can be said
+const TREND_DAYS = TREND_FIT_DAYS + TREND_MIN_REPLAYED;
 const AHEAD_DAYS = 14;
 const MIN_VISITOR_DAYS = 5;
 const MIN_VISITORS = 30;
 const WATCHED_MIN_MS = 45 * 60 * 1000; // a day's hour counts only with 45 minutes of it watched and none of it down
 const SERVICE_DAYS = 7;
 const MIN_SERVICE_HOURS = 48;
+const MIN_COMPARED_HOURS = 48;  // hours compared with the hour before, needed before the range can beat that guess
 const SERVICES = ['database', 'kiosk'];
 const DAY_TRACES = 200;          // the newest 200 sign offs of each day, so one load test day cannot hide the others
 const CACHE_MS = 10 * 60 * 1000;
@@ -89,8 +95,8 @@ function signoffOutlook(rows) {
 
 // The rise of the daily median, or null when there is none to show. The days with at least DAY_MIN sign offs are
 // replayed: each from the fourth on is guessed from the days before it, once by the median of all their sign offs
-// and once by a straight line through their daily medians. The line must have the smaller average miss, and the
-// slowest likely growth (the line's 80% range) must still be above zero.
+// and once by a straight line through their daily medians. At least 7 days must be replayed, the line must miss at
+// least 10 % less (forecast.beatsGuess), and the slowest likely growth (the line's 80% range) must still be above zero.
 function signoffTrend(byDay) {
     const days = Array.from(byDay.entries()).filter(([, times]) => times.length >= DAY_MIN).sort((a, b) => a[0] - b[0]);
     if (days.length < TREND_DAYS) return null;
@@ -98,7 +104,7 @@ function signoffTrend(byDay) {
     let flatMiss = 0;
     let lineMiss = 0;
     let tried = 0;
-    for (let i = 3; i < days.length; i++) {
+    for (let i = TREND_FIT_DAYS; i < days.length; i++) {
         const before = days.slice(0, i).flatMap(([, times]) => times);
         const fit = slopeRange(points.slice(0, i));
         if (!fit) continue;
@@ -108,7 +114,7 @@ function signoffTrend(byDay) {
         tried++;
     }
     const fit = slopeRange(points);
-    if (!fit || !tried || lineMiss >= flatMiss) return null;
+    if (!fit || !enoughChecks(tried, TREND_MIN_REPLAYED) || !beatsGuess(lineMiss, flatMiss)) return null;
     const spread = tOf(fit.n - 2) * fit.se;
     const low = fit.gbPerDay - spread;
     if (!(low > 0)) return null;
@@ -218,9 +224,9 @@ function serviceOutlook(rows, now) {
         }
         const mean = (sum) => (compared ? Math.round((sum / compared) * 10) / 10 : null);
         checks[key] = { hours: recent.length, low: pct(recent, 0.1), usual: pct(recent, 0.5), high: pct(recent, 0.9),
-            held, tried, compared, usualMiss: mean(usualOff), lastMiss: mean(lastOff), beats: compared > 0 && usualOff < lastOff };
+            held, tried, compared, usualMiss: mean(usualOff), lastMiss: mean(lastOff), beats: enoughChecks(compared, MIN_COMPARED_HOURS) && beatsGuess(usualOff, lastOff) };
     }
-    return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, days: SERVICE_DAYS, checks };
+    return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, needCompared: MIN_COMPARED_HOURS, days: SERVICE_DAYS, checks };
 }
 
 // how many days System Health keeps its checks (AIOps settings, a file, so it also reads while the database is down)
@@ -282,6 +288,6 @@ const current = outlooker();
 
 module.exports = {
     current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, serviceOutlook, signoffMs, sgHour, median,
-    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, WATCHED_MIN_MS, CACHE_MS
+    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, MIN_COMPARED_HOURS, TREND_MIN_REPLAYED, WATCHED_MIN_MS, CACHE_MS
 };
 // <Jun Kai end>

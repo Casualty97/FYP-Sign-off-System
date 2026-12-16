@@ -207,8 +207,13 @@ const SAME_TIME_DAYS = 7;
 const SAME_TIME_MIN_DAYS = 3;
 const DAY_MS = 86400000;
 
-// Enough non-overlapping checks to say anything: shared by every "beats the simple guess" rule
+// The rule every "beats the simple guess" check uses, here and on the Maintenance page (maintenance/outlook.js).
+// enoughChecks: enough separate checks to say anything. beatsGuess: the forecast's total miss must be at least
+// BEAT_MARGIN smaller than the guess's, so a near tie on a noisy history is not called a win (a tie is a loss).
+// BEAT_MARGIN is a fixed rule of this project for "clearly better", not a probability.
+const BEAT_MARGIN = 0.1;
 const enoughChecks = (n, needed = CHECK_MIN_STARTS) => n >= needed;
+const beatsGuess = (miss, guessMiss) => Number.isFinite(miss) && Number.isFinite(guessMiss) && miss < guessMiss * (1 - BEAT_MARGIN);
 
 // buckets: [{ t (ms), [key]: number|null }] oldest first, bucketMs apart with gaps where the PC slept.
 // steps: the horizon in buckets; windowMs: how much history the live forecast reads (the same here).
@@ -253,8 +258,8 @@ function replayCheck(buckets, key, steps, { bucketMs, windowMs, minStarts = CHEC
     }
     const out = { starts, needed: minStarts, errors: null, band: banded ? Math.round((100 * inBand) / banded) / 100 : null };
     if (!enoughChecks(starts, minStarts)) return { ...out, verdict: 'unchecked' };
-    // compared before rounding, so two close errors cannot tie or swap; a tie counts as a loss
-    const verdict = sums.forecast < Math.min(sums.last, sums.sameTime) ? 'beats' : 'loses';
+    // compared before rounding, so two close errors cannot tie or swap; it must win by BEAT_MARGIN
+    const verdict = beatsGuess(sums.forecast, Math.min(sums.last, sums.sameTime)) ? 'beats' : 'loses';
     const errors = { forecast: round1(sums.forecast / starts), last: round1(sums.last / starts), sameTime: round1(sums.sameTime / starts) };
     return { ...out, errors, verdict };
 }
@@ -297,6 +302,6 @@ function round1(n) { return Math.round(n * 10) / 10; }
 
 module.exports = {
     holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages,
-    unbrokenRun, replayCheck, keepIfChecked, pastRange, pastDailyRange, enoughChecks, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
+    unbrokenRun, replayCheck, keepIfChecked, pastRange, pastDailyRange, enoughChecks, beatsGuess, BEAT_MARGIN, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
 };
 // <Jun Kai end>
