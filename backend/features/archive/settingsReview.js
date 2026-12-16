@@ -17,7 +17,7 @@ const RUNS_DAYS = 35;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const TYPES = [
-    { key: 'feedback', label: 'Feedback', what: 'feedback' },
+    { key: 'feedback', label: 'Feedback', what: 'feedback', also: ' The Predicted panel on Maintenance and Diagnostics also has fewer days for its "Sign offs at this hour" line, which reads the last 30 days of feedback.' },
     { key: 'lostFound', label: 'Lost & found', what: 'lost and found reports' }
 ];
 
@@ -47,7 +47,7 @@ function keepWarnings(before, after) {
         if (was !== null && was <= days) continue;
         out.push({
             field: `${type.key}.keep`,
-            text: `${type.label} kept ${plural(days, 'day')}, then archived and deleted: each archive run takes ${type.what} older than ${plural(days, 'day')} out of the database (the archive file keeps them), so admin lists and charts then cover only about the last ${plural(days, 'day')}.`
+            text: `${type.label} kept ${plural(days, 'day')}, then archived and deleted: each archive run takes ${type.what} older than ${plural(days, 'day')} out of the database (the archive file keeps them), so admin lists and charts then cover only about the last ${plural(days, 'day')}.${type.also || ''}`
         });
     }
     return out;

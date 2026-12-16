@@ -50,10 +50,12 @@ test('a keep period under 30 days with delete on is warned about, per record typ
     assert.equal(warnings[0].field, 'feedback.keep');
     assert.match(warnings[0].text, /^Feedback kept 14 days, then archived and deleted/);
     assert.match(warnings[0].text, /the archive file keeps them/);
+    assert.match(warnings[0].text, /Predicted panel .* reads the last 30 days of feedback\.$/);
 
     const lost = ask(settings(), settings((s) => { s.lostFound.keep = { amount: 4, unit: 'weeks' }; }));
     assert.deepEqual(lost.map((w) => w.field), ['lostFound.keep']);
     assert.match(lost[0].text, /^Lost & found kept 28 days/);
+    assert.doesNotMatch(lost[0].text, /Predicted/, 'the panel reads feedback only');
 });
 
 test('no keep warning at 30 days and more, for export only, or for a type that is not archived', () => {
