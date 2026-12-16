@@ -363,6 +363,8 @@ CREATE TABLE `reliability_daily` (
   `watched_seconds` int unsigned DEFAULT NULL,
   `down_seconds` int unsigned DEFAULT NULL,
   `uptime_pct` decimal(6,3) DEFAULT NULL,
+  `closed_watched_seconds` int unsigned DEFAULT NULL,
+  `closed_down_seconds` int unsigned DEFAULT NULL,
   `path_checks` int unsigned DEFAULT NULL,
   `path_down` int unsigned DEFAULT NULL,
   `path_uptime_pct` decimal(6,3) DEFAULT NULL,
