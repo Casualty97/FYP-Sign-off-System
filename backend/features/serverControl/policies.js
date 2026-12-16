@@ -272,12 +272,16 @@ function validDate(text) {
 // Checks a policy from the admin page (merged over `previous` when editing). Returns { policy } or { error }.
 // The colours a policy can have on the calendar (Stop policies are always drawn grey); no colour = picked from the id
 const COLORS = ['blue', 'green', 'purple', 'orange', 'teal', 'rose', 'indigo', 'amber', 'cyan', 'brown'];
+// The only fields a policy has; anything else in the request is ignored
+const FIELDS = ['schedule_name', 'action', 'schedule_type', 'start_time', 'end_time', 'all_day', 'days_of_week', 'months',
+    'specific_date', 'is_active', 'color'];
 
 function normalize(input, previous = {}) {
     const merged = { ...previous };
-    for (const [key, value] of Object.entries(input || {})) {
-        if (['__proto__', 'constructor', 'prototype'].includes(key)) continue; // never a field of a policy
-        if (value !== undefined && value !== null) merged[key] = value; // a missing or null field keeps its saved value
+    const given = input || {};
+    for (const field of FIELDS) {
+        const value = Object.prototype.hasOwnProperty.call(given, field) ? given[field] : undefined;
+        if (value !== undefined && value !== null) merged[field] = value; // a missing or null field keeps its saved value
     }
     if (typeof merged.schedule_name !== 'string') return { error: 'Give the policy a name' };
     for (const flag of ['is_active', 'all_day']) {
