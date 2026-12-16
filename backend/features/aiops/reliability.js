@@ -35,8 +35,9 @@
 // its sources has started to be pruned. retentionDays can have been lower before, so a stored day that now has fewer
 // rounds than it was stored with, and a stored episode that starts before the oldest kept round, stay as stored.
 // A part of a new day whose source is already gone is stored as NULL. The one
-// exception: when the false alarm mark of an episode changes, the episode counts of its stored day are worked out
-// again while the day's incidents are all kept, and its health and path numbers stay as stored. A frozen day stored
+// exception: when an episode measured again differs from its stored row in anything its day counts (the false alarm
+// mark, fault or warning, the detect or recover time, for example a late resolve), the episode counts of its stored
+// day are worked out again while the day's incidents are all kept, and its health and path numbers stay as stored. A frozen day stored
 // by older rules is never counted again, so its numbers all come from one version.
 // <Jun Kai start>
 const settings = require('./settings');
@@ -368,11 +369,14 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, snaps = []
             episodes.push(episodeRow(incident, ep, segments));
         }
     }
-    // the days of the episodes whose false alarm mark is not what was stored (a verdict set or taken back since)
+    // the days of the episodes whose counted parts are not what was stored: a verdict set or taken back since, or a
+    // resolve or detect time that came after the day was stored
+    const counted = (e) => [e.false_alarm, e.fault, e.detect_seconds, e.recover_seconds]
+        .map((v) => (v === null || v === undefined ? null : Number(v))).join('|');
     const marked = new Set();
     for (const e of episodes) {
         const before = byEvent.get(e.event_id);
-        if (before && Number(before.false_alarm) !== e.false_alarm) marked.add(e.day);
+        if (before && counted(before) !== counted(e)) marked.add(e.day);
         byEvent.set(e.event_id, e);
     }
     const allEpisodes = [...byEvent.values()].map((e) => ({ ...e, day: e.day instanceof Date ? dayOf(e.day.getTime()) : String(e.day).slice(0, 10) }));
@@ -380,8 +384,8 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, snaps = []
     const worked = daysToWork(nowMs, keep, storedDays)
         .filter(({ day }) => !storedRounds.has(day) || (roundsPerDay.get(day) || 0) >= Number(storedRounds.get(day)));
 
-    // a frozen day keeps its stored health and path numbers, but its episode counts are worked out again when a
-    // false alarm mark changed, as long as all of the day's incidents are still kept and it was stored by these rules
+    // a frozen day keeps its stored health and path numbers, but its episode counts are worked out again when one of
+    // its episodes changed in a counted part, as long as all of the day's incidents are still kept and it was stored by these rules
     const incidentCut = nowMs - keep.incidentDays * DAY_MS;
     const recount = [...marked].sort()
         .filter((day) => storedDays.has(day) && !worked.some((w) => w.day === day) && dayStart(day) >= incidentCut

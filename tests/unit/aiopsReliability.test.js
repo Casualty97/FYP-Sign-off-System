@@ -181,6 +181,32 @@ test('a frozen day is counted again when a verdict of one of its episodes change
     assert.deepEqual(old.recount, [], 'the incidents of the day are being pruned, so the day stays as stored');
 });
 
+test('a frozen day is counted again when one of its episodes resolved after the day was stored', () => {
+    const nowMs = Date.parse('2026-12-20T10:00:00Z');
+    const day = '2026-12-05';
+    const open = 4 * 24 * 60 + 60;
+    const incident = { id: 1, fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', severity: 'critical', evidence: '{}', verdict: null };
+    const opened = { id: 1, incident_id: 1, at: at(open), type: 'opened', detail: '{}' };
+    const resolved = { id: 2, incident_id: 1, at: at(open + 30), type: 'resolved', detail: '{"auto":true}' };
+    // stored while the episode was still open: no resolve time and no recover time
+    const saved = [{ event_id: 1, incident_id: 1, day, rules_version: rel.RULES_VERSION, detector: 'services', kind: 'down', severity: 'critical',
+        fault: 1, past: 0, false_alarm: 0, started_at: null, opened_at: at(open), resolved_at: null, detect_seconds: null, recover_seconds: null }];
+    const pass = (events, stored = saved) => rel.compute({ nowMs, keep, healthRows: roundsRows(open - 60, open + 120), incidents: [incident], events,
+        paths: [], saved: stored, storedDays: new Set([day]) });
+    const still = pass([opened]);
+    assert.equal(still.days.some((d) => d.day === day), false, 'the path checks of the day are pruned, so the day is frozen');
+    assert.deepEqual(still.recount, [], 'still open: nothing counted changed');
+    const late = pass([opened, resolved]);
+    assert.equal(late.episodes.find((e) => e.event_id === 1).recover_seconds, 1800);
+    assert.equal(late.days.some((d) => d.day === day), false, 'the health and path parts of the frozen day stay as stored');
+    assert.equal(late.recount.length, 1, 'the late resolve is counted on its frozen day');
+    const row = late.recount[0];
+    assert.deepEqual([row.day, row.faults_opened, row.recover_n, row.recover_sum_seconds, row.recover_max_seconds], [day, 1, 1, 1800, 1800]);
+    // the row as the database gives it back (numbers as strings) is the same episode, so it is not counted again
+    const back = [{ ...saved[0], resolved_at: at(open + 30), recover_seconds: '1800', fault: '1', false_alarm: '0' }];
+    assert.deepEqual(pass([opened, resolved], back).recount, [], 'stored the same: no recount');
+});
+
 const dayMin = (day) => (Date.parse(`${day}T00:00:00Z`) - T0) / MIN;
 
 test('after retentionDays was raised, a stored day and a stored episode whose rounds are gone stay as stored', () => {
