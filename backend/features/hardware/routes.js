@@ -83,7 +83,16 @@ async function stepForecast(horizonHours) {
         cpu: stamp(forecast.holtForecast(history.map((p) => p.cpu), steps)),
         memory: stamp(forecast.holtForecast(history.map((p) => p.memory), steps)),
         gpu: stamp(forecast.holtForecast(history.map((p) => p.gpu), steps)),
-        disk: forecast.diskForecast(diskPoints, diskTotal)
+        ...diskPart(diskPoints, diskTotal)
+    };
+}
+
+// the disk full date only once the readings span DISK_READY_DAYS; until then diskWait says how far along they are
+function diskPart(points, totalGb) {
+    const fit = forecast.diskForecast(points, totalGb);
+    return {
+        disk: forecast.diskReady(fit) ? fit : null,
+        diskWait: { readyDays: forecast.DISK_READY_DAYS, recordedDays: fit ? fit.spanDays : 0 }
     };
 }
 
@@ -109,7 +118,7 @@ async function dailyForecast(current) {
         cpu: stamp(forecast.dailyForecast(daily.map((p) => p.cpu), days)),
         memory: stamp(forecast.dailyForecast(daily.map((p) => p.memory), days)),
         gpu: stamp(forecast.dailyForecast(daily.map((p) => p.gpu), days)),
-        disk: forecast.diskForecast(diskPoints, diskTotal)
+        ...diskPart(diskPoints, diskTotal)
     };
     longCache = { key, at: Date.now(), value };
     return value;

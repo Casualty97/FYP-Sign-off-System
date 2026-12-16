@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// The disk prediction on the Maintenance page: when the disk will be full, and the range it most likely falls in.
+// The disk prediction on the Maintenance page: when the disk will be full, and a rough range around it (not a probability).
 // It starts from the same hourly points as the Hardware page's disk forecast (hardware/diskPoints.js), so the middle
 // value is the same number as "Disk full in" there while that page looks up to 48 hours ahead (its daily forecast
 // further ahead uses daily averages). The range comes from one average a day and how far those spread around the
@@ -10,8 +10,8 @@ const forecast = require('../hardware/forecast');
 const { hourlyDisk } = require('../hardware/diskPoints');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// a prediction needs 6 days of readings and looks 14 days ahead
-const READY_DAYS = 6;
+// a prediction needs 6 days of readings (the same wait as the Hardware page and the dashboard) and looks 14 days ahead
+const READY_DAYS = forecast.DISK_READY_DAYS;
 const AHEAD_DAYS = 14;
 // t values for a range that holds 8 in 10 likely growth rates, by degrees of freedom (days - 2); 1.282 past 30
 const T80 = [NaN, 3.078, 1.886, 1.638, 1.533, 1.476, 1.44, 1.415, 1.397, 1.383, 1.372, 1.363, 1.356, 1.35, 1.345, 1.341,
@@ -68,7 +68,7 @@ function diskOutlook(points, totalGb) {
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
     const span = list.length >= 2 ? (list[list.length - 1].t - list[0].t) / DAY_MS : 0;
     const base = { readyDays: READY_DAYS, aheadDays: AHEAD_DAYS, spanDays: round1(span), totalGb: total };
-    if (!total || span < READY_DAYS) return { ...base, state: 'learning', recorded: total ? Math.floor(span) : 0 };
+    if (!total || round1(span) < READY_DAYS) return { ...base, state: 'learning', recorded: total ? Math.floor(span) : 0 };
     const fit = forecast.diskForecast(list, total);
     if (!fit) return { ...base, state: 'learning', recorded: 0 };
     const free = Math.max(0, total - fit.lastUsedGb);

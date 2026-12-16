@@ -21,6 +21,12 @@ const DAMPING = dampingFor(24);
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+// A disk full date needs readings that span this many days, on every page that shows one (Hardware, the dashboard,
+// Maintenance) and in the disk detector. A shorter run is mostly one day's ups and downs (logs written by day and
+// cleared at night), so a straight line through it can give "full in 3 days" on a disk that is not filling up.
+const DISK_READY_DAYS = 6;
+const diskReady = (fit) => Boolean(fit && fit.spanDays >= DISK_READY_DAYS);
+
 // One pass of Holt's damped method. Returns the final level and trend plus the one-step-ahead error.
 function holt(values, alpha, beta, phi = DAMPING) {
     let level = values[0];
@@ -169,5 +175,5 @@ function horizonCheck({ horizonHours, historyHours, retentionDays, keptForGood =
 
 function round1(n) { return Math.round(n * 10) / 10; }
 
-module.exports = { holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages };
+module.exports = { holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages };
 // <Jun Kai end>

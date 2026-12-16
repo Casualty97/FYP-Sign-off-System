@@ -110,6 +110,12 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
   fast it grows. The rough guide note and the method line sit under the graph in this mode only.
 - While a forecast is not ready (up to 2 days ahead it needs an hour of samples without a break; further ahead it needs 6
   days with samples; the boundary was 7 days until 18 Nov 2026) the graph still runs to the end of the length picked and says why in the empty space after "now".
+- The disk full date (16 Dec 2026) waits until the disk readings span 6 days (forecast.DISK_READY_DAYS), at every
+  forecast length. A shorter run is mostly one day's ups and downs (logs written by day and cleared at night), so a
+  straight line through it could say "full in 3 days" on a disk that is not filling up. Until then `/series` sends
+  `forecast.disk` as null and `forecast.diskWait` ({ readyDays, recordedDays }), and the page and the dashboard's Disk
+  forecast card say "Needs 4 more days of disk readings (2 of 6 recorded)". The Maintenance page and the "Disk filling
+  up" detector use the same 6 days, so no page gives a date while another still waits.
 - The page asks for `GET /series?range=<half the length in hours>&horizon=<hours>`. `horizon` (1 to 8760) is new; when
   it is left out the saved `forecastHours` is used, which is how the first visit picks up the length saved before. The
   page sends the length in Past mode too, because the part cards keep their short forecast line ("36% in 24 hours").
