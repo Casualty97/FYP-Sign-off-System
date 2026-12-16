@@ -113,8 +113,10 @@ const maintenanceInvestigation = (() => {
         const out = { state: inv.state, lead: '', findings: [], preliminary: [], conflicting: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
         if (inv.falseAlarm) out.notes.push('An admin marked this incident as a false alarm, so it is not one of the incidents counted.');
         else if (!inv.inHistory) out.notes.push('This incident opened before the stored history began, so it is not one of the incidents counted.');
-        else if (Number.isFinite(inv.at) && Number.isFinite(ctx.openedAt) && Math.abs(inv.at - ctx.openedAt) > 60000) {
-            out.notes.push('This incident is part of a run of incidents of the same kind that started at ' + clock(inv.at) + '. The checks look at the half hour before that start.');
+        else if (Number.isFinite(inv.at) && inv.inRun) {
+            out.notes.push('This incident is part of a run of incidents of the same kind that started at ' + clock(inv.at) + (inv.fromOnset ? ', when the first failing check was seen' : '') + '. The checks look at the half hour before that start.');
+        } else if (Number.isFinite(inv.at) && inv.fromOnset) {
+            out.notes.push('The first failing check was at ' + clock(inv.at) + ', before this incident opened. The checks look at the half hour before that check, so they leave out the minutes when the fault was already there.');
         }
         const leftOut = Number(inv.leftOut) || 0;
         if (leftOut) out.notes.push(plural(leftOut, 'incident') + ' of this kind that an admin marked as a false alarm ' + (leftOut === 1 ? 'is' : 'are') + ' left out of the counts.');
