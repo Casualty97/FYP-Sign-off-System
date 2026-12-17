@@ -80,7 +80,7 @@ test('switching detection back on gives no warning', () => {
 test('detector, fix and advisor changes are listed by name', () => {
     const d = settings.DETECTORS[0];
     const fixKey = Object.keys(before().fixes)[0];
-    const { changes } = review(before(), after({ detectors: { [d.key]: { sensitivity: 5 } }, fixes: { [fixKey]: 'auto' }, advisor: { enabled: false } }));
+    const { changes } = review(before(), after({ detectors: { [d.key]: { sensitivity: 5 } }, fixes: { [fixKey]: 'auto' }, advisor: { enabled: true } }));
     assert.deepEqual(fields(changes).sort(), ['advisor.enabled', `detectors.${d.key}.sensitivity`, `fixes.${fixKey}`].sort());
     const level = changes.find((c) => c.field === `detectors.${d.key}.sensitivity`);
     assert.equal(level.label, `${d.label} level`);

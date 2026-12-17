@@ -398,4 +398,68 @@ test('the advisor asks for the history of each incident and still answers when i
     assert.deepEqual([advice[0].detail.source, advice[0].detail.historyChecked], ['llm', undefined], 'advice without the history check');
     assert.match(warned[0], /history for incident \d+ could not be read: table missing/);
 });
+test('the adviser counts as off unless its switch is saved as exactly true', async () => {
+    const aiopsSettings = require('../../backend/features/aiops/settings');
+    assert.equal(aiopsSettings.DEFAULTS.advisor.enabled, false, 'a fresh install starts with the adviser off');
+    for (const stored of [{}, { advisor: {} }, { advisor: { enabled: 'true' } }, { advisor: { enabled: 1 } }, { advisor: null }]) {
+        assert.equal(aiopsSettings.repair(stored).advisor.enabled, false, JSON.stringify(stored));
+    }
+    assert.equal(aiopsSettings.repair({ advisor: { enabled: true } }).advisor.enabled, true, 'a saved true stays on');
+    for (const s of [{ enabled: true }, { enabled: true, advisor: { model: 'qwen2.5:3b' } }, { enabled: true, advisor: { enabled: 'yes' } }]) {
+        const store = memoryStore();
+        let asked = 0;
+        const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask: async () => { asked++; return GOOD; } });
+        assert.equal(a.getStatus().mayAsk, false, JSON.stringify(s));
+        const id = await openIncident(store);
+        a.request(id);
+        await idle(a);
+        const advice = (await store.events(id)).filter((e) => e.type === 'advice');
+        assert.deepEqual([asked, advice[0].detail.source, advice[0].detail.advisorOff], [0, 'rules', true], JSON.stringify(s));
+    }
+});
+
+test('AI switched off while the model answers stops the running question, not only its answer', async () => {
+    const store = memoryStore();
+    const s = { enabled: true, all: true, advisor: { enabled: true, model: 'qwen2.5:3b' } };
+    let seen = null;
+    // a model that never answers by itself: only the stop signal ends the question
+    const ask = ({ signal }) => new Promise((resolve, reject) => {
+        seen = signal;
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask, aiAllOn: () => s.all, watchMs: 5 });
+    const id = await openIncident(store);
+    a.request(id);
+    for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setImmediate(r));
+    assert.ok(seen, 'the question reached the model');
+    assert.equal(seen.aborted, false, 'nothing stops it while AI stays on');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(seen.aborted, false, 'still running after several checks while AI is on');
+    s.all = false;
+    for (let i = 0; i < 200 && !seen.aborted; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(seen.aborted, true, 'the running question was stopped');
+    await idle(a);
+    const advice = (await store.events(id)).filter((e) => e.type === 'advice');
+    assert.deepEqual([advice.length, advice[0].detail.source, advice[0].detail.offDuring, advice[0].detail.fallbackReason], [1, 'rules', true, advisor.OFF_DURING]);
+});
+
+test('askOllama gives up as soon as its stop signal fires and says AI was switched off, not that time ran out', async () => {
+    const stop = new AbortController();
+    let fetched = false;
+    const fetchImpl = (url, { signal }) => new Promise((resolve, reject) => {
+        fetched = true;
+        const fail = () => { const e = new Error('The operation was aborted'); e.name = 'AbortError'; reject(e); };
+        // like fetch: a signal that already fired rejects at once
+        if (signal.aborted) fail();
+        else signal.addEventListener('abort', fail, { once: true });
+    });
+    const pending = advisor.askOllama({ url: 'http://127.0.0.1:1', model: 'm', prompt: { system: 's', user: 'u' }, fetchImpl, signal: stop.signal });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fetched, true);
+    stop.abort();
+    await assert.rejects(pending, { message: advisor.OFF_DURING });
+    const already = new AbortController();
+    already.abort();
+    await assert.rejects(advisor.askOllama({ url: 'http://127.0.0.1:1', model: 'm', prompt: { system: 's', user: 'u' }, fetchImpl, signal: already.signal }), { message: advisor.OFF_DURING });
+});
 // <Jun Kai end>

@@ -199,4 +199,18 @@ test('with the pledge check off, a pledge gets word rules only and nothing is se
         if (saved.key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = saved.key;
     }
 });
+test('an incident settings file without a saved true keeps the adviser off, even with every other AI switch on', () => {
+    for (const start of [{ localAi: true, advisor: { model: 'qwen2.5:3b' } }, { localAi: true }, { localAi: true, advisor: { enabled: 'true' } }]) {
+        const t = setup(start);
+        try {
+            fs.writeFileSync(t.file, JSON.stringify({ all: true, reportModels: true, pledgeCheck: true, translate: true }));
+            assert.equal(t.store.saved().incidentAdvisor, false, JSON.stringify(start));
+            assert.equal(t.store.on('incidentAdvisor'), false, JSON.stringify(start));
+            assert.equal(t.store.on('reportModels'), true, 'the other switches still work');
+        } finally {
+            t.done();
+        }
+    }
+});
+
 // <Jun Kai end>
