@@ -32,6 +32,10 @@ test('a model that answers: one word per comment, with the time limit passed to 
     // a small model (phi3) answers first and then keeps writing; the first word is its answer
     assert.equal(fm.wordOf('Positive\n\nInstruction: Much more difficult, not neutral or negative'), 'positive');
     // an answer that is not exactly one of the words is not readable, so it is never counted as neutral
+    // a reply that repeats the choices or hedges right after the first word is not an answer
+    for (const reply of ['positive or negative', 'Positive, negative, or neutral', 'Neutral - not positive', 'Negative, no positive']) {
+        assert.equal(fm.wordOf(reply), null, reply);
+    }
     for (const reply of ['not sure', undefined, '', 'either positive or negative', 'not positive', 'Neither positive nor negative', 'positively', 'mixed']) {
         assert.equal(fm.wordOf(reply), null, String(reply));
     }
