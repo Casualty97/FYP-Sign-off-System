@@ -13,32 +13,49 @@ const fm = require('../../backend/features/admin/feedbackModels');
 const items = (...texts) => texts.map((text) => ({ text, normalizedText: text.toLowerCase() }));
 const httpError = (props) => Object.assign(new Error(props.message || 'request failed'), props);
 
-test('a model that answers: one word per comment, with the time limit passed to the call', async () => {
+test('a model that answers: a structured answer per comment, asked with the JSON schema and the time limit', async () => {
     const calls = [];
     const post = async (url, body, options) => {
         calls.push({ url, body, options });
-        return { data: { response: ' Positive.' } };
+        return { data: { response: '{"sentiment": "positive"}', done: true, done_reason: 'stop' } };
     };
     const word = await fm.askOllama({ name: 'Qwen AI', model: 'qwen2.5:3b', text: 'great day', url: 'http://x', post });
     assert.equal(word, 'positive');
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, 'http://x/api/generate');
     assert.equal(calls[0].body.model, 'qwen2.5:3b');
+    assert.equal(calls[0].body.stream, false);
     assert.equal(calls[0].options.timeout, fm.TIMEOUT_MS);
     assert.ok(fm.TIMEOUT_MS > 0 && fm.TIMEOUT_MS <= 120 * 1000);
-    assert.equal(fm.wordOf('NEGATIVE'), 'negative');
-    assert.equal(fm.wordOf('"Neutral"'), 'neutral');
-    assert.equal(fm.wordOf('Sentiment: positive'), 'positive');
-    // a small model (phi3) answers first and then keeps writing; the first word is its answer
-    assert.equal(fm.wordOf('Positive\n\nInstruction: Much more difficult, not neutral or negative'), 'positive');
-    // an answer that is not exactly one of the words is not readable, so it is never counted as neutral
-    // a reply that repeats the choices or hedges right after the first word is not an answer
-    for (const reply of ['positive or negative', 'Positive, negative, or neutral', 'Neutral - not positive', 'Negative, no positive']) {
-        assert.equal(fm.wordOf(reply), null, reply);
+    // the reply is held to the schema by Ollama: one field, one of the three words, and the same answer every time
+    assert.deepEqual(calls[0].body.format, {
+        type: 'object',
+        properties: { sentiment: { type: 'string', enum: ['positive', 'negative', 'neutral'] } },
+        required: ['sentiment']
+    });
+    assert.equal(calls[0].body.options.temperature, 0);
+    assert.match(calls[0].body.prompt, /Text: "great day"/);
+});
+
+test('a structured answer is read strictly: only {"sentiment": one of the three words}, whole and finished', () => {
+    assert.equal(fm.readAnswer({ response: '{"sentiment":"negative"}', done: true }), 'negative');
+    assert.equal(fm.readAnswer({ response: ' {"sentiment": "neutral"}\n' }), 'neutral');
+    // the free text reply from the review that the old first word rule read as positive
+    assert.equal(fm.readAnswer({ response: 'Positive in some respects but overall negative', done: true }), null);
+    const notAnswers = [
+        ' Positive.', 'positive', '"positive"', '["positive"]', '{}', 'null', '', undefined,
+        '{"sentiment":"Positive"}', '{"sentiment":"mixed"}', '{"sentiment":""}', '{"sentiment":null}',
+        '{"sentiment":["positive"]}', '{"sentiment":"positive","reason":"friendly staff"}', '{"label":"positive"}',
+        '{"sentiment":"positive"', '{"sentiment":"positive"} and overall negative'
+    ];
+    for (const response of notAnswers) {
+        assert.equal(fm.readAnswer({ response, done: true }), null, String(response));
     }
-    for (const reply of ['not sure', undefined, '', 'either positive or negative', 'not positive', 'Neither positive nor negative', 'positively', 'mixed']) {
-        assert.equal(fm.wordOf(reply), null, String(reply));
-    }
+    // a reply that was cut short is not an answer, even when what arrived looks like one
+    assert.equal(fm.readAnswer({ response: '{"sentiment":"positive"}', done: false }), null);
+    assert.equal(fm.readAnswer({ response: '{"sentiment":"positive"}', done: true, done_reason: 'length' }), null);
+    assert.equal(fm.readAnswer(undefined), null);
+    assert.equal(fm.wordOf, undefined, 'the old free text reader is gone');
 });
 
 test('Ollama not running, too slow or without the model: an error that names the model, never "neutral"', async () => {
@@ -89,7 +106,7 @@ test('the first failed call stops the run: no more calls, the answers so far are
 });
 
 test('a model answer that is not one of the three words stops the run and is never counted or cached as neutral', async () => {
-    const replies = { a: 'Positive.', b: 'I think it is not positive', c: 'neutral' };
+    const replies = { a: '{"sentiment":"positive"}', b: 'Positive in some respects but overall negative', c: '{"sentiment":"neutral"}' };
     const post = async (url, body) => ({ data: { response: replies[body.prompt.match(/Text: "(.)"/)[1]] } });
     const classify = (text) => fm.askOllama({ name: 'Qwen AI', model: 'qwen2.5:3b', text, url: 'http://x', post });
     await assert.rejects(classify('b'), { name: 'ModelUnreadable', message: /Qwen AI did not answer with one of the words/ });
@@ -109,6 +126,15 @@ test('cached answers are used without asking the model, and only new answers are
     assert.deepEqual(run.fresh, [{ text: 'b', sentiment: 'neutral' }]);
     assert.equal(run.failure, undefined);
     assert.equal(run.switchedOff, undefined);
+
+    // a cached answer that is not one of the three words is asked again, and an engine answer that is not one stops the run
+    asked.length = 0;
+    const odd = await fm.analyseAll({ items: items('a'), cached: new Map([['a', { sentiment: 'mixed' }]]), classify });
+    assert.deepEqual(asked, ['a']);
+    assert.equal(odd.byText.get('a'), 'neutral');
+    const bad = await fm.analyseAll({ items: items('a'), classify: async () => undefined });
+    assert.match(bad.failure, /not positive, negative or neutral/);
+    assert.deepEqual(bad.fresh, []);
 });
 
 test('model modes switched off during a run: the answer that comes back after it is dropped and nothing more is asked', async () => {
