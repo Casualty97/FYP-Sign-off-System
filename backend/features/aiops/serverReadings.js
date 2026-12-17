@@ -26,7 +26,7 @@ const FILE_NAME = /^(admin|kiosk)-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 const state = {
     timer: null, server: null, dir: DIR, poolsOf: () => [], loop: null, lastCpu: null, lastAt: 0, lastMono: 0, started: null,
-    pools: [], watched: new WeakSet(), queued: {}, lastPrune: 0, lines: 0, lastError: null, warned: false, afterReset: 0, resets: 0
+    pools: [], watched: new WeakSet(), queued: {}, lastPrune: 0, lines: 0, lastError: null, warned: false, afterReset: 0, resets: 0, every: EVERY_MS, lastTimer: 0
 };
 
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -114,6 +114,21 @@ function afterReset(from, run = state.resets) {
     }, 2 * STEP_MS).unref();
 }
 
+// the timer's own call: the reading waits for the end of this turn of the loop. A block that ends just as the reading is
+// due can let the reading's timer run before the monitor's held back sample (another timer due then is enough), and the
+// reset would drop that sample (measured: a 450 ms block read 12 to 19 ms). By the end of the turn the monitor has
+// recorded it. How late this timer ran, and how long the rest of its turn took, are time the server was held up too, so
+// both go into the reading as well; both can only read short.
+function onTimer() {
+    const ran = performance.now();
+    const late = ran - state.lastTimer - state.every;
+    state.lastTimer = ran;
+    setImmediate(() => {
+        state.afterReset = Math.max(state.afterReset, late, performance.now() - ran);
+        tick();
+    });
+}
+
 // one reading; returns the line once it is written (the unit tests wait for it, the timer does not)
 async function tick() {
     const now = Date.now();
@@ -171,7 +186,7 @@ async function tick() {
 
 // server: 'admin' or 'kiosk'; pools: a function giving [name, pool] pairs; onNewPool: core/db.js onNewPool, which
 // reports each pool as it is made. The timer never keeps the process alive.
-function start({ server, pools, onNewPool, dir = DIR } = {}) {
+function start({ server, pools, onNewPool, dir = DIR, every = EVERY_MS } = {}) {
     if (state.timer || !SERVERS.includes(server)) return false;
     state.server = server;
     state.dir = dir;
@@ -187,7 +202,9 @@ function start({ server, pools, onNewPool, dir = DIR } = {}) {
     state.lastMono = performance.now();
     try { watchPools(state.poolsOf(), -Infinity); } catch { /* found again at the next reading */ }
     if (typeof onNewPool === 'function') onNewPool((name, pool) => watchPools([[name, pool]], -Infinity));
-    state.timer = setInterval(tick, EVERY_MS);
+    state.every = every; // only the unit tests read more often
+    state.lastTimer = performance.now();
+    state.timer = setInterval(onTimer, every);
     state.timer.unref();
     return true;
 }

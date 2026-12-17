@@ -69,6 +69,58 @@ test('a block that starts right after a reading still reaches the next reading',
     }
 });
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const busy = (ms) => { const from = performance.now(); while (performance.now() - from < ms) { /* the block */ } };
+
+test('a block that ends just as a reading is due, with another timer due then too, still reaches that reading', async () => {
+    // the other timer lets the reading's timer run before the monitor's held back sample; the reading waits for the
+    // end of that turn of the loop, when the monitor has recorded the block (taken straight away it read about 15 ms)
+    const dir = tempDir();
+    try {
+        readings.start({ server: 'admin', pools: () => [], dir, every: 400 });
+        await sleep(200);
+        setTimeout(() => {}, 0);
+        setImmediate(() => busy(450));
+        await sleep(700);
+        const file = path.join(dir, fs.readdirSync(dir)[0]);
+        const first = JSON.parse(fs.readFileSync(file, 'utf8').split('\n')[0]);
+        assert.ok(first.loopMaxMs >= 300 && first.loopMaxMs <= 500, `loopMaxMs ${first.loopMaxMs}`);
+    } finally {
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a check left over from an older reading adds nothing to a newer one, and the checks go on until the monitor has a sample', async () => {
+    const dir = tempDir();
+    let real;
+    try {
+        readings.start({ server: 'admin', pools: () => [], dir });
+        await sleep(100);
+        // a block between two readings taken back to back: the first reading's check runs late, after the second reset
+        const first = readings.tick();
+        busy(300);
+        const second = readings.tick();
+        await Promise.all([first, second]);
+        await sleep(100);
+        const third = await readings.tick();
+        assert.ok(third.loopMaxMs !== null && third.loopMaxMs < 100, `loopMaxMs ${third.loopMaxMs}`);
+        // a monitor with no sample yet: a block that starts after the first check is still caught by a later one
+        real = readings._state.loop;
+        readings._state.loop = { count: 0, max: 0, percentile: () => 0, reset() {}, disable() {} };
+        await readings.tick();
+        await sleep(60);
+        busy(200);
+        await sleep(50);
+        const line = await readings.tick();
+        assert.ok(line.loopMaxMs >= 150 && line.loopMaxMs <= 250, `loopMaxMs ${line.loopMaxMs}`);
+    } finally {
+        if (real) readings._state.loop = real;
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('a real reading from this process is written to its day file and read back', async () => {
     const dir = tempDir();
     const linesBefore = readings.status().lines;
