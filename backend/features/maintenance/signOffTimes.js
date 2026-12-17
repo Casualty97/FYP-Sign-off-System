@@ -14,10 +14,11 @@ const MIN_TIMED = 3;                 // fewer timed sign offs than this in the s
 const CACHE_MS = 10 * 60 * 1000;     // the usual times before a stretch do not change, so one read is kept this long
 const CACHE_MAX = 20;
 const CAUSES = ['gate', 'queue', 'save', 'reply', 'hidden'];
+const TAIL_CHANCE = 0.05;            // more sign offs over the usual 9 in 10 time than 1 usual stretch in 20 would have
 
 const all = (sql, params) => new Promise((resolve, reject) => require('../../core/db').all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 // archive runs that overlap the stretch; a run with no end counts only while its state says it is still going
-const ARCHIVES_SQL = `SELECT UNIX_TIMESTAMP(started_at) * 1000 AS s, UNIX_TIMESTAMP(finished_at) * 1000 AS f, status FROM visitor_archives
+const ARCHIVES_SQL = `SELECT UNIX_TIMESTAMP(started_at) * 1000 AS s, UNIX_TIMESTAMP(finished_at) * 1000 AS f, status, delete_records FROM visitor_archives
     WHERE started_at <= ? AND started_at >= ? AND (finished_at >= ? OR (finished_at IS NULL AND status IN ('running', 'deleting', 'cleaning')))
     ORDER BY started_at LIMIT 20`;
 const readArchives = (from, to) => all(ARCHIVES_SQL, [new Date(to), new Date(from - 24 * 3600 * 1000), new Date(from)]);
@@ -37,7 +38,7 @@ const forget = () => kept.clear();
 // The middle time of one step for the sign offs in the stretch (the same nearest rank median as the usual times)
 function middleOf(rows, key) {
     const times = rows.map((r) => usual.wholeMs(usual.STEPS[key].take(r))).filter((ms) => ms !== null).sort((a, b) => a - b);
-    return { n: times.length, median: times.length ? usual.percentile(times, 0.5) : null };
+    return { n: times.length, median: times.length ? usual.percentile(times, 0.5) : null, times };
 }
 
 // one step against its usual time: 'none' (too few timed here), 'few' (the usual time is not known yet), 'slow' or
@@ -47,7 +48,25 @@ function judge(here, step, min = usual.MIN_TIMES) {
     const known = step && step.n >= min && Number.isFinite(step.median) && Number.isFinite(step.p90);
     if (!known) return { state: 'few', n: here.n, usualN: step ? step.n : 0 };
     const diff = here.median - step.median;
-    return { state: here.median > step.p90 && diff >= (Number.isFinite(step.floor) ? step.floor : 0) ? 'slow' : 'usual', n: here.n, ms: here.median, median: step.median, p90: step.p90 };
+    const out = { state: here.median > step.p90 && diff >= (Number.isFinite(step.floor) ? step.floor : 0) ? 'slow' : 'usual', n: here.n, ms: here.median, median: step.median, p90: step.p90 };
+    // a usual middle time can hide a slow tail: count the sign offs over the usual 9 in 10 time
+    if (out.state === 'usual' && Array.isArray(here.times)) {
+        out.over = here.times.filter((ms) => ms > step.p90).length;
+        out.tail = out.over > 0 && overChance(out.over, here.n) < TAIL_CHANCE;
+    }
+    return out;
+}
+
+// The chance that at least `over` of n usual sign offs take longer than the usual 9 in 10 time (at most 1 in 10 each,
+// so this is the binomial tail with p = 0.1). Worked out in logs so a long stretch does not round to zero.
+function overChance(over, n) {
+    let log = n * Math.log(0.9);
+    let sum = over === 0 ? Math.exp(log) : 0;
+    for (let k = 1; k <= n; k += 1) {
+        log += Math.log((n - k + 1) / k) + Math.log(1 / 9);
+        if (k >= over) sum += Math.exp(log);
+    }
+    return Math.min(1, sum);
 }
 
 const signOffs = (n) => (n === 1 ? '1 timed sign off' : n + ' timed sign offs');
@@ -55,6 +74,17 @@ const took = (j) => 'took a middle time of ' + j.ms + ' ms, usually ' + j.median
 const notJudged = (j) => (j.state === 'none'
     ? 'Only ' + signOffs(j.n) + ' in this stretch, and at least ' + MIN_TIMED + ' are needed to judge this step.'
     : 'The usual time is not known yet: ' + (j.usualN || 0) + ' earlier sign offs were timed in the 30 days before, and ' + usual.MIN_TIMES + ' are needed.');
+// A step whose middle time was usual. Ruled out, unless more of its sign offs were over the usual 9 in 10 time than
+// chance would give: then the cause is only weakened, because some sign offs may still have been held there.
+function usualStep(add, cause, claim, name, j) {
+    const over = j.over ? ' ' + j.over + ' of them took longer than the usual 9 in 10 time.' : '';
+    if (j.tail) {
+        add(cause, claim, 'weakened', name + ' ' + took(j) + ', for the ' + signOffs(j.n) + ' in this stretch, but ' + j.over + ' of them took longer than the usual 9 in 10 time. Fewer than 1 usual stretch in 20 has that many, so some sign offs may still have been held here.');
+    } else {
+        add(cause, claim, 'ruled-out', name + ' ' + took(j) + ', for the ' + signOffs(j.n) + ' in this stretch.' + over);
+    }
+}
+const deletes = (run) => Number(run.delete_records) !== 0;
 const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Singapore' });
 
 // The fixed table. steps: the judged steps; archives: the overlapping runs or null when they could not be read;
@@ -66,30 +96,35 @@ function table({ steps, archives, health, rows }) {
 
     const archiveClaim = 'An archive delete held the saves at the save gate';
     if (gate.state === 'none' || gate.state === 'few') add('gate', archiveClaim, 'not-checked', notJudged(gate));
-    else if (gate.state === 'usual') add('gate', archiveClaim, 'ruled-out', 'The save gate ' + took(gate) + ', for the ' + signOffs(gate.n) + ' in this stretch.');
+    else if (gate.state === 'usual') usualStep(add, 'gate', archiveClaim, 'The save gate', gate);
     else if (archives === null) add('gate', archiveClaim, 'not-checked', 'The save gate ' + took(gate) + ', but the archive runs could not be read, so it is not known whether one was deleting.');
-    else if (archives.length) {
-        const run = archives[0];
-        add('gate', archiveClaim, 'supported', 'The save gate ' + took(gate) + ', and an archive run was going from ' + clock(run.s) + (Number.isFinite(run.f) ? ' to ' + clock(run.f) : ' and had not finished') + '.');
+    else if (archives.some(deletes)) {
+        // a run keeps no time for the start of its delete step, so only the run itself is known to overlap the stretch
+        const run = archives.find(deletes);
+        add('gate', archiveClaim, 'supported', 'The save gate ' + took(gate) + ', and an archive run that deletes records was going from ' + clock(run.s) + (Number.isFinite(run.f) ? ' to ' + clock(run.f) : ' and had not finished') + '. The run does not record when its delete step started, so this shows the run overlapped the stretch, not that its delete step did.');
+    } else if (archives.length) {
+        add('gate', archiveClaim, 'weakened', 'The save gate ' + took(gate) + ', but the archive run going then was set to keep the records, so it had no delete step. The gate also writes its own row, so a slow database makes the gate slow too.');
     } else {
         add('gate', archiveClaim, 'weakened', 'The save gate ' + took(gate) + ', but no archive run was recorded in this stretch. The gate also writes its own row, so a slow database makes the gate slow too.');
     }
 
     const queueClaim = 'Saves waited in the one at a time queue';
     if (line.state === 'none' || line.state === 'few') add('queue', queueClaim, 'not-checked', notJudged(line));
-    else if (line.state === 'usual') add('queue', queueClaim, 'ruled-out', 'The queue ' + took(line) + ', for the ' + signOffs(line.n) + ' in this stretch.');
+    else if (line.state === 'usual') usualStep(add, 'queue', queueClaim, 'The queue', line);
     else {
         const behind = rows.filter((r) => Number(r.waited_behind) > 0).length;
         const waited = behind + ' of ' + rows.length + ' sign offs waited behind another save.';
         if (save.state === 'slow') add('queue', queueClaim, 'weakened', 'The queue ' + took(line) + ', but each save was slow too, and the queue grows when the saves are slow. ' + waited);
-        else add('queue', queueClaim, 'supported', 'The queue ' + took(line) + ' while the saves themselves took their usual time. ' + waited);
+        else if (save.state === 'usual') add('queue', queueClaim, 'supported', 'The queue ' + took(line) + ' while the saves themselves took their usual middle time. ' + waited);
+        else add('queue', queueClaim, 'supported', 'The queue ' + took(line) + '. The save time could not be judged, so it is not known whether slow saves made the queue grow. ' + waited);
     }
 
     const saveClaim = 'The database or the pledge check made each save slow';
     if (save.state === 'none' || save.state === 'few') add('save', saveClaim, 'not-checked', notJudged(save));
-    else if (save.state === 'usual') add('save', saveClaim, 'ruled-out', 'The save ' + took(save) + ', for the ' + signOffs(save.n) + ' in this stretch.');
+    else if (save.state === 'usual') usualStep(add, 'save', saveClaim, 'The save', save);
     else {
-        const db = health.filter((h) => h.check_key === 'database');
+        // health rows in the playback shape (playback.js load: key, t, status)
+        const db = health.filter((h) => h.key === 'database');
         const bad = db.filter((h) => h.status === 'warn' || h.status === 'down').length;
         const side = !db.length ? 'No database health check ran in this stretch.'
             : bad ? 'The database health check was slow or down ' + bad + ' of ' + db.length + ' times in this stretch.'
@@ -99,7 +134,8 @@ function table({ steps, archives, health, rows }) {
 
     const replyClaim = 'Sending the answer back to the tablet was slow';
     if (reply.state === 'none' || reply.state === 'few') add('reply', replyClaim, 'not-checked', notJudged(reply));
-    else add('reply', replyClaim, reply.state === 'slow' ? 'supported' : 'ruled-out', 'Sending the answer ' + took(reply) + (reply.state === 'slow' ? '.' : ', for the ' + signOffs(reply.n) + ' in this stretch.'));
+    else if (reply.state === 'slow') add('reply', replyClaim, 'supported', 'Sending the answer ' + took(reply) + '.');
+    else usualStep(add, 'reply', replyClaim, 'Sending the answer', reply);
 
     add('hidden', 'Database connections all in use, lock waits or long open transactions', 'not-checked',
         'The kiosk has no reading of these, so they were not checked. Nothing here rules them out.');
@@ -150,5 +186,5 @@ async function forStretch(incident, receipt, data, win, {
     return { ...base, state: 'judged', anySlow, causes };
 }
 
-module.exports = { forStretch, table, judge, middleOf, forget, CAUSES, MIN_TIMED };
+module.exports = { forStretch, table, judge, middleOf, overChance, forget, CAUSES, MIN_TIMED };
 // <Jun Kai end>
