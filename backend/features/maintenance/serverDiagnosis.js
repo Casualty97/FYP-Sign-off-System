@@ -18,6 +18,7 @@ const ON_TIME_MS = 500;       // a reading that ran this much later than its 30 
 const LATE_MS = 50;           // a timer reads a little later than the block it timed (a 300 ms block read 333 ms)
 const PAIR_MS = 15 * 1000;    // half of that step: an admin and a kiosk reading this close are of about the same moment
 const BLOCKED_MS = 1000;      // a timer that ran a whole second late: the server could not answer anything for that long
+const HELD_MS = BLOCKED_MS - 100; // a reading this much past its 30 s step may hide a block (one that started up to about 20 ms before it)
 const CORE_FULL = 90;         // CPU time over a reading, all the process's threads together, as a % of one core's worth
 const HEAP_NEAR = 0.9;        // 90% of the memory limit Node gave the server: close to running out
 const SHARE_FOR = 0.25;       // the two servers together held a quarter or more of the PC's memory or CPU
@@ -55,10 +56,12 @@ function groupOf(incident) {
 // even then they cannot place their own start exactly, so a window with any of them is never whole ('old').
 // Each hole is [from, to, kind]: kind true for a restart, 'clock', 'pending', 'unsaved' (readings taken inside one
 // process that are not in the file), 'old' (with how many such lines), or none when the cause is not known.
+// drift: the ms by which the PC's clock and the timer disagreed between readings, added up over the ones under SLACK_MS.
 function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     const missing = [];
     const restarts = [];
-    if (!lines.length) return { missing: [[fromMs, toMs]], restarts, whole: true };
+    if (!lines.length) return { missing: [[fromMs, toMs]], restarts, whole: true, drift: 0 };
+    let drift = 0;
     const times = lines.map((l) => Date.parse(l.at));
     const isOld = (l) => spanOf(l) === null || num(l.mono) === null;
     const firstStart = Date.parse(lines[0].started);
@@ -78,8 +81,12 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
         else if (isOld(prev) || isOld(l)) {
             if (times[i] - times[i - 1] > EVERY_MS + SLACK_MS) missing.push([times[i - 1], times[i]]);
         } else if (Math.abs((times[i] - times[i - 1]) - (m1 - m0)) > SLACK_MS) missing.push([times[i - 1], times[i], 'clock']);
-        // the same process ran all along and its later reading covers only its own span: the ones between were not saved
-        else if (m1 - span - m0 > SLACK_MS) missing.push([times[i - 1], times[i] - span, 'unsaved']);
+        else {
+            // a smaller disagreement is added up: the PC's clock may have moved that much while this process ran
+            drift += Math.abs((times[i] - times[i - 1]) - (m1 - m0));
+            // the same process ran all along and its later reading covers only its own span: the ones between were not saved
+            if (m1 - span - m0 > SLACK_MS) missing.push([times[i - 1], times[i] - span, 'unsaved']);
+        }
     }
     const last = times[times.length - 1];
     if (toMs - last > (isOld(lines[lines.length - 1]) ? EVERY_MS + SLACK_MS : 0)) {
@@ -87,7 +94,7 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     }
     const old = lines.filter(isOld).length;
     if (old) missing.push([times[0], last, 'old', old]);
-    return { missing, restarts, whole: false };
+    return { missing, restarts, whole: false, drift };
 }
 
 function unknownsOf(covers) {
@@ -228,6 +235,16 @@ function blockedCause(readings, group) {
     }
     const top = highest(values);
     if (!cause.for.length && top) cause.against.push(`The longest delay was ${seconds(top[2])} (${NAMES[top[0]]}). A blocked server shows ${seconds(BLOCKED_MS)} or more.`);
+    // a reading taken late: the delay figure misses a block that starts just before a reading, so it cannot rule one out
+    if (!cause.for.length) {
+        for (const server of SERVERS) for (const l of readings[server] || []) {
+            const late = spanOf(l) - EVERY_MS;
+            if (spanOf(l) !== null && late >= HELD_MS) {
+                cause.unknown.push(`The ${NAMES[server]}'s reading up to ${clock(Date.parse(l.at))} came ${seconds(late)} later than its usual ${EVERY_MS / 1000} s, ` +
+                    'so something held the server up for about that long around then. A block that starts just before a reading can be missed by the delay figure, so a block is not ruled out.');
+            }
+        }
+    }
     return cause;
 }
 
@@ -257,9 +274,10 @@ function restartCause(covers, readings) {
 // the time a reading covers, so it counts from half a percent lower; a CPU pair counts the CPU time both used (cpuMs)
 // over all the time their two spans cover, so it is a lower bound. near (memory only): an admin and a kiosk reading
 // up to PAIR_MS apart added up. Memory is read at one moment per reading and the two moments differ, so that sum is
-// only close: it never counts as seen. Pairs are matched by the PC's clock, so none are made when that clock was
-// changed inside the window (clockMoved): two readings minutes apart could then look like one moment.
-function seenShare(readings, memory, total, of, clockMoved = false) {
+// only close: it never counts as seen. Pairs are matched by the PC's clock, which is only checked inside one process, so
+// none are made unless shareCause gives a drift: two readings minutes apart could otherwise look like one moment. Each
+// pair's time is made longer by that drift, so a small change of the clock can only make the share lower.
+function seenShare(readings, memory, total, of, drift = null) {
     const field = memory ? 'rssMb' : 'cpu';
     const pct = (x) => `${Math.round(x * 100)}%`;
     let seen = null;
@@ -271,7 +289,7 @@ function seenShare(readings, memory, total, of, clockMoved = false) {
             ? `The ${NAMES[server]} alone used ${v} MB at ${clock(Date.parse(l.at))}: ${pct(share)} ${of}.`
             : `The ${NAMES[server]} alone used ${v}% of one core's worth of CPU time ${upTo(l)}: ${pct(share)} ${of}.`);
     }
-    for (const a of clockMoved ? [] : readings.admin || []) for (const k of readings.kiosk || []) {
+    for (const a of drift === null ? [] : readings.admin || []) for (const k of readings.kiosk || []) {
         const va = num(a[field]);
         const vk = num(k[field]);
         const aAt = Date.parse(a.at);
@@ -290,7 +308,7 @@ function seenShare(readings, memory, total, of, clockMoved = false) {
         }
         if ([a.cpuMs, k.cpuMs].some((c) => num(c) === null) || !spanOf(a) || !spanOf(k)) continue;
         // all the time the two spans cover, gaps between them included, so the average is never made higher
-        const span = (end - Math.min(aAt - spanOf(a), kAt - spanOf(k))) / 1000;
+        const span = (end - Math.min(aAt - spanOf(a), kAt - spanOf(k)) + drift) / 1000;
         const used = Math.max(0, num(a.cpuMs) - 0.5) / 1000 + Math.max(0, num(k.cpuMs) - 0.5) / 1000;
         const share = used / span / (total / 100);
         keep(share, `Over the ${Math.round(span)} s up to ${clock(end)}, the two servers together used at least ${pct(share)} ${of} on average.`);
@@ -308,15 +326,18 @@ function shareCause(readings, kind, covers = {}) {
     let total = null;
     for (const server of SERVERS) for (const l of readings[server] || []) {
         const size = num(memory ? l.pcMemMb : l.cores);
-        if (size) total = memory ? size : size * 100;
+        if (size > 0) total = memory ? size : size * 100;
     }
     const tops = SERVERS.map((s) => highest(valuesOf({ [s]: readings[s] }, memory ? 'rssMb' : 'cpu'))).filter(Boolean);
     if (!tops.length || !total) return cause;
     const of = memory ? `of the PC's ${Math.round(total / 1024)} GB` : `of the PC's ${total / 100} logical processors`;
     const pct = (x) => `${Math.round(x * 100)}%`;
     const amount = (v) => (memory ? `${v} MB` : `${v}% of one core's worth`);
-    const clockMoved = SERVERS.some((s) => covers[s] && covers[s].missing.some((h) => h[2] === 'clock'));
-    const { seen, near } = seenShare(readings, memory, total, of, clockMoved);
+    // pairs need both servers read all through the window, each by one process: across a restart, a start, a stop or
+    // older lines, a change of the PC's clock cannot be seen. Then the clock moved at most the larger server's drift
+    const pairable = SERVERS.every((s) => covers[s] && covers[s].missing.every((h) => h[2] === 'pending' || h[2] === 'unsaved'));
+    const drift = pairable ? Math.max(...SERVERS.map((s) => covers[s].drift || 0)) : null;
+    const { seen, near } = seenShare(readings, memory, total, of, drift);
     if (seen.share >= SHARE_FOR) {
         cause.for.push(seen.line);
         return cause;
@@ -380,9 +401,14 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
     const kept = {};
     const covers = {};
     for (const server of SERVERS) {
-        // a reading covers the span before it, so the first one after toMs still counts when its span reaches into the window
+        // a reading covers the span before it, so the first one after toMs still counts when its span reaches into the window.
+        // A line read twice (a file copied into itself) is kept once, so its waits and CPU time are not counted twice
+        const seen = new Set();
         const lines = readings && Array.isArray(readings[server]) ? readings[server].filter((l) => {
             const at = Date.parse(l && l.at);
+            const key = l && `${l.pid}|${l.started}|${l.at}|${l.mono}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
             return Number.isFinite(at) && at >= fromMs && (at <= toMs || (spanOf(l) !== null && at - spanOf(l) < toMs));
         }) : null;
         kept[server] = lines || [];
