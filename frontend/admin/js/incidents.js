@@ -464,7 +464,7 @@ async function loadIncidents(force) {
         ]);
         incidentsStatus = status.status || {};
         // whether the local AI may be asked now: the adviser's own switch and the AI Settings switches
-        if (incidentsStatus.advisor) incidentsAdvisorOn = incidentsStatus.advisor.on !== false && incidentsStatus.advisor.mayAsk !== false;
+        if (incidentsStatus.advisor) incidentsAdvisorOn = incidentsStatus.advisor.on === true && incidentsStatus.advisor.mayAsk === true;
         incidentsList = Array.isArray(list.incidents) ? list.incidents : [];
         incidentsError = null;
         incidentsForgetGone();
@@ -987,7 +987,7 @@ async function fillIncidentSettings() {
         document.getElementById('incidents-offer-fixes').checked = settings.offerFixes !== false;
         document.getElementById('incidents-fault-emails').checked = settings.faultEmails === true;
         document.getElementById('incidents-quiet').checked = settings.quietHours !== false;
-        document.getElementById('incidents-advisor').checked = !settings.advisor || settings.advisor.enabled !== false;
+        document.getElementById('incidents-advisor').checked = Boolean(settings.advisor && settings.advisor.enabled === true);
         await incidentsLoadAiAll(); // <Jun Kai/> the switch for all AI features (AI Settings page)
         renderIncidentFixes(data, settings);
         renderIncidentDetectors(data, settings);

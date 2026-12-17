@@ -48,7 +48,7 @@ const DEFAULTS = {
     localAi: true,
     detectors: Object.fromEntries(DETECTORS.map((d) => [d.key, { enabled: true, sensitivity: 3 }])),
     // AIOps part 2: the local LLM that explains each incident and suggests one step (advisor.js)
-    advisor: { enabled: true, model: 'qwen2.5:3b' },
+    advisor: { enabled: false, model: 'qwen2.5:3b' },
     fixes: Object.fromEntries(Object.keys(FIXES).map((key) => [key, 'ask']))
 };
 const NESTED = ['detectors', 'advisor', 'fixes'];
@@ -99,7 +99,8 @@ function repair(stored) {
     }
     const advisor = isObject(s.advisor) ? s.advisor : {};
     settings.advisor = {
-        enabled: advisor.enabled !== false,
+        // <Jun Kai/> AI is never on by default: only a saved true turns the adviser on
+        enabled: advisor.enabled === true,
         model: typeof advisor.model === 'string' && MODEL.test(advisor.model.trim()) ? advisor.model.trim() : DEFAULTS.advisor.model
     };
     const fixes = isObject(s.fixes) ? s.fixes : {};

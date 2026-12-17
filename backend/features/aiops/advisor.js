@@ -25,6 +25,7 @@ const LIKELIHOOD = ['high', 'medium', 'low'];
 const MAX = { summary: 400, cause: 200, why: 300, causes: 3, examples: 3, points: 12, events: 12, text: 300 };
 const TIMEOUT_MS = 120 * 1000;      // a 3B model on a CPU can take a minute
 const AGAIN_AFTER_MS = 30 * 1000;   // "Ask again" for one incident at most this often
+const WATCH_MS = 2 * 1000;          // <Jun Kai/> how often a running question checks that AI is still allowed
 const ADVISED = new Set(['opened', 'reopened', 'severity']); // events after which an incident needs (new) advice
 const LOCAL_AI_OFF = 'AI is switched off on the AI Settings page'; // <Jun Kai/>
 // <Jun Kai start>
@@ -232,9 +233,14 @@ function ruleAdvice(incident) {
 }
 
 // One question to Ollama's /api/chat in JSON mode; resolves to the parsed advice or throws
-async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
+// <Jun Kai/> signal: aborts the question early (AI switched off while the model is answering)
+async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, signal = null }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (signal) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
     try {
         const response = await fetchImpl(`${url}/api/chat`, {
             method: 'POST',
@@ -248,6 +254,7 @@ async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEO
         if (!advice) throw new Error('the model did not answer in the expected shape');
         return advice;
     } catch (error) {
+        if (signal && signal.aborted) throw new Error(OFF_DURING);
         throw error.name === 'AbortError' ? new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`) : error;
     } finally {
         clearTimeout(timer);
@@ -257,7 +264,7 @@ async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEO
 // The queue around it: one incident at a time (Ollama is slow on a CPU), never the same incident twice at once.
 // store: the incident store; settings(): the aiops settings; ask(): askOllama (a fake in the tests); history(incident):
 // the incident file's investigation for it, or null (no history check unless one is given).
-function createAdvisor({ store, settings, history = null, url = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, ''), ask = askOllama, now = () => Date.now(), aiAllOn = () => require('../aiSettings/store').allOn() }) {
+function createAdvisor({ store, settings, history = null, url = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, ''), ask = askOllama, now = () => Date.now(), aiAllOn = () => require('../aiSettings/store').allOn(), watchMs = WATCH_MS }) {
     const queue = [];
     const askedAt = new Map(); // incident id -> ms of the last question, for "Ask again"
     const state = { busy: null, lastError: null, lastAt: null, lastSource: null, done: 0 };
@@ -265,7 +272,7 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
         const current = settings() || {};
         const advisor = current.advisor || {};
         // <Jun Kai/> localAi: the old switch (kept for old settings files) and the AI Settings switch for all AI features
-        const on = advisor.enabled !== false, localAi = current.localAi !== false && aiAllOn();
+        const on = advisor.enabled === true, localAi = current.localAi !== false && aiAllOn();
         // mayAsk: whether Ollama may be asked right now
         return { on, localAi, mayAsk: on && localAi, model: advisor.model || 'qwen2.5:3b' };
     };
@@ -285,19 +292,26 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
         let advice;
         let source = 'llm';
         let error = null;
+        // <Jun Kai start> a switch turned off while the model answers stops the question within watchMs, not after up to 120 s
+        const stop = new AbortController();
+        const watch = setInterval(() => { if (!conf().mayAsk) stop.abort(); }, watchMs);
+        if (watch.unref) watch.unref();
+        // <Jun Kai end>
         try {
             // Local AI models or the adviser off: Ollama is not asked at all
             if (!localAi) throw new Error(LOCAL_AI_OFF);
             if (!on) throw new Error(ADVISOR_OFF);
             // capped here too, so every model answer is held to the history whatever asked the model
-            const answer = capLikelihood(await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts), history: facts }), facts);
+            const answer = capLikelihood(await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts), history: facts, signal: stop.signal }), facts);
             // a switch turned off during the call (up to 120 s): the answer is dropped and the rules answer instead
             if (!conf().mayAsk) throw new Error(OFF_DURING);
             advice = answer;
         } catch (failure) {
-            error = failure.message;
+            error = stop.signal.aborted ? OFF_DURING : failure.message;
             advice = withHistory(ruleAdvice(incident), facts);
             source = 'rules';
+        } finally {
+            clearInterval(watch);
         }
         const detail = { source, model: source === 'llm' ? model : null, ...advice, actionText: ACTIONS[advice.action] || ACTIONS.none, seconds: Math.round((now() - started) / 100) / 10, ...(error ? { fallbackReason: cut(error, 200) } : {}), ...(localAi ? {} : { localAiOff: true }), ...(on ? {} : { advisorOff: true }), ...(error === OFF_DURING ? { offDuring: true } : {}), ...(facts ? { historyChecked: facts.checked } : {}) };
         await store.addEvent(id, 'advice', detail, new Date(now()).toISOString());
@@ -349,5 +363,5 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
     return { request, sweep, isBusy, getStatus, drain };
 }
 
-module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, ADVISOR_OFF, OFF_DURING, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, askOllama, createAdvisor };
+module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, WATCH_MS, LOCAL_AI_OFF, ADVISOR_OFF, OFF_DURING, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, askOllama, createAdvisor };
 // <Jun Kai end>

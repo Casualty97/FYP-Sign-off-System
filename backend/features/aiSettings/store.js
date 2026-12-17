@@ -71,7 +71,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     function saved() {
         const settings = read();
         const current = aiops.read() || {};
-        return { ...settings, incidentAdvisor: !current.advisor || current.advisor.enabled !== false };
+        return { ...settings, incidentAdvisor: Boolean(current.advisor && current.advisor.enabled === true) };
     }
 
     // whether a feature may use AI right now: its own switch and the switch for all of them
@@ -79,7 +79,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         if (!KEYS.includes(feature)) return false;
         const settings = saved();
         if (!settings.all) return false;
-        return settings[feature] !== false;
+        return settings[feature] === true;
     }
 
     // the switch for all AI features, read without the takeover (never writes): a missing or unreadable file is off
