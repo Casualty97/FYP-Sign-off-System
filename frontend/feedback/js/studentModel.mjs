@@ -78,11 +78,23 @@ export function createStudentModel(THREE, gesture) {
         const fullness = 1 + 0.045 * Math.sin(azimuth - 0.7);
         hairPositions.setXYZ(index,
             0.322 * fullness * Math.sin(latitude) * Math.sin(azimuth),
-            0.083 + 0.265 * Math.cos(latitude),
+            0.083 + 0.292 * Math.cos(latitude),
             -0.016 + 0.271 * Math.sin(latitude) * Math.cos(azimuth));
     }
     hairGeometry.computeVertexNormals();
     head.add(new THREE.Mesh(hairGeometry, hair));
+
+    // Wide, tapered sections follow the same sweep from the part to the fringe.
+    // Their shallow front-to-back depth keeps the strands from looking curled.
+    const fringe = material(0x302724);
+    for (const [x, y, z, width, thickness, depth, angle] of [
+        [-0.086, 0.282, 0.133, 0.233, 0.069, 0.112, 0.36],
+        [-0.074, 0.228, 0.188, 0.224, 0.064, 0.088, 0.45],
+        [-0.111, 0.178, 0.200, 0.164, 0.047, 0.064, 0.52],
+        [0.203, 0.213, 0.153, 0.127, 0.059, 0.100, -0.83]
+    ]) {
+        shape(head, fringe, x, y, z, width, thickness, depth).rotation.z = angle;
+    }
     const earShade = material(0xd79671);
     const pupil = material(0x1c1513);
     for (const side of [-1, 1]) {
