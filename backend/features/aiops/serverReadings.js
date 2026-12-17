@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Readings from inside the two kiosk server processes (the admin server and the kiosk server), so the incident file can
 // say whether a server itself was part of a problem. Only Node's own documented interfaces are read: process.cpuUsage,
-// process.memoryUsage, v8.getHeapStatistics, perf_hooks.monitorEventLoopDelay and the database pools' 'enqueue' event
+// process.memoryUsage, os.totalmem, os.cpus, v8.getHeapStatistics, perf_hooks.monitorEventLoopDelay and the database pools' 'enqueue' event
 // (a request found every connection in use and had to wait). Nothing here sends a query, so a struggling database is
 // never asked anything. Every 30 s each server adds one line to backend/data/server-readings/<server>-<UTC day>.jsonl;
 // a server deletes its own files older than 3 days. Started by backend/server.js and backend/kioskServer.js only.
@@ -30,7 +30,10 @@ const state = {
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const fileOf = (dir, server, ms) => path.join(dir, `${server}-${dayOf(ms)}.jsonl`);
 const mb = (bytes) => (Number.isFinite(bytes) ? Math.round(bytes / 1048576) : null);
-const msOf = (ns) => (Number.isFinite(ns) ? Math.round(ns / 1e6) : null);
+// the delay histogram times the gaps between its own 20 ms timer, so an idle server reads about 20 to 45 ms; only the
+// part above the 20 ms step is kept, which is how late the timer ran (measured: a 300 ms block read 333 ms)
+const STEP_MS = 20;
+const lateOf = (ns) => (Number.isFinite(ns) && ns > 0 ? Math.max(0, Math.round(ns / 1e6) - STEP_MS) : null);
 
 // the database pools of this process (core/db.js pools()); a pool made later is watched from the next reading on
 function watchPools(pools) {
@@ -52,8 +55,8 @@ function lineOf({ now, wallMs, cpuMicros, mem, heapLimit, loopP99Ns, loopMaxNs, 
         rssMb: mb(mem && mem.rss),
         heapMb: mb(mem && mem.heapUsed),
         heapLimitMb: mb(heapLimit),
-        loopP99Ms: msOf(loopP99Ns),
-        loopMaxMs: msOf(loopMaxNs),
+        loopP99Ms: lateOf(loopMaxNs) === null ? null : lateOf(loopP99Ns),
+        loopMaxMs: lateOf(loopMaxNs),
         pcMemMb: mb(pcMem),
         cores: Number.isFinite(cores) ? cores : null,
         queued: { ...queued },
@@ -69,18 +72,24 @@ function note(err) {
 }
 
 // deletes this server's own files older than KEEP_DAYS; the other server cleans its own
-function prune(dir, server, now) {
+async function prune(dir, server, now) {
     const oldest = dayOf(now - KEEP_DAYS * DAY_MS);
-    fs.readdir(dir, (err, names) => {
-        if (err) return;
-        for (const name of names) {
-            const m = FILE_NAME.exec(name);
-            if (m && m[1] === server && m[2] < oldest) fs.unlink(path.join(dir, name), () => {});
-        }
-    });
+    let names;
+    try { names = await fs.promises.readdir(dir); } catch { return 0; }
+    let removed = 0;
+    for (const name of names) {
+        const m = FILE_NAME.exec(name);
+        if (!m || m[1] !== server || m[2] >= oldest) continue;
+        try {
+            await fs.promises.unlink(path.join(dir, name));
+            removed += 1;
+        } catch { /* tried again in an hour */ }
+    }
+    return removed;
 }
 
-function tick() {
+// one reading; returns the line once it is written (the unit tests wait for it, the timer does not)
+async function tick() {
     const now = Date.now();
     try { watchPools(state.poolsOf()); } catch { /* the pools already watched stay watched */ }
     const cpu = process.cpuUsage();
@@ -109,18 +118,19 @@ function tick() {
     state.lastCpu = cpu;
     state.lastAt = now;
     const { dir, server } = state;
-    fs.mkdir(dir, { recursive: true }, (mkErr) => {
-        if (mkErr) return note(mkErr);
-        fs.appendFile(fileOf(dir, server, now), JSON.stringify(line) + '\n', (err) => {
-            if (err) return note(err);
-            state.lines += 1;
-            state.lastError = null;
-        });
-    });
     if (now - state.lastPrune >= PRUNE_EVERY_MS) {
         state.lastPrune = now;
-        prune(dir, server, now);
+        prune(dir, server, now).catch(() => {});
     }
+    try {
+        await fs.promises.mkdir(dir, { recursive: true });
+        await fs.promises.appendFile(fileOf(dir, server, now), JSON.stringify(line) + '\n');
+        state.lines += 1;
+        state.lastError = null;
+    } catch (err) {
+        note(err);
+    }
+    return line;
 }
 
 // server: 'admin' or 'kiosk'; pools: a function giving [name, pool] pairs. The timer never keeps the process alive.
@@ -130,7 +140,7 @@ function start({ server, pools, dir = DIR } = {}) {
     state.dir = dir;
     state.poolsOf = typeof pools === 'function' ? pools : () => [];
     state.started = new Date(Math.round((Date.now() - process.uptime() * 1000) / 1000) * 1000).toISOString();
-    state.loop = monitorEventLoopDelay({ resolution: 20 });
+    state.loop = monitorEventLoopDelay({ resolution: STEP_MS });
     state.loop.enable();
     state.lastCpu = process.cpuUsage();
     state.lastAt = Date.now();

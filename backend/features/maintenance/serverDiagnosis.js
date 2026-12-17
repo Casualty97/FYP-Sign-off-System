@@ -98,9 +98,11 @@ function poolCause(readings) {
         for (const l of readings[server] || []) for (const [pool, n] of Object.entries(l.queued || {})) waits[pool] = (waits[pool] || 0) + (num(n) || 0);
         for (const [pool, n] of Object.entries(waits)) {
             if (n <= 0) continue;
-            const last = (readings[server] || []).slice(-1)[0] || {};
-            const limit = num(last.limits && last.limits[pool]);
-            cause.for.push(`${n} request${n === 1 ? '' : 's'} in the ${NAMES[server]} had to wait because all ${limit === null ? '' : limit + ' '}connections of its ${pool === 'main' ? 'main' : `"${pool}"`} database pool were in use.`);
+            const sized = (readings[server] || []).filter((l) => l.limits && num(l.limits[pool]) !== null).slice(-1)[0];
+            const limit = sized ? num(sized.limits[pool]) : null;
+            const busy = limit === null ? 'every connection' : limit === 1 ? 'the only connection' : `all ${limit} connections`;
+            const name = pool === 'main' ? 'main' : `"${pool}"`;
+            cause.for.push(`${n} request${n === 1 ? '' : 's'} in the ${NAMES[server]} had to wait because ${busy} of its ${name} database pool ${limit === null || limit === 1 ? 'was' : 'were'} in use.`);
         }
     }
     if (!cause.for.length && SERVERS.some((s) => (readings[s] || []).length)) cause.against.push('No request in the readings kept had to wait for a database connection.');
