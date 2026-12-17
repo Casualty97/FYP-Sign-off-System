@@ -60,6 +60,12 @@ const maintenanceReliability = (() => {
         if (w === null) out.watched = { text: 'not kept', title: 'The health checks of this day were already pruned when it was counted.', s: 'none' };
         else if (w === 0) out.watched = { text: 'none', title: 'No health check was saved on this day, so nothing is known about it.', s: 'none' };
         else out.watched = { text: dur(w), title: 'The health checks ran for ' + pct(num(d.coverage_pct)) + ' of this day.', s: '' };
+        // a health round whose result is not known is neither up nor down, so its time is left out of the watched time
+        const unknown = num(d.unknown_seconds);
+        if (w !== null && unknown > 0) {
+            out.watched.sub = dur(unknown) + ' not known';
+            out.watched.title += ' For ' + dur(unknown) + ' more a health check ran but its result was not known, so that time counts as neither up nor down.';
+        }
 
         if (!w || down === null) out.uptime = { text: '', title: 'Nothing was watched, so there is no uptime.', s: 'none' };
         else {
@@ -71,11 +77,23 @@ const maintenanceReliability = (() => {
                 : { text: '100%', title: 'No down time in the ' + dur(w) + ' watched.' + openText, s: '' };
         }
 
-        const checks = num(d.path_checks), pathDown = num(d.path_down);
+        // a check passed in full only when it was ok with every step known: one that needed a look (path_warn) or had a
+        // step whose result was not known (path_unknown) did not, and a day stored before those were counted (NULL)
+        // cannot say whether every check passed in full, so it never shows "all passed"
+        const checks = num(d.path_checks), pathDown = num(d.path_down), pathWarn = num(d.path_warn), pathUnknown = num(d.path_unknown);
+        const counted = pathWarn !== null && pathUnknown !== null;
+        const full = counted ? checks - pathDown - pathWarn - pathUnknown : null;
+        const detail = !counted ? ' Checks that needed a look were not counted when this day was stored, so it is not known whether every check passed in full.'
+            : ' ' + full + ' of ' + checks + ' passed in full' + (pathWarn > 0 ? ', ' + pathWarn + ' needed a look' : '')
+                + (pathUnknown > 0 ? ', ' + pathUnknown + ' had a step whose result was not known (mail not set up or not checked recently, for example)' : '') + '.';
         if (checks === null) out.path = { text: 'not kept', title: 'The visitor path checks of this day were already pruned when it was counted.', s: 'none' };
         else if (checks === 0) out.path = { text: 'none ran', title: 'No timed visitor path check ran on this day.', s: 'none' };
-        else if (pathDown > 0) out.path = { text: pathDown + ' of ' + checks + ' down', title: pct(num(d.path_uptime_pct)) + ' of the timed checks passed.', s: 'bad' };
-        else out.path = { text: 'all ' + checks + ' passed', title: 'Every timed visitor path check passed.', s: 'ok' };
+        else if (pathDown > 0) {
+            out.path = { text: pathDown + ' of ' + checks + ' down', sub: pathWarn > 0 ? pathWarn + ' need a look' : '', title: plural(pathDown, 'timed check') + ' of ' + checks + ' found the path down.' + detail, s: 'bad' };
+        } else if (!counted) out.path = { text: 'none of ' + checks + ' down', title: 'No timed visitor path check found the path down.' + detail, s: '' };
+        else if (full < checks) {
+            out.path = { text: full + ' of ' + checks + ' passed', sub: pathWarn > 0 ? pathWarn + ' need a look' : pathUnknown + ' not fully known', title: 'No timed visitor path check found the path down.' + detail, s: pathWarn > 0 ? 'warn' : '' };
+        } else out.path = { text: 'all ' + checks + ' passed', title: 'Every timed visitor path check passed in full.', s: 'ok' };
 
         const faults = num(d.faults_opened), warnings = num(d.warnings_opened), falseAlarms = num(d.false_alarms);
         const notKept = { text: 'not kept', title: 'The incidents of this day were already pruned when it was counted.', s: 'none' };

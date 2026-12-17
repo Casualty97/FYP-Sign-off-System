@@ -368,4 +368,49 @@ test('a database without migration 021 counts as not migrated yet, like a missin
     assert.equal(rel.notMigrated({ code: 'ER_NO_SUCH_TABLE' }), true);
     assert.equal(rel.notMigrated({ code: 'ER_ACCESS_DENIED_ERROR' }), false);
 });
+
+test('a round whose result is not known stays a round, but never counts as up', () => {
+    const rounds = rel.roundsOf([
+        { at: at(0), check_key: 'kiosk', status: 'ok' }, { at: at(0), check_key: 'database', status: 'warn' },
+        { at: at(5), check_key: 'kiosk', status: 'unknown' }, { at: at(5), check_key: 'database', status: 'ok' },
+        { at: at(10), check_key: 'kiosk', status: 'ok' },
+        { at: at(15), check_key: 'kiosk', status: 'warn' }, { at: at(15), check_key: 'database', status: 'ok' },
+        { at: at(20), check_key: 'kiosk', status: 'unknown' }, { at: at(20), check_key: 'database', status: 'down' }
+    ]);
+    assert.deepEqual(rounds.map((r) => [(r.t - T0) / MIN, r.down, r.known !== false]),
+        [[0, false, true], [5, false, false], [10, false, false], [15, false, true], [20, true, true]],
+        'a warn is up, an unknown kiosk status or a missing database row is not known, and a down is always known');
+});
+
+test('the time of a not known round is neither watched nor closed, and the round before it is not stretched over it', () => {
+    const segments = rel.timeline([{ t: 0, down: false, open: false }, { t: 5 * MIN, down: false, open: false, known: false },
+        { t: 10 * MIN, down: false, open: false }]);
+    assert.deepEqual(rel.sumIn(segments, 0, 60 * MIN), { watched: 20 * MIN, down: 0 }, 'minutes 0 to 5 and 10 to 25');
+    assert.equal(rel.unknownIn(segments, 0, 60 * MIN), 5 * MIN);
+    assert.deepEqual(rel.closedIn(segments, 0, 60 * MIN), { watched: 20 * MIN, down: 0, unknown: 0 });
+});
+
+test('a day stores its not known time and the path checks that needed a look or had a step not known', () => {
+    // round 100 has no database row and round 200 a kiosk row that is neither ok, warn nor down
+    const healthRows = roundsRows(0, 600)
+        .filter((r) => !(r.check_key === 'database' && +r.at === +at(100)))
+        .map((r) => (r.check_key === 'kiosk' && +r.at === +at(200) ? { ...r, status: 'unknown' } : r));
+    // the counts of 11 Dec 2026 on the real kiosk (11 timed checks, 1 needed a look, 1 down), and one ok check of them
+    // with the mail step not checked yet
+    const steps = (mail = 'ok', questions = 'ok') => `start:ok,db:ok,questions:${questions},save:ok,mail:${mail}`;
+    const paths = Array.from({ length: 11 }, (_, i) => ({ at: at(10 + i * 30), state: 'ok', steps: steps() }));
+    paths[3] = { ...paths[3], state: 'warn', steps: steps('ok', 'warn') };
+    paths[5] = { ...paths[5], state: 'down', steps: steps('ok', 'down') };
+    paths[7] = { ...paths[7], steps: steps('unknown') };
+    const day = rel.compute({ nowMs: T0 + 1.5 * DAY, keep, healthRows, incidents: [], events: [], paths, saved: [], storedDays: new Set() })
+        .days.find((d) => d.day === '2026-12-01');
+    assert.equal(day.health_rounds, 120, 'the not known rounds still count as rounds');
+    assert.equal(day.unknown_seconds, 10 * 60, 'two rounds of 5 minutes');
+    assert.equal(day.watched_seconds, 610 * 60 - 10 * 60, 'their time is not watched');
+    assert.equal(day.uptime_pct, 100, 'and not counted as up either');
+    assert.deepEqual([day.path_checks, day.path_down, day.path_warn, day.path_unknown, day.path_uptime_pct], [11, 1, 1, 1, 90.909]);
+    assert.equal(rel.dayOut({ ...day, rules_version: rel.RULES_VERSION }).path_full_pass, 8);
+    const before024 = rel.dayOut({ day: '2026-12-01', rules_version: rel.RULES_VERSION, path_checks: 11, path_down: 0, path_uptime_pct: '100.000' });
+    assert.equal(before024.path_full_pass, null, 'a day stored before migration 024 cannot say how many passed in full');
+});
 // <Jun Kai end>

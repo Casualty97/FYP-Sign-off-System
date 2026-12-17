@@ -246,4 +246,12 @@ test('loadRows reads with the given query; a snapshots table not there yet gives
     assert.equal(rows.rounds.length, 1);
     await assert.rejects(windows.loadRows({ run: async () => { throw new Error('down'); }, now: NOW }));
 });
+
+test('an hour with a health round whose result is not known gives no evidence, like a closed hour', () => {
+    const rows = history();
+    rows.rounds = rows.rounds.map((r) => (sgHourOf(r.t) === 10 ? { ...r, known: false } : r));
+    const evidence = evidenceOf(rows);
+    assert.equal(evidence[10].length, 0, 'not known is never taken as a quiet, healthy hour');
+    assert.ok(evidence[11].length >= 8, `the next hour still has ${evidence[11].length} days`);
+});
 // <Jun Kai end>
