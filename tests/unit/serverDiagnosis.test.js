@@ -727,4 +727,15 @@ test('a change of the PC\'s clock seen in either server\'s readings, or a figure
     assert.deepEqual(causeOf(diagnose(slowDb, { ...q, admin: q.admin.sort(byAt) }, NOW), 'pool').for,
         ['1 request in the admin server had to wait because all 10 connections of its main database pool were in use.']);
 });
+
+test('the PC\'s clock and the timer differing by a few ms each reading, back and forth, does not add up to a changed clock', () => {
+    // each reading between the first and the last is 150 ms early or late against the timer, in turn: 300 ms each step,
+    // over 6 s if the steps were added up without their signs, while the clock is never more than 300 ms off
+    const odd = (s) => ((s + 600) / 30) % 2 === 1;
+    const jitter = (s) => (s > -600 && s < 120 ? (odd(s) ? 150 : -150) : 0);
+    const admin = series({ change: (s) => ({ at: new Date(O + s * 1000 + jitter(s)).toISOString(), ...(s === -300 ? { loopMaxMs: 3000 } : {}) }) });
+    const r = diagnose(slowDb, { admin, kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(causeOf(r, 'blocked').verdict, 'seen');
+    assert.equal(r.complete, true);
+});
 // <Jun Kai end>
