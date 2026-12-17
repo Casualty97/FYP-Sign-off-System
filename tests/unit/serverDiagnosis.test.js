@@ -610,4 +610,38 @@ test('a reopened incident is read around its latest opening, not its first', asy
         assert.deepEqual([r.reopened, r.started, r.from], [false, OPENED, new Date(O - 10 * min).toISOString()]);
     }
 });
+
+test('a process already running, a clock set back, unreadable wait counts, a late copy and an empty window claim nothing', () => {
+    const kiosk = series({ pid: 20 });
+    // a second process that had started at 9:00 am takes over at 11:55 am: the readings switched, it did not restart then
+    const switched = diagnose(slowDb, { admin: series({ to: -300 }).concat(series({ pid: 11, started: '2026-12-17T01:00:05.000Z', from: -270 })), kiosk }, NOW);
+    assert.deepEqual([causeOf(switched, 'restart').for, causeOf(switched, 'restart').verdict], [[], 'not known']);
+    assert.match(switched.unknown[0], /switch there to another of its processes, one already running since 9:00 am, so whether it restarted then is not known/);
+    // one that started after the reading before is a restart, at its own start time
+    const restarted = diagnose(slowDb, { admin: series({ to: -300 }).concat(series({ pid: 11, started: new Date(O - 290000).toISOString(), from: -270 })), kiosk }, NOW);
+    assert.deepEqual(causeOf(restarted, 'restart').for, ['The admin server started again at 11:55 am.']);
+    // the PC's clock set back about 5 minutes at 12:01 pm: a 3 s block really at 12:05 pm is labelled about 12:00 pm, inside
+    // the window. Set back exactly 300 s, its time is the same as an earlier reading's, which is not a copy of it
+    const real = series({ to: 420, change: (s) => (s === 300 ? { loopMaxMs: 3000 } : {}) });
+    for (const by of [295, 300]) {
+        const moved = real.map((l) => {
+            const s = (Date.parse(l.at) - O) / 1000;
+            return s > 60 ? { ...l, at: new Date(O + (s - by) * 1000).toISOString() } : l;
+        }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+        const back = causeOf(diagnose(slowDb, { admin: moved, kiosk }, NOW), 'blocked');
+        assert.deepEqual([back.for, back.verdict], [[], 'not known']);
+    }
+    // a wait count that cannot be read: that reading's waits are not known, so no wait is ruled out
+    for (const bad of [{ main: 'x' }, { main: -2 }, { main: 1.5 }]) {
+        const r = diagnose(slowDb, { admin: series({ change: (s) => (s === 0 ? { queued: bad } : {}) }), kiosk }, NOW);
+        assert.deepEqual([r.complete, causeOf(r, 'pool').against, causeOf(r, 'pool').verdict], [false, [], 'not known']);
+    }
+    // a copy of the window's last reading saved 40 s after the window with other figures still counts as saved twice
+    const lines = series();
+    const late = diagnose(slowDb, { admin: [...lines, { ...lines[lines.length - 1], at: new Date(O + 160000).toISOString(), queued: { main: 9 } }], kiosk }, NOW);
+    assert.equal(late.complete, false);
+    assert.ok(late.unknown.includes("1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."));
+    // no time to look at: the incident's start lies 10 minutes after now
+    assert.deepEqual(diagnose(slowDb, { admin: series(), kiosk }, O - 10 * 60 * 1000), { used: false });
+});
 // <Jun Kai end>

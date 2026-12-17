@@ -49,8 +49,10 @@ const upTo = (l) => `in the ${spanOf(l) ? seconds(spanOf(l)) : 'reading'} up to 
 // reading was saved (point); a delay, CPU use or a wait can come from any moment of the time the reading covers
 function inside(l, win, point = false) {
     const at = Date.parse(l.at);
-    if (at > win.toMs) return false;
-    return point || at - (spanOf(l) || EVERY_MS) >= win.fromMs - EDGE_MS;
+    // the PC's clock changed between this server's readings: each one's time can be off by up to that change
+    const shift = (win.shifts && win.shifts.get(l)) || 0;
+    if (at > win.toMs - shift) return false;
+    return point || at - (spanOf(l) || EVERY_MS) >= win.fromMs - EDGE_MS + shift;
 }
 
 // which group of causes fits the incident; null when the servers' own state cannot explain this kind
@@ -79,6 +81,7 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     const restarts = [];
     if (!lines.length) return { missing: [[fromMs, toMs]], restarts, whole: true, drift: 0 };
     let drift = 0;
+    let shift = 0;
     const times = lines.map((l) => Date.parse(l.at));
     const isOld = (l) => spanOf(l) === null || num(l.mono) === null;
     const firstStart = Date.parse(lines[0].started);
@@ -97,13 +100,19 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
         const changed = l.pid !== prev.pid || l.started !== prev.started;
         if (changed && processes.has(`${l.pid}|${l.started}`)) return { missing: [[fromMs, toMs, 'mixed']], restarts: [], whole: false, drift: 0 };
         processes.add(`${l.pid}|${l.started}`);
-        if (changed) restarts.push({ at: Date.parse(l.started) || times[i], pid: l.pid });
+        // a new process is a restart only when it started after the reading before (its start time is rounded to the
+        // second); one already running then, whose own earlier readings were not kept, only shows the readings switched
+        const st = Date.parse(l.started);
+        const fresh = st >= times[i - 1] - 1000 && st <= times[i];
+        if (changed && fresh) restarts.push({ at: st, pid: l.pid });
         const [m0, m1, span] = [num(prev.mono), num(l.mono), spanOf(l)];
-        if (changed) missing.push([times[i - 1], times[i], true]);
+        if (changed) missing.push([times[i - 1], times[i], fresh ? true : 'switched', st]);
         else if (isOld(prev) || isOld(l)) {
             if (times[i] - times[i - 1] > EVERY_MS + SLACK_MS) missing.push([times[i - 1], times[i]]);
-        } else if (Math.abs((times[i] - times[i - 1]) - (m1 - m0)) > SLACK_MS) missing.push([times[i - 1], times[i], 'clock']);
-        else {
+        } else if (Math.abs((times[i] - times[i - 1]) - (m1 - m0)) > SLACK_MS) {
+            missing.push([times[i - 1], times[i], 'clock']);
+            shift = Math.max(shift, Math.abs((times[i] - times[i - 1]) - (m1 - m0)));
+        } else {
             // a smaller disagreement is added up: the PC's clock may have moved that much while this process ran
             drift += Math.abs((times[i] - times[i - 1]) - (m1 - m0));
             // the same process ran all along and its later reading covers only its own span: the ones between were not saved
@@ -116,7 +125,7 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     }
     const old = lines.filter(isOld).length;
     if (old) missing.push([times[0], last, 'old', old]);
-    return { missing, restarts, whole: false, drift };
+    return { missing, restarts, whole: false, drift, shift };
 }
 
 function unknownsOf(covers) {
@@ -128,6 +137,10 @@ function unknownsOf(covers) {
         else for (const [a, b, kind, count] of c.missing) {
             const span = clock(a) === clock(b) ? `for under a minute at ${clock(a)}` : `from ${clock(a)} to ${clock(b)}`;
             if (kind === 'pending') out.push(`The ${NAMES[server]}'s next reading, for the time after ${clock(a)}, had not come yet.`);
+            else if (kind === 'switched') {
+                out.push(`No readings from the ${NAMES[server]} ${span}: its readings switch there to another of its processes` +
+                    `${Number.isFinite(count) ? `, one already running since ${clock(count)}` : ''}, so whether it restarted then is not known.`);
+            }
             else if (kind === 'mixed') out.push(`The ${NAMES[server]}'s readings come from more than one of its processes saved side by side, so they cannot show what happened in order.`);
             else if (kind === 'twice') {
                 out.push(`${count} of the ${NAMES[server]}'s readings ${count === 1 ? 'was' : 'were'} saved again with different figures, ` +
@@ -162,7 +175,9 @@ const FIELD_NAMES = {
 };
 // memory and heap are read once per reading, so a rise between two readings would not show: never a full "not seen"
 const POINT = ['memoryShare', 'heap'];
+// a wait count that is not a whole number of 0 or more cannot be read, so that reading's waits are not known
 const has = (l, field) => (field === 'queued' ? Boolean(l.queued) && typeof l.queued === 'object'
+    && Object.values(l.queued).every((n) => Number.isInteger(num(n)) && num(n) >= 0)
     : field === 'watched' ? Array.isArray(l.watched) : num(l[field]) !== null);
 function fieldGaps(cause, kept) {
     const out = [];
@@ -202,15 +217,23 @@ function highest(values) {
 function poolCause(readings, win) {
     const cause = { key: 'pool', title: 'Requests waited for a free database connection', for: [], against: [], unknown: [] };
     let edgeWaits = 0;
+    let unread = 0;
     for (const server of SERVERS) {
         const waits = {};
         let edge = 0;
+        let bad = 0;
         for (const l of readings[server] || []) {
-            for (const [pool, n] of Object.entries(l.queued || {})) {
-                if (inside(l, win)) waits[pool] = (waits[pool] || 0) + (num(n) || 0);
-                else edge += Math.max(0, num(n) || 0);
+            // a reading whose counts cannot be read is left out here and listed with the readings missing a figure
+            if (!has(l, 'queued')) {
+                if (l.queued) bad += 1;
+                continue;
+            }
+            for (const [pool, n] of Object.entries(l.queued)) {
+                if (inside(l, win)) waits[pool] = (waits[pool] || 0) + num(n);
+                else edge += num(n);
             }
         }
+        unread += bad;
         if (edge) {
             cause.unknown.push(`${edge} request${edge === 1 ? '' : 's'} in the ${NAMES[server]} had to wait for a database connection in a reading that ` +
                 `partly covers time outside this window, so ${edge === 1 ? 'it' : 'they'} may have waited before or after it.`);
@@ -225,7 +248,7 @@ function poolCause(readings, win) {
             cause.for.push(`${n} request${n === 1 ? '' : 's'} in the ${NAMES[server]} had to wait because ${busy} of its ${name} database pool ${limit === null || limit === 1 ? 'was' : 'were'} in use.`);
         }
     }
-    if (!cause.for.length && !edgeWaits && SERVERS.some((s) => (readings[s] || []).length)) cause.against.push('No request in the readings kept had to wait for a database connection.');
+    if (!cause.for.length && !edgeWaits && !unread && SERVERS.some((s) => (readings[s] || []).length)) cause.against.push('No request in the readings kept had to wait for a database connection.');
     // a pool found only at a reading had its waits counted from then on, so that reading's count for it may be short
     for (const server of SERVERS) {
         const part = (readings[server] || []).filter((l) => Array.isArray(l.watched) && Object.keys(l.limits || {}).some((p) => !l.watched.includes(p))).length;
@@ -333,6 +356,9 @@ function restartCause(covers, readings) {
     for (const server of SERVERS) {
         for (const r of (covers[server] && covers[server].restarts) || []) cause.for.push(`The ${NAMES[server]} started again at ${clock(r.at)}.`);
         if (covers[server] && covers[server].missing.some((h) => h[2] === 'mixed')) cause.unknown.push(`Readings from more than one ${NAMES[server]} process are mixed, so a restart cannot be shown or ruled out.`);
+        if (covers[server] && covers[server].missing.some((h) => h[2] === 'switched')) {
+            cause.unknown.push(`The ${NAMES[server]}'s readings switch to another of its processes that was already running, so a restart there cannot be shown or ruled out.`);
+        }
     }
     if (!cause.for.length && !cause.unknown.length && SERVERS.some((s) => (readings[s] || []).length)) cause.against.push('The same server processes ran through all the readings kept.');
     return cause;
@@ -476,7 +502,9 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
     if (!group || !start || !Number.isFinite(now)) return { used: false };
     const fromMs = start.at - BEFORE_MS;
     const toMs = Math.min(start.at + AFTER_MS, now);
-    const win = { fromMs, toMs };
+    // no time to look at (the incident's start lies 10 minutes or more after now): nothing can be shown or ruled out
+    if (!(toMs > fromMs)) return { used: false };
+    const win = { fromMs, toMs, shifts: new Map() };
     const kept = {};
     const covers = {};
     for (const server of SERVERS) {
@@ -493,17 +521,22 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
             const keys = [`${proc} at ${at}`, ...(num(l.mono) === null ? [] : [`${proc} mono ${num(l.mono)}`])];
             const figures = JSON.stringify({ ...l, at: undefined, mono: undefined });
             const inWindow = at >= fromMs && (at <= toMs || (spanOf(l) !== null && at - spanOf(l) < toMs));
-            const copyOf = keys.find((k) => seen.has(k));
+            // the same time with timers far apart is two readings around a clock set back, not one saved twice
+            const copyOf = keys.find((k) => seen.has(k)
+                && !(num(l.mono) !== null && seen.get(k).mono !== null && Math.abs(num(l.mono) - seen.get(k).mono) > SLACK_MS));
             if (copyOf) {
-                if (inWindow && seen.get(copyOf) !== figures) twice += 1;
+                // judged by the copy kept, not by this copy's own time, which can lie outside the window
+                const first = seen.get(copyOf);
+                if ((inWindow || first.kept) && first.figures !== figures) twice += 1;
                 return false;
             }
-            keys.forEach((k) => seen.set(k, figures));
+            keys.forEach((k) => seen.set(k, { figures, kept: inWindow, mono: num(l.mono) }));
             return inWindow;
         }) : null;
         kept[server] = lines || [];
         covers[server] = lines === null ? null : coverOf(lines, fromMs, toMs, now);
         if (twice) covers[server].missing.push([fromMs, toMs, 'twice', twice]);
+        if (lines && covers[server].shift) for (const l of lines) win.shifts.set(l, covers[server].shift);
     }
     // memory is read at the moment of each reading, so one saved after the window says nothing about it
     const points = Object.fromEntries(SERVERS.map((s) => [s, kept[s].filter((l) => Date.parse(l.at) <= toMs)]));
