@@ -698,6 +698,8 @@ test('a change of the PC\'s clock seen in either server\'s readings, or a figure
         r = diagnose(slowDb, { admin: [...series({ to: -630 }), ...fresh], kiosk }, NOW);
         assert.equal(causeOf(r, 'restart').verdict, verdict, `${into} ms`);
         if (into === 200) assert.ok(causeOf(r, 'restart').unknown.some((u) => u.includes('saved to the nearest second')));
+        // the missing start of the window is only put down to a restart when the restart is surely inside it
+        assert.equal(r.unknown.some((u) => u.includes('when it restarted')), into === 2000, `${into} ms`);
     }
     // the line about the database check is for the database's own incident only
     const blocked = { admin: series({ change: (s) => (s === 0 ? { loopMaxMs: 3000 } : {}) }), kiosk };
@@ -714,12 +716,16 @@ test('a change of the PC\'s clock seen in either server\'s readings, or a figure
         [slowDb, every({ queued: [] }), 'pool', 'not known'], [memorySpike, every({ heapMb: -1 }), 'heap', 'not known'],
         [cpuSpike, every({ cpu: -5 }), 'busy', 'not known'], [slowDb, one({ loopMaxMs: 1e9 }), 'blocked', 'not seen in the readings kept'],
         [memorySpike, one({ rssMb: 40000 }), 'memoryShare', 'not seen in the readings kept'],
-        [cpuSpike, one({ cpu: 5000 }), 'cpuShare', 'not seen in the readings kept'], [cpuSpike, one({ cpu: 5000 }), 'busy', 'not seen in the readings kept']
+        [cpuSpike, one({ cpu: 5000 }), 'cpuShare', 'not seen in the readings kept'], [cpuSpike, one({ cpu: 5000 }), 'busy', 'not seen in the readings kept'],
+        [memorySpike, one({ heapLimitMb: 0 }), 'heap', 'not seen in the readings kept'], [memorySpike, one({ pcMemMb: 0 }), 'memoryShare', 'not seen in the readings kept'],
+        [cpuSpike, one({ cores: 0 }), 'cpuShare', 'not seen in the readings kept']
     ]) {
         r = diagnose(incident, readings, NOW);
         assert.deepEqual([r.complete, causeOf(r, key).verdict], [false, verdict], `${key} ${JSON.stringify(readings.admin[20])}`);
     }
     assert.ok(causeOf(diagnose(slowDb, every({ loopMaxMs: -1 }), NOW), 'blocked').unknown.includes("None of the admin server's readings kept has a usable figure for how late its timers ran."));
+    // more CPU time than all the PC's logical processors give in the reading's span is never paired into a share
+    assert.notEqual(causeOf(diagnose(cpuSpike, one({ cpuMs: 1e9 }), NOW), 'cpuShare').verdict, 'seen');
     // one reading saved twice, its time and its process's start time both written another way, counts its wait once
     const q = quiet();
     q.admin = q.admin.map((l) => (Date.parse(l.at) === O ? { ...l, queued: { main: 1 } } : l));
@@ -737,5 +743,21 @@ test('the PC\'s clock and the timer differing by a few ms each reading, back and
     const r = diagnose(slowDb, { admin, kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(causeOf(r, 'blocked').verdict, 'seen');
     assert.equal(r.complete, true);
+    // the same steps with the readings 3 s later: a block in the reading whose span starts 3 s inside the window is still
+    // inside it, because the clock was never more than 300 ms off
+    const step = (s) => Math.round((s + 597) / 30);
+    const later = series({ from: -597, change: (s) => ({
+        at: new Date(O + s * 1000 + (s > -597 && s < 123 ? (step(s) % 2 ? 150 : -150) : 0)).toISOString(), ...(s === -567 ? { loopMaxMs: 3000 } : {})
+    }) });
+    assert.equal(causeOf(diagnose(slowDb, { admin: later, kiosk: series({ pid: 20 }) }, NOW), 'blocked').verdict, 'seen');
+});
+
+test('a restart that gets the same process number again is still a restart, not a change of the clock', () => {
+    const readings = quiet();
+    const restartedAt = new Date(O - 150 * 1000).toISOString();
+    readings.kiosk = series({ pid: 20, to: -210 }).concat(series({ pid: 20, started: restartedAt, from: -120 }));
+    const result = diagnose(slowDb, readings, NOW);
+    assert.deepEqual(causeOf(result, 'restart').for, ['The kiosk server started again at 11:57 am.']);
+    assert.deepEqual(result.unknown, ['No readings from the kiosk server from 11:56 am to 11:58 am, when it restarted.']);
 });
 // <Jun Kai end>
