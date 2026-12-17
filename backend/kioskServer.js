@@ -449,3 +449,6 @@ const emailInitialized = emailService.initEmailService();
 console.log(emailInitialized ? '📧 Email service initialized successfully' : '⚠️ Email service not initialized');
 
 startServer();
+// <Jun Kai start> this server's own CPU, memory, delays and database waits every 30 s, for the admin incident file
+require('./features/aiops/serverReadings').start({ server: 'kiosk', pools: db.pools });
+// <Jun Kai end>

@@ -70,6 +70,8 @@ function sidePool(name, connectionLimit = 2) {
     }
     return sidePools.get(name);
 }
+// every pool this process has made so far, as [name, pool], for the readings in features/aiops/serverReadings.js
+const pools = () => [['main', pool], ...sidePools.entries()];
 // <Jun Kai end>
 
 // =================== 2. DATABASE CONNECTION TEST =================== 
@@ -224,6 +226,7 @@ module.exports = {
 
     withTransaction,
     // <Jun Kai start>
-    sidePool
+    sidePool,
+    pools
     // <Jun Kai end>
 };

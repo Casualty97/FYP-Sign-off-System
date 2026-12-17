@@ -1142,7 +1142,7 @@ function miFileReads(extra, data) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + '</section>';
+    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + '</section>';
 }
 
 // the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not now
@@ -1155,6 +1155,26 @@ function miFileProgrammes(data) {
     if (!list.length) return '<p class="mt-soft mt-gap">No programme stood out ' + by + ' when it opened.</p>';
     const one = (p) => miEsc(p.name) + ' (' + (Number.isFinite(Number(p.cpu)) ? Math.round(Number(p.cpu)) + '% CPU, ' : '') + (Number.isFinite(Number(p.memoryMb)) ? Math.round(Number(p.memoryMb)) + ' MB' : 'memory not read') + ')';
     return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.</p>';
+}
+
+// under the readings: what the readings from inside the admin and kiosk servers say (serverDiagnosis.js on the server)
+const MI_SRV_TAG = { seen: 'Seen', 'not seen': 'Not seen', 'not seen in the readings kept': 'Not seen in the readings kept', 'not known': 'Not known' };
+function miFileServers(extra) {
+    const s = extra.file ? extra.file.servers : undefined;
+    if (extra.error || s === undefined) return '';
+    const wrap = (inner) => '<div class="mt-srv"><h5>Inside the admin and kiosk servers</h5>' + inner + '</div>';
+    if (s === null) return wrap('<p class="mt-soft">The readings from inside the servers could not be read.</p>');
+    if (s.test) return wrap('<p class="mt-soft">This is a test incident, so the real readings from inside the servers are not shown for it.</p>');
+    if (!s.used) return wrap('<p class="mt-soft">The readings from inside the servers are not used for this kind of incident.</p>');
+    const n = (k) => (s.readings && Number.isFinite(Number(s.readings[k])) ? Number(s.readings[k]) : 0);
+    const lead = 'From ' + miClock(s.from) + ' to ' + miClock(s.to) + ' the admin server kept ' + n('admin') + ' reading' + (n('admin') === 1 ? '' : 's') +
+        ' and the kiosk server ' + n('kiosk') + ' (one every 30 s).';
+    const lines = (list, cls) => (Array.isArray(list) ? list.map((t) => '<small class="' + cls + '">' + miEsc(t) + '</small>').join('') : '');
+    const items = (Array.isArray(s.causes) ? s.causes : []).map((c) => '<li data-v="' + miEsc(String(c.verdict).split(' ').join('-')) + '"><span class="mt-inv-here">' +
+        miEsc(MI_SRV_TAG[c.verdict] || c.verdict) + '</span>' + miEsc(c.title) + lines(c.for, 'mt-srv-for') + lines(c.against, 'mt-srv-against') + lines(c.unknown, 'mt-srv-unknown') + '</li>').join('');
+    const unknown = (Array.isArray(s.unknown) ? s.unknown : []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
+    return wrap('<p class="mt-soft">' + miEsc(lead) + '</p>' + unknown + (items ? '<ul class="mt-inv-list mt-srv-list">' + items + '</ul>' : '') +
+        '<p class="mt-soft mt-inv-note">Seen means the readings show it in these minutes. It does not prove it caused the incident.</p>');
 }
 
 // section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)
