@@ -154,6 +154,12 @@ function miPartOf(inc) {
     if (inc.detector === 'logs') return 'admin';
     return null;
 }
+// the part an incident shows is down, or null. A fault of a step that tries one function (the questions, saving a sign
+// off) sits at its box but does not show the whole part is down (own in maintenanceDependencies.STEPS)
+function miPartDown(inc) {
+    const step = miStepOf(inc), info = step ? maintenanceDependencies.stepOf(step) : null;
+    return info && info.own === false ? null : miPartOf(inc);
+}
 
 function miFixName(data) {
     const events = data && Array.isArray(data.events) ? data.events : [];
@@ -355,12 +361,12 @@ function miLinkedHtml(inc) {
     const part = miPartOf(inc);
     if (!part) return '';
     const needs = maintenanceDependencies.providers(part);
-    const linked = miOpen().filter((i) => i !== inc && miReal(i) && needs.includes(miPartOf(i)));
+    const linked = miOpen().filter((i) => i !== inc && miReal(i) && needs.includes(miPartDown(i)));
     if (!linked.length) return '';
     const name = (p) => maintenanceDependencies.PARTS[p].name.toLowerCase();
     return '<p class="mt-soft"><b>May be caused by:</b> ' + linked.map((i) => '<button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(i.id) + '">' +
         miT(miNoStop(i.title || 'Incident #' + i.id)) + '</button>').join(', ') + '. The ' + miEsc(name(part)) + ' cannot work without the ' +
-        miEsc(needs.filter((p) => linked.some((i) => miPartOf(i) === p)).map(name).join(' or the ')) + ', so look there first. This closes no incident.</p>';
+        miEsc(needs.filter((p) => linked.some((i) => miPartDown(i) === p)).map(name).join(' or the ')) + ', so look there first. This closes no incident.</p>';
 }
 
 function miCauseHtml(cause) {
@@ -675,7 +681,7 @@ function miShowPart(node) {
     const open = miOpen();
     // the tree, the archive and the pledge board all need the database
     const needsDb = ['tree', 'archive', 'pledge'].includes(node);
-    const inc = open.find((i) => miPartOf(i) === node) || (needsDb ? open.find((i) => miPartOf(i) === 'database' && i.severity === 'critical') : null);
+    const inc = open.find((i) => miPartOf(i) === node) || (needsDb ? open.find((i) => miPartDown(i) === 'database' && i.severity === 'critical') : null);
     if (inc) { miShowFault(inc.id); return; }
     if (node === 'kiosk' && mi.policy.change && !mi.policy.change.kept) { miShowPolicy(); return; }
     mi.faultId = null;
@@ -736,7 +742,7 @@ function mtIncidentTones(nodes, list) {
     for (const inc of Array.isArray(list) ? list : miOpen()) {
         const part = miPartOf(inc), node = part && nodes[part];
         if (!node) continue;
-        const tone = inc.severity === 'critical' ? 'fail' : 'warn';
+        const tone = inc.severity === 'critical' && miPartDown(inc) ? 'fail' : 'warn';
         if (node.s === 'fail' || node.s === tone) continue;
         if (part !== 'pc' && (node.s === 'ok' || node.s === 'idle')) {
             node.line = 'Fault open';

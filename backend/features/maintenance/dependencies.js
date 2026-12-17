@@ -22,16 +22,18 @@ const maintenanceDependencies = (() => {
     };
 
     // the visitor path check, in order. needs: the parts the step cannot run without, so a step is skipped when one of
-    // them was found down earlier in the same run. blames: the one part a failure of the step is put on. The questions
-    // step needs the admin server to answer and the database to read, but by then step 1 has shown the server answers,
-    // so a failure is put on the database
+    // them was found down earlier in the same run. blames: the box of the map the step belongs to. own: the step is the
+    // part's own check, so its failure shows the part is down. The other steps each try one function that runs on the
+    // parts it needs: the questions need the admin server to answer and the database to read. When step 1 and step 2
+    // passed, a failure of the questions shows that this one function does not work, not that the whole database is
+    // down. uses: the earlier steps it cannot run without (the save check builds its test sign off from the questions)
     const STEPS = [
-        { key: 'start', label: 'Start screen', needs: ['admin'], blames: 'admin', timed: true },
-        { key: 'db', label: 'Database', needs: ['database'], blames: 'database', timed: true },
-        { key: 'questions', label: 'Questions', needs: ['admin', 'database'], blames: 'database', timed: true },
+        { key: 'start', label: 'Start screen', needs: ['admin'], blames: 'admin', own: true, timed: true },
+        { key: 'db', label: 'Database', needs: ['database'], blames: 'database', own: true, timed: true },
+        { key: 'questions', label: 'Questions', needs: ['admin', 'database'], blames: 'database', own: false, timed: true },
         // not timed: a pass is used again for an hour (saveCheck.js), so most runs have no time for it
-        { key: 'save', label: 'Saving a sign off', needs: ['database'], blames: 'database', timed: false },
-        { key: 'mail', label: 'Mail', needs: ['email'], blames: 'email', timed: false }
+        { key: 'save', label: 'Saving a sign off', needs: ['database'], uses: ['questions'], blames: 'database', own: false, timed: false },
+        { key: 'mail', label: 'Mail', needs: ['email'], blames: 'email', own: true, timed: false }
     ];
 
     // user needs provider. required: the user cannot do its job without it. optional: the user works without it but

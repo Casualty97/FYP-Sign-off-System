@@ -60,6 +60,24 @@ test('a database that is down skips the questions, so one outage shows as one pr
     assert.equal(byKey.mail.state, 'ok', 'mail does not need the database');
 });
 
+test('failed questions while the database answers mark only the questions, not the database', async () => {
+    const { runner, calls } = fakes({ answers: { questions: { state: 'down', ms: 40, summary: 'The questions route answered 500' } } });
+    const run = await runner.runNow();
+    const byKey = Object.fromEntries(run.steps.map((s) => [s.key, s]));
+    assert.equal(byKey.db.state, 'ok');
+    assert.equal(byKey.questions.state, 'down');
+    // the save check builds its sign off from the questions, so it is skipped, but for the questions and not the database
+    assert.equal(byKey.save.state, 'skipped');
+    assert.equal(byKey.save.summary, 'Not checked: the questions step failed');
+    assert.doesNotMatch(byKey.save.summary, /database/);
+    assert.equal(calls.save, 0);
+    assert.equal(byKey.mail.state, 'ok');
+    // the page gets the same table: which steps are a part's own check
+    const steps = Object.fromEntries(runner.overview().steps.map((s) => [s.key, s]));
+    assert.deepEqual([steps.db.own, steps.questions.own, steps.save.own], [true, false, false]);
+    assert.deepEqual(steps.save.uses, ['questions']);
+});
+
 test('a step that throws or never answers counts as down, and later steps still run', async () => {
     const { runner } = fakes({ answers: { start: () => { throw new Error('boom'); }, mail: () => new Promise(() => {}) } });
     const run = await runner.runNow();
