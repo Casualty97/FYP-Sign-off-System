@@ -45,11 +45,12 @@ function coverOf(lines, fromMs, toMs) {
     const firstStart = Date.parse(lines[0].started);
     const startedInside = firstStart >= fromMs && firstStart <= times[0];
     if (startedInside) restarts.push({ at: firstStart, pid: lines[0].pid });
-    if (times[0] - fromMs > GAP_MS) missing.push([fromMs, times[0], startedInside]);
+    // a restart always leaves a hole, however quick: the old process's last moments before it stopped were never read
+    if (startedInside || times[0] - fromMs > GAP_MS) missing.push([fromMs, times[0], startedInside]);
     for (let i = 1; i < lines.length; i++) {
         const changed = lines[i].pid !== lines[i - 1].pid || lines[i].started !== lines[i - 1].started;
         if (changed) restarts.push({ at: Date.parse(lines[i].started) || times[i], pid: lines[i].pid });
-        if (times[i] - times[i - 1] > GAP_MS) missing.push([times[i - 1], times[i], changed]);
+        if (changed || times[i] - times[i - 1] > GAP_MS) missing.push([times[i - 1], times[i], changed]);
     }
     if (toMs - times[times.length - 1] > GAP_MS) missing.push([times[times.length - 1], toMs]);
     return { missing, restarts, whole: false };
@@ -62,8 +63,9 @@ function unknownsOf(covers) {
         if (c === null) out.push(`The ${NAMES[server]}'s readings could not be read.`);
         else if (c.whole) out.push(`No readings from the ${NAMES[server]} were kept for this time.`);
         else for (const [a, b, restart] of c.missing) {
+            const span = clock(a) === clock(b) ? `for under a minute at ${clock(a)}` : `from ${clock(a)} to ${clock(b)}`;
             out.push(restart
-                ? `No readings from the ${NAMES[server]} from ${clock(a)} to ${clock(b)}, when it restarted.`
+                ? `No readings from the ${NAMES[server]} ${span}, when it restarted.`
                 : `No readings from the ${NAMES[server]} from ${clock(a)} to ${clock(b)}: it was stopped, blocked, or the PC was asleep.`);
         }
     }

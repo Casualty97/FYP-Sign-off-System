@@ -140,6 +140,17 @@ test('a restart inside the window is seen, and the readings it missed are unknow
     assert.deepEqual(fresh.unknown, ['No readings from the kiosk server from 11:50 am to 11:58 am, when it restarted.']);
 });
 
+test('a quick restart with no reading missed still leaves the old process\'s last moments unknown', () => {
+    const readings = quiet();
+    readings.kiosk = series({ pid: 20, to: -180 }).concat(series({ pid: 21, started: new Date(O - 165 * 1000).toISOString(), from: -150 }));
+    const result = diagnose(slowDb, readings, NOW);
+    assert.deepEqual(result.unknown, ['No readings from the kiosk server for under a minute at 11:57 am, when it restarted.']);
+    assert.deepEqual(verdicts(result), {
+        pool: 'not seen in the readings kept', blocked: 'not seen in the readings kept',
+        busy: 'not seen in the readings kept', restart: 'seen'
+    });
+});
+
 test('no readings at all leave every cause not known; an unreadable file is said as such', () => {
     const none = diagnose(slowDb, { admin: [], kiosk: [] }, NOW);
     assert.deepEqual(verdicts(none), { pool: 'not known', blocked: 'not known', busy: 'not known', restart: 'not known' });
