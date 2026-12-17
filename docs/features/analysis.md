@@ -14,6 +14,21 @@ Classifies feedback as positive, neutral or negative with rules, the BERT model 
 
 The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of the incident settings (`localAi` in backend/data/aiops-settings.json, 17 Nov 2026). Off: the page disables them with a note (refreshAnalysisModes in frontend/admin/js/analysis.js, run when Feedback Reports opens), and GET /feedback-insight-summary and GET /feedback-sentiment-analysis answer 409 before any analysis starts or any result is cached. Rule-Based Analysis always works.
 
+**How a model answer is read** (backend/features/admin/feedbackModels.js)
+
+- Each comment goes to Ollama with a JSON schema as its `format` (Ollama's structured output) and temperature 0. The schema allows one field, `sentiment`, set to positive, negative or neutral, so the same comment gets the same answer each time.
+- The reply is read strictly by readAnswer: only a JSON object with exactly that one field and one of the three words in lower case counts. Free text, extra fields, other words or a reply cut short (not done, or stopped at its length limit) are not an answer. Before December 2026 the first word of a free text reply was taken, so "Positive in some respects but overall negative" was read as positive.
+- A call that fails or an answer that cannot be read stops the run with an error that names the model. Nothing is counted or cached as neutral, and the answers so far are not shown.
+- A check on 17 December 2026 with four made up comments gave a valid JSON answer from all three models (qwen2.5:3b, gemma2:2b, phi3) on Ollama 0.40.19. This shows the format works with these models. It does not measure how accurate they are on real mixed comments.
+
+**The answer cache** (backend/features/analysis/cacheStore.js)
+
+- Each answer is stored per mode, model and normalised comment text, in the JSON file, the feedback_analysis_cache table or both (the storage setting on the page).
+- The cache key includes a version number. Version 2 (December 2026) means an answer cached under version 1 is not used any more, because it may be a failed or unreadable model call that the old code counted as neutral, or a reply read by the old first word rule. Each comment is asked again once per model.
+- A fresh answer replaces the version 1 copy of the same comment for the same mode and model, in the file and in the table. Version 1 copies of comments that are never asked again stay in the cache unused until they are deleted by hand.
+- Only positive, negative or neutral is stored. A missing or other answer is skipped instead of being saved as neutral.
+- A run that stops at a failed call or because the model modes were switched off keeps the answers that did come back. A run that is cancelled part way (the admin leaves or starts another analysis) saves nothing, so its comments are asked again on the next run.
+
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
 | Method | Path | Registered in |
@@ -27,12 +42,12 @@ The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of 
 
 **Task-sheet items for this feature**
 
-- LLM health check (Ollama /api/tags); failures currently return "neutral" silently.
+- LLM health check (Ollama /api/tags). Since December 2026 a failed or unreadable model answer stops the run with an error instead of returning "neutral".
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
 - /feedback-sentiment-analysis downloads a 164 MB model. It asks for a system admin sign-in since 19 Nov 2026, and no page calls it.
-- Ollama calls fail to "neutral" with no sign in the admin page, and engine failures are cached as "neutral" forever (old 2426-2447).
+- Fixed in December 2026: Ollama calls used to fail to "neutral" with no sign in the admin page, and engine failures were cached as "neutral" forever (old 2426-2447). See "How a model answer is read" and "The answer cache" above.
 - cacheStore never persists hit statistics and rewrites the whole JSON cache on every run with no pruning (cacheStore.js 404-473).
 - pledgeSentiment retries a failed local-model load on every neutral pledge, before the feedback INSERT (pledgeSentiment.js 22, 70-75).
 
