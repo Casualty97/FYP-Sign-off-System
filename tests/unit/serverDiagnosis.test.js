@@ -294,12 +294,12 @@ test('readings on time that lack the numbers a cause needs leave it unproven and
     assert.equal(result.complete, false);
     assert.equal(causeOf(result, 'blocked').verdict, 'not seen in the readings kept');
     assert.equal(causeOf(result, 'busy').verdict, 'not seen in the readings kept');
-    assert.deepEqual(causeOf(result, 'blocked').unknown, ["None of the admin server's readings kept has how late its timers ran."]);
-    assert.deepEqual(causeOf(result, 'busy').unknown, ["None of the admin server's readings kept has CPU use."]);
+    assert.deepEqual(causeOf(result, 'blocked').unknown, ["None of the admin server's readings kept has a usable figure for how late its timers ran."]);
+    assert.deepEqual(causeOf(result, 'busy').unknown, ["None of the admin server's readings kept has a usable figure for CPU use."]);
     assert.equal(causeOf(result, 'pool').verdict, 'not seen');
     // a few lines without it are counted
     readings.admin = series({ change: (s) => (s >= 0 ? { cpu: null } : {}) });
-    assert.deepEqual(causeOf(diagnose(slowDb, readings, NOW), 'busy').unknown, ["5 of the admin server's 25 readings kept have no CPU use."]);
+    assert.deepEqual(causeOf(diagnose(slowDb, readings, NOW), 'busy').unknown, ["5 of the admin server's 25 readings kept have no usable figure for CPU use."]);
 });
 
 test('a CPU incident: a full core is counted per server, and the PC share needs the core count', () => {
@@ -643,5 +643,88 @@ test('a process already running, a clock set back, unreadable wait counts, a lat
     assert.ok(late.unknown.includes("1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."));
     // no time to look at: the incident's start lies 10 minutes after now
     assert.deepEqual(diagnose(slowDb, { admin: series(), kiosk }, O - 10 * 60 * 1000), { used: false });
+});
+
+test('a change of the PC\'s clock seen in either server\'s readings, or a figure that cannot be true, never shows a cause as seen or ruled out', () => {
+    const at = (s) => new Date(O + s * 1000).toISOString();
+    const byAt = (a, b) => Date.parse(a.at) - Date.parse(b.at);
+    // one reading taken at real s seconds from the opening, written with the time label the PC's clock gave it
+    const reading = (real, label, extra = {}, pid = 10, startReal = -3 * 3600, started = STARTED) => ({
+        at: at(label), pid, started, mono: Math.round((real - startReal) * 1000), spanMs: 30000, cpu: 5, cpuMs: 1500, rssMb: 200,
+        heapMb: 60, heapLimitMb: 4096, loopP99Ms: 2, loopMaxMs: 10, pcMemMb: 16384, cores: 8, queued: {}, limits: { main: 10 },
+        watched: ['main'], ...extra
+    });
+    // the admin server read every 30 s while the PC's clock was set back 300 s at real +60 s
+    const back = (to, extraAt = () => ({})) => {
+        const out = [];
+        for (let s = -600; s <= to; s += 30) out.push(reading(s, s <= 60 ? s : s - 300, extraAt(s)));
+        return out.sort(byAt);
+    };
+    const kiosk = series({ pid: 20, to: 150 });
+    // memory near the heap limit really read 5 minutes after the opening, written as the opening itself
+    let r = diagnose(memorySpike, { admin: back(420, (s) => (s === 300 ? { heapMb: 3900, rssMb: 8000 } : {})), kiosk }, NOW);
+    assert.deepEqual([causeOf(r, 'heap').verdict, causeOf(r, 'memoryShare').verdict], ['not known', 'not known']);
+    assert.ok(causeOf(r, 'heap').unknown.some((u) => u.includes("because the PC's clock was changed")));
+    // the admin server started again 6 minutes after the opening, written as 1 minute after it
+    const a = back(360);
+    const b = [390, 420, 450].map((s) => reading(s, s - 300, s === 390 ? { spanMs: 24000 } : {}, 11, 365, at(65)));
+    r = diagnose(slowDb, { admin: [...a, ...b].sort(byAt), kiosk }, NOW);
+    assert.deepEqual(causeOf(r, 'restart').for, []);
+    assert.ok(causeOf(r, 'restart').unknown.some((u) => u.includes('may have been before or after this window')));
+    // a block in a new kiosk process after the change: only the admin server's readings show the change, and both read one clock
+    const kb = [370, 400, 430, 460].map((s) => reading(s, s - 300, s === 400 ? { loopMaxMs: 3000, cpu: 95, cpuMs: 28500, queued: { main: 4 } } : {}, 21, 340, at(40)));
+    r = diagnose(slowDb, { admin: back(420), kiosk: [...series({ pid: 20, to: 30 }), ...kb] }, NOW);
+    assert.deepEqual(verdicts(r), { pool: 'not known', blocked: 'not known', busy: 'not known', restart: 'not known' });
+    // the clock moved 4.9 s before every reading, each move under the 5 s allowed alone: a block 11 minutes before the
+    // opening is written inside the window (moved back), or one inside it is written before it (moved forward)
+    for (const [step, j, verdict] of [[-4.9, 1, 'not known'], [4.9, 5, 'not known'], [0, 5, 'seen']]) {
+        const each = (pid, block) => Array.from({ length: 33 }, (_, i) => {
+            const real = 30 * i - 690;
+            return reading(real, real + step * (i - 23), block && i === j ? { loopMaxMs: 3000 } : {}, pid);
+        });
+        r = diagnose(slowDb, { admin: each(10, true), kiosk: each(20, false) }, NOW);
+        assert.equal(causeOf(r, 'blocked').verdict, verdict, `step ${step}`);
+        assert.equal(r.complete, step === 0, `step ${step}`);
+    }
+    // older lines may each cover up to 35 s, so a block in the first one inside the window may lie wholly before it
+    const old = [...series({ old: true, from: -604, to: -604 }), ...series({ old: true, from: -570, change: (s) => (s === -570 ? { loopMaxMs: 1500 } : {}) })];
+    assert.equal(causeOf(diagnose(slowDb, { admin: old, kiosk }, NOW), 'blocked').verdict, 'not known');
+    // a restart saved as the window's first second, whose first reading begins 300 ms inside the window: it may have come
+    // just before or just inside the window. The same restart 2 s inside the window is seen
+    for (const [into, verdict] of [[200, 'not known'], [2000, 'seen']]) {
+        const startMs = O - 600000 + into;
+        const fresh = series({ pid: 11, started: new Date(Math.round(startMs / 1000) * 1000).toISOString(), from: -570 })
+            .map((l, i) => ({ ...l, mono: Date.parse(l.at) - startMs, spanMs: i ? 30000 : 30000 - into - 100 }));
+        r = diagnose(slowDb, { admin: [...series({ to: -630 }), ...fresh], kiosk }, NOW);
+        assert.equal(causeOf(r, 'restart').verdict, verdict, `${into} ms`);
+        if (into === 200) assert.ok(causeOf(r, 'restart').unknown.some((u) => u.includes('saved to the nearest second')));
+    }
+    // the line about the database check is for the database's own incident only
+    const blocked = { admin: series({ change: (s) => (s === 0 ? { loopMaxMs: 3000 } : {}) }), kiosk };
+    for (const other of [{ detector: 'logs', kind: 'new', opened_at: OPENED }, { detector: 'services', kind: 'down', subject: 'kiosk', opened_at: OPENED }]) {
+        const cause = causeOf(diagnose(other, blocked, NOW), 'blocked');
+        assert.equal(cause.verdict, 'seen');
+        assert.ok(!cause.for.some((t) => t.includes('database check')), JSON.stringify(other));
+    }
+    // figures that cannot be true are read as missing, in every line or in one
+    const every = (change) => ({ admin: series({ change: () => change }), kiosk: series({ pid: 20, change: () => change }) });
+    const one = (change) => ({ admin: series({ change: (s) => (s === 0 ? change : {}) }), kiosk });
+    for (const [incident, readings, key, verdict] of [
+        [slowDb, every({ loopMaxMs: -1 }), 'blocked', 'not known'], [slowDb, every({ loopMaxMs: '-1' }), 'blocked', 'not known'],
+        [slowDb, every({ queued: [] }), 'pool', 'not known'], [memorySpike, every({ heapMb: -1 }), 'heap', 'not known'],
+        [cpuSpike, every({ cpu: -5 }), 'busy', 'not known'], [slowDb, one({ loopMaxMs: 1e9 }), 'blocked', 'not seen in the readings kept'],
+        [memorySpike, one({ rssMb: 40000 }), 'memoryShare', 'not seen in the readings kept'],
+        [cpuSpike, one({ cpu: 5000 }), 'cpuShare', 'not seen in the readings kept'], [cpuSpike, one({ cpu: 5000 }), 'busy', 'not seen in the readings kept']
+    ]) {
+        r = diagnose(incident, readings, NOW);
+        assert.deepEqual([r.complete, causeOf(r, key).verdict], [false, verdict], `${key} ${JSON.stringify(readings.admin[20])}`);
+    }
+    assert.ok(causeOf(diagnose(slowDb, every({ loopMaxMs: -1 }), NOW), 'blocked').unknown.includes("None of the admin server's readings kept has a usable figure for how late its timers ran."));
+    // one reading saved twice, its time and its process's start time both written another way, counts its wait once
+    const q = quiet();
+    q.admin = q.admin.map((l) => (Date.parse(l.at) === O ? { ...l, queued: { main: 1 } } : l));
+    q.admin.push({ ...q.admin.find((l) => Date.parse(l.at) === O), at: '2026-12-17T12:00:00.000+08:00', started: '2026-12-17T09:00:00+08:00' });
+    assert.deepEqual(causeOf(diagnose(slowDb, { ...q, admin: q.admin.sort(byAt) }, NOW), 'pool').for,
+        ['1 request in the admin server had to wait because all 10 connections of its main database pool were in use.']);
 });
 // <Jun Kai end>
