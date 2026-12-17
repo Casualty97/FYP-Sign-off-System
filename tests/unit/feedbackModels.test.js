@@ -39,7 +39,7 @@ test('a model that answers: a structured answer per comment, asked with the JSON
 
 test('a structured answer is read strictly: only {"sentiment": one of the three words}, whole and finished', () => {
     assert.equal(fm.readAnswer({ response: '{"sentiment":"negative"}', done: true }), 'negative');
-    assert.equal(fm.readAnswer({ response: ' {"sentiment": "neutral"}\n' }), 'neutral');
+    assert.equal(fm.readAnswer({ response: ' {"sentiment": "neutral"}\n', done: true, done_reason: 'stop' }), 'neutral');
     // the free text reply from the review that the old first word rule read as positive
     assert.equal(fm.readAnswer({ response: 'Positive in some respects but overall negative', done: true }), null);
     const notAnswers = [
@@ -55,6 +55,21 @@ test('a structured answer is read strictly: only {"sentiment": one of the three 
     assert.equal(fm.readAnswer({ response: '{"sentiment":"positive"}', done: false }), null);
     assert.equal(fm.readAnswer({ response: '{"sentiment":"positive"}', done: true, done_reason: 'length' }), null);
     assert.equal(fm.readAnswer(undefined), null);
+});
+
+test('a reply that does not say it finished is not an answer', () => {
+    const answer = '{"sentiment":"positive"}';
+    // no done field, or done given as something other than true
+    for (const done of [undefined, null, 'true', 1]) {
+        assert.equal(fm.readAnswer({ response: answer, done }), null, String(done));
+    }
+    // finished for another reason than a normal stop
+    for (const reason of ['unload', 'load', '', null]) {
+        assert.equal(fm.readAnswer({ response: answer, done: true, done_reason: reason }), null, String(reason));
+    }
+    // the shape a real Ollama 0.40.19 reply had on 18 December 2026, and an older Ollama that gives no done_reason
+    assert.equal(fm.readAnswer({ response: '{ "sentiment": "positive" }', done: true, done_reason: 'stop' }), 'positive');
+    assert.equal(fm.readAnswer({ response: answer, done: true }), 'positive');
     assert.equal(fm.wordOf, undefined, 'the old free text reader is gone');
 });
 
@@ -107,7 +122,7 @@ test('the first failed call stops the run: no more calls, the answers so far are
 
 test('a model answer that is not one of the three words stops the run and is never counted or cached as neutral', async () => {
     const replies = { a: '{"sentiment":"positive"}', b: 'Positive in some respects but overall negative', c: '{"sentiment":"neutral"}' };
-    const post = async (url, body) => ({ data: { response: replies[body.prompt.match(/Text: "(.)"/)[1]] } });
+    const post = async (url, body) => ({ data: { response: replies[body.prompt.match(/Text: "(.)"/)[1]], done: true, done_reason: 'stop' } });
     const classify = (text) => fm.askOllama({ name: 'Qwen AI', model: 'qwen2.5:3b', text, url: 'http://x', post });
     await assert.rejects(classify('b'), { name: 'ModelUnreadable', message: /Qwen AI did not answer with one of the words/ });
     const run = await fm.analyseAll({ items: items('a', 'b', 'c'), classify });

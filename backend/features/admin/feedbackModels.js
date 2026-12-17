@@ -27,10 +27,13 @@ const ANSWER_FORMAT = {
 };
 
 // One Ollama reply read strictly: only a JSON object with exactly the field sentiment, set to one of the three words
-// in lower case, is an answer. A reply cut short (not done, or stopped at its length limit) is not an answer either.
+// in lower case, is an answer. The reply must also say it is finished: done true, and a stop reason of "stop" when it
+// gives one (Ollama versions before done_reason give none). A reply that is not done, does not say, or stopped for
+// another reason (its length limit, a model unload) is not an answer, even when what arrived looks like one.
 // Anything else gives null, which stops the run like a failed call, so it is never counted as a neutral comment.
 function readAnswer(data) {
-    if (!data || data.done === false || data.done_reason === 'length') return null;
+    if (!data || data.done !== true) return null;
+    if (data.done_reason !== undefined && data.done_reason !== 'stop') return null;
     let parsed;
     try {
         parsed = JSON.parse(String(data.response));
