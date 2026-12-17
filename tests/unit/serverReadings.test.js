@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { EventEmitter } = require('events');
 const mysql = require('mysql2');
 const readings = require('../../backend/features/aiops/serverReadings');
 
@@ -27,20 +28,20 @@ test('a request that finds every connection in use is counted, with no database 
 
 test('a line keeps the CPU as a share of one core, sizes in MB and only the delay above the 20 ms step', () => {
     const line = readings.lineOf({
-        now: Date.parse('2026-12-17T12:00:00.000Z'), wallMs: 30000, cpuMicros: 15000000,
+        now: Date.parse('2026-12-17T12:00:00.000Z'), mono: 3600000.4, spanMs: 30000.2, cpuMicros: 15000000,
         mem: { rss: 300 * 1048576, heapUsed: 80 * 1048576 }, heapLimit: 4096 * 1048576,
         loopP99Ns: 45e6, loopMaxNs: 1520e6, pcMem: 16384 * 1048576, cores: 8,
-        queued: { main: 3 }, limits: { main: 10 }, pid: 42, started: '2026-12-17T11:00:00.000Z'
+        queued: { main: 3 }, limits: { main: 10 }, watched: ['main'], pid: 42, started: '2026-12-17T11:00:00.000Z'
     });
     assert.deepEqual(line, {
-        at: '2026-12-17T12:00:00.000Z', pid: 42, started: '2026-12-17T11:00:00.000Z', cpu: 50, rssMb: 300, heapMb: 80,
-        heapLimitMb: 4096, loopP99Ms: 25, loopMaxMs: 1500, pcMemMb: 16384, cores: 8, queued: { main: 3 }, limits: { main: 10 }
+        at: '2026-12-17T12:00:00.000Z', pid: 42, started: '2026-12-17T11:00:00.000Z', mono: 3600000, spanMs: 30000, cpuMs: 15000,
+        cpu: 50, rssMb: 300, heapMb: 80, heapLimitMb: 4096, loopP99Ms: 25, loopMaxMs: 1500, pcMemMb: 16384, cores: 8,
+        queued: { main: 3 }, limits: { main: 10 }, watched: ['main']
     });
-    // an empty delay histogram and a zero length interval give "not known", not zero
-    const empty = readings.lineOf({ now: 0, wallMs: 0, cpuMicros: 5, mem: {}, loopP99Ns: 0, loopMaxNs: 0, queued: {}, limits: {} });
-    assert.equal(empty.cpu, null);
-    assert.equal(empty.loopMaxMs, null);
-    assert.equal(empty.rssMb, null);
+    // an empty delay histogram and a zero length span give "not known", not zero
+    const empty = readings.lineOf({ now: 0, spanMs: 0, cpuMicros: 5, mem: {}, loopP99Ns: 0, loopMaxNs: 0, queued: {}, limits: {} });
+    assert.deepEqual([empty.cpu, empty.cpuMs, empty.spanMs, empty.mono, empty.loopMaxMs, empty.rssMb], [null, null, null, null, null, null]);
+    assert.deepEqual(empty.watched, []);
 });
 
 test('a real reading from this process is written to its day file and read back', async () => {
@@ -62,6 +63,30 @@ test('a real reading from this process is written to its day file and read back'
         assert.deepEqual(back.admin, [line]);
         assert.deepEqual(back.kiosk, []);
         assert.equal(readings.status().lines, 1);
+    } finally {
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a pool reported as it is made is watched from then on; one only found at a reading counts from the next reading', async () => {
+    const dir = tempDir();
+    const fake = (limit) => Object.assign(new EventEmitter(), { config: { connectionLimit: limit } });
+    const [first, made, found] = [fake(10), fake(2), fake(1)];
+    let report = null;
+    let list = [['first', first]];
+    try {
+        assert.equal(readings.start({ server: 'admin', pools: () => list, onNewPool: (fn) => { report = fn; }, dir }), true);
+        report('made', made); // made between two readings: none of its waits can be from before it existed
+        made.emit('enqueue');
+        list = [['first', first], ['found', found]]; // found by the next reading, which may have missed waits before it
+        const one = await readings.tick();
+        assert.deepEqual([one.limits.first, one.limits.made, one.limits.found], [10, 2, 1]);
+        assert.deepEqual(['first', 'made', 'found'].map((n) => one.watched.includes(n)), [true, true, false]);
+        assert.equal(one.queued.made, 1);
+        const two = await readings.tick();
+        assert.equal(two.watched.includes('found'), true);
+        assert.ok(Math.abs(two.mono - two.spanMs - one.mono) <= 1, `${one.mono} ${two.mono} ${two.spanMs}`);
     } finally {
         readings.stop();
         fs.rmSync(dir, { recursive: true, force: true });

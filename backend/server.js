@@ -753,7 +753,7 @@ function printServerInfo(isHttps) {
     // uptime, time to detect and time to recover of each finished day, worked out once an hour (reliability_daily)
     reliabilityRecorder.start();
     // this server's own CPU, memory, delays and database waits every 30 s, for the incident file (aiops/serverReadings.js)
-    require('./features/aiops/serverReadings').start({ server: 'admin', pools: db.pools });
+    require('./features/aiops/serverReadings').start({ server: 'admin', pools: db.pools, onNewPool: db.onNewPool });
     if (process.env.MAINTENANCE_TEST_OUTBOX) console.warn('⚠️  MAINTENANCE_TEST_OUTBOX is set: fault emails are written to that file instead of being sent (tests only)');
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
     require('./features/feedback/emailLookup').start(); // fills users.email_lookup for visitors saved without it

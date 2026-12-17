@@ -5,14 +5,16 @@
 // (a request found every connection in use and had to wait). Nothing here sends a query, so a struggling database is
 // never asked anything. Every 30 s each server adds one line to backend/data/server-readings/<server>-<UTC day>.jsonl;
 // a server deletes its own files older than 3 days. Started by backend/server.js and backend/kioskServer.js only.
+// Each line covers the time since the reading before it, saved or not: spanMs is that time on a clock that never jumps
+// and cpuMs the CPU time the process used in it, so a reading that could not be saved leaves a hole the incident file sees.
 // mysql2 has no event for a waiting request that gets its connection, so the pool part is how many requests had to wait
-// in those 30 s, not how many are waiting now.
+// in that time, not how many are waiting now; watched names the pools whose waits were counted for all of that time.
 // <Jun Kai start>
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const v8 = require('v8');
-const { monitorEventLoopDelay } = require('perf_hooks');
+const { monitorEventLoopDelay, performance } = require('perf_hooks');
 
 const EVERY_MS = 30 * 1000;
 const KEEP_DAYS = 3;
@@ -23,7 +25,7 @@ const SERVERS = ['admin', 'kiosk'];
 const FILE_NAME = /^(admin|kiosk)-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 const state = {
-    timer: null, server: null, dir: DIR, poolsOf: () => [], loop: null, lastCpu: null, lastAt: 0, started: null,
+    timer: null, server: null, dir: DIR, poolsOf: () => [], loop: null, lastCpu: null, lastAt: 0, lastMono: 0, started: null,
     pools: [], watched: new WeakSet(), queued: {}, lastPrune: 0, lines: 0, lastError: null, warned: false
 };
 
@@ -35,23 +37,31 @@ const mb = (bytes) => (Number.isFinite(bytes) ? Math.round(bytes / 1048576) : nu
 const STEP_MS = 20;
 const lateOf = (ns) => (Number.isFinite(ns) && ns > 0 ? Math.max(0, Math.round(ns / 1e6) - STEP_MS) : null);
 
-// the database pools of this process (core/db.js pools()); a pool made later is watched from the next reading on
-function watchPools(pools) {
+// the database pools of this process (core/db.js), each with the moment its waits are counted from: -Infinity for a
+// pool there when the readings start or reported by db.onNewPool as it is made, so none of its waits is missed; now for
+// a pool only found at a reading, which is then counted as watched from the next reading on
+function watchPools(pools, since = performance.now()) {
     for (const [name, pool] of pools || []) {
         if (!pool || typeof pool.on !== 'function' || state.watched.has(pool)) continue;
         state.watched.add(pool);
-        state.pools.push([name, pool]);
+        state.pools.push([name, pool, since]);
         pool.on('enqueue', () => { state.queued[name] = (state.queued[name] || 0) + 1; });
     }
 }
 
 // one line from the numbers gathered since the line before; pure, so the unit tests give it made up numbers
-function lineOf({ now, wallMs, cpuMicros, mem, heapLimit, loopP99Ns, loopMaxNs, pcMem, cores, queued, limits, pid, started }) {
+function lineOf({ now, mono, spanMs, cpuMicros, mem, heapLimit, loopP99Ns, loopMaxNs, pcMem, cores, queued, limits, watched, pid, started }) {
+    const spanned = Number.isFinite(spanMs) && spanMs > 0;
     return {
         at: new Date(now).toISOString(),
         pid,
         started,
-        cpu: wallMs > 0 && Number.isFinite(cpuMicros) ? Math.round(cpuMicros / 1000 / wallMs * 100) : null, // % of one core
+        // a clock that never jumps, in ms since this process started: only comparable inside one process
+        mono: Number.isFinite(mono) ? Math.round(mono) : null,
+        spanMs: spanned ? Math.round(spanMs) : null,
+        cpuMs: spanned && Number.isFinite(cpuMicros) ? Math.round(cpuMicros / 1000) : null,
+        // % of one core's worth of CPU time over the span, all the process's threads together
+        cpu: spanned && Number.isFinite(cpuMicros) ? Math.round(cpuMicros / 1000 / spanMs * 100) : null,
         rssMb: mb(mem && mem.rss),
         heapMb: mb(mem && mem.heapUsed),
         heapLimitMb: mb(heapLimit),
@@ -60,7 +70,8 @@ function lineOf({ now, wallMs, cpuMicros, mem, heapLimit, loopP99Ns, loopMaxNs, 
         pcMemMb: mb(pcMem),
         cores: Number.isFinite(cores) ? cores : null,
         queued: { ...queued },
-        limits: { ...limits }
+        limits: { ...limits },
+        watched: [...(watched || [])]
     };
 }
 
@@ -91,16 +102,20 @@ async function prune(dir, server, now) {
 // one reading; returns the line once it is written (the unit tests wait for it, the timer does not)
 async function tick() {
     const now = Date.now();
-    try { watchPools(state.poolsOf()); } catch { /* the pools already watched stay watched */ }
+    const mono = performance.now();
+    try { watchPools(state.poolsOf(), mono); } catch { /* the pools already watched stay watched */ }
     const cpu = process.cpuUsage();
     const limits = {};
-    for (const [name, pool] of state.pools) {
+    const watched = [];
+    for (const [name, pool, since] of state.pools) {
         const limit = pool.config && Number(pool.config.connectionLimit);
         if (Number.isFinite(limit)) limits[name] = limit;
+        if (since <= state.lastMono) watched.push(name);
     }
     const line = lineOf({
         now,
-        wallMs: now - state.lastAt,
+        mono,
+        spanMs: mono - state.lastMono,
         cpuMicros: (cpu.user - state.lastCpu.user) + (cpu.system - state.lastCpu.system),
         mem: process.memoryUsage(),
         heapLimit: v8.getHeapStatistics().heap_size_limit,
@@ -110,6 +125,7 @@ async function tick() {
         cores: os.cpus().length,
         queued: state.queued,
         limits,
+        watched,
         pid: process.pid,
         started: state.started
     });
@@ -117,6 +133,7 @@ async function tick() {
     state.queued = {};
     state.lastCpu = cpu;
     state.lastAt = now;
+    state.lastMono = mono;
     const { dir, server } = state;
     if (now - state.lastPrune >= PRUNE_EVERY_MS) {
         state.lastPrune = now;
@@ -133,8 +150,9 @@ async function tick() {
     return line;
 }
 
-// server: 'admin' or 'kiosk'; pools: a function giving [name, pool] pairs. The timer never keeps the process alive.
-function start({ server, pools, dir = DIR } = {}) {
+// server: 'admin' or 'kiosk'; pools: a function giving [name, pool] pairs; onNewPool: core/db.js onNewPool, which
+// reports each pool as it is made. The timer never keeps the process alive.
+function start({ server, pools, onNewPool, dir = DIR } = {}) {
     if (state.timer || !SERVERS.includes(server)) return false;
     state.server = server;
     state.dir = dir;
@@ -144,6 +162,9 @@ function start({ server, pools, dir = DIR } = {}) {
     state.loop.enable();
     state.lastCpu = process.cpuUsage();
     state.lastAt = Date.now();
+    state.lastMono = performance.now();
+    try { watchPools(state.poolsOf(), -Infinity); } catch { /* found again at the next reading */ }
+    if (typeof onNewPool === 'function') onNewPool((name, pool) => watchPools([[name, pool]], -Infinity));
     state.timer = setInterval(tick, EVERY_MS);
     state.timer.unref();
     return true;
