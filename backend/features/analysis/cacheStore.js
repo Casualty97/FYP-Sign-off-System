@@ -22,7 +22,7 @@ const db = require('../../core/db');
 // <Jun Kai start>
 // Part of every cache key. Version 2 (December 2026): an answer cached under version 1 may be a failed or unreadable
 // model call that was counted as neutral, or a free text reply read by an older word rule, so none of them is served
-// any more. Each comment is asked again once per model and its fresh answer replaces the old copy (see saveMany).
+// any more. Loading the cache removes them (dropOlderVersions), and each comment is asked again once per model.
 const CACHE_SCHEMA_VERSION = 2;
 const SENTIMENTS = ['positive', 'neutral', 'negative'];
 // <Jun Kai end>
@@ -203,12 +203,48 @@ function getModelName(mode) {
 }
 
 function buildCacheKey(mode, modelName, text) {
-    const normalizedText = normalizeAnalysisText(text);
+    return keyOfVersion(CACHE_SCHEMA_VERSION, mode, modelName, text); // <Jun Kai/>
+}
+
+// <Jun Kai start>
+// The key a comment's answer has under one key version
+function keyOfVersion(version, mode, modelName, text) {
     return crypto
         .createHash('sha256')
-        .update([CACHE_SCHEMA_VERSION, mode || '', modelName || '', normalizedText].join('|'))
+        .update([version, mode || '', modelName || '', normalizeAnalysisText(text)].join('|'))
         .digest('hex');
 }
+
+// getMany only ever looks an answer up by its current version key, so an answer cached under an older version is never
+// served again. Loading the cache drops those answers, so the file and the table stop copying them to each other on
+// every start. Only an entry whose key really is an older version's key is dropped; one whose key matches no version
+// is kept. Returns the keys dropped.
+function dropOlderVersions() {
+    const dropped = [];
+    for (const [key, entry] of cacheMap) {
+        for (let version = 1; version < CACHE_SCHEMA_VERSION; version++) {
+            if (key === keyOfVersion(version, entry.mode, entry.modelName, entry.normalizedText ?? entry.sourceText)) {
+                cacheMap.delete(key);
+                dropped.push(key);
+                break;
+            }
+        }
+    }
+    if (dropped.length) console.log(`Feedback analysis cache: removed ${dropped.length} answer${dropped.length === 1 ? '' : 's'} cached under an older key version`);
+    return dropped;
+}
+
+// removes the dropped answers from the table; a failure leaves them there (they are never served) and loading goes on
+async function deleteFromTable(keys) {
+    try {
+        for (let i = 0; i < keys.length; i += 500) {
+            await db.pool.promise().query(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [keys.slice(i, i + 500)]);
+        }
+    } catch (error) {
+        console.warn('⚠️ Older feedback analysis cache rows could not be removed from the database:', error.message);
+    }
+}
+// <Jun Kai end>
 
 function createCacheEntry({ mode, modelName, text, sentiment, hitCount = 1, analyzedAt, lastUsedAt}) {
     const normalizedText = normalizeAnalysisText(text);
@@ -381,19 +417,25 @@ async function ensureReady() {
 
             if (storageMode === 'json') {
                 hydrateFromFile();
+                // <Jun Kai start>
+                if (dropOlderVersions().length) writeCacheToFile();
+                // <Jun Kai end>
             }
 
             if (storageMode === 'database') {
                 await hydrateFromDatabase();
+                await deleteFromTable(dropOlderVersions()); // <Jun Kai/>
             }
 
             if (storageMode === 'both') {
                 hydrateFromFile();
                 await hydrateFromDatabase();
+                const dropped = dropOlderVersions(); // <Jun Kai/>
 
                 // Make both storage locations identical
                 writeCacheToFile();
                 await writeCacheToDatabase();
+                await deleteFromTable(dropped); // <Jun Kai/>
             }
             return true;
         })();
