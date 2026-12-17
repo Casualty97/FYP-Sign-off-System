@@ -14,12 +14,19 @@ function abortError() {
     return error;
 }
 
-// The model's one word reply, in the same order as before: positive wins, then negative, anything else is neutral
+const WORDS = ['positive', 'negative', 'neutral'];
+const NOT = ['not', 'no', 'neither', 'nor', 'never', 'isn', 'isnt'];
+
+// The model's reply as one of the three words, or null when it is not readable. A reply that starts with one of the
+// words gives that word, as the prompt asks, because a small model can keep writing after it. Any other reply is read
+// only when it holds exactly one of the words and no negation ("not positive"). Case, quotes and a full stop do not
+// matter. A reply that cannot be read stops the run like a failed call, so it is never counted as a neutral comment.
 function wordOf(reply) {
-    const text = String(reply || '').trim().toLowerCase();
-    if (text.includes('positive')) return 'positive';
-    if (text.includes('negative')) return 'negative';
-    return 'neutral';
+    const tokens = String(reply || '').toLowerCase().match(/[a-z]+/g) || [];
+    if (WORDS.includes(tokens[0])) return tokens[0];
+    const found = [...new Set(tokens.filter((t) => WORDS.includes(t)))];
+    if (found.length !== 1 || tokens.some((t) => NOT.includes(t))) return null;
+    return found[0];
 }
 
 // A failed call as a "model unavailable" error that names the model, or the cancel itself when the run was replaced
@@ -44,10 +51,14 @@ async function askOllama({ name, model, text, signal, url = process.env.OLLAMA_U
     try {
         const response = await post(url + '/api/generate', { model, prompt, stream: false }, { signal, timeout: TIMEOUT_MS });
         if (signal && signal.aborted) throw abortError();
-        return wordOf(response && response.data && response.data.response);
+        const word = wordOf(response && response.data && response.data.response);
+        if (word) return word;
     } catch (error) {
         throw unavailable(name, error, signal);
     }
+    const out = new Error(`${name} did not answer with one of the words positive, negative or neutral`);
+    out.name = 'ModelUnreadable';
+    throw out;
 }
 
 // Every comment of one run. items: { text, normalizedText }; cached: a Map of normalizedText to { sentiment };
@@ -81,8 +92,8 @@ async function analyseAll({ items, cached = new Map(), classify, signal, stillOn
 
 // The page's error text when a run stopped at a failed model call
 function failureText(failure, done, total) {
-    return `${failure}. The analysis stopped after ${done} of ${total} comments and shows no result, so a failed call is not counted as a neutral comment. Start the model and try again, or choose Rule Based Analysis.`;
+    return `${failure}. The analysis stopped after ${done} of ${total} comments and shows no result, so a failed call or an answer that could not be read is not counted as a neutral comment. Check that the model is running and try again, or choose Rule Based Analysis.`;
 }
 
-module.exports = { TIMEOUT_MS, wordOf, unavailable, askOllama, analyseAll, failureText };
+module.exports = { TIMEOUT_MS, WORDS, wordOf, unavailable, askOllama, analyseAll, failureText };
 // <Jun Kai end>

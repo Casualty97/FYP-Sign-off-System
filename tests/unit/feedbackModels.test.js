@@ -27,8 +27,14 @@ test('a model that answers: one word per comment, with the time limit passed to 
     assert.equal(calls[0].options.timeout, fm.TIMEOUT_MS);
     assert.ok(fm.TIMEOUT_MS > 0 && fm.TIMEOUT_MS <= 120 * 1000);
     assert.equal(fm.wordOf('NEGATIVE'), 'negative');
-    assert.equal(fm.wordOf('not sure'), 'neutral');
-    assert.equal(fm.wordOf(undefined), 'neutral');
+    assert.equal(fm.wordOf('"Neutral"'), 'neutral');
+    assert.equal(fm.wordOf('Sentiment: positive'), 'positive');
+    // a small model (phi3) answers first and then keeps writing; the first word is its answer
+    assert.equal(fm.wordOf('Positive\n\nInstruction: Much more difficult, not neutral or negative'), 'positive');
+    // an answer that is not exactly one of the words is not readable, so it is never counted as neutral
+    for (const reply of ['not sure', undefined, '', 'either positive or negative', 'not positive', 'Neither positive nor negative', 'positively', 'mixed']) {
+        assert.equal(fm.wordOf(reply), null, String(reply));
+    }
 });
 
 test('Ollama not running, too slow or without the model: an error that names the model, never "neutral"', async () => {
@@ -76,6 +82,17 @@ test('the first failed call stops the run: no more calls, the answers so far are
     const text = fm.failureText(run.failure, run.byText.size, 5);
     assert.match(text, /stopped after 2 of 5 comments/);
     assert.match(text, /Rule Based Analysis/);
+});
+
+test('a model answer that is not one of the three words stops the run and is never counted or cached as neutral', async () => {
+    const replies = { a: 'Positive.', b: 'I think it is not positive', c: 'neutral' };
+    const post = async (url, body) => ({ data: { response: replies[body.prompt.match(/Text: "(.)"/)[1]] } });
+    const classify = (text) => fm.askOllama({ name: 'Qwen AI', model: 'qwen2.5:3b', text, url: 'http://x', post });
+    await assert.rejects(classify('b'), { name: 'ModelUnreadable', message: /Qwen AI did not answer with one of the words/ });
+    const run = await fm.analyseAll({ items: items('a', 'b', 'c'), classify });
+    assert.deepEqual([...run.byText.entries()], [['a', 'positive']]);
+    assert.deepEqual(run.fresh, [{ text: 'a', sentiment: 'positive' }], 'only the readable answer goes to the cache');
+    assert.match(run.failure, /did not answer with one of the words/);
 });
 
 test('cached answers are used without asking the model, and only new answers are returned for the cache', async () => {
