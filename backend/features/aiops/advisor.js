@@ -207,29 +207,53 @@ function withHistory(advice, history) {
     return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
 }
 
-// Advice without the model, from the detector and kind
+// <Jun Kai/> Rule advice saved before the rules stopped saying "high" is shown with the same bar: "medium" at most
+function shownAdvice(detail) {
+    if (!detail || detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
+    return { ...detail, causes: detail.causes.map((c) => (c && c.likelihood === 'high' ? { ...c, likelihood: 'medium' } : c)) };
+}
+
+// Advice without the model, from the detector and kind. Its causes are common causes of that kind of incident and
+// none of them was checked against this one, so none is "high" ("Most likely"): the same bar as the model's answer,
+// where only a pattern the history found may rank a cause high. A cause is "medium" ("Possible") or "low". Where the
+// incident's own check says what failed (evidence.summary), the summary follows it.
+function checkSaid(incident) {
+    let evidence = incident && incident.evidence;
+    if (typeof evidence === 'string') { try { evidence = JSON.parse(evidence); } catch { evidence = null; } }
+    return evidence && typeof evidence === 'object' ? String(evidence.summary || '') : '';
+}
 function ruleAdvice(incident) {
     const detector = incident && incident.detector;
     const kind = String((incident && incident.kind) || '');
     const subject = String((incident && incident.subject) || '');
-    const advice = (action, summary, causes, why) => ({ summary, causes: causes.map(([cause, likelihood]) => ({ cause, likelihood })), action, why });
+    const advice = (action, summary, causes, why) => ({ summary, causes: causes.map(([cause, low]) => ({ cause, likelihood: low === 'low' ? 'low' : 'medium' })), action, why });
+    const said = checkSaid(incident);
     if (detector === 'disk') {
         return kind === 'full'
-            ? advice('free-disk-space', 'The disk of the server PC is almost full.', [['Visitor photos and old files have piled up', 'high'], ['Other programs or downloads on the same drive', 'medium']], 'With a full disk the database and the photo uploads start to fail.')
-            : advice('run-archive-now', 'The disk is filling up at a steady rate.', [['Visitor photos are added every day', 'high'], ['Log or temporary files growing', 'low']], 'An archive moves old visitor records and their photos off the server.');
+            ? advice('free-disk-space', 'The disk of the server PC is almost full.', [['Visitor photos and old files have piled up'], ['Other programs or downloads on the same drive']], 'With a full disk the database and the photo uploads start to fail.')
+            : advice('run-archive-now', 'The disk is filling up at a steady rate.', [['Visitor photos are added every day'], ['Log or temporary files growing', 'low']], 'An archive moves old visitor records and their photos off the server.');
     }
     if (detector === 'services') {
-        if (subject === 'database') return advice('check-mysql', kind === 'slow' ? 'The database answers slowly.' : 'The database does not answer.', [['The MySQL service stopped or is starting up', 'high'], ['The PC is short of memory or disk', 'medium']], 'Nothing on the kiosk works without the database.');
-        if (subject === 'kiosk') return advice('restart-kiosk-server', 'The kiosk server does not answer.', [['The kiosk server process stopped or hung', 'high'], ['Another program took its port', 'low']], 'The tablets cannot load the kiosk page while it is down.');
-        if (subject === 'email') return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed', 'high'], ['No internet connection', 'medium']], 'Thank-you emails are not sent while the login fails.');
-        return advice('review-server-log', 'A service check keeps failing.', [['The service stopped', 'medium']], 'The log shows what failed.');
+        if (subject === 'database') {
+            return kind === 'slow'
+                ? advice('check-mysql', 'The database answers slowly.', [['Another program keeps the PC busy or short of memory'], ['Many saves or a large read at the same moment']], 'Every save waits for the database, so visitors wait longer.')
+                : advice('check-mysql', 'The database does not answer.', [['The MySQL service stopped or is starting up'], ['The PC is short of memory or disk']], 'Nothing on the kiosk works without the database.');
+        }
+        if (subject === 'kiosk') return advice('restart-kiosk-server', 'The kiosk server does not answer.', [['The kiosk server process stopped or hung'], ['Another program took its port', 'low']], 'The tablets cannot load the kiosk page while it is down.');
+        if (subject === 'email') {
+            // checks.js words a refused login and an unreachable server differently, so the summary says which one
+            if (/log in/i.test(said)) return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed'], ['The mail provider blocked or locked the account']], 'Thank-you emails are not sent while the login fails.');
+            if (/reach/i.test(said)) return advice('check-mail-login', 'The mail server cannot be reached.', [['No internet connection on the server PC'], ['The mail server address or port is wrong or blocked']], 'Thank-you emails are not sent while the mail server cannot be reached.');
+            return advice('check-mail-login', 'The mail check keeps failing.', [['The password or app password changed'], ['No internet connection']], 'Thank-you emails are not sent while the mail check fails.');
+        }
+        return advice('review-server-log', 'A service check keeps failing.', [['The service stopped']], 'The log shows what failed.');
     }
-    if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down', 'high'], ['The server PC changed its address', 'medium']] : [['The tablet is off, asleep or out of battery', 'high'], ['It lost the Wi-Fi', 'medium'], ['The kiosk page was closed', 'medium']], 'A tablet that does not report cannot take sign-offs.');
-    if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again', 'high'], ['The database or a file was not reachable for a moment', 'medium']], 'The log lines say which part failed.');
-    if (detector === 'drift' && subject === 'disk') return advice('run-archive-now', 'Disk use has been creeping up for hours.', [['Visitor photos and records piling up', 'high']], 'An archive frees space without losing records.');
-    if (detector === 'drift') return advice('restart-kiosk-server', 'Memory use has been creeping up for hours.', [['A program slowly holding more memory', 'high'], ['Many browser tabs or apps left open', 'medium']], 'A restart gives the memory back if the kiosk server is the one holding it.');
-    if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC', 'high'], ['Windows updates or a virus scan', 'medium'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
-    return advice('none', 'This incident needs no action yet.', [['A short-lived change', 'medium']], 'Keep an eye on it; it resolves itself when the readings are normal again.');
+    if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down'], ['The server PC changed its address']] : [['The tablet is off, asleep or out of battery'], ['It lost the Wi-Fi'], ['The kiosk page was closed']], 'A tablet that does not report cannot take sign-offs.');
+    if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again'], ['The database or a file was not reachable for a moment']], 'The log lines say which part failed.');
+    if (detector === 'drift' && subject === 'disk') return advice('run-archive-now', 'Disk use has been creeping up for hours.', [['Visitor photos and records piling up']], 'An archive frees space without losing records.');
+    if (detector === 'drift') return advice('restart-kiosk-server', 'Memory use has been creeping up for hours.', [['A program slowly holding more memory'], ['Many browser tabs or apps left open']], 'A restart gives the memory back if the kiosk server is the one holding it.');
+    if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC'], ['Windows updates or a virus scan'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
+    return advice('none', 'This incident needs no action yet.', [['A short-lived change']], 'Keep an eye on it; it resolves itself when the readings are normal again.');
 }
 
 // One question to Ollama's /api/chat in JSON mode; resolves to the parsed advice or throws
@@ -363,5 +387,5 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
     return { request, sweep, isBusy, getStatus, drain };
 }
 
-module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, WATCH_MS, LOCAL_AI_OFF, ADVISOR_OFF, OFF_DURING, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, askOllama, createAdvisor };
+module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, WATCH_MS, LOCAL_AI_OFF, ADVISOR_OFF, OFF_DURING, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, shownAdvice, askOllama, createAdvisor };
 // <Jun Kai end>

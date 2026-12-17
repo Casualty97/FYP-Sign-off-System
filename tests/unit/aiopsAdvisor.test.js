@@ -463,3 +463,40 @@ test('askOllama gives up as soon as its stop signal fires and says AI was switch
     await assert.rejects(advisor.askOllama({ url: 'http://127.0.0.1:1', model: 'm', prompt: { system: 's', user: 'u' }, fetchImpl, signal: already.signal }), { message: advisor.OFF_DURING });
 });
 // <Jun Kai end>
+
+// <Jun Kai start>
+test('rule advice never calls a cause it did not check "most likely", and the mail summary follows the check', () => {
+    const kinds = { disk: ['full', 'filling'], services: ['down', 'slow'], tablets: ['offline', 'all-offline'], logs: ['burst', 'new'], drift: ['rising'], spike: ['high'], timeOfDay: ['high'], test: ['sample'], other: ['x'] };
+    const subjects = ['database', 'kiosk', 'email', 'disk', 'memory', 'cpu', 'tab-1', null];
+    let seen = 0;
+    for (const [detector, list] of Object.entries(kinds)) {
+        for (const kind of list) {
+            for (const subject of subjects) {
+                const advice = advisor.ruleAdvice({ detector, kind, subject });
+                for (const c of advice.causes) {
+                    seen++;
+                    assert.ok(['medium', 'low'].includes(c.likelihood), `${detector}/${kind}/${subject}: "${c.cause}" is ${c.likelihood}`);
+                }
+            }
+        }
+    }
+    assert.ok(seen > 50, `every combination was looked at (${seen} causes)`);
+    const mail = (summary) => advisor.ruleAdvice({ detector: 'services', kind: 'down', subject: 'email', evidence: { summary } });
+    assert.match(mail('Cannot reach the mail server').summary, /cannot be reached/);
+    assert.ok(!mail('Cannot reach the mail server').causes.some((c) => /password/i.test(c.cause)), 'an unreachable server is not blamed on the password');
+    assert.match(mail('Cannot log in to the mail server').summary, /cannot log in/);
+    assert.match(advisor.ruleAdvice({ detector: 'services', kind: 'down', subject: 'email', evidence: JSON.stringify({ summary: 'Cannot reach the mail server' }) }).summary, /cannot be reached/, 'evidence as saved text works too');
+    assert.match(mail('').summary, /keeps failing/, 'no check text: no claim about which part failed');
+    assert.ok(!advisor.ruleAdvice({ detector: 'services', kind: 'slow', subject: 'database' }).causes.some((c) => /stopped/.test(c.cause)), 'a slow database is not called stopped');
+});
+
+test('rule advice saved with "high" is shown as "medium", the model\'s capped answer is shown as saved', () => {
+    const saved = { source: 'rules', summary: 's', causes: [{ cause: 'a', likelihood: 'high' }, { cause: 'b', likelihood: 'low' }], action: 'none' };
+    const shown = advisor.shownAdvice(saved);
+    assert.deepEqual(shown.causes.map((c) => c.likelihood), ['medium', 'low']);
+    assert.equal(saved.causes[0].likelihood, 'high', 'the saved event itself is not changed');
+    const llm = { source: 'llm', causes: [{ cause: 'a pattern it named', likelihood: 'high' }] };
+    assert.equal(advisor.shownAdvice(llm), llm);
+    assert.equal(advisor.shownAdvice(null), null);
+});
+// <Jun Kai end>
