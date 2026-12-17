@@ -103,9 +103,12 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     const times = lines.map((l) => Date.parse(l.at));
     const isOld = (l) => spanOf(l) === null || num(l.mono) === null;
     const firstStart = Date.parse(lines[0].started);
+    // a first reading with figures that cannot be true shows nothing about when its process started, so the first usable
+    // reading of that process is used instead; with none, whether it started inside the window is not known
+    const ref = lines.find((l) => procOf(l) === procOf(lines[0]) && !badSpan(l));
     // the start time is rounded to the nearest second, so it may have been up to 500 ms earlier; a process whose first
     // reading's own time begins before the window ran before it
-    const startedInside = firstStart - 500 >= fromMs && startAgrees(lines[0]) && firstStart <= times[0] && (isOld(lines[0]) || times[0] - spanOf(lines[0]) >= fromMs);
+    const startedInside = Boolean(ref) && firstStart - 500 >= fromMs && startAgrees(ref) && firstStart <= times[0] && (isOld(lines[0]) || times[0] - spanOf(lines[0]) >= fromMs);
     if (startedInside) restarts.push({ at: firstStart, pid: lines[0].pid });
     const firstFrom = times[0] - (isOld(lines[0]) ? EVERY_MS : spanOf(lines[0]));
     // a restart always leaves a hole, however quick: the old process's last moments before it stopped were never read
@@ -160,9 +163,9 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     // a first process whose rounded start time lies just before the window, while its first reading's own time begins
     // inside it, may have started inside: shown as not known, never as a restart. A start time that its timer does not
     // agree with (or that cannot be read) says nothing, so then only the timer can show that the process ran before
-    const ranFrom = startAgrees(lines[0]) ? Math.max(firstStart + 500, timerStart(lines[0]) + EDGE_MS) : timerStart(lines[0]) + EDGE_MS;
+    const ranFrom = !ref ? Infinity : startAgrees(ref) ? Math.max(firstStart + 500, timerStart(ref) + EDGE_MS) : timerStart(ref) + EDGE_MS;
     if (!startedInside && !(ranFrom + shift <= fromMs) && (isOld(lines[0]) || firstFrom + shift >= fromMs)) {
-        restarts.unshift({ at: firstStart, pid: lines[0].pid, edge: true, moved: !startAgrees(lines[0]) });
+        restarts.unshift({ at: firstStart, pid: lines[0].pid, edge: true, moved: Boolean(ref) && !startAgrees(ref), bad: !ref });
     }
     // every reading's time can be off by all the changes seen, the small ones included
     return { missing, restarts, whole: false, drift, shift };
@@ -422,7 +425,9 @@ function restartCause(covers, readings, win) {
             // a start time is saved to the nearest second, and read from the PC's clock, which may have been changed
             const room = 500 + shift;
             if (!r.edge && r.at - room >= win.fromMs && r.at + room <= win.toMs) cause.for.push(`The ${NAMES[server]} started again at ${clock(r.at)}.`);
-            else if (r.moved) {
+            else if (r.bad) {
+                cause.unknown.push(`Every reading of the ${NAMES[server]}'s first process holds figures that cannot be true, so whether it started inside this window is not known.`);
+            } else if (r.moved) {
                 cause.unknown.push(Number.isFinite(r.at)
                     ? `The ${NAMES[server]}'s saved start time (${clock(r.at)}) and its own timer disagree, so the PC's clock was changed ` +
                         'after it started, and whether it started inside this window is not known.'

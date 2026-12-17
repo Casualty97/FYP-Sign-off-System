@@ -775,13 +775,27 @@ test('a restart that gets the same process number again is still a restart, not 
 test('a reading that covers more time than its process had run, or none, cannot be true and leaves the window open', () => {
     const bad = (count) => `${count} of the admin server's readings kept covers more time than the server had been running, ` +
         'or none, so those figures cannot be true and the time they stand for is not known.';
-    // one reading of a process that had run 100 s claims to cover far more: before, it covered the whole window and hid the start
+    // one reading of a process that had run 100 s claims to cover far more: before, it covered the whole window and hid the
+    // start. Its start time and timer are figures of that reading too, so they show neither a start nor that it ran before
     const end = O + 120 * 1000;
     const [line] = series({ started: new Date(end - 100 * 1000).toISOString(), from: 120, to: 120, change: () => ({ spanMs: 1e9 }) });
     const result = diagnose(slowDb, { admin: [line], kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(result.complete, false);
-    assert.deepEqual(causeOf(result, 'restart').for, ['The admin server started again at 12:00 pm.']);
-    assert.deepEqual(result.unknown, ['No readings from the admin server from 11:50 am to 12:02 pm, when it restarted.', bad(1)]);
+    assert.equal(verdicts(result).restart, 'not known');
+    assert.deepEqual(causeOf(result, 'restart').unknown, ["Every reading of the admin server's first process holds figures that cannot be true, so whether it started inside this window is not known."]);
+    assert.deepEqual(result.unknown, ['No readings from the admin server from 11:50 am to 12:01 pm: it was stopped, blocked, the PC was asleep, or a reading could not be saved.', bad(1)]);
+    // a damaged first reading (its timer says the process ran for days) of a process that started inside the window: the
+    // usable readings after it show the start
+    const startAt = O - 300 * 1000;
+    const late = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(startAt).toISOString(), from: -270, change: (s) => (s === -270 ? { spanMs: 9e9, mono: 5e9 } : {}) })
+    }, NOW);
+    assert.deepEqual(causeOf(late, 'restart').for, ['The kiosk server started again at 11:55 am.']);
+    // and one from a process that ran long before: the usable readings show that too, so no start is left open
+    const before = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, change: (s) => (s === -600 ? { spanMs: 9e9, mono: 1 } : {}) }) }, NOW);
+    assert.equal(verdicts(before).restart, 'not seen in the readings kept');
+    assert.deepEqual(causeOf(before, 'restart').unknown, []);
     // a span of nothing is not true either
     const none = diagnose(slowDb, { admin: series({ change: (s) => (s === 0 ? { spanMs: 0 } : {}) }), kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(none.complete, false);
