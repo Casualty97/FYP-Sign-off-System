@@ -36,6 +36,18 @@ test('each step needs the parts the path check skipped it for, and is put on the
     }
 });
 
+test('only a part\'s own check can show the part down; the questions and the save are functions that run on parts', () => {
+    assert.deepEqual(Object.fromEntries(deps.STEPS.map((s) => [s.key, s.own])),
+        { start: true, db: true, questions: false, save: false, mail: true });
+    for (const part of ['admin', 'database', 'email']) {
+        const own = deps.STEPS.filter((s) => s.blames === part && s.own);
+        assert.equal(own.length, 1, `${part} has exactly one own check`);
+        assert.deepEqual(own[0].needs, [part], `the own check of ${part} needs only that part`);
+    }
+    // a step uses only steps that run before it
+    deps.STEPS.forEach((s, i) => (s.uses || []).forEach((key) => assert.ok(deps.STEPS.findIndex((x) => x.key === key) < i, `${s.key} uses ${key}`)));
+});
+
 test('the lines are the eight the map draws, in its paint order, plus the kiosk server to the pledgeboard', () => {
     assert.deepEqual(deps.drawnEdges(), ['kt', 'ia', 'ae', 'dp', 'da', 'ta', 'ad', 'dt']);
     assert.deepEqual(deps.EDGES.filter((e) => e.drawn === false).map((e) => [e.key, e.user, e.provider]), [['kp', 'pledge', 'kiosk']]);

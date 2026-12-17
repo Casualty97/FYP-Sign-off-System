@@ -35,6 +35,8 @@ How old a System Health result may be and still count as the state now: two heal
 
 Each request of a step has 5 seconds. A step that has still not answered 6 seconds after it began counts as down (for the start screen this covers the redirect as well, so its two requests together must finish in 6 seconds), so one stuck step can never stop the check. When the start screen or the database is down, the questions step is skipped ("Not checked: needs the database"). One outage then shows as one problem, and the questions route is not asked while its database is down, so it prints no error lines into the server terminal.
 
+Only a part's own check can show that part is down: the start screen step for the admin server, the database step for the database, and the mail step for mail (`own` in backend/features/maintenance/dependencies.js). The questions step and the save check each try one function that runs on those parts. When the questions fail while the database step passed, only the questions are marked as failed, not the database. The save check is then skipped with "Not checked: the questions step failed", because it builds its test sign off from the questions. On the map the Database box turns amber instead of red, and its hover text says that the database answered its own check, so the failure does not show the whole database is down. An open questions or save incident also shows amber at the Database box, and it is not listed as a database fault in the "look there first" line of another incident.
+
 The project runs two server programs, and the visitor path check tests only the first one:
 
 - The admin server (backend/server.js, port 3000) sends the tablets every page and every answer a visitor needs. All four steps ask this server.

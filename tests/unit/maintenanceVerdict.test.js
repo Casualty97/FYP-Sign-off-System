@@ -192,6 +192,15 @@ test('the boxes: steps from the run, the rest from System Health, database users
     assert.match(bad.database.title, /ECONNREFUSED/);
     const empty3 = mv.nodes(overview({ state: 'warn', steps: withStep('questions', { state: 'warn', summary: 'The feedback form has no questions' }) }), health);
     assert.deepEqual([empty3.database.s, empty3.database.line], ['warn', 'No questions']);
+    // failed questions while step 2 passed: the function failed, the database is not shown down
+    const q = mv.nodes(overview({ state: 'down', steps: withStep('questions', { state: 'down', summary: 'The questions route answered 500' }) }), health);
+    assert.deepEqual([q.database.s, q.database.line], ['warn', 'Not loading']);
+    assert.match(q.database.title, /^Step 3 failed: The questions route answered 500\. The database answered its own check \(step 2\)/);
+    assert.equal(q.admin.s, 'ok', 'step 1 passed, so the Admin server box stays as its own check says');
+    assert.deepEqual([q.tree.s, q.archive.s, q.pledge.s], ['idle', 'idle', 'idle'], 'nothing that needs the database is expected down');
+    // both failed: the database's own check wins and the box is red
+    const both = withStep('db', { state: 'down', ms: null, summary: 'The database did not answer: ECONNREFUSED' }).map((s) => (s.key === 'questions' ? Object.assign(s, { state: 'down', summary: 'x' }) : s));
+    assert.equal(mv.nodes(overview({ state: 'down', steps: both }), health).database.s, 'fail');
     assert.equal(bad.admin.line, '1 fault open');
     assert.deepEqual([bad.tree.s, bad.archive.s, bad.pledge.s], ['warn', 'warn', 'warn']);
     // nothing loaded yet: every box neutral, none green
@@ -451,6 +460,28 @@ test('the incident panel sends each step to the same box as the table', () => {
     assert.equal(miPartOf({ detector: 'services', kind: 'down', subject: 'email' }), 'email');
     assert.equal(miPartOf({ detector: 'services', kind: 'down', subject: 'kiosk' }), 'kiosk');
     assert.equal(miPartOf({ detector: 'services', kind: 'restarted', subject: 'server' }), 'admin');
+});
+
+test('an open questions incident sits at the Database box but never shows the database down', () => {
+    const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+    // incidentText comes from incidents.js, which the page loads first
+    const ctx = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, incidentText: String });
+    vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
+    const { miPartOf, miPartDown, mtIncidentTones } = vm.runInContext(`${read('maintenanceIncidents.js')}\n({ miPartOf, miPartDown, mtIncidentTones });`, ctx, { filename: 'maintenanceIncidents.js' });
+    const questions = { detector: 'path', kind: 'fault', subject: 'questions', severity: 'critical', title: 'Feedback questions not loading' };
+    const db = { detector: 'path', kind: 'fault', subject: 'db', severity: 'critical', title: 'Feedback cannot be saved' };
+    assert.equal(miPartOf(questions), 'database');
+    assert.equal(miPartDown(questions), null);
+    assert.equal(miPartDown({ detector: 'path', kind: 'fault', subject: 'save' }), null);
+    assert.equal(miPartDown(db), 'database');
+    assert.equal(miPartDown({ detector: 'services', kind: 'down', subject: 'database' }), 'database');
+    // the step passes again while the incident is still open: amber, not red
+    const nodes = { database: { s: 'ok', line: 'Running', title: '' } };
+    mtIncidentTones(nodes, [questions]);
+    assert.deepEqual([nodes.database.s, nodes.database.line], ['warn', 'Fault open']);
+    const real = { database: { s: 'ok', line: 'Running', title: '' } };
+    mtIncidentTones(real, [db]);
+    assert.equal(real.database.s, 'fail');
 });
 
 test('a failed step 1 turns the Admin server box red and leaves the Kiosk server box as its own check says', () => {
