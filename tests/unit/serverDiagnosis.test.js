@@ -74,7 +74,8 @@ test('a slow database with the admin server blocked for 1.8 s: blocked is seen, 
     const blocked = causeOf(result, 'blocked');
     assert.equal(blocked.for[0], 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).');
     // 0% of one core (under 0.5% before rounding) for 30 s is at most 0.15 s of CPU time, shown rounded up
-    assert.equal(blocked.for[1], 'It used at most 0.2 s of CPU time in those 30 s, less than the 1.8 s it could not answer. So most of that time it was waiting, not working: ' +
+    assert.equal(blocked.for[1], 'Its process used at most 0.2 s of CPU time in those 30 s (all its threads together), so of the 1.8 s it could not answer, ' +
+        'its JavaScript ran for at most 0.2 s. For at least 1.6 s, more than half of it, it was waiting, not running: ' +
         'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
     assert.match(blocked.for[2], /runs the database check itself/);
     assert.equal(blocked.for.length, 3);
@@ -85,14 +86,28 @@ test('a block with enough CPU time for its own work, or with no reading before i
     const busy = quiet();
     // 10% of one core for 30 s is up to 3.15 s of CPU time, more than the 1.8 s block
     busy.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 10 } : {}) });
-    assert.equal(causeOf(diagnose(slowDb, busy, NOW), 'blocked').for.filter((t) => /^It used at most/.test(t)).length, 0);
+    assert.equal(causeOf(diagnose(slowDb, busy, NOW), 'blocked').for.filter((t) => /^Its process used at most/.test(t)).length, 0);
     // the first reading kept for a process has no gap to measure the CPU time over
     const first = quiet();
     first.admin = series({ pid: 11, from: 0, change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) });
     first.admin = series({ to: -30 }).concat(first.admin);
     const blocked = causeOf(diagnose(slowDb, first, NOW), 'blocked');
     assert.equal(blocked.for[0], 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).');
-    assert.equal(blocked.for.filter((t) => /^It used at most/.test(t)).length, 0);
+    assert.equal(blocked.for.filter((t) => /^Its process used at most/.test(t)).length, 0);
+});
+
+test('a 1.4 s block with about 1.2 s of CPU time claims only the 0.2 s it can show, not "most of that time"', () => {
+    const readings = quiet();
+    // 3.5% of one core is under 4% before rounding: at most 1.2 s of CPU time in 30 s, for every thread of the process
+    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1400, cpu: 3.5 } : {}) });
+    const waiting = causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.filter((t) => /^Its process used/.test(t));
+    assert.deepEqual(waiting, ['Its process used at most 1.2 s of CPU time in those 30 s (all its threads together), so of the 1.4 s it could not answer, ' +
+        'its JavaScript ran for at most 1.2 s. For at least 0.2 s it was waiting, not running: ' +
+        'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).']);
+    assert.equal(causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.some((t) => /most of that time|more than half/.test(t)), false);
+    // 4% is up to 1.35 s, which rounds up to the whole 1.4 s: nothing is left that it can show was waiting
+    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1400, cpu: 4 } : {}) });
+    assert.equal(causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.filter((t) => /^Its process used/.test(t)).length, 0);
 });
 
 test('a blocked kiosk server is seen without blaming the database check', () => {
@@ -171,17 +186,60 @@ test('readings outside the 10 minutes before to 2 minutes after are left out', (
 test('a memory incident: the servers\' share of the PC and their own memory limit', () => {
     const small = diagnose(memorySpike, quiet(), NOW);
     assert.deepEqual(verdicts(small), { memoryShare: 'not seen', heap: 'not seen' });
-    assert.equal(causeOf(small, 'memoryShare').against[0], "At most admin server 200 MB, kiosk server 200 MB: together 2% of the PC's 16 GB. Something else on the PC used the rest.");
+    assert.equal(causeOf(small, 'memoryShare').against[0], 'Their highest readings were admin server 200 MB and kiosk server 200 MB. ' +
+        "Even if those came at the same moment, together that is at most 2% of the PC's 16 GB. Something else on the PC used the rest.");
     const readings = quiet();
     readings.admin = series({ change: (s) => (s === 60 ? { rssMb: 5000, heapMb: 3900 } : {}) });
     const big = diagnose(memorySpike, readings, NOW);
     assert.deepEqual(verdicts(big), { memoryShare: 'seen', heap: 'seen' });
     assert.equal(causeOf(big, 'heap').for[0], 'The admin server used 3900 MB of its 4096 MB limit at 12:01 pm.');
+    assert.deepEqual(causeOf(big, 'memoryShare').for, ["In readings taken at the same moment (up to 12:01 pm), the two servers used 5200 MB together: 32% of the PC's 16 GB."]);
     // between a tenth and a quarter is not called either way
     readings.admin = series({ change: (s) => (s === 60 ? { rssMb: 2500 } : {}) });
     const middle = causeOf(diagnose(memorySpike, readings, NOW), 'memoryShare');
     assert.equal(middle.verdict, 'not known');
-    assert.match(middle.unknown[0], /together 16% of the PC's 16 GB\. That is neither most nor a small part of it\.$/);
+    assert.match(middle.unknown[0], /at most 16% of the PC's 16 GB\. That is neither most nor a small part of it\.$/);
+});
+
+test('two highest readings from different moments are only an upper limit, never "seen"', () => {
+    // memory: 3000 MB each, a minute apart, on a 16 GB PC. Added up that is 37%, but no moment had more than 3200 MB
+    const memory = {
+        admin: series({ change: (s) => (s === 0 ? { rssMb: 3000 } : {}) }),
+        kiosk: series({ pid: 20, change: (s) => (s === 60 ? { rssMb: 3000 } : {}) })
+    };
+    const mem = causeOf(diagnose(memorySpike, memory, NOW), 'memoryShare');
+    assert.equal(mem.verdict, 'not known');
+    assert.deepEqual(mem.unknown, ['Their highest readings were admin server 3000 MB and kiosk server 3000 MB. ' +
+        "Even if those came at the same moment, together that is at most 37% of the PC's 16 GB. That is only the most it can have been: the most the readings show for certain is 20%."]);
+    // CPU: 60% of one core each, a minute apart, on 4 cores, and nothing the rest of the time
+    const flat = (at) => (s) => ({ cores: 4, cpu: s === at ? 60 : 0 });
+    const cpu = causeOf(diagnose(cpuSpike, { admin: series({ change: flat(0) }), kiosk: series({ pid: 20, change: flat(60) }) }, NOW), 'cpuShare');
+    assert.equal(cpu.verdict, 'not known');
+    assert.match(cpu.unknown[0], /at most 30% of the PC's 4 cores\. That is only the most it can have been: the most the readings show for certain is 15%\.$/);
+    // the same two at about the same moment (5 s apart) are seen together
+    memory.kiosk = series({ pid: 20, change: (s) => ({ at: new Date(O + s * 1000 + 5000).toISOString(), rssMb: s === 0 ? 3000 : 200 }) });
+    const together = causeOf(diagnose(memorySpike, memory, NOW), 'memoryShare');
+    assert.equal(together.verdict, 'seen');
+    assert.deepEqual(together.for, ["In readings taken 5 s apart (up to 12:00 pm), the two servers used 6000 MB together: 37% of the PC's 16 GB."]);
+    // with only one server's readings the other's share is unknown, so a small one is not ruled out
+    const alone = causeOf(diagnose(memorySpike, { admin: series(), kiosk: [] }, NOW), 'memoryShare');
+    assert.equal(alone.verdict, 'not known');
+    assert.deepEqual(alone.unknown, ["Only the admin server has readings of this. Its highest was 200 MB: 1% of the PC's 16 GB."]);
+});
+
+test('readings on time that lack the numbers a cause needs leave it unproven and the readings not complete', () => {
+    const readings = quiet();
+    readings.admin = series({ change: () => ({ cpu: null, loopMaxMs: undefined }) });
+    const result = diagnose(slowDb, readings, NOW);
+    assert.equal(result.complete, false);
+    assert.equal(causeOf(result, 'blocked').verdict, 'not seen in the readings kept');
+    assert.equal(causeOf(result, 'busy').verdict, 'not seen in the readings kept');
+    assert.deepEqual(causeOf(result, 'blocked').unknown, ["None of the admin server's readings kept has how late its timers ran."]);
+    assert.deepEqual(causeOf(result, 'busy').unknown, ["None of the admin server's readings kept has CPU use."]);
+    assert.equal(causeOf(result, 'pool').verdict, 'not seen');
+    // a few lines without it are counted
+    readings.admin = series({ change: (s) => (s >= 0 ? { cpu: null } : {}) });
+    assert.deepEqual(causeOf(diagnose(slowDb, readings, NOW), 'busy').unknown, ["5 of the admin server's 25 readings kept have no CPU use."]);
 });
 
 test('a CPU incident: a full core is counted per server, and the PC share needs the core count', () => {
@@ -214,6 +272,40 @@ test('forIncident reads the day files, takes a database Date, and skips kinds th
         assert.deepEqual(await forIncident({ detector: 'tablets', kind: 'offline', opened_at: OPENED }, NOW, dir), { used: false });
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a reopened incident is read around its latest opening, not its first', async () => {
+    // opened 12:00, resolved 12:05, opened again 12:25 and looked at 12:30. The row keeps opened_at 12:00 and has no resolved_at.
+    const min = 60 * 1000;
+    const incident = { ...slowDb, id: 7, resolved_at: null };
+    const events = [
+        { id: 1, type: 'opened', at: new Date(O).toISOString() },
+        { id: 2, type: 'resolved', at: new Date(O + 5 * min).toISOString() },
+        { id: 3, type: 'reopened', at: new Date(O + 25 * min).toISOString() }
+    ];
+    const at = O + 30 * min;
+    const lines = series({ from: -600, to: 1800, change: (s) => (s === 1500 ? { loopMaxMs: 2500 } : {}) });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-diagnosis-'));
+    try {
+        fs.writeFileSync(path.join(dir, 'admin-2026-12-17.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+        fs.writeFileSync(path.join(dir, 'kiosk-2026-12-17.jsonl'), series({ pid: 20, from: -600, to: 1800 }).map((l) => JSON.stringify(l)).join('\n') + '\n');
+        const result = await forIncident(incident, at, dir, async (id) => (id === 7 ? events : []));
+        assert.equal(result.reopened, true);
+        assert.equal(result.started, new Date(O + 25 * min).toISOString());
+        assert.deepEqual([result.from, result.to], [new Date(O + 15 * min).toISOString(), new Date(O + 27 * min).toISOString()]);
+        assert.equal(causeOf(result, 'blocked').verdict, 'seen');
+        assert.deepEqual([result.readings.admin, result.readings.kiosk], [25, 25]);
+        // events that cannot be read: nothing is claimed
+        assert.equal(await forIncident(incident, at, dir, async () => { throw new Error('no database'); }), null);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+    // a reopening before the first opening or after the incident ended is not its latest start
+    const resolved = { ...slowDb, resolved_at: new Date(O + 5 * min).toISOString() };
+    for (const wrong of [O - min, O + 25 * min]) {
+        const r = diagnose(resolved, quiet(), NOW, new Date(wrong).toISOString());
+        assert.deepEqual([r.reopened, r.started, r.from], [false, OPENED, new Date(O - 10 * min).toISOString()]);
     }
 });
 // <Jun Kai end>

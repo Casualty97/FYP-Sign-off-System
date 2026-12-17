@@ -1167,7 +1167,8 @@ function miFileServers(extra) {
     if (s.test) return wrap('<p class="mt-soft">This is a test incident, so the real readings from inside the servers are not shown for it.</p>');
     if (!s.used) return wrap('<p class="mt-soft">The readings from inside the servers are not used for this kind of incident.</p>');
     const n = (k) => (s.readings && Number.isFinite(Number(s.readings[k])) ? Number(s.readings[k]) : 0);
-    const lead = 'From ' + miClock(s.from) + ' to ' + miClock(s.to) + ' the admin server kept ' + n('admin') + ' reading' + (n('admin') === 1 ? '' : 's') +
+    const lead = (s.reopened && s.started ? 'It opened again at ' + miClock(s.started) + ', so these are the minutes around that latest start. ' : '') +
+        'From ' + miClock(s.from) + ' to ' + miClock(s.to) + ' the admin server kept ' + n('admin') + ' reading' + (n('admin') === 1 ? '' : 's') +
         ' and the kiosk server ' + n('kiosk') + ' (one every 30 s).';
     const lines = (list, cls) => (Array.isArray(list) ? list.map((t) => '<small class="' + cls + '">' + miEsc(t) + '</small>').join('') : '');
     const items = (Array.isArray(s.causes) ? s.causes : []).map((c) => '<li data-v="' + miEsc(String(c.verdict).split(' ').join('-')) + '"><span class="mt-inv-here">' +
