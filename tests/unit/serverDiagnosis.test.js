@@ -79,9 +79,10 @@ test('a slow database with the admin server blocked for 1.8 s: blocked is seen, 
     assert.deepEqual(verdicts(result), { pool: 'not seen', blocked: 'seen', busy: 'not seen', restart: 'not seen' });
     const blocked = causeOf(result, 'blocked');
     assert.equal(blocked.for[0], 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).');
-    // 0 ms of CPU time (under 0.5 ms before rounding) is at most 0.1 s, shown rounded up
+    // 0 ms of CPU time (under 0.5 ms before rounding) is at most 0.1 s, shown rounded up. The timer can read up to 50 ms
+    // longer than the block, so the block was at least 1.75 s: 1.6 s of it is all that can be shown as waiting
     assert.equal(blocked.for[1], 'Its process used at most 0.1 s of CPU time in those 30 s (all its threads together), so of the 1.8 s it could not answer, ' +
-        'its JavaScript ran for at most 0.1 s. For at least 1.7 s, more than half of it, it was waiting, not running: ' +
+        'its JavaScript ran for at most 0.1 s. For at least 1.6 s, more than half of it, it was waiting, not running: ' +
         'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
     assert.match(blocked.for[2], /runs the database check itself/);
     assert.equal(blocked.for.length, 3);
@@ -112,13 +113,13 @@ test('a block gets no waiting line unless its whole length is inside the span it
     assert.equal(waiting({ admin: series({ change: (s) => (s === -30 ? { spanMs: 30400 } : blockAt0()(s)) }), kiosk: series({ pid: 20 }) }), 1);
 });
 
-test('a 1.4 s block with about 1.2 s of CPU time claims only the 0.2 s it can show, not "most of that time"', () => {
+test('a 1.4 s block with about 1.2 s of CPU time claims only the 0.1 s it can show, not "most of that time"', () => {
     const readings = quiet();
-    // 1150 ms of CPU time is under 1.2 s before rounding, for every thread of the process
+    // 1150 ms of CPU time is under 1.2 s before rounding, for every thread of the process; the block was at least 1.35 s
     readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1400, cpu: 4, cpuMs: 1150 } : {}) });
     const waiting = causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.filter((t) => /^Its process used/.test(t));
     assert.deepEqual(waiting, ['Its process used at most 1.2 s of CPU time in those 30 s (all its threads together), so of the 1.4 s it could not answer, ' +
-        'its JavaScript ran for at most 1.2 s. For at least 0.2 s it was waiting, not running: ' +
+        'its JavaScript ran for at most 1.2 s. For at least 0.1 s it was waiting, not running: ' +
         'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).']);
     assert.equal(causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.some((t) => /most of that time|more than half/.test(t)), false);
     // 1300 ms rounds up to the whole 1.4 s: nothing is left that it can show was waiting
@@ -339,10 +340,59 @@ test('a reading saved after the window covers its end, and a line saved before t
     // without it the last 10 s of the window are not covered
     const cut = diagnose(slowDb, { admin: series({ from: -630, to: 90, change: shifted }), kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(cut.complete, false);
-    // old lines on a quiet PC: complete, nothing pending, and memory still only "not seen in the readings kept"
+    // old lines on a quiet PC: nothing pending and memory still only "not seen in the readings kept". Each old line only
+    // covers the 30 s before it by its step, not by a measured span, so the window is never complete with them
     const old = diagnose(memorySpike, { admin: series({ old: true }), kiosk: series({ pid: 20, old: true }) }, NOW);
-    assert.equal(old.complete, true);
+    assert.equal(old.complete, false);
+    assert.deepEqual(old.unknown, [
+        "25 of the admin server's readings kept were saved before readings kept the time each one measured, so they cannot show for certain that no time between them was missed.",
+        "25 of the kiosk server's readings kept were saved before readings kept the time each one measured, so they cannot show for certain that no time between them was missed."
+    ]);
     assert.equal(causeOf(old, 'memoryShare').verdict, 'not seen in the readings kept');
+});
+
+test('old lines 60 s apart leave a hole: each one covers only the 30 s step before it', () => {
+    // up to 75 s between old lines used to count as covered, so a block in the 30 s with no reading read as not seen
+    const gap = diagnose(slowDb, { admin: series({ old: true, skip: [[-30, -30]] }), kiosk: series({ pid: 20, old: true }) }, NOW);
+    assert.equal(gap.complete, false);
+    assert.match(gap.unknown[0], /^No readings from the admin server from 11:59 am to 12:00 pm/);
+    assert.equal(causeOf(gap, 'blocked').verdict, 'not seen in the readings kept');
+    // old lines that stop 60 s before the window ends leave its end uncovered
+    const tail = diagnose(slowDb, { admin: series({ old: true, to: 60 }), kiosk: series({ pid: 20, old: true }) }, NOW);
+    assert.match(tail.unknown[0], /^No readings from the admin server from 12:01 pm to 12:02 pm/);
+});
+
+test('a PC clock set back inside the window pairs no readings, so readings minutes apart are never one moment', () => {
+    // the admin server's readings after 11:55 am are saved 2 minutes early by the PC clock; read back in clock order as
+    // readWindow does. Its busy reading of 11:57:30 am then has the same time as the kiosk server's busy one of 11:55:30 am
+    const back = (s) => (s > -300 ? { at: new Date(O + (s - 120) * 1000).toISOString() } : {});
+    const busy = (s) => ({ cpu: 150, cpuMs: 45000, ...(s > -300 ? back(s) : {}) });
+    const byTime = (lines) => lines.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const readings = {
+        admin: byTime(series({ change: (s) => (s === -150 ? busy(s) : back(s)) })),
+        kiosk: series({ pid: 20, change: (s) => (s === -270 ? { cpu: 150, cpuMs: 45000 } : {}) })
+    };
+    const result = diagnose(cpuSpike, readings, NOW);
+    assert.equal(result.unknown.some((t) => /clock/.test(t)), true);
+    const share = causeOf(result, 'cpuShare');
+    assert.notEqual(share.verdict, 'seen');
+    assert.deepEqual(share.for, []);
+});
+
+test('a window whose end lies after the last reading is not covered there, however short the time', () => {
+    // readings saved 2 s before each step: the last one, at 12:01:58 pm, leaves the 2 s up to the 12:02 pm end unread
+    const early = (s) => ({ at: new Date(O + s * 1000 - 2000).toISOString() });
+    const cut = diagnose(slowDb, { admin: series({ change: early }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(cut.complete, false);
+    assert.match(cut.unknown[0], /^No readings from the admin server from 12:01 pm to 12:02 pm/);
+    // the first reading after the window's 11:50 am start must reach back to it: 1 s short is a hole too
+    const late = (s) => (s === -570 ? { spanMs: 29000 } : {});
+    const start = diagnose(slowDb, { admin: series({ from: -570, change: late }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(start.complete, false);
+    assert.match(start.unknown[0], /^No readings from the admin server for under a minute at 11:50 am/);
+    // a first reading that reaches back to the start but for rounding (a few ms) leaves no hole
+    const round = (s) => (s === -570 ? { spanMs: 29990 } : {});
+    assert.equal(diagnose(slowDb, { admin: series({ from: -570, change: round }), kiosk: series({ pid: 20 }) }, NOW).complete, true);
 });
 
 test('a pool the readings did not watch for the whole time leaves pool waits not known', () => {
