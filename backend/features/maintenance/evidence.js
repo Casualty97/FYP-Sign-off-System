@@ -4,6 +4,8 @@
 // cause, and it says so when the history is too short to compare. No AI is used. The functions are pure and
 // unit-tested in tests/unit/maintenanceEvidence.test.js.
 // <Jun Kai start>
+const { groupEpisodes } = require('../aiops/episodes');
+
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -131,27 +133,21 @@ function onsetOf(incident) {
     return Number.isFinite(since) && since <= opened && opened - since <= ONSET_MAX_MS ? since : opened;
 }
 
-// An episode is one stretch of trouble of one kind. An incident starts a new episode only when it starts more than
-// EPISODE_GAP_MS after the end of the episode before (the latest closing or opening in it), so a second alarm that
-// opens while the first one is still open joins it. at is the onset of the first incident (fromOnset when that came
-// from a stored onset, not the opening time).
+// The episodes here are grouped episodes, made only for these statistics: incidents of one kind that follow each
+// other closely count as one stretch of trouble, so a check that keeps failing and recovering is not counted ten times
+// against the same normal moments. They are not the actual episodes (aiops/episodes.js actualEpisodes, the stretches
+// an incident was really open), and they group whole incident rows, from the first onset to the last closing. An
+// incident starts a new group only when it starts more than EPISODE_GAP_MS after the end of the group before (the
+// latest closing or opening in it), so a second alarm that opens while the first one is still open joins it; an
+// incident that is still open blocks everything after it. at is the onset of the first incident (fromOnset when that
+// came from a stored onset, not the opening time).
 function episodesOf(incidents, family) {
-    const out = [];
-    let last = -Infinity;
-    for (const incident of incidents) {
-        if (familyOf(incident) !== family) continue;
-        const start = onsetOf(incident);
-        const before = out[out.length - 1];
-        if (!before || start - Math.max(last, before.until) > EPISODE_GAP_MS) {
-            out.push({ at: start, until: incident.openedAt, fromOnset: start < incident.openedAt, ids: [] });
-        }
-        const episode = out[out.length - 1];
-        episode.ids.push(incident.id);
-        // an incident that is still open blocks everything after it
-        episode.until = Math.max(episode.until, incident.closedAt === null ? Infinity : incident.closedAt);
-        last = incident.openedAt;
-    }
-    return out;
+    const items = incidents.filter((incident) => familyOf(incident) === family).map((incident) => ({
+        start: onsetOf(incident), end: incident.closedAt === null ? null : Math.max(incident.openedAt, incident.closedAt), id: incident.id, openedAt: incident.openedAt
+    }));
+    return groupEpisodes(items, EPISODE_GAP_MS).map((group) => ({
+        at: group.start, until: group.end, fromOnset: group.start < group.items[0].openedAt, ids: group.items.map((item) => item.id)
+    }));
 }
 
 // the items of a list sorted by .at with from <= at <= to
@@ -344,7 +340,8 @@ function investigate(family, data, options = {}) {
     const span = data.rounds.length ? { from: data.rounds[0].at, to: data.rounds[data.rounds.length - 1].at } : { from: null, to: null };
     // marked as a false alarm by an admin, so not an episode
     const leftOut = (data.falseAlarms || []).filter((i) => familyOf(i) === family).length;
-    const base = { family, episodes: episodes.length, leftOut, normal: normal.length, need: { episodes: MIN_EPISODES, normal: MIN_NORMAL }, ...span };
+    // episodes: grouped episodes (see episodesOf); incidents: the incident rows in them; groupMinutes: the gap that joins them
+    const base = { family, episodes: episodes.length, incidents: episodes.reduce((n, e) => n + e.ids.length, 0), groupMinutes: EPISODE_GAP_MS / MINUTE, leftOut, normal: normal.length, need: { episodes: MIN_EPISODES, normal: MIN_NORMAL }, ...span };
     if (episodes.length < MIN_EPISODES || normal.length < MIN_NORMAL) return { ...base, state: 'not-enough-history', splitAt: null, limits: null, factors: [] };
     const splitAt = episodes[Math.ceil((episodes.length * 2) / 3)].at;
     const limits = limitsOf(data, splitAt);
