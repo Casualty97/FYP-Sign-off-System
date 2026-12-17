@@ -5,7 +5,7 @@ export function createStudentModel(THREE, gesture) {
     scene.add(body);
 
     const material = color => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
-    const skin = material(0xe6a272);
+    const skin = material(0xf2b78c);
     const hair = material(0x211a19);
     const shirt = material(0x191b1a);
     const trousers = material(0x343332);
@@ -44,7 +44,7 @@ export function createStudentModel(THREE, gesture) {
 
     profile(body, shirt, 0, 0, 0, 0.60, [
         [0, 1.04], [0.27, 1.04], [0.31, 1.07], [0.31, 1.20], [0.32, 1.40],
-        [0.37, 1.60], [0.34, 1.69], [0.25, 1.73], [0.115, 1.75], [0, 1.75]
+        [0.348, 1.54], [0.33, 1.61], [0.276, 1.675], [0.195, 1.723], [0.115, 1.75], [0, 1.75]
     ]);
     shape(body, skin, 0, 1.78, 0, 0.10, 0.12, 0.09);
     shape(body, trousers, 0, 1.00, 0, 0.279, 0.155, 0.165);
@@ -64,19 +64,26 @@ export function createStudentModel(THREE, gesture) {
         [0, -0.29], [0.119, -0.28], [0.19, -0.246], [0.252, -0.17],
         [0.291, -0.065], [0.303, 0.065], [0.282, 0.177], [0.21, 0.258], [0, 0.29]
     ]);
-    const hairShade = material(0x2c2422);
-    shape(head, hair, 0, 0.126, -0.085, 0.306, 0.226, 0.201);
-    for (const [x, y, z, width, height, tilt] of [
-        [-0.202, 0.16, 0.103, 0.109, 0.136, -0.48],
-        [-0.135, 0.235, 0.133, 0.133, 0.124, -0.61],
-        [-0.035, 0.264, 0.144, 0.145, 0.123, -0.55],
-        [0.079, 0.274, 0.105, 0.145, 0.115, -0.42],
-        [0.189, 0.211, 0.092, 0.109, 0.109, 0.42],
-        [0.258, 0.129, 0.015, 0.061, 0.124, 0.20]
-    ]) {
-        shape(head, x < 0.10 ? hairShade : hair, x, y, z, width, height, 0.125).rotation.z = tilt;
+    // The front edge slopes across the forehead, with a short back and sides.
+    const hairGeometry = new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2);
+    const hairPositions = hairGeometry.attributes.position;
+    for (let index = 0; index < hairPositions.count; index++) {
+        const x = hairPositions.getX(index);
+        const z = hairPositions.getZ(index);
+        const azimuth = Math.atan2(x, z);
+        const front = Math.max(0, Math.cos(azimuth));
+        const sweep = 0.17 * Math.sin(azimuth) * front;
+        const hairline = 1.86 - 0.60 * front + sweep;
+        const latitude = Math.acos(Math.min(1, hairPositions.getY(index))) / (Math.PI / 2) * hairline;
+        const fullness = 1 + 0.045 * Math.sin(azimuth - 0.7);
+        hairPositions.setXYZ(index,
+            0.322 * fullness * Math.sin(latitude) * Math.sin(azimuth),
+            0.083 + 0.265 * Math.cos(latitude),
+            -0.016 + 0.271 * Math.sin(latitude) * Math.cos(azimuth));
     }
-    const earShade = material(0xc68160);
+    hairGeometry.computeVertexNormals();
+    head.add(new THREE.Mesh(hairGeometry, hair));
+    const earShade = material(0xd79671);
     const pupil = material(0x1c1513);
     for (const side of [-1, 1]) {
         shape(head, skin, side * 0.280, -0.043, 0.014, 0.058, 0.083, 0.061);
@@ -100,19 +107,48 @@ export function createStudentModel(THREE, gesture) {
     shape(head, shoes, 0, -0.176, 0.203, 0.050, 0.011, 0.005);
 
     function arm(side, name) {
-        const shoulder = pivot(body, name, 0.29 * side, 1.67);
+        const shoulder = pivot(body, name, 0.266 * side, 1.614);
         profile(shoulder, shirt, 0, 0, 0, 1.12, [
-            [0, -0.174], [0.095, -0.174], [0.105, -0.150],
-            [0.119, -0.045], [0.112, 0.024], [0, 0.065]
+            [0, -0.166], [0.086, -0.166], [0.094, -0.149],
+            [0.101, -0.084], [0.104, -0.035], [0.096, 0.006],
+            [0.076, 0.033], [0, 0.048]
         ]);
-        shape(shoulder, skin, 0, -0.235, 0, 0.073, 0.12, 0.074);
-        const elbow = pivot(shoulder, name + 'Elbow', 0, -0.29);
-        shape(elbow, skin, 0, -0.106, 0, 0.068, 0.144, 0.068);
-        shape(elbow, skin, 0, -0.24, 0.015, 0.079, 0.092, 0.047);
+        // Skin one continuous mesh across the elbow so it bends without a seam.
+        const armGeometry = new THREE.LatheGeometry([
+            [0, -0.616], [0.031, -0.609], [0.046, -0.588], [0.050, -0.563],
+            [0.049, -0.532], [0.039, -0.500], [0.044, -0.467], [0.054, -0.419],
+            [0.060, -0.372], [0.060, -0.330], [0.059, -0.290], [0.062, -0.252],
+            [0.068, -0.204], [0.070, -0.142], [0, -0.142]
+        ].map(([radius, height]) => new THREE.Vector2(radius, height)), 32);
+        const positions = armGeometry.attributes.position;
+        const joints = [];
+        const weights = [];
+        for (let index = 0; index < positions.count; index++) {
+            const height = positions.getY(index);
+            const lowerArmWeight = THREE.MathUtils.smoothstep(-height, 0.252, 0.330);
+            positions.setZ(index, positions.getZ(index) * (height < -0.50 ? 0.70 : 0.94));
+            joints.push(0, 1, 0, 0);
+            weights.push(1 - lowerArmWeight, lowerArmWeight, 0, 0);
+        }
+        armGeometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(joints, 4));
+        armGeometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+        armGeometry.computeVertexNormals();
+
+        const upperArm = new THREE.Bone();
+        const elbow = new THREE.Bone();
+        elbow.name = name + 'Elbow';
+        elbow.position.y = -0.29;
+        upperArm.add(elbow);
+        const armMesh = new THREE.SkinnedMesh(armGeometry, skin);
+        armMesh.add(upperArm);
+        shoulder.add(armMesh);
+        armMesh.bind(new THREE.Skeleton([upperArm, elbow]));
+        armMesh.frustumCulled = false;
+
         if ((side === -1 && gesture === 'point') || (side === 1 && gesture === 'thumbs-up')) {
             const pointing = gesture === 'point';
-            shape(elbow, skin, pointing ? 0 : 0.071, pointing ? -0.32 : -0.219, 0.020,
-                0.028, 0.082, 0.028).rotation.z = pointing ? 0 : -0.72;
+            shape(elbow, skin, pointing ? 0 : 0.047, pointing ? -0.334 : -0.244, 0.015,
+                0.021, 0.061, 0.022).rotation.z = pointing ? 0 : -0.72;
         }
     }
 
