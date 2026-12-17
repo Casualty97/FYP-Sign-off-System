@@ -11088,6 +11088,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-rel-days td { color: var(--wg-ink); }
 .mt-rel-days td[data-s="ok"] { color: var(--wg-green); }
 .mt-rel-days td[data-s="bad"] { color: var(--wg-red); font-weight: 650; }
+.mt-rel-days td[data-s="warn"] { color: var(--wg-amber); }
 .mt-rel-days td[data-s="none"] { color: var(--wg-soft); }
 .mt-rel-body > .mt-soft { margin: 6px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--wg-soft); }
 .mt-rel-days td small { display: block; font-size: 10px; font-weight: 500; color: var(--wg-soft); }
