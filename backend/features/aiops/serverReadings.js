@@ -26,7 +26,7 @@ const FILE_NAME = /^(admin|kiosk)-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 const state = {
     timer: null, server: null, dir: DIR, poolsOf: () => [], loop: null, lastCpu: null, lastAt: 0, lastMono: 0, started: null,
-    pools: [], watched: new WeakSet(), queued: {}, lastPrune: 0, lines: 0, lastError: null, warned: false
+    pools: [], watched: new WeakSet(), queued: {}, lastPrune: 0, lines: 0, lastError: null, warned: false, afterReset: 0, resets: 0
 };
 
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -50,8 +50,10 @@ function watchPools(pools, since = performance.now()) {
 }
 
 // one line from the numbers gathered since the line before; pure, so the unit tests give it made up numbers
-function lineOf({ now, mono, spanMs, cpuMicros, mem, heapLimit, loopP99Ns, loopMaxNs, pcMem, cores, queued, limits, watched, pid, started }) {
+function lineOf({ now, mono, spanMs, cpuMicros, mem, heapLimit, loopP99Ns, loopMaxNs, afterResetMs = 0, pcMem, cores, queued, limits, watched, pid, started }) {
     const spanned = Number.isFinite(spanMs) && spanMs > 0;
+    // the monitor's figure, or how late a check after its last reset ran when that is longer (see afterReset)
+    const loopMax = Number.isFinite(afterResetMs) && afterResetMs > 0 ? Math.max(lateOf(loopMaxNs) || 0, Math.round(afterResetMs)) : lateOf(loopMaxNs);
     return {
         at: new Date(now).toISOString(),
         pid,
@@ -65,8 +67,8 @@ function lineOf({ now, mono, spanMs, cpuMicros, mem, heapLimit, loopP99Ns, loopM
         rssMb: mb(mem && mem.rss),
         heapMb: mb(mem && mem.heapUsed),
         heapLimitMb: mb(heapLimit),
-        loopP99Ms: lateOf(loopMaxNs) === null ? null : lateOf(loopP99Ns),
-        loopMaxMs: lateOf(loopMaxNs),
+        loopP99Ms: loopMax === null ? null : lateOf(loopP99Ns),
+        loopMaxMs: loopMax,
         pcMemMb: mb(pcMem),
         cores: Number.isFinite(cores) ? cores : null,
         queued: { ...queued },
@@ -99,6 +101,19 @@ async function prune(dir, server, now) {
     return removed;
 }
 
+// reset() also drops the monitor's last sample time, so a block that starts before the monitor's next 20 ms sample is
+// in no reading (measured: a 1 s block that started 0 to 2 ms after a reset read 12 to 19 ms). Another 30 s timer that
+// runs right after tick() would land there every time. These one-off checks run back to back from the reset until the
+// monitor has a sample again, so such a block holds one of them up, and how late it ran goes into the next reading.
+function afterReset(from, run = state.resets) {
+    setTimeout(() => {
+        if (run !== state.resets) return; // a newer reset or a stop started a new reading
+        const now = performance.now();
+        state.afterReset = Math.max(state.afterReset, now - from - 2 * STEP_MS);
+        if (state.timer && state.loop && state.loop.count === 0) afterReset(now, run);
+    }, 2 * STEP_MS).unref();
+}
+
 // one reading; returns the line once it is written (the unit tests wait for it, the timer does not)
 async function tick() {
     const now = Date.now();
@@ -121,6 +136,7 @@ async function tick() {
         heapLimit: v8.getHeapStatistics().heap_size_limit,
         loopP99Ns: state.loop.percentile(99),
         loopMaxNs: state.loop.max,
+        afterResetMs: state.afterReset,
         pcMem: os.totalmem(),
         cores: os.cpus().length,
         queued: state.queued,
@@ -130,6 +146,9 @@ async function tick() {
         started: state.started
     });
     state.loop.reset();
+    state.resets += 1;
+    state.afterReset = 0;
+    afterReset(performance.now());
     state.queued = {};
     state.lastCpu = cpu;
     state.lastAt = now;
@@ -160,6 +179,9 @@ function start({ server, pools, onNewPool, dir = DIR } = {}) {
     state.started = new Date(Math.round((Date.now() - process.uptime() * 1000) / 1000) * 1000).toISOString();
     state.loop = monitorEventLoopDelay({ resolution: STEP_MS });
     state.loop.enable();
+    state.resets += 1;
+    state.afterReset = 0;
+    afterReset(performance.now());
     state.lastCpu = process.cpuUsage();
     state.lastAt = Date.now();
     state.lastMono = performance.now();
@@ -173,6 +195,7 @@ function start({ server, pools, onNewPool, dir = DIR } = {}) {
 function stop() {
     if (state.timer) clearInterval(state.timer);
     if (state.loop) state.loop.disable();
+    state.resets += 1;
     state.timer = null;
 }
 

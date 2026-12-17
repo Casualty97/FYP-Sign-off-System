@@ -44,8 +44,34 @@ test('a line keeps the CPU as a share of one core, sizes in MB and only the dela
     assert.deepEqual(empty.watched, []);
 });
 
+test('a block that starts right after a reading still reaches the next reading', async () => {
+    // how late the check after the reset ran is used when the monitor's own figure is lower, and only then
+    const base = { now: 0, spanMs: 30000, cpuMicros: 0, mem: {}, loopP99Ns: 30e6, loopMaxNs: 32e6, queued: {}, limits: {} };
+    assert.deepEqual([readings.lineOf(base).loopMaxMs, readings.lineOf(base).loopP99Ms], [12, 10]);
+    assert.deepEqual([readings.lineOf({ ...base, afterResetMs: 1172.4 }).loopMaxMs, readings.lineOf({ ...base, afterResetMs: 1172.4 }).loopP99Ms], [1172, 10]);
+    assert.equal(readings.lineOf({ ...base, afterResetMs: 5 }).loopMaxMs, 12);
+    assert.equal(readings.lineOf({ ...base, loopP99Ns: 0, loopMaxNs: 0, afterResetMs: 900 }).loopMaxMs, 900);
+    // a real 400 ms block that starts the moment a reading is taken: the monitor alone reads it as about 15 ms
+    const dir = tempDir();
+    try {
+        assert.equal(readings.start({ server: 'admin', pools: () => [], dir }), true);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const first = readings.tick();
+        const from = performance.now();
+        while (performance.now() - from < 400) { /* the block */ }
+        await first;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const line = await readings.tick();
+        assert.ok(line.loopMaxMs >= 300 && line.loopMaxMs <= 450, `loopMaxMs ${line.loopMaxMs}`);
+    } finally {
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('a real reading from this process is written to its day file and read back', async () => {
     const dir = tempDir();
+    const linesBefore = readings.status().lines;
     try {
         assert.equal(readings.start({ server: 'teapot', dir }), false);
         assert.equal(readings.start({ server: 'admin', pools: () => [], dir }), true);
@@ -62,7 +88,7 @@ test('a real reading from this process is written to its day file and read back'
         const back = await readings.readWindow(at - 1000, at + 1000, dir);
         assert.deepEqual(back.admin, [line]);
         assert.deepEqual(back.kiosk, []);
-        assert.equal(readings.status().lines, 1);
+        assert.equal(readings.status().lines, linesBefore + 1);
     } finally {
         readings.stop();
         fs.rmSync(dir, { recursive: true, force: true });
