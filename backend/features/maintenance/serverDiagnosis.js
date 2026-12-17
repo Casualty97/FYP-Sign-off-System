@@ -18,7 +18,9 @@ const ON_TIME_MS = 500;       // a reading that ran this much later than its 30 
 const LATE_MS = 50;           // a timer reads a little later than the block it timed (a 300 ms block read 333 ms)
 const PAIR_MS = 15 * 1000;    // half of that step: an admin and a kiosk reading this close are of about the same moment
 const BLOCKED_MS = 1000;      // a timer that ran a whole second late: the server could not answer anything for that long
-const HELD_MS = BLOCKED_MS - 100; // a reading this much past its 30 s step may hide a block (one that started up to about 20 ms before it)
+// a block that starts less than one 20 ms delay sample before a reading is due can reach the delay figure only after that
+// reading has cleared it, so the reading itself just comes late by nearly the whole block. 100 ms is kept for rounding
+const HELD_MS = BLOCKED_MS - 100;
 const CORE_FULL = 90;         // CPU time over a reading, all the process's threads together, as a % of one core's worth
 const HEAP_NEAR = 0.9;        // 90% of the memory limit Node gave the server: close to running out
 const SHARE_FOR = 0.25;       // the two servers together held a quarter or more of the PC's memory or CPU
