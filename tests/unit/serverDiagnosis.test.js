@@ -796,6 +796,23 @@ test('a reading that covers more time than its process had run, or none, cannot 
     const before = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, change: (s) => (s === -600 ? { spanMs: 9e9, mono: 1 } : {}) }) }, NOW);
     assert.equal(verdicts(before).restart, 'not seen in the readings kept');
     assert.deepEqual(causeOf(before, 'restart').unknown, []);
+    // a first process with only damaged readings, then another process: the other one's readings say nothing about the first
+    const switched = diagnose(slowDb, {
+        admin: series(),
+        kiosk: [...series({ pid: 20, to: -330, change: () => ({ spanMs: 9e9, mono: 5e9 }) }),
+            ...series({ pid: 21, started: new Date(O - 280 * 1000).toISOString(), from: -270 })]
+    }, NOW);
+    assert.ok(causeOf(switched, 'restart').unknown.includes("Every reading of the kiosk server's first process holds figures that cannot be true, so whether it started inside this window is not known."));
+    // a damaged first reading at the window's edge: the usable readings' timer agrees with the saved start, so the clock
+    // was not changed, and only the rounding of the start leaves it open
+    const fromMs = O - 600 * 1000;
+    const edge = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(fromMs - 600).toISOString(), from: -570,
+            change: (s) => (s === -570 ? { spanMs: 9e9, mono: 5e9 } : { mono: O + s * 1000 - (fromMs + 300), spanMs: 30000 }) })
+    }, NOW);
+    assert.deepEqual(causeOf(edge, 'restart').unknown, ['The kiosk server started again at about 11:49 am, at the edge of this window, and its start ' +
+        'time is saved to the nearest second, so that may have been just before or after it.']);
     // a span of nothing is not true either
     const none = diagnose(slowDb, { admin: series({ change: (s) => (s === 0 ? { spanMs: 0 } : {}) }), kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(none.complete, false);
