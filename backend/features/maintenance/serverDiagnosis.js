@@ -6,10 +6,12 @@
 // The limits below are chosen sizes, not values worked out from data.
 // <Jun Kai start>
 const { isTest } = require('../aiops/fixes');
+const { latestStart } = require('../aiops/episodes');
 
 const BEFORE_MS = 10 * 60 * 1000;
 const AFTER_MS = 2 * 60 * 1000;
 const GAP_MS = 75 * 1000;     // a server adds a reading every 30 s, so no reading for this long means some are missing
+const PAIR_MS = 15 * 1000;    // half of that step: an admin and a kiosk reading this close are of about the same moment
 const BLOCKED_MS = 1000;      // a timer that ran a whole second late: the server could not answer anything for that long
 const CORE_FULL = 90;         // a server's JavaScript runs on one core, so 90% of one core means that core was full
 const HEAP_NEAR = 0.9;        // 90% of the memory limit Node gave the server: close to running out
@@ -74,6 +76,30 @@ function unknownsOf(covers) {
 
 const complete = (covers) => SERVERS.every((s) => covers[s] && !covers[s].whole && covers[s].missing.length === 0);
 
+// a reading on time can still lack one of its numbers, so each cause also checks the fields it reads, per server
+const FIELDS = {
+    pool: ['queued'], blocked: ['loopMaxMs'], busy: ['cpu'], restart: [],
+    memoryShare: ['rssMb', 'pcMemMb'], cpuShare: ['cpu', 'cores'], heap: ['heapMb', 'heapLimitMb']
+};
+const FIELD_NAMES = {
+    queued: 'database pool counts', loopMaxMs: 'how late its timers ran', cpu: 'CPU use', rssMb: 'memory use',
+    pcMemMb: "the PC's memory size", cores: "the PC's number of cores", heapMb: 'heap use', heapLimitMb: 'heap limit'
+};
+const has = (l, field) => (field === 'queued' ? Boolean(l.queued) && typeof l.queued === 'object' : num(l[field]) !== null);
+function fieldGaps(cause, kept) {
+    const out = [];
+    for (const server of SERVERS) {
+        const lines = kept[server];
+        if (!lines.length) continue;
+        for (const field of FIELDS[cause.key] || []) {
+            const gone = lines.filter((l) => !has(l, field)).length;
+            if (gone === lines.length) out.push(`None of the ${NAMES[server]}'s readings kept has ${FIELD_NAMES[field]}.`);
+            else if (gone) out.push(`${gone} of the ${NAMES[server]}'s ${lines.length} readings kept have no ${FIELD_NAMES[field]}.`);
+        }
+    }
+    return out;
+}
+
 // "seen" needs one reading for it; "not seen" needs readings against it and none missing in the window
 function verdictOf(cause, whole) {
     if (cause.for.length) return 'seen';
@@ -130,11 +156,16 @@ function blockedCause(readings, group) {
     for (const [server, l, v] of values) {
         if (v < BLOCKED_MS) continue;
         cause.for.push(`The ${NAMES[server]} could not answer anything for ${seconds(v)} (in the 30 s up to ${clock(Date.parse(l.at))}).`);
-        // a block from the server's own work needs at least that much CPU time; with less, most of it was spent waiting
+        // the process's CPU time counts all its threads, so it is the most its JavaScript can have run during the block;
+        // the rest of the block it was not running at all. Worked in whole tenths of a second, rounded against the claim.
         const cpu = cpuSecondsOf(readings[server], l);
-        if (cpu && cpu.used * 1000 < v) {
-            cause.for.push(`It used at most ${(Math.ceil(cpu.used * 10) / 10).toFixed(1)} s of CPU time in those ${Math.round(cpu.gap)} s, less than the ${seconds(v)} it could not answer. ` +
-                'So most of that time it was waiting, not working: on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
+        const usedT = cpu ? Math.ceil(cpu.used * 10 - 1e-9) : null;
+        const idleT = cpu ? Math.floor(v / 100) - usedT : 0;
+        if (idleT >= 1) {
+            cause.for.push(`Its process used at most ${(usedT / 10).toFixed(1)} s of CPU time in those ${Math.round(cpu.gap)} s (all its threads together), ` +
+                `so of the ${seconds(v)} it could not answer, its JavaScript ran for at most ${(usedT / 10).toFixed(1)} s. ` +
+                `For at least ${(idleT / 10).toFixed(1)} s${idleT * 200 > v ? ', more than half of it,' : ''} it was waiting, not running: ` +
+                'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
         }
     }
     if (cause.for.length && group === 'requests' && values.some(([s, , v]) => s === 'admin' && v >= BLOCKED_MS)) {
@@ -166,30 +197,77 @@ function restartCause(covers, readings) {
     return cause;
 }
 
-// the two servers' share of the PC's memory or CPU, from each server's highest reading in the window
+// the share of the PC's memory or CPU that one server's reading, or an admin and a kiosk reading of about the same
+// moment, show for certain: { share, line }. CPU is a rounded % over the 30 s before a reading, so it counts from half
+// a percent lower, and a pair counts the CPU time both used over all the time their two readings cover.
+function seenShare(readings, memory, total, of) {
+    const field = memory ? 'rssMb' : 'cpu';
+    const pct = (x) => `${Math.round(x * 100)}%`;
+    let best = null;
+    const keep = (share, line) => { if (!best || share > best.share) best = { share, line }; };
+    for (const [server, l, v] of valuesOf(readings, field)) {
+        const share = (memory ? v : Math.max(0, v - 0.5)) / total;
+        keep(share, memory
+            ? `The ${NAMES[server]} alone used ${v} MB at ${clock(Date.parse(l.at))}: ${pct(share)} ${of}.`
+            : `The ${NAMES[server]} alone used ${v}% of one core in the 30 s up to ${clock(Date.parse(l.at))}: ${pct(share)} ${of}.`);
+    }
+    for (const a of readings.admin || []) for (const k of readings.kiosk || []) {
+        const va = num(a[field]);
+        const vk = num(k[field]);
+        const aAt = Date.parse(a.at);
+        const kAt = Date.parse(k.at);
+        const apart = Math.abs(aAt - kAt);
+        if (va === null || vk === null || apart > PAIR_MS) continue;
+        const end = Math.max(aAt, kAt);
+        if (memory) {
+            const share = (va + vk) / total;
+            const when = apart < 1000 ? 'at the same moment' : `${Math.round(apart / 1000)} s apart`;
+            keep(share, `In readings taken ${when} (up to ${clock(end)}), the two servers used ${va + vk} MB together: ${pct(share)} ${of}.`);
+            continue;
+        }
+        const ca = cpuSecondsOf(readings.admin, a);
+        const ck = cpuSecondsOf(readings.kiosk, k);
+        if (!ca || !ck) continue;
+        const span = (end - Math.min(aAt - ca.gap * 1000, kAt - ck.gap * 1000)) / 1000;
+        const used = Math.max(0, va - 0.5) / 100 * ca.gap + Math.max(0, vk - 0.5) / 100 * ck.gap;
+        const share = used / span / (total / 100);
+        keep(share, `Over the ${Math.round(span)} s up to ${clock(end)}, the two servers together used at least ${pct(share)} ${of} on average.`);
+    }
+    return best;
+}
+
+// the two servers' share of the PC's memory or CPU. Each server's highest reading added up is only the most the two can
+// have used together, because those readings may come from different moments: it can rule a share out, never show one.
 function shareCause(readings, kind) {
     const memory = kind === 'memory';
     const cause = memory
         ? { key: 'memoryShare', title: 'The kiosk servers used the memory', for: [], against: [], unknown: [] }
         : { key: 'cpuShare', title: 'The kiosk servers used the CPU', for: [], against: [], unknown: [] };
-    const parts = [];
     let total = null;
-    for (const server of SERVERS) {
-        const top = highest(valuesOf({ [server]: readings[server] }, memory ? 'rssMb' : 'cpu'));
-        if (!top) continue;
-        parts.push([server, top[2]]);
-        const size = num(memory ? top[1].pcMemMb : top[1].cores);
+    for (const server of SERVERS) for (const l of readings[server] || []) {
+        const size = num(memory ? l.pcMemMb : l.cores);
         if (size) total = memory ? size : size * 100;
     }
-    if (!parts.length || !total) return cause;
-    const used = sum(parts.map((p) => p[1]));
-    const share = used / total;
-    const said = parts.map(([s, v]) => `${NAMES[s]} ${memory ? `${v} MB` : `${v}% of one core`}`).join(', ');
-    const line = memory
-        ? `At most ${said}: together ${Math.round(share * 100)}% of the PC's ${Math.round(total / 1024)} GB.`
-        : `At most ${said}: together ${Math.round(share * 100)}% of the PC's ${total / 100} cores.`;
-    if (share >= SHARE_FOR) cause.for.push(line);
-    else if (share < SHARE_AGAINST) cause.against.push(`${line} Something else on the PC used the rest.`);
+    const tops = SERVERS.map((s) => highest(valuesOf({ [s]: readings[s] }, memory ? 'rssMb' : 'cpu'))).filter(Boolean);
+    if (!tops.length || !total) return cause;
+    const of = memory ? `of the PC's ${Math.round(total / 1024)} GB` : `of the PC's ${total / 100} cores`;
+    const pct = (x) => `${Math.round(x * 100)}%`;
+    const amount = (v) => (memory ? `${v} MB` : `${v}% of one core`);
+    const seen = seenShare(readings, memory, total, of);
+    if (seen.share >= SHARE_FOR) {
+        cause.for.push(seen.line);
+        return cause;
+    }
+    if (tops.length < SERVERS.length) {
+        const [server, , v] = tops[0];
+        cause.unknown.push(`Only the ${NAMES[server]} has readings of this. Its highest was ${amount(v)}: ${pct((memory ? v : v + 0.5) / total)} ${of}.`);
+        return cause;
+    }
+    const upper = sum(tops.map(([, , v]) => (memory ? v : v + 0.5))) / total;
+    const line = `Their highest readings were ${tops.map(([s, , v]) => `${NAMES[s]} ${amount(v)}`).join(' and ')}. ` +
+        `Even if those came at the same moment, together that is at most ${pct(upper)} ${of}.`;
+    if (upper < SHARE_AGAINST) cause.against.push(`${line} Something else on the PC used the rest.`);
+    else if (upper >= SHARE_FOR) cause.unknown.push(`${line} That is only the most it can have been: the most the readings show for certain is ${pct(seen.share)}.`);
     else cause.unknown.push(`${line} That is neither most nor a small part of it.`);
     return cause;
 }
@@ -209,16 +287,27 @@ function heapCause(readings) {
     return cause;
 }
 
-// incident: { detector, subject, opened_at }; readings: readWindow() of serverReadings.js over windowOf(incident);
-// now caps the window's end for an incident that opened less than 2 minutes ago
-function diagnose(incident, readings, now = Date.now()) {
+// when the incident last started: its opening, or a later reopening (episodeAt, from episodes.latestStart) that lies
+// inside the incident's own times. A reopening clears resolved_at, so an open incident's times run up to now.
+function startOf(incident, now, episodeAt) {
+    const opened = timeOf(incident && incident.opened_at);
+    if (!Number.isFinite(opened)) return null;
+    const episode = timeOf(episodeAt);
+    const resolved = timeOf(incident.resolved_at);
+    const end = Number.isFinite(resolved) ? resolved : now;
+    return Number.isFinite(episode) && episode > opened && episode <= end ? { at: episode, reopened: true } : { at: opened, reopened: false };
+}
+
+// incident: { detector, subject, opened_at, resolved_at }; readings: readWindow() of serverReadings.js over
+// windowOf(incident, now, episodeAt); now caps the window's end for an incident that started less than 2 minutes ago
+function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
     // a test incident is made up, so the real readings of that moment would make it look like a real one
     if (isTest(incident)) return { used: false, test: true };
     const group = groupOf(incident);
-    const openedMs = timeOf(incident && incident.opened_at);
-    if (!group || !Number.isFinite(openedMs)) return { used: false };
-    const fromMs = openedMs - BEFORE_MS;
-    const toMs = Math.min(openedMs + AFTER_MS, now);
+    const start = startOf(incident, now, episodeAt);
+    if (!group || !start) return { used: false };
+    const fromMs = start.at - BEFORE_MS;
+    const toMs = Math.min(start.at + AFTER_MS, now);
     const kept = {};
     const covers = {};
     for (const server of SERVERS) {
@@ -233,33 +322,45 @@ function diagnose(incident, readings, now = Date.now()) {
     if (group === 'memory') causes = [shareCause(kept, 'memory'), heapCause(kept)];
     else if (group === 'cpu') causes = [shareCause(kept, 'cpu'), busyCause(kept)];
     else causes = [poolCause(kept), blockedCause(kept, group), busyCause(kept), restartCause(covers, kept)];
+    // readings on time can still lack the numbers a cause reads: that cause cannot be "not seen", and nothing is complete
     const whole = complete(covers);
-    for (const cause of causes) cause.verdict = verdictOf(cause, whole);
+    let gaps = 0;
+    for (const cause of causes) {
+        const lines = fieldGaps(cause, kept);
+        cause.unknown.push(...lines);
+        gaps += lines.length;
+        cause.verdict = verdictOf(cause, whole);
+    }
     return {
         used: true,
         group,
+        reopened: start.reopened,
+        started: new Date(start.at).toISOString(),
         from: new Date(fromMs).toISOString(),
         to: new Date(toMs).toISOString(),
         readings: Object.fromEntries(SERVERS.map((s) => [s, kept[s].length])),
-        complete: whole,
+        complete: whole && gaps === 0,
         unknown: unknownsOf(covers),
         causes
     };
 }
 
 // the time span diagnose() looks at, for reading the files
-function windowOf(incident) {
-    const openedMs = timeOf(incident && incident.opened_at);
-    return Number.isFinite(openedMs) ? [openedMs - BEFORE_MS, openedMs + AFTER_MS] : null;
+function windowOf(incident, now = Date.now(), episodeAt = null) {
+    const start = startOf(incident, now, episodeAt);
+    return start ? [start.at - BEFORE_MS, start.at + AFTER_MS] : null;
 }
 
-// reads both servers' files around the incident and diagnoses it; null when that fails
-async function forIncident(incident, now = Date.now(), dir) {
+const eventsOf = (id) => require('../aiops/engine').store.events(id);
+
+// reads both servers' files around the incident's latest start and diagnoses it; null when that fails
+async function forIncident(incident, now = Date.now(), dir, events = eventsOf) {
     if (isTest(incident)) return { used: false, test: true };
-    const span = windowOf(incident);
-    if (!span || !groupOf(incident)) return { used: false };
+    if (!groupOf(incident) || !startOf(incident, now, null)) return { used: false };
     try {
-        return diagnose(incident, await require('../aiops/serverReadings').readWindow(span[0], span[1], dir), now);
+        const episodeAt = incident.id ? latestStart(await events(incident.id)) : null;
+        const span = windowOf(incident, now, episodeAt);
+        return diagnose(incident, await require('../aiops/serverReadings').readWindow(span[0], span[1], dir), now, episodeAt);
     } catch {
         return null;
     }
