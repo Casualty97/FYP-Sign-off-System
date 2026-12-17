@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { EventEmitter } = require('events');
 const mysql = require('mysql2');
 const readings = require('../../backend/features/aiops/serverReadings');
 
@@ -27,24 +28,102 @@ test('a request that finds every connection in use is counted, with no database 
 
 test('a line keeps the CPU as a share of one core, sizes in MB and only the delay above the 20 ms step', () => {
     const line = readings.lineOf({
-        now: Date.parse('2026-12-17T12:00:00.000Z'), wallMs: 30000, cpuMicros: 15000000,
+        now: Date.parse('2026-12-17T12:00:00.000Z'), mono: 3600000.4, spanMs: 30000.2, cpuMicros: 15000000,
         mem: { rss: 300 * 1048576, heapUsed: 80 * 1048576 }, heapLimit: 4096 * 1048576,
         loopP99Ns: 45e6, loopMaxNs: 1520e6, pcMem: 16384 * 1048576, cores: 8,
-        queued: { main: 3 }, limits: { main: 10 }, pid: 42, started: '2026-12-17T11:00:00.000Z'
+        queued: { main: 3 }, limits: { main: 10 }, watched: ['main'], pid: 42, started: '2026-12-17T11:00:00.000Z'
     });
     assert.deepEqual(line, {
-        at: '2026-12-17T12:00:00.000Z', pid: 42, started: '2026-12-17T11:00:00.000Z', cpu: 50, rssMb: 300, heapMb: 80,
-        heapLimitMb: 4096, loopP99Ms: 25, loopMaxMs: 1500, pcMemMb: 16384, cores: 8, queued: { main: 3 }, limits: { main: 10 }
+        at: '2026-12-17T12:00:00.000Z', pid: 42, started: '2026-12-17T11:00:00.000Z', mono: 3600000, spanMs: 30000, cpuMs: 15000,
+        cpu: 50, rssMb: 300, heapMb: 80, heapLimitMb: 4096, loopP99Ms: 25, loopMaxMs: 1500, pcMemMb: 16384, cores: 8,
+        queued: { main: 3 }, limits: { main: 10 }, watched: ['main']
     });
-    // an empty delay histogram and a zero length interval give "not known", not zero
-    const empty = readings.lineOf({ now: 0, wallMs: 0, cpuMicros: 5, mem: {}, loopP99Ns: 0, loopMaxNs: 0, queued: {}, limits: {} });
-    assert.equal(empty.cpu, null);
-    assert.equal(empty.loopMaxMs, null);
-    assert.equal(empty.rssMb, null);
+    // an empty delay histogram and a zero length span give "not known", not zero
+    const empty = readings.lineOf({ now: 0, spanMs: 0, cpuMicros: 5, mem: {}, loopP99Ns: 0, loopMaxNs: 0, queued: {}, limits: {} });
+    assert.deepEqual([empty.cpu, empty.cpuMs, empty.spanMs, empty.mono, empty.loopMaxMs, empty.rssMb], [null, null, null, null, null, null]);
+    assert.deepEqual(empty.watched, []);
+});
+
+test('a block that starts right after a reading still reaches the next reading', async () => {
+    // how late the check after the reset ran is used when the monitor's own figure is lower, and only then
+    const base = { now: 0, spanMs: 30000, cpuMicros: 0, mem: {}, loopP99Ns: 30e6, loopMaxNs: 32e6, queued: {}, limits: {} };
+    assert.deepEqual([readings.lineOf(base).loopMaxMs, readings.lineOf(base).loopP99Ms], [12, 10]);
+    assert.deepEqual([readings.lineOf({ ...base, afterResetMs: 1172.4 }).loopMaxMs, readings.lineOf({ ...base, afterResetMs: 1172.4 }).loopP99Ms], [1172, 10]);
+    assert.equal(readings.lineOf({ ...base, afterResetMs: 5 }).loopMaxMs, 12);
+    assert.equal(readings.lineOf({ ...base, loopP99Ns: 0, loopMaxNs: 0, afterResetMs: 900 }).loopMaxMs, 900);
+    // a real 400 ms block that starts the moment a reading is taken: the monitor alone reads it as about 15 ms
+    const dir = tempDir();
+    try {
+        assert.equal(readings.start({ server: 'admin', pools: () => [], dir }), true);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const first = readings.tick();
+        const from = performance.now();
+        while (performance.now() - from < 400) { /* the block */ }
+        await first;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const line = await readings.tick();
+        assert.ok(line.loopMaxMs >= 300 && line.loopMaxMs <= 450, `loopMaxMs ${line.loopMaxMs}`);
+    } finally {
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const busy = (ms) => { const from = performance.now(); while (performance.now() - from < ms) { /* the block */ } };
+
+test('a block that ends just as a reading is due, with another timer due then too, still reaches that reading', async () => {
+    // the other timer lets the reading's timer run before the monitor's held back sample; the reading waits for the
+    // end of that turn of the loop, when the monitor has recorded the block (taken straight away it read about 15 ms)
+    const dir = tempDir();
+    try {
+        readings.start({ server: 'admin', pools: () => [], dir, every: 400 });
+        await sleep(200);
+        setTimeout(() => {}, 0);
+        setImmediate(() => busy(450));
+        await sleep(700);
+        const file = path.join(dir, fs.readdirSync(dir)[0]);
+        const first = JSON.parse(fs.readFileSync(file, 'utf8').split('\n')[0]);
+        assert.ok(first.loopMaxMs >= 300 && first.loopMaxMs <= 500, `loopMaxMs ${first.loopMaxMs}`);
+    } finally {
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a check left over from an older reading adds nothing to a newer one, and the checks go on until the monitor has a sample', async () => {
+    const dir = tempDir();
+    let real;
+    try {
+        readings.start({ server: 'admin', pools: () => [], dir });
+        await sleep(100);
+        // a block between two readings taken back to back: the first reading's check runs late, after the second reset
+        const first = readings.tick();
+        busy(300);
+        const second = readings.tick();
+        await Promise.all([first, second]);
+        await sleep(100);
+        const third = await readings.tick();
+        assert.ok(third.loopMaxMs !== null && third.loopMaxMs < 100, `loopMaxMs ${third.loopMaxMs}`);
+        // a monitor with no sample yet: a block that starts after the first check is still caught by a later one
+        real = readings._state.loop;
+        readings._state.loop = { count: 0, max: 0, percentile: () => 0, reset() {}, disable() {} };
+        await readings.tick();
+        await sleep(60);
+        busy(200);
+        await sleep(50);
+        const line = await readings.tick();
+        assert.ok(line.loopMaxMs >= 150 && line.loopMaxMs <= 250, `loopMaxMs ${line.loopMaxMs}`);
+    } finally {
+        if (real) readings._state.loop = real;
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test('a real reading from this process is written to its day file and read back', async () => {
     const dir = tempDir();
+    const linesBefore = readings.status().lines;
     try {
         assert.equal(readings.start({ server: 'teapot', dir }), false);
         assert.equal(readings.start({ server: 'admin', pools: () => [], dir }), true);
@@ -61,7 +140,31 @@ test('a real reading from this process is written to its day file and read back'
         const back = await readings.readWindow(at - 1000, at + 1000, dir);
         assert.deepEqual(back.admin, [line]);
         assert.deepEqual(back.kiosk, []);
-        assert.equal(readings.status().lines, 1);
+        assert.equal(readings.status().lines, linesBefore + 1);
+    } finally {
+        readings.stop();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a pool reported as it is made is watched from then on; one only found at a reading counts from the next reading', async () => {
+    const dir = tempDir();
+    const fake = (limit) => Object.assign(new EventEmitter(), { config: { connectionLimit: limit } });
+    const [first, made, found] = [fake(10), fake(2), fake(1)];
+    let report = null;
+    let list = [['first', first]];
+    try {
+        assert.equal(readings.start({ server: 'admin', pools: () => list, onNewPool: (fn) => { report = fn; }, dir }), true);
+        report('made', made); // made between two readings: none of its waits can be from before it existed
+        made.emit('enqueue');
+        list = [['first', first], ['found', found]]; // found by the next reading, which may have missed waits before it
+        const one = await readings.tick();
+        assert.deepEqual([one.limits.first, one.limits.made, one.limits.found], [10, 2, 1]);
+        assert.deepEqual(['first', 'made', 'found'].map((n) => one.watched.includes(n)), [true, true, false]);
+        assert.equal(one.queued.made, 1);
+        const two = await readings.tick();
+        assert.equal(two.watched.includes('found'), true);
+        assert.ok(Math.abs(two.mono - two.spanMs - one.mono) <= 1, `${one.mono} ${two.mono} ${two.spanMs}`);
     } finally {
         readings.stop();
         fs.rmSync(dir, { recursive: true, force: true });

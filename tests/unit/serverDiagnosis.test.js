@@ -18,15 +18,23 @@ const slowDb = { detector: 'services', kind: 'slow', subject: 'database', opened
 const memorySpike = { detector: 'spike', kind: 'high', subject: 'memory', opened_at: OPENED };
 const cpuSpike = { detector: 'spike', kind: 'high', subject: 'cpu', opened_at: OPENED };
 
-// one server's lines every 30 s from 10 minutes before the incident to 2 minutes after; change(s) edits the line at s seconds
-function series({ pid = 10, started = STARTED, skip = [], change = () => ({}), from = -600, to = 120 } = {}) {
+// one server's lines every 30 s from 10 minutes before the incident to 2 minutes after; change(s) edits the line at s seconds.
+// Each line covers the 30 s before it (spanMs), with the CPU time it used then (cpuMs, from cpu unless change sets it), a
+// clock that never jumps (mono, ms since the process started) and the pools watched all that time. old: a line saved
+// before those were kept.
+function series({ pid = 10, started = STARTED, skip = [], change = () => ({}), from = -600, to = 120, old = false } = {}) {
     const out = [];
     for (let s = from; s <= to; s += 30) {
         if (skip.some(([a, b]) => s >= a && s <= b)) continue;
-        out.push({
+        const line = {
             at: new Date(O + s * 1000).toISOString(), pid, started, cpu: 5, rssMb: 200, heapMb: 60, heapLimitMb: 4096,
-            loopP99Ms: 2, loopMaxMs: 10, pcMemMb: 16384, cores: 8, queued: {}, limits: { main: 10 }, ...change(s)
-        });
+            loopP99Ms: 2, loopMaxMs: 10, pcMemMb: 16384, cores: 8, queued: {}, limits: { main: 10 },
+            // a process's first reading spans only the time since it started, as the real reader's does
+            ...(old ? {} : { mono: O + s * 1000 - Date.parse(started), spanMs: Math.min(30000, O + s * 1000 - Date.parse(started)), watched: ['main'] }),
+            ...change(s)
+        };
+        if (!old && !('cpuMs' in line)) line.cpuMs = Number.isFinite(line.cpu) ? Math.round(line.cpu * 300) : null;
+        out.push(line);
     }
     return out;
 }
@@ -73,40 +81,51 @@ test('a slow database with the admin server blocked for 1.8 s: blocked is seen, 
     assert.deepEqual(verdicts(result), { pool: 'not seen', blocked: 'seen', busy: 'not seen', restart: 'not seen' });
     const blocked = causeOf(result, 'blocked');
     assert.equal(blocked.for[0], 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).');
-    // 0% of one core (under 0.5% before rounding) for 30 s is at most 0.15 s of CPU time, shown rounded up
-    assert.equal(blocked.for[1], 'Its process used at most 0.2 s of CPU time in those 30 s (all its threads together), so of the 1.8 s it could not answer, ' +
-        'its JavaScript ran for at most 0.2 s. For at least 1.6 s, more than half of it, it was waiting, not running: ' +
+    // 0 ms of CPU time (under 0.5 ms before rounding) is at most 0.1 s, shown rounded up. The timer can read up to 50 ms
+    // longer than the block, so the block was at least 1.75 s: 1.6 s of it is all that can be shown as waiting
+    assert.equal(blocked.for[1], 'Its process used at most 0.1 s of CPU time in those 30 s (all its threads together), so of the 1.8 s it could not answer, ' +
+        'its JavaScript ran for at most 0.1 s. For at least 1.6 s, more than half of it, it was waiting, not running: ' +
         'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
     assert.match(blocked.for[2], /runs the database check itself/);
     assert.equal(blocked.for.length, 3);
-    assert.equal(causeOf(result, 'busy').against[0], 'The highest was 5% of one core (admin server). A full core is 90% or more.');
+    assert.equal(causeOf(result, 'busy').against[0], "The highest was 5% of one core's worth (admin server), averaged over a reading. " +
+        'Full is 90% or more; a shorter burst inside one reading would not reach it.');
 });
 
-test('a block with enough CPU time for its own work, or with no reading before it, gets no waiting line', () => {
+test('a block gets no waiting line unless its whole length is inside the span its CPU time covers', () => {
+    const waiting = (readings) => causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.filter((t) => /^Its process used at most/.test(t)).length;
+    const blockAt0 = (more = {}) => (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0, ...more } : {});
     const busy = quiet();
-    // 10% of one core for 30 s is up to 3.15 s of CPU time, more than the 1.8 s block
+    // 10% of one core for 30 s is 3 s of CPU time, more than the 1.8 s block
     busy.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 10 } : {}) });
-    assert.equal(causeOf(diagnose(slowDb, busy, NOW), 'blocked').for.filter((t) => /^Its process used at most/.test(t)).length, 0);
-    // the first reading kept for a process has no gap to measure the CPU time over
+    assert.equal(waiting(busy), 0);
+    // the first reading kept for a process: a block that held up the reading before it can show only in this one
     const first = quiet();
-    first.admin = series({ pid: 11, from: 0, change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) });
-    first.admin = series({ to: -30 }).concat(first.admin);
+    first.admin = series({ to: -30 }).concat(series({ pid: 11, from: 0, change: blockAt0() }));
     const blocked = causeOf(diagnose(slowDb, first, NOW), 'blocked');
     assert.equal(blocked.for[0], 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).');
-    assert.equal(blocked.for.filter((t) => /^Its process used at most/.test(t)).length, 0);
+    assert.equal(waiting(first), 0);
+    // the reading before it was not saved, or ran 1.5 s late, or the readings were saved before cpuMs was kept
+    for (const readings of [
+        { admin: series({ skip: [[-30, -30]], change: blockAt0() }), kiosk: series({ pid: 20 }) },
+        { admin: series({ change: (s) => (s === -30 ? { spanMs: 31500 } : blockAt0()(s)) }), kiosk: series({ pid: 20 }) },
+        { admin: series({ old: true, change: blockAt0() }), kiosk: series({ pid: 20, old: true }) }
+    ]) assert.equal(waiting(readings), 0);
+    // the reading before it on time, 0.4 s late: the block is inside this reading's span
+    assert.equal(waiting({ admin: series({ change: (s) => (s === -30 ? { spanMs: 30400 } : blockAt0()(s)) }), kiosk: series({ pid: 20 }) }), 1);
 });
 
-test('a 1.4 s block with about 1.2 s of CPU time claims only the 0.2 s it can show, not "most of that time"', () => {
+test('a 1.4 s block with about 1.2 s of CPU time claims only the 0.1 s it can show, not "most of that time"', () => {
     const readings = quiet();
-    // 3.5% of one core is under 4% before rounding: at most 1.2 s of CPU time in 30 s, for every thread of the process
-    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1400, cpu: 3.5 } : {}) });
+    // 1150 ms of CPU time is under 1.2 s before rounding, for every thread of the process; the block was at least 1.35 s
+    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1400, cpu: 4, cpuMs: 1150 } : {}) });
     const waiting = causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.filter((t) => /^Its process used/.test(t));
     assert.deepEqual(waiting, ['Its process used at most 1.2 s of CPU time in those 30 s (all its threads together), so of the 1.4 s it could not answer, ' +
-        'its JavaScript ran for at most 1.2 s. For at least 0.2 s it was waiting, not running: ' +
+        'its JavaScript ran for at most 1.2 s. For at least 0.1 s it was waiting, not running: ' +
         'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).']);
     assert.equal(causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.some((t) => /most of that time|more than half/.test(t)), false);
-    // 4% is up to 1.35 s, which rounds up to the whole 1.4 s: nothing is left that it can show was waiting
-    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1400, cpu: 4 } : {}) });
+    // 1300 ms rounds up to the whole 1.4 s: nothing is left that it can show was waiting
+    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1400, cpu: 4, cpuMs: 1300 } : {}) });
     assert.equal(causeOf(diagnose(slowDb, readings, NOW), 'blocked').for.filter((t) => /^Its process used/.test(t)).length, 0);
 });
 
@@ -120,13 +139,16 @@ test('a blocked kiosk server is seen without blaming the database check', () => 
 test('requests that waited for a connection are added up per server and pool', () => {
     const readings = quiet();
     readings.admin = series({ change: (s) => (s === -60 ? { queued: { main: 4 } } : s === -30 ? { queued: { main: 2 } } : {}) });
-    readings.kiosk = series({ pid: 20, change: (s) => (s === 0 ? { queued: { emailLookup: 1 }, limits: { main: 10, emailLookup: 1 } } : {}) });
+    readings.kiosk = series({ pid: 20, change: (s) => (s === 0 ? { queued: { emailLookup: 1 }, limits: { main: 10, emailLookup: 1 }, watched: ['main', 'emailLookup'] } : {}) });
     const pool = causeOf(diagnose(slowDb, readings, NOW), 'pool');
     assert.equal(pool.verdict, 'seen');
     assert.deepEqual(pool.for, [
         '6 requests in the admin server had to wait because all 10 connections of its main database pool were in use.',
         '1 request in the kiosk server had to wait because the only connection of its "emailLookup" database pool was in use.'
     ]);
+    // the same lines read twice are one set of readings: the waits are not counted twice
+    readings.admin = [...readings.admin, ...readings.admin.map((l) => ({ ...l }))];
+    assert.equal(causeOf(diagnose(slowDb, readings, NOW), 'pool').for[0], pool.for[0]);
 });
 
 test('missing readings with the same process are unknown, and "not seen" becomes "not seen in the readings kept"', () => {
@@ -134,11 +156,38 @@ test('missing readings with the same process are unknown, and "not seen" becomes
     readings.admin = series({ skip: [[-300, -150]] });
     const result = diagnose(slowDb, readings, NOW);
     assert.equal(result.complete, false);
-    assert.deepEqual(result.unknown, ['No readings from the admin server from 11:54 am to 11:58 am: it was stopped, blocked, or the PC was asleep.']);
+    // the reading after the hole covers only its own 30 s, so the hole ends where its span starts
+    assert.deepEqual(result.unknown, ['No readings from the admin server from 11:54 am to 11:57 am: readings were taken then, but were not saved or could not be read.']);
     assert.deepEqual(verdicts(result), {
         pool: 'not seen in the readings kept', blocked: 'not seen in the readings kept',
         busy: 'not seen in the readings kept', restart: 'not seen in the readings kept'
     });
+    // readings saved before spanMs was kept: only a gap of more than 75 s shows
+    const old = diagnose(slowDb, { admin: series({ old: true, skip: [[-300, -150]] }), kiosk: series({ pid: 20, old: true }) }, NOW);
+    assert.equal(old.unknown[0], 'No readings from the admin server from 11:54 am to 11:58 am: it was stopped, blocked, the PC was asleep, or a reading could not be saved.');
+});
+
+test('one reading that was taken but not saved is a hole, even with the readings either side on time', () => {
+    const result = diagnose(slowDb, { admin: series({ skip: [[-300, -300]] }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.unknown, ['No readings from the admin server from 11:54 am to 11:55 am: readings were taken then, but were not saved or could not be read.']);
+    assert.deepEqual(verdicts(result), {
+        pool: 'not seen in the readings kept', blocked: 'not seen in the readings kept',
+        busy: 'not seen in the readings kept', restart: 'not seen in the readings kept'
+    });
+    // a reading that ran late covers the extra time itself: no hole
+    const late = diagnose(slowDb, { admin: series({ change: (s) => (s === -300 ? { spanMs: 31000 } : {}) }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(late.complete, true);
+});
+
+test('a clock change between two readings of one process is not covered, even when the gap looks normal', () => {
+    // the PC's clock moved 40 s ahead just before the reading at 12:00 pm, while the process's own timer ran on as usual
+    const shifted = (s) => (s >= 0 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {});
+    const result = diagnose(slowDb, { admin: series({ change: shifted }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.unknown, ["The PC's clock and the admin server's own timer disagree between its readings at 11:59 am and 12:00 pm " +
+        '(the clock was changed or the PC slept), so that time is not covered.']);
+    assert.equal(causeOf(result, 'busy').verdict, 'not seen in the readings kept');
 });
 
 test('a restart inside the window is seen, and the readings it missed are unknown', () => {
@@ -185,20 +234,24 @@ test('readings outside the 10 minutes before to 2 minutes after are left out', (
 
 test('a memory incident: the servers\' share of the PC and their own memory limit', () => {
     const small = diagnose(memorySpike, quiet(), NOW);
-    assert.deepEqual(verdicts(small), { memoryShare: 'not seen', heap: 'not seen' });
+    // memory is read once per reading, so even with every reading kept a rise between two of them cannot be ruled out
+    assert.equal(small.complete, true);
+    assert.deepEqual(verdicts(small), { memoryShare: 'not seen in the readings kept', heap: 'not seen in the readings kept' });
     assert.equal(causeOf(small, 'memoryShare').against[0], 'Their highest readings were admin server 200 MB and kiosk server 200 MB. ' +
-        "Even if those came at the same moment, together that is at most 2% of the PC's 16 GB. Something else on the PC used the rest.");
+        "Even if those came at the same moment, together that is at most 3% of the PC's 16 GB. Memory is read once per reading, so a rise between readings would not show.");
+    assert.match(causeOf(small, 'heap').against.at(-1), /Heap use is read once per reading, so a rise between readings would not show\.$/);
     const readings = quiet();
     readings.admin = series({ change: (s) => (s === 60 ? { rssMb: 5000, heapMb: 3900 } : {}) });
     const big = diagnose(memorySpike, readings, NOW);
     assert.deepEqual(verdicts(big), { memoryShare: 'seen', heap: 'seen' });
     assert.equal(causeOf(big, 'heap').for[0], 'The admin server used 3900 MB of its 4096 MB limit at 12:01 pm.');
-    assert.deepEqual(causeOf(big, 'memoryShare').for, ["In readings taken at the same moment (up to 12:01 pm), the two servers used 5200 MB together: 32% of the PC's 16 GB."]);
+    // one server's own reading is enough; the pair with the kiosk server's reading is not needed for it
+    assert.deepEqual(causeOf(big, 'memoryShare').for, ["The admin server alone used 5000 MB at 12:01 pm: 30% of the PC's 16 GB."]);
     // between a tenth and a quarter is not called either way
     readings.admin = series({ change: (s) => (s === 60 ? { rssMb: 2500 } : {}) });
     const middle = causeOf(diagnose(memorySpike, readings, NOW), 'memoryShare');
     assert.equal(middle.verdict, 'not known');
-    assert.match(middle.unknown[0], /at most 16% of the PC's 16 GB\. That is neither most nor a small part of it\.$/);
+    assert.match(middle.unknown[0], /at most 17% of the PC's 16 GB\. That is neither most nor a small part of it\.$/);
 });
 
 test('two highest readings from different moments are only an upper limit, never "seen"', () => {
@@ -209,18 +262,27 @@ test('two highest readings from different moments are only an upper limit, never
     };
     const mem = causeOf(diagnose(memorySpike, memory, NOW), 'memoryShare');
     assert.equal(mem.verdict, 'not known');
-    assert.deepEqual(mem.unknown, ['Their highest readings were admin server 3000 MB and kiosk server 3000 MB. ' +
-        "Even if those came at the same moment, together that is at most 37% of the PC's 16 GB. That is only the most it can have been: the most the readings show for certain is 20%."]);
+    assert.deepEqual(mem.unknown, [
+        'Their highest readings were admin server 3000 MB and kiosk server 3000 MB. ' +
+        "Even if those came at the same moment, together that is at most 37% of the PC's 16 GB. That is only the most these readings can add up to: the most they show for certain is 18%."
+    ]);
     // CPU: 60% of one core each, a minute apart, on 4 cores, and nothing the rest of the time
     const flat = (at) => (s) => ({ cores: 4, cpu: s === at ? 60 : 0 });
     const cpu = causeOf(diagnose(cpuSpike, { admin: series({ change: flat(0) }), kiosk: series({ pid: 20, change: flat(60) }) }, NOW), 'cpuShare');
     assert.equal(cpu.verdict, 'not known');
-    assert.match(cpu.unknown[0], /at most 30% of the PC's 4 cores\. That is only the most it can have been: the most the readings show for certain is 15%\.$/);
-    // the same two at about the same moment (5 s apart) are seen together
+    assert.match(cpu.unknown[0], /at most 31% of the PC's 4 logical processors\. That is only the most these readings can add up to: the most they show for certain is 14%\.$/);
+    // the two at 3000 MB, read 5 s apart: about 37% together, but memory read at two moments is close, not seen
     memory.kiosk = series({ pid: 20, change: (s) => ({ at: new Date(O + s * 1000 + 5000).toISOString(), rssMb: s === 0 ? 3000 : 200 }) });
     const together = causeOf(diagnose(memorySpike, memory, NOW), 'memoryShare');
-    assert.equal(together.verdict, 'seen');
-    assert.deepEqual(together.for, ["In readings taken 5 s apart (up to 12:00 pm), the two servers used 6000 MB together: 37% of the PC's 16 GB."]);
+    assert.equal(together.verdict, 'not known');
+    assert.deepEqual(together.for, []);
+    assert.equal(together.unknown[0], "In readings saved 5.0 s apart (up to 12:00 pm), the two servers used about 6000 MB together: about 37% of the PC's 16 GB. " +
+        'The two were not read at the same moment, so this is close, not certain.');
+    // the same at one saved moment is still two readings, each taken a little before it was saved
+    memory.kiosk = series({ pid: 20, change: (s) => (s === 0 ? { rssMb: 3000 } : {}) });
+    const sameAt = causeOf(diagnose(memorySpike, memory, NOW), 'memoryShare');
+    assert.equal(sameAt.verdict, 'not known');
+    assert.match(sameAt.unknown[0], /^In readings saved less than a second apart \(up to 12:00 pm\), the two servers used about 6000 MB together/);
     // with only one server's readings the other's share is unknown, so a small one is not ruled out
     const alone = causeOf(diagnose(memorySpike, { admin: series(), kiosk: [] }, NOW), 'memoryShare');
     assert.equal(alone.verdict, 'not known');
@@ -234,30 +296,281 @@ test('readings on time that lack the numbers a cause needs leave it unproven and
     assert.equal(result.complete, false);
     assert.equal(causeOf(result, 'blocked').verdict, 'not seen in the readings kept');
     assert.equal(causeOf(result, 'busy').verdict, 'not seen in the readings kept');
-    assert.deepEqual(causeOf(result, 'blocked').unknown, ["None of the admin server's readings kept has how late its timers ran."]);
-    assert.deepEqual(causeOf(result, 'busy').unknown, ["None of the admin server's readings kept has CPU use."]);
+    assert.deepEqual(causeOf(result, 'blocked').unknown, ["None of the admin server's readings kept has a usable figure for how late its timers ran."]);
+    assert.deepEqual(causeOf(result, 'busy').unknown, ["None of the admin server's readings kept has a usable figure for CPU use."]);
     assert.equal(causeOf(result, 'pool').verdict, 'not seen');
     // a few lines without it are counted
     readings.admin = series({ change: (s) => (s >= 0 ? { cpu: null } : {}) });
-    assert.deepEqual(causeOf(diagnose(slowDb, readings, NOW), 'busy').unknown, ["5 of the admin server's 25 readings kept have no CPU use."]);
+    assert.deepEqual(causeOf(diagnose(slowDb, readings, NOW), 'busy').unknown, ["5 of the admin server's 25 readings kept have no usable figure for CPU use."]);
 });
 
 test('a CPU incident: a full core is counted per server, and the PC share needs the core count', () => {
     const readings = quiet();
     readings.admin = series({ change: (s) => (s >= 0 && s <= 60 ? { cpu: 95 } : {}) });
     const result = diagnose(cpuSpike, readings, NOW);
-    assert.deepEqual(causeOf(result, 'busy').for, ['The admin server used 90% or more of its CPU core in 3 of its 30 s readings.']);
+    assert.deepEqual(causeOf(result, 'busy').for, ["The admin server's process used 90% or more of one core's worth of CPU time " +
+        '(all its threads together, averaged over each reading) in 3 of its readings.']);
     assert.equal(causeOf(result, 'cpuShare').verdict, 'not known'); // 100% of one core out of 8 cores is 13%
     readings.admin = series({ change: () => ({ cores: null }) });
     readings.kiosk = series({ pid: 20, change: () => ({ cores: null }) });
     const noSize = causeOf(diagnose(cpuSpike, readings, NOW), 'cpuShare');
     assert.deepEqual([noSize.for, noSize.against, noSize.verdict], [[], [], 'not known']);
+    // a core count below one is no size either: it must not make every share look tiny
+    readings.admin = series({ change: () => ({ cores: -8 }) });
+    readings.kiosk = series({ pid: 20, change: () => ({ cores: 0 }) });
+    const badSize = causeOf(diagnose(cpuSpike, readings, NOW), 'cpuShare');
+    assert.deepEqual([badSize.for, badSize.against, badSize.verdict], [[], [], 'not known']);
 });
 
 test('an incident that opened a moment ago is read up to now, not 2 minutes ahead', () => {
     const result = diagnose(slowDb, { admin: series({ to: 0 }), kiosk: series({ pid: 20, to: 0 }) }, O + 20 * 1000);
     assert.equal(result.to, new Date(O + 20 * 1000).toISOString());
+    // the 20 s since the last readings are not covered yet, but nothing is missing: the next readings are not due
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.unknown, [
+        "The admin server's next reading, for the time after 12:00 pm, had not come yet.",
+        "The kiosk server's next reading, for the time after 12:00 pm, had not come yet."
+    ]);
+    assert.equal(causeOf(result, 'blocked').verdict, 'not seen in the readings kept');
+    // 40 s after the admin server's last reading its next one (due after 30 s) is missing; the kiosk server's is not due
+    const late = diagnose(slowDb, { admin: series({ to: 0 }), kiosk: series({ pid: 20, to: 30 }) }, O + 40 * 1000);
+    assert.deepEqual(late.unknown, [
+        'No readings from the admin server for under a minute at 12:00 pm: it was stopped, blocked, the PC was asleep, or a reading could not be saved.',
+        "The kiosk server's next reading, for the time after 12:00 pm, had not come yet."
+    ]);
+});
+
+test('a reading saved after the window covers its end, and a line saved before the change is read the old way', () => {
+    // readings saved 20 s after each 30 s step: the one at 12:02:20 pm covers 12:01:50 to 12:02:20, past the window's
+    // 12:02 pm end, so it is the window's last reading; the one at 12:02:50 pm starts after the end and is left out
+    const shifted = (s) => ({ at: new Date(O + s * 1000 + 20000).toISOString() });
+    const result = diagnose(slowDb, { admin: series({ from: -630, to: 150, change: shifted }), kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(result.complete, true);
+    assert.equal(result.readings.admin, 25);
+    // without it the last 10 s of the window are not covered
+    const cut = diagnose(slowDb, { admin: series({ from: -630, to: 90, change: shifted }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(cut.complete, false);
+    // old lines on a quiet PC: nothing pending and memory still only "not seen in the readings kept". Each old line only
+    // covers the 30 s before it by its step, not by a measured span, so the window is never complete with them
+    const old = diagnose(memorySpike, { admin: series({ old: true }), kiosk: series({ pid: 20, old: true }) }, NOW);
+    assert.equal(old.complete, false);
+    assert.deepEqual(old.unknown, [
+        "25 of the admin server's readings kept were saved before readings kept the time each one measured, so they cannot show for certain that no time between them was missed.",
+        "25 of the kiosk server's readings kept were saved before readings kept the time each one measured, so they cannot show for certain that no time between them was missed."
+    ]);
+    assert.equal(causeOf(old, 'memoryShare').verdict, 'not seen in the readings kept');
+});
+
+test('old lines 60 s apart leave a hole: each one covers only the 30 s step before it', () => {
+    // up to 75 s between old lines used to count as covered, so a block in the 30 s with no reading read as not seen
+    const gap = diagnose(slowDb, { admin: series({ old: true, skip: [[-30, -30]] }), kiosk: series({ pid: 20, old: true }) }, NOW);
+    assert.equal(gap.complete, false);
+    assert.match(gap.unknown[0], /^No readings from the admin server from 11:59 am to 12:00 pm/);
+    assert.equal(causeOf(gap, 'blocked').verdict, 'not seen in the readings kept');
+    // old lines that stop 60 s before the window ends leave its end uncovered
+    const tail = diagnose(slowDb, { admin: series({ old: true, to: 60 }), kiosk: series({ pid: 20, old: true }) }, NOW);
+    assert.match(tail.unknown[0], /^No readings from the admin server from 12:01 pm to 12:02 pm/);
+    // old lines have no timer to check a start time against, so their saved start still shows a restart
+    const restartedAt = new Date(O - 150 * 1000).toISOString();
+    const restart = diagnose(slowDb, {
+        admin: series({ old: true }),
+        kiosk: series({ pid: 20, old: true, to: -210 }).concat(series({ pid: 21, old: true, started: restartedAt, from: -120 }))
+    }, NOW);
+    assert.deepEqual(causeOf(restart, 'restart').for, ['The kiosk server started again at 11:57 am.']);
+    const fresh = diagnose(slowDb, { admin: series({ old: true }), kiosk: series({ pid: 21, old: true, started: restartedAt, from: -120 }) }, NOW);
+    assert.deepEqual(causeOf(fresh, 'restart').for, ['The kiosk server started again at 11:57 am.']);
+});
+
+test('a PC clock set back inside the window pairs no readings, so readings minutes apart are never one moment', () => {
+    // the admin server's readings after 11:55 am are saved 2 minutes early by the PC clock; read back in clock order as
+    // readWindow does. Its busy reading of 11:57:30 am then has the same time as the kiosk server's busy one of 11:55:30 am
+    const back = (s) => (s > -300 ? { at: new Date(O + (s - 120) * 1000).toISOString() } : {});
+    const busy = (s) => ({ cpu: 150, cpuMs: 45000, ...(s > -300 ? back(s) : {}) });
+    const byTime = (lines) => lines.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const readings = {
+        admin: byTime(series({ change: (s) => (s === -150 ? busy(s) : back(s)) })),
+        kiosk: series({ pid: 20, change: (s) => (s === -270 ? { cpu: 150, cpuMs: 45000 } : {}) })
+    };
+    const result = diagnose(cpuSpike, readings, NOW);
+    assert.equal(result.unknown.some((t) => /clock/.test(t)), true);
+    const share = causeOf(result, 'cpuShare');
+    assert.notEqual(share.verdict, 'seen');
+    assert.deepEqual(share.for, []);
+});
+
+test('a small clock change makes a pair of the two servers\' readings longer, never a higher share', () => {
+    // the PC clock goes 4.5 s back just after 11:55 am, too little to count as a clock change. The admin server's busy
+    // reading of 11:55:30 am is saved at 11:55:25.5 am, and the kiosk server's, taken 8 s before it, looks 3.5 s apart.
+    // Each used 35.1 s of CPU time in its 30 s. Over the 38 s their two spans really cover, together that is 23% of
+    // 8 logical processors, under the 25% a seen share needs; matched by the clock alone it looked like 26%
+    const step = (s) => (s > -300 ? { at: new Date(O + s * 1000 - 4500).toISOString() } : {});
+    const busy = (s) => (s === -270 ? { cpu: 117, cpuMs: 35100 } : {});
+    const early = (s) => ({ at: new Date(O + (s - 8) * 1000).toISOString(), mono: O + (s - 8) * 1000 - Date.parse(STARTED) });
+    const readings = {
+        admin: series({ to: 150, change: (s) => ({ ...step(s), ...busy(s) }) }),
+        kiosk: series({ pid: 20, to: 150, change: (s) => ({ ...early(s), ...busy(s) }) })
+    };
+    const result = diagnose(cpuSpike, readings, NOW);
+    assert.equal(result.complete, true);
+    const share = causeOf(result, 'cpuShare');
+    assert.notEqual(share.verdict, 'seen');
+    assert.deepEqual(share.for, []);
+    assert.match(share.unknown[0], /the most they show for certain is 23%\.$/);
+});
+
+test('a server that started again inside the window pairs none of its readings with the other server\'s', () => {
+    // the kiosk server's process stops after 11:54:30 am and a new one starts at 11:55:10 am. Across two processes the
+    // PC's clock cannot be checked, so the new one's busy reading is not matched with the admin server's busy one
+    const busy = { cpu: 117, cpuMs: 40000 };
+    const fresh = series({ pid: 21, started: '2026-12-17T03:55:10.000Z', from: -265, to: 125, change: (s) => (s === -265 ? { ...busy, spanMs: 25000 } : {}) });
+    const readings = {
+        admin: series({ change: (s) => (s === -270 ? busy : {}) }),
+        kiosk: [...series({ pid: 20, to: -330 }), ...fresh]
+    };
+    const result = diagnose(cpuSpike, readings, NOW);
+    assert.equal(result.complete, false);
+    const share = causeOf(result, 'cpuShare');
+    assert.notEqual(share.verdict, 'seen');
+    assert.deepEqual(share.for, []);
+});
+
+test('a reading taken 1.2 s late leaves a block not ruled out, even with every reading kept', () => {
+    // the delay figure misses a block that starts just before a reading is due: the only sign is that the reading came
+    // late, and the timer then runs that much later for every reading after it
+    const lateBy = (ms) => (s) => (s >= -270 ? {
+        at: new Date(O + s * 1000 + ms).toISOString(), mono: O + s * 1000 + ms - Date.parse(STARTED), ...(s === -270 ? { spanMs: 30000 + ms } : {})
+    } : {});
+    const held = diagnose(slowDb, { admin: series({ change: lateBy(1200) }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(held.complete, true);
+    const blocked = causeOf(held, 'blocked');
+    assert.equal(blocked.verdict, 'not seen in the readings kept');
+    assert.deepEqual(blocked.unknown, ["The admin server's reading up to 11:55 am came 1.2 s later than its usual 30 s, so something held the server up for about that long around then. " +
+        'A block that starts just before a reading can be missed by the delay figure, so a block is not ruled out.']);
+    // half a second late is a slow timer, too short to hide a block of a second
+    assert.equal(causeOf(diagnose(slowDb, { admin: series({ change: lateBy(500) }), kiosk: series({ pid: 20 }) }, NOW), 'blocked').verdict, 'not seen');
+});
+
+test('a window whose end lies after the last reading is not covered there, however short the time', () => {
+    // readings saved 2 s before each step: the last one, at 12:01:58 pm, leaves the 2 s up to the 12:02 pm end unread
+    const early = (s) => ({ at: new Date(O + s * 1000 - 2000).toISOString() });
+    const cut = diagnose(slowDb, { admin: series({ change: early }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(cut.complete, false);
+    assert.match(cut.unknown[0], /^No readings from the admin server from 12:01 pm to 12:02 pm/);
+    // the first reading after the window's 11:50 am start must reach back to it: 1 s short is a hole too
+    const late = (s) => (s === -570 ? { spanMs: 29000 } : {});
+    const start = diagnose(slowDb, { admin: series({ from: -570, change: late }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(start.complete, false);
+    assert.match(start.unknown[0], /^No readings from the admin server for under a minute at 11:50 am/);
+    // a first reading that reaches back to the start but for rounding (a few ms) leaves no hole
+    const round = (s) => (s === -570 ? { spanMs: 29990 } : {});
+    assert.equal(diagnose(slowDb, { admin: series({ from: -570, change: round }), kiosk: series({ pid: 20 }) }, NOW).complete, true);
+});
+
+test('a pool the readings did not watch for the whole time leaves pool waits not known', () => {
+    // a pool made at 11:58 am is in limits from then on, but the readings watch it only from the reading after
+    const late = (s) => (s >= -120 ? { limits: { main: 10, emailLookup: 1 }, watched: s === -120 ? ['main'] : ['main', 'emailLookup'] } : {});
+    const result = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, change: late }) }, NOW);
+    const pool = causeOf(result, 'pool');
+    assert.equal(pool.verdict, 'not seen in the readings kept');
+    assert.deepEqual(pool.unknown, ["1 of the kiosk server's readings kept did not count the waits of every database pool for their whole time."]);
+    assert.equal(diagnose(slowDb, quiet(), NOW).complete, true);
+    // lines with no list of watched pools say nothing about any pool
+    const none = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, change: () => ({ watched: undefined }) }) }, NOW);
+    assert.equal(causeOf(none, 'pool').verdict, 'not seen in the readings kept');
+});
+
+test('a figure from a reading that partly covers time outside the window is never seen for the incident', () => {
+    // readings saved 29 s after each step: the last one kept, at 12:02:29 pm, covers 12:01:59 to 12:02:29 pm, so only its
+    // first second lies inside the window. Its block, its CPU use and its memory may all come from after the window's end
+    const shift = (ms, at, extra) => (s) => ({ at: new Date(O + s * 1000 + ms).toISOString(), ...(s === at ? extra : {}) });
+    const late = { rssMb: 8000, loopMaxMs: 5000, cpu: 100, cpuMs: 30000 };
+    const after = { admin: series({ change: shift(29000, 120, late) }), kiosk: series({ pid: 20 }) };
+    const req = diagnose(slowDb, after, NOW);
+    assert.equal(req.complete, true);
+    assert.equal(req.readings.admin, 25);
+    const blocked = causeOf(req, 'blocked');
+    assert.deepEqual([blocked.for, blocked.against, blocked.verdict], [[], [], 'not known']);
+    assert.equal(blocked.unknown[0], 'The admin server could not answer anything for 5.0 s (in the 30 s up to 12:02 pm), ' +
+        "but part of that reading's time lies outside this window, so the block may have come before or after it.");
+    const busy = causeOf(req, 'busy');
+    assert.deepEqual([busy.for, busy.verdict], [[], 'not known']);
+    assert.deepEqual(causeOf(diagnose(memorySpike, after, NOW), 'memoryShare').for, []);
+    assert.deepEqual(causeOf(diagnose(cpuSpike, after, NOW), 'cpuShare').for, []);
+    // the start: a reading 1 ms after 11:50 am covers 29.999 s before the window, so its block may be from then
+    const start = diagnose(slowDb, { admin: series({ change: shift(1, -600, { loopMaxMs: 5000 }) }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(start.complete, true);
+    assert.deepEqual(causeOf(start, 'blocked').for, []);
+    assert.equal(causeOf(start, 'blocked').verdict, 'not known');
+    // a quiet reading at the edge still counts against: the part of its time inside the window had no block either
+    assert.equal(causeOf(diagnose(slowDb, { admin: series({ change: shift(29000, 120, {}) }), kiosk: series({ pid: 20 }) }, NOW), 'blocked').verdict, 'not seen');
+});
+
+test('each reading is put against the PC size it read itself, and an upper limit against the smallest size read', () => {
+    // the admin server used 3000 MB on a PC its readings call 16 GB, and the kiosk server's last reading says 8 GB
+    const memory = {
+        admin: series({ change: (s) => (s === 0 ? { rssMb: 3000 } : {}) }),
+        kiosk: series({ pid: 20, change: (s) => (s === 120 ? { pcMemMb: 8192 } : {}) })
+    };
+    const mem = causeOf(diagnose(memorySpike, memory, NOW), 'memoryShare');
+    assert.deepEqual([mem.for, mem.verdict], [[], 'not known']);
+    assert.deepEqual(mem.unknown, ['Their highest readings were admin server 3000 MB and kiosk server 200 MB. ' +
+        "Even if those came at the same moment, together that is at most 40% of the PC's 8 GB. That is only the most these readings can add up to: the most they show for certain is 18%."]);
+    // CPU: the kiosk server's last reading says 16 logical processors and every other one 8
+    const cpu = causeOf(diagnose(cpuSpike, {
+        admin: series({ change: (s) => (s === 0 ? { cpu: 100 } : {}) }),
+        kiosk: series({ pid: 20, change: (s) => (s === 120 ? { cores: 16 } : {}) })
+    }, NOW), 'cpuShare');
+    assert.deepEqual([cpu.against, cpu.verdict], [[], 'not known']);
+    // true is not a size: read as 1 MB it made any memory use look like the whole PC
+    const flag = () => ({ pcMemMb: true });
+    const bool = causeOf(diagnose(memorySpike, { admin: series({ change: flag }), kiosk: series({ pid: 20, change: flag }) }, NOW), 'memoryShare');
+    assert.deepEqual([bool.for, bool.verdict], [[], 'not known']);
+});
+
+test('a share said as "at least" is rounded down, and one said as "at most" is rounded up', () => {
+    // on 2 logical processors each server used 7.684 s of CPU time in the same 30 s: together 25.6% of the PC
+    const pair = (s) => ({ cores: 2, ...(s === 0 ? { cpu: 25.6, cpuMs: 7684 } : {}) });
+    const share = causeOf(diagnose(cpuSpike, { admin: series({ change: pair }), kiosk: series({ pid: 20, change: pair }) }, NOW), 'cpuShare');
+    assert.deepEqual(share.for, ["Over the 30 s up to 12:00 pm, the two servers together used at least 25% of the PC's 2 logical processors on average."]);
+});
+
+test('readings of two processes saved side by side, or one reading saved twice, are not counted as more', () => {
+    // a second admin server sharing the same data folder saves its readings between the first one's
+    const other = series({ pid: 11, started: '2026-12-17T02:00:00.000Z', change: (s) => ({ at: new Date(O + s * 1000 + 15000).toISOString() }) });
+    const byTime = (lines) => lines.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const mixed = diagnose(slowDb, { admin: byTime([...series(), ...other]), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(mixed.complete, false);
+    assert.deepEqual(causeOf(mixed, 'restart').for, []);
+    assert.equal(causeOf(mixed, 'restart').verdict, 'not known');
+    assert.equal(mixed.unknown[0], "The admin server's readings come from more than one of its processes saved side by side, so they cannot show what happened in order.");
+    // the same reading saved again with its time written another way, or with its timer 1 ms on: its 3 waits count once
+    const waits = series({ change: (s) => (s === 0 ? { queued: { main: 3 } } : {}) });
+    const i = waits.findIndex((l) => l.at === OPENED);
+    for (const copy of [{ ...waits[i], at: OPENED.replace('.000Z', 'Z') }, { ...waits[i], mono: waits[i].mono + 1 }]) {
+        const pool = causeOf(diagnose(slowDb, { admin: [...waits.slice(0, i + 1), copy, ...waits.slice(i + 1)], kiosk: series({ pid: 20 }) }, NOW), 'pool');
+        assert.match(pool.for[0], /^3 requests in the admin server had to wait/);
+    }
+    // a second copy of that reading with other figures: which copy is right is not known, so the window is not complete
+    const differ = diagnose(slowDb, { admin: [...waits.slice(0, i + 1), { ...waits[i], queued: { main: 7 } }, ...waits.slice(i + 1)], kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(differ.complete, false);
+    assert.deepEqual(differ.unknown, ["1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."]);
+    assert.deepEqual(diagnose(slowDb, quiet(), NaN), { used: false });
+});
+
+test('a longest delay just under a second, or CPU use averaged over a long reading, rules nothing out', () => {
+    // the delay figure can read a 1 s block up to 40 ms short, so 965 ms does not show there was none
+    const delay = (ms) => causeOf(diagnose(slowDb, { admin: series({ change: (s) => (s === 0 ? { loopMaxMs: ms } : {}) }), kiosk: series({ pid: 20 }) }, NOW), 'blocked');
+    assert.deepEqual([delay(965).against, delay(965).verdict], [[], 'not known']);
+    assert.equal(delay(965).unknown[0], 'The longest delay was 965 ms (admin server). The delay figure can read a block up to 50 ms short, so a block of 1.0 s is not ruled out.');
+    assert.equal(delay(940).verdict, 'not seen');
+    // no reading saved for 4.5 minutes and then one covering 5 minutes (clocks agree): its CPU use is a 5 minute average
+    const long = series({ skip: [[-270, -30]], change: (s) => (s === 0 ? { spanMs: 300000 } : {}) });
+    const cpu = diagnose(cpuSpike, { admin: long, kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(cpu.complete, true);
+    for (const key of ['busy', 'cpuShare']) {
+        assert.equal(causeOf(cpu, key).verdict, 'not seen in the readings kept');
+        assert.equal(causeOf(cpu, key).unknown.at(-1), "1 of the admin server's readings kept averaged CPU use over more than 35 s, so a busy stretch inside it would barely show.");
+    }
 });
 
 test('forIncident reads the day files, takes a database Date, and skips kinds the readings cannot explain', async () => {
@@ -307,5 +620,296 @@ test('a reopened incident is read around its latest opening, not its first', asy
         const r = diagnose(resolved, quiet(), NOW, new Date(wrong).toISOString());
         assert.deepEqual([r.reopened, r.started, r.from], [false, OPENED, new Date(O - 10 * min).toISOString()]);
     }
+});
+
+test('a process already running, a clock set back, unreadable wait counts, a late copy and an empty window claim nothing', () => {
+    const kiosk = series({ pid: 20 });
+    // a second process that had started at 9:00 am takes over at 11:55 am: the readings switched, it did not restart then
+    const switched = diagnose(slowDb, { admin: series({ to: -300 }).concat(series({ pid: 11, started: '2026-12-17T01:00:05.000Z', from: -270 })), kiosk }, NOW);
+    assert.deepEqual([causeOf(switched, 'restart').for, causeOf(switched, 'restart').verdict], [[], 'not known']);
+    assert.match(switched.unknown[0], /switch there to another of its processes, one already running since 9:00 am, so whether it restarted then is not known/);
+    // one that started after the reading before is a restart, at its own start time
+    const restarted = diagnose(slowDb, { admin: series({ to: -300 }).concat(series({ pid: 11, started: new Date(O - 290000).toISOString(), from: -270 })), kiosk }, NOW);
+    assert.deepEqual(causeOf(restarted, 'restart').for, ['The admin server started again at 11:55 am.']);
+    // the PC's clock set back about 5 minutes at 12:01 pm: a 3 s block really at 12:05 pm is labelled about 12:00 pm, inside
+    // the window. Set back exactly 300 s, its time is the same as an earlier reading's, which is not a copy of it
+    const real = series({ to: 420, change: (s) => (s === 300 ? { loopMaxMs: 3000 } : {}) });
+    for (const by of [295, 300]) {
+        const moved = real.map((l) => {
+            const s = (Date.parse(l.at) - O) / 1000;
+            return s > 60 ? { ...l, at: new Date(O + (s - by) * 1000).toISOString() } : l;
+        }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+        const back = causeOf(diagnose(slowDb, { admin: moved, kiosk }, NOW), 'blocked');
+        assert.deepEqual([back.for, back.verdict], [[], 'not known']);
+    }
+    // a wait count that cannot be read: that reading's waits are not known, so no wait is ruled out
+    for (const bad of [{ main: 'x' }, { main: -2 }, { main: 1.5 }]) {
+        const r = diagnose(slowDb, { admin: series({ change: (s) => (s === 0 ? { queued: bad } : {}) }), kiosk }, NOW);
+        assert.deepEqual([r.complete, causeOf(r, 'pool').against, causeOf(r, 'pool').verdict], [false, [], 'not known']);
+    }
+    // a copy of the window's last reading saved 40 s after the window with other figures still counts as saved twice
+    const lines = series();
+    const late = diagnose(slowDb, { admin: [...lines, { ...lines[lines.length - 1], at: new Date(O + 160000).toISOString(), queued: { main: 9 } }], kiosk }, NOW);
+    assert.equal(late.complete, false);
+    assert.ok(late.unknown.includes("1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."));
+    // no time to look at: the incident's start lies 10 minutes after now
+    assert.deepEqual(diagnose(slowDb, { admin: series(), kiosk }, O - 10 * 60 * 1000), { used: false });
+});
+
+test('a change of the PC\'s clock seen in either server\'s readings, or a figure that cannot be true, never shows a cause as seen or ruled out', () => {
+    const at = (s) => new Date(O + s * 1000).toISOString();
+    const byAt = (a, b) => Date.parse(a.at) - Date.parse(b.at);
+    // one reading taken at real s seconds from the opening, written with the time label the PC's clock gave it
+    const reading = (real, label, extra = {}, pid = 10, startReal = -3 * 3600, started = STARTED) => ({
+        at: at(label), pid, started, mono: Math.round((real - startReal) * 1000), spanMs: 30000, cpu: 5, cpuMs: 1500, rssMb: 200,
+        heapMb: 60, heapLimitMb: 4096, loopP99Ms: 2, loopMaxMs: 10, pcMemMb: 16384, cores: 8, queued: {}, limits: { main: 10 },
+        watched: ['main'], ...extra
+    });
+    // the admin server read every 30 s while the PC's clock was set back 300 s at real +60 s
+    const back = (to, extraAt = () => ({})) => {
+        const out = [];
+        for (let s = -600; s <= to; s += 30) out.push(reading(s, s <= 60 ? s : s - 300, extraAt(s)));
+        return out.sort(byAt);
+    };
+    const kiosk = series({ pid: 20, to: 150 });
+    // memory near the heap limit really read 5 minutes after the opening, written as the opening itself
+    let r = diagnose(memorySpike, { admin: back(420, (s) => (s === 300 ? { heapMb: 3900, rssMb: 8000 } : {})), kiosk }, NOW);
+    assert.deepEqual([causeOf(r, 'heap').verdict, causeOf(r, 'memoryShare').verdict], ['not known', 'not known']);
+    assert.ok(causeOf(r, 'heap').unknown.some((u) => u.includes("because the PC's clock was changed")));
+    // the admin server started again 6 minutes after the opening, written as 1 minute after it
+    const a = back(360);
+    const b = [390, 420, 450].map((s) => reading(s, s - 300, s === 390 ? { spanMs: 24000 } : {}, 11, 365, at(65)));
+    r = diagnose(slowDb, { admin: [...a, ...b].sort(byAt), kiosk }, NOW);
+    assert.deepEqual(causeOf(r, 'restart').for, []);
+    assert.ok(causeOf(r, 'restart').unknown.some((u) => u.includes('may have been before or after this window')));
+    // a block in a new kiosk process after the change: only the admin server's readings show the change, and both read one clock
+    const kb = [370, 400, 430, 460].map((s) => reading(s, s - 300, s === 400 ? { loopMaxMs: 3000, cpu: 95, cpuMs: 28500, queued: { main: 4 } } : {}, 21, 340, at(40)));
+    r = diagnose(slowDb, { admin: back(420), kiosk: [...series({ pid: 20, to: 30 }), ...kb] }, NOW);
+    assert.deepEqual(verdicts(r), { pool: 'not known', blocked: 'not known', busy: 'not known', restart: 'not known' });
+    // the clock moved 4.9 s before every reading, each move under the 5 s allowed alone: a block 11 minutes before the
+    // opening is written inside the window (moved back), or one inside it is written before it (moved forward)
+    for (const [step, j, verdict] of [[-4.9, 1, 'not known'], [4.9, 5, 'not known'], [0, 5, 'seen']]) {
+        const each = (pid, block) => Array.from({ length: 33 }, (_, i) => {
+            const real = 30 * i - 690;
+            return reading(real, real + step * (i - 23), block && i === j ? { loopMaxMs: 3000 } : {}, pid);
+        });
+        r = diagnose(slowDb, { admin: each(10, true), kiosk: each(20, false) }, NOW);
+        assert.equal(causeOf(r, 'blocked').verdict, verdict, `step ${step}`);
+        assert.equal(r.complete, step === 0, `step ${step}`);
+    }
+    // older lines may each cover up to 35 s, so a block in the first one inside the window may lie wholly before it
+    const old = [...series({ old: true, from: -604, to: -604 }), ...series({ old: true, from: -570, change: (s) => (s === -570 ? { loopMaxMs: 1500 } : {}) })];
+    assert.equal(causeOf(diagnose(slowDb, { admin: old, kiosk }, NOW), 'blocked').verdict, 'not known');
+    // a restart saved as the window's first second, whose first reading begins 300 ms inside the window: it may have come
+    // just before or just inside the window. The same restart 2 s inside the window is seen
+    for (const [into, verdict] of [[200, 'not known'], [2000, 'seen']]) {
+        const startMs = O - 600000 + into;
+        const fresh = series({ pid: 11, started: new Date(Math.round(startMs / 1000) * 1000).toISOString(), from: -570 })
+            .map((l, i) => ({ ...l, mono: Date.parse(l.at) - startMs, spanMs: i ? 30000 : 30000 - into - 100 }));
+        r = diagnose(slowDb, { admin: [...series({ to: -630 }), ...fresh], kiosk }, NOW);
+        assert.equal(causeOf(r, 'restart').verdict, verdict, `${into} ms`);
+        if (into === 200) assert.ok(causeOf(r, 'restart').unknown.some((u) => u.includes('saved to the nearest second')));
+        // the missing start of the window is only put down to a restart when the restart is surely inside it
+        assert.equal(r.unknown.some((u) => u.includes('when it restarted')), into === 2000, `${into} ms`);
+    }
+    // the line about the database check is for the database's own incident only
+    const blocked = { admin: series({ change: (s) => (s === 0 ? { loopMaxMs: 3000 } : {}) }), kiosk };
+    for (const other of [{ detector: 'logs', kind: 'new', opened_at: OPENED }, { detector: 'services', kind: 'down', subject: 'kiosk', opened_at: OPENED }]) {
+        const cause = causeOf(diagnose(other, blocked, NOW), 'blocked');
+        assert.equal(cause.verdict, 'seen');
+        assert.ok(!cause.for.some((t) => t.includes('database check')), JSON.stringify(other));
+    }
+    // figures that cannot be true are read as missing, in every line or in one
+    const every = (change) => ({ admin: series({ change: () => change }), kiosk: series({ pid: 20, change: () => change }) });
+    const one = (change) => ({ admin: series({ change: (s) => (s === 0 ? change : {}) }), kiosk });
+    for (const [incident, readings, key, verdict] of [
+        [slowDb, every({ loopMaxMs: -1 }), 'blocked', 'not known'], [slowDb, every({ loopMaxMs: '-1' }), 'blocked', 'not known'],
+        [slowDb, every({ queued: [] }), 'pool', 'not known'], [memorySpike, every({ heapMb: -1 }), 'heap', 'not known'],
+        [cpuSpike, every({ cpu: -5 }), 'busy', 'not known'], [slowDb, one({ loopMaxMs: 1e9 }), 'blocked', 'not seen in the readings kept'],
+        [memorySpike, one({ rssMb: 40000 }), 'memoryShare', 'not seen in the readings kept'],
+        [cpuSpike, one({ cpu: 5000 }), 'cpuShare', 'not seen in the readings kept'], [cpuSpike, one({ cpu: 5000 }), 'busy', 'not seen in the readings kept'],
+        [memorySpike, one({ heapLimitMb: 0 }), 'heap', 'not seen in the readings kept'], [memorySpike, one({ pcMemMb: 0 }), 'memoryShare', 'not seen in the readings kept'],
+        [cpuSpike, one({ cores: 0 }), 'cpuShare', 'not seen in the readings kept']
+    ]) {
+        r = diagnose(incident, readings, NOW);
+        assert.deepEqual([r.complete, causeOf(r, key).verdict], [false, verdict], `${key} ${JSON.stringify(readings.admin[20])}`);
+    }
+    assert.ok(causeOf(diagnose(slowDb, every({ loopMaxMs: -1 }), NOW), 'blocked').unknown.includes("None of the admin server's readings kept has a usable figure for how late its timers ran."));
+    // more CPU time than all the PC's logical processors give in the reading's span is never paired into a share
+    assert.notEqual(causeOf(diagnose(cpuSpike, one({ cpuMs: 1e9 }), NOW), 'cpuShare').verdict, 'seen');
+    // one reading saved twice, its time and its process's start time both written another way, counts its wait once
+    const q = quiet();
+    q.admin = q.admin.map((l) => (Date.parse(l.at) === O ? { ...l, queued: { main: 1 } } : l));
+    q.admin.push({ ...q.admin.find((l) => Date.parse(l.at) === O), at: '2026-12-17T12:00:00.000+08:00', started: '2026-12-17T09:00:00+08:00' });
+    assert.deepEqual(causeOf(diagnose(slowDb, { ...q, admin: q.admin.sort(byAt) }, NOW), 'pool').for,
+        ['1 request in the admin server had to wait because all 10 connections of its main database pool were in use.']);
+});
+
+test('the PC\'s clock and the timer differing by a few ms each reading, back and forth, does not add up to a changed clock', () => {
+    // each reading between the first and the last is 150 ms early or late against the timer, in turn: 300 ms each step,
+    // over 6 s if the steps were added up without their signs, while the clock is never more than 300 ms off
+    const odd = (s) => ((s + 600) / 30) % 2 === 1;
+    const jitter = (s) => (s > -600 && s < 120 ? (odd(s) ? 150 : -150) : 0);
+    const admin = series({ change: (s) => ({ at: new Date(O + s * 1000 + jitter(s)).toISOString(), ...(s === -300 ? { loopMaxMs: 3000 } : {}) }) });
+    const r = diagnose(slowDb, { admin, kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(causeOf(r, 'blocked').verdict, 'seen');
+    assert.equal(r.complete, true);
+    // the same steps with the readings 3 s later: a block in the reading whose span starts 3 s inside the window is still
+    // inside it, because the clock was never more than 300 ms off
+    const step = (s) => Math.round((s + 597) / 30);
+    const later = series({ from: -597, change: (s) => ({
+        at: new Date(O + s * 1000 + (s > -597 && s < 123 ? (step(s) % 2 ? 150 : -150) : 0)).toISOString(), ...(s === -567 ? { loopMaxMs: 3000 } : {})
+    }) });
+    assert.equal(causeOf(diagnose(slowDb, { admin: later, kiosk: series({ pid: 20 }) }, NOW), 'blocked').verdict, 'seen');
+});
+
+test('a restart that gets the same process number again is still a restart, not a change of the clock', () => {
+    const readings = quiet();
+    const restartedAt = new Date(O - 150 * 1000).toISOString();
+    readings.kiosk = series({ pid: 20, to: -210 }).concat(series({ pid: 20, started: restartedAt, from: -120 }));
+    const result = diagnose(slowDb, readings, NOW);
+    assert.deepEqual(causeOf(result, 'restart').for, ['The kiosk server started again at 11:57 am.']);
+    assert.deepEqual(result.unknown, ['No readings from the kiosk server from 11:56 am to 11:58 am, when it restarted.']);
+});
+
+test('a reading that covers more time than its process had run, or none, cannot be true and leaves the window open', () => {
+    const bad = (count) => `${count} of the admin server's readings kept covers more time than the server had been running, ` +
+        'or none, so those figures cannot be true and the time they stand for is not known.';
+    // one reading of a process that had run 100 s claims to cover far more: before, it covered the whole window and hid the
+    // start. Its start time and timer are figures of that reading too, so they show neither a start nor that it ran before
+    const end = O + 120 * 1000;
+    const [line] = series({ started: new Date(end - 100 * 1000).toISOString(), from: 120, to: 120, change: () => ({ spanMs: 1e9 }) });
+    const result = diagnose(slowDb, { admin: [line], kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(result.complete, false);
+    assert.equal(verdicts(result).restart, 'not known');
+    assert.deepEqual(causeOf(result, 'restart').unknown, ["Every reading of the admin server's first process holds figures that cannot be true, so whether it started inside this window is not known."]);
+    assert.deepEqual(result.unknown, ['No readings from the admin server from 11:50 am to 12:01 pm: it was stopped, blocked, the PC was asleep, or a reading could not be saved.', bad(1)]);
+    // a damaged first reading (its timer says the process ran for days) of a process that started inside the window: the
+    // usable readings after it show the start
+    const startAt = O - 300 * 1000;
+    const late = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(startAt).toISOString(), from: -270, change: (s) => (s === -270 ? { spanMs: 9e9, mono: 5e9 } : {}) })
+    }, NOW);
+    assert.deepEqual(causeOf(late, 'restart').for, ['The kiosk server started again at 11:55 am.']);
+    // and one from a process that ran long before: the usable readings show that too, so no start is left open
+    const before = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, change: (s) => (s === -600 ? { spanMs: 9e9, mono: 1 } : {}) }) }, NOW);
+    assert.equal(verdicts(before).restart, 'not seen in the readings kept');
+    assert.deepEqual(causeOf(before, 'restart').unknown, []);
+    // a first process with only damaged readings, then another process: the other one's readings say nothing about the first
+    const switched = diagnose(slowDb, {
+        admin: series(),
+        kiosk: [...series({ pid: 20, to: -330, change: () => ({ spanMs: 9e9, mono: 5e9 }) }),
+            ...series({ pid: 21, started: new Date(O - 280 * 1000).toISOString(), from: -270 })]
+    }, NOW);
+    assert.ok(causeOf(switched, 'restart').unknown.includes("Every reading of the kiosk server's first process holds figures that cannot be true, so whether it started inside this window is not known."));
+    // a damaged first reading at the window's edge: the usable readings' timer agrees with the saved start, so the clock
+    // was not changed, and only the rounding of the start leaves it open
+    const fromMs = O - 600 * 1000;
+    const edge = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(fromMs - 600).toISOString(), from: -570,
+            change: (s) => (s === -570 ? { spanMs: 9e9, mono: 5e9 } : { mono: O + s * 1000 - (fromMs + 300), spanMs: 30000 }) })
+    }, NOW);
+    assert.deepEqual(causeOf(edge, 'restart').unknown, ['The kiosk server started again at about 11:49 am, at the edge of this window, and its start ' +
+        'time is saved to the nearest second, so that may have been just before or after it.']);
+    // a span of nothing is not true either
+    const none = diagnose(slowDb, { admin: series({ change: (s) => (s === 0 ? { spanMs: 0 } : {}) }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(none.complete, false);
+    assert.deepEqual(none.unknown, [bad(1)]);
+});
+
+test('readings of one process that leave even a fraction of a second between them uncovered are not complete', () => {
+    const short = (spanMs) => diagnose(slowDb, { admin: series({ change: (s) => (s === -600 ? {} : { spanMs }) }), kiosk: series({ pid: 20 }) }, NOW);
+    // the timer is kept to the ms, so a few ms either way is rounding
+    assert.equal(short(29960).complete, true);
+    for (const spanMs of [29900, 25100]) {
+        const result = short(spanMs);
+        assert.equal(result.complete, false, String(spanMs));
+        assert.equal(result.unknown[0], 'No readings from the admin server for under a minute at 11:50 am: readings were taken then, but were not saved or could not be read.');
+        // two holes in the same minute read the same, so each sentence shows once
+        assert.equal(new Set(result.unknown).size, result.unknown.length);
+    }
+});
+
+test('a start time that its own timer does not agree with cannot show a restart', () => {
+    const startedAt = O - 570 * 1000;
+    // the saved start is rounded to the second, so half a second either way is still a start inside the window
+    const first = (by) => diagnose(slowDb, {
+        admin: series({ started: new Date(startedAt).toISOString(), from: -510, change: (s) => ({ mono: O + s * 1000 - startedAt + by }) }),
+        kiosk: series({ pid: 20 })
+    }, NOW);
+    for (const by of [499, -499]) assert.deepEqual(causeOf(first(by), 'restart').for, ['The admin server started again at 11:50 am.'], String(by));
+    // further apart, the PC's clock was changed after the start
+    const moved = (at, server = 'admin') => `The ${server} server's saved start time (${at}) and its own timer disagree, so the PC's clock was changed ` +
+        'after it started, and whether it started inside this window is not known.';
+    const result = first(1500);
+    assert.equal(verdicts(result).restart, 'not known');
+    assert.deepEqual(causeOf(result, 'restart').unknown, [moved('11:50 am')]);
+    // a timer of an hour shows the process ran long before the window, whatever its saved start says
+    const long = first(3600 * 1000);
+    assert.equal(verdicts(long).restart, 'not seen in the readings kept');
+    assert.deepEqual(causeOf(long, 'restart').unknown, []);
+    // a saved start after the first reading (the clock was put back in that reading's span), or one that cannot be read,
+    // while the timer puts the start inside the window
+    for (const [started, line] of [[new Date(O + 300 * 1000).toISOString(), moved('12:05 pm', 'kiosk')],
+        ['junk', "The kiosk server's first reading has no start time that can be read, so whether it started inside this window is not known."]]) {
+        const boot = diagnose(slowDb, {
+            admin: series(),
+            kiosk: series({ pid: 20, started, from: -270, change: (s) => ({ mono: (s + 300) * 1000, spanMs: Math.min(30000, (s + 300) * 1000) }) })
+        }, NOW);
+        assert.equal(verdicts(boot).restart, 'not known', started);
+        assert.deepEqual(causeOf(boot, 'restart').unknown, [line]);
+    }
+    // a reading saved before the timer was kept, with no start time that can be read, cannot rule out a start either
+    const unread = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, started: 'junk', old: true }) }, NOW);
+    assert.equal(verdicts(unread).restart, 'not known');
+    assert.deepEqual(causeOf(unread, 'restart').unknown, ["The kiosk server's first reading has no start time that can be read, so whether it started inside this window is not known."]);
+    // a saved start 0.6 s before the window that agrees with the timer (0.9 s apart, a small time sync after the start),
+    // while the timer puts the start 0.3 s inside it: the later of the two is used, so a start there is not ruled out
+    const fromMs = O - 600 * 1000;
+    const sync = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(fromMs - 600).toISOString(), from: -570,
+            change: (s) => ({ mono: O + s * 1000 - (fromMs + 300), spanMs: Math.min(30000, O + s * 1000 - (fromMs + 300)) }) })
+    }, NOW);
+    assert.equal(verdicts(sync).restart, 'not known');
+    assert.deepEqual(causeOf(sync, 'restart').unknown, ['The kiosk server started again at about 11:49 am, at the edge of this window, and its start ' +
+        'time is saved to the nearest second, so that may have been just before or after it.']);
+    // a saved start long before the window, while the timer puts the start inside it (the clock was put back since)
+    const back = diagnose(slowDb, {
+        admin: series({ started: new Date(O - 2 * 3600 * 1000).toISOString(), from: -270, change: (s) => ({ mono: (s + 300) * 1000, spanMs: Math.min(30000, (s + 300) * 1000) }) }),
+        kiosk: series({ pid: 20 })
+    }, NOW);
+    assert.equal(verdicts(back).restart, 'not known');
+    assert.deepEqual(causeOf(back, 'restart').unknown, [moved('10:00 am')]);
+    // a later process whose timer says it ran an hour before its saved start is not a restart that was seen
+    const restartedAt = O - 150 * 1000;
+    const later = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, to: -210 }).concat(series({ pid: 21, started: new Date(restartedAt).toISOString(), from: -120,
+            change: (s) => ({ mono: O + s * 1000 - restartedAt + 3600 * 1000 }) }))
+    }, NOW);
+    assert.equal(verdicts(later).restart, 'not known');
+    assert.deepEqual(causeOf(later, 'restart').unknown,
+        ['The kiosk server\'s readings switch to another of its processes whose saved start time and own timer disagree, so a restart there cannot be shown or ruled out.']);
+    assert.deepEqual(later.unknown,
+        ['No readings from the kiosk server from 11:56 am to 11:58 am: its readings switch there to another of its processes, whose saved start time and own timer disagree, so whether it restarted then is not known.']);
+});
+
+test('a reading whose span cannot be true gives no figures, and a span even 40 ms past its timer cannot be true', () => {
+    const result = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, change: (s) => (s === -480 ? { spanMs: 9e9, loopMaxMs: 5000, cpu: 95, queued: { main: 3 } } : {}) })
+    }, NOW);
+    assert.equal(verdicts(result).pool, 'not known');
+    for (const key of ['pool', 'blocked', 'busy']) assert.deepEqual(causeOf(result, key).for, [], key);
+    // a process that started 80 ms into the window: a first span reaching 40 ms before it began would hide that gap
+    const startedAt = O - 600 * 1000 + 80;
+    const edge = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(startedAt).toISOString(), from: -570, change: (s) => (s === -570 ? { spanMs: 29960 } : {}) })
+    }, NOW);
+    assert.equal(edge.complete, false);
 });
 // <Jun Kai end>
