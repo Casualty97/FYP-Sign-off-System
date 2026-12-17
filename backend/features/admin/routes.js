@@ -6248,8 +6248,8 @@ function normalizeContentSettings(contentSettings) {
     normalized.pledgeCategoryColours = Object.fromEntries(categories.map(category => [category, colours[category].toLowerCase()]));
   }
 
-  if (Object.hasOwn(normalized, 'bearVoice') && !['chutki', 'lutz'].includes(normalized.bearVoice)) {
-    const error = new Error('Invalid Beary voice');
+  if (Object.hasOwn(normalized, 'guideCharacter') && !['student', 'beary'].includes(normalized.guideCharacter)) {
+    const error = new Error('Invalid guide character');
     error.statusCode = 400;
     throw error;
   }

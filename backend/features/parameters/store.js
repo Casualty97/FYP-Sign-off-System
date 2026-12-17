@@ -73,7 +73,7 @@ const DEFAULT_CONFIG = {
   contentSettings: {
     temporaryRetentionDays: 7,
     allowMultiplePledges: false,
-    bearVoice: 'chutki',
+    guideCharacter: 'student',
     vipTabletIp: '',
     pledgePresets: defaultContentSettings.pledgePresets,
 
