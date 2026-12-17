@@ -295,7 +295,7 @@ test('a reopened incident is read around its latest opening, not its first', asy
         assert.equal(result.started, new Date(O + 25 * min).toISOString());
         assert.deepEqual([result.from, result.to], [new Date(O + 15 * min).toISOString(), new Date(O + 27 * min).toISOString()]);
         assert.equal(causeOf(result, 'blocked').verdict, 'seen');
-        assert.equal(result.readings.admin, 25);
+        assert.deepEqual([result.readings.admin, result.readings.kiosk], [25, 25]);
         // events that cannot be read: nothing is claimed
         assert.equal(await forIncident(incident, at, dir, async () => { throw new Error('no database'); }), null);
     } finally {
