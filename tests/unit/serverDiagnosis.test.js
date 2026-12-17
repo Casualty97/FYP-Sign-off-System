@@ -830,6 +830,10 @@ test('a start time that its own timer does not agree with cannot show a restart'
         assert.equal(verdicts(boot).restart, 'not known', started);
         assert.deepEqual(causeOf(boot, 'restart').unknown, [line]);
     }
+    // a reading saved before the timer was kept, with no start time that can be read, cannot rule out a start either
+    const unread = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, started: 'junk', old: true }) }, NOW);
+    assert.equal(verdicts(unread).restart, 'not known');
+    assert.deepEqual(causeOf(unread, 'restart').unknown, ["The kiosk server's first reading has no start time that can be read, so whether it started inside this window is not known."]);
     // a saved start long before the window, while the timer puts the start inside it (the clock was put back since)
     const back = diagnose(slowDb, {
         admin: series({ started: new Date(O - 2 * 3600 * 1000).toISOString(), from: -270, change: (s) => ({ mono: (s + 300) * 1000, spanMs: Math.min(30000, (s + 300) * 1000) }) }),
