@@ -17,11 +17,13 @@ function abortError() {
 const WORDS = ['positive', 'negative', 'neutral'];
 const NOT = ['not', 'no', 'neither', 'nor', 'never', 'isn', 'isnt'];
 
-// The model's reply as one of the three words, or null when it is not readable: no word, more than one of them
-// ("positive or negative"), or a negation ("not positive"). Case, quotes and a full stop do not matter. A reply that
-// cannot be read stops the run like a failed call, so it is never counted as a neutral comment.
+// The model's reply as one of the three words, or null when it is not readable. A reply that starts with one of the
+// words gives that word, as the prompt asks, because a small model can keep writing after it. Any other reply is read
+// only when it holds exactly one of the words and no negation ("not positive"). Case, quotes and a full stop do not
+// matter. A reply that cannot be read stops the run like a failed call, so it is never counted as a neutral comment.
 function wordOf(reply) {
     const tokens = String(reply || '').toLowerCase().match(/[a-z]+/g) || [];
+    if (WORDS.includes(tokens[0])) return tokens[0];
     const found = [...new Set(tokens.filter((t) => WORDS.includes(t)))];
     if (found.length !== 1 || tokens.some((t) => NOT.includes(t))) return null;
     return found[0];

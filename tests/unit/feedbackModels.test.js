@@ -29,8 +29,10 @@ test('a model that answers: one word per comment, with the time limit passed to 
     assert.equal(fm.wordOf('NEGATIVE'), 'negative');
     assert.equal(fm.wordOf('"Neutral"'), 'neutral');
     assert.equal(fm.wordOf('Sentiment: positive'), 'positive');
+    // a small model (phi3) answers first and then keeps writing; the first word is its answer
+    assert.equal(fm.wordOf('Positive\n\nInstruction: Much more difficult, not neutral or negative'), 'positive');
     // an answer that is not exactly one of the words is not readable, so it is never counted as neutral
-    for (const reply of ['not sure', undefined, '', 'positive or negative', 'not positive', 'Neither positive nor negative', 'positively', 'mixed']) {
+    for (const reply of ['not sure', undefined, '', 'either positive or negative', 'not positive', 'Neither positive nor negative', 'positively', 'mixed']) {
         assert.equal(fm.wordOf(reply), null, String(reply));
     }
 });
