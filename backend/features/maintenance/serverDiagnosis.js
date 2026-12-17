@@ -109,11 +109,29 @@ function poolCause(readings) {
     return cause;
 }
 
+// the most CPU time a server can have used between its reading before and this one: cpu is a rounded % of one core
+// over that gap. null for a server's first reading in the window or after a restart, where the gap is not known.
+function cpuSecondsOf(lines, l) {
+    const i = lines.indexOf(l);
+    const before = i > 0 ? lines[i - 1] : null;
+    const cpu = num(l.cpu);
+    if (!before || before.pid !== l.pid || cpu === null) return null;
+    const gap = (Date.parse(l.at) - Date.parse(before.at)) / 1000;
+    return gap > 0 ? { used: (cpu + 0.5) / 100 * gap, gap } : null;
+}
+
 function blockedCause(readings, group) {
     const cause = { key: 'blocked', title: 'A server was blocked and could not answer', for: [], against: [], unknown: [] };
     const values = valuesOf(readings, 'loopMaxMs');
     for (const [server, l, v] of values) {
-        if (v >= BLOCKED_MS) cause.for.push(`The ${NAMES[server]} could not answer anything for ${seconds(v)} (in the 30 s up to ${clock(Date.parse(l.at))}).`);
+        if (v < BLOCKED_MS) continue;
+        cause.for.push(`The ${NAMES[server]} could not answer anything for ${seconds(v)} (in the 30 s up to ${clock(Date.parse(l.at))}).`);
+        // a block from the server's own work needs at least that much CPU time; with less, most of it was spent waiting
+        const cpu = cpuSecondsOf(readings[server], l);
+        if (cpu && cpu.used * 1000 < v) {
+            cause.for.push(`It used at most ${(Math.ceil(cpu.used * 10) / 10).toFixed(1)} s of CPU time in those ${Math.round(cpu.gap)} s, less than the ${seconds(v)} it could not answer. ` +
+                'So most of that time it was waiting, not working: on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
+        }
     }
     if (cause.for.length && group === 'requests' && values.some(([s, , v]) => s === 'admin' && v >= BLOCKED_MS)) {
         cause.for.push('The admin server runs the database check itself and times it, so while the admin server is blocked the database looks slow even when MySQL is fine.');

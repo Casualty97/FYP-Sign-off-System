@@ -53,7 +53,7 @@ test('only incident kinds that a server\'s own state can explain use the reading
 
 test('a slow database with the admin server blocked for 1.8 s: blocked is seen, the rest is not seen', () => {
     const readings = quiet();
-    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1800 } : {}) });
+    readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) });
     const result = diagnose(slowDb, readings, NOW);
     assert.equal(result.complete, true);
     assert.deepEqual(result.unknown, []);
@@ -61,8 +61,26 @@ test('a slow database with the admin server blocked for 1.8 s: blocked is seen, 
     assert.deepEqual(verdicts(result), { pool: 'not seen', blocked: 'seen', busy: 'not seen', restart: 'not seen' });
     const blocked = causeOf(result, 'blocked');
     assert.equal(blocked.for[0], 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).');
-    assert.match(blocked.for[1], /runs the database check itself/);
+    // 0% of one core (under 0.5% before rounding) for 30 s is at most 0.15 s of CPU time, shown rounded up
+    assert.equal(blocked.for[1], 'It used at most 0.2 s of CPU time in those 30 s, less than the 1.8 s it could not answer. So most of that time it was waiting, not working: ' +
+        'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
+    assert.match(blocked.for[2], /runs the database check itself/);
+    assert.equal(blocked.for.length, 3);
     assert.equal(causeOf(result, 'busy').against[0], 'The highest was 5% of one core (admin server). A full core is 90% or more.');
+});
+
+test('a block with enough CPU time for its own work, or with no reading before it, gets no waiting line', () => {
+    const busy = quiet();
+    // 10% of one core for 30 s is up to 3.15 s of CPU time, more than the 1.8 s block
+    busy.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 10 } : {}) });
+    assert.equal(causeOf(diagnose(slowDb, busy, NOW), 'blocked').for.filter((t) => /^It used at most/.test(t)).length, 0);
+    // the first reading kept for a process has no gap to measure the CPU time over
+    const first = quiet();
+    first.admin = series({ pid: 11, from: 0, change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) });
+    first.admin = series({ to: -30 }).concat(first.admin);
+    const blocked = causeOf(diagnose(slowDb, first, NOW), 'blocked');
+    assert.equal(blocked.for[0], 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).');
+    assert.equal(blocked.for.filter((t) => /^It used at most/.test(t)).length, 0);
 });
 
 test('a blocked kiosk server is seen without blaming the database check', () => {
