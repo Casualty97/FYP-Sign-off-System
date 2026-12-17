@@ -10493,6 +10493,11 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-total[data-s="busy"] { --c: var(--wg-blue); }
 .mt-caption { min-height: 30px; margin: 0; font-size: 11.5px; line-height: 1.32; color: var(--wg-soft); text-wrap: pretty; }
 .mt-caption b { font-weight: 650; color: var(--wg-ink); }
+/* every text the caption can show sits in the same cell and only the current one is seen, so the caption keeps the
+   height of its longest text and the page under the map does not move when the pointer leaves a box */
+.mt-caption { display: grid; }
+.mt-caption > span { grid-area: 1 / 1; }
+.mt-caption > .mt-cap-size { visibility: hidden; }
 
 /* Map | Live twin. The live twin covers the map and its caption, which stay in place unseen, so the card keeps its
    height. twin/maintenanceTwin.js reads the --tw- colours from the stage for the 3D scene. */
