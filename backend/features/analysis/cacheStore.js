@@ -19,7 +19,13 @@ const paths = require('../../core/paths');
 
 const db = require('../../core/db');
 
-const CACHE_SCHEMA_VERSION = 1;
+// <Jun Kai start>
+// Part of every cache key. Version 2 (December 2026): an answer cached under version 1 may be a failed or unreadable
+// model call that was counted as neutral, or a free text reply read by an older word rule, so none of them is served
+// any more. Each comment is asked again once per model and its fresh answer replaces the old copy (see saveMany).
+const CACHE_SCHEMA_VERSION = 2;
+const SENTIMENTS = ['positive', 'neutral', 'negative'];
+// <Jun Kai end>
 const CACHE_DIR = paths.CACHE;
 const CACHE_FILE = path.join(CACHE_DIR, 'feedback-analysis-cache.json');
 const CACHE_SETTINGS_FILE = path.join(CACHE_DIR, 'feedback-analysis-cache-settings.json');
@@ -438,12 +444,14 @@ async function saveMany(entries) {
         if (!normalizedText) {
             return;
         }
+        // <Jun Kai/> only one of the three answers is stored; anything else is skipped, never saved as neutral
+        if (!SENTIMENTS.includes(entry.sentiment)) return;
 
         const cacheEntry = createCacheEntry({
             mode,
             modelName,
             text: entry.text,
-            sentiment: entry.sentiment || 'neutral'
+            sentiment: entry.sentiment // <Jun Kai/> checked above, no neutral default
         });
 
         if (seenKeys.has(cacheEntry.cacheKey)) {
@@ -458,6 +466,20 @@ async function saveMany(entries) {
     if (preparedEntries.length === 0) {
         return;
     }
+
+    // <Jun Kai start>
+    // An older copy of the same comment for the same mode and model (cached under an older key version) is replaced
+    // by the fresh answer, so a comment is never kept twice in the cache
+    const freshKeyOf = new Map(preparedEntries.map((e) => [[e.mode, e.modelName, e.normalizedText].join('|'), e.cacheKey]));
+    const staleKeys = [];
+    for (const [key, old] of cacheMap) {
+        const freshKey = freshKeyOf.get([old.mode, old.modelName, normalizeAnalysisText(old.normalizedText || old.sourceText)].join('|'));
+        if (freshKey && freshKey !== key) {
+            cacheMap.delete(key);
+            staleKeys.push(key);
+        }
+    }
+    // <Jun Kai end>
 
     if (storageMode === 'json' || storageMode === 'both') {
         ensureCacheDir();
@@ -502,6 +524,11 @@ async function saveMany(entries) {
             ]);
 
             await db.pool.promise().query(sql, [values]);
+            // <Jun Kai start> the older copies replaced above
+            for (let i = 0; i < staleKeys.length; i += 500) {
+                await db.pool.promise().query(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [staleKeys.slice(i, i + 500)]);
+            }
+            // <Jun Kai end>
         } catch (error) {
             console.warn('⚠️ Feedback analysis cache database write skipped:', error.message);
         }

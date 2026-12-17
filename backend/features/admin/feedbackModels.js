@@ -3,7 +3,8 @@
 // The model modes of Feedback Reports (LocalGPT, Qwen, Gemma through Ollama, and Xenova AI). Each comment used to be
 // counted as "neutral" when its model call failed, and a call had no time limit, so a stopped or hanging model gave a
 // wrong result instead of an error. Now a call that fails or takes too long stops the whole analysis with a message
-// that names the model, and a failure is never counted or cached as an answer.
+// that names the model, and a failure is never counted or cached as an answer. Ollama is asked for a structured
+// answer (a JSON schema with the three words) and the reply is checked strictly, instead of guessing at free text.
 const axios = require('axios');
 
 const TIMEOUT_MS = 60 * 1000; // the first call also loads the model, which can take a while on a CPU
@@ -15,20 +16,31 @@ function abortError() {
 }
 
 const WORDS = ['positive', 'negative', 'neutral'];
-const NOT = ['not', 'no', 'neither', 'nor', 'never', 'isn', 'isnt'];
 
-// The model's reply as one of the three words, or null when it is not readable. A reply that starts with one of the
-// words gives that word, as the prompt asks, because a small model can keep writing after it, unless another of the
-// words or a negation comes within the next three words: then the model repeated the choices ("positive, negative, or
-// neutral") or hedged ("positive or negative"). Any other reply is read only when it holds exactly one of the words
-// and no negation ("not positive"). Case, quotes and a full stop do not matter. A reply that cannot be read stops the
-// run like a failed call, so it is never counted as a neutral comment.
-function wordOf(reply) {
-    const tokens = String(reply || '').toLowerCase().match(/[a-z]+/g) || [];
-    if (WORDS.includes(tokens[0])) return tokens.slice(1, 4).some((t) => WORDS.includes(t) || NOT.includes(t)) ? null : tokens[0];
-    const found = [...new Set(tokens.filter((t) => WORDS.includes(t)))];
-    if (found.length !== 1 || tokens.some((t) => NOT.includes(t))) return null;
-    return found[0];
+// The answer asked of Ollama as a JSON schema (its structured output): one field, sentiment, that is one of the three
+// words. Ollama holds the model's reply to this shape, so the reply is no longer free text that has to be guessed at
+// ("Positive in some respects but overall negative" used to be read as positive because it starts with that word).
+const ANSWER_FORMAT = {
+    type: 'object',
+    properties: { sentiment: { type: 'string', enum: WORDS } },
+    required: ['sentiment']
+};
+
+// One Ollama reply read strictly: only a JSON object with exactly the field sentiment, set to one of the three words
+// in lower case, is an answer. A reply cut short (not done, or stopped at its length limit) is not an answer either.
+// Anything else gives null, which stops the run like a failed call, so it is never counted as a neutral comment.
+function readAnswer(data) {
+    if (!data || data.done === false || data.done_reason === 'length') return null;
+    let parsed;
+    try {
+        parsed = JSON.parse(String(data.response));
+    } catch {
+        return null;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const keys = Object.keys(parsed);
+    if (keys.length !== 1 || keys[0] !== 'sentiment') return null;
+    return WORDS.includes(parsed.sentiment) ? parsed.sentiment : null;
 }
 
 // A failed call as a "model unavailable" error that names the model, or the cancel itself when the run was replaced
@@ -46,14 +58,16 @@ function unavailable(name, error, signal) {
     return out;
 }
 
-// One comment to one Ollama model; post is axios.post (a fake in the tests)
+// One comment to one Ollama model; post is axios.post (a fake in the tests). Temperature 0 so the same comment gets
+// the same answer each time, which is what the cache assumes.
 async function askOllama({ name, model, text, signal, url = process.env.OLLAMA_URL || 'http://127.0.0.1:11434', post = axios.post }) {
     if (signal && signal.aborted) throw abortError();
-    const prompt = `Reply ONLY with one word: positive, negative, or neutral. Text: "${text}" `;
+    const prompt = `Classify the overall sentiment of this visitor comment as positive, negative or neutral. Answer in JSON with one field, sentiment. Text: "${text}"`;
     try {
-        const response = await post(url + '/api/generate', { model, prompt, stream: false }, { signal, timeout: TIMEOUT_MS });
+        const body = { model, prompt, stream: false, format: ANSWER_FORMAT, options: { temperature: 0 } };
+        const response = await post(url + '/api/generate', body, { signal, timeout: TIMEOUT_MS });
         if (signal && signal.aborted) throw abortError();
-        const word = wordOf(response && response.data && response.data.response);
+        const word = readAnswer(response && response.data);
         if (word) return word;
     } catch (error) {
         throw unavailable(name, error, signal);
@@ -73,8 +87,9 @@ async function analyseAll({ items, cached = new Map(), classify, signal, stillOn
     for (const item of items) {
         if (signal && signal.aborted) throw abortError();
         if (!stillOn()) return { byText, fresh, switchedOff: true };
+        // a cached answer that is not one of the three words is asked again instead of being used
         const hit = cached.get(item.normalizedText);
-        if (hit) {
+        if (hit && WORDS.includes(hit.sentiment)) {
             byText.set(item.normalizedText, hit.sentiment);
             continue;
         }
@@ -85,6 +100,7 @@ async function analyseAll({ items, cached = new Map(), classify, signal, stillOn
             if ((signal && signal.aborted) || error.name === 'AbortError') throw abortError();
             return { byText, fresh, failure: error.message || 'the model failed' };
         }
+        if (!WORDS.includes(sentiment)) return { byText, fresh, failure: 'the analysis gave an answer that is not positive, negative or neutral' };
         if (!stillOn()) return { byText, fresh, switchedOff: true };
         byText.set(item.normalizedText, sentiment);
         fresh.push({ text: item.text, sentiment });
@@ -97,5 +113,5 @@ function failureText(failure, done, total) {
     return `${failure}. The analysis stopped after ${done} of ${total} comments and shows no result, so a failed call or an answer that could not be read is not counted as a neutral comment. Check that the model is running and try again, or choose Rule Based Analysis.`;
 }
 
-module.exports = { TIMEOUT_MS, WORDS, wordOf, unavailable, askOllama, analyseAll, failureText };
+module.exports = { TIMEOUT_MS, WORDS, ANSWER_FORMAT, readAnswer, unavailable, askOllama, analyseAll, failureText };
 // <Jun Kai end>
