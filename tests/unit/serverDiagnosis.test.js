@@ -370,6 +370,15 @@ test('old lines 60 s apart leave a hole: each one covers only the 30 s step befo
     // old lines that stop 60 s before the window ends leave its end uncovered
     const tail = diagnose(slowDb, { admin: series({ old: true, to: 60 }), kiosk: series({ pid: 20, old: true }) }, NOW);
     assert.match(tail.unknown[0], /^No readings from the admin server from 12:01 pm to 12:02 pm/);
+    // old lines have no timer to check a start time against, so their saved start still shows a restart
+    const restartedAt = new Date(O - 150 * 1000).toISOString();
+    const restart = diagnose(slowDb, {
+        admin: series({ old: true }),
+        kiosk: series({ pid: 20, old: true, to: -210 }).concat(series({ pid: 21, old: true, started: restartedAt, from: -120 }))
+    }, NOW);
+    assert.deepEqual(causeOf(restart, 'restart').for, ['The kiosk server started again at 11:57 am.']);
+    const fresh = diagnose(slowDb, { admin: series({ old: true }), kiosk: series({ pid: 21, old: true, started: restartedAt, from: -120 }) }, NOW);
+    assert.deepEqual(causeOf(fresh, 'restart').for, ['The kiosk server started again at 11:57 am.']);
 });
 
 test('a PC clock set back inside the window pairs no readings, so readings minutes apart are never one moment', () => {
