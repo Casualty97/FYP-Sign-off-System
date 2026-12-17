@@ -43,8 +43,11 @@ const sum = (list) => list.reduce((a, b) => a + b, 0);
 const timeOf = (v) => (v ? new Date(v).getTime() : NaN); // a database row gives a Date, a test gives text
 const seconds = (ms) => (ms >= 10000 ? `${Math.round(ms / 1000)} s` : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
 // how long a reading measured, from a clock that never jumps; null for readings saved before spanMs was kept
-// a span longer than the process's own timer reaches back to before the process existed, so it cannot be true
-const spanOf = (l) => { const [s, m] = [num(l && l.spanMs), num(l && l.mono)]; return s !== null && s > 0 && (m === null || s <= m + EDGE_MS) ? s : null; };
+// a span longer than the process's own timer reaches back to before the process existed, so it cannot be true (both are
+// rounded to the ms from one timer, and a span starts after the process did, so a true span is never longer)
+const spanOf = (l) => { const [s, m] = [num(l && l.spanMs), num(l && l.mono)]; return s !== null && s > 0 && (m === null || s <= m) ? s : null; };
+// a line with both figures whose span still cannot be used: its other figures cannot be trusted either
+const badSpan = (l) => num(l.spanMs) !== null && num(l.mono) !== null && spanOf(l) === null;
 // when a process started, on the readings' own clock: a reading's time less its timer. The saved start time was read
 // from the PC's clock when the process started, so a change of that clock since then moves the readings and not it
 const timerStart = (l) => (num(l.mono) === null ? Date.parse(l.started) : Date.parse(l.at) - num(l.mono));
@@ -148,15 +151,17 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
         missing.push(nowMs < last + EVERY_MS + SLACK_MS ? [last, toMs, 'pending'] : [last, toMs]);
     }
     // a line with both figures whose span still cannot be used holds figures that cannot be true ('bad')
-    const bad = lines.filter((l) => isOld(l) && num(l.mono) !== null && num(l.spanMs) !== null).length;
+    const bad = lines.filter(badSpan).length;
     const old = lines.filter(isOld).length - bad;
     if (old) missing.push([times[0], last, 'old', old]);
     if (bad) missing.push([times[0], last, 'bad', bad]);
     // small changes of the clock, each allowed alone, can add up past SLACK_MS: then that time is not covered either
     if (drift > SLACK_MS) missing.push([times[0], last, 'clock']);
     // a first process whose rounded start time lies just before the window, while its first reading's own time begins
-    // inside it, may have started inside: shown as not known, never as a restart
-    if (!startedInside && Math.max(firstStart + 500, timerStart(lines[0]) + EDGE_MS) + shift > fromMs && firstStart <= times[0] + shift && (isOld(lines[0]) || firstFrom + shift >= fromMs)) {
+    // inside it, may have started inside: shown as not known, never as a restart. A start time that its timer does not
+    // agree with (or that cannot be read) says nothing, so then only the timer can show that the process ran before
+    const ranFrom = startAgrees(lines[0]) ? Math.max(firstStart + 500, timerStart(lines[0]) + EDGE_MS) : timerStart(lines[0]) + EDGE_MS;
+    if (!startedInside && !(ranFrom + shift <= fromMs) && (isOld(lines[0]) || firstFrom + shift >= fromMs)) {
         restarts.unshift({ at: firstStart, pid: lines[0].pid, edge: true, moved: !startAgrees(lines[0]) });
     }
     // every reading's time can be off by all the changes seen, the small ones included
@@ -219,6 +224,7 @@ const POINT = ['memoryShare', 'heap'];
 // the time the reading covers (plus the timer's own lateness), more memory than the PC has, or more CPU than all its
 // logical processors give (with 5% of one core for rounding)
 function has(l, field) {
+    if (badSpan(l)) return false;
     if (field === 'queued') {
         return Boolean(l.queued) && typeof l.queued === 'object' && !Array.isArray(l.queued)
             && Object.values(l.queued).every((n) => Number.isInteger(num(n)) && num(n) >= 0);
@@ -417,8 +423,10 @@ function restartCause(covers, readings, win) {
             const room = 500 + shift;
             if (!r.edge && r.at - room >= win.fromMs && r.at + room <= win.toMs) cause.for.push(`The ${NAMES[server]} started again at ${clock(r.at)}.`);
             else if (r.moved) {
-                cause.unknown.push(`The ${NAMES[server]}'s saved start time (${clock(r.at)}) and its own timer disagree, so the PC's clock was changed ` +
-                    'after it started, and whether it started inside this window is not known.');
+                cause.unknown.push(Number.isFinite(r.at)
+                    ? `The ${NAMES[server]}'s saved start time (${clock(r.at)}) and its own timer disagree, so the PC's clock was changed ` +
+                        'after it started, and whether it started inside this window is not known.'
+                    : `The ${NAMES[server]}'s first reading has no start time that can be read, so whether it started inside this window is not known.`);
             } else if (shift > EDGE_MS) {
                 cause.unknown.push(`The ${NAMES[server]} started again at about ${clock(r.at)}, but the PC's clock and the servers' own timers ` +
                     `disagree by up to ${seconds(shift)}, so that may have been before or after this window.`);

@@ -809,13 +809,26 @@ test('a start time that its own timer does not agree with cannot show a restart'
         kiosk: series({ pid: 20 })
     }, NOW);
     for (const by of [499, -499]) assert.deepEqual(causeOf(first(by), 'restart').for, ['The admin server started again at 11:50 am.'], String(by));
-    // further apart, the PC's clock was changed after the start; one hour is the timer of a process running long before
-    const moved = (at) => `The admin server's saved start time (${at}) and its own timer disagree, so the PC's clock was changed ` +
+    // further apart, the PC's clock was changed after the start
+    const moved = (at, server = 'admin') => `The ${server} server's saved start time (${at}) and its own timer disagree, so the PC's clock was changed ` +
         'after it started, and whether it started inside this window is not known.';
-    for (const by of [1500, 3600 * 1000]) {
-        const result = first(by);
-        assert.equal(verdicts(result).restart, 'not known', String(by));
-        assert.deepEqual(causeOf(result, 'restart').unknown, [moved('11:50 am')]);
+    const result = first(1500);
+    assert.equal(verdicts(result).restart, 'not known');
+    assert.deepEqual(causeOf(result, 'restart').unknown, [moved('11:50 am')]);
+    // a timer of an hour shows the process ran long before the window, whatever its saved start says
+    const long = first(3600 * 1000);
+    assert.equal(verdicts(long).restart, 'not seen in the readings kept');
+    assert.deepEqual(causeOf(long, 'restart').unknown, []);
+    // a saved start after the first reading (the clock was put back in that reading's span), or one that cannot be read,
+    // while the timer puts the start inside the window
+    for (const [started, line] of [[new Date(O + 300 * 1000).toISOString(), moved('12:05 pm', 'kiosk')],
+        ['junk', "The kiosk server's first reading has no start time that can be read, so whether it started inside this window is not known."]]) {
+        const boot = diagnose(slowDb, {
+            admin: series(),
+            kiosk: series({ pid: 20, started, from: -270, change: (s) => ({ mono: (s + 300) * 1000, spanMs: Math.min(30000, (s + 300) * 1000) }) })
+        }, NOW);
+        assert.equal(verdicts(boot).restart, 'not known', started);
+        assert.deepEqual(causeOf(boot, 'restart').unknown, [line]);
     }
     // a saved start long before the window, while the timer puts the start inside it (the clock was put back since)
     const back = diagnose(slowDb, {
@@ -836,5 +849,21 @@ test('a start time that its own timer does not agree with cannot show a restart'
         ['The kiosk server\'s readings switch to another of its processes whose saved start time and own timer disagree, so a restart there cannot be shown or ruled out.']);
     assert.deepEqual(later.unknown,
         ['No readings from the kiosk server from 11:56 am to 11:58 am: its readings switch there to another of its processes, whose saved start time and own timer disagree, so whether it restarted then is not known.']);
+});
+
+test('a reading whose span cannot be true gives no figures, and a span even 40 ms past its timer cannot be true', () => {
+    const result = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, change: (s) => (s === -480 ? { spanMs: 9e9, loopMaxMs: 5000, cpu: 95, queued: { main: 3 } } : {}) })
+    }, NOW);
+    assert.equal(verdicts(result).pool, 'not known');
+    for (const key of ['pool', 'blocked', 'busy']) assert.deepEqual(causeOf(result, key).for, [], key);
+    // a process that started 80 ms into the window: a first span reaching 40 ms before it began would hide that gap
+    const startedAt = O - 600 * 1000 + 80;
+    const edge = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(startedAt).toISOString(), from: -570, change: (s) => (s === -570 ? { spanMs: 29960 } : {}) })
+    }, NOW);
+    assert.equal(edge.complete, false);
 });
 // <Jun Kai end>
