@@ -278,8 +278,12 @@ function mtPaint() {
 function mtPaintCaption() {
     if (!mt.built) return;
     const o = mt.failed ? null : mt.overview, N = mt.hover && MT_NODES[mt.hover];
-    const html = maintenanceVerdict.caption(o && Object.assign({}, o, { checking: mt.checking || o.checking }), N ? { name: N.name, steps: N.steps || [] } : null, N ? N.about : '');
-    if (mt.el.caption.innerHTML !== html) mt.el.caption.innerHTML = html;
+    const said = o && Object.assign({}, o, { checking: mt.checking || o.checking });
+    const html = maintenanceVerdict.caption(said, N ? { name: N.name, steps: N.steps || [] } : null, N ? N.about : '');
+    // the other texts it can show now sit hidden in the same place (admin.css), so the caption is as tall as the longest
+    const others = [maintenanceVerdict.caption(said, null, '')].concat(Object.values(MT_NODES).map((n) => maintenanceVerdict.caption(said, { name: n.name, steps: n.steps || [] }, n.about)));
+    const full = '<span>' + html + '</span>' + others.map((t) => '<span class="mt-cap-size" aria-hidden="true">' + t + '</span>').join('');
+    if (mt.capHtml !== full) { mt.capHtml = full; mt.el.caption.innerHTML = full; }
 }
 
 function mtPaintLive() {
