@@ -29,7 +29,9 @@ function series({ pid = 10, started = STARTED, skip = [], change = () => ({}), f
         const line = {
             at: new Date(O + s * 1000).toISOString(), pid, started, cpu: 5, rssMb: 200, heapMb: 60, heapLimitMb: 4096,
             loopP99Ms: 2, loopMaxMs: 10, pcMemMb: 16384, cores: 8, queued: {}, limits: { main: 10 },
-            ...(old ? {} : { mono: O + s * 1000 - Date.parse(started), spanMs: 30000, watched: ['main'] }), ...change(s)
+            // a process's first reading spans only the time since it started, as the real reader's does
+            ...(old ? {} : { mono: O + s * 1000 - Date.parse(started), spanMs: Math.min(30000, O + s * 1000 - Date.parse(started)), watched: ['main'] }),
+            ...change(s)
         };
         if (!old && !('cpuMs' in line)) line.cpuMs = Number.isFinite(line.cpu) ? Math.round(line.cpu * 300) : null;
         out.push(line);
@@ -759,5 +761,71 @@ test('a restart that gets the same process number again is still a restart, not 
     const result = diagnose(slowDb, readings, NOW);
     assert.deepEqual(causeOf(result, 'restart').for, ['The kiosk server started again at 11:57 am.']);
     assert.deepEqual(result.unknown, ['No readings from the kiosk server from 11:56 am to 11:58 am, when it restarted.']);
+});
+
+test('a reading that covers more time than its process had run, or none, cannot be true and leaves the window open', () => {
+    const bad = (count) => `${count} of the admin server's readings kept covers more time than the server had been running, ` +
+        'or none, so those figures cannot be true and the time they stand for is not known.';
+    // one reading of a process that had run 100 s claims to cover far more: before, it covered the whole window and hid the start
+    const end = O + 120 * 1000;
+    const [line] = series({ started: new Date(end - 100 * 1000).toISOString(), from: 120, to: 120, change: () => ({ spanMs: 1e9 }) });
+    const result = diagnose(slowDb, { admin: [line], kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(result.complete, false);
+    assert.deepEqual(causeOf(result, 'restart').for, ['The admin server started again at 12:00 pm.']);
+    assert.deepEqual(result.unknown, ['No readings from the admin server from 11:50 am to 12:02 pm, when it restarted.', bad(1)]);
+    // a span of nothing is not true either
+    const none = diagnose(slowDb, { admin: series({ change: (s) => (s === 0 ? { spanMs: 0 } : {}) }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.equal(none.complete, false);
+    assert.deepEqual(none.unknown, [bad(1)]);
+});
+
+test('readings of one process that leave even a fraction of a second between them uncovered are not complete', () => {
+    const short = (spanMs) => diagnose(slowDb, { admin: series({ change: (s) => (s === -600 ? {} : { spanMs }) }), kiosk: series({ pid: 20 }) }, NOW);
+    // the timer is kept to the ms, so a few ms either way is rounding
+    assert.equal(short(29960).complete, true);
+    for (const spanMs of [29900, 25100]) {
+        const result = short(spanMs);
+        assert.equal(result.complete, false, String(spanMs));
+        assert.equal(result.unknown[0], 'No readings from the admin server for under a minute at 11:50 am: readings were taken then, but were not saved or could not be read.');
+        // two holes in the same minute read the same, so each sentence shows once
+        assert.equal(new Set(result.unknown).size, result.unknown.length);
+    }
+});
+
+test('a start time that its own timer does not agree with cannot show a restart', () => {
+    const startedAt = O - 570 * 1000;
+    // the saved start is rounded to the second, so half a second either way is still a start inside the window
+    const first = (by) => diagnose(slowDb, {
+        admin: series({ started: new Date(startedAt).toISOString(), from: -510, change: (s) => ({ mono: O + s * 1000 - startedAt + by }) }),
+        kiosk: series({ pid: 20 })
+    }, NOW);
+    for (const by of [499, -499]) assert.deepEqual(causeOf(first(by), 'restart').for, ['The admin server started again at 11:50 am.'], String(by));
+    // further apart, the PC's clock was changed after the start; one hour is the timer of a process running long before
+    const moved = (at) => `The admin server's saved start time (${at}) and its own timer disagree, so the PC's clock was changed ` +
+        'after it started, and whether it started inside this window is not known.';
+    for (const by of [1500, 3600 * 1000]) {
+        const result = first(by);
+        assert.equal(verdicts(result).restart, 'not known', String(by));
+        assert.deepEqual(causeOf(result, 'restart').unknown, [moved('11:50 am')]);
+    }
+    // a saved start long before the window, while the timer puts the start inside it (the clock was put back since)
+    const back = diagnose(slowDb, {
+        admin: series({ started: new Date(O - 2 * 3600 * 1000).toISOString(), from: -270, change: (s) => ({ mono: (s + 300) * 1000, spanMs: Math.min(30000, (s + 300) * 1000) }) }),
+        kiosk: series({ pid: 20 })
+    }, NOW);
+    assert.equal(verdicts(back).restart, 'not known');
+    assert.deepEqual(causeOf(back, 'restart').unknown, [moved('10:00 am')]);
+    // a later process whose timer says it ran an hour before its saved start is not a restart that was seen
+    const restartedAt = O - 150 * 1000;
+    const later = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, to: -210 }).concat(series({ pid: 21, started: new Date(restartedAt).toISOString(), from: -120,
+            change: (s) => ({ mono: O + s * 1000 - restartedAt + 3600 * 1000 }) }))
+    }, NOW);
+    assert.equal(verdicts(later).restart, 'not known');
+    assert.deepEqual(causeOf(later, 'restart').unknown,
+        ['The kiosk server\'s readings switch to another of its processes whose saved start time and own timer disagree, so a restart there cannot be shown or ruled out.']);
+    assert.deepEqual(later.unknown,
+        ['No readings from the kiosk server from 11:56 am to 11:58 am: its readings switch there to another of its processes, whose saved start time and own timer disagree, so whether it restarted then is not known.']);
 });
 // <Jun Kai end>

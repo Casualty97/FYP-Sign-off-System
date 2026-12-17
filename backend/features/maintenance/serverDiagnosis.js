@@ -43,7 +43,13 @@ const sum = (list) => list.reduce((a, b) => a + b, 0);
 const timeOf = (v) => (v ? new Date(v).getTime() : NaN); // a database row gives a Date, a test gives text
 const seconds = (ms) => (ms >= 10000 ? `${Math.round(ms / 1000)} s` : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
 // how long a reading measured, from a clock that never jumps; null for readings saved before spanMs was kept
-const spanOf = (l) => { const s = num(l && l.spanMs); return s !== null && s > 0 ? s : null; };
+// a span longer than the process's own timer reaches back to before the process existed, so it cannot be true
+const spanOf = (l) => { const [s, m] = [num(l && l.spanMs), num(l && l.mono)]; return s !== null && s > 0 && (m === null || s <= m + EDGE_MS) ? s : null; };
+// when a process started, on the readings' own clock: a reading's time less its timer. The saved start time was read
+// from the PC's clock when the process started, so a change of that clock since then moves the readings and not it
+const timerStart = (l) => (num(l.mono) === null ? Date.parse(l.started) : Date.parse(l.at) - num(l.mono));
+// the saved start time is rounded to the second; further apart than that, the clock changed and the start is not known
+const startAgrees = (l) => Math.abs(Date.parse(l.started) - timerStart(l)) <= 1000;
 const upTo = (l) => `in the ${spanOf(l) ? seconds(spanOf(l)) : 'reading'} up to ${clock(Date.parse(l.at))}`;
 // whether a figure of reading l lies inside the window { fromMs, toMs } for certain. Memory is read at the moment the
 // reading was saved (point); a delay, CPU use or a wait can come from any moment of the time the reading covers
@@ -77,7 +83,8 @@ function groupOf(incident) {
 // taken every 30 s and each covers the time since the one before, so a step longer than 35 s means one was not saved;
 // even then they cannot place their own start exactly, so a window with any of them is never whole ('old').
 // Each hole is [from, to, kind]: kind true for a restart, 'clock', 'pending', 'unsaved' (readings taken inside one
-// process that are not in the file), 'old' (with how many such lines), or none when the cause is not known.
+// process that are not in the file), 'old' (with how many such lines), 'bad' (lines whose span is not above zero or longer
+// than their process had run, with how many), or none when the cause is not known.
 // drift: the most the PC's clock moved against the timer through the disagreements under SLACK_MS; shift: the same
 // through all of them, so the most any reading's time can be off.
 function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
@@ -95,7 +102,7 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     const firstStart = Date.parse(lines[0].started);
     // the start time is rounded to the nearest second, so it may have been up to 500 ms earlier; a process whose first
     // reading's own time begins before the window ran before it
-    const startedInside = firstStart - 500 >= fromMs && firstStart <= times[0] && (isOld(lines[0]) || times[0] - spanOf(lines[0]) >= fromMs);
+    const startedInside = firstStart - 500 >= fromMs && startAgrees(lines[0]) && firstStart <= times[0] && (isOld(lines[0]) || times[0] - spanOf(lines[0]) >= fromMs);
     if (startedInside) restarts.push({ at: firstStart, pid: lines[0].pid });
     const firstFrom = times[0] - (isOld(lines[0]) ? EVERY_MS : spanOf(lines[0]));
     // a restart always leaves a hole, however quick: the old process's last moments before it stopped were never read
@@ -113,12 +120,12 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
         // a new process is a restart only when it started after the reading before (its start time is rounded to the
         // second); one already running then, whose own earlier readings were not kept, only shows the readings switched
         const st = Date.parse(l.started);
-        const fresh = st >= times[i - 1] - 1000 && st <= times[i];
+        const fresh = st >= times[i - 1] - 1000 && st <= times[i] && startAgrees(l);
         if (changed && fresh) restarts.push({ at: st, pid: l.pid });
         const [m0, m1, span] = [num(prev.mono), num(l.mono), spanOf(l)];
         // the timer only links readings of one process in an unbroken run of newer lines, so the totals start again after
         if (changed || isOld(prev) || isOld(l)) [off, lo, hi, small, sLo, sHi] = [0, 0, 0, 0, 0, 0];
-        if (changed) missing.push([times[i - 1], times[i], fresh ? true : 'switched', st]);
+        if (changed) missing.push([times[i - 1], times[i], fresh ? true : 'switched', startAgrees(l) ? st : null]);
         else if (isOld(prev) || isOld(l)) {
             if (times[i] - times[i - 1] > EVERY_MS + SLACK_MS) missing.push([times[i - 1], times[i]]);
         } else {
@@ -131,7 +138,8 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
                 [small, sLo, sHi] = [small + d, Math.min(sLo, small + d), Math.max(sHi, small + d)];
                 drift = Math.max(drift, sHi - sLo);
                 // the same process ran all along and its later reading covers only its own span: the ones between were not saved
-                if (m1 - span - m0 > SLACK_MS) missing.push([times[i - 1], times[i] - span, 'unsaved']);
+                // (the span is the timer's own step, so anything past rounding is time no reading covers)
+                if (m1 - span - m0 > EDGE_MS) missing.push([times[i - 1], times[i] - span, 'unsaved']);
             }
         }
     }
@@ -139,14 +147,17 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     if (toMs - last > (isOld(lines[lines.length - 1]) ? EVERY_MS + SLACK_MS : 0)) {
         missing.push(nowMs < last + EVERY_MS + SLACK_MS ? [last, toMs, 'pending'] : [last, toMs]);
     }
-    const old = lines.filter(isOld).length;
+    // a line with both figures whose span still cannot be used holds figures that cannot be true ('bad')
+    const bad = lines.filter((l) => isOld(l) && num(l.mono) !== null && num(l.spanMs) !== null).length;
+    const old = lines.filter(isOld).length - bad;
     if (old) missing.push([times[0], last, 'old', old]);
+    if (bad) missing.push([times[0], last, 'bad', bad]);
     // small changes of the clock, each allowed alone, can add up past SLACK_MS: then that time is not covered either
     if (drift > SLACK_MS) missing.push([times[0], last, 'clock']);
     // a first process whose rounded start time lies just before the window, while its first reading's own time begins
     // inside it, may have started inside: shown as not known, never as a restart
-    if (!startedInside && firstStart + 500 + shift > fromMs && firstStart <= times[0] + shift && (isOld(lines[0]) || firstFrom + shift >= fromMs)) {
-        restarts.unshift({ at: firstStart, pid: lines[0].pid, edge: true });
+    if (!startedInside && Math.max(firstStart + 500, timerStart(lines[0]) + EDGE_MS) + shift > fromMs && firstStart <= times[0] + shift && (isOld(lines[0]) || firstFrom + shift >= fromMs)) {
+        restarts.unshift({ at: firstStart, pid: lines[0].pid, edge: true, moved: !startAgrees(lines[0]) });
     }
     // every reading's time can be off by all the changes seen, the small ones included
     return { missing, restarts, whole: false, drift, shift };
@@ -163,7 +174,7 @@ function unknownsOf(covers) {
             if (kind === 'pending') out.push(`The ${NAMES[server]}'s next reading, for the time after ${clock(a)}, had not come yet.`);
             else if (kind === 'switched') {
                 out.push(`No readings from the ${NAMES[server]} ${span}: its readings switch there to another of its processes` +
-                    `${Number.isFinite(count) ? `, one already running since ${clock(count)}` : ''}, so whether it restarted then is not known.`);
+                    `${Number.isFinite(count) ? `, one already running since ${clock(count)}` : ', whose saved start time and own timer disagree'}, so whether it restarted then is not known.`);
             }
             else if (kind === 'mixed') out.push(`The ${NAMES[server]}'s readings come from more than one of its processes saved side by side, so they cannot show what happened in order.`);
             else if (kind === 'twice') {
@@ -174,6 +185,10 @@ function unknownsOf(covers) {
                 out.push(`${count} of the ${NAMES[server]}'s readings kept ${count === 1 ? 'was' : 'were'} saved before readings kept the time each one measured, ` +
                     'so they cannot show for certain that no time between them was missed.');
             }
+            else if (kind === 'bad') {
+                out.push(`${count} of the ${NAMES[server]}'s readings kept ${count === 1 ? 'covers' : 'cover'} more time than the server had been running, ` +
+                    'or none, so those figures cannot be true and the time they stand for is not known.');
+            }
             else if (kind === 'clock') {
                 out.push(`The PC's clock and the ${NAMES[server]}'s own timer disagree between its readings at ${clock(a)} and ${clock(b)} ` +
                     '(the clock was changed or the PC slept), so that time is not covered.');
@@ -183,7 +198,8 @@ function unknownsOf(covers) {
                 : `No readings from the ${NAMES[server]} ${span}: it was stopped, blocked, the PC was asleep, or a reading could not be saved.`);
         }
     }
-    return out;
+    // two holes in the same minute read the same
+    return [...new Set(out)];
 }
 
 const complete = (covers) => SERVERS.every((s) => covers[s] && !covers[s].whole && covers[s].missing.length === 0);
@@ -300,7 +316,7 @@ function poolCause(readings, win) {
 // the most CPU time a server can have used during a block that reading l reported: l's own CPU time (cpuMs, rounded
 // to the millisecond) when the whole block lies inside l's span. A block that held up the reading before l can be
 // counted only in l, after that reading ran, so this needs the reading before l saved, straight before it, and on
-// time (under ON_TIME_MS late; a 1 s block makes it at least about 1 s late). null when that cannot be shown, and for
+// time (its span at most ON_TIME_MS over the 30 s step; a 1 s block makes it about 1 s over). null when that cannot be shown, and for
 // readings saved before cpuMs and spanMs were kept.
 function cpuSecondsOf(lines, l) {
     const i = lines.indexOf(l);
@@ -400,7 +416,10 @@ function restartCause(covers, readings, win) {
             // a start time is saved to the nearest second, and read from the PC's clock, which may have been changed
             const room = 500 + shift;
             if (!r.edge && r.at - room >= win.fromMs && r.at + room <= win.toMs) cause.for.push(`The ${NAMES[server]} started again at ${clock(r.at)}.`);
-            else if (shift > EDGE_MS) {
+            else if (r.moved) {
+                cause.unknown.push(`The ${NAMES[server]}'s saved start time (${clock(r.at)}) and its own timer disagree, so the PC's clock was changed ` +
+                    'after it started, and whether it started inside this window is not known.');
+            } else if (shift > EDGE_MS) {
                 cause.unknown.push(`The ${NAMES[server]} started again at about ${clock(r.at)}, but the PC's clock and the servers' own timers ` +
                     `disagree by up to ${seconds(shift)}, so that may have been before or after this window.`);
             } else {
@@ -409,8 +428,11 @@ function restartCause(covers, readings, win) {
             }
         }
         if (covers[server] && covers[server].missing.some((h) => h[2] === 'mixed')) cause.unknown.push(`Readings from more than one ${NAMES[server]} process are mixed, so a restart cannot be shown or ruled out.`);
-        if (covers[server] && covers[server].missing.some((h) => h[2] === 'switched')) {
-            cause.unknown.push(`The ${NAMES[server]}'s readings switch to another of its processes that was already running, so a restart there cannot be shown or ruled out.`);
+        for (const h of ((covers[server] && covers[server].missing) || []).filter((m) => m[2] === 'switched')) {
+            const line = Number.isFinite(h[3])
+                ? `The ${NAMES[server]}'s readings switch to another of its processes that was already running, so a restart there cannot be shown or ruled out.`
+                : `The ${NAMES[server]}'s readings switch to another of its processes whose saved start time and own timer disagree, so a restart there cannot be shown or ruled out.`;
+            if (!cause.unknown.includes(line)) cause.unknown.push(line);
         }
     }
     if (!cause.for.length && !cause.unknown.length && SERVERS.some((s) => (readings[s] || []).length)) cause.against.push('The same server processes ran through all the readings kept.');
