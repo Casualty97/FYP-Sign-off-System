@@ -111,7 +111,7 @@ const maintenanceImpact = (() => {
 
     // where the sign offs spent their time (file.impact.timing, signOffTimes.js). The server words each cause; this
     // only adds the heading line and the tag. Gives null when there is nothing to show.
-    const VERDICT = { supported: 'Supported', weakened: 'Weakened', 'ruled-out': 'Ruled out', 'not-checked': 'Not checked' };
+    const VERDICT = { supported: 'Supported', weakened: 'Weakened', 'not-widespread': 'Not widespread', 'ruled-out': 'Ruled out', 'not-checked': 'Not checked' };
     function timing(t, ctx) {
         if (!t || typeof t !== 'object') return null;
         const span = t.signOffs ? ' (' + plural(t.signOffs, 'sign off') + ' in this stretch)' : '';
@@ -123,7 +123,9 @@ const maintenanceImpact = (() => {
             return { lead: 'Not compared this time. At its last check' + when + ' the database ' + how + ', and reading the usual times would add to its load. Open this incident again once the database is quick.', causes: [] };
         }
         if (t.state !== 'judged' || !Array.isArray(t.causes)) return null;
-        const lead = (t.anySlow ? 'Each step of the sign offs compared with its usual time' : 'No step of the sign offs was slower than usual') + span + '.';
+        const lead = (t.anySlow ? 'Each step of the sign offs compared with its usual time'
+            : t.anyTail ? 'No step was slower than usual in its middle time, but some sign offs took much longer than usual'
+                : 'No step of the sign offs was slower than usual') + span + '.';
         return { lead, causes: t.causes.map((c) => ({ verdict: c.verdict, tag: VERDICT[c.verdict] || c.verdict, claim: c.claim, because: c.because })) };
     }
 

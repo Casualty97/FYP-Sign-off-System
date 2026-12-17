@@ -5,8 +5,8 @@
 // that an archive delete closes (gate_ms), in the save itself, database and pledge check together (save_ms), and in
 // sending the answer back (reply_ms). The middle time of each step in the stretch is compared with the usual time of
 // the 30 days before it, with the same rule the journey sheet uses (usualTimes.js, maintenanceTwinPlan.js usual()).
-// Each possible cause then gets one verdict: supported, weakened, ruled out (only for the sign offs that were timed),
-// or not checked. Nothing here starts a probe: it reads what was already recorded, and while the database is slow or
+// Each possible cause then gets one verdict: supported, weakened, not widespread (a usual step with one or more very
+// long waits), ruled out (only for the sign offs that were timed), or not checked. Nothing here starts a probe: it reads what was already recorded, and while the database is slow or
 // down at its last check it reads nothing new at all.
 const usual = require('../trace/usualTimes');
 
@@ -15,6 +15,9 @@ const CACHE_MS = 10 * 60 * 1000;     // the usual times before a stretch do not 
 const CACHE_MAX = 20;
 const CAUSES = ['gate', 'queue', 'save', 'reply', 'hidden'];
 const TAIL_CHANCE = 0.05;            // more sign offs over the usual 9 in 10 time than 1 usual stretch in 20 would have
+// A chosen size, not one worked out from data: a single wait at least this many times the usual 9 in 10 time (and at
+// least the step's floor over the usual middle time) is called very long, even when the count over is within chance.
+const LONG_WAIT_TIMES = 3;
 
 const all = (sql, params) => new Promise((resolve, reject) => require('../../core/db').all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 // archive runs that overlap the stretch; a run with no end counts only while its state says it is still going
@@ -49,10 +52,13 @@ function judge(here, step, min = usual.MIN_TIMES) {
     if (!known) return { state: 'few', n: here.n, usualN: step ? step.n : 0 };
     const diff = here.median - step.median;
     const out = { state: here.median > step.p90 && diff >= (Number.isFinite(step.floor) ? step.floor : 0) ? 'slow' : 'usual', n: here.n, ms: here.median, median: step.median, p90: step.p90 };
-    // a usual middle time can hide a slow tail: count the sign offs over the usual 9 in 10 time
+    // a usual middle time can hide a slow tail: count the sign offs over the usual 9 in 10 time, and the very long ones
     if (out.state === 'usual' && Array.isArray(here.times)) {
+        const floor = Number.isFinite(step.floor) ? step.floor : 0;
         out.over = here.times.filter((ms) => ms > step.p90).length;
         out.tail = out.over > 0 && overChance(out.over, here.n) < TAIL_CHANCE;
+        out.longest = here.times.length ? Math.max(...here.times) : null;
+        out.far = here.times.filter((ms) => ms >= LONG_WAIT_TIMES * step.p90 && ms - step.median >= floor).length;
     }
     return out;
 }
@@ -74,15 +80,28 @@ const took = (j) => 'took a middle time of ' + j.ms + ' ms, usually ' + j.median
 const notJudged = (j) => (j.state === 'none'
     ? 'Only ' + signOffs(j.n) + ' in this stretch, and at least ' + MIN_TIMED + ' are needed to judge this step.'
     : 'The usual time is not known yet: ' + (j.usualN || 0) + ' earlier sign offs were timed in the 30 days before, and ' + usual.MIN_TIMES + ' are needed.');
-// A step whose middle time was usual. Ruled out, unless more of its sign offs were over the usual 9 in 10 time than
-// chance would give: then the cause is only weakened, because some sign offs may still have been held there.
+// A step whose middle time was usual, with three outcomes. More of its sign offs over the usual 9 in 10 time than
+// chance would give: only weakened, because some sign offs may still have been held there. A count over that chance
+// gives, but one or more very long waits (LONG_WAIT_TIMES): not widespread, because no widespread delay is shown, yet
+// those sign offs may still have been held there. Otherwise ruled out for the sign offs that were timed.
 function usualStep(add, cause, claim, name, j) {
-    const over = j.over ? ' ' + j.over + ' of them took longer than the usual 9 in 10 time.' : '';
+    const longest = j.over && Number.isFinite(j.longest) ? ' The longest took ' + j.longest + ' ms.' : '';
     if (j.tail) {
-        add(cause, claim, 'weakened', name + ' ' + took(j) + ', for the ' + signOffs(j.n) + ' in this stretch, but ' + j.over + ' of them took longer than the usual 9 in 10 time. Fewer than 1 usual stretch in 20 has that many, so some sign offs may still have been held here.');
+        add(cause, claim, 'weakened', name + ' ' + took(j) + ', for the ' + signOffs(j.n) + ' in this stretch, but ' + j.over + ' of them took longer than the usual 9 in 10 time. Fewer than 1 usual stretch in 20 has that many, so some sign offs may still have been held here.' + longest);
+    } else if (j.far) {
+        const who = j.far === 1 ? 'one sign off took ' + j.longest + ' ms' : j.far + ' sign offs took up to ' + j.longest + ' ms';
+        add(cause, claim, 'not-widespread', name + ' ' + took(j) + ', for the ' + signOffs(j.n) + ' in this stretch, so no widespread delay was shown here. But ' + who + ', at least ' + LONG_WAIT_TIMES + ' times the usual 9 in 10 time, so this cause may still explain ' + (j.far === 1 ? 'that sign off' : 'those sign offs') + '.');
     } else {
-        add(cause, claim, 'ruled-out', name + ' ' + took(j) + ', for the ' + signOffs(j.n) + ' in this stretch.' + over);
+        const over = j.over ? ' ' + j.over + ' of them took longer than the usual 9 in 10 time, which is within what usual stretches give.' : '';
+        add(cause, claim, 'ruled-out', name + ' ' + took(j) + ', for the ' + signOffs(j.n) + ' in this stretch.' + over + longest);
     }
+}
+// what the archive runs show for a gate whose middle time was usual but whose slow sign offs still need explaining
+function archiveNote(archives) {
+    if (archives === null) return ' The archive runs could not be read, so it is not known whether one was deleting then.';
+    const run = archives.find(deletes);
+    if (run) return ' An archive run that deletes records was going from ' + clock(run.s) + (Number.isFinite(run.f) ? ' to ' + clock(run.f) : ' and had not finished') + ', which fits sign offs held at the gate. The run does not record when its delete step started.';
+    return archives.length ? ' The archive run going then was set to keep the records, so it had no delete step.' : ' No archive run was recorded in this stretch.';
 }
 const deletes = (run) => Number(run.delete_records) !== 0;
 const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Singapore' });
@@ -96,8 +115,10 @@ function table({ steps, archives, health, rows }) {
 
     const archiveClaim = 'An archive delete held the saves at the save gate';
     if (gate.state === 'none' || gate.state === 'few') add('gate', archiveClaim, 'not-checked', notJudged(gate));
-    else if (gate.state === 'usual') usualStep(add, 'gate', archiveClaim, 'The save gate', gate);
-    else if (archives === null) add('gate', archiveClaim, 'not-checked', 'The save gate ' + took(gate) + ', but the archive runs could not be read, so it is not known whether one was deleting.');
+    else if (gate.state === 'usual') {
+        usualStep(add, 'gate', archiveClaim, 'The save gate', gate);
+        if (gate.tail || gate.far) out[out.length - 1].because += archiveNote(archives);
+    } else if (archives === null) add('gate', archiveClaim, 'not-checked', 'The save gate ' + took(gate) + ', but the archive runs could not be read, so it is not known whether one was deleting.');
     else if (archives.some(deletes)) {
         // a run keeps no time for the start of its delete step, so only the run itself is known to overlap the stretch
         const run = archives.find(deletes);
@@ -171,9 +192,11 @@ async function forStretch(incident, receipt, data, win, {
     const steps = {};
     for (const key of ['line', 'gate', 'save', 'reply']) steps[key] = judge(here[key], past && past.steps ? past.steps[key] : null);
     const anySlow = Object.values(steps).some((s) => s.state === 'slow');
-    if (!anySlow && !dbSlow) return null;
+    // a usual middle time with a slow tail or a very long wait still needs explaining, whatever the incident
+    const anyTail = Object.values(steps).some((s) => s.tail || s.far > 0);
+    if (!anySlow && !anyTail && !dbSlow) return null;
     let archives = [];
-    if (steps.gate.state === 'slow') {
+    if (steps.gate.state === 'slow' || steps.gate.tail || steps.gate.far > 0) {
         try { archives = await archivesIn(win.from, win.to); } catch { archives = null; }
     }
     const health = Array.isArray(data.health) ? data.health.filter((h) => h.t >= win.from && h.t <= win.to) : [];
@@ -183,8 +206,8 @@ async function forStretch(incident, receipt, data, win, {
         causes = causes.map((c) => (c.verdict === 'ruled-out'
             ? { ...c, verdict: 'not-checked', because: c.because + ' The read stopped at its row limit, so the later sign offs were not timed.' } : c));
     }
-    return { ...base, state: 'judged', anySlow, causes };
+    return { ...base, state: 'judged', anySlow, anyTail, causes };
 }
 
-module.exports = { forStretch, table, judge, middleOf, overChance, forget, CAUSES, MIN_TIMED };
+module.exports = { forStretch, table, judge, middleOf, overChance, forget, CAUSES, MIN_TIMED, LONG_WAIT_TIMES };
 // <Jun Kai end>
