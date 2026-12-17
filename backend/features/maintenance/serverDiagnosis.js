@@ -5,6 +5,8 @@
 // account says nothing about a server's CPU. Pure, unit-tested in tests/unit/serverDiagnosis.test.js.
 // The limits below are chosen sizes, not values worked out from data.
 // <Jun Kai start>
+const { isTest } = require('../aiops/fixes');
+
 const BEFORE_MS = 10 * 60 * 1000;
 const AFTER_MS = 2 * 60 * 1000;
 const GAP_MS = 75 * 1000;     // a server adds a reading every 30 s, so no reading for this long means some are missing
@@ -208,6 +210,8 @@ function heapCause(readings) {
 // incident: { detector, subject, opened_at }; readings: readWindow() of serverReadings.js over windowOf(incident);
 // now caps the window's end for an incident that opened less than 2 minutes ago
 function diagnose(incident, readings, now = Date.now()) {
+    // a test incident is made up, so the real readings of that moment would make it look like a real one
+    if (isTest(incident)) return { used: false, test: true };
     const group = groupOf(incident);
     const openedMs = timeOf(incident && incident.opened_at);
     if (!group || !Number.isFinite(openedMs)) return { used: false };
@@ -249,6 +253,7 @@ function windowOf(incident) {
 
 // reads both servers' files around the incident and diagnoses it; null when that fails
 async function forIncident(incident, now = Date.now(), dir) {
+    if (isTest(incident)) return { used: false, test: true };
     const span = windowOf(incident);
     if (!span || !groupOf(incident)) return { used: false };
     try {

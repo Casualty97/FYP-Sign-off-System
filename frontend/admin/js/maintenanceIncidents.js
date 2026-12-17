@@ -1164,6 +1164,7 @@ function miFileServers(extra) {
     if (extra.error || s === undefined) return '';
     const wrap = (inner) => '<div class="mt-srv"><h5>Inside the admin and kiosk servers</h5>' + inner + '</div>';
     if (s === null) return wrap('<p class="mt-soft">The readings from inside the servers could not be read.</p>');
+    if (s.test) return wrap('<p class="mt-soft">This is a test incident, so the real readings from inside the servers are not shown for it.</p>');
     if (!s.used) return wrap('<p class="mt-soft">The readings from inside the servers are not used for this kind of incident.</p>');
     const n = (k) => (s.readings && Number.isFinite(Number(s.readings[k])) ? Number(s.readings[k]) : 0);
     const lead = 'From ' + miClock(s.from) + ' to ' + miClock(s.to) + ' the admin server kept ' + n('admin') + ' reading' + (n('admin') === 1 ? '' : 's') +

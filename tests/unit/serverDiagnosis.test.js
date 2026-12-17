@@ -42,13 +42,25 @@ test('only incident kinds that a server\'s own state can explain use the reading
     assert.equal(groupOf({ detector: 'logs', kind: 'new' }), 'requests');
     for (const other of [
         { detector: 'services', kind: 'down', subject: 'email' }, { detector: 'tablets', kind: 'offline' },
-        { detector: 'spike', kind: 'high', subject: 'gpu' }, { detector: 'test', kind: 'sample' },
+        { detector: 'spike', kind: 'high', subject: 'gpu' },
         { detector: 'services', kind: 'put-back', subject: 'update' }, { detector: 'disk', kind: 'low' }
     ]) {
         assert.equal(groupOf(other), null, JSON.stringify(other));
         assert.deepEqual(diagnose({ ...other, opened_at: OPENED }, quiet(), NOW), { used: false });
     }
     assert.deepEqual(diagnose({ ...slowDb, opened_at: null }, quiet(), NOW), { used: false });
+});
+
+test('a test incident never gets the real readings, even with a real detector and a blocked server', async () => {
+    const blocked = { admin: series({ change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) }), kiosk: series({ pid: 20 }) };
+    assert.equal(causeOf(diagnose(slowDb, blocked, NOW), 'blocked').verdict, 'seen');
+    for (const made of [
+        { ...cpuSpike, fingerprint: 'test:spike:cpu' }, { ...slowDb, fingerprint: 'test:services:database' },
+        { detector: 'test', kind: 'sample', opened_at: OPENED }
+    ]) {
+        assert.deepEqual(diagnose(made, blocked, NOW), { used: false, test: true }, JSON.stringify(made));
+        assert.deepEqual(await forIncident(made, NOW, path.join(os.tmpdir(), 'no-such-readings-dir')), { used: false, test: true });
+    }
 });
 
 test('a slow database with the admin server blocked for 1.8 s: blocked is seen, the rest is not seen', () => {
