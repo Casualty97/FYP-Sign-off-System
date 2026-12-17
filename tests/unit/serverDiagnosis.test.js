@@ -834,6 +834,17 @@ test('a start time that its own timer does not agree with cannot show a restart'
     const unread = diagnose(slowDb, { admin: series(), kiosk: series({ pid: 20, started: 'junk', old: true }) }, NOW);
     assert.equal(verdicts(unread).restart, 'not known');
     assert.deepEqual(causeOf(unread, 'restart').unknown, ["The kiosk server's first reading has no start time that can be read, so whether it started inside this window is not known."]);
+    // a saved start 0.6 s before the window that agrees with the timer (0.9 s apart, a small time sync after the start),
+    // while the timer puts the start 0.3 s inside it: the later of the two is used, so a start there is not ruled out
+    const fromMs = O - 600 * 1000;
+    const sync = diagnose(slowDb, {
+        admin: series(),
+        kiosk: series({ pid: 20, started: new Date(fromMs - 600).toISOString(), from: -570,
+            change: (s) => ({ mono: O + s * 1000 - (fromMs + 300), spanMs: Math.min(30000, O + s * 1000 - (fromMs + 300)) }) })
+    }, NOW);
+    assert.equal(verdicts(sync).restart, 'not known');
+    assert.deepEqual(causeOf(sync, 'restart').unknown, ['The kiosk server started again at about 11:49 am, at the edge of this window, and its start ' +
+        'time is saved to the nearest second, so that may have been just before or after it.']);
     // a saved start long before the window, while the timer puts the start inside it (the clock was put back since)
     const back = diagnose(slowDb, {
         admin: series({ started: new Date(O - 2 * 3600 * 1000).toISOString(), from: -270, change: (s) => ({ mono: (s + 300) * 1000, spanMs: Math.min(30000, (s + 300) * 1000) }) }),
