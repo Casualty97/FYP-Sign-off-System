@@ -56,7 +56,7 @@ test('a slow save gate while an archive run was deleting supports the archive ca
     assert.deepEqual(out.causes.map((c) => c.cause), times.CAUSES);
     assert.equal(cause(out, 'gate').verdict, 'supported');
     assert.match(cause(out, 'gate').because, /middle time of 900 ms, usually 3 ms/);
-    assert.match(cause(out, 'gate').because, /archive run was going from/);
+    assert.match(cause(out, 'gate').because, /archive run that deletes records was going from/);
     assert.equal(cause(out, 'queue').verdict, 'ruled-out');
     assert.equal(cause(out, 'save').verdict, 'ruled-out');
     assert.equal(cause(out, 'hidden').verdict, 'not-checked');
@@ -76,7 +76,7 @@ test('a slow gate with no archive run recorded is only weakened, and unreadable 
 });
 
 test('a slow queue is weakened when each save was slow too, and supported when the saves were usual', async () => {
-    const health = [{ check_key: 'database', t: T0 + 5 * MIN, status: 'warn' }, { check_key: 'database', t: T0 + 10 * MIN, status: 'ok' }, { check_key: 'cpu', t: T0 + 5 * MIN, status: 'warn' }];
+    const health = [{ key: 'database', t: T0 + 5 * MIN, status: 'warn' }, { key: 'database', t: T0 + 10 * MIN, status: 'ok' }, { key: 'cpu', t: T0 + 5 * MIN, status: 'warn' }];
     const both = await run(INC, { journeys: rows(6, (i) => ({ line_ms: 400, save_ms: 700, waited_behind: i % 2 })), health });
     assert.equal(cause(both.out, 'queue').verdict, 'weakened');
     assert.match(cause(both.out, 'queue').because, /3 of 6 sign offs waited behind another save/);
@@ -198,6 +198,49 @@ test('the incident file words every state without counting again', () => {
     assert.match(judged.lead, /\(1 sign off in this stretch\)/);
     assert.deepEqual(judged.causes.map((c) => c.tag), ['Ruled out', 'Not checked']);
     assert.match(words.timing({ state: 'judged', anySlow: false, causes: [] }, ctx).lead, /^No step of the sign offs was slower than usual\.$/);
+});
+
+test('a slow queue with saves that could not be judged never says the saves were usual', async () => {
+    const { out } = await run(INC, { journeys: rows(4, (i) => ({ line_ms: 400, waited_behind: 1, save_ms: i ? null : 40 })), health: [] });
+    assert.equal(cause(out, 'save').verdict, 'not-checked');
+    assert.equal(cause(out, 'queue').verdict, 'supported');
+    assert.doesNotMatch(cause(out, 'queue').because, /usual middle time/);
+    assert.match(cause(out, 'queue').because, /save time could not be judged/);
+});
+
+test('an archive run only supports the gate cause when it deletes records, and never claims its delete step overlapped', async () => {
+    const gateSlow = { journeys: rows(5, { gate_ms: 900 }), health: [] };
+    const keep = await run(INC, gateSlow, { archives: [{ s: T0 - MIN, f: T0 + 20 * MIN, status: 'done', delete_records: 0 }] });
+    assert.equal(cause(keep.out, 'gate').verdict, 'weakened');
+    assert.match(cause(keep.out, 'gate').because, /set to keep the records/);
+    const del = await run(INC, gateSlow, { archives: [{ s: T0 - MIN, f: T0 + 20 * MIN, status: 'done', delete_records: 0 }, { s: T0, f: T0 + 9 * MIN, status: 'done', delete_records: 1 }] });
+    assert.equal(cause(del.out, 'gate').verdict, 'supported');
+    assert.match(cause(del.out, 'gate').because, /that deletes records was going from/);
+    assert.match(cause(del.out, 'gate').because, /not that its delete step did/);
+});
+
+test('a usual middle time with too many slow sign offs only weakens a cause', async () => {
+    // 10 sign offs, the middle one usual, 4 over the usual 9 in 10 save time (90 ms)
+    const tail = await run(DB_SLOW, { journeys: rows(10, (i) => ({ save_ms: i < 4 ? 400 : 40 })), health: [] });
+    assert.equal(cause(tail.out, 'save').verdict, 'weakened');
+    assert.match(cause(tail.out, 'save').because, /4 of them took longer than the usual 9 in 10 time/);
+    // 1 of 10 over is what usual stretches give: still ruled out, and the count is shown
+    const one = await run(DB_SLOW, { journeys: rows(10, (i) => ({ save_ms: i < 1 ? 400 : 40 })), health: [] });
+    assert.equal(cause(one.out, 'save').verdict, 'ruled-out');
+    assert.match(cause(one.out, 'save').because, /1 of them took longer/);
+    const none = await run(DB_SLOW, { journeys: rows(10), health: [] });
+    assert.equal(cause(none.out, 'save').verdict, 'ruled-out');
+    assert.doesNotMatch(cause(none.out, 'save').because, /took longer/);
+});
+
+test('the chance of a slow tail is the binomial tail with 1 in 10', () => {
+    assert.ok(Math.abs(times.overChance(0, 10) - 1) < 1e-12);
+    assert.ok(Math.abs(times.overChance(1, 10) - (1 - 0.9 ** 10)) < 1e-12);
+    assert.ok(Math.abs(times.overChance(10, 10) - 0.1 ** 10) < 1e-20);
+    assert.ok(times.overChance(2, 10) > 0.05 && times.overChance(4, 10) < 0.05);
+    // a long stretch does not round to zero or above one
+    const long = times.overChance(120, 1000);
+    assert.ok(long > 0 && long < 0.05);
 });
 
 test('no test here loaded the database module', () => {
