@@ -20,7 +20,7 @@ const factor = (key, extra) => ({
     tested: true, held: false, more: true, p: 0.5, pass: false, finding: false, guard: null, here: false, ...extra
 });
 const base = (extra) => ({
-    family: 'services:slow:database@1', episodes: 25, normal: 2747, need: { episodes: 8, normal: 30 }, from: T - 30 * 24 * HOUR, to: T,
+    family: 'services:slow:database@1', episodes: 25, incidents: 31, groupMinutes: 30, normal: 2747, need: { episodes: 8, normal: 30 }, from: T - 30 * 24 * HOUR, to: T,
     splitAt: T - 10 * 24 * HOUR, limits: { cpu: 17, memory: 85, database: 37 }, tests: 9, at: T, inHistory: true, details: { other: [], admin: [] },
     supporting: [], against: [], notRecorded: [], ...extra
 });
@@ -42,14 +42,23 @@ test('a history left out while the database was slow or down says so, and does n
 });
 
 test('not enough history names what is missing, and still shows what was measured', () => {
-    const r = mi.report(base({ state: 'not-enough-history', episodes: 6, normal: 3105, limits: null, splitAt: null, details: { wake: { at: T + 1000, pause: 27 * HOUR, after: true }, other: [], admin: [] } }), ctx);
-    assert.equal(r.lead, 'Not enough history yet to compare this incident with earlier ones: 6 of the 8 incidents of this kind it needs.');
+    const r = mi.report(base({ state: 'not-enough-history', episodes: 6, incidents: 7, normal: 3105, limits: null, splitAt: null, details: { wake: { at: T + 1000, pause: 27 * HOUR, after: true }, other: [], admin: [] } }), ctx);
+    assert.equal(r.lead, 'Not enough history yet to compare this incident with earlier ones: 6 of the 8 episodes of this kind it needs' +
+        ' (incidents of this kind within 30 minutes of each other count as one episode, so 7 incidents made 6 episodes).');
     assert.equal(r.findings.length, 0);
     assert.equal(r.quality, '');
     assert.match(r.measured[0], /after a pause of 27 hours\. That was stored just after the incident opened, so the counts do not include it$/);
     const few = mi.report(base({ state: 'not-enough-history', episodes: 9, normal: 12 }), ctx);
     assert.match(few.lead, /12 of the 30 normal moments it needs\.$/);
-    assert.doesNotMatch(few.lead, /incidents of this kind it needs/);
+    assert.doesNotMatch(few.lead, /episodes of this kind it needs|count as one episode/);
+});
+
+test('the grouping of incidents into episodes is explained with the server gap, and only counts both when they differ', () => {
+    const same = mi.report(base({ state: 'not-enough-history', episodes: 5, incidents: 5, groupMinutes: 45, normal: 3105 }), ctx);
+    assert.equal(same.lead, 'Not enough history yet to compare this incident with earlier ones: 5 of the 8 episodes of this kind it needs' +
+        ' (incidents of this kind within 45 minutes of each other count as one episode).');
+    const old = mi.report(base({ state: 'not-enough-history', episodes: 5, incidents: undefined, groupMinutes: undefined, normal: 3105 }), ctx);
+    assert.match(old.lead, /\(incidents of this kind within 30 minutes of each other count as one episode\)\.$/, 'an older server answer without the new fields still reads right');
 });
 
 test('a finding missing at this incident speaks against it, with both halves and where to look next', () => {
@@ -58,15 +67,15 @@ test('a finding missing at this incident speaks against it, with both halves and
     assert.equal(r.findings.length, 1);
     const f = r.findings[0];
     assert.equal(f.title, 'wake text');
-    assert.equal(f.text, 'Seen more often before incidents of this kind than at normal moments: 11 of 18 incidents (61%), 7 not recorded, against 88 of 2747 normal moments (3%).');
-    assert.match(f.halves, /^Older part of the history: 9 of 13 incidents \(69%\), 4 not recorded, .* Newer part: 2 of 5 incidents \(40%\)/);
+    assert.equal(f.text, 'Seen more often before incidents of this kind than at normal moments: 11 of 18 episodes (61%), 7 not recorded, against 88 of 2747 normal moments (3%).');
+    assert.match(f.halves, /^Older part of the history: 9 of 13 episodes \(69%\), 4 not recorded, .* Newer part: 2 of 5 episodes \(40%\)/);
     assert.equal(f.here, 'no');
     assert.match(f.verdict, /does not explain this one/);
     assert.equal(f.look, mi.LOOK.wake);
     assert.match(r.lead, /^1 condition came before incidents of this kind more often .* At this incident it was not there/);
     assert.match(f.halves, /Newer part: .*\. The pattern also shows inside every part of the day with enough history to check\.$/);
     assert.match(r.quality, /less than 1 time in 180\.$/);
-    assert.match(r.quality, /^Based on 25 incidents of this kind and 2747 normal moments from D-30 to D0, split into an older part before D-10/);
+    assert.match(r.quality, /^Based on 25 episodes of this kind \(incidents of this kind within 30 minutes of each other count as one episode, so 31 incidents made 25 episodes\) and 2747 normal moments from D-30 to D0, split into an older part before D-10/);
 });
 
 test('a finding that was there fits the pattern; one less often is worded so; one not recorded cannot be checked', () => {
@@ -101,7 +110,7 @@ test('a time of day that passed is a single context line, not a condition to fix
     const r = mi.report(base({ state: 'findings', factors: [noon] }), ctx);
     assert.equal(r.findings.length, 0);
     assert.equal(r.context.length, 1);
-    assert.match(r.context[0], /^Incidents of this kind came more often between noon and 6 pm: 11 of 18/);
+    assert.match(r.context[0], /^Episodes of this kind came more often between noon and 6 pm: 11 of 18 episodes/);
 });
 
 test('the measured details name the reading behind each condition', () => {
@@ -172,7 +181,7 @@ test('a time of day check that could not be made says so, and never reads as pas
     assert.doesNotMatch(JSON.stringify(r), /standing/, 'a check that never ran is not reported as passed');
     assert.deepEqual(r.findings, []);
     assert.deepEqual(r.preliminary.map((p) => p.key), ['wake']);
-    assert.match(r.preliminary[0].missing, /^No part of the day had enough incidents and normal moments to check whether it only follows the time of day\./);
+    assert.match(r.preliminary[0].missing, /^No part of the day had enough episodes and normal moments to check whether it only follows the time of day\./);
     assert.match(r.lead, /1 condition looks like a pattern, but the evidence is still preliminary\./);
     assert.ok(!r.tested.some((t) => t.text === wake.text), 'a preliminary condition is not listed again with the tested ones');
 });
@@ -195,7 +204,7 @@ test('a time of day that passes is shown as context, never as a pattern', () => 
     const r = mi.report(inv, ctxAt(inv));
     assert.deepEqual(r.findings.map((f) => f.key), ['wake']);
     assert.equal(r.context.length, 1);
-    assert.match(r.context[0], /^Incidents of this kind came more often between noon and 6 pm: 24 of 24 incidents \(100%\)/);
+    assert.match(r.context[0], /^Episodes of this kind came more often between noon and 6 pm: 24 of 24 episodes \(100%\)/);
 });
 
 test('a condition that only follows the time of day gives the parts it was checked in, and the lead counts the conditions only', () => {
@@ -275,7 +284,7 @@ test('a preliminary condition says what is still missing, and never shows as a p
     const r = mi.report(base({ state: 'no-cause-found', factors: [thin, factor('cpu', { grade: 'insufficient', gradeWhy: 'no-relationship' })] }), ctx);
     assert.deepEqual(r.findings, []);
     assert.equal(r.preliminary.length, 1);
-    assert.equal(r.preliminary[0].missing, 'The newer part of the history has only 2 incidents with a recorded value (it needs 4) and 20 normal moments with a recorded value (it needs 30), so it cannot yet show whether the difference holds. More incidents of this kind will settle it.');
+    assert.equal(r.preliminary[0].missing, 'The newer part of the history has only 2 episodes with a recorded value (it needs 4) and 20 normal moments with a recorded value (it needs 30), so it cannot yet show whether the difference holds. More incidents of this kind will settle it.');
     assert.equal(r.lead, 'No pattern found in the history: none of the 2 conditions checked passed every check. 1 condition looks like a pattern, but the evidence is still preliminary.');
     assert.deepEqual(r.tested.map((t) => t.text), ['cpu text'], 'the preliminary one is not repeated with the tested ones');
 });

@@ -259,7 +259,7 @@ test('the stores hand the advisor earlier examples nobody marked wrong and the n
 // recorded) and one that only passed
 const part = (yes, no, unknown = 0) => ({ yes, no, unknown });
 const REPORT = {
-    state: 'findings', episodes: 25, normal: 2747, need: { episodes: 8, normal: 30 }, tests: 9,
+    state: 'findings', episodes: 25, incidents: 31, groupMinutes: 30, normal: 2747, need: { episodes: 8, normal: 30 }, tests: 9,
     control: { repeats: 20, seed: 1, ran: 20, runsWithAPass: 1, trusted: true },
     factors: [
         { key: 'wake', text: 'The PC had just woken up', finding: true, pass: true, more: true, here: true, all: { incidents: part(11, 7, 7), normal: part(88, 2659) },
@@ -278,12 +278,13 @@ test('the history check keeps only the patterns seen more often that were there 
     assert.equal(advisor.historyOf({ state: 'skipped', reason: 'database-slow' }), null, 'a history left unread gives the model nothing');
     const h = advisor.historyOf(REPORT);
     assert.equal(h.checked, 'findings');
-    assert.deepEqual([h.incidentsOfThisKind, h.normalMoments], [25, 2747]);
+    assert.deepEqual([h.episodesOfThisKind, h.incidentsInThem, h.normalMoments], [25, 31, 2747], 'the counts are named per grouped episode');
+    assert.equal(h.episodeMeans, 'incidents of this kind within 30 minutes of each other count as one episode');
     assert.deepEqual(h.patterns, [{
         key: 'wake', condition: 'The PC had just woken up', direction: 'more often before incidents',
-        beforeIncidents: '11 of 18', atNormalMoments: '88 of 2747',
-        olderPart: { beforeIncidents: '7 of 12', atNormalMoments: '60 of 1860' },
-        newerPart: { beforeIncidents: '4 of 6', atNormalMoments: '28 of 887' },
+        beforeEpisodes: '11 of 18', atNormalMoments: '88 of 2747',
+        olderPart: { beforeEpisodes: '7 of 12', atNormalMoments: '60 of 1860' },
+        newerPart: { beforeEpisodes: '4 of 6', atNormalMoments: '28 of 887' },
         chance: 0.000012, timeOfDayCheck: 'holds'
     }],
         'the unknown ones left out of the counts; missing here, less often (there or not) and not recorded are no cause');
@@ -292,7 +293,7 @@ test('the history check keeps only the patterns seen more often that were there 
     assert.deepEqual(h.control, { shuffledRuns: 20, runsThatFoundAPattern: 1, trusted: true });
     // a report without the checks still gives a readable pattern
     const bare = advisor.historyOf({ state: 'findings', factors: [{ key: 'wake', text: 'Woke', finding: true, more: true, here: true, all: { incidents: part(3, 1), normal: part(1, 9) } }] });
-    assert.deepEqual([bare.patterns[0].olderPart, bare.patterns[0].chance, bare.patterns[0].timeOfDayCheck], [{ beforeIncidents: 'not counted', atNormalMoments: 'not counted' }, null, 'not-checked']);
+    assert.deepEqual([bare.patterns[0].olderPart, bare.patterns[0].chance, bare.patterns[0].timeOfDayCheck], [{ beforeEpisodes: 'not counted', atNormalMoments: 'not counted' }, null, 'not-checked']);
     assert.equal(bare.control, undefined);
     assert.equal(bare.conditionsCompared, undefined);
     // a control that failed or could not be made sends no pattern, even from a report that still marks one as found
@@ -303,7 +304,7 @@ test('the history check keeps only the patterns seen more often that were there 
     }
     const thin =advisor.historyOf({ state: 'not-enough-history', episodes: 3, normal: 40, need: { episodes: 8, normal: 30 } });
     assert.equal(thin.patterns, undefined);
-    assert.match(thin.note, /needs 8 incidents and 30 normal moments/);
+    assert.match(thin.note, /needs 8 episodes and 30 normal moments/);
     assert.deepEqual(advisor.historyOf({ state: 'no-cause-found', episodes: 20, normal: 900, factors: [] }).patterns, []);
 });
 
@@ -317,6 +318,7 @@ test('the prompt carries the history and the rules that keep a pattern from bein
     assert.ok(!withIt.user.includes('CPU was busy') && !withIt.user.includes('Every tablet'), 'a condition that is no cause never reaches the model');
     assert.match(withIt.system, /does not prove that the condition causes/);
     assert.match(withIt.system, /Never name any other condition from the history as a cause/);
+    assert.match(withIt.system, /The counts are per episode, not per incident/);
     assert.equal(JSON.parse(withIt.user).history.patterns[0].timeOfDayCheck, 'holds');
     assert.match(withIt.system, /never to add a cause/);
 });
@@ -325,7 +327,7 @@ test('rule-based advice puts only the patterns that were there first, with both 
     const base = advisor.ruleAdvice({ detector: 'services', kind: 'slow', subject: 'database' });
     const advice = advisor.withHistory(base, advisor.historyOf(REPORT));
     assert.equal(advice.causes.length, 3);
-    assert.match(advice.causes[0].cause, /^The PC had just woken up: seen more often before incidents like this \(11 of 18 incidents, against 88 of 2747 normal moments\)\. A pattern, not proof$/);
+    assert.match(advice.causes[0].cause, /^The PC had just woken up: seen more often before incidents like this \(11 of 18 episodes, against 88 of 2747 normal moments\)\. A pattern, not proof$/);
     assert.equal(advice.causes[0].likelihood, 'medium');
     assert.ok(!advice.causes.some((c) => /Memory was above|CPU was busy|Every tablet|Disk use/.test(c.cause)), 'missing, less often or not recorded is not a cause');
     assert.deepEqual(advice.causes.slice(1), base.causes.slice(0, 2));
@@ -334,7 +336,7 @@ test('rule-based advice puts only the patterns that were there first, with both 
     assert.equal(advisor.withHistory(base, advisor.historyOf({ state: 'no-cause-found', factors: [] })), base);
     const long = advisor.withHistory(base, advisor.historyOf({ state: 'findings', factors: [{ ...REPORT.factors[0], text: 'x'.repeat(300) }] }));
     assert.ok(long.causes[0].cause.length <= 200, 'within the cause size');
-    assert.match(long.causes[0].cause, /^x+: seen more often before incidents like this \(11 of 18 incidents, against 88 of 2747 normal moments\)\. A pattern, not proof$/, 'a long condition is cut, never the counts');
+    assert.match(long.causes[0].cause, /^x+: seen more often before incidents like this \(11 of 18 episodes, against 88 of 2747 normal moments\)\. A pattern, not proof$/, 'a long condition is cut, never the counts');
 });
 
 test('the model cannot raise a cause the history did not find to "most likely"', async () => {

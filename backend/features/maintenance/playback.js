@@ -8,6 +8,7 @@
 // <Jun Kai start>
 const db = () => require('../../core/db');
 const { isTest } = require('../aiops/fixes');
+const { actualEpisodes } = require('../aiops/episodes');
 const twinFeed = require('../trace/twinFeed');
 
 const MIN = 60000;
@@ -99,18 +100,10 @@ function withReasons(steps, detail) {
 // from its opened, reopened and resolved events. A reopened incident keeps its first opening time and only its last
 // closing time on the incidents row, so without these the playback shows it open through the hours it was resolved.
 // An episode still open on the events but closed on the row ends at the row's closing time. null when the events
-// give no episode (the page then uses the row's opening and closing times).
+// give no episode (the page then uses the row's opening and closing times). The rule is episodes.actualEpisodes, the
+// same one the reliability figures and the impact count use.
 function spansOf(events, closedAt) {
-    const out = [];
-    let start = null;
-    for (const e of events || []) {
-        if (!e || !Number.isFinite(e.t)) continue;
-        if (e.type === 'resolved') {
-            if (start !== null) out.push([start, e.t]);
-            start = null;
-        } else if (start === null) start = e.t;
-    }
-    if (start !== null) out.push([start, Number.isFinite(closedAt) && closedAt >= start ? closedAt : null]);
+    const out = actualEpisodes(events, Number.isFinite(closedAt) ? closedAt : null).map((ep) => [ep.start, ep.end]);
     return out.length ? out : null;
 }
 
@@ -118,14 +111,14 @@ function spansOf(events, closedAt) {
 // incident read may have lost some of its events, so it gets none and falls back to its row's times
 async function episodeEvents(ids) {
     if (!ids.length) return { byId: new Map(), capped: false };
-    const rows = await all("SELECT incident_id, UNIX_TIMESTAMP(at) * 1000 AS t, type FROM incident_events WHERE incident_id IN (?) AND type IN ('opened', 'reopened', 'resolved') ORDER BY incident_id, at, id LIMIT ?", [ids, MAX_EPISODE_EVENTS]);
+    const rows = await all("SELECT id, incident_id, UNIX_TIMESTAMP(at) * 1000 AS t, type FROM incident_events WHERE incident_id IN (?) AND type IN ('opened', 'reopened', 'resolved') ORDER BY incident_id, at, id LIMIT ?", [ids, MAX_EPISODE_EVENTS]);
     const capped = rows.length >= MAX_EPISODE_EVENTS;
     const cut = capped && rows.length ? rows[rows.length - 1].incident_id : null;
     const byId = new Map();
     rows.forEach((r) => {
         if (r.incident_id === cut) return;
         if (!byId.has(r.incident_id)) byId.set(r.incident_id, []);
-        byId.get(r.incident_id).push({ t: ms(r.t), type: r.type });
+        byId.get(r.incident_id).push({ id: Number(r.id), t: ms(r.t), type: r.type });
     });
     return { byId, capped };
 }

@@ -19,14 +19,17 @@ const maintenanceInvestigation = (() => {
     const pct = (yes, n) => (n ? Math.round((100 * yes) / n) + '%' : '');
     const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
-    // "11 of 18 incidents (61%)", with the ones that were not recorded counted apart
+    // "11 of 18 episodes (61%)", with the ones that were not recorded counted apart
     function share(c, one, many) {
         const n = (Number(c.yes) || 0) + (Number(c.no) || 0);
         const k = Number(c.unknown) || 0;
         const base = n ? c.yes + ' of ' + plural(n, one, many) + ' (' + pct(c.yes, n) + ')' : 'no ' + (many || one + 's') + ' recorded';
         return base + (k ? ', ' + k + ' not recorded' : '');
     }
-    const counts = (part) => share(part.incidents, 'incident') + ', against ' + share(part.normal, 'normal moment');
+    // the server counts grouped episodes, not incident rows (evidence.js episodesOf), so the page names them that way
+    const counts = (part) => share(part.incidents, 'episode') + ', against ' + share(part.normal, 'normal moment');
+    const grouping = (inv) => 'incidents of this kind within ' + (Number(inv.groupMinutes) || 30) + ' minutes of each other count as one episode' +
+        (Number.isFinite(inv.incidents) && inv.incidents !== inv.episodes ? ', so ' + plural(inv.incidents, 'incident') + ' made ' + plural(inv.episodes, 'episode') : '');
     const often = (f) => (f.more === false ? 'less often' : 'more often');
     const lower = (t) => String(t || '').charAt(0).toLowerCase() + String(t || '').slice(1);
     // the parts of the day the time of day check could use, and how many of them still showed the difference
@@ -35,7 +38,7 @@ const maintenanceInvestigation = (() => {
     // what the time of day check did for one condition that passed: held, could not be made, or (timeOnly) took it away
     function timeCheck(f) {
         const result = f.guard && f.guard.result;
-        if (result === 'not-checked') return 'The time of day check could not be made: no part of the day had enough incidents and normal moments.';
+        if (result === 'not-checked') return 'The time of day check could not be made: no part of the day had enough episodes and normal moments.';
         if (result !== 'holds') return '';
         const m = usableParts(f).length;
         if (!m) return 'The pattern also shows inside every part of the day with enough history to check.';
@@ -95,11 +98,11 @@ const maintenanceInvestigation = (() => {
             const n = (Number(f.newer && f.newer.incidents && f.newer.incidents.yes) || 0) + (Number(f.newer && f.newer.incidents && f.newer.incidents.no) || 0);
             const m = (Number(f.newer && f.newer.normal && f.newer.normal.yes) || 0) + (Number(f.newer && f.newer.normal && f.newer.normal.no) || 0);
             const short = [];
-            if (n < 4) short.push(plural(n, 'incident') + ' with a recorded value (it needs 4)');
+            if (n < 4) short.push(plural(n, 'episode') + ' with a recorded value (it needs 4)');
             if (m < 30) short.push(plural(m, 'normal moment') + ' with a recorded value (it needs 30)');
             return 'The newer part of the history has only ' + (short.join(' and ') || 'too few counts') + ', so it cannot yet show whether the difference holds. More incidents of this kind will settle it.';
         }
-        if (why === 'time-not-checked') return 'No part of the day had enough incidents and normal moments to check whether it only follows the time of day. More incidents of this kind will let that check run.';
+        if (why === 'time-not-checked') return 'No part of the day had enough episodes and normal moments to check whether it only follows the time of day. More incidents of this kind will let that check run.';
         if (why === 'control') return 'The control found patterns on random moments too often, so this one is not trusted. It is counted again each time the history is read.';
         if (why === 'control-not-made') return 'The control could not be made, so this one is not trusted yet.';
         return '';
@@ -130,9 +133,10 @@ const maintenanceInvestigation = (() => {
         const need = inv.need || { episodes: 8, normal: 30 };
         if (inv.state === 'not-enough-history') {
             const parts = [];
-            if (inv.episodes < need.episodes) parts.push(inv.episodes + ' of the ' + need.episodes + ' incidents of this kind it needs');
+            const few = inv.episodes < need.episodes;
+            if (few) parts.push(inv.episodes + ' of the ' + need.episodes + ' episodes of this kind it needs');
             if (inv.normal < need.normal) parts.push(inv.normal + ' of the ' + need.normal + ' normal moments it needs');
-            out.lead = 'Not enough history yet to compare this incident with earlier ones: ' + (parts.join(' and ') || 'too few incidents of this kind') + '.';
+            out.lead = 'Not enough history yet to compare this incident with earlier ones: ' + (parts.join(' and ') || 'too few incidents of this kind') + (few ? ' (' + grouping(inv) + ')' : '') + '.';
             return out;
         }
         const factors = Array.isArray(inv.factors) ? inv.factors : [];
@@ -143,7 +147,7 @@ const maintenanceInvestigation = (() => {
         const parts = factors.filter((x) => x.time && x.pass);
         const moreParts = parts.filter((x) => x.more !== false);
         for (const f of moreParts.length ? moreParts : parts) {
-            out.context.push('Incidents of this kind came ' + often(f) + ' ' + lower(f.text).replace(/^it was /, '') + ': ' + counts(f.all) + '.');
+            out.context.push('Episodes of this kind came ' + often(f) + ' ' + lower(f.text).replace(/^it was /, '') + ': ' + counts(f.all) + '.');
         }
         for (const f of found) {
             out.findings.push({
@@ -205,7 +209,7 @@ const maintenanceInvestigation = (() => {
         const times = factors.filter((f) => f.time && f.tested).length;
         // each condition says itself whether the time of day check held or could not be made (timeCheck)
         const removed = factors.filter((f) => f.pass && f.guard && f.guard.result === 'follows-time').length;
-        out.quality = 'Based on ' + plural(inv.episodes, 'incident') + ' of this kind and ' + plural(inv.normal, 'normal moment') + ' from ' + day(inv.from) + ' to ' + day(inv.to) +
+        out.quality = 'Based on ' + plural(inv.episodes, 'episode') + ' of this kind (' + grouping(inv) + ') and ' + plural(inv.normal, 'normal moment') + ' from ' + day(inv.from) + ' to ' + day(inv.to) +
             (inv.splitAt ? ', split into an older part before ' + day(inv.splitAt) + ' and a newer part after it' : '') + '. ' +
             (tests ? plural(tests, 'check was', 'checks were') + ' made (' + plural(checked.length, 'condition') + (times ? ' and ' + plural(times, 'part') + ' of the day' : '') + '), so a pattern only counts when a difference that big would come by chance less than 1 time in ' + Math.round(tests / 0.05) + '. ' : '') +
             (removed ? 'The time of day check took away ' + plural(removed, 'pattern') + ' that only followed the time of day. ' : '') +

@@ -51,6 +51,7 @@
 // <Jun Kai start>
 const settings = require('./settings');
 const { isTest } = require('./fixes');
+const { actualEpisodes } = require('./episodes');
 
 // loaded on first use, so the unit tests of the rules do not open a database pool
 const db = () => require('../../core/db');
@@ -195,24 +196,20 @@ function evidenceStart(evidence) {
     return ms(e.since) ?? ms(e.firstSeen);
 }
 
-// incident + its events -> episodes [{ eventId, openedAt, resolvedAt, past, falseAlarm, startedAt }]. savedStarts:
-// Map of event id -> the start stored for that episode, kept when the evidence no longer names it (after a reopen)
+const detailOf = (event) => (event && event.detail && typeof event.detail === 'object' ? event.detail : {});
+
+// incident + its events -> episodes [{ eventId, openedAt, resolvedAt, past, falseAlarm, startedAt }]. The stretches
+// come from episodes.actualEpisodes, the one rule every part of the admin screen uses. No closing time is given, so an
+// episode with no resolved event stays open (resolvedAt null) and is not measured. savedStarts: Map of event id -> the
+// start stored for that episode, kept when the evidence no longer names it (after a reopen)
 function episodesOf(incident, events, savedStarts = new Map()) {
-    const list = (events || []).filter((e) => ms(e.at) !== null).sort((a, b) => ms(a.at) - ms(b.at) || Number(a.id) - Number(b.id));
-    const out = [];
-    let open = null;
-    for (const e of list) {
-        const detail = e.detail && typeof e.detail === 'object' ? e.detail : {};
-        if (e.type === 'opened' || e.type === 'reopened') {
-            open = { eventId: Number(e.id), openedAt: ms(e.at), resolvedAt: null, past: detail.past === true, falseAlarm: false, startedAt: null, reason: null };
-            out.push(open);
-        } else if (e.type === 'resolved' && open && open.resolvedAt === null) {
-            open.resolvedAt = ms(e.at);
-            open.falseAlarm = detail.reason === 'false-alarm';
-            open.reason = typeof detail.reason === 'string' ? detail.reason : null;
-            open = null;
-        }
-    }
+    const out = actualEpisodes(events).map((ep) => {
+        const reason = ep.endEvent ? detailOf(ep.endEvent).reason : null;
+        return {
+            eventId: Number(ep.startEvent.id), openedAt: ep.start, resolvedAt: ep.endEvent ? ep.end : null, past: detailOf(ep.startEvent).past === true,
+            falseAlarm: reason === 'false-alarm', startedAt: null, reason: typeof reason === 'string' ? reason : null
+        };
+    });
     const last = out[out.length - 1];
     // the verdict belongs to the episode it was given in: a false alarm is never reopened, so that is the last one
     if (last && incident && incident.verdict === 'false-alarm') last.falseAlarm = true;

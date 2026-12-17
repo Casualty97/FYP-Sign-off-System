@@ -8,6 +8,7 @@
 // would have come: a quiet stretch and a broken one both save nothing, so a "missed visitors" number would be a guess.
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
+const { latestStart } = require('../aiops/episodes');
 
 const MIN = 60000;
 // a snapshot is taken every health round (healthEverySeconds, 300 s by default, snapshots.js); one holds for two rounds
@@ -39,7 +40,7 @@ const savedRow = (r) => r.outcome === 'saved' || r.outcome === 'saved_late' || (
 
 // The stretch the receipt covers. open: the incident has no end yet. cut: longer than a day, so only its first day
 // is counted. afterTo: the end of the hour after the incident, or now when that hour has not passed. episodeAt: when
-// the current episode began (episodeStart), used when it lies inside the incident's own times; reopened: it was used.
+// the current episode began (episodes.latestStart), used when it lies inside the incident's own times; reopened: it was used.
 function windowOf(incident, now = Date.now(), episodeAt = null) {
     const opened = msOf(incident && incident.opened_at);
     if (opened === null) return null;
@@ -54,13 +55,8 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
     return { from, to, realTo, open, cut: realTo > to, afterTo, reopened };
 }
 
-// A reopen keeps the incident's first opened_at (aiops/incidents.js reopenIncident), so the current episode starts at
-// its last opened or reopened event, the same way the fault email finds it (aiops/faultMail.js episodeStart)
-function episodeStart(events) {
-    let at = null;
-    for (const event of events || []) if (event.type === 'opened' || event.type === 'reopened') at = event.at;
-    return at;
-}
+// A reopen keeps the incident's first opened_at (aiops/incidents.js reopenIncident), so the current episode starts
+// where episodes.latestStart puts it, the same way the fault email and the playback find it.
 
 // The submissions received in the stretch: how many were saved (late: of those, how many ended over a minute after the
 // visitor's screen left), stopped by the daily limit, failed (an error, or the screen left before the save went
@@ -285,7 +281,7 @@ const snapEveryOf = () => {
 async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, snapEvery = snapEveryOf, now = Date.now(), timing } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
-        const win = windowOf(incident, now, incident.id ? episodeStart(await events(incident.id)) : null);
+        const win = windowOf(incident, now, incident.id ? latestStart(await events(incident.id)) : null);
         // one read covers the incident and the hour after it; an incident cut at a day reads its last hour apart, so
         // the read's row caps can never hide the visitors after it
         const [data, recordedFrom] = await Promise.all([load(win.from, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);

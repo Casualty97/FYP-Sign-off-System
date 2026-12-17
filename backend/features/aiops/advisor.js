@@ -57,10 +57,14 @@ function evidenceOf(incident) {
 function historyOf(report) {
     // skipped: the history was not read (the database was slow, investigation.js), so the model gets no history part
     if (!report || typeof report !== 'object' || !report.state || report.state === 'skipped') return null;
-    const out ={ checked: report.state, incidentsOfThisKind: report.episodes, normalMoments: report.normal };
+    // the counts are per grouped episode, not per incident (evidence.js episodesOf), and the model is told so
+    const out = {
+        checked: report.state, episodesOfThisKind: report.episodes, incidentsInThem: report.incidents,
+        episodeMeans: `incidents of this kind within ${Number(report.groupMinutes) || 30} minutes of each other count as one episode`, normalMoments: report.normal
+    };
     if (report.state === 'not-enough-history') {
         const need = report.need || {};
-        return { ...out, note: `Too little history to look for patterns yet (it needs ${need.episodes} incidents and ${need.normal} normal moments).` };
+        return { ...out, note: `Too little history to look for patterns yet (it needs ${need.episodes} episodes and ${need.normal} normal moments).` };
     }
     const share = (part) => (part ? `${part.yes} of ${part.yes + part.no}` : 'not counted');
     // only a condition seen more often before these incidents that was there at this one too may be a possible cause.
@@ -72,12 +76,12 @@ function historyOf(report) {
     const distrusted = Boolean(c) && c.trusted !== true;
     const fits = distrusted ? [] : found.filter((f) => f.more !== false && f.here === true);
     // the checks behind each pattern go along too, so the model can tell a strong pattern from a weak one
-    const partOf = (p) => ({ beforeIncidents: share(p && p.incidents), atNormalMoments: share(p && p.normal) });
+    const partOf = (p) => ({ beforeEpisodes: share(p && p.incidents), atNormalMoments: share(p && p.normal) });
     out.patterns = fits.slice(0, MAX.causes).map((f) => ({
         key: f.key,
         condition: cut(f.text, MAX.text),
         direction: 'more often before incidents',
-        beforeIncidents: share(f.all && f.all.incidents),
+        beforeEpisodes: share(f.all && f.all.incidents),
         atNormalMoments: share(f.all && f.all.normal),
         olderPart: partOf(f.older),
         newerPart: partOf(f.newer),
@@ -95,8 +99,9 @@ const HISTORY_RULES = [
     'history: what the recorded history shows about incidents of this kind. It was counted, not guessed. Each entry in',
     'history.patterns is a condition that came before these incidents more often than at normal moments, in both the older',
     'and the newer part of the history, and that was there at this incident too. It does not prove that the condition causes',
-    'the incident. You may give it as a possible cause, with its two counts (for example "seen before 11 of 18 incidents,',
-    'against 88 of 2747 normal moments"). Never name any other condition from the history as a cause. When checked is not',
+    'the incident. You may give it as a possible cause, with its two counts (for example "seen before 11 of 18 episodes,',
+    'against 88 of 2747 normal moments"). The counts are per episode, not per incident: history.episodeMeans says which',
+    'incidents count as one episode. Never name any other condition from the history as a cause. When checked is not',
     '"findings" or history.patterns is empty, do not claim the history shows a cause.',
     'Each pattern also carries its checks: olderPart and newerPart are the same two counts in each half of the history,',
     'chance is how likely a split this uneven is by luck (smaller is stronger; it already passed a limit made stricter for',
@@ -201,7 +206,7 @@ function withHistory(advice, history) {
     if (!fits.length) return advice;
     // the condition is cut, never the counts or "a pattern, not proof"
     const causes = fits.map((p) => {
-        const tail = `: seen more often before incidents like this (${p.beforeIncidents} incidents, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
+        const tail = `: seen more often before incidents like this (${p.beforeEpisodes} episodes, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
         return { cause: cut(p.condition, Math.max(20, MAX.cause - tail.length)) + tail, likelihood: 'medium' };
     });
     return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
