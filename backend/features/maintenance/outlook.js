@@ -141,7 +141,7 @@ function lineAt(points, fit, t) {
 }
 
 // rows -> evidence per Singapore hour of the day: for every full past hour of the past EVIDENCE_DAYS with a known open
-// state, watched for at least 45 minutes and nothing down, the sign offs in it. Answers 24 lists of counts. Shared by
+// state, watched for at least 45 minutes, every round's result known and nothing down, the sign offs in it. Answers 24 lists of counts. Shared by
 // the visitors outlook and the quiet window ranking (windows.js), so both count the same hours
 function evidenceByHour({ times, rounds, snaps, now }) {
     const byHour = Array.from({ length: 24 }, () => []);
@@ -168,7 +168,8 @@ function evidenceByHour({ times, rounds, snaps, now }) {
             const part = Math.min(s.to, to) - Math.max(s.from, from);
             if (part <= 0) continue;
             if (s.down) down += part;
-            if (s.open === true) open += part;
+            // a round with no known result (reliability.roundsOf) leaves the hour out, like a closed or unknown open state
+            if (s.open === true && s.known !== false) open += part;
             else other += part;
         }
         if (down === 0 && other === 0 && open >= WATCHED_MIN_MS) byHour[sgHour(from)].push(counts.get(from / HOUR_MS) || 0);
