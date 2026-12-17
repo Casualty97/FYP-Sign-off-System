@@ -13,6 +13,7 @@ const outlook = require('./outlook');
 const incidentFile = require('./incidentFile');
 const investigation = require('./investigation');
 const impact = require('./impact');
+const serverDiagnosis = require('./serverDiagnosis');
 const playback = require('./playback');
 const resources = require('./resources');
 // the newest kiosk server check and the opening hours: the page names a kiosk server that does not answer even when no
@@ -151,7 +152,10 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
         const file = await incidentFile.fileFor(incident.opened_at, engine.logs(hours));
         // which recorded conditions came before incidents of this kind more often than at normal moments (null when it cannot be read)
         // what visitors met while it was open and the first proof it worked again (null when it cannot be read)
-        [file.investigation, file.impact] = await Promise.all([investigation.forIncident(incident), impact.forIncident(incident)]);
+        // what the readings from inside the admin and kiosk servers say about this incident (serverDiagnosis.js)
+        [file.investigation, file.impact, file.servers] = await Promise.all([
+            investigation.forIncident(incident), impact.forIncident(incident), serverDiagnosis.forIncident(incident)
+        ]);
         res.json({ success: true, file });
     } catch (error) {
         console.error('[maintenance] incident file failed:', error.message);

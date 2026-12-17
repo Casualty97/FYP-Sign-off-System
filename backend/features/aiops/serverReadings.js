@@ -1,0 +1,181 @@
+// Owner: Role 3, Jun Kai.
+// Readings from inside the two kiosk server processes (the admin server and the kiosk server), so the incident file can
+// say whether a server itself was part of a problem. Only Node's own documented interfaces are read: process.cpuUsage,
+// process.memoryUsage, v8.getHeapStatistics, perf_hooks.monitorEventLoopDelay and the database pools' 'enqueue' event
+// (a request found every connection in use and had to wait). Nothing here sends a query, so a struggling database is
+// never asked anything. Every 30 s each server adds one line to backend/data/server-readings/<server>-<UTC day>.jsonl;
+// a server deletes its own files older than 3 days. Started by backend/server.js and backend/kioskServer.js only.
+// mysql2 has no event for a waiting request that gets its connection, so the pool part is how many requests had to wait
+// in those 30 s, not how many are waiting now.
+// <Jun Kai start>
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const v8 = require('v8');
+const { monitorEventLoopDelay } = require('perf_hooks');
+
+const EVERY_MS = 30 * 1000;
+const KEEP_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PRUNE_EVERY_MS = 60 * 60 * 1000;
+const DIR = path.join(__dirname, '..', '..', 'data', 'server-readings');
+const SERVERS = ['admin', 'kiosk'];
+const FILE_NAME = /^(admin|kiosk)-(\d{4}-\d{2}-\d{2})\.jsonl$/;
+
+const state = {
+    timer: null, server: null, dir: DIR, poolsOf: () => [], loop: null, lastCpu: null, lastAt: 0, started: null,
+    pools: [], watched: new WeakSet(), queued: {}, lastPrune: 0, lines: 0, lastError: null, warned: false
+};
+
+const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const fileOf = (dir, server, ms) => path.join(dir, `${server}-${dayOf(ms)}.jsonl`);
+const mb = (bytes) => (Number.isFinite(bytes) ? Math.round(bytes / 1048576) : null);
+const msOf = (ns) => (Number.isFinite(ns) ? Math.round(ns / 1e6) : null);
+
+// the database pools of this process (core/db.js pools()); a pool made later is watched from the next reading on
+function watchPools(pools) {
+    for (const [name, pool] of pools || []) {
+        if (!pool || typeof pool.on !== 'function' || state.watched.has(pool)) continue;
+        state.watched.add(pool);
+        state.pools.push([name, pool]);
+        pool.on('enqueue', () => { state.queued[name] = (state.queued[name] || 0) + 1; });
+    }
+}
+
+// one line from the numbers gathered since the line before; pure, so the unit tests give it made up numbers
+function lineOf({ now, wallMs, cpuMicros, mem, heapLimit, loopP99Ns, loopMaxNs, pcMem, cores, queued, limits, pid, started }) {
+    return {
+        at: new Date(now).toISOString(),
+        pid,
+        started,
+        cpu: wallMs > 0 && Number.isFinite(cpuMicros) ? Math.round(cpuMicros / 1000 / wallMs * 100) : null, // % of one core
+        rssMb: mb(mem && mem.rss),
+        heapMb: mb(mem && mem.heapUsed),
+        heapLimitMb: mb(heapLimit),
+        loopP99Ms: msOf(loopP99Ns),
+        loopMaxMs: msOf(loopMaxNs),
+        pcMemMb: mb(pcMem),
+        cores: Number.isFinite(cores) ? cores : null,
+        queued: { ...queued },
+        limits: { ...limits }
+    };
+}
+
+function note(err) {
+    state.lastError = err.message;
+    if (state.warned) return;
+    state.warned = true;
+    console.warn('[server readings] a reading could not be saved:', err.message);
+}
+
+// deletes this server's own files older than KEEP_DAYS; the other server cleans its own
+function prune(dir, server, now) {
+    const oldest = dayOf(now - KEEP_DAYS * DAY_MS);
+    fs.readdir(dir, (err, names) => {
+        if (err) return;
+        for (const name of names) {
+            const m = FILE_NAME.exec(name);
+            if (m && m[1] === server && m[2] < oldest) fs.unlink(path.join(dir, name), () => {});
+        }
+    });
+}
+
+function tick() {
+    const now = Date.now();
+    try { watchPools(state.poolsOf()); } catch { /* the pools already watched stay watched */ }
+    const cpu = process.cpuUsage();
+    const limits = {};
+    for (const [name, pool] of state.pools) {
+        const limit = pool.config && Number(pool.config.connectionLimit);
+        if (Number.isFinite(limit)) limits[name] = limit;
+    }
+    const line = lineOf({
+        now,
+        wallMs: now - state.lastAt,
+        cpuMicros: (cpu.user - state.lastCpu.user) + (cpu.system - state.lastCpu.system),
+        mem: process.memoryUsage(),
+        heapLimit: v8.getHeapStatistics().heap_size_limit,
+        loopP99Ns: state.loop.percentile(99),
+        loopMaxNs: state.loop.max,
+        pcMem: os.totalmem(),
+        cores: os.cpus().length,
+        queued: state.queued,
+        limits,
+        pid: process.pid,
+        started: state.started
+    });
+    state.loop.reset();
+    state.queued = {};
+    state.lastCpu = cpu;
+    state.lastAt = now;
+    const { dir, server } = state;
+    fs.mkdir(dir, { recursive: true }, (mkErr) => {
+        if (mkErr) return note(mkErr);
+        fs.appendFile(fileOf(dir, server, now), JSON.stringify(line) + '\n', (err) => {
+            if (err) return note(err);
+            state.lines += 1;
+            state.lastError = null;
+        });
+    });
+    if (now - state.lastPrune >= PRUNE_EVERY_MS) {
+        state.lastPrune = now;
+        prune(dir, server, now);
+    }
+}
+
+// server: 'admin' or 'kiosk'; pools: a function giving [name, pool] pairs. The timer never keeps the process alive.
+function start({ server, pools, dir = DIR } = {}) {
+    if (state.timer || !SERVERS.includes(server)) return false;
+    state.server = server;
+    state.dir = dir;
+    state.poolsOf = typeof pools === 'function' ? pools : () => [];
+    state.started = new Date(Math.round((Date.now() - process.uptime() * 1000) / 1000) * 1000).toISOString();
+    state.loop = monitorEventLoopDelay({ resolution: 20 });
+    state.loop.enable();
+    state.lastCpu = process.cpuUsage();
+    state.lastAt = Date.now();
+    state.timer = setInterval(tick, EVERY_MS);
+    state.timer.unref();
+    return true;
+}
+
+function stop() {
+    if (state.timer) clearInterval(state.timer);
+    if (state.loop) state.loop.disable();
+    state.timer = null;
+}
+
+function status() {
+    return { server: state.server, started: !!state.timer, lines: state.lines, lastError: state.lastError };
+}
+
+// both servers' lines from fromMs to toMs, oldest first. A missing file or a damaged line is skipped; a file that
+// exists but cannot be read gives null for that server, so the page says "could not be read", not "no readings".
+async function readWindow(fromMs, toMs, dir = DIR) {
+    const out = {};
+    for (const server of SERVERS) {
+        let lines = [];
+        for (let day = Date.parse(dayOf(fromMs)); day <= toMs && lines; day += DAY_MS) {
+            let text;
+            try {
+                text = await fs.promises.readFile(fileOf(dir, server, day), 'utf8');
+            } catch (err) {
+                if (err.code === 'ENOENT') continue;
+                lines = null;
+                break;
+            }
+            for (const raw of text.split('\n')) {
+                if (!raw.trim()) continue;
+                let r;
+                try { r = JSON.parse(raw); } catch { continue; }
+                const at = r && Date.parse(r.at);
+                if (Number.isFinite(at) && at >= fromMs && at <= toMs) lines.push(r);
+            }
+        }
+        out[server] = lines && lines.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    }
+    return out;
+}
+
+module.exports = { start, stop, status, readWindow, lineOf, watchPools, prune, tick, EVERY_MS, KEEP_DAYS, SERVERS, DIR, _state: state };
+// <Jun Kai end>
