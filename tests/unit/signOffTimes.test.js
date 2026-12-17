@@ -198,6 +198,46 @@ test('the incident file words every state without counting again', () => {
     assert.match(judged.lead, /\(1 sign off in this stretch\)/);
     assert.deepEqual(judged.causes.map((c) => c.tag), ['Ruled out', 'Not checked']);
     assert.match(words.timing({ state: 'judged', anySlow: false, causes: [] }, ctx).lead, /^No step of the sign offs was slower than usual\.$/);
+    // a usual middle time with a slow tail or a very long wait does not read as "nothing was slow"
+    const tail = words.timing({ state: 'judged', anySlow: false, anyTail: true, signOffs: 3, causes: [{ cause: 'save', claim: 's', verdict: 'not-widespread', because: 'b' }] }, ctx);
+    assert.match(tail.lead, /^No step was slower than usual in its middle time, but some sign offs took much longer than usual \(3 sign offs in this stretch\)\.$/);
+    assert.deepEqual(tail.causes.map((c) => c.tag), ['Not widespread']);
+});
+
+test('a delay in only some sign offs is not dropped when no middle time was slow (review finding c)', async () => {
+    // 6 queue waits of 2 ms and 4 of 1000 ms while the kiosk was down: the middle wait is usual (2 ms), the tail is not
+    const { out, used } = await run(INC, { journeys: rows(10, (i) => ({ line_ms: i < 4 ? 1000 : 2 })), health: [] });
+    assert.ok(out, 'the stretch must be judged, not dropped');
+    assert.equal(out.state, 'judged');
+    assert.equal(out.anySlow, false);
+    assert.equal(out.anyTail, true);
+    assert.equal(cause(out, 'queue').verdict, 'weakened');
+    assert.match(cause(out, 'queue').because, /4 of them took longer than the usual 9 in 10 time.*The longest took 1000 ms\./);
+    assert.equal(used.archives, 0, 'a queue tail does not read the archive runs');
+    // the same stretch with every sign off usual is still dropped: nothing to explain
+    assert.equal((await run(INC, { journeys: rows(10), health: [] })).out, null);
+});
+
+test('one very long wait in a short stretch is not ruled out (review finding d)', async () => {
+    // 3 sign offs, one save of 5000 ms: the count over is within chance, but the wait is far over the usual 90 ms
+    const data = { journeys: rows(3, (i) => ({ save_ms: i === 0 ? 5000 : 40 })), health: [] };
+    const db = await run(DB_SLOW, data);
+    assert.equal(cause(db.out, 'save').verdict, 'not-widespread');
+    assert.match(cause(db.out, 'save').because, /no widespread delay was shown here\. But one sign off took 5000 ms, at least 3 times the usual 9 in 10 time, so this cause may still explain that sign off\./);
+    // the same sign offs during another kind of incident are shown too, not dropped
+    const other = await run(INC, data);
+    assert.ok(other.out);
+    assert.equal(cause(other.out, 'save').verdict, 'not-widespread');
+    // a row limit makes ruled out into not checked, but a very long wait that was seen stays shown
+    const cut = await run(DB_SLOW, data, {}, { journeysCut: true });
+    assert.equal(cause(cut.out, 'save').verdict, 'not-widespread');
+    // a long gate wait reads the archive runs and says what they show
+    const gate = await run(INC, { journeys: rows(3, (i) => ({ gate_ms: i === 0 ? 900 : 3 })), health: [] }, { archives: [{ s: T0, f: T0 + 9 * MIN, status: 'done', delete_records: 1 }] });
+    assert.equal(gate.used.archives, 1);
+    assert.equal(cause(gate.out, 'gate').verdict, 'not-widespread');
+    assert.match(cause(gate.out, 'gate').because, /An archive run that deletes records was going from .* which fits sign offs held at the gate\./);
+    const unread = await run(INC, { journeys: rows(3, (i) => ({ gate_ms: i === 0 ? 900 : 3 })), health: [] }, { archivesFail: true });
+    assert.match(cause(unread.out, 'gate').because, /archive runs could not be read/);
 });
 
 test('a slow queue with saves that could not be judged never says the saves were usual', async () => {
@@ -224,10 +264,11 @@ test('a usual middle time with too many slow sign offs only weakens a cause', as
     const tail = await run(DB_SLOW, { journeys: rows(10, (i) => ({ save_ms: i < 4 ? 400 : 40 })), health: [] });
     assert.equal(cause(tail.out, 'save').verdict, 'weakened');
     assert.match(cause(tail.out, 'save').because, /4 of them took longer than the usual 9 in 10 time/);
-    // 1 of 10 over is what usual stretches give: still ruled out, and the count is shown
-    const one = await run(DB_SLOW, { journeys: rows(10, (i) => ({ save_ms: i < 1 ? 400 : 40 })), health: [] });
+    // 1 of 10 a little over is what usual stretches give: still ruled out, and the count and the longest are shown
+    // (150 ms is over the usual 90 ms but under 3 times it; a very long single wait is the next test)
+    const one = await run(DB_SLOW, { journeys: rows(10, (i) => ({ save_ms: i < 1 ? 150 : 40 })), health: [] });
     assert.equal(cause(one.out, 'save').verdict, 'ruled-out');
-    assert.match(cause(one.out, 'save').because, /1 of them took longer/);
+    assert.match(cause(one.out, 'save').because, /1 of them took longer.*within what usual stretches give\. The longest took 150 ms\./);
     const none = await run(DB_SLOW, { journeys: rows(10), health: [] });
     assert.equal(cause(none.out, 'save').verdict, 'ruled-out');
     assert.doesNotMatch(cause(none.out, 'save').because, /took longer/);
