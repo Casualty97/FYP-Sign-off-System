@@ -3,7 +3,7 @@
 // server keeps only its SHA-256 hash (backend/data/remember-tokens.json), never the password. While the token is valid
 // the server signs the admin back in by itself, also after the 30-minute session ran out or the server restarted.
 // The token ends after 24 hours, on Logout, or when the admin's password changes or the account is removed.
-// The pure parts are unit-tested in tests/unit/rememberMe.test.js.
+// The pure parts are unit-tested in tests/unit/rememberMe.test.js, the restored sign-in in rememberMeRestore.test.js.
 // <Jun Kai start>
 const crypto = require('crypto');
 const express = require('express');
@@ -99,7 +99,8 @@ function revoke(req, res) {
 }
 
 // Middleware on /api/admin: no session but a valid token -> a fresh session for that admin, if the account is still
-// active and its password unchanged; a bad or expired token is cleared
+// active and its password unchanged; a bad or expired token is cleared. While the database does not answer the token
+// signs nobody in and is kept
 function restore(req, res, next) {
     if (!req.session || req.session.user) return next();
     const token = readCookie(req.headers.cookie);
@@ -111,7 +112,10 @@ function restore(req, res, next) {
         return next();
     }
     db().all('SELECT id, username, role, password_hash FROM admin_users WHERE id = ? AND is_active = 1 AND is_deleted = 0', [record.userId], (err, rows) => {
-        const user = !err && rows && rows[0];
+        // the account could not be checked (the database did not answer): nobody is signed in, and the token and its
+        // cookie stay for a later request. Only an answer that shows no such account ends the token
+        if (err) return next();
+        const user = rows && rows[0];
         if (!user || passwordMark(user.password_hash) !== record.passwordMark) {
             save(records.filter((r) => r.hash !== record.hash));
             res.clearCookie(COOKIE, cookieOptions(req, undefined));
