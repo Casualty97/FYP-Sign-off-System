@@ -380,7 +380,7 @@ test('no sentence says there was no fault, gives a chance as a number, or ranks 
         assert.equal(text.includes('%'), false, text);
         assert.equal(/\d/.test(text.replace(/part 1|Part 1|30 minutes/g, '')), false, text);
         assert.equal(/likel|probab|chance|risk|odds|percent|confiden|most of|mainly|certainly|caused by|(is|was) the cause/i.test(text), false, text);
-        assert.equal(/[–—]/.test(text), false, text);
+        assert.equal([8211, 8212].some((code) => text.includes(String.fromCharCode(code))), false, text);
     }
     // wherever nothing was found, the sentence that says so also says what that does not mean
     for (const text of sentences) if (/show none of the causes/.test(text)) assert.match(text, /does not mean nothing was wrong|is not ruled out/, text);
