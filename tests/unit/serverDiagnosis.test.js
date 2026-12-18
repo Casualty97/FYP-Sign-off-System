@@ -912,4 +912,86 @@ test('a reading whose span cannot be true gives no figures, and a span even 40 m
     }, NOW);
     assert.equal(edge.complete, false);
 });
+
+// the reading at s seconds saved as several copies, each with its own figures
+const copies = (lines, s, ...figs) => lines.flatMap((l) => (Date.parse(l.at) === O + s * 1000 ? figs.map((f) => ({ ...l, ...f })) : [l]));
+const savedAgain = (result) => result.unknown.filter((u) => u.includes('saved again with different figures'));
+const BLOCK = { loopMaxMs: 1800, cpu: 0, cpuMs: 0 };
+
+test('a reading saved again with other figures proves no cause and rules none out, whichever copy comes first', () => {
+    const kiosk = series({ pid: 20 });
+    const cpu = { cpu: 400, cpuMs: 120000 };
+    const cases = [
+        [slowDb, 'blocked', BLOCK],
+        [slowDb, 'pool', { queued: { main: 3 } }],
+        [cpuSpike, 'cpuShare', cpu],
+        [cpuSpike, 'busy', cpu],
+        [memorySpike, 'memoryShare', { rssMb: 9000 }],
+        [memorySpike, 'heap', { heapMb: 3900 }]
+    ];
+    for (const [incident, key, fault] of cases) {
+        // saved once, these figures do show the cause
+        assert.equal(verdicts(diagnose(incident, { admin: copies(series(), 0, fault), kiosk }, NOW))[key], 'seen', key);
+        for (const figs of [[fault, {}], [{}, fault]]) {
+            // the other 24 readings are calm: they show nothing, and the time of the disputed one stays open
+            const result = diagnose(incident, { admin: copies(series(), 0, ...figs), kiosk }, NOW);
+            assert.deepEqual([causeOf(result, key).for, verdicts(result)[key], result.complete], [[], 'not seen in the readings kept', false], key);
+            assert.equal(savedAgain(result).length, 1, key);
+            // the disputed reading is the only one kept: then nothing is known, whichever copy was saved first
+            const only = diagnose(incident, { admin: copies(series({ from: 0, to: 0 }), 0, ...figs), kiosk: [] }, NOW);
+            assert.deepEqual([causeOf(only, key).for, verdicts(only)[key], only.complete], [[], 'not known', false], key);
+            assert.equal(savedAgain(only).length, 1, key);
+        }
+    }
+});
+
+test('three copies where two agree, and a copy saved outside the window, still leave one disputed reading', () => {
+    const kiosk = series({ pid: 20 });
+    const disputed = (result) => [causeOf(result, 'blocked').for, verdicts(result).blocked, savedAgain(result).length, /^1 of the admin server's readings was saved again/.test(savedAgain(result)[0])];
+    for (const figs of [[BLOCK, {}, BLOCK], [BLOCK, BLOCK, {}], [{}, BLOCK, BLOCK]]) {
+        assert.deepEqual(disputed(diagnose(slowDb, { admin: copies(series(), 0, ...figs), kiosk }, NOW)), [[], 'not seen in the readings kept', 1, true]);
+    }
+    // the window's last reading shows the block, and a calm copy of it was saved 40 s after the window
+    const calm = series();
+    const late = { ...calm[calm.length - 1], at: new Date(O + 160000).toISOString() };
+    assert.deepEqual(disputed(diagnose(slowDb, { admin: [...copies(calm, 120, BLOCK), late], kiosk }, NOW)), [[], 'not seen in the readings kept', 1, true]);
+    // a copy saved before the window, with the other copy inside it: the block is in neither copy's place, first or second
+    const early = { ...calm[1], at: new Date(O - 700000).toISOString() };
+    for (const [first, second] of [[early, { ...calm[1], ...BLOCK }], [{ ...early, ...BLOCK }, calm[1]]]) {
+        assert.deepEqual(disputed(diagnose(slowDb, { admin: [first, calm[0], second, ...calm.slice(2)], kiosk }, NOW)), [[], 'not seen in the readings kept', 1, true]);
+    }
+});
+
+test('a restart shown only by a reading saved again with other figures is not seen, and later readings still show it', () => {
+    const kiosk = series({ pid: 20 });
+    const fresh = (to) => series({ pid: 11, started: new Date(O - 290000).toISOString(), from: -270, to });
+    const twice = (lines) => copies(lines, -270, {}, { queued: { main: 2 } });
+    // saved once, the new process's only reading shows the restart
+    const once = diagnose(slowDb, { admin: [...series({ to: -300 }), ...fresh(-270)], kiosk }, NOW);
+    assert.deepEqual(causeOf(once, 'restart').for, ['The admin server started again at 11:55 am.']);
+    const only = diagnose(slowDb, { admin: [...series({ to: -300 }), ...twice(fresh(-270))], kiosk }, NOW);
+    assert.deepEqual([causeOf(only, 'restart').for, verdicts(only).restart, only.complete], [[], 'not seen in the readings kept', false]);
+    assert.equal(savedAgain(only).length, 1);
+    // the new process's later readings were saved once: they show the restart on their own
+    const later = diagnose(slowDb, { admin: [...series({ to: -300 }), ...twice(fresh(120))], kiosk }, NOW);
+    assert.deepEqual([causeOf(later, 'restart').for, later.complete], [['The admin server started again at 11:55 am.'], false]);
+    assert.equal(savedAgain(later).length, 1);
+});
+
+test('a reading saved again with other figures just outside the window counts once the clock had moved', () => {
+    // each reading is 150 ms early or late against the timer, in turn, so the clock was up to 300 ms off: a reading
+    // written 200 ms before the window may have been taken inside it
+    const odd = (s) => ((s + 600) / 30) % 2 === 1;
+    const jitter = (s) => (s > -600 && s < 150 ? (odd(s) ? 150 : -150) : 0);
+    const admin = series({ to: 150, change: (s) => ({ at: new Date(O + s * 1000 + jitter(s)).toISOString() }) });
+    const kiosk = series({ pid: 20, to: 150 });
+    const incident = { ...slowDb, opened_at: new Date(O + 200).toISOString() };
+    const once = diagnose(incident, { admin, kiosk }, NOW);
+    assert.deepEqual([once.complete, verdicts(once).blocked, once.readings.admin], [true, 'not seen', 26]);
+    for (const figs of [[{}, BLOCK], [BLOCK, {}]]) {
+        const result = diagnose(incident, { admin: copies(admin, -600, ...figs), kiosk }, NOW);
+        assert.deepEqual([result.complete, causeOf(result, 'blocked').for, verdicts(result).blocked], [false, [], 'not seen in the readings kept']);
+        assert.equal(savedAgain(result).length, 1);
+    }
+});
 // <Jun Kai end>
