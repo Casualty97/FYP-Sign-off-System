@@ -159,6 +159,7 @@ const DEFAULT_CONFIG = {
   tree3dParameters: DEFAULT_TREE3D_PARAMETERS,
   feedbackPageStyle: {
     backgroundCss: "",
+    backgroundDescription: "",
     cardOpacity: 0.9,
     accentColor: "#4a7c59"
   },

@@ -6305,6 +6305,11 @@ function normalizeFeedbackPageStyle(feedbackPageStyle) {
 
   const normalized = { ...feedbackPageStyle };
 
+  if (Object.hasOwn(normalized, 'backgroundDescription')) {
+    normalized.backgroundDescription = typeof normalized.backgroundDescription === 'string'
+      ? normalized.backgroundDescription.trim().slice(0, 240) : '';
+  }
+
   if (Object.prototype.hasOwnProperty.call(normalized, 'backgroundCss')) {
     normalized.backgroundCss = String(normalized.backgroundCss || '').trim().slice(0, 500);
   }
@@ -6646,7 +6651,7 @@ router.post('/parameters/background', auth.requireAdmin, uploadParameterBackgrou
     };
     config.feedbackPageStyle = {
       ...config.feedbackPageStyle,
-      backgroundCss
+      ...normalizeFeedbackPageStyle({ backgroundCss, backgroundDescription: req.body?.backgroundDescription })
     };
 
     const success = parametersConfigStore.writeParametersConfig(config);
