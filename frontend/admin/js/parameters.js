@@ -568,6 +568,7 @@ function populateParameterForm(config) {
     setInputValue('param-pledgePrompt', feedback.pledgePrompt);
 
     setInputValue('param-vipTabletIp', content.vipTabletIp || '');
+    setInputValue('param-guideMessageSeconds', content.guideMessageSeconds ?? 0);
     setInputValue('param-guideCharacter', content.guideCharacter === 'beary' ? 'beary' : 'student');
     for (const [category, colour] of Object.entries(DEFAULT_PLEDGE_CATEGORY_COLOURS)) {
         setInputValue('param-pledgeColour-' + category, content.pledgeCategoryColours?.[category] || colour);
@@ -791,6 +792,7 @@ function collectParameterForm() {
         },
         contentSettings: {
             vipTabletIp: getInputValue('param-vipTabletIp').trim(),
+            guideMessageSeconds: Number(getInputValue('param-guideMessageSeconds')),
             guideCharacter: getInputValue('param-guideCharacter') === 'beary' ? 'beary' : 'student',
             pledgeCategoryColours: Object.fromEntries(Object.keys(DEFAULT_PLEDGE_CATEGORY_COLOURS).map(category =>
                 [category, getInputValue('param-pledgeColour-' + category)]

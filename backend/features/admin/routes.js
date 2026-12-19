@@ -6158,6 +6158,15 @@ function normalizeContentSettings(contentSettings) {
     normalized.pledgeCategoryColours = Object.fromEntries(categories.map(category => [category, colours[category].toLowerCase()]));
   }
 
+  if (Object.hasOwn(normalized, 'guideMessageSeconds')) {
+    const seconds = normalized.guideMessageSeconds;
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 120) {
+      const error = new Error('Guide message duration must be a whole number from 0 to 120 seconds');
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
   if (Object.hasOwn(normalized, 'guideCharacter') && !['student', 'beary'].includes(normalized.guideCharacter)) {
     const error = new Error('Invalid guide character');
     error.statusCode = 400;
