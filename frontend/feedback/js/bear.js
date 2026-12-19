@@ -489,10 +489,13 @@ function setRpBearSpeech(message, shouldPop = false) { // changes made by nick
         clearTimeout(rpBearSpeechTimer);
     }
 
+    const seconds = kioskParameters.contentSettings?.guideMessageSeconds;
+    const duration = Number.isInteger(seconds) && seconds > 0 && seconds <= 120
+        ? seconds * 1000 : shouldPop ? 3600 : 2600;
     rpBearSpeechTimer = setTimeout(() => {
         companion.classList.remove('is-speaking', 'is-excited', 'is-waving');
         rpBearSpeechTimer = null;
-    }, shouldPop ? 3600 : 2600);
+    }, duration);
 }
 
 function getRpBearStepText(pageId) { // changes made by nick

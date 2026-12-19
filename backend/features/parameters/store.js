@@ -74,6 +74,7 @@ const DEFAULT_CONFIG = {
     temporaryRetentionDays: 7,
     allowMultiplePledges: false,
     guideCharacter: 'student',
+    guideMessageSeconds: 0,
     vipTabletIp: '',
     pledgePresets: defaultContentSettings.pledgePresets,
 
