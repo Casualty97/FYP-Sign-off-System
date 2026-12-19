@@ -688,6 +688,7 @@ function populateParameterForm(config) {
     setRadioValue('overlay-upload', overlay.enableOverlayUpload);
     setInputValue('param-maxOverlayFileSize', bytesToMegabytes(overlay.maxOverlayFileSize, 10));
     setInputValue('param-gifOverlaySpeed', overlay.gifOverlaySpeed || 1); // changes made by nick
+    setInputValue('param-backgroundDescription', feedbackStyle.backgroundDescription || '');
     setInputValue('param-feedbackBackground', feedbackStyle.backgroundCss || assets.feedbackBackground);
     setInputValue('param-feedbackCardOpacity', clampNumber(feedbackStyle.cardOpacity, 0.55, 1, 0.9).toFixed(2));
     setInputValue('param-feedbackAccentColor', normalizeHexColor(feedbackStyle.accentColor, '#4a7c59'));
@@ -871,6 +872,7 @@ function collectParameterForm() {
         },
         feedbackPageStyle: {
             backgroundCss: feedbackBackground,
+            backgroundDescription: getInputValue('param-backgroundDescription').trim(),
             cardOpacity: clampNumber(getInputValue('param-feedbackCardOpacity'), 0.55, 1, 0.9),
             accentColor: normalizeHexColor(getInputValue('param-feedbackAccentColor'), '#4a7c59')
         },
@@ -959,6 +961,7 @@ async function uploadParameterBackground() {
         setParameterStatus('Uploading background...', 'info');
         const formData = new FormData();
         formData.append('background', file);
+        formData.append('backgroundDescription', getInputValue('param-backgroundDescription').trim());
 
         const response = await fetch('/api/admin/parameters/background', {
             method: 'POST',
