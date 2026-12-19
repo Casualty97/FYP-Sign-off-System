@@ -9,6 +9,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+// the page loads the one table of parts and steps before these scripts (admin.html)
+globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const mv = vm.runInThisContext(`${read('maintenanceVerdict.js')}\nmaintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
 const plan = vm.runInThisContext(`${read('maintenanceTwinPlan.js')}\nmaintenanceTwinPlan;`, { filename: 'maintenanceTwinPlan.js' });
 
@@ -139,7 +141,8 @@ test('a kiosk server that is back keeps its fault open but no longer cuts the sc
     assert.deepEqual(back.parts.kiosk, { s: 'bad', sub: 'Fault open' });
     assert.equal(back.cut, false);
     assert.deepEqual(back.parts.tree, { s: 'ok', em: '/3dTree', sub: 'Screen open' });
-    assert.deepEqual(back.parts.pledge, { s: 'off', sub: 'Shows the pledges' });
+    // no check watches the pledgeboard, so with nothing it needs down it says so instead of claiming it shows the pledges
+    assert.deepEqual(back.parts.pledge, { s: 'off', sub: 'Not watched' });
 });
 
 test('the stands show online tablets first in the server order, with the battery only when it is a real reading', () => {

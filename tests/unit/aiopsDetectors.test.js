@@ -273,10 +273,18 @@ test('disk reports a nearly full drive with or without a forecast', () => {
     assert.match(flat.explanation, /has not been growing/);
 });
 
-test('disk forecast is learning until the samples span a day', () => {
+test('disk forecast is learning until the samples span 6 days, the same wait as the pages', () => {
     const r = d.detectDisk({ points: diskPoints(30, 100, 48).slice(-6), totalGb: 200, percent: 80, sensitivity: 5 });
     assert.equal(r.state, 'learning');
-    assert.match(r.note, /Needs a day of disk samples/);
+    assert.match(r.note, /^Needs 6 days of disk samples to forecast \(has 0\.2 days\)$/);
+    // 12 GB a day with 66 GB free: full in under 6 days, but 5.9 days of samples is still too short to say so
+    const fast = diskPoints(7, 100, 12);
+    const short = d.detectDisk({ points: fast.slice(-(Math.round(5.9 * 24) + 1)), totalGb: 250, sensitivity: 5 });
+    assert.equal(short.state, 'learning');
+    assert.match(short.note, /has 5\.9 days/);
+    const ready = d.detectDisk({ points: fast.slice(-(6 * 24 + 1)), totalGb: 250, sensitivity: 5 });
+    assert.equal(ready.kind, 'filling');
+    assert.equal(ready.evidence.spanDays, 6);
     assert.equal(d.detectDisk({ points: [], totalGb: 200, sensitivity: 3 }).state, 'no-data');
 });
 

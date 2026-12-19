@@ -21,7 +21,7 @@ The eight detectors, each with its own switch and a sensitivity from 1 (very low
 - Sudden spikes (`spike`): per metric for CPU, memory and GPU, the mean of the last window of raw samples (at least 5 minutes, or three sampler intervals when the Hardware page samples less often) against the median and MAD (median absolute deviation) of the 24 hours before it; it fires when the robust z-score (the mean minus the median, divided by the MAD; a MAD of 0 counts as 1) reaches K, the mean is over the floor (CPU 60 %, memory 80 %, GPU 60 %, so a quiet PC going from 3 % to 9 % is never an incident) and at least 60 % of the window's samples (3 or more) are over that line themselves; critical at twice K or at 95 %, otherwise warn.
 - Unusual for the time of day (`timeOfDay`): the last 15 minutes (or three sampler intervals) against the earlier days' samples of the same hour in Singapore time, up to 14 days back, with the same floor, K and 60 % rule; once the samples span 14 days and three days of the same weekday are in, the baseline is that weekday only, so a Saturday is compared with Saturdays.
 - Slow creep (`drift`): a CUSUM over evenly spaced averages (10-minute means of memory over 24 hours, hourly disk % over 7 days): with the mean and the spread of the first third of the series as the reference (spread at least 1), the running sum S = max(0, S + value - mean - 0.5 spread) must pass H spreads while the least-squares slope of that run is upward and the level is over the floor (memory 80 %, disk 70 %); always warn, and the explanation carries the % per hour and for how many hours it has been climbing.
-- Disk filling up (`disk`): the straight-line fit of 30 days of hourly used GB (forecast.diskForecast, the same fit as the Hardware page) gives GB per day and days until full; warn when that is D days or less, and regardless of history warn at 90 % full and critical at 95 %.
+- Disk filling up (`disk`): the straight-line fit of 30 days of hourly used GB (forecast.diskForecast, the same fit as the Hardware page) gives GB per day and days until full; warn when that is D days or less, and regardless of history warn at 90 % full and critical at 95 %. The days until full are only used once the samples span 6 days (forecast.diskReady, the same wait as the Hardware, dashboard and Maintenance pages; it was one day until 16 Dec 2026); before that the detector shows "Needs 6 days of disk samples to forecast".
 - Services down or slow (`services`): a service is down when its last two health runs say so, so one failed run is never an incident and a failed service is reported 5 to 10 minutes after it fails at the default interval (database critical, kiosk server critical, mail login warn); the database is also slow when its last two answers in a row took 500 ms or more and each lies K spreads above the median of the regular checks of the last 24 hours (at least 6 of them), warn. Since 14 Dec 2026 the first check after the PC wakes up or the server starts is not one of the two for the slow alarm and for the mail login (see the section of that date); before, one slow answer was enough.
 - Named tablets offline (`tablets`): a named tablet with no heartbeat for more than M minutes is offline, one warning per tablet; when there are two or more named tablets and every one of them is silent, that is one critical incident instead.
 - Server errors (`logs`): a burst is B or more error lines in the last 5 minutes that are also at least three times the median 5-minute count of the last 24 hours (warn; critical at three times B); a new error shape is a message template, with quoted text, file paths, ids, dates and numbers masked (`"..."`, `<path>`, `<id>`, `#`, so "Cannot open 'C:\x\y.txt' (code 42)" and "Cannot open 'D:\z.txt' (code 7)" are the same shape), first seen in the last 10 minutes and never in the 7 days before (info; a new warning shape counts too).
@@ -160,12 +160,20 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   (`control.noteStartAttempt`, `START_GAP_MS`), so the two never start the kiosk back to back; Acknowledge pauses it.
   Each run is a `fix` and a `fix-done` event and an Audit Logs line (AIOPS_INCIDENT_FIX, AIOPS_INCIDENT_FIX_AUTO; a mode
   change AIOPS_FIX_MODE_ASK / _DELAYED / _AUTO). `fixStatus` gives the card its state: offer, running, started, failed.
+  Only one run of a fix goes at a time on one incident: the lock is taken before anything is written, so a second
+  approval from another tab, or an automatic run, that arrives at the same moment gets "This fix is already running",
+  and the lock is let go again when the run cannot be recorded. Every run has an attempt id that its `fix`,
+  `fix-done` and `fix-verified` events carry, so the checks of one run never count for another. The timeline also
+  counts as a start record: after a restart of the admin server in the middle of a fix, the new run of the admin
+  server does not start the kiosk again within 10 minutes of an automatic run on the timeline, or within the shared
+  5 minute gap of an approved one. A fix result belongs to the episode it ran in: after the incident reopens, the
+  card offers the fix again instead of the old "started" or "verified" (the timeline still shows the earlier run).
 - `verifyFix.js` (14 Dec 2026): after a start that succeeded, proves it worked instead of waiting for the next health
   checks. It asks the started kiosk server three times, 20 seconds apart, for what the wall screen loads from it:
   `/api/status` (service), then `/tree` (following the move to the chosen 2D or 3D tree), `/api/parameters` and
   `/api/tree/years` (wall). All of it is reads, so no feedback is saved and no email goes out. The rounds stop at the
   first one that fails. One round also runs just before the start, so the record shows what was broken. The outcome
-  is one `fix-verified` event `{ fix, before, action, service, wall, ok, rounds, wanted }` and an Audit Logs line
+  is one `fix-verified` event `{ fix, before, action, service, wall, ok, rounds, wanted, attempt }` and an Audit Logs line
   (AIOPS_INCIDENT_FIX_VERIFIED or AIOPS_INCIDENT_FIX_NOT_VERIFIED). `fixCheck` turns it into `status.check` (checking,
   verified or not-verified, only for the latest run), which the Maintenance page shows on the fix card, the band and
   the timeline. The tablets are not part of it: they use the admin server, which the visitor path check watches.
@@ -218,8 +226,8 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   cached); System Health's Ollama card says Off without contacting Ollama (health/checks.js, status `off`); the Task
   Manager steps stop saying to keep Ollama running (playbooks.helpFor `localAi`) and the busiest programmes list stops
   marking it keep (processes.withoutAiKeep).
-- With this switch off, no AI model runs on this PC for the admin pages, whatever the advisor switch says; with the
-  advisor off too there is no advice at all. Not covered: two kiosk features keep their own models (Role 1's pledge
+- With this switch off, no AI model runs on this PC for the admin pages, whatever the advisor switch says. Since 16 Dec
+  2026 the rule-based advice is written even with the advisor off too (see the last section). Not covered: two kiosk features keep their own models (Role 1's pledge
   check at submission and face detection on the tablets), and Translate to English calls Google's online translation.
 - A change is audited as AIOPS_LOCAL_AI_ON or AIOPS_LOCAL_AI_OFF.
 
@@ -281,6 +289,24 @@ Limits:
 - When restarts are merged into one incident, its title, explanation and facts describe the newest restart, and the earlier ones stay in the count and on the timeline. The check against writing a restart twice compares it with that newest restart only. This is safe because the restarts are written oldest first.
 
 Tests: tests/unit/starterRestarts.test.js (the file: cleaning, held, oldest first, at most 10), tests/unit/aiopsIncidents.test.js (the incident, the wording, writing it twice, the cooldown and the false alarm) and tests/unit/aiopsEngine.test.js (when a restart is written, held or not held, the database not answering, the detection switched off, another error).
+
+## A new install starts with every AI feature off, 16 Dec 2026
+- The AI Settings page keeps its switches in backend/data/ai-settings.json (backend/features/aiSettings/store.js). When
+  that file does not exist yet (a new install, or a copy of the repo that never saved a switch), the store now writes it
+  with every switch off, the switch for all AI features included, and also writes the incident advisor off in
+  aiops-settings.json. Before, a missing file was written with everything on, so a new kiosk used AI without anyone
+  choosing it.
+- An existing ai-settings.json is never changed by a read, so a kiosk where an admin already switched AI on keeps it on.
+- Anything the store cannot trust counts as off: a file that cannot be read or is not a JSON object (the page then says
+  "The AI settings file on the server could not be read, so every AI feature counts as off", and the server logs it
+  once), a switch whose value is not true or false, a switch the file does not mention, and a feature name the store
+  does not know. Such a file is left as it is until an admin saves a switch, which writes a new one.
+- A read error other than "file not found" (for example the file being replaced at that moment) also counts as off for
+  that one read. That is the safe direction: AI is off for a moment, never on by mistake.
+- Switching AI on only lets the AI features run. It does not let any fix run by itself; automatic fixes have their own
+  setting, chosen once per fix (ask, delayed or automatic) in aiops-settings.json, which the AI switches never read.
+- Tests: tests/unit/aiSettings.test.js (no file, the old Local AI models switch, an existing file left as it is, a
+  partly written file, a damaged file, an unknown feature).
 
 ## Updates that the installer put back, 8 Dec 2026
 
@@ -364,31 +390,104 @@ Tests: tests/unit/aiopsFixes.test.js (2 tries then one stop event and audit line
 
 ## Uptime, time to detect and time to recover for each day, 15 Dec 2026
 
-Why: to show whether a change made the kiosk more reliable, the days before and after it must be measured by the same rules. The rows the kiosk already saves are pruned (visitor path checks after 8 days, health results after `retentionDays`, incidents after `keepIncidentsDays`), so the numbers are worked out once per day and kept for good. A page that compares the days before and after a change is a later step; this step only records the numbers.
+Why: to show whether a change made the kiosk more reliable, the days before and after it must be measured by the same rules. The rows the kiosk already saves are pruned (visitor path checks after 8 days, health results after `retentionDays`, incidents after `keepIncidentsDays`), so the numbers are worked out once per day and kept for good. The Reliability card on the Maintenance page (17 Dec 2026, see maintenance.md) shows the last 7 stored days. A view that compares the days before and after a change is still a later step.
 
 The recorder (backend/features/aiops/reliability.js, started by backend/server.js) runs 2 minutes after the admin server starts and then once an hour. It writes two tables (migration 020):
 
-- `reliability_daily`: one row per UTC day, with the `rules_version` it was worked out by (now 1).
+- `reliability_daily`: one row per UTC day, with the `rules_version` it was worked out by (now 2).
 - `reliability_episodes`: one row per incident episode, so the medians of any date range can still be worked out after the incidents are pruned.
 
-The rules (version 1):
+The rules (version 2, since 16 Dec 2026):
 
-- **Watched time.** Each health round (the kiosk check row of healthRecorder.js, every `healthEverySeconds`, 5 minutes by default) counts until the next round, at most 15 minutes. Time with no round, for example when the PC is off or asleep, is not watched. It counts as neither up nor down.
+- **Watched time.** Each health round (the kiosk check row of healthRecorder.js, every `healthEverySeconds`, 5 minutes by default) counts until the next round, at most twice the usual spacing of the rounds around it and never less than 15 minutes. The usual spacing is the lower median of up to 5 gaps before the round and 5 after it, and a round never counts more than 2 hours (twice the slowest interval the settings allow). So with rounds every 5 minutes a round counts at most 15 minutes, with rounds every hour one missed round is still watched, and a PC that was off for two hours is not bridged. The spacing comes from the rounds themselves, not from today's setting, so changing `healthEverySeconds` does not change how older days are counted. Time with no round, for example when the PC is off or asleep, is not watched. It counts as neither up nor down.
 - **Uptime.** The watched time that is not down, divided by the watched time. A round is down when its kiosk server check or its database check said down. A database outage that the outage tracker (outage.js and engine.js) wrote when the database answered again is down from when the checks began to fail, because no health round can be saved while the database is down. The server check is a CPU and memory tone, so it never counts as down. A day with no watched time has no uptime (NULL), not 100 %.
-- **Visitor path uptime.** The timed visitor path checks of the day (`maintenance_checks` with `run_trigger = 'timer'`, button runs left out) that were not down, divided by all of them.
-- **Episode.** An incident from its `opened` or `reopened` event to the next `resolved` event. It belongs to the UTC day it opened. Test incidents never count. Faults are the incidents about something broken (services, tablets, visitor path, disk, server errors). The usage patterns (sudden spikes, slow creep, unusual for the time of day) are warnings and are only counted.
+- **Closed time.** The part of the watched time and of the down time when the kiosk was meant to be closed (`closed_watched_seconds` and `closed_down_seconds`, migration 023). It comes from the opening state saved with each health round (`maintenance_snapshots.meant_open`, the snapshot saved with the round's own time, matched within 1.5 seconds). A database outage has no snapshot, so it takes the opening state of the rounds before and after it only when the two agree. Both columns are NULL when the opening state of any watched part of the day is not known: a round without a snapshot, a snapshot that did not read the opening state, a day older than the 8 days the snapshots are kept, or an outage across a change of opening state. An unknown hour is never counted as closed.
+- **Not known time.** A health round whose result is not known (the kiosk row says neither ok, warn nor down, or the round has no database row) still counts as a round, but its time is neither watched nor down. It is stored on its own as `unknown_seconds` (migration 024), so it lowers the coverage like a missed round does and never counts as up. A warn from the database check counts as up. The rules version stays 2 for this: the kiosk check has only ever saved ok or down, and every round on the kiosk PC up to 17 Dec 2026 has a database row, so no stored day changes.
+- **Visitor path uptime.** The timed visitor path checks of the day (`maintenance_checks` with `run_trigger = 'timer'`, button runs left out) that were not down, divided by all of them. Migration 024 also keeps `path_warn` (the checks that needed a look) and `path_unknown` (the ok checks with a step that was not known or was skipped, for example mail not set up or not checked recently). The API's `path_full_pass` is the checks that passed in full: checks minus down, warn and unknown. It is NULL for a day stored before migration 024, so the card never says "all passed" for such a day.
+- **Episode.** An incident from its `opened` or `reopened` event to the next `resolved` event. The stretches come from episodes.actualEpisodes, the rule the playback, the impact receipt and the fault email use too (see Actual and grouped episodes in maintenance.md). It belongs to the UTC day it opened. Test incidents never count. Faults are the incidents about something broken (services, tablets, visitor path, disk, server errors). The usage patterns (sudden spikes, slow creep, unusual for the time of day) are warnings and are only counted.
 - **Time to detect.** The watched time from the start the evidence names (`since`, or `firstSeen` for server errors) to the episode opening. Only the last episode of an incident can have it, because the evidence belongs to the newest episode, and only when that start falls after the episode before it ended. Only the services checks (`since`) and server errors (`firstSeen`) name a start, so the other incidents have no time to detect.
 - **Time to recover.** The watched time from the episode opening to its resolved event.
 - An episode written after it was over (`past`, for example a restart by startAll.js) or closed as a false alarm has neither time. The daily row keeps the count, the sum and the largest of each time for the faults, so an average or a total over any range can be worked out.
-- **False alarm.** An episode resolved as a false alarm, or of an incident given the False alarm verdict, is counted in `false_alarms` (migration 021) and never as a fault or a warning. Migration 021 moved the false alarms of the days stored before it out of `faults_opened` and `warnings_opened`.
+- **False alarm.** An episode resolved as a false alarm, or the last episode of an incident given the False alarm verdict, is counted in `false_alarms` (migration 021) and never as a fault or a warning. The verdict is about the episode it was given in, and a false alarm is never reopened, so that is the last one. An earlier episode of the same incident keeps its own resolve reason (version 1 marked every episode of the incident). Migration 021 moved the false alarms of the days stored before it out of `faults_opened` and `warnings_opened`.
 
-When a day is worked out again: only finished days, and only while every health round of the day (and the round before midnight) is still kept. A stored day is not changed again once its path checks or its incidents have started to be pruned, so a stored number never drops because its source was deleted. A part of a new day whose source is already partly gone is stored as NULL, never as zero. The one exception: when the false alarm mark of an episode changes (a verdict set or taken back), the episode counts of its stored day are worked out again from the stored episodes, as long as all of that day's incidents are still kept. Its health and path numbers stay as stored. The episode itself is only measured again while the health rounds from its start are kept (`retentionDays`), so a verdict on an older episode does not change its day.
+Version 2 changed three rules: the round spacing (version 1 used today's `healthEverySeconds` for every day), the closed time (new) and the false alarm verdict per episode. A stored day keeps the version it was worked out by. A day is worked out again by version 2 while all of its sources are kept, and a frozen day stored by version 1 stays as stored: its episode counts are not worked out again by the newer rules, so all of its numbers come from one version. A stored episode of any version that can no longer be measured (its health rounds are gone) is still counted on its day as stored.
 
-`GET /api/admin/aiops/reliability?days=30` (any signed in admin) answers `{ rulesVersion, days, recorder }`: the stored days of the last 1 to 3650 days, oldest first, and when the recorder last ran. It is 503 while migration 020 or 021 has not run.
+When a day is worked out again: only finished days, and only while every health round of the day (and the round before midnight) is still kept. A stored day is not changed again once its path checks or its incidents have started to be pruned, so a stored number never drops because its source was deleted. A part of a new day whose source is already partly gone is stored as NULL, never as zero. The one exception: when an episode measured again differs from its stored row in a part the day counts (its false alarm mark after a verdict is set or taken back, fault or warning, or its detect or recover time, for example when it resolves after its day was stored), the episode counts of its stored day are worked out again from the stored episodes, as long as all of that day's incidents are still kept. Its health and path numbers stay as stored. The episode itself is only measured again while the health rounds from its start are kept (`retentionDays`), so a verdict on an older episode does not change its day.
 
-What the rules give on the kiosk PC's history (a copy of the source tables from 15 Dec 2026, worked out as at 15 Dec 10:00 UTC): 29 days, 16 Nov to 14 Dec. Four days had no watched time. Every other day had 100 % uptime except 22 Nov (97.079 %, two database checks that said down). The visitor path checks cover 8 to 14 Dec; on 11 Dec 1 of 11 checks was down (90.909 %). There were 34 fault episodes and 149 warnings, and none of them was a false alarm (no episode had one on 16 Dec either), so migration 021 changes none of these numbers. All 34 faults have a time to recover (median 843 s, largest 4741 s), and 7 have a time to detect (median 962 s). The time to recover is mostly the close rule itself (the fault has to stay away for `clearAfterMinutes`, 10 minutes by default, and the incident closes at the first check after that), so a change shows in it only when faults last longer than that. Two examples of the watched time rule:
+`GET /api/admin/aiops/reliability?days=30` (any signed in admin) answers `{ rulesVersion, days, recorder }`: the stored days of the last 1 to 3650 days, oldest first, and when the recorder last ran. Each day also has `coverage_pct` (the watched time over the whole day), `open_uptime_pct` (the uptime over the watched time while the kiosk was meant to be open, NULL when the closed time is not known or no open time was watched) and `older_rules` (true when the day was worked out by an older `rules_version`, so it is not directly comparable with the newer days). It is 503 while migration 020, 021, 023 or 024 has not run, and the Reliability card then says to run db:migrate.
+
+What the version 1 rules gave on the kiosk PC's history (a copy of the source tables from 15 Dec 2026, worked out as at 15 Dec 10:00 UTC): 29 days, 16 Nov to 14 Dec. Four days had no watched time. Every other day had 100 % uptime except 22 Nov (97.079 %, two database checks that said down). The visitor path checks cover 8 to 14 Dec; on 11 Dec 1 of 11 checks was down (90.909 %). There were 34 fault episodes and 149 warnings, and none of them was a false alarm (no episode had one on 16 Dec either), so migration 021 changes none of these numbers. All 34 faults have a time to recover (median 843 s, largest 4741 s), and 7 have a time to detect (median 962 s). The time to recover is mostly the close rule itself (the fault has to stay away for `clearAfterMinutes`, 10 minutes by default, and the incident closes at the first check after that), so a change shows in it only when faults last longer than that. Two examples of the watched time rule:
 
 - Incident 146 (Mail login failing): its `since` was 29 hours before it opened, but the PC was off for most of that time, so its time to detect is 1800 s, the two rounds that were watched.
 - Incident 160 (Database slow): it opened on 11 Dec and resolved on 13 Dec. Only 900 s of that was watched, so its time to recover is 900 s.
 
 Tests: tests/unit/aiopsReliability.test.js (watched time and the 15 minute cap, the kiosk and database rounds, the outages, the episodes and which one gets the evidence start, watched time for detect and recover, a whole pass with a test incident left out, which days are worked out again, NULL for a missing part and for a day with no watched time).
+
+## The AI switches are read when the model is asked, and the rules always answer, 16 Dec 2026
+
+The switches decide only whether Ollama may be asked. They no longer decide whether an incident gets advice.
+
+- `conf().mayAsk` in advisor.js is true only when the advisor's own switch (`advisor.enabled`), the old Local AI models switch and the AI Settings switch for all AI features are all on. `adviseOne` reads it right before the call to Ollama. An incident that was queued while the switches were on, and reaches the front of the queue after one of them went off, gets rule advice and is never sent to Ollama. The advice is marked `advisorOff` or `localAiOff`.
+- The switches are read again when Ollama answers. A call can take up to 120 s. If a switch went off during the call, the model's answer is dropped and rule advice is saved instead, marked `offDuring`, with the reason in `fallbackReason`.
+- `request()` and `sweep()` no longer stop when the advisor is switched off, so every open incident still gets rule advice. `POST /api/admin/aiops/incidents/:id/advice` no longer answers 409 for a switched off advisor: it queues the incident and the rules answer.
+- The advice box on the Maintenance & Diagnostics page is titled by where its advice came from: "AI adviser" with the brain icon for an Ollama answer, "Advice from rules" with a clipboard icon for rule advice. Before, every box said "AI adviser" and only the tooltip said the advice came from the rules. With AI off and no advice yet, the box says the built in rules give the advice and its button is "Get advice from the rules". On rule advice, the link in the box head is "Ask the AI adviser" while the model may be asked.
+- The incident timeline says why the rules answered: the local AI was off, the AI adviser was off, or AI was switched off while the model was answering.
+
+Not changed: the AI Settings store and its defaults, so an install where the advisor switch was never saved still counts it as on. Old advice is not marked as out of date. A new opening, reopening or severity change already gets new advice from the sweep.
+
+Tests: tests/unit/aiopsAdvisor.test.js (the advisor off still gives rule advice and asks no model, each of the two switches turned off during a call, an incident queued before the advisor went off).
+
+## Tests in the four AI modes, 17 Dec 2026
+
+What each mode means here: Mode 1 is every AI feature off (a new install), Mode 2 is AI switched on, Mode 3 is AI switched on but the model is not running or answers too slowly, and Mode 4 is AI switched off while the model is still answering.
+
+tests/unit/aiModes.test.js runs one "Kiosk server down" incident through the real engine, the real advisor, the real AI Settings store and the real fixer in all four modes. Each test checks that the AI switches only change where the advice text comes from:
+
+| Mode | The model | The advice | The fix offer | The fix |
+|---|---|---|---|---|
+| 1, every AI feature off | never asked | from the rules, marked "local AI off" | Start kiosk server, needs an admin's approval | runs once an admin approves |
+| 2, AI switched on | asked once | from the model | the same as in Mode 1 | never runs by itself in 10 more minutes |
+| 3, model refused or too slow | asked once | from the rules, with the reason; the status shows the last error | the same as in Mode 1 | runs once an admin approves |
+| 4, switched off during the call | its answer is dropped, and Ask again does not reach it | from the rules, marked "off during"; the earlier model advice keeps its source | the same as in Mode 1 | runs once an admin approves |
+
+- Mode 2 also checks that the incident itself (its fingerprint, severity, title, start time and state) is the same with AI on and off.
+- The incident file wording is checked by loading the page code: model advice from before the switch went off is still shown as the AI adviser's, and the rules advice after it says AI was switched off while the model was answering.
+- A source check makes sure the detectors, the forecasts, the outlook, the incident file, the evidence, the reliability numbers and the fixes do not load the AI Settings store or the advisor. incidents.js and reliability.js do read the AIOps settings file for their timings and how many days to keep, and that file also holds the local AI switch, but neither of them reads that switch. The same search must find the two places that do load the AI parts (engine.js and settings.js), so a miss is a real miss.
+- Each check was seen failing once on purpose: the model asked while AI was off, the answer kept after the switch went off, a fix that ran by itself, a missing reason, the wrong timeline wording, and an AI require added to outlook.js and to fixes.js.
+- tests/smoke.js (CI only, where the server starts with every AI feature off) now also checks that the Feedback Reports model modes and Translate to English answer 409 before a model or Google is used, and that Rule Based Analysis is not refused.
+
+Already covered elsewhere: tests/unit/aiopsAdvisor.test.js (a refused or failing model, each switch turned off during a call, the master switch), tests/unit/aiSettings.test.js (the defaults and the store), tests/unit/aiopsFixes.test.js (when a fix may run by itself).
+
+Limits of these tests: the database, the health checks, the model and the kiosk start are fakes, so they show how the code decides, not how a real Ollama or a real kiosk PC behaves. Not tested: a real Ollama that is stopped or slow, the tablet camera models, and fault simulation (not built).
+
+What each AI feature has tests for, mode by mode ("not tested" means no automatic test covers it yet):
+
+| Feature | Mode 1, all off | Mode 2, on | Mode 3, model fails | Mode 4, off during a call |
+|---|---|---|---|---|
+| Incident advisor and fixes | aiModes.test.js | aiModes.test.js | aiModes.test.js | aiModes.test.js |
+| Feedback Reports model modes | smoke.js (409) | feedbackModels.test.js (a fake model) | feedbackModels.test.js | feedbackModels.test.js |
+| Feedback Reports Xenova sentiment page | smoke.js (409) | not tested | not tested | not tested |
+| Translate to English | smoke.js (409) | not tested | not tested | not tested |
+| Pledge wall sentiment check | aiSettings.test.js (word rules only) | not tested | not tested | not tested |
+
+## Feedback Reports when the model cannot answer, 17 Dec 2026
+
+The Feedback Reports page can analyse the visitor comments with a local model (Xenova AI, Qwen AI, Gemma AI or LocalGPT) instead of the rules. Before this change, a comment whose model call failed was counted as "neutral" and saved in the analysis cache as if the model had answered, and an Ollama call had no time limit, so a stopped or hanging model gave a wrong result that looked real.
+
+How it works now (backend/features/admin/feedbackModels.js, called by the feedback insight route in admin/routes.js):
+
+- Each Ollama call has a time limit of 60 s, which also leaves time for the first call to load the model.
+- The first call that fails or runs out of time stops the whole analysis. The page shows the error with the model's name and the reason, for example "Qwen AI is not available (Ollama is not running)", how many comments were done before it stopped, and that it can try again or use Rule Based Analysis. No chart is shown, so nothing is counted as neutral because of the error.
+- Answers that did come back are still saved in the cache, so the next try only asks the model about the rest. A failure is never saved.
+- A run that is replaced by a newer one, or that the page leaves, is a cancel, not a failure, so it never shows as a dead model.
+- The AI Settings switch for the report models is read again before and after each comment. Switching it off during an analysis stops it with the same "switched off" answer as a new request, and an answer that comes back after the switch went off is dropped.
+- The Xenova engine goes through the same failure check.
+
+tests/unit/feedbackModels.test.js covers a refused model, a timeout, a missing model, a server error, a cancel, the stop at the first failure, the cache, and the switch going off during a run, with a fake HTTP call. A source check makes sure none of the four engines in routes.js returns "neutral" after a failure. Each check was seen failing once on purpose: no time limit, a failure returned as neutral, a cancel reported as a failure (in the call and in the run), a run that carried on after a failure, no check after the answer, the old Xenova catch, and the switch check removed from the route.
+
+Limits and known gaps:
+
+- Not tested against a real Ollama or a real Xenova model; the calls are fakes.
+- Old "neutral" answers that were cached from failed calls before this change are still in the analysis cache. They cannot be told apart from real neutral answers, so they were left as they are.
+- The separate Xenova sentiment page (/feedback-sentiment-analysis) already stopped with an error when the model failed, so it was not changed, and it still has no time limit.
+- Translate to English (the previous team's code, not changed here) still has no time limit on its call to Google.

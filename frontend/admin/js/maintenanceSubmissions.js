@@ -61,6 +61,8 @@ function rfOutcome(t) {
     if (t.outcome === 'saved') return { kind: 'ok', pill: 'Saved', s: '', saved: true, short: walls ? 'Saved, ' + walls : 'Saved' };
     if (t.outcome === 'daily_limit') return { kind: 'person', pill: 'Daily limit', s: 'person', saved: false, short: "Not saved because this email reached today's limit" };
     if (t.outcome === 'error') return { kind: 'bad', pill: 'Error', s: 'open', saved: false, short: 'Not saved because the server hit an error' };
+    // the save ended over a minute after the visitor's screen left, when the recorder had stopped waiting for it
+    if (t.outcome === 'saved_late') return { kind: 'person', pill: 'Saved late', s: 'person', saved: true, short: "Saved late, over a minute after the visitor's screen left" };
     if (t.outcome === 'client_gone') {
         return hasId
             ? { kind: 'ok', pill: 'Saved', s: '', saved: true, short: "Saved, but the visitor's screen left first" }
@@ -248,7 +250,7 @@ async function rfLoadUsual(id, t) {
 
 // which steps of this submission can be compared with the usual time: the same rule as the server's (usualTimes.js)
 function rfJudged(key, t) {
-    if (key === 'save') return t.outcome === 'saved' || (t.outcome === 'client_gone' && t.feedback_id !== null && t.feedback_id !== undefined);
+    if (key === 'save') return t.outcome === 'saved' || t.outcome === 'saved_late' || (t.outcome === 'client_gone' && t.feedback_id !== null && t.feedback_id !== undefined);
     if (key === 'reply') return t.outcome === 'saved';
     if (key === 'email') return t.email_state === 'sent';
     return true;
@@ -340,7 +342,7 @@ function rfSheet(t) {
 // section 1: the four steps on one time line, each bar starting where the step before it ended
 function rfServer(t, total) {
     // when the visitor's screen left first, the server could not send the answer, so it has no reply time
-    const gone = t.outcome === 'client_gone';
+    const gone = t.outcome === 'client_gone' || t.outcome === 'saved_late';
     const steps = RF_STAGES.map(([key, field, name, hint]) => ({
         key, name, ms: rfMs(t[field]), none: key === 'reply' && gone ? 'not sent' : 'not recorded',
         hint: key === 'save' && t.outcome === 'daily_limit' ? 'Checked the daily limit, which was already reached'
@@ -407,6 +409,7 @@ function rfNext(t, o) {
     const screen = {
         saved: ['', 'Was told the feedback was saved.'],
         client_gone: ['is-wait', 'Left before the answer came back.'],
+        saved_late: ['is-wait', 'Left before the answer came back.'],
         daily_limit: ['is-wait', "Was told this email address has reached today's feedback limit."],
         error: ['is-bad', 'Was told the save failed.']
     }[t.outcome] || ['is-none', 'Not recorded.'];

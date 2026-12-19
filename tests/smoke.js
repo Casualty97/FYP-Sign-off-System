@@ -393,6 +393,9 @@ async function archiveStep(cookie) {
     await expect('GET /feedback/js/core.js is served', `${BASE}/feedback/js/core.js`, (r) => r.status === 200 && r.text.length > 1000);
     await expect('GET /admin', `${BASE}/admin`, (r) => r.status === 200 && /\/admin\/js\/core\.js/.test(r.text));
     await expect('GET /admin/js/core.js is served', `${BASE}/admin/js/core.js`, (r) => r.status === 200 && r.text.length > 1000);
+    // <Jun Kai start> the one table of parts and steps comes from the backend, with no sign in, as a script
+    await expect('GET /admin/js/maintenanceDependencies.js is served as a script', `${BASE}/admin/js/maintenanceDependencies.js`, (r) => r.status === 200 && /javascript/.test(r.headers.get('content-type') || '') && r.text.includes('const maintenanceDependencies'));
+    // <Jun Kai end>
     await expect('GET /tree', `${BASE}/tree`, (r) => r.status === 200);
     await expect('GET /pulse', `${BASE}/pulse`, (r) => r.status === 200);
     await expect('GET /feedback on the kiosk server', `${KIOSK}/feedback`, (r) => r.status === 200 && /\/feedback\/js\/core\.js/.test(r.text));
@@ -494,6 +497,21 @@ async function archiveStep(cookie) {
       }
     }
     // <Jun Kai end>
+    // <Jun Kai start> with every AI feature off (a fresh install, as on the CI server) the Feedback Reports model modes and
+    // Translate to English refuse before a model or Google is used, and Rule-Based Analysis is not refused
+    {
+      const r = await get(`${BASE}/api/admin/ai-settings`, { headers: { cookie } });
+      const s = r.body && r.body.settings;
+      const why = (x) => `${x.status} ${x.text.slice(0, 120)}`;
+      if (s && s.all === false) {
+        await expect('GET /api/admin/feedback-insight-summary in a model mode is refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=qwen`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
+        await expect('GET /api/admin/feedback-sentiment-analysis is refused while AI is off', `${BASE}/api/admin/feedback-sentiment-analysis`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
+        await expect('POST /api/admin/translate is refused while AI is off', `${BASE}/api/admin/translate`, (x) => (x.status === 409 && x.body && x.body.aiOff === true) || why(x), { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ text: 'Bonjour' }) });
+        await expect('GET /api/admin/feedback-insight-summary with Rule-Based Analysis is not refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=rule-based`, (x) => (x.status !== 409 && !(x.body && x.body.localAiOff)) || why(x), { headers: { cookie } });
+      } else if (process.env.CI) fail(`the CI server should start with every AI feature off (${r.status})`);
+      else console.log('  (AI is switched on for this server, so the AI off refusals were not checked)');
+    }
+    // <Jun Kai end>
     // <Jun Kai start> the Tree Animation Demo is the 3D tree with the demo dock added, for signed-in admins only
     await expect('GET /tree-demo without a session is refused', `${BASE}/tree-demo`, (r) => r.status === 401 || `${r.status}`, { redirect: 'manual' });
     await expect('GET /tree-demo sends the 3D tree page with the demo dock', `${BASE}/tree-demo`, (r) => r.status === 200 && r.text.includes('<base href="/3dTree/">')
@@ -554,7 +572,7 @@ async function archiveStep(cookie) {
       await expect('GET /api/admin/aiops/status with the session', `${BASE}/api/admin/aiops/status`, (r) => r.body && r.body.success === true && !!r.body.status && Array.isArray(r.body.status.detectors) && r.body.status.detectors.length === 8 && typeof r.body.status.enabled === 'boolean' || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/aiops/settings with the session', `${BASE}/api/admin/aiops/settings`, (r) => r.body && r.body.success === true && !!r.body.settings && !!r.body.settings.detectors && !!r.body.settings.detectors.spike && typeof r.body.settings.detectors.spike.sensitivity === 'number' && Array.isArray(r.body.detectors) && r.body.detectors.length === 8 || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/aiops/incidents?status=all with the session', `${BASE}/api/admin/aiops/incidents?status=all`, (r) => r.body && r.body.success === true && Array.isArray(r.body.incidents) || r.text.slice(0, 160), { headers: { cookie } });
-      await expect('GET /api/admin/aiops/reliability with the session', `${BASE}/api/admin/aiops/reliability?days=7`, (r) => r.body && r.body.success === true && r.body.rulesVersion === 1 && Array.isArray(r.body.days) || r.text.slice(0, 160), { headers: { cookie } });
+      await expect('GET /api/admin/aiops/reliability with the session', `${BASE}/api/admin/aiops/reliability?days=7`, (r) => r.body && r.body.success === true && r.body.rulesVersion === 2 && Array.isArray(r.body.days) || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai start> the visitor path check: its state, the page overview, and one real run of every step on this server
       await expect('GET /api/admin/maintenance/status with the session', `${BASE}/api/admin/maintenance/status`, (r) => r.body && r.body.success === true && !!r.body.status && ['ok', 'warn', 'down', 'unknown'].includes(r.body.status.state) && r.body.status.everySeconds === 300 && Array.isArray(r.body.status.faults) || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/maintenance/overview with the session', `${BASE}/api/admin/maintenance/overview`, (r) => r.body && r.body.success === true && !!r.body.overview && r.body.overview.steps.length === 5 && !!r.body.overview.line && r.body.overview.line.blocks.length === 56 || r.text.slice(0, 160), { headers: { cookie } });

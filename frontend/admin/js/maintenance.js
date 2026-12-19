@@ -5,7 +5,7 @@
 // on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
     tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. Step 1 starts here, the way a visitor starts.' },
-    // the steps of each box come from the one table in maintenanceVerdict.js (PART). The start screen comes from the
+    // the steps of each box come from the one table of parts and steps (maintenanceDependencies.js). The start screen comes from the
     // admin server, so it sits on the path row; the kiosk server only feeds the walls and sits above it
     admin: { name: 'Admin server', icon: 'server', col: 'k', row: 1, steps: maintenanceVerdict.stepsFor('admin'), about: 'Serves the tablets and these admin pages, and keeps every fault the kiosk finds and what was done about it.' },
     ai: { name: 'Local AI', icon: 'brain', col: 'd', row: 0, about: 'Runs on the server PC and gives the AI adviser its suggestions. It needs no internet.' },
@@ -19,9 +19,10 @@ const MT_NODES = {
 };
 const MT_COLS = { a: ['tablets'], k: ['kiosk', 'admin', 'pc'], d: ['ai', 'database', 'archive'], o: ['email', 'tree', 'pledge'] };
 const MT_ROWS = [['kiosk', 'ai', 'email'], ['tablets', 'admin', 'database', 'tree'], ['pc', 'archive', 'pledge']];
-const MT_EDGES = ['kt', 'ia', 'ae', 'dp', 'da', 'ta', 'ad', 'dt'];
+// the lines between the boxes come from the same table, in the order they are painted
+const MT_EDGES = maintenanceDependencies.drawnEdges();
 // the line each step travels, to the box the step tries: a line is dashed when every step on it could not be checked
-const MT_EDGE_STEPS = { ta: maintenanceVerdict.stepsFor('admin'), ad: maintenanceVerdict.stepsFor('database'), ae: maintenanceVerdict.stepsFor('email') };
+const MT_EDGE_STEPS = Object.fromEntries(maintenanceDependencies.EDGES.filter((e) => e.path).map((e) => [e.key, maintenanceDependencies.edgeSteps(e.key)]));
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
@@ -58,12 +59,14 @@ function mtBuild() {
         '<button type="button" class="mt-play-open" title="Show how the parts looked at a moment of the last 24 hours">Play back 24 h</button>' +
         '<div class="mt-play" hidden role="group" aria-label="Playback of the last 24 hours"><span class="mt-play-when"></span>' +
         '<span class="mt-play-track"><span class="mt-play-gaps" aria-hidden="true"></span><span class="mt-play-marks" aria-hidden="true"></span><input type="range" class="mt-play-range" step="any" aria-label="Moment to show"></span>' +
-        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-live">Back to live</button></div></div></div></div>' +
+        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-live">Back to live</button>' +
+        '<span class="mt-play-inc" role="group" aria-label="Before, during and after the incident" hidden><span class="mt-play-inc-name"></span>' +
+        MT_STOP_KEYS.map((k) => '<button type="button" data-stop="' + k + '" aria-pressed="false">' + MT_STOP_WORDS[k] + '</button>').join('') + '</span></div></div></div></div>' +
         '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p>';
     const map = mtQ('#mt-map'), E = mt.el;
     Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), steps: mtQ('#mt-steps'), stepsCap: mtQ('.mt-steps-cap', pathEl), step: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
     const pb = mtQ('.mt-play', pathEl);
-    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb) };
+    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
     mtPlayWire();
     pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
     Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); E.chips[id] = mtQ('.mt-chips', E.node[id]); });
@@ -240,6 +243,8 @@ function mtPaint() {
     Object.keys(MT_NODES).forEach((id) => {
         const n = nodes[id], el = E.node[id];
         if (el.dataset.s !== n.s) el.dataset.s = n.s;
+        // expected or unknown: a box no check watches, drawn apart from one a check saw
+        if (n.k) el.dataset.k = n.k; else delete el.dataset.k;
         el.classList.toggle('is-busy', mt.checking && !!MT_NODES[id].steps);
         if (id === 'pc') { el.title = (n.title ? 'Disk: ' + n.title + '. ' : '') + 'Click to see the server PC.'; return; }
         if (E.line[id].textContent !== n.line) E.line[id].textContent = n.line;
@@ -263,6 +268,7 @@ function mtPaint() {
     mtPaintCaption();
     if (typeof miPaintAll === 'function') miPaintAll();
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o);
+    if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
     mt.twinIn = { o, nodes, chips };
     mtTwinRepaint();
@@ -272,8 +278,12 @@ function mtPaint() {
 function mtPaintCaption() {
     if (!mt.built) return;
     const o = mt.failed ? null : mt.overview, N = mt.hover && MT_NODES[mt.hover];
-    const html = maintenanceVerdict.caption(o && Object.assign({}, o, { checking: mt.checking || o.checking }), N ? { name: N.name, steps: N.steps || [] } : null, N ? N.about : '');
-    if (mt.el.caption.innerHTML !== html) mt.el.caption.innerHTML = html;
+    const said = o && Object.assign({}, o, { checking: mt.checking || o.checking });
+    const html = maintenanceVerdict.caption(said, N ? { name: N.name, steps: N.steps || [] } : null, N ? N.about : '');
+    // the other texts it can show now sit hidden in the same place (admin.css), so the caption is as tall as the longest
+    const others = [maintenanceVerdict.caption(said, null, '')].concat(Object.values(MT_NODES).map((n) => maintenanceVerdict.caption(said, { name: n.name, steps: n.steps || [] }, n.about)));
+    const full = '<span>' + html + '</span>' + others.map((t) => '<span class="mt-cap-size" aria-hidden="true">' + t + '</span>').join('');
+    if (mt.capHtml !== full) { mt.capHtml = full; mt.el.caption.innerHTML = full; }
 }
 
 function mtPaintLive() {
@@ -596,6 +606,13 @@ const MT_PLAY_SPAN_MS = 24 * 60 * 60 * 1000;
 // a saved moment further than this from a clicked moment is not "that time" any more
 const MT_PLAY_NEAR_MS = 15 * 60 * 1000;
 const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+// The three stops of an incident (maintenancePlayback.incidentStops), for the incident open at the moment shown. The
+// incident stays chosen while its stops are used, so the row does not vanish once "5 min before" lands outside it.
+const MT_STOP_KEYS = ['before', 'worst', 'after'];
+const MT_STOP_WORDS = { before: '5 min before', worst: 'Worst moment', after: '5 min after' };
+const MT_STOP_WHY = { 'not-saved': 'not saved then', 'too-old': 'older than the 8 days kept', open: 'still open', 'not-yet': 'not reached yet' };
+const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', after: '5 minutes after the incident closed. ' };
+const mtPlayNow = () => Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
 
 function mtPlayWire() {
     const P = mt.el.play, stage = mtQ('.mt-twin-stage', mt.el.twin);
@@ -605,6 +622,7 @@ function mtPlayWire() {
     stage.appendChild(P.tag);
     P.open.addEventListener('click', () => mtPlayStart());
     P.live.addEventListener('click', () => { mtPlayEnd(); P.open.focus(); });
+    P.inc.addEventListener('click', (e) => { const b = e.target.closest('button[data-stop]'); if (b && !b.disabled) mtPlayStop(b.dataset.stop); });
     P.range.addEventListener('input', () => mtPlayGo(Number(P.range.value)));
     // the arrow keys step from one saved moment to the next, because a step of the slider itself is one millisecond
     P.range.addEventListener('keydown', (e) => {
@@ -633,6 +651,7 @@ function mtPlayShow(on, text) {
         P.gaps.textContent = '';
         P.marks.textContent = '';
         P.when.textContent = '';
+        P.inc.hidden = true;
         mt.el.turn.hidden = false;
         if (mt.twin) mt.twin.setAvoid(mt.el.turn);
     }
@@ -640,15 +659,16 @@ function mtPlayShow(on, text) {
 
 // at: a past moment to open at (a click on the Maintenance timeline), or nothing for the last 24 hours. block: the
 // timeline block that was clicked ({ from, to }) when it had a warning or a failure, so the slider lands on its worst
-// saved moment instead of the clicked spot
-async function mtPlayStart(at, block) {
+// saved moment instead of the clicked spot. pin: { inc, stop } when an incident stop outside the loaded stretch asked
+// for the stretch around it, so the playback lands on that stop and keeps the incident chosen
+async function mtPlayStart(at, block, pin) {
     if (mt.play || !mt.twin || mt.twinDead) return;
     const now = Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
     const asked = Number.isFinite(at) ? maintenanceLanes.playWindow(Math.min(at, now), now) : null;
     if (Number.isFinite(at) && !asked) return;
     const to = asked ? asked.to : now, from = asked ? asked.from : to - MT_PLAY_SPAN_MS;
     const stretch = to < now ? 'the 24 hours around ' + mtPlayClock(at) : 'the last 24 hours';
-    const my = mt.play = { data: null, from, to, t: null, stops: [] };
+    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin ? pin.inc : null };
     const P = mt.el.play;
     // the dots and lines in flight belong to now, so they stop, and a replay still waiting is dropped
     mt.twin.stopMotion();
@@ -676,6 +696,7 @@ async function mtPlayStart(at, block) {
             .map((t) => '<i style="left:' + ((t - my.from) / span * 100).toFixed(2) + '%"></i>').join('');
         P.range.disabled = false;
         P.range.focus({ preventScroll: true });
+        if (pin) { mtPlayStop(pin.stop, true); return; }
         const worst = block ? maintenancePlayback.worst(my.data, block.from, block.to) : null;
         mtPlayGo(Number.isFinite(worst) ? worst : asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
         // the slider can only stop at saved moments, so a click on a stretch with nothing saved says where it landed
@@ -708,7 +729,8 @@ async function mtPlayAt(at, block) {
     mtPlayStart(at, block);
 }
 
-function mtPlayGo(want) {
+// stop: the incident stop that asked for this moment, so its button shows as pressed and the incident stays chosen
+function mtPlayGo(want, stop) {
     const p = mt.play, P = mt.el.play;
     if (!p || !p.stops.length || !Number.isFinite(want)) return;
     const t = maintenancePlayback.nearest(p.stops, want);
@@ -724,8 +746,12 @@ function mtPlayGo(want) {
     const said = !fb.known ? (fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read')
         : !(p.data.journeys || []).length ? 'No feedback was recorded in this stretch'
             : n ? n + ' feedback since the moment before' + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
-    const alarms = maintenancePlayback.alarmsSay(maintenancePlayback.stateAt(p.data, t).o.alarms);
-    P.say.textContent = 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
+    const st = maintenancePlayback.stateAt(p.data, t), alarms = maintenancePlayback.alarmsSay(st.o.alarms);
+    // a moment picked on the slider chooses the incident open then, unless the chosen one is still open in the same
+    // stretch (a reopened incident is a new stretch, with its own three stops)
+    if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
+    mtPlayStopsShow(p, stop);
+    P.say.textContent = (stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');
@@ -754,6 +780,42 @@ function mtPlayDots(my, t) {
         // a past dot is extra: the playback keeps working without it
         console.error('Playback dots:', err);
     }
+}
+
+// the row of the chosen incident's three stops: a stop with no saved moment says why and cannot be pressed
+function mtPlayStopsShow(p, current) {
+    const P = mt.el.play;
+    P.inc.hidden = !p.pin;
+    if (!p.pin) return;
+    P.incName.textContent = p.pin.title || 'Incident';
+    P.incName.title = p.pin.title || '';
+    maintenancePlayback.incidentStops(p.data, p.pin, mtPlayNow()).forEach((s) => {
+        const b = P.inc.querySelector('[data-stop="' + s.key + '"]'), why = MT_STOP_WHY[s.state];
+        if (!b) return;
+        b.disabled = !!why;
+        b.textContent = MT_STOP_WORDS[s.key] + (why ? ': ' + why : '');
+        b.title = s.state === 'elsewhere' ? 'Loads the 24 hours around it' : '';
+        b.setAttribute('aria-pressed', String(current === s.key));
+    });
+}
+
+// a press on an incident stop: the saved moment of that stop, or the 24 hours around it when it is outside the
+// stretch loaded. again: the stretch was just loaded for this stop, so it never loads once more
+function mtPlayStop(key, again) {
+    const p = mt.play, P = mt.el.play;
+    if (!p || !p.pin || !p.data) return;
+    const s = maintenancePlayback.incidentStops(p.data, p.pin, mtPlayNow()).find((x) => x.key === key);
+    if (!s) return;
+    if (s.state === 'saved') { mtPlayGo(s.t, key); return; }
+    if (s.state === 'elsewhere' && !again) {
+        const pin = { inc: p.pin, stop: key };
+        mtPlayEnd();
+        mtPlayStart(s.want, null, pin);
+        return;
+    }
+    // the stretch came but the stop still has no saved moment: the nearest saved one, and why
+    mtPlayGo(Number.isFinite(s.want) ? s.want : p.stops[p.stops.length - 1], key);
+    P.say.textContent = MT_STOP_WORDS[key] + ': ' + (MT_STOP_WHY[s.state] || 'not saved then') + '. This is the nearest saved moment.';
 }
 
 function mtPlayEnd() {

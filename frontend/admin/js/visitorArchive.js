@@ -811,8 +811,41 @@ async function vaSaveSettings(event) {
         vaShowError(result.target, result.error);
         return;
     }
+    if (!(await vaConfirmRisk(result.settings))) return; // <Jun Kai/>
     await vaPutSettings(result.settings, '');
 }
+
+// <Jun Kai start>
+// Allowed but risky settings (a keep period under 30 days with delete on, an automatic run in opening hours) are
+// confirmed first. Answers false when the admin keeps editing or the server refused a value (shown on its field).
+async function vaConfirmRisk(settings) {
+    const button = document.getElementById('va-save-btn');
+    if (button) button.disabled = true;
+    let check = null;
+    try {
+        check = await vaRequest('/api/admin/visitor-archive/settings/review', 'POST', settings);
+    } catch (error) {
+        const target = vaFieldTarget(error.field);
+        if (error.status === 400 && target) {
+            vaShowError(target, vaSentence(error.message));
+            return false;
+        }
+        // the check itself failed: the save goes on and reports its own problem
+    } finally {
+        if (button) button.disabled = false;
+    }
+    const warnings = (check && check.warnings) || [];
+    if (!warnings.length) return true;
+    const ok = await uiConfirm({
+        title: 'Save these archive settings?',
+        message: warnings.map((w) => w.text).join('\n\n'),
+        confirmText: 'Save anyway',
+        cancelText: 'Keep editing'
+    });
+    if (!ok) vaAnnounce('Not saved. Your changes are still on the form.');
+    return ok;
+}
+// <Jun Kai end>
 
 // a save that would delete archive files answers 409 with the count; the save bar then asks for the password
 async function vaPutSettings(settings, password) {

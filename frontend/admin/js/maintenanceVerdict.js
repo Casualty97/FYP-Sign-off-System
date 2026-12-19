@@ -20,10 +20,11 @@ const maintenanceVerdict = (() => {
         save: 'The kiosk saves a test sign off through the same code a tablet uses, then undoes it before it is kept. No visitor feedback is touched and no email is sent. A pass counts for an hour, and Check now always saves again.',
         mail: 'Sends visitors their email after feedback. This step reads what the System Health mail check saw when it last signed in. Not timed, because the email goes out after the visitor leaves.'
     };
-    // the box on the map that each step tries. The start screen comes from the admin server (port 3000), so step 1 is
-    // about that box; the kiosk server (port 3003) only feeds the wall and has its own System Health check
-    const PART = { start: 'admin', db: 'database', questions: 'database', save: 'database', mail: 'email' };
-    const stepsFor = (part) => Object.keys(PART).filter((k) => PART[k] === part);
+    // the box on the map that each step tries, from the one table of parts and steps (maintenanceDependencies.js,
+    // loaded before this file). The start screen comes from the admin server (port 3000), so step 1 is about that box;
+    // the kiosk server (port 3003) only feeds the walls and has its own System Health check
+    const PART = Object.fromEntries(maintenanceDependencies.STEPS.map((s) => [s.key, s.blames]));
+    const stepsFor = maintenanceDependencies.stepsFor;
     const toMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
     const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const msText = (v) => (v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(2) + ' s');
@@ -96,9 +97,16 @@ const maintenanceVerdict = (() => {
             v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
         }
         // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
-        // open }). Closed on purpose stays closed with one line about it; open, it needs a look. The reason no incident
-        // is open: a false alarm mark (o.kioskQuiet: { id, by, at }) or anomaly detection switched off
+        // open, checkedAt, stale }). Closed on purpose stays closed with one line about it; open, it needs a look. The
+        // reason no incident is open: a false alarm mark (o.kioskQuiet: { id, by, at }) or anomaly detection switched off.
+        // The time named is the kiosk server check's own, not the visitor path check's.
         const ks = o && o.kioskServer;
+        const ksAt = ks ? toMs(ks.checkedAt) : NaN;
+        const ksChecked = Number.isFinite(ksAt) ? ' Checked ' + ago(ksAt, now) + '.' : '';
+        if (ks && ks.stale && !kiosk && reached && ['ok', 'meant', 'off'].includes(v.s)) {
+            // a check too old to show the server now (System Health has not run lately) is said, never read as a pass
+            v.sub += ' The kiosk server ' + (Number.isFinite(ksAt) ? 'was last checked ' + ago(ksAt, now) : 'has not been checked recently') + ', so its state now is not known.';
+        }
         if (ks && ks.answers === false && !kiosk && reached && ['ok', 'meant', 'off'].includes(v.s)) {
             if (v.s === 'meant' || ks.open === false) {
                 v.note = 'The kiosk server is not running now.';
@@ -106,7 +114,7 @@ const maintenanceVerdict = (() => {
             } else {
                 const marked = o.kioskQuiet;
                 const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.' : 'No incident is open for it.';
-                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: (v.s === 'ok' ? 'The tablets still work. ' : '') + why + (o.lastRun ? ' ' + checkedPart(o, now) : ''), dot: 'Needs a look: kiosk server' };
+                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: (v.s === 'ok' ? 'The tablets still work. ' : '') + why + ksChecked, dot: 'Needs a look: kiosk server' };
             }
         }
         v.base = v.s;
@@ -183,13 +191,39 @@ const maintenanceVerdict = (() => {
         if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, today) : 'Closed by Operating Hours' }; }
         if (out.kiosk.s !== 'fail' && o && o.kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         out.database = stepBox(['db', 'questions', 'save'], 'Running');
+        // only the database's own check (step 2) shows it down. A failed function that reads it (the questions, saving a
+        // sign off) while step 2 passed only asks for a look: the fault can be in that one function, not the whole database
+        const dbOwn = stepOf(o, 'db'), dbBad = out.database.s === 'fail' && pick(['questions', 'save']).find((x) => x.state === 'down');
+        if (dbBad && dbOwn && dbOwn.state === 'ok') {
+            out.database = { s: 'warn', line: out.database.line, title: 'Step ' + STEP[dbBad.key].n + ' failed: ' + (dbBad.summary || 'no answer') + '. The database answered its own check (step 2), so this does not show the whole database is down.' };
+        }
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
-        // these read the database, so while it is down they cannot work either
-        const db = stepOf(o, 'db'), dbDown = !!(db && db.state === 'down');
-        out.tree = dbDown ? { s: 'warn', line: 'Leaves cannot load', title: '' } : { s: 'idle', line: 'Shows the leaves', title: '' };
-        out.archive = dbDown ? { s: 'warn', line: 'Cannot open', title: '' } : { s: 'idle', line: 'Keeps old data', title: '' };
-        out.pledge = dbDown ? { s: 'warn', line: 'Pledges cannot load', title: '' } : { s: 'idle', line: 'Shows the pledges', title: '' };
+        // the boxes no check watches: their state is only ever expected from the parts they need (the walk of the one
+        // table), never seen. k: 'expected' or 'unknown' tells the page to draw them apart from a box a check saw.
+        // What counts as seen: the database step of a run that is not too old (state 'unknown' past 3 intervals), and
+        // the kiosk server by the live twin's rule, its own check if fresh, else an open "Kiosk server down" fault
+        const seen = {};
+        const db = stepOf(o, 'db');
+        if (db && o.state !== 'unknown' && (db.state === 'down' || db.state === 'ok')) seen.database = db.state;
+        const kcFresh = kc && !(o && o.kioskServer && o.kioskServer.stale) ? kc.status : null;
+        if (kcFresh === 'down' || (o && o.kioskDown && kcFresh !== 'ok' && kcFresh !== 'warn')) seen.kiosk = 'down';
+        else if (kcFresh === 'ok') seen.kiosk = 'ok';
+        const walked = maintenanceDependencies.walk(seen);
+        const name = (p) => maintenanceDependencies.PARTS[p].name.toLowerCase();
+        // [the words when expected, what the part does]
+        const WORDS = { tree: ['Leaves cannot load', 'It shows the leaves.'], archive: ['Cannot open', 'It keeps old data.'], pledge: ['Pledges cannot load', 'It shows the pledges.'] };
+        Object.keys(WORDS).forEach((id) => {
+            const w = walked[id] || { state: 'unknown', because: [] };
+            if (w.state === 'expected') {
+                const because = w.because.map((p) => 'the ' + name(p));
+                out[id] = { s: 'warn', k: 'expected', line: WORDS[id][0], title: 'Expected, not seen: no check watches the ' + name(id) + ' itself, and ' + list(because) + (because.length > 1 ? ' it needs are' : ' it needs is') + ' down.' };
+                return;
+            }
+            const needs = maintenanceDependencies.providers(id);
+            const allOk = needs.length && needs.every((p) => seen[p] === 'ok');
+            out[id] = { s: 'idle', k: 'unknown', line: 'Not watched', title: WORDS[id][1] + ' No check watches it. ' + (allOk ? 'What it needs, ' + list(needs.map((p) => 'the ' + name(p))) + (needs.length > 1 ? ', are' : ', is') + ' working, but that does not show the ' + name(id) + ' works.' : 'Nothing it needs was seen down, but that does not show it works.') };
+        });
         return out;
     }
 

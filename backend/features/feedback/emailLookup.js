@@ -107,8 +107,11 @@ async function sweep() {
 }
 
 let timer = null;
-function start() {
+// The load lab (scripts/load-lab.js) runs with its own random key on a shared test database: a fill there would mark
+// every visitor it did not create as undecryptable, so it turns the fill off with EMAIL_LOOKUP_FILL=off
+function start({ env = process.env } = {}) {
     if (timer) return;
+    if (env.EMAIL_LOOKUP_FILL === 'off') return;
     sweep();
     timer = setInterval(sweep, FILL_EVERY_MS);
     timer.unref();

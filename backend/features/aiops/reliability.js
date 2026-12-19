@@ -2,14 +2,27 @@
 // Reliability numbers per UTC day (reliability_daily and reliability_episodes, migration 020), worked out from the
 // rows the kiosk already saves, by one set of rules (RULES_VERSION), so days from before and after a fix are measured
 // the same way. The rules:
-// - Watched time: each health round (a kiosk check row, healthRecorder.js) counts until the next round, at most two
-//   health intervals (healthEverySeconds) and never less than 15 minutes. Time with no round (PC off or asleep, admin
-//   server stopped) is not watched: it is neither up nor down.
+// - Watched time: each health round (a kiosk check row, healthRecorder.js) counts until the next round, at most twice
+//   the usual spacing of the rounds around it (roundCaps) and never less than 15 minutes. The spacing comes from the
+//   rounds themselves, not from today's healthEverySeconds, so changing the interval does not change older days. Time
+//   with no round (PC off or asleep, admin server stopped) is not watched: it is neither up nor down.
 // - Down time: watched time after a round where the kiosk server or the database check said down, plus every database
 //   outage that outage.js wrote when the database answered again (from when the checks began to fail until then).
 //   Uptime = (watched - down) / watched.
+// - Closed time (closed_watched_seconds, closed_down_seconds, migration 023): the part of the watched and down time
+//   when the kiosk was meant to be closed, from the snapshot saved with each round (maintenance_snapshots.meant_open).
+//   NULL when the opening state of any watched part of the day is not known (no snapshot, snapshots pruned after 8
+//   days, or a database outage across a change of opening state), so an unknown hour never counts as closed. The API
+//   adds open_uptime_pct: uptime over the watched time while the kiosk was meant to be open.
 // - Coverage (API only, coverage_pct): watched time / the whole day, so a day with missing rounds shows as such.
+// - A round whose result is not known (migration 024, unknown_seconds): the kiosk row says neither ok, warn nor down,
+//   or the round has no database row. It still counts as a round, but its time is neither watched, up nor down, so an
+//   unknown result never counts as up. It lowers the coverage like a missed round does.
 // - Visitor path uptime: the timed visitor path checks (maintenance_checks, button runs left out) that were not down.
+//   path_warn (migration 024): the checks that needed a look (neither ok nor down). path_unknown: the ok checks with a
+//   step whose result was not known or that was skipped (mail not set up or not checked recently, for example). A check
+//   passed in full only when it was ok with every step known, so the API's path_full_pass is checks - down - warn -
+//   unknown; NULL for a day stored before migration 024.
 // - Episode: an incident from its opened or reopened event to the next resolved event. Test incidents never count.
 //   Faults are the incidents about something broken (services, tablets, visitor path, disk, server errors); the
 //   usage patterns (sudden spikes, slow creep, unusual for the time of day) are warnings and only counted.
@@ -18,27 +31,41 @@
 //   earlier episode keeps the start stored for it while it was the last one.
 // - Time to recover: watched time from the episode opening to its resolved event.
 // - An episode written after it was over (past) or closed as a false alarm has neither time.
-// - A false alarm (resolved as one, or given the false alarm verdict) is counted on its own (false_alarms, migration
-//   021), never as a fault or a warning.
+// - A false alarm is counted on its own (false_alarms, migration 021), never as a fault or a warning. An episode is a
+//   false alarm when it was resolved as one, or when it is the last episode of an incident with the false alarm
+//   verdict: the verdict is about the episode it was given in, and a false alarm is never reopened (incidents.js), so
+//   an earlier episode keeps its own resolve reason.
+// - RULES_VERSION 2 (16 Dec 2026): the three rules above (round spacing, closed time, false alarm per episode). A
+//   stored day keeps the version it was worked out with, and the API marks a day from older rules (older_rules).
+//   The not known round (17 Dec 2026) did not need a new version: every version of the kiosk check only ever saved ok
+//   or down, and the database check was never skipped, so no day stored by version 2 can hold such a round.
 // The source tables are pruned (path checks 8 days, health results retentionDays, incidents keepIncidentsDays), so a
 // day is only worked out while all of its health rounds are kept, and a stored day is never changed again once any of
 // its sources has started to be pruned. retentionDays can have been lower before, so a stored day that now has fewer
 // rounds than it was stored with, and a stored episode that starts before the oldest kept round, stay as stored.
 // A part of a new day whose source is already gone is stored as NULL. The one
-// exception: when the false alarm mark of an episode changes, the episode counts of its stored day are worked out
-// again while the day's incidents are all kept, and its health and path numbers stay as stored.
+// exception: when an episode measured again differs from its stored row in anything its day counts (the false alarm
+// mark, fault or warning, the detect or recover time, for example a late resolve), the episode counts of its stored
+// day are worked out again while the day's incidents are all kept, and its health and path numbers stay as stored. A frozen day stored
+// by older rules is never counted again, so its numbers all come from one version.
 // <Jun Kai start>
 const settings = require('./settings');
 const { isTest } = require('./fixes');
+const { actualEpisodes } = require('./episodes');
 
 // loaded on first use, so the unit tests of the rules do not open a database pool
 const db = () => require('../../core/db');
 const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err, result) => (err ? reject(err) : resolve(result))));
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 
-const RULES_VERSION = 1;
+const RULES_VERSION = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ROUND_GAP_MS = 15 * 60 * 1000;
+// the longest a round can count: two intervals at the slowest health interval settings.js allows (3600 s)
+const MAX_ROUND_GAP_MS = 2 * 3600 * 1000;
+const NEAR_GAPS = 5;
+// a snapshot is saved with its round's own time (snapshots.js); checked_at keeps whole seconds, taken_at milliseconds
+const SNAP_MATCH_MS = 1500;
 const PATH_KEEP_DAYS = 8; // maintenance/checksLog.js KEEP_DAYS
 const WARNING_DETECTORS = new Set(['spike', 'drift', 'timeOfDay']);
 const OUTAGE_FINGERPRINT = 'services:down:database'; // incidents.js
@@ -58,41 +85,109 @@ const dayStart = (day) => Date.parse(`${day}T00:00:00.000Z`);
 const seconds = (n) => Math.round(n / 1000);
 const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100000) / 1000 : null);
 
-// rounds: [{ t, down }] -> watched segments [{ from, to, down }] in time order, the past outages cut in as down
-function timeline(rounds, outages = [], gapMs = ROUND_GAP_MS) {
+// sorted round times -> how long each round can count: twice the usual spacing around it, the lower median of up to 5
+// gaps before and 5 after it, so a missed round or a PC that was off does not stretch it; between 15 minutes and
+// MAX_ROUND_GAP_MS. A lone round counts 15 minutes.
+function roundCaps(times) {
+    const gaps = [];
+    for (let i = 1; i < times.length; i++) gaps.push(times[i] - times[i - 1]);
+    return times.map((_, i) => {
+        // gap i - 1 ends at round i and gap i starts at it
+        const near = gaps.slice(Math.max(0, i - NEAR_GAPS), i + NEAR_GAPS).sort((a, b) => a - b);
+        if (!near.length) return ROUND_GAP_MS;
+        return Math.min(MAX_ROUND_GAP_MS, Math.max(ROUND_GAP_MS, 2 * near[Math.floor((near.length - 1) / 2)]));
+    });
+}
+
+const openValue = (open) => (open === true || open === false ? open : null);
+
+// rounds: [{ t, down, open, known }] -> segments [{ from, to, down, open }] in time order, the past outages cut in as
+// down. open: whether the kiosk was meant to be open (null when not known). An outage has no snapshot, so it takes the
+// opening state of the rounds on both sides of it only when they agree. A round with known: false gives a segment with
+// known: false, which is not watched time (sumIn, closedIn) and only counted by unknownIn.
+function timeline(rounds, outages = []) {
     const list = rounds.filter((r) => Number.isFinite(r.t)).sort((a, b) => a.t - b.t);
+    const caps = roundCaps(list.map((r) => r.t));
     let segments = [];
     for (let i = 0; i < list.length; i++) {
         const next = i + 1 < list.length ? list[i + 1].t : Infinity;
-        const to = Math.min(next, list[i].t + gapMs);
-        if (to > list[i].t) segments.push({ from: list[i].t, to, down: !!list[i].down });
+        const to = Math.min(next, list[i].t + caps[i]);
+        if (to <= list[i].t) continue;
+        const segment = { from: list[i].t, to, down: !!list[i].down, open: openValue(list[i].open) };
+        if (list[i].known === false) segment.known = false;
+        segments.push(segment);
     }
     for (const o of outages) {
         if (!(o.to > o.from)) continue;
+        const before = list.filter((r) => r.t <= o.from).pop();
+        const after = list.find((r) => r.t >= o.to);
+        const open = before && after && openValue(before.open) !== null && before.open === after.open ? before.open : null;
         const kept = [];
         for (const s of segments) {
             if (s.to <= o.from || s.from >= o.to) { kept.push(s); continue; }
-            if (s.from < o.from) kept.push({ from: s.from, to: o.from, down: s.down });
-            if (s.to > o.to) kept.push({ from: o.to, to: s.to, down: s.down });
+            if (s.from < o.from) kept.push({ ...s, to: o.from });
+            if (s.to > o.to) kept.push({ ...s, from: o.to });
         }
-        kept.push({ from: o.from, to: o.to, down: true });
+        kept.push({ from: o.from, to: o.to, down: true, open });
         segments = kept.sort((a, b) => a.from - b.from);
     }
     return segments;
 }
 
-// watched and down milliseconds of the segments between from and to
+// the part of the segments between from and to while the kiosk was meant to be closed, and how much of it has no
+// known opening state
+function closedIn(segments, from, to) {
+    let watched = 0;
+    let down = 0;
+    let unknown = 0;
+    for (const s of segments) {
+        if (s.from >= to) break;
+        const part = Math.min(s.to, to) - Math.max(s.from, from);
+        if (part <= 0 || s.known === false) continue;
+        if (s.open === false) {
+            watched += part;
+            if (s.down) down += part;
+        } else if (s.open !== true) unknown += part;
+    }
+    return { watched, down, unknown };
+}
+
+// rounds sorted by time + snapshots [{ at, meant_open }] -> the rounds with open: the meant_open of the snapshot saved
+// with the round, null when there is none or it was not read then
+function withOpen(rounds, snaps) {
+    const list = snaps.map((s) => ({ t: ms(s.at), open: s.meant_open === null || s.meant_open === undefined ? null : Number(s.meant_open) === 1 }))
+        .filter((s) => s.t !== null).sort((a, b) => a.t - b.t);
+    let j = 0;
+    return rounds.map((r) => {
+        while (j < list.length && list[j].t < r.t - SNAP_MATCH_MS) j++;
+        const snap = j < list.length && Math.abs(list[j].t - r.t) <= SNAP_MATCH_MS ? list[j] : null;
+        return { ...r, open: snap ? snap.open : null };
+    });
+}
+
+// watched and down milliseconds of the segments between from and to; a segment whose round is not known is not watched
 function sumIn(segments, from, to) {
     let watched = 0;
     let down = 0;
     for (const s of segments) {
         if (s.from >= to) break;
         const part = Math.min(s.to, to) - Math.max(s.from, from);
-        if (part <= 0) continue;
+        if (part <= 0 || s.known === false) continue;
         watched += part;
         if (s.down) down += part;
     }
     return { watched, down };
+}
+
+// milliseconds between from and to that a round with no known result would have counted
+function unknownIn(segments, from, to) {
+    let unknown = 0;
+    for (const s of segments) {
+        if (s.from >= to) break;
+        const part = Math.min(s.to, to) - Math.max(s.from, from);
+        if (part > 0 && s.known === false) unknown += part;
+    }
+    return unknown;
 }
 
 // the start the evidence names, when it is a real time
@@ -101,27 +196,23 @@ function evidenceStart(evidence) {
     return ms(e.since) ?? ms(e.firstSeen);
 }
 
-// incident + its events -> episodes [{ eventId, openedAt, resolvedAt, past, falseAlarm, startedAt }]. savedStarts:
-// Map of event id -> the start stored for that episode, kept when the evidence no longer names it (after a reopen)
+const detailOf = (event) => (event && event.detail && typeof event.detail === 'object' ? event.detail : {});
+
+// incident + its events -> episodes [{ eventId, openedAt, resolvedAt, past, falseAlarm, startedAt }]. The stretches
+// come from episodes.actualEpisodes, the one rule every part of the admin screen uses. No closing time is given, so an
+// episode with no resolved event stays open (resolvedAt null) and is not measured. savedStarts: Map of event id -> the
+// start stored for that episode, kept when the evidence no longer names it (after a reopen)
 function episodesOf(incident, events, savedStarts = new Map()) {
-    const list = (events || []).filter((e) => ms(e.at) !== null).sort((a, b) => ms(a.at) - ms(b.at) || Number(a.id) - Number(b.id));
-    const out = [];
-    let open = null;
-    for (const e of list) {
-        const detail = e.detail && typeof e.detail === 'object' ? e.detail : {};
-        if (e.type === 'opened' || e.type === 'reopened') {
-            open = { eventId: Number(e.id), openedAt: ms(e.at), resolvedAt: null, past: detail.past === true, falseAlarm: false, startedAt: null, reason: null };
-            out.push(open);
-        } else if (e.type === 'resolved' && open && open.resolvedAt === null) {
-            open.resolvedAt = ms(e.at);
-            open.falseAlarm = detail.reason === 'false-alarm';
-            open.reason = typeof detail.reason === 'string' ? detail.reason : null;
-            open = null;
-        }
-    }
-    const wrong = incident && incident.verdict === 'false-alarm';
-    for (const ep of out) if (wrong) ep.falseAlarm = true;
+    const out = actualEpisodes(events).map((ep) => {
+        const reason = ep.endEvent ? detailOf(ep.endEvent).reason : null;
+        return {
+            eventId: Number(ep.startEvent.id), openedAt: ep.start, resolvedAt: ep.endEvent ? ep.end : null, past: detailOf(ep.startEvent).past === true,
+            falseAlarm: reason === 'false-alarm', startedAt: null, reason: typeof reason === 'string' ? reason : null
+        };
+    });
     const last = out[out.length - 1];
+    // the verdict belongs to the episode it was given in: a false alarm is never reopened, so that is the last one
+    if (last && incident && incident.verdict === 'false-alarm') last.falseAlarm = true;
     const start = evidenceStart(incident && incident.evidence);
     const before = out.length > 1 ? out[out.length - 2].resolvedAt : null;
     if (last && start !== null && start <= last.openedAt && (before === null || start >= before)) last.startedAt = start;
@@ -167,6 +258,9 @@ const tally = (values) => {
 // One day's row. health: { rounds, segments } or null when its rounds are no longer all kept; path: the day's timed
 // path checks or null when they are no longer all kept; episodes: the episode rows of the day, or null when the
 // incidents of the day are no longer all kept.
+// a step of a saved path check (maintenance_checks.steps, "key:state,...") whose result was not known or was skipped
+const STEP_NOT_KNOWN = /:(unknown|skipped)(,|$)/;
+
 function dayRow(day, { health, path, episodes }) {
     const from = dayStart(day);
     const row = { day, rules_version: RULES_VERSION };
@@ -176,11 +270,25 @@ function dayRow(day, { health, path, episodes }) {
         row.watched_seconds = seconds(watched);
         row.down_seconds = seconds(down);
         row.uptime_pct = pct(watched - down, watched);
-    } else Object.assign(row, { health_rounds: null, watched_seconds: null, down_seconds: null, uptime_pct: null });
+        const closed = closedIn(health.segments, from, from + DAY_MS);
+        const known = closed.unknown === 0;
+        row.closed_watched_seconds = known ? seconds(closed.watched) : null;
+        row.closed_down_seconds = known ? seconds(closed.down) : null;
+        row.unknown_seconds = seconds(unknownIn(health.segments, from, from + DAY_MS));
+    } else {
+        Object.assign(row, { health_rounds: null, watched_seconds: null, down_seconds: null, uptime_pct: null,
+            closed_watched_seconds: null, closed_down_seconds: null, unknown_seconds: null });
+    }
     if (path) {
         const downs = path.filter((p) => p.state === 'down').length;
-        Object.assign(row, { path_checks: path.length, path_down: downs, path_uptime_pct: pct(path.length - downs, path.length) });
-    } else Object.assign(row, { path_checks: null, path_down: null, path_uptime_pct: null });
+        // a check passed in full only when it was ok and every step of it was known: anything else that was not down
+        // needed a look, and an ok check with a step that was not known or skipped (the run's state ranks those as ok,
+        // maintenance/runner.js) is counted on its own
+        const warns = path.filter((p) => p.state !== 'ok' && p.state !== 'down').length;
+        const partial = path.filter((p) => p.state === 'ok' && STEP_NOT_KNOWN.test(p.steps || '')).length;
+        Object.assign(row, { path_checks: path.length, path_down: downs, path_warn: warns, path_unknown: partial,
+            path_uptime_pct: pct(path.length - downs, path.length) });
+    } else Object.assign(row, { path_checks: null, path_down: null, path_warn: null, path_unknown: null, path_uptime_pct: null });
     return Object.assign(row, episodeCounts(episodes));
 }
 
@@ -204,9 +312,9 @@ function episodeCounts(episodes) {
 
 // The days to work out at nowMs: every finished day whose health rounds are all still kept (with the round before
 // midnight), minus the stored days that are frozen because one of their sources has started to be pruned.
-// keep: { healthDays, pathDays, incidentDays, roundGapMs }.
+// keep: { healthDays, pathDays, incidentDays }.
 function daysToWork(nowMs, keep, storedDays) {
-    const gap = keep.roundGapMs || ROUND_GAP_MS;
+    const gap = MAX_ROUND_GAP_MS;
     const healthCut = nowMs - keep.healthDays * DAY_MS;
     const pathCut = nowMs - keep.pathDays * DAY_MS;
     const incidentCut = nowMs - keep.incidentDays * DAY_MS;
@@ -222,7 +330,8 @@ function daysToWork(nowMs, keep, storedDays) {
     return out.reverse();
 }
 
-const DAY_COLUMNS = ['day', 'rules_version', 'health_rounds', 'watched_seconds', 'down_seconds', 'uptime_pct', 'path_checks', 'path_down',
+const DAY_COLUMNS = ['day', 'rules_version', 'health_rounds', 'watched_seconds', 'down_seconds', 'uptime_pct', 'closed_watched_seconds',
+    'closed_down_seconds', 'unknown_seconds', 'path_checks', 'path_down', 'path_warn', 'path_unknown',
     'path_uptime_pct', 'faults_opened', 'warnings_opened', 'false_alarms', 'detect_n', 'detect_sum_seconds', 'detect_max_seconds', 'recover_n',
     'recover_sum_seconds', 'recover_max_seconds'];
 const EPISODE_COLUMNS = ['event_id', 'incident_id', 'day', 'rules_version', 'detector', 'kind', 'severity', 'fault', 'past', 'false_alarm',
@@ -235,28 +344,36 @@ const parse = (value) => {
     try { return value ? JSON.parse(value) : {}; } catch { return {}; }
 };
 
-// health rows (checked_at, check_key, status) -> rounds [{ t, down }]: a round is a time with a kiosk row
+// health rows (checked_at, check_key, status) -> rounds [{ t, down, known }]: a round is a time with a kiosk row. It is
+// down when the kiosk or the database row said down. Otherwise it is up only when the kiosk row and a database row both
+// said ok or warn; any other result, or no database row, is not known (known: false), never up.
+const UP_STATES = new Set(['ok', 'warn']);
 function roundsOf(rows) {
     const byTime = new Map();
     for (const r of rows) {
         const t = ms(r.at);
         if (t === null || (r.check_key !== 'kiosk' && r.check_key !== 'database')) continue;
-        const round = byTime.get(t) || { t, kiosk: false, down: false };
-        if (r.check_key === 'kiosk') round.kiosk = true;
+        const round = byTime.get(t) || { t, kiosk: null, database: null, down: false };
+        round[r.check_key] = r.status;
         if (r.status === 'down') round.down = true;
         byTime.set(t, round);
     }
-    return [...byTime.values()].filter((r) => r.kiosk).map(({ t, down }) => ({ t, down }));
+    return [...byTime.values()].filter((r) => r.kiosk !== null).map(({ t, kiosk, database, down }) => {
+        const known = down || (UP_STATES.has(kiosk) && UP_STATES.has(database));
+        return known ? { t, down } : { t, down, known: false };
+    });
 }
 
 // The whole calculation, without the database. keep: { healthDays, pathDays, incidentDays }; healthRows from the health
-// cut on; paths: timed path checks; saved: stored episode rows; storedDays: Set of stored days; storedRounds: Map of
-// stored day -> its stored health_rounds.
+// cut on; paths: timed path checks; snaps: snapshots [{ at, meant_open }]; saved: stored episode rows of any rules
+// version; storedDays: Set of stored days; storedRounds: Map of stored day -> its stored health_rounds;
+// storedVersions: Map of stored day -> the rules_version it was stored with.
 // Returns { episodes, days, recount }: the rows to upsert, and the episode counts of frozen days to write again.
-function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, storedDays, storedRounds = new Map() }) {
-    const gap = keep.roundGapMs || ROUND_GAP_MS;
+function compute({ nowMs, keep, healthRows, incidents, events, paths, snaps = [], saved, storedDays, storedRounds = new Map(), storedVersions = new Map() }) {
+    // a margin for the round before a cut: the longest any round can count
+    const gap = MAX_ROUND_GAP_MS;
     const healthCut = nowMs - keep.healthDays * DAY_MS;
-    const rounds = roundsOf(healthRows).filter((r) => r.t >= healthCut);
+    const rounds = withOpen(roundsOf(healthRows).filter((r) => r.t >= healthCut).sort((a, b) => a.t - b.t), snaps);
     // retentionDays can have been lower before, so the oldest round still kept is the real start of the kept rounds
     const firstRound = rounds.reduce((min, r) => Math.min(min, r.t), Infinity);
     const roundsPerDay = new Map();
@@ -269,11 +386,13 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
         if (!eventsById.has(key)) eventsById.set(key, []);
         eventsById.get(key).push({ ...e, detail: parse(e.detail) });
     }
-    const byEvent = new Map(saved.filter((e) => Number(e.rules_version) === RULES_VERSION).map((e) => [Number(e.event_id), e]));
+    // stored episodes of every rules version: their start times are facts, and an episode that can no longer be measured
+    // again is still counted on its day as stored
+    const byEvent = new Map(saved.map((e) => [Number(e.event_id), e]));
     // a reopen gives the evidence start to the new episode, so an earlier one keeps the start it was stored with
     const savedStarts = new Map();
     for (const [eventId, e] of byEvent) if (ms(e.started_at) !== null) savedStarts.set(eventId, ms(e.started_at));
-    const segments = timeline(rounds, outagesOf(real, eventsById, savedStarts), gap);
+    const segments = timeline(rounds, outagesOf(real, eventsById, savedStarts));
 
     // an episode is only (re)measured while the health rounds from its start on are all kept, and a stored one that
     // starts before the oldest kept round keeps its stored times
@@ -282,15 +401,19 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
         for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)), savedStarts)) {
             const start = ep.startedAt ?? ep.openedAt;
             if (start - gap < healthCut) continue;
-            if (byEvent.has(ep.eventId) && start - gap < firstRound) continue;
+            // every round from the oldest kept one on is kept, so a start at or after it is measured on whole rounds
+            if (byEvent.has(ep.eventId) && start < firstRound) continue;
             episodes.push(episodeRow(incident, ep, segments));
         }
     }
-    // the days of the episodes whose false alarm mark is not what was stored (a verdict set or taken back since)
+    // the days of the episodes whose counted parts are not what was stored: a verdict set or taken back since, or a
+    // resolve or detect time that came after the day was stored
+    const counted = (e) => [e.false_alarm, e.fault, e.detect_seconds, e.recover_seconds]
+        .map((v) => (v === null || v === undefined ? null : Number(v))).join('|');
     const marked = new Set();
     for (const e of episodes) {
         const before = byEvent.get(e.event_id);
-        if (before && Number(before.false_alarm) !== e.false_alarm) marked.add(e.day);
+        if (before && counted(before) !== counted(e)) marked.add(e.day);
         byEvent.set(e.event_id, e);
     }
     const allEpisodes = [...byEvent.values()].map((e) => ({ ...e, day: e.day instanceof Date ? dayOf(e.day.getTime()) : String(e.day).slice(0, 10) }));
@@ -298,11 +421,12 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
     const worked = daysToWork(nowMs, keep, storedDays)
         .filter(({ day }) => !storedRounds.has(day) || (roundsPerDay.get(day) || 0) >= Number(storedRounds.get(day)));
 
-    // a frozen day keeps its stored health and path numbers, but its episode counts are worked out again when a
-    // false alarm mark changed, as long as all of the day's incidents are still kept
+    // a frozen day keeps its stored health and path numbers, but its episode counts are worked out again when one of
+    // its episodes changed in a counted part, as long as all of the day's incidents are still kept and it was stored by these rules
     const incidentCut = nowMs - keep.incidentDays * DAY_MS;
     const recount = [...marked].sort()
-        .filter((day) => storedDays.has(day) && !worked.some((w) => w.day === day) && dayStart(day) >= incidentCut)
+        .filter((day) => storedDays.has(day) && !worked.some((w) => w.day === day) && dayStart(day) >= incidentCut
+            && Number(storedVersions.get(day) ?? RULES_VERSION) === RULES_VERSION)
         .map((day) => ({ day, rules_version: RULES_VERSION, ...episodeCounts(allEpisodes.filter((e) => e.day === day)) }));
 
     const days = worked.map(({ day, pathWhole, incidentsWhole }) => {
@@ -317,17 +441,12 @@ function compute({ nowMs, keep, healthRows, incidents, events, paths, saved, sto
     return { episodes, days, recount };
 }
 
-// a round counts for two health intervals, so one missed round is still watched time, and never less than 15 minutes,
-// so the numbers at the default 300 s stay as they were
-const roundGap = (everySeconds) => Math.max(ROUND_GAP_MS, 2 * 1000 * (Number(everySeconds) || settings.DEFAULTS.healthEverySeconds));
-
 const keepDays = () => {
     const conf = settings.read() || {};
     return {
         healthDays: Number(conf.retentionDays) || settings.DEFAULTS.retentionDays,
         pathDays: PATH_KEEP_DAYS,
-        incidentDays: Number(conf.keepIncidentsDays) || settings.DEFAULTS.keepIncidentsDays,
-        roundGapMs: roundGap(conf.healthEverySeconds)
+        incidentDays: Number(conf.keepIncidentsDays) || settings.DEFAULTS.keepIncidentsDays
     };
 };
 
@@ -335,17 +454,19 @@ const keepDays = () => {
 async function record(nowMs = Date.now()) {
     const keep = keepDays();
     const healthCut = new Date(nowMs - keep.healthDays * DAY_MS);
-    const stored = await all("SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day, health_rounds FROM reliability_daily", []);
+    const stored = await all("SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day, health_rounds, rules_version FROM reliability_daily", []);
     const result = compute({
         nowMs,
         keep,
         healthRows: await all("SELECT checked_at AS at, check_key, status FROM health_check_results WHERE checked_at >= ? AND check_key IN ('kiosk', 'database')", [healthCut]),
         incidents: await all('SELECT id, fingerprint, detector, kind, severity, verdict, evidence FROM incidents', []),
         events: await all("SELECT id, incident_id, at, type, detail FROM incident_events WHERE type IN ('opened', 'reopened', 'resolved')", []),
-        paths: await all("SELECT checked_at AS at, state FROM maintenance_checks WHERE run_trigger = 'timer' AND checked_at >= ?", [healthCut]),
+        paths: await all("SELECT checked_at AS at, state, steps FROM maintenance_checks WHERE run_trigger = 'timer' AND checked_at >= ?", [healthCut]),
+        snaps: await all('SELECT taken_at AS at, meant_open FROM maintenance_snapshots WHERE taken_at >= ?', [healthCut]),
         saved: await all(`SELECT ${EPISODE_COLUMNS.join(', ')} FROM reliability_episodes WHERE day >= DATE(?)`, [healthCut]),
         storedDays: new Set(stored.map((r) => r.day)),
-        storedRounds: new Map(stored.map((r) => [r.day, r.health_rounds]))
+        storedRounds: new Map(stored.map((r) => [r.day, r.health_rounds])),
+        storedVersions: new Map(stored.map((r) => [r.day, r.rules_version]))
     });
     const stamp = new Date(nowMs);
     // before the episodes: if this pass stops after the episodes are stored, the next pass would see no changed mark
@@ -371,11 +492,22 @@ async function listDays(days) {
 }
 
 // one stored day for the API. coverage_pct: the share of the day that was watched, so a day with missing rounds (PC
-// off, server stopped, rounds pruned) shows as such; NULL when the day's health part is not known
+// off, server stopped, rounds pruned) shows as such; NULL when the day's health part is not known. open_uptime_pct:
+// uptime over the watched time while the kiosk was meant to be open, NULL when the closed time is not known or no open
+// time was watched. older_rules: the day was worked out by an older RULES_VERSION and is not comparable as is.
+// path_full_pass: the timed path checks that passed in full (ok with every step known), NULL when the day was stored
+// before path_warn and path_unknown were counted.
 function dayOut(r) {
     const out = { ...r };
-    for (const key of ['uptime_pct', 'path_uptime_pct']) out[key] = r[key] === null ? null : Number(r[key]);
-    out.coverage_pct = r.watched_seconds === null || r.watched_seconds === undefined ? null : pct(Number(r.watched_seconds), DAY_MS / 1000);
+    const num = (value) => (value === null || value === undefined ? null : Number(value));
+    for (const key of ['uptime_pct', 'path_uptime_pct']) out[key] = num(r[key]);
+    const counts = [r.path_checks, r.path_down, r.path_warn, r.path_unknown].map(num);
+    out.path_full_pass = counts.includes(null) ? null : counts[0] - counts[1] - counts[2] - counts[3];
+    out.coverage_pct = num(r.watched_seconds) === null ? null : pct(Number(r.watched_seconds), DAY_MS / 1000);
+    const [watched, down, closedWatched, closedDown] = [r.watched_seconds, r.down_seconds, r.closed_watched_seconds, r.closed_down_seconds].map(num);
+    const known = ![watched, down, closedWatched, closedDown].includes(null);
+    out.open_uptime_pct = known ? pct(watched - closedWatched - (down - closedDown), watched - closedWatched) : null;
+    out.older_rules = Number(r.rules_version) < RULES_VERSION;
     return out;
 }
 
@@ -416,5 +548,5 @@ function stop() {
 
 const getState = () => ({ lastRun: state.lastRun, lastError: state.lastError });
 
-module.exports = { RULES_VERSION, notMigrated, ROUND_GAP_MS, roundGap, timeline, sumIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, dayOut, start, stop, getState };
+module.exports = { RULES_VERSION, notMigrated, ROUND_GAP_MS, MAX_ROUND_GAP_MS, roundCaps, withOpen, closedIn, timeline, sumIn, unknownIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, dayOut, start, stop, getState };
 // <Jun Kai end>

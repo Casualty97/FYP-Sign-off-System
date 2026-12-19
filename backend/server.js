@@ -113,7 +113,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '.env'), quiet:
 require('./core/log').setupLogging(); // request chatter only with LOG_LEVEL=debug
 require('./core/log').captureEvents('server'); // warnings and errors also go to logs/app-events-server.jsonl for the anomaly detection
 require('./core/sessionSecret').ensure(); // without SESSION_SECRET in .env: a random one saved in backend/data, never the public string
-if (require('./core/keyRotation').unfinished()) console.warn(`⚠️  ${require('./core/keyRotation').MESSAGE}`);
+require('./core/keyCheck').warnAtStart(); // the email key, an unfinished key rotation and the database login; warnings only
 // <Jun Kai end>
 const express = require('express');
 const https = require('https');
@@ -417,6 +417,13 @@ app.use('/api/admin/recovery-view', recoveryViewRoutes);
 app.get(['/admin', '/admin/'], (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, 'admin', 'admin.html'));
 });
+
+// <Jun Kai start> the one table of the kiosk's parts and path check steps, shared with the path check. Plain data
+// with no login and no database read, so the Maintenance page still has it while the database is down
+app.get('/admin/js/maintenanceDependencies.js', (req, res) => {
+    res.type('application/javascript').sendFile(path.join(__dirname, 'features', 'maintenance', 'dependencies.js'));
+});
+// <Jun Kai end>
 
 // Serve static files
 // <Jun Kai start> the two tree pages go through their gated routes, not out as plain files (backend/core/pageGates.js)
@@ -745,6 +752,8 @@ function printServerInfo(isHttps) {
     aiopsEngine.start({ maintenance: () => maintenanceRunner.pathInput(), linkBase: () => `${sslOptions ? 'https' : 'http'}://${addressNow()}:${PORT}` });
     // uptime, time to detect and time to recover of each finished day, worked out once an hour (reliability_daily)
     reliabilityRecorder.start();
+    // this server's own CPU, memory, delays and database waits every 30 s, for the incident file (aiops/serverReadings.js)
+    require('./features/aiops/serverReadings').start({ server: 'admin', pools: db.pools, onNewPool: db.onNewPool });
     if (process.env.MAINTENANCE_TEST_OUTBOX) console.warn('⚠️  MAINTENANCE_TEST_OUTBOX is set: fault emails are written to that file instead of being sent (tests only)');
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
     require('./features/feedback/emailLookup').start(); // fills users.email_lookup for visitors saved without it

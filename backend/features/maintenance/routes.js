@@ -13,12 +13,15 @@ const outlook = require('./outlook');
 const incidentFile = require('./incidentFile');
 const investigation = require('./investigation');
 const impact = require('./impact');
+const serverDiagnosis = require('./serverDiagnosis');
 const playback = require('./playback');
 const resources = require('./resources');
 // the newest kiosk server check and the opening hours: the page names a kiosk server that does not answer even when no
 // incident is open
 const { kioskServer } = require('./kioskStatus');
 const { logAudit } = require('../../core/audit');
+const windows = require('./windows'); // <Jun Kai/>
+const archiveRoom = require('./archiveRoom');
 
 const router = express.Router();
 
@@ -60,7 +63,7 @@ router.get('/status', auth.requireAuth, async (req, res) => {
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
 // in 3 hour blocks for the timeline (line), the disk prediction (disk) and the sign off time, visitors and answer time
 // outlook (outlook). Each is null while the database cannot
-// answer, so the page shows no made-up number.
+// answer, so the page shows no made-up number. While the kiosk is closed now, visitors says 'closed' (outlook.closedNow)
 router.get('/overview', auth.requireAuth, async (req, res) => {
     const [week, line, disk, ahead, down] = await Promise.all([
         checksLog.week().catch(() => null),
@@ -69,8 +72,46 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         outlook.current().catch(() => null),
         kioskDown()
     ]);
-    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: ahead, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    let open = null;
+    try { open = require('../serverControl/openState').current(); } catch { open = null; }
+    const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, open, Date.now()) } : ahead;
+    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
+
+// <Jun Kai start>
+// GET /api/admin/maintenance/windows?hours=1|2|4  the recommended maintenance window of the next 7 days
+// (windows.js). Recommends only. fill (the fields of a dated Stop policy for the quiet slot) is only sent to a System
+// Admin while the policies set the opening hours; saving it is the normal Operating Hours save
+router.get('/windows', auth.requireAuth, async (req, res) => {
+    const hours = Number(req.query.hours || 2);
+    if (!windows.SIZES.includes(hours)) return res.status(400).json({ success: false, error: 'hours must be 1, 2 or 4' });
+    const now = Date.now();
+    let list = null;
+    try { list = require('../serverControl/openState').policiesInForce(); } catch { list = null; }
+    let archiveRuns = null;
+    let archiveOn = false;
+    try {
+        const settingsReview = require('../archive/settingsReview');
+        const auto = require('../archive/visitorSettings').read().automatic;
+        archiveOn = !!(auto && auto.enabled);
+        archiveRuns = archiveOn ? settingsReview.nextRuns(auto, require('../archive/visitorRunner').readAutomationState(), new Date(now)) : [];
+    } catch { archiveRuns = null; }
+    const [rows, disk] = await Promise.all([windows.rows().catch(() => null), predict.current().catch(() => null)]);
+    const evidence = rows ? windows.evidenceByHour({ ...rows, now: rows.at }) : null;
+    const answer = windows.recommend({ now, hours, list, evidence: rows && rows.snaps ? evidence : null, archiveRuns, archiveOn, disk, tickMs: require('../archive/settingsReview').TICK_MINUTES * 60 * 1000 });
+    const admin = !!(req.session && req.session.user && req.session.user.role === 'system_admin');
+    if (!admin) answer.quiet = answer.quiet.map((q) => ({ ...q, fill: null }));
+    res.json({ success: true, windows: { ...answer, records: rows ? 'read' : 'unreadable' } });
+});
+// GET /api/admin/maintenance/archive-room  what an archive with the Archive page's current settings would change on
+// the project drive the disk forecast measures (archiveRoom.js): measured photo and zip sizes and the full date
+// before and after. System Admin only, like the archive preview. Reads only, never starts a run.
+router.get('/archive-room', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    const room = await archiveRoom.current().catch(() => null);
+    if (!room) return res.status(503).json({ success: false, error: 'The archive sizes could not be read just now.' });
+    res.json({ success: true, room });
+});
+// <Jun Kai end>
 
 // GET /api/admin/maintenance/playback?from=&to=  what was saved in a stretch of up to 24 hours (times in epoch
 // milliseconds), for the playback of the live twin
@@ -111,7 +152,10 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
         const file = await incidentFile.fileFor(incident.opened_at, engine.logs(hours));
         // which recorded conditions came before incidents of this kind more often than at normal moments (null when it cannot be read)
         // what visitors met while it was open and the first proof it worked again (null when it cannot be read)
-        [file.investigation, file.impact] = await Promise.all([investigation.forIncident(incident), impact.forIncident(incident)]);
+        // what the readings from inside the admin and kiosk servers say about this incident (serverDiagnosis.js)
+        [file.investigation, file.impact, file.servers] = await Promise.all([
+            investigation.forIncident(incident), impact.forIncident(incident), serverDiagnosis.forIncident(incident)
+        ]);
         res.json({ success: true, file });
     } catch (error) {
         console.error('[maintenance] incident file failed:', error.message);

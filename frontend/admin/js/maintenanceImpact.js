@@ -26,6 +26,11 @@ const maintenanceImpact = (() => {
                 ? ' ' + o.tabletsMin + ' of ' + plural(o.tabletsKnown, 'tablet') + (o.tabletsMin === 1 ? ' was' : ' were') + ' online.'
                 : ' Between ' + o.tabletsMin + ' and ' + o.tabletsMax + ' of ' + plural(o.tabletsKnown, 'tablet') + ' were online.';
         }
+        // the snapshots stopped, or a snapshot could not read the tablets (impact.js openingOf)
+        if (o.tabletsUnknownMs > 0) {
+            if (Number.isFinite(o.tabletsMin)) text += ' Whether the tablets were online is not known for ' + s(o.tabletsUnknownMs) + '.';
+            else if (parts.length) text += ' Whether the tablets were online is not recorded.';
+        }
         return text;
     }
 
@@ -53,6 +58,7 @@ const maintenanceImpact = (() => {
                 out.soft.push(QUIET);
             } else {
                 out.lead = (r.journeysCut ? 'At least ' : '') + d.saved + ' of ' + plural(d.received, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
+                if (d.late) out.lines.push(plural(d.late, 'sign off') + (d.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
                 if (d.emailsSent || d.emailsFailed) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + '.');
@@ -92,13 +98,37 @@ const maintenanceImpact = (() => {
             }
         }
         if (a.walksKnown) {
+            // a pass that reused a save test from before the end does not prove saving works again (impact.js)
+            const old = a.firstPassedOldSave;
+            const oldWhy = old && old.testedAt ? 'it reused a save test from ' + ctx.clock(Date.parse(old.testedAt)) + ', before the end' : 'when its save test ran was not recorded';
             out.push(a.firstPassedCheck
                 ? 'The visitor path check passed ' + after(a.firstPassedCheck) + '.'
+                : old ? 'The visitor path check passed ' + after(old) + ', but ' + oldWhy + ', so it is not new proof that saving works after the end.'
                 : fresh ? 'The visitor path check has not passed since it ended yet.' : 'The visitor path check did not pass in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
         }
         return out;
     }
 
-    return { during, recovery, opening, QUIET };
+    // where the sign offs spent their time (file.impact.timing, signOffTimes.js). The server words each cause; this
+    // only adds the heading line and the tag. Gives null when there is nothing to show.
+    const VERDICT = { supported: 'Supported', weakened: 'Weakened', 'not-widespread': 'Not widespread', 'ruled-out': 'Ruled out', 'not-checked': 'Not checked' };
+    function timing(t, ctx) {
+        if (!t || typeof t !== 'object') return null;
+        const span = t.signOffs ? ' (' + plural(t.signOffs, 'sign off') + ' in this stretch)' : '';
+        if (t.state === 'too-few') return { lead: 'Too few sign offs were timed while it was open to tell where the time went. At least ' + t.min + ' are needed.', causes: [] };
+        if (t.state === 'failed') return { lead: 'The usual sign off times could not be read, so the times were not compared' + span + '.', causes: [] };
+        if (t.state === 'skipped') {
+            const when = t.at && Number.isFinite(Date.parse(t.at)) ? ' at ' + ctx.clock(Date.parse(t.at)) : '';
+            const how = t.reason === 'database-down' ? 'was not answering' : 'was slow' + (Number.isFinite(t.ms) ? ' (' + t.ms + ' ms)' : '');
+            return { lead: 'Not compared this time. At its last check' + when + ' the database ' + how + ', and reading the usual times would add to its load. Open this incident again once the database is quick.', causes: [] };
+        }
+        if (t.state !== 'judged' || !Array.isArray(t.causes)) return null;
+        const lead = (t.anySlow ? 'Each step of the sign offs compared with its usual time'
+            : t.anyTail ? 'No step was slower than usual in its middle time, but some sign offs took much longer than usual'
+                : 'No step of the sign offs was slower than usual') + span + '.';
+        return { lead, causes: t.causes.map((c) => ({ verdict: c.verdict, tag: VERDICT[c.verdict] || c.verdict, claim: c.claim, because: c.because })) };
+    }
+
+    return { during, recovery, opening, timing, QUIET };
 })();
 // <Jun Kai end>

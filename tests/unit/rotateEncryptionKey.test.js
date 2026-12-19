@@ -107,4 +107,143 @@ test('without database settings in the shell the tool connects to the database o
     assert.match(String(error && error.message), /stopped by the test/);
 });
 
+test('the running kiosk check also tries the PORT, KIOSK_PORT and BIND_HOST of the .env', () => {
+    const shown = (list) => list.map((t) => `${t.host}:${t.port}`).sort();
+    assert.deepStrictEqual(shown(tool.serverTargets({}, [3000, 3003], false)), ['127.0.0.1:3000', '127.0.0.1:3003']);
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '4000', KIOSK_PORT: '4003' }, [3000, 3003], false)),
+        ['127.0.0.1:3000', '127.0.0.1:3003', '127.0.0.1:4000', '127.0.0.1:4003']);
+    // server.js listens only on a BIND_HOST that names one address, so 127.0.0.1 would never answer there
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '4000', BIND_HOST: '192.168.1.20' }, [3000], false)),
+        ['127.0.0.1:3000', '127.0.0.1:4000', '192.168.1.20:3000', '192.168.1.20:4000']);
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '3000', BIND_HOST: '0.0.0.0' }, [3000, 3003], false)), ['127.0.0.1:3000', '127.0.0.1:3003']);
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: 'abc' }, [3000], false)), ['127.0.0.1:3000']);
+    // --server-ports is the whole list, so a test run can leave the real kiosk's ports alone
+    assert.deepStrictEqual(shown(tool.serverTargets({ PORT: '4000' }, [1], true)), ['127.0.0.1:1']);
+});
+
+test('answers() is true only while something listens on that host and port', async () => {
+    const net = require('net');
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+        assert.strictEqual(await tool.answers('127.0.0.1', port), true);
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
+    assert.strictEqual(await tool.answers('127.0.0.1', port), false);
+});
+
+test('--apply refuses while a kiosk answers on the PORT of its .env, before anything is written', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const net = require('net');
+    const server = net.createServer((socket) => socket.destroy());
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotate-key-'));
+    const envFile = path.join(dir, '.env');
+    fs.writeFileSync(envFile, `DB_NAME=file_db\nPORT=${port}\n`);
+    const saved = {};
+    for (const name of [...tool.DB_SETTINGS, 'ENCRYPTION_KEY']) { saved[name] = process.env[name]; delete process.env[name]; }
+    // a stand in database with no encrypted columns, so the run reaches the running kiosk check
+    const conn = {
+        async query(sql) {
+            if (/SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'file_db', host: 'test', port: 3399 }]];
+            if (/information_schema/.test(sql)) return [[]];
+            throw new Error(`unexpected query: ${sql.slice(0, 40)}`);
+        },
+        async end() {},
+    };
+    const file = require.resolve('mysql2/promise');
+    const before = require.cache[file];
+    require.cache[file] = { id: file, filename: file, loaded: true, exports: { createConnection: async () => conn } };
+    let error = null;
+    try {
+        await tool.main(['--env', envFile, '--apply', '--database', 'file_db']);
+    } catch (e) {
+        error = e;
+    } finally {
+        if (before) require.cache[file] = before; else delete require.cache[file];
+        for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+        await new Promise((resolve) => server.close(resolve));
+    }
+    try {
+        assert.match(String(error && error.message), new RegExp(`Something answers on 127\\.0\\.0\\.1:${port}:`));
+        assert.ok(!fs.existsSync(path.join(dir, 'data', 'key-rotation')), 'nothing may be written');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('--backup must name a backup that is there, not empty and from the last 24 hours', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backup-check-'));
+    try {
+        const file = path.join(dir, 'kiosk.sql');
+        fs.writeFileSync(file, '-- dump');
+        const empty = path.join(dir, 'empty.sql');
+        fs.writeFileSync(empty, '');
+        const folder = path.join(dir, 'update-backup');
+        fs.mkdirSync(folder);
+        const now = Date.now();
+        assert.match(tool.backupProblem(undefined, now), /needs --backup/);
+        assert.match(tool.backupProblem(path.join(dir, 'missing.sql'), now), /was not found/);
+        assert.match(tool.backupProblem(empty, now), /is empty/);
+        assert.match(tool.backupProblem(folder, now), /is empty/, 'a folder with no file in it is no backup');
+        assert.equal(tool.backupProblem(file, now), null);
+        fs.writeFileSync(path.join(folder, 'database.sql'), '-- dump');
+        assert.equal(tool.backupProblem(folder, now), null, 'an update backup folder with a file in it counts');
+        assert.match(tool.backupProblem(file, now + 25 * 60 * 60 * 1000), /more than 24 hours old/);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('--apply on the real database refuses without --real and a backup, before anything is written', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotate-real-'));
+    const envFile = path.join(dir, '.env');
+    fs.writeFileSync(envFile, 'DB_NAME=dp_kiosk_db\n');
+    const saved = {};
+    for (const name of [...tool.DB_SETTINGS, 'ENCRYPTION_KEY']) { saved[name] = process.env[name]; delete process.env[name]; }
+    // a stand in for MySQL that answers as the real database with no encrypted columns; nothing real is opened
+    const conn = {
+        async query(sql) {
+            if (/SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'dp_kiosk_db', host: 'test', port: 3399 }]];
+            if (/information_schema/.test(sql)) return [[]];
+            throw new Error(`unexpected query: ${sql.slice(0, 40)}`);
+        },
+        async end() {},
+    };
+    const file = require.resolve('mysql2/promise');
+    const before = require.cache[file];
+    require.cache[file] = { id: file, filename: file, loaded: true, exports: { createConnection: async () => conn } };
+    const run = async (extra) => {
+        // a run loads the .env into process.env, and the next run would read that as a database set in the shell
+        for (const name of tool.DB_SETTINGS) delete process.env[name];
+        try {
+            await tool.main(['--env', envFile, '--apply', '--database', 'dp_kiosk_db', '--server-ports', '1', ...extra]);
+            return null;
+        } catch (e) {
+            return e;
+        }
+    };
+    try {
+        assert.match(String((await run([])).message), /make a backup first, then add --real --backup/);
+        assert.match(String((await run(['--real'])).message), /needs --backup/);
+        assert.match(String((await run(['--real', '--backup', path.join(dir, 'none.sql')])).message), /was not found/);
+        assert.deepEqual(fs.readdirSync(dir), ['.env'], 'nothing is written before the backup check passes');
+    } finally {
+        if (before) require.cache[file] = before; else delete require.cache[file];
+        for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 // <Jun Kai end>

@@ -27,9 +27,9 @@ const STEPS = {
     wall2d: { floor: 2000, take: (r) => r.wall2d_ms },
     wall3d: { floor: 2000, take: (r) => r.wall3d_ms }
 };
-// the save went through: saved, or the visitor's screen left after the feedback got its id
+// the save went through: saved, saved late, or the visitor's screen left after the feedback got its id
 function saved(r) {
-    return r.outcome === 'saved' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
+    return r.outcome === 'saved' || r.outcome === 'saved_late' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
 }
 
 // The submissions that arrived in the 30 days before the time asked for, newest first. A wall time is counted from
@@ -88,5 +88,5 @@ async function usualTimes(asked, { run = query, now = Date.now } = {}) {
     return answer;
 }
 
-module.exports = { usualTimes, summarise, percentile, beforeTime, STEPS, DAYS, MIN_TIMES, MAX_ROWS };
+module.exports = { usualTimes, summarise, percentile, wholeMs, beforeTime, STEPS, DAYS, MIN_TIMES, MAX_ROWS };
 // <Jun Kai end>

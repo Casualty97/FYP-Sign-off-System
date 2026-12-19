@@ -9,6 +9,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+// the page loads the one table of parts and steps before these scripts (admin.html)
+globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 vm.runInThisContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
 vm.runInThisContext(`${read('maintenanceTwinPlan.js')}\nglobalThis.maintenanceTwinPlan = maintenanceTwinPlan;`, { filename: 'maintenanceTwinPlan.js' });
 const pb = vm.runInThisContext(`${read('maintenancePlayback.js')}\nmaintenancePlayback;`, { filename: 'maintenancePlayback.js' });
@@ -333,6 +335,15 @@ test('a tablets check with no answer of its own is "not recorded", never "switch
     assert.ok(!JSON.stringify(m.twin.parts).includes('Switched off'));
 });
 
+test('a saved walk step keeps its reason and the time its test sign off ran', () => {
+    const pbBack = require('../../backend/features/maintenance/playback');
+    const at = '2026-12-14T15:30:00.000Z';
+    const steps = pbBack.withReasons([{ key: 'db', state: 'ok' }, { key: 'save', state: 'ok' }], [
+        { key: 'db', summary: 'Answered' }, { key: 'save', summary: 'A test sign off was saved and undone', testedAt: at }
+    ]);
+    assert.deepEqual(steps, [{ key: 'db', state: 'ok', summary: 'Answered' }, { key: 'save', state: 'ok', summary: 'A test sign off was saved and undone', testedAt: at }]);
+});
+
 test('the snapshot reader keeps a valid alarm state and reads a database without migration 022 the old way', async () => {
     const pbBack = require('../../backend/features/maintenance/playback');
     assert.equal(pbBack.snapOf({ t: T0, alarms: 'detector-off' }).alarms, 'detector-off');
@@ -356,6 +367,152 @@ test('the snapshot reader keeps a valid alarm state and reads a database without
         assert.ok(!asked[1].includes('alarms'));
         assert.equal(got.snaps.length, 1);
         assert.equal(got.snaps[0].alarms, null);
+    } finally {
+        delete require.cache[pbPath];
+        if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
+    }
+});
+
+// the incident stops: snapshots every 5 minutes over a 24 hour stretch, with a gap of 40 minutes before T0
+const fiveMin = (a, b) => { const out = []; for (let t = a; t <= b; t += 5 * MIN) out.push({ t }); return out; };
+const stopsOf = (list) => Object.fromEntries(list.map((s) => [s.key, s]));
+
+test('the incident stops land on a snapshot before it opened, at its worst moment and after it closed', () => {
+    const now = T0 + 6 * 60 * MIN;
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now).map((x) => ({ t: x.t + 20000 })),
+        health: [row('server', T0 + 10 * MIN, 'ok'), row('server', T0 + 20 * MIN, 'down'), row('server', T0 + 30 * MIN, 'warn')], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 60 * MIN }), now));
+    assert.deepEqual([s.before.state, s.worst.state, s.after.state], ['saved', 'saved', 'saved']);
+    // the last snapshot at or before 5 minutes before the opening, the snapshot of the down round, the first one at or
+    // after 5 minutes after the close
+    assert.equal(s.before.t, T0 - 10 * MIN + 20000);
+    assert.ok(s.before.t < T0);
+    assert.equal(s.worst.t, T0 + 20 * MIN + 20000);
+    assert.equal(s.after.t, T0 + 65 * MIN + 20000);
+    assert.ok(s.after.t > T0 + 60 * MIN);
+});
+
+test('a gap in the saving never moves the before stop into the incident or the after stop back into it', () => {
+    const now = T0 + 6 * 60 * MIN;
+    // nothing saved from 40 minutes before the opening until 10 minutes after it, nor in the 30 minutes after the close
+    const snaps = fiveMin(now - 24 * 60 * MIN, now).filter((x) => !(x.t > T0 - 40 * MIN && x.t < T0 + 10 * MIN) && !(x.t > T0 + 60 * MIN && x.t < T0 + 90 * MIN));
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps, health: [row('server', T0 + 30 * MIN, 'down')], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 60 * MIN }), now));
+    assert.equal(s.before.state, 'not-saved');
+    assert.equal(s.before.t, null);
+    assert.equal(s.after.state, 'not-saved');
+    assert.equal(s.worst.state, 'saved');
+});
+
+test('an incident that is still open has no after stop and its worst moment counts up to the end of the stretch', () => {
+    const now = T0 + 60 * MIN;
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now), health: [row('server', T0 + 5 * MIN, 'warn'), row('server', T0 + 50 * MIN, 'down')], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: null }), now));
+    assert.equal(s.after.state, 'open');
+    assert.equal(s.worst.t, T0 + 50 * MIN);
+    assert.equal(s.before.state, 'saved');
+    // closed 2 minutes ago: 5 minutes after the close has not come yet
+    const late = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: now - 2 * MIN }), now));
+    assert.equal(late.after.state, 'not-yet');
+});
+
+test('an incident older than the 8 days of snapshots says so for every stop', () => {
+    const now = T0;
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now), health: [], walks: [] };
+    const old = inc({ openedAt: now - 9 * 24 * 60 * MIN, closedAt: now - 9 * 24 * 60 * MIN + 30 * MIN });
+    assert.deepEqual(pb.incidentStops(data, old, now).map((s) => [s.key, s.state, s.t]), [['before', 'too-old', null], ['worst', 'too-old', null], ['after', 'too-old', null]]);
+});
+
+test('a stop outside the loaded stretch asks for the stretch around it, and no snapshots at all means not saved', () => {
+    const now = T0 + 3 * 24 * 60 * MIN;
+    // the stretch is the last 24 hours, the incident was 2 days before it
+    const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now), health: [], walks: [] };
+    const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 30 * MIN }), now));
+    assert.deepEqual([s.before.state, s.worst.state, s.after.state], ['elsewhere', 'elsewhere', 'elsewhere']);
+    assert.equal(s.before.want, T0 - 5 * MIN);
+    assert.equal(s.worst.want, T0);
+    assert.equal(s.after.want, T0 + 35 * MIN);
+    // before migration 018 there are no snapshots: every stop in the stretch is not saved
+    const bare = { from: T0 - 60 * MIN, to: T0 + 120 * MIN, snaps: null, health: [row('server', T0 + 10 * MIN, 'down')], walks: [] };
+    assert.deepEqual(pb.incidentStops(bare, inc({ openedAt: T0, closedAt: T0 + 30 * MIN }), T0 + 120 * MIN).map((x) => x.state), ['not-saved', 'not-saved', 'not-saved']);
+});
+
+// a reopened incident: open 0 to 10 min, resolved, reopened at 60 min and still open
+const reopened = (extra) => inc(Object.assign({ openedAt: T0, closedAt: null, spans: [[T0, T0 + 10 * MIN], [T0 + 60 * MIN, null]] }, extra));
+
+test('the events give each stretch a reopened incident was open', () => {
+    const pbBack = require('../../backend/features/maintenance/playback');
+    const ev = (type, m) => ({ type, t: T0 + m * MIN });
+    assert.deepEqual(pbBack.spansOf([ev('opened', 0), ev('resolved', 10), ev('reopened', 60), ev('resolved', 70), ev('reopened', 90)], null),
+        [[T0, T0 + 10 * MIN], [T0 + 60 * MIN, T0 + 70 * MIN], [T0 + 90 * MIN, null]]);
+    // the row is closed but the last resolved event is missing: the stretch ends at the row's closing time
+    assert.deepEqual(pbBack.spansOf([ev('opened', 0), ev('resolved', 10), ev('reopened', 60)], T0 + 80 * MIN), [[T0, T0 + 10 * MIN], [T0 + 60 * MIN, T0 + 80 * MIN]]);
+    // a resolve with nothing open before it and a second open in a row change nothing
+    assert.deepEqual(pbBack.spansOf([ev('resolved', -5), ev('opened', 0), ev('reopened', 3), ev('resolved', 10)], T0 + 10 * MIN), [[T0, T0 + 10 * MIN]]);
+    assert.equal(pbBack.spansOf([], null), null);
+    assert.equal(pbBack.spansOf(undefined, null), null);
+});
+
+test('a reopened incident is closed in the time between its resolve and its reopening', () => {
+    const data = { health: [], walks: [okWalk(T0)], incidents: [reopened()] };
+    assert.equal(pb.stateAt(data, T0 + 5 * MIN).incidents.length, 1);
+    const gap = pb.stateAt(data, T0 + 30 * MIN);
+    assert.equal(gap.incidents.length, 0);
+    assert.equal(gap.o.faults.length, 0);
+    const back = pb.stateAt(data, T0 + 61 * MIN);
+    assert.equal(back.incidents.length, 1);
+    // "since" and the incident handed to the page are the stretch open then, not the first opening
+    assert.equal(back.o.faults[0].since, new Date(T0 + 60 * MIN).toISOString());
+    assert.equal(back.incidents[0].openedAt, T0 + 60 * MIN);
+    assert.equal(back.incidents[0].closedAt, null);
+    assert.equal(pb.stateAt(data, T0 + 5 * MIN).incidents[0].closedAt, T0 + 10 * MIN);
+    // without spans the row's times are used, as before
+    assert.equal(pb.stateAt({ health: [], walks: [], incidents: [inc({ closedAt: null })] }, T0 + 30 * MIN).incidents.length, 1);
+});
+
+test('a reopened kiosk server incident marks the kiosk server only while it was open', () => {
+    const down = reopened({ detector: 'services', kind: 'down', subject: 'kiosk', title: 'Kiosk server down' });
+    const data = { health: [], walks: [okWalk(T0)], incidents: [down] };
+    assert.equal(pb.stateAt(data, T0 + 30 * MIN).o.kioskDown, null);
+    assert.equal(pb.stateAt(data, T0 + 61 * MIN).o.kioskDown.since, new Date(T0 + 60 * MIN).toISOString());
+});
+
+test('the stops of a reopened incident belong to the stretch picked', () => {
+    const now = T0 + 6 * 60 * MIN;
+    const data = { from: now - 24 * 60 * MIN, to: now, health: [], walks: [], incidents: [reopened()], snaps: fiveMin(now - 24 * 60 * MIN, now).map((x) => ({ t: x.t + 20000 })) };
+    const first = stopsOf(pb.incidentStops(data, pb.stateAt(data, T0 + 5 * MIN).incidents[0], now));
+    assert.equal(first.before.want, T0 - 5 * MIN);
+    assert.equal(first.after.want, T0 + 15 * MIN);
+    const second = stopsOf(pb.incidentStops(data, pb.stateAt(data, T0 + 61 * MIN).incidents[0], now));
+    assert.equal(second.before.want, T0 + 55 * MIN);
+    assert.ok(second.before.t <= T0 + 55 * MIN && second.before.t > T0 + 10 * MIN);
+    assert.equal(second.after.state, 'open');
+});
+
+test('the playback route sends the stretches of a reopened incident from its events', async () => {
+    const dbPath = require.resolve('../../backend/core/db');
+    const had = require.cache[dbPath];
+    const incRow = { id: 7, fingerprint: 'path:db', detector: 'path', kind: 'fault', subject: 'db', severity: 'critical', title: 'Database step failed', opened: T0, closed: null, verdict: null, verdict_t: null };
+    const asked = [];
+    const all = (sql, params, cb) => {
+        if (sql.includes('FROM incidents')) return cb(null, [incRow]);
+        if (!sql.includes('incident_events')) return cb(null, []);
+        asked.push(params[0]);
+        return cb(null, [{ incident_id: 7, t: T0, type: 'opened' }, { incident_id: 7, t: T0 + 10 * MIN, type: 'resolved' }, { incident_id: 7, t: T0 + 60 * MIN, type: 'reopened' }]);
+    };
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { all, query: async () => [] } };
+    const pbPath = require.resolve('../../backend/features/maintenance/playback');
+    delete require.cache[pbPath];
+    try {
+        const pbBack = require(pbPath);
+        const got = await pbBack.load(T0, T0 + 90 * MIN, { journeys: async () => [] });
+        assert.deepEqual(asked, [[7]]);
+        assert.deepEqual(got.incidents[0].spans, [[T0, T0 + 10 * MIN], [T0 + 60 * MIN, null]]);
+        assert.equal(got.capped, false);
+        // events that cannot be read leave the incident on its row's times
+        const bare = await pbBack.load(T0, T0 + 90 * MIN, { journeys: async () => [], readEpisodes: async () => { throw new Error('no table'); } });
+        assert.equal(bare.incidents[0].spans, undefined);
+        assert.equal(bare.incidents[0].openedAt, T0);
     } finally {
         delete require.cache[pbPath];
         if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];

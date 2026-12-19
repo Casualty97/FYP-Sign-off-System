@@ -17,6 +17,7 @@ const fs = require('fs');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const fixes = require('./fixes');
+const { latestStart } = require('./episodes');
 
 const STATE_FILE = 'fault-mail.json';
 const RECIPIENTS_FILE = 'fault-mail-recipients.json';
@@ -56,11 +57,11 @@ function isFault(row) {
     return row.detector === 'path' && row.severity === 'critical';
 }
 
-// the start of the incident's current episode: its last opened or reopened event (a reopen keeps the same incident)
+// the start of the incident's current episode (a reopen keeps the same incident), by the rule the playback and the
+// impact count use too (episodes.latestStart), or the row's opening time when no event opened it. The value is kept
+// in the state file as the episode's name, so latestStart hands it back exactly as the event gave it.
 function episodeStart(row, events) {
-    let at = null;
-    for (const event of events || []) if (event.type === 'opened' || event.type === 'reopened') at = event.at;
-    return at || row.opened_at;
+    return latestStart(events) || row.opened_at;
 }
 
 // who fixed it and how, from this episode's events only

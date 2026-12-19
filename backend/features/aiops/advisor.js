@@ -7,6 +7,8 @@
 // rule-based advice is given instead. Each answer is kept as an 'advice' event on the incident's timeline.
 // Its own switch (advisor.enabled) in the incident settings; Anomaly detection off does not touch it. With Local AI
 // models off (localAi) it never asks Ollama and gives the rule-based advice.
+// <Jun Kai/> The switches only decide whether Ollama may be asked, read right before the call and again when the answer
+// comes back; rule advice is written whatever they say.
 // <Jun Kai start>
 const ACTIONS = {
     none: 'Nothing to do yet: keep an eye on it',
@@ -23,8 +25,13 @@ const LIKELIHOOD = ['high', 'medium', 'low'];
 const MAX = { summary: 400, cause: 200, why: 300, causes: 3, examples: 3, points: 12, events: 12, text: 300 };
 const TIMEOUT_MS = 120 * 1000;      // a 3B model on a CPU can take a minute
 const AGAIN_AFTER_MS = 30 * 1000;   // "Ask again" for one incident at most this often
+const WATCH_MS = 2 * 1000;          // <Jun Kai/> how often a running question checks that AI is still allowed
 const ADVISED = new Set(['opened', 'reopened', 'severity']); // events after which an incident needs (new) advice
 const LOCAL_AI_OFF = 'AI is switched off on the AI Settings page'; // <Jun Kai/>
+// <Jun Kai start>
+const ADVISOR_OFF = 'The AI adviser is switched off';
+const OFF_DURING = 'AI was switched off while the model was answering, so its answer was not used';
+// <Jun Kai end>
 
 const cut = (value, max) => String(value === null || value === undefined ? '' : value).slice(0, max);
 
@@ -48,24 +55,33 @@ function evidenceOf(incident) {
 // What the recorded history says about incidents of this kind (the investigation of maintenance/evidence.js), cut
 // down for the model. The statistics pick the patterns and count them; the model only puts them into words
 function historyOf(report) {
-    if (!report || typeof report !== 'object' || !report.state) return null;
-    const out = { checked: report.state, incidentsOfThisKind: report.episodes, normalMoments: report.normal };
+    // skipped: the history was not read (the database was slow, investigation.js), so the model gets no history part
+    if (!report || typeof report !== 'object' || !report.state || report.state === 'skipped') return null;
+    // the counts are per grouped episode, not per incident (evidence.js episodesOf), and the model is told so
+    const out = {
+        checked: report.state, episodesOfThisKind: report.episodes, incidentsInThem: report.incidents,
+        episodeMeans: `incidents of this kind within ${Number(report.groupMinutes) || 30} minutes of each other count as one episode`, normalMoments: report.normal
+    };
     if (report.state === 'not-enough-history') {
         const need = report.need || {};
-        return { ...out, note: `Too little history to look for patterns yet (it needs ${need.episodes} incidents and ${need.normal} normal moments).` };
+        return { ...out, note: `Too little history to look for patterns yet (it needs ${need.episodes} episodes and ${need.normal} normal moments).` };
     }
     const share = (part) => (part ? `${part.yes} of ${part.yes + part.no}` : 'not counted');
     // only a condition seen more often before these incidents that was there at this one too may be a possible cause.
     // A less often one, one that was missing here and one not recorded here are only counted
     const found = (Array.isArray(report.factors) ? report.factors : []).filter((f) => f && f.finding);
-    const fits = found.filter((f) => f.more !== false && f.here === true);
+    // a control that failed or could not be made leaves no pattern to offer (reportFor already demotes them; this
+    // keeps a report from anywhere else to the same rule)
+    const c = report.control;
+    const distrusted = Boolean(c) && c.trusted !== true;
+    const fits = distrusted ? [] : found.filter((f) => f.more !== false && f.here === true);
     // the checks behind each pattern go along too, so the model can tell a strong pattern from a weak one
-    const partOf = (p) => ({ beforeIncidents: share(p && p.incidents), atNormalMoments: share(p && p.normal) });
+    const partOf = (p) => ({ beforeEpisodes: share(p && p.incidents), atNormalMoments: share(p && p.normal) });
     out.patterns = fits.slice(0, MAX.causes).map((f) => ({
         key: f.key,
         condition: cut(f.text, MAX.text),
         direction: 'more often before incidents',
-        beforeIncidents: share(f.all && f.all.incidents),
+        beforeEpisodes: share(f.all && f.all.incidents),
         atNormalMoments: share(f.all && f.all.normal),
         olderPart: partOf(f.older),
         newerPart: partOf(f.newer),
@@ -74,7 +90,6 @@ function historyOf(report) {
     }));
     out.otherPatterns = found.length - fits.length;
     if (typeof report.tests === 'number') out.conditionsCompared = report.tests;
-    const c = report.control;
     if (c && typeof c.ran === 'number') out.control = { shuffledRuns: c.ran, runsThatFoundAPattern: c.runsWithAPass, trusted: c.trusted };
     return out;
 }
@@ -84,15 +99,17 @@ const HISTORY_RULES = [
     'history: what the recorded history shows about incidents of this kind. It was counted, not guessed. Each entry in',
     'history.patterns is a condition that came before these incidents more often than at normal moments, in both the older',
     'and the newer part of the history, and that was there at this incident too. It does not prove that the condition causes',
-    'the incident. You may give it as a possible cause, with its two counts (for example "seen before 11 of 18 incidents,',
-    'against 88 of 2747 normal moments"). Never name any other condition from the history as a cause. When checked is not',
+    'the incident. You may give it as a possible cause, with its two counts (for example "seen before 11 of 18 episodes,',
+    'against 88 of 2747 normal moments"). The counts are per episode, not per incident: history.episodeMeans says which',
+    'incidents count as one episode. Never name any other condition from the history as a cause. When checked is not',
     '"findings" or history.patterns is empty, do not claim the history shows a cause.',
     'Each pattern also carries its checks: olderPart and newerPart are the same two counts in each half of the history,',
     'chance is how likely a split this uneven is by luck (smaller is stronger; it already passed a limit made stricter for',
     'conditionsCompared conditions), and timeOfDayCheck "holds" means it still shows inside each part of the day with',
-    'enough history, "not-checked" that there was too little history to tell. history.control is the same counting on',
-    'random moments: when trusted is false, say the pattern may be chance. Use these checks only to say how strong a',
-    'pattern is, never to add a cause, and copy numbers exactly.'
+    'enough history ("not-checked" means that check is missing, so call the pattern weak). history.control is the same',
+    'counting on random moments at the same times of day; patterns are only sent when it passed. Conditions that only',
+    'look like a pattern so far are never sent. Use these checks only to say how strong a pattern is,',
+    'never to add a cause, and copy numbers exactly.'
 ];
 
 // What the model is told: who it helps, the answer shape, the step list, and the incident as JSON. Only the
@@ -189,41 +206,70 @@ function withHistory(advice, history) {
     if (!fits.length) return advice;
     // the condition is cut, never the counts or "a pattern, not proof"
     const causes = fits.map((p) => {
-        const tail = `: seen more often before incidents like this (${p.beforeIncidents} incidents, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
+        const tail = `: seen more often before incidents like this (${p.beforeEpisodes} episodes, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
         return { cause: cut(p.condition, Math.max(20, MAX.cause - tail.length)) + tail, likelihood: 'medium' };
     });
     return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
 }
 
-// Advice without the model, from the detector and kind
+// <Jun Kai/> Rule advice saved before the rules stopped saying "high" is shown with the same bar: "medium" at most
+function shownAdvice(detail) {
+    if (!detail || detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
+    return { ...detail, causes: detail.causes.map((c) => (c && c.likelihood === 'high' ? { ...c, likelihood: 'medium' } : c)) };
+}
+
+// Advice without the model, from the detector and kind. Its causes are common causes of that kind of incident and
+// none of them was checked against this one, so none is "high" ("Most likely"): the same bar as the model's answer,
+// where only a pattern the history found may rank a cause high. A cause is "medium" ("Possible") or "low". Where the
+// incident's own check says what failed (evidence.summary), the summary follows it.
+function checkSaid(incident) {
+    let evidence = incident && incident.evidence;
+    if (typeof evidence === 'string') { try { evidence = JSON.parse(evidence); } catch { evidence = null; } }
+    return evidence && typeof evidence === 'object' ? String(evidence.summary || '') : '';
+}
 function ruleAdvice(incident) {
     const detector = incident && incident.detector;
     const kind = String((incident && incident.kind) || '');
     const subject = String((incident && incident.subject) || '');
-    const advice = (action, summary, causes, why) => ({ summary, causes: causes.map(([cause, likelihood]) => ({ cause, likelihood })), action, why });
+    const advice = (action, summary, causes, why) => ({ summary, causes: causes.map(([cause, low]) => ({ cause, likelihood: low === 'low' ? 'low' : 'medium' })), action, why });
+    const said = checkSaid(incident);
     if (detector === 'disk') {
         return kind === 'full'
-            ? advice('free-disk-space', 'The disk of the server PC is almost full.', [['Visitor photos and old files have piled up', 'high'], ['Other programs or downloads on the same drive', 'medium']], 'With a full disk the database and the photo uploads start to fail.')
-            : advice('run-archive-now', 'The disk is filling up at a steady rate.', [['Visitor photos are added every day', 'high'], ['Log or temporary files growing', 'low']], 'An archive moves old visitor records and their photos off the server.');
+            ? advice('free-disk-space', 'The disk of the server PC is almost full.', [['Visitor photos and old files have piled up'], ['Other programs or downloads on the same drive']], 'With a full disk the database and the photo uploads start to fail.')
+            : advice('run-archive-now', 'The disk is filling up at a steady rate.', [['Visitor photos are added every day'], ['Log or temporary files growing', 'low']], 'An archive moves old visitor records and their photos off the server.');
     }
     if (detector === 'services') {
-        if (subject === 'database') return advice('check-mysql', kind === 'slow' ? 'The database answers slowly.' : 'The database does not answer.', [['The MySQL service stopped or is starting up', 'high'], ['The PC is short of memory or disk', 'medium']], 'Nothing on the kiosk works without the database.');
-        if (subject === 'kiosk') return advice('restart-kiosk-server', 'The kiosk server does not answer.', [['The kiosk server process stopped or hung', 'high'], ['Another program took its port', 'low']], 'The tablets cannot load the kiosk page while it is down.');
-        if (subject === 'email') return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed', 'high'], ['No internet connection', 'medium']], 'Thank-you emails are not sent while the login fails.');
-        return advice('review-server-log', 'A service check keeps failing.', [['The service stopped', 'medium']], 'The log shows what failed.');
+        if (subject === 'database') {
+            return kind === 'slow'
+                ? advice('check-mysql', 'The database answers slowly.', [['Another program keeps the PC busy or short of memory'], ['Many saves or a large read at the same moment']], 'Every save waits for the database, so visitors wait longer.')
+                : advice('check-mysql', 'The database does not answer.', [['The MySQL service stopped or is starting up'], ['The PC is short of memory or disk']], 'Nothing on the kiosk works without the database.');
+        }
+        if (subject === 'kiosk') return advice('restart-kiosk-server', 'The kiosk server does not answer.', [['The kiosk server process stopped or hung'], ['Another program took its port', 'low']], 'The tablets cannot load the kiosk page while it is down.');
+        if (subject === 'email') {
+            // checks.js words a refused login and an unreachable server differently, so the summary says which one
+            if (/log in/i.test(said)) return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed'], ['The mail provider blocked or locked the account']], 'Thank-you emails are not sent while the login fails.');
+            if (/reach/i.test(said)) return advice('check-mail-login', 'The mail server cannot be reached.', [['No internet connection on the server PC'], ['The mail server address or port is wrong or blocked']], 'Thank-you emails are not sent while the mail server cannot be reached.');
+            return advice('check-mail-login', 'The mail check keeps failing.', [['The password or app password changed'], ['No internet connection']], 'Thank-you emails are not sent while the mail check fails.');
+        }
+        return advice('review-server-log', 'A service check keeps failing.', [['The service stopped']], 'The log shows what failed.');
     }
-    if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down', 'high'], ['The server PC changed its address', 'medium']] : [['The tablet is off, asleep or out of battery', 'high'], ['It lost the Wi-Fi', 'medium'], ['The kiosk page was closed', 'medium']], 'A tablet that does not report cannot take sign-offs.');
-    if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again', 'high'], ['The database or a file was not reachable for a moment', 'medium']], 'The log lines say which part failed.');
-    if (detector === 'drift' && subject === 'disk') return advice('run-archive-now', 'Disk use has been creeping up for hours.', [['Visitor photos and records piling up', 'high']], 'An archive frees space without losing records.');
-    if (detector === 'drift') return advice('restart-kiosk-server', 'Memory use has been creeping up for hours.', [['A program slowly holding more memory', 'high'], ['Many browser tabs or apps left open', 'medium']], 'A restart gives the memory back if the kiosk server is the one holding it.');
-    if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC', 'high'], ['Windows updates or a virus scan', 'medium'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
-    return advice('none', 'This incident needs no action yet.', [['A short-lived change', 'medium']], 'Keep an eye on it; it resolves itself when the readings are normal again.');
+    if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down'], ['The server PC changed its address']] : [['The tablet is off, asleep or out of battery'], ['It lost the Wi-Fi'], ['The kiosk page was closed']], 'A tablet that does not report cannot take sign-offs.');
+    if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again'], ['The database or a file was not reachable for a moment']], 'The log lines say which part failed.');
+    if (detector === 'drift' && subject === 'disk') return advice('run-archive-now', 'Disk use has been creeping up for hours.', [['Visitor photos and records piling up']], 'An archive frees space without losing records.');
+    if (detector === 'drift') return advice('restart-kiosk-server', 'Memory use has been creeping up for hours.', [['A program slowly holding more memory'], ['Many browser tabs or apps left open']], 'A restart gives the memory back if the kiosk server is the one holding it.');
+    if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC'], ['Windows updates or a virus scan'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
+    return advice('none', 'This incident needs no action yet.', [['A short-lived change']], 'Keep an eye on it; it resolves itself when the readings are normal again.');
 }
 
 // One question to Ollama's /api/chat in JSON mode; resolves to the parsed advice or throws
-async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
+// <Jun Kai/> signal: aborts the question early (AI switched off while the model is answering)
+async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, signal = null }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (signal) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
     try {
         const response = await fetchImpl(`${url}/api/chat`, {
             method: 'POST',
@@ -237,6 +283,7 @@ async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEO
         if (!advice) throw new Error('the model did not answer in the expected shape');
         return advice;
     } catch (error) {
+        if (signal && signal.aborted) throw new Error(OFF_DURING);
         throw error.name === 'AbortError' ? new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`) : error;
     } finally {
         clearTimeout(timer);
@@ -246,7 +293,7 @@ async function askOllama({ url, model, prompt, history = null, timeoutMs = TIMEO
 // The queue around it: one incident at a time (Ollama is slow on a CPU), never the same incident twice at once.
 // store: the incident store; settings(): the aiops settings; ask(): askOllama (a fake in the tests); history(incident):
 // the incident file's investigation for it, or null (no history check unless one is given).
-function createAdvisor({ store, settings, history = null, url = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, ''), ask = askOllama, now = () => Date.now(), aiAllOn = () => require('../aiSettings/store').allOn() }) {
+function createAdvisor({ store, settings, history = null, url = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, ''), ask = askOllama, now = () => Date.now(), aiAllOn = () => require('../aiSettings/store').allOn(), watchMs = WATCH_MS }) {
     const queue = [];
     const askedAt = new Map(); // incident id -> ms of the last question, for "Ask again"
     const state = { busy: null, lastError: null, lastAt: null, lastSource: null, done: 0 };
@@ -254,7 +301,9 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
         const current = settings() || {};
         const advisor = current.advisor || {};
         // <Jun Kai/> localAi: the old switch (kept for old settings files) and the AI Settings switch for all AI features
-        return { on: advisor.enabled !== false, localAi: current.localAi !== false && aiAllOn(), model: advisor.model || 'qwen2.5:3b' };
+        const on = advisor.enabled === true, localAi = current.localAi !== false && aiAllOn();
+        // mayAsk: whether Ollama may be asked right now
+        return { on, localAi, mayAsk: on && localAi, model: advisor.model || 'qwen2.5:3b' };
     };
 
     async function adviseOne(id) {
@@ -267,22 +316,33 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
             try { report = await history(incident); } catch (failure) { console.warn(`[aiops] history for incident ${id} could not be read: ${failure.message}`); }
         }
         const facts = historyOf(report);
-        const { model, localAi } = conf();
+        const { model, localAi, on } = conf();
         const started = now();
         let advice;
         let source = 'llm';
         let error = null;
+        // <Jun Kai start> a switch turned off while the model answers stops the question within watchMs, not after up to 120 s
+        const stop = new AbortController();
+        const watch = setInterval(() => { if (!conf().mayAsk) stop.abort(); }, watchMs);
+        if (watch.unref) watch.unref();
+        // <Jun Kai end>
         try {
-            // Local AI models off: Ollama is not asked at all
+            // Local AI models or the adviser off: Ollama is not asked at all
             if (!localAi) throw new Error(LOCAL_AI_OFF);
+            if (!on) throw new Error(ADVISOR_OFF);
             // capped here too, so every model answer is held to the history whatever asked the model
-            advice = capLikelihood(await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts), history: facts }), facts);
+            const answer = capLikelihood(await ask({ url, model, prompt: buildPrompt(incident, events, examples, facts), history: facts, signal: stop.signal }), facts);
+            // a switch turned off during the call (up to 120 s): the answer is dropped and the rules answer instead
+            if (!conf().mayAsk) throw new Error(OFF_DURING);
+            advice = answer;
         } catch (failure) {
-            error = failure.message;
+            error = stop.signal.aborted ? OFF_DURING : failure.message;
             advice = withHistory(ruleAdvice(incident), facts);
             source = 'rules';
+        } finally {
+            clearInterval(watch);
         }
-        const detail = { source, model: source === 'llm' ? model : null, ...advice, actionText: ACTIONS[advice.action] || ACTIONS.none, seconds: Math.round((now() - started) / 100) / 10, ...(error ? { fallbackReason: cut(error, 200) } : {}), ...(localAi ? {} : { localAiOff: true }), ...(facts ? { historyChecked: facts.checked } : {}) };
+        const detail = { source, model: source === 'llm' ? model : null, ...advice, actionText: ACTIONS[advice.action] || ACTIONS.none, seconds: Math.round((now() - started) / 100) / 10, ...(error ? { fallbackReason: cut(error, 200) } : {}), ...(localAi ? {} : { localAiOff: true }), ...(on ? {} : { advisorOff: true }), ...(error === OFF_DURING ? { offDuring: true } : {}), ...(facts ? { historyChecked: facts.checked } : {}) };
         await store.addEvent(id, 'advice', detail, new Date(now()).toISOString());
         state.lastAt = new Date(now()).toISOString();
         state.lastSource = source;
@@ -304,7 +364,6 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
 
     // queue one incident; force: the admin pressed "Ask again" (at most every 30 s per incident)
     function request(id, { force = false } = {}) {
-        if (!conf().on) return { queued: false, reason: 'off' };
         const key = Number(id);
         if (queue.includes(key) || state.busy === key) return { queued: true, reason: 'already' };
         const last = askedAt.get(key) || 0;
@@ -317,7 +376,6 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
 
     // after every check: an open incident whose newest open / reopen / severity step has no advice after it gets one
     async function sweep() {
-        if (!conf().on) return 0;
         let added = 0;
         for (const incident of await store.listOpen()) {
             const events = await store.events(incident.id);
@@ -334,5 +392,5 @@ function createAdvisor({ store, settings, history = null, url = (process.env.OLL
     return { request, sweep, isBusy, getStatus, drain };
 }
 
-module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, LOCAL_AI_OFF, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, askOllama, createAdvisor };
+module.exports = { ACTIONS, LIKELIHOOD, TIMEOUT_MS, AGAIN_AFTER_MS, WATCH_MS, LOCAL_AI_OFF, ADVISOR_OFF, OFF_DURING, evidenceOf, historyOf, buildPrompt, parseAdvice, capLikelihood, ruleAdvice, withHistory, shownAdvice, askOllama, createAdvisor };
 // <Jun Kai end>

@@ -64,7 +64,7 @@ test('test incidents and incidents from before the first health round are left o
     assert.deepEqual(data.audits.map((a) => a.action), ['HEALTH_SETTINGS_UPDATE']);
 });
 
-test('incidents within 30 minutes of the one before are one episode, and an open incident blocks what follows', () => {
+test('an incident within 30 minutes of the end of the episode before joins it, and an open incident takes in what follows', () => {
     const at = (min) => T0 + min * MIN;
     const incidents = [
         { id: 1, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(0), closedAt: at(5) },
@@ -74,12 +74,61 @@ test('incidents within 30 minutes of the one before are one episode, and an open
         { id: 5, detector: 'spike', kind: 'high', subject: 'cpu', openedAt: at(30), closedAt: at(31) }
     ];
     const episodes = ev.episodesOf(incidents, 'reading:memory');
-    assert.deepEqual(episodes.map((e) => e.ids), [[1, 2, 3], [4]]);
+    // incident 4 opens while incident 3 is still open: the same stretch of trouble, not a second episode
+    assert.deepEqual(episodes.map((e) => e.ids), [[1, 2, 3, 4]]);
     assert.equal(episodes[0].at, at(0));
+    assert.equal(episodes[0].fromOnset, false);
     assert.equal(episodes[0].until, Infinity);
     const rounds = [at(-90), at(-30), at(300), at(400)].map((t) => ({ at: t }));
     // only the round more than an hour before the first episode is normal; the open incident covers the rest
     assert.deepEqual(ev.normalMoments(rounds, episodes).map((r) => r.at), [at(-90)]);
+});
+
+test('the gap to a new episode is measured from the end of the episode before, not from its last opening', () => {
+    const at = (min) => T0 + min * MIN;
+    const incidents = [
+        { id: 1, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(0), closedAt: at(100) },
+        // 120 minutes after the opening before, but 20 after its end: the same episode
+        { id: 2, detector: 'drift', kind: 'rising', subject: 'memory', openedAt: at(120), closedAt: at(125) },
+        // 35 minutes after the end of the episode: a new one
+        { id: 3, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(160), closedAt: at(165) },
+        // exactly 30 minutes after the end: still the same episode
+        { id: 4, detector: 'spike', kind: 'high', subject: 'memory', openedAt: at(195), closedAt: at(196) }
+    ];
+    assert.deepEqual(ev.episodesOf(incidents, 'reading:memory').map((e) => [e.ids, (e.at - T0) / MIN, (e.until - T0) / MIN]),
+        [[[1, 2], 0, 125], [[3, 4], 160, 196]]);
+});
+
+test('an episode starts at the stored onset when the detector recorded one', () => {
+    const at = (min) => T0 + min * MIN;
+    const iso = (min) => new Date(at(min)).toISOString();
+    const db = (id, opened, since, closed = opened + 5) =>
+        ({ id, detector: 'services', kind: 'slow', subject: 'database', evidence: since === undefined ? { rule: 2 } : { rule: 2, since }, openedAt: at(opened), closedAt: at(closed) });
+    assert.equal(ev.onsetOf(db(1, 100, iso(92))), at(92), 'the first failing check, 8 minutes before the opening');
+    assert.equal(ev.onsetOf(db(1, 100, iso(40))), at(40), 'exactly an hour before is still used');
+    assert.equal(ev.onsetOf(db(1, 100, iso(39))), at(100), 'more than an hour before: the opening time');
+    assert.equal(ev.onsetOf(db(1, 100, iso(101))), at(100), 'after the opening: the opening time');
+    assert.equal(ev.onsetOf(db(1, 100, 'not a time')), at(100));
+    assert.equal(ev.onsetOf(db(1, 100)), at(100), 'no onset stored');
+    assert.equal(ev.onsetOf({ ...db(1, 100), evidence: null }), at(100));
+
+    const episodes = ev.episodesOf([db(1, 100, iso(92)), db(2, 110, iso(104)), db(3, 300)], 'services:slow:database');
+    assert.deepEqual(episodes.map((e) => [e.ids, (e.at - T0) / MIN, e.fromOnset]), [[[1, 2], 92, true], [[3], 300, false]]);
+    // an onset within 30 minutes of the end of the episode before joins it, even when the opening is later than that
+    const joined = ev.episodesOf([db(1, 0, undefined, 10), db(2, 45, iso(38))], 'services:slow:database');
+    assert.deepEqual(joined.map((e) => e.ids), [[1, 2]]);
+
+    // the report looks before the onset, and says whether the incident started its episode
+    const rounds = [];
+    for (let m = -600; m <= 400; m += 5) rounds.push({ at: at(m), dbMs: 3 });
+    const data = ev.prepare({ incidents: [db(1, 100, iso(92)), db(2, 110, iso(104))], rounds, minutes: [], audits: [] });
+    const first = ev.reportFor(data.incidents[0], data);
+    assert.deepEqual([first.at, first.inRun, first.fromOnset], [at(92), false, true]);
+    const second = ev.reportFor(data.incidents[1], data);
+    assert.deepEqual([second.at, second.inRun, second.fromOnset], [at(92), true, true]);
+    const plain = ev.prepare({ incidents: [db(5, 100)], rounds, minutes: [], audits: [] });
+    const r = ev.reportFor(plain.incidents[0], plain);
+    assert.deepEqual([r.at, r.inRun, r.fromOnset], [at(100), false, false]);
 });
 
 test('each condition says yes, no or not recorded at a moment', () => {
@@ -233,6 +282,66 @@ test('the control with random moments passes nothing on history where the incide
     assert.ok(control.runsWithAPass <= 1, `random moments passed a condition in ${control.runsWithAPass} of 20 runs`);
     // the same seed gives the same answer
     assert.deepEqual(ev.control('services:slow:database', wakeHistory(), { repeats: 20, seed: 7 }), control);
+});
+
+// incidents every evening at 8 pm, and a clean up job every 10 minutes from 6 pm to midnight (Singapore time)
+function eveningJobHistory({ days = 30 } = {}) {
+    const rounds = [];
+    const incidents = [];
+    const audits = [];
+    for (let day = 0; day < days; day++) {
+        const midnight = T0 + day * DAY - 8 * HOUR;
+        for (let t = midnight; t < midnight + DAY; t += 5 * MIN) rounds.push({ at: t, dbMs: 4 });
+        for (let t = midnight + 18 * HOUR; t < midnight + DAY; t += 10 * MIN) audits.push({ at: t, action: 'RETENTION_CLEANUP_RUN' });
+        if (day < 24) {
+            const at = midnight + 20 * HOUR + 2 * MIN;
+            incidents.push({ id: day + 1, detector: 'services', kind: 'slow', subject: 'database', evidence: { rule: 2 }, openedAt: at, closedAt: at + 10 * MIN, verdict: null });
+        }
+    }
+    return ev.prepare({ incidents, rounds, minutes: [], audits });
+}
+
+test('the control keeps the real times of day, so a condition that only comes with the evening fails it', () => {
+    // random moments over the whole day are mostly outside the evening, where the job never runs, so they would not
+    // show the job; moments drawn in the evening do, so the control fails and no condition here is trusted
+    const control = ev.control('services:slow:database', eveningJobHistory(), { repeats: 20, seed: 7 });
+    assert.equal(control.ran, 20);
+    assert.ok(control.passes.job >= 18, `the job passed in ${control.passes.job} of 20 evening copies`);
+    assert.equal(control.trusted, false);
+    // a time of day passes in every copy by design and is never counted
+    assert.deepEqual(Object.keys(control.passes), ['job']);
+});
+
+test('a copy moves every episode to its own health round in the same part of the day, or is not counted at all', () => {
+    const data = wakeHistory();
+    const real = ev.episodesOf(data.incidents, 'services:slow:database');
+    const byPart = [[], [], [], []];
+    for (const round of data.rounds) byPart[ev.partOfDay(round.at)].push(round);
+    const random = (() => { let n = 0; return () => ((n++ * 0.618034) % 1); })();
+    const copy = ev.drawEpisodes(real, byPart, random);
+    assert.equal(copy.length, real.length);
+    assert.deepEqual(copy.map((e) => ev.partOfDay(e.at)).sort(), real.map((e) => ev.partOfDay(e.at)).sort());
+    for (let i = 1; i < copy.length; i++) assert.ok(copy[i].at - copy[i - 1].at > ev.EPISODE_GAP_MS, 'two picks closer than one episode gap');
+    // too few free rounds in that part of the day: no copy, never a pick from another part or a round used twice
+    const part = ev.partOfDay(real[0].at);
+    assert.ok(real.every((e) => ev.partOfDay(e.at) === part));
+    const only = (rounds) => byPart.map((pool, i) => (i === part ? rounds : pool));
+    assert.equal(ev.drawEpisodes(real, only(byPart[part].slice(0, 3)), random), null);
+    assert.equal(ev.drawEpisodes(real, only([]), random), null);
+});
+
+test('the incident file runs the control in steps, shares one run and lets reportFor reuse it', async () => {
+    const data = wakeHistory();
+    let between = 0;
+    const tick = setInterval(() => { between++; }, 0);
+    const [a, b] = await Promise.all([ev.controlReady('services:slow:database', data), ev.controlReady('services:slow:database', data)]);
+    clearInterval(tick);
+    assert.equal(a, b, 'two files opened at once share one run');
+    assert.ok(between > 0, 'other work ran while the control counted');
+    assert.deepEqual([a.repeats, a.seed, a.trusted], [ev.CONTROL_REPEATS, ev.CONTROL_SEED, true]);
+    assert.equal(ev.reportFor(data.incidents[3], data).control, a, 'reportFor finds the kept control and does not count again');
+    // a family with too few episodes for a control is not run
+    assert.equal(await ev.controlReady('services:slow:database', wakeHistory({ episodes: 3 })), null);
 });
 
 test('rows saved at the same second are one health round, a lone follow-up reading is not, and a down database has no answer time', () => {
@@ -427,6 +536,56 @@ test('an incident that is not in the kept history is read again once, and a kept
     assert.equal(reads.length, 4, 'the kept history runs out after 10 minutes, counted from the time it was read');
     investigation.forget();
 });
+test('while the database is slow or down, opening an incident starts no new history read and says why', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    investigation.forget();
+    let reads = 0;
+    const query = async () => { reads++; return []; };
+    const safe = () => investigation.read(query);
+    const incident = { id: 7, detector: 'baseline', kind: 'high', subject: 'cpu', evidence: null, opened_at: new Date(T0).toISOString() };
+    const at = new Date(T0 - MIN).toISOString();
+    const slow = await investigation.forIncident(incident, { reader: safe, now: T0, dbCheck: () => ({ key: 'database', status: 'warn', latencyMs: 1800, at }) });
+    assert.deepEqual(slow, { state: 'skipped', reason: 'database-slow', at, ms: 1800 });
+    const down = await investigation.forIncident(incident, { reader: safe, now: T0, dbCheck: () => ({ key: 'database', status: 'down', latencyMs: null, at }) });
+    assert.equal(down.reason, 'database-down');
+
+    assert.equal(reads, 0, 'a skip reads nothing');
+    // a quick database, no recent result, or a failing look at it: with nothing kept, the history is read as before
+    for (const [name, dbCheck] of [['ok', () => ({ status: 'ok', at })], ['none', () => null], ['throws', () => { throw new Error('no recorder'); }]]) {
+        investigation.forget();
+        const was = reads;
+        const r = await investigation.forIncident(incident, { reader: safe, now: T0 + MIN, dbCheck });
+        assert.ok(r && r.state !== 'skipped', name + ': not skipped');
+        assert.ok(reads > was, name + ': read');
+    }
+    // a kept read is still used while the database is slow, because it adds no load
+    const before = reads;
+    const kept = await investigation.forIncident(incident, { reader: safe, now: T0 + 2 * MIN, dbCheck: () => ({ status: 'warn', latencyMs: 1500, at }) });
+    assert.notEqual(kept.state, 'skipped');
+    assert.equal(reads, before, 'the kept read served the open');
+    // once the kept read runs out, a slow database skips again, and the skip itself is never kept
+    const later = T0 + MIN + investigation.KEEP_MS + MIN;
+    assert.equal((await investigation.forIncident(incident, { reader: safe, now: later, dbCheck: () => ({ status: 'warn', at }) })).state, 'skipped');
+    assert.equal(reads, before);
+    await investigation.forIncident(incident, { reader: safe, now: later, dbCheck: () => ({ status: 'ok', at }) });
+    assert.ok(reads > before, 'quick again: read at once');
+    investigation.forget();
+});
+
+test('only a recent database result counts as the state now', () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    const recorder = (check) => ({ latest: (key) => (key === 'database' ? check : null), maxAgeMs: () => 5 * MIN });
+    const fresh = { key: 'database', status: 'warn', at: new Date(T0 - 4 * MIN).toISOString() };
+    assert.equal(investigation.databaseNow(T0, recorder(fresh)), fresh);
+    assert.equal(investigation.databaseNow(T0, recorder({ ...fresh, at: new Date(T0 - 6 * MIN).toISOString() })), null, 'too old');
+    assert.equal(investigation.databaseNow(T0, recorder({ ...fresh, at: 'never' })), null, 'no readable time');
+    assert.equal(investigation.databaseNow(T0, recorder(null)), null, 'not checked yet');
+    // the real recorder has what databaseNow asks for, so a renamed export cannot quietly switch the skip off
+    const real = require('../../backend/features/aiops/healthRecorder');
+    assert.equal(typeof real.latest, 'function');
+    assert.ok(Number.isFinite(real.maxAgeMs('database')));
+});
+
 test('a test incident and a false alarm count as read, so opening them again does not read the history again', async () => {
     const investigation = require('../../backend/features/maintenance/investigation');
     const opened = Math.floor(T0 / 1000);
@@ -444,5 +603,51 @@ test('a test incident and a false alarm count as read, so opening them again doe
     for (const id of [3, 3, 3, 2, 2, 2]) await investigation.data(T0 + reads * MIN, id, reader);
     assert.equal(reads, 1, 'a false alarm and a test incident are opened three times each with one read');
     investigation.forget();
+});
+
+test('each grade has one reason, and only "sufficient" is a finding', () => {
+    const tests = 9;
+    const strong = { tested: true, newerEnough: true, split: false, gapOlder: 0.6, p: 1e-9, pass: true, guard: { result: 'holds' } };
+    const g = (extra) => ev.gradeOf({ ...strong, ...extra }, tests);
+    assert.deepEqual(g({ tested: false }), { grade: 'insufficient', gradeWhy: 'not-tested' });
+    assert.deepEqual(g({ newerEnough: false }), { grade: 'preliminary', gradeWhy: 'newer-small' }, 'a strong older part with a thin newer part');
+    assert.deepEqual(g({ newerEnough: false, gapOlder: 0.1 }), { grade: 'insufficient', gradeWhy: 'newer-small' }, 'a small difference is not even preliminary');
+    assert.deepEqual(g({ newerEnough: false, p: 0.05 / tests }), { grade: 'insufficient', gradeWhy: 'newer-small' }, 'a chance level difference is not even preliminary');
+    assert.deepEqual(g({ split: true, pass: false }), { grade: 'conflicting', gradeWhy: 'parts' });
+    assert.deepEqual(g({ pass: false, guard: null }), { grade: 'no-relationship', gradeWhy: null });
+    assert.deepEqual(g({ guard: { result: 'follows-time' } }), { grade: 'conflicting', gradeWhy: 'time' });
+    assert.deepEqual(g({ guard: { result: 'not-checked' } }), { grade: 'preliminary', gradeWhy: 'time-not-checked' });
+    assert.deepEqual(g({}), { grade: 'sufficient', gradeWhy: null });
+    assert.equal(ev.MIN_NEWER, 4);
+});
+
+test('a pattern in 6 older episodes and 2 newer ones stays preliminary until the newer part has 4', () => {
+    // 8 episodes: the split at two thirds leaves 2 in the newer part
+    const data = wakeHistory({ episodes: 8 });
+    const result = ev.investigate('services:slow:database', data);
+    const wake = result.factors.find((f) => f.key === 'wake');
+    assert.equal(wake.older.incidents.yes, 6);
+    assert.equal(wake.newer.incidents.yes + wake.newer.incidents.no, 2);
+    assert.equal(wake.newerEnough, false);
+    assert.deepEqual([wake.finding, wake.grade, wake.gradeWhy], [false, 'preliminary', 'newer-small']);
+    assert.equal(result.state, 'no-cause-found', 'nothing is a finding yet');
+    // with 12 episodes the newer part has 4, and the same pattern is a finding
+    const more = ev.investigate('services:slow:database', wakeHistory({ episodes: 12 })).factors.find((f) => f.key === 'wake');
+    assert.deepEqual([more.newer.incidents.yes, more.finding, more.grade], [4, true, 'sufficient']);
+});
+
+test('a control that failed or could not be made demotes every finding, and a trusted one changes nothing', () => {
+    const factors = [{ key: 'wake', finding: true, grade: 'sufficient', gradeWhy: null }, { key: 'cpu', finding: false, grade: 'no-relationship', gradeWhy: null }];
+    assert.equal(ev.demoted(factors, { trusted: true }), factors);
+    const failed = ev.demoted(factors, { trusted: false });
+    assert.deepEqual(failed[0], { key: 'wake', finding: false, grade: 'preliminary', gradeWhy: 'control' });
+    assert.equal(failed[1], factors[1], 'a condition that was no finding keeps its grade');
+    assert.equal(ev.demoted(factors, { trusted: null })[0].gradeWhy, 'control-not-made');
+    assert.equal(ev.demoted(factors, null)[0].gradeWhy, 'control-not-made');
+    assert.equal(factors[0].finding, true, 'the input is not changed');
+    // the report of an incident uses it: a trusted control keeps the finding
+    const report = ev.reportFor(wakeHistory().incidents[20], wakeHistory());
+    assert.equal(report.control.trusted, true);
+    assert.equal(report.state, 'findings');
 });
 // <Jun Kai end>

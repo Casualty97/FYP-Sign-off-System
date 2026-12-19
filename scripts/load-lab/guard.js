@@ -4,7 +4,7 @@
 //  1. Mail: nodemailer's createTransport is replaced by a recorder, so a thank-you or fault email is written as
 //     one JSON line into LOAD_LAB_MAIL and never sent, whatever the copied email settings say.
 //  2. Network: a connection to anything that is not this PC (127.x, localhost, ::1) is refused and noted, so
-//     nothing in the lab server can reach the internet or the school network.
+//     nothing in the lab server can reach the internet or the school network. Starting a programme is refused too.
 //  3. Samples: every 250 ms one JSON line into LOAD_LAB_SAMPLES with the server's CPU, memory, event loop delay
 //     and how many database connections are busy or waited for.
 // It writes LOAD_LAB_MARKER once all three are in place; the lab refuses to send a visitor until it sees it.
@@ -69,14 +69,52 @@ net.Socket.prototype.connect = function guardedConnect(...args) {
     return originalConnect.apply(this, args);
 };
 
-// Programmes the server starts are noted (KIOSK_AUTOMATION=off should mean none apart from reads of the event log)
-for (const name of ['spawn', 'exec', 'execFile']) {
-    const original = childProcess[name];
-    childProcess[name] = function notedRun(command, ...rest) {
-        note({ ran: path.basename(String(command)).slice(0, 60) });
-        return original.call(this, command, ...rest);
+// Programmes are blocked, not only noted: a programme the server starts is outside this guard, so it could reach
+// the network or start a kiosk server on the real ports. The server's own reads (event log, process list, hardware)
+// already handle a failed run, so they just get an error, the way a missing programme would give one.
+const { EventEmitter } = require('events');
+const { PassThrough } = require('stream');
+const refuse = (name, command) => {
+    const programme = path.basename(String(command)).slice(0, 60);
+    note({ refusedRun: programme });
+    return Object.assign(new Error(`Load lab: starting programmes is blocked (${name} ${programme})`), { code: 'ELOADLAB' });
+};
+// a child that never ran: it fails on the next tick like a programme that is not there, and never throws
+const deadChild = (error, callback) => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdio = [child.stdin, child.stdout, child.stderr];
+    child.pid = undefined;
+    child.exitCode = null;
+    child.killed = false;
+    child.kill = () => false;
+    child.ref = () => child;
+    child.unref = () => child;
+    process.nextTick(() => {
+        if (typeof callback === 'function') callback(error, '', '');
+        if (child.listenerCount('error')) child.emit('error', error);
+        child.stdout.end();
+        child.stderr.end();
+        child.exitCode = 1;
+        child.emit('exit', 1, null);
+        child.emit('close', 1, null);
+    });
+    return child;
+};
+for (const name of ['spawn', 'exec', 'execFile', 'fork']) {
+    childProcess[name] = function blockedRun(command, ...rest) {
+        return deadChild(refuse(name, command), rest.reverse().find((arg) => typeof arg === 'function'));
     };
 }
+for (const name of ['execSync', 'execFileSync']) {
+    childProcess[name] = function blockedRunSync(command) { throw refuse(name, command); };
+}
+childProcess.spawnSync = function blockedSpawnSync(command) {
+    const error = refuse('spawnSync', command);
+    return { pid: 0, output: [null, '', ''], stdout: '', stderr: '', status: null, signal: null, error };
+};
 
 // 3. Samples
 const loop = monitorEventLoopDelay({ resolution: 10 });
@@ -106,6 +144,7 @@ const timer = setInterval(() => {
         loopP99Ms: Math.round(loop.percentile(99) / 1e5) / 10,
         dbInUse: all !== null && free !== null ? all - free : null,
         dbWaiting: p ? size(p._connectionQueue) : null,
+        dbLimit: p && p.config && Number.isFinite(p.config.connectionLimit) ? p.config.connectionLimit : null,
     });
     loop.reset();
 }, 250);

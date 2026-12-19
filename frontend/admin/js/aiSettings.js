@@ -94,6 +94,8 @@ async function loadAiSettingsPage() {
     }
     aiSettingsData = data;
     renderAiSettings();
+    // a damaged ai-settings.json counts as all off on the server; saving any switch writes a new file
+    if (data.unreadable) aiSettingsSay('The AI settings file on the server could not be read, so every AI feature counts as off. Switching one on saves a new file.', 'error');
 }
 
 // one switch flipped: saved at once; on a failure the switch goes back and the reason is shown

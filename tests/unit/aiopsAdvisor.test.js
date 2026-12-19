@@ -4,7 +4,9 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const advisor = require('../../backend/features/aiops/advisor');
+const realAdvisor = require('../../backend/features/aiops/advisor');
+// each test sets the AI switches itself (all on unless it says otherwise), never this PC's own ai-settings.json
+const advisor = { ...realAdvisor, createAdvisor: (options) => realAdvisor.createAdvisor({ aiAllOn: () => true, ...options }) };
 const { memoryStore } = require('../../backend/features/aiops/incidents');
 
 const NOW = Date.UTC(2026, 10, 12, 6, 0);
@@ -128,13 +130,23 @@ test('an open incident gets advice once after each new step; a failing model giv
     assert.equal(failing.getStatus().lastSource, 'rules');
 });
 
-test('switched off it asks nothing; "Ask again" waits 30 s; a resolved incident gets no advice', async () => {
+test('switched off it asks nothing but the rules still answer; "Ask again" waits 30 s; a resolved incident gets no advice', async () => {
     const store = memoryStore();
     let now = NOW;
     const id = await openIncident(store);
-    const off = advisor.createAdvisor({ store, settings: () => ({ enabled: true, advisor: { enabled: false } }), now: () => now, ask: async () => GOOD });
-    assert.equal(await off.sweep(), 0);
-    assert.deepEqual(off.request(id, { force: true }), { queued: false, reason: 'off' });
+    let offAsked = 0;
+    const off = advisor.createAdvisor({ store, settings: () => ({ enabled: true, advisor: { enabled: false } }), now: () => now, ask: async () => { offAsked++; return GOOD; }, aiAllOn: () => true });
+    assert.equal(off.getStatus().mayAsk, false);
+    assert.equal(await off.sweep(), 1, 'the sweep still queues the incident for rule advice');
+    await idle(off);
+    const ruled = (await store.events(id)).filter((e) => e.type === 'advice');
+    assert.equal(offAsked, 0, 'the model was not asked');
+    assert.deepEqual([ruled.length, ruled[0].detail.source, ruled[0].detail.advisorOff, ruled[0].detail.fallbackReason], [1, 'rules', true, advisor.ADVISOR_OFF]);
+    assert.equal(off.request(id, { force: true }).queued, false, '"Ask again" right after the rule advice waits');
+    now += 30000;
+    assert.equal(off.request(id, { force: true }).queued, true, 'the route no longer refuses with the adviser off');
+    await idle(off);
+    assert.equal(offAsked, 0);
     const masterOff = advisor.createAdvisor({ store, settings: () => ({ enabled: false, advisor: { enabled: true } }), now: () => now, ask: async () => GOOD });
     assert.equal(masterOff.request(id).queued, true, 'Anomaly detection off leaves the advisor on: it has its own switch');
     await idle(masterOff);
@@ -172,6 +184,56 @@ test('with Local AI models off Ollama is never asked: the advice is rule-based a
     assert.equal(advisor.createAdvisor({ store, settings: ON, ask: async () => GOOD }).getStatus().localAi, true, 'on unless exactly false');
 });
 
+// a fake model that answers only when the test lets it
+function heldModel() {
+    const calls = [];
+    const ask = () => new Promise((resolve) => calls.push(() => resolve(GOOD)));
+    const until = async (n) => { for (let i = 0; i < 100 && calls.length < n; i++) await new Promise((r) => setImmediate(r)); assert.equal(calls.length, n, `the model was asked ${n} time(s)`); };
+    return { calls, ask, until };
+}
+
+for (const [name, turnOff] of [
+    ['the adviser switch', (s) => { s.advisor.enabled = false; }],
+    ['the AI Settings switch for all AI', (s) => { s.all = false; }]
+]) {
+    test(`${name} turned off while the model answers: the answer is dropped and the rules answer`, async () => {
+        const store = memoryStore();
+        const s = { enabled: true, all: true, advisor: { enabled: true, model: 'qwen2.5:3b' } };
+        const model = heldModel();
+        const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask: model.ask, aiAllOn: () => s.all });
+        const id = await openIncident(store);
+        a.request(id);
+        await model.until(1);
+        turnOff(s);
+        model.calls[0]();
+        await idle(a);
+        const advice = (await store.events(id)).filter((e) => e.type === 'advice');
+        assert.deepEqual([advice.length, advice[0].detail.source, advice[0].detail.model, advice[0].detail.offDuring, advice[0].detail.fallbackReason],
+            [1, 'rules', null, true, advisor.OFF_DURING]);
+        assert.equal(advice[0].detail.action, 'run-archive-now', 'the rule step, not the model step');
+    });
+}
+
+test('an incident queued before the adviser went off is not sent to the model', async () => {
+    const store = memoryStore();
+    const s = { enabled: true, advisor: { enabled: true, model: 'qwen2.5:3b' } };
+    const model = heldModel();
+    const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask: model.ask, aiAllOn: () => true });
+    const first = await openIncident(store);
+    const second = await openIncident(store, { fingerprint: 'disk:filling:second' });
+    a.request(first);
+    a.request(second);
+    await model.until(1);
+    s.advisor.enabled = false;
+    model.calls[0]();
+    await idle(a);
+    assert.equal(model.calls.length, 1, 'the queued incident did not reach the model');
+    const second0 = (await store.events(second)).filter((e) => e.type === 'advice')[0];
+    assert.deepEqual([second0.detail.source, second0.detail.advisorOff, second0.detail.fallbackReason], ['rules', true, advisor.ADVISOR_OFF]);
+    s.advisor.enabled = true;
+    assert.equal(a.getStatus().mayAsk, true, 'switched on again, the model may be asked');
+});
+
 test('the stores hand the advisor earlier examples nobody marked wrong and the newest advice per incident', async () => {
     const store = memoryStore();
     const a = await store.insert({ fingerprint: 'disk:full:-', detector: 'disk', kind: 'full', title: 'A', status: 'resolved', resolved_at: iso(NOW - 2000) });
@@ -197,7 +259,7 @@ test('the stores hand the advisor earlier examples nobody marked wrong and the n
 // recorded) and one that only passed
 const part = (yes, no, unknown = 0) => ({ yes, no, unknown });
 const REPORT = {
-    state: 'findings', episodes: 25, normal: 2747, need: { episodes: 8, normal: 30 }, tests: 9,
+    state: 'findings', episodes: 25, incidents: 31, groupMinutes: 30, normal: 2747, need: { episodes: 8, normal: 30 }, tests: 9,
     control: { repeats: 20, seed: 1, ran: 20, runsWithAPass: 1, trusted: true },
     factors: [
         { key: 'wake', text: 'The PC had just woken up', finding: true, pass: true, more: true, here: true, all: { incidents: part(11, 7, 7), normal: part(88, 2659) },
@@ -213,14 +275,16 @@ const REPORT = {
 test('the history check keeps only the patterns seen more often that were there at this incident, and counts the rest', () => {
     assert.equal(advisor.historyOf(null), null);
     assert.equal(advisor.historyOf({}), null);
+    assert.equal(advisor.historyOf({ state: 'skipped', reason: 'database-slow' }), null, 'a history left unread gives the model nothing');
     const h = advisor.historyOf(REPORT);
     assert.equal(h.checked, 'findings');
-    assert.deepEqual([h.incidentsOfThisKind, h.normalMoments], [25, 2747]);
+    assert.deepEqual([h.episodesOfThisKind, h.incidentsInThem, h.normalMoments], [25, 31, 2747], 'the counts are named per grouped episode');
+    assert.equal(h.episodeMeans, 'incidents of this kind within 30 minutes of each other count as one episode');
     assert.deepEqual(h.patterns, [{
         key: 'wake', condition: 'The PC had just woken up', direction: 'more often before incidents',
-        beforeIncidents: '11 of 18', atNormalMoments: '88 of 2747',
-        olderPart: { beforeIncidents: '7 of 12', atNormalMoments: '60 of 1860' },
-        newerPart: { beforeIncidents: '4 of 6', atNormalMoments: '28 of 887' },
+        beforeEpisodes: '11 of 18', atNormalMoments: '88 of 2747',
+        olderPart: { beforeEpisodes: '7 of 12', atNormalMoments: '60 of 1860' },
+        newerPart: { beforeEpisodes: '4 of 6', atNormalMoments: '28 of 887' },
         chance: 0.000012, timeOfDayCheck: 'holds'
     }],
         'the unknown ones left out of the counts; missing here, less often (there or not) and not recorded are no cause');
@@ -229,12 +293,18 @@ test('the history check keeps only the patterns seen more often that were there 
     assert.deepEqual(h.control, { shuffledRuns: 20, runsThatFoundAPattern: 1, trusted: true });
     // a report without the checks still gives a readable pattern
     const bare = advisor.historyOf({ state: 'findings', factors: [{ key: 'wake', text: 'Woke', finding: true, more: true, here: true, all: { incidents: part(3, 1), normal: part(1, 9) } }] });
-    assert.deepEqual([bare.patterns[0].olderPart, bare.patterns[0].chance, bare.patterns[0].timeOfDayCheck], [{ beforeIncidents: 'not counted', atNormalMoments: 'not counted' }, null, 'not-checked']);
+    assert.deepEqual([bare.patterns[0].olderPart, bare.patterns[0].chance, bare.patterns[0].timeOfDayCheck], [{ beforeEpisodes: 'not counted', atNormalMoments: 'not counted' }, null, 'not-checked']);
     assert.equal(bare.control, undefined);
     assert.equal(bare.conditionsCompared, undefined);
-    const thin = advisor.historyOf({ state: 'not-enough-history', episodes: 3, normal: 40, need: { episodes: 8, normal: 30 } });
+    // a control that failed or could not be made sends no pattern, even from a report that still marks one as found
+    for (const trusted of [false, null]) {
+        const h = advisor.historyOf({ ...REPORT, control: { ...REPORT.control, trusted } });
+        assert.deepEqual(h.patterns, [], 'trusted ' + trusted);
+        assert.equal(h.control.trusted, trusted);
+    }
+    const thin =advisor.historyOf({ state: 'not-enough-history', episodes: 3, normal: 40, need: { episodes: 8, normal: 30 } });
     assert.equal(thin.patterns, undefined);
-    assert.match(thin.note, /needs 8 incidents and 30 normal moments/);
+    assert.match(thin.note, /needs 8 episodes and 30 normal moments/);
     assert.deepEqual(advisor.historyOf({ state: 'no-cause-found', episodes: 20, normal: 900, factors: [] }).patterns, []);
 });
 
@@ -248,6 +318,7 @@ test('the prompt carries the history and the rules that keep a pattern from bein
     assert.ok(!withIt.user.includes('CPU was busy') && !withIt.user.includes('Every tablet'), 'a condition that is no cause never reaches the model');
     assert.match(withIt.system, /does not prove that the condition causes/);
     assert.match(withIt.system, /Never name any other condition from the history as a cause/);
+    assert.match(withIt.system, /The counts are per episode, not per incident/);
     assert.equal(JSON.parse(withIt.user).history.patterns[0].timeOfDayCheck, 'holds');
     assert.match(withIt.system, /never to add a cause/);
 });
@@ -256,7 +327,7 @@ test('rule-based advice puts only the patterns that were there first, with both 
     const base = advisor.ruleAdvice({ detector: 'services', kind: 'slow', subject: 'database' });
     const advice = advisor.withHistory(base, advisor.historyOf(REPORT));
     assert.equal(advice.causes.length, 3);
-    assert.match(advice.causes[0].cause, /^The PC had just woken up: seen more often before incidents like this \(11 of 18 incidents, against 88 of 2747 normal moments\)\. A pattern, not proof$/);
+    assert.match(advice.causes[0].cause, /^The PC had just woken up: seen more often before incidents like this \(11 of 18 episodes, against 88 of 2747 normal moments\)\. A pattern, not proof$/);
     assert.equal(advice.causes[0].likelihood, 'medium');
     assert.ok(!advice.causes.some((c) => /Memory was above|CPU was busy|Every tablet|Disk use/.test(c.cause)), 'missing, less often or not recorded is not a cause');
     assert.deepEqual(advice.causes.slice(1), base.causes.slice(0, 2));
@@ -265,7 +336,7 @@ test('rule-based advice puts only the patterns that were there first, with both 
     assert.equal(advisor.withHistory(base, advisor.historyOf({ state: 'no-cause-found', factors: [] })), base);
     const long = advisor.withHistory(base, advisor.historyOf({ state: 'findings', factors: [{ ...REPORT.factors[0], text: 'x'.repeat(300) }] }));
     assert.ok(long.causes[0].cause.length <= 200, 'within the cause size');
-    assert.match(long.causes[0].cause, /^x+: seen more often before incidents like this \(11 of 18 incidents, against 88 of 2747 normal moments\)\. A pattern, not proof$/, 'a long condition is cut, never the counts');
+    assert.match(long.causes[0].cause, /^x+: seen more often before incidents like this \(11 of 18 episodes, against 88 of 2747 normal moments\)\. A pattern, not proof$/, 'a long condition is cut, never the counts');
 });
 
 test('the model cannot raise a cause the history did not find to "most likely"', async () => {
@@ -328,5 +399,106 @@ test('the advisor asks for the history of each incident and still answers when i
     advice = (await store.events(third)).filter((e) => e.type === 'advice');
     assert.deepEqual([advice[0].detail.source, advice[0].detail.historyChecked], ['llm', undefined], 'advice without the history check');
     assert.match(warned[0], /history for incident \d+ could not be read: table missing/);
+});
+test('the adviser counts as off unless its switch is saved as exactly true', async () => {
+    const aiopsSettings = require('../../backend/features/aiops/settings');
+    assert.equal(aiopsSettings.DEFAULTS.advisor.enabled, false, 'a fresh install starts with the adviser off');
+    for (const stored of [{}, { advisor: {} }, { advisor: { enabled: 'true' } }, { advisor: { enabled: 1 } }, { advisor: null }]) {
+        assert.equal(aiopsSettings.repair(stored).advisor.enabled, false, JSON.stringify(stored));
+    }
+    assert.equal(aiopsSettings.repair({ advisor: { enabled: true } }).advisor.enabled, true, 'a saved true stays on');
+    for (const s of [{ enabled: true }, { enabled: true, advisor: { model: 'qwen2.5:3b' } }, { enabled: true, advisor: { enabled: 'yes' } }]) {
+        const store = memoryStore();
+        let asked = 0;
+        const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask: async () => { asked++; return GOOD; } });
+        assert.equal(a.getStatus().mayAsk, false, JSON.stringify(s));
+        const id = await openIncident(store);
+        a.request(id);
+        await idle(a);
+        const advice = (await store.events(id)).filter((e) => e.type === 'advice');
+        assert.deepEqual([asked, advice[0].detail.source, advice[0].detail.advisorOff], [0, 'rules', true], JSON.stringify(s));
+    }
+});
+
+test('AI switched off while the model answers stops the running question, not only its answer', async () => {
+    const store = memoryStore();
+    const s = { enabled: true, all: true, advisor: { enabled: true, model: 'qwen2.5:3b' } };
+    let seen = null;
+    // a model that never answers by itself: only the stop signal ends the question
+    const ask = ({ signal }) => new Promise((resolve, reject) => {
+        seen = signal;
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    const a = advisor.createAdvisor({ store, settings: () => s, now: () => NOW, ask, aiAllOn: () => s.all, watchMs: 5 });
+    const id = await openIncident(store);
+    a.request(id);
+    for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setImmediate(r));
+    assert.ok(seen, 'the question reached the model');
+    assert.equal(seen.aborted, false, 'nothing stops it while AI stays on');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(seen.aborted, false, 'still running after several checks while AI is on');
+    s.all = false;
+    for (let i = 0; i < 200 && !seen.aborted; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(seen.aborted, true, 'the running question was stopped');
+    await idle(a);
+    const advice = (await store.events(id)).filter((e) => e.type === 'advice');
+    assert.deepEqual([advice.length, advice[0].detail.source, advice[0].detail.offDuring, advice[0].detail.fallbackReason], [1, 'rules', true, advisor.OFF_DURING]);
+});
+
+test('askOllama gives up as soon as its stop signal fires and says AI was switched off, not that time ran out', async () => {
+    const stop = new AbortController();
+    let fetched = false;
+    const fetchImpl = (url, { signal }) => new Promise((resolve, reject) => {
+        fetched = true;
+        const fail = () => { const e = new Error('The operation was aborted'); e.name = 'AbortError'; reject(e); };
+        // like fetch: a signal that already fired rejects at once
+        if (signal.aborted) fail();
+        else signal.addEventListener('abort', fail, { once: true });
+    });
+    const pending = advisor.askOllama({ url: 'http://127.0.0.1:1', model: 'm', prompt: { system: 's', user: 'u' }, fetchImpl, signal: stop.signal });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fetched, true);
+    stop.abort();
+    await assert.rejects(pending, { message: advisor.OFF_DURING });
+    const already = new AbortController();
+    already.abort();
+    await assert.rejects(advisor.askOllama({ url: 'http://127.0.0.1:1', model: 'm', prompt: { system: 's', user: 'u' }, fetchImpl, signal: already.signal }), { message: advisor.OFF_DURING });
+});
+// <Jun Kai end>
+
+// <Jun Kai start>
+test('rule advice never calls a cause it did not check "most likely", and the mail summary follows the check', () => {
+    const kinds = { disk: ['full', 'filling'], services: ['down', 'slow'], tablets: ['offline', 'all-offline'], logs: ['burst', 'new'], drift: ['rising'], spike: ['high'], timeOfDay: ['high'], test: ['sample'], other: ['x'] };
+    const subjects = ['database', 'kiosk', 'email', 'disk', 'memory', 'cpu', 'tab-1', null];
+    let seen = 0;
+    for (const [detector, list] of Object.entries(kinds)) {
+        for (const kind of list) {
+            for (const subject of subjects) {
+                const advice = advisor.ruleAdvice({ detector, kind, subject });
+                for (const c of advice.causes) {
+                    seen++;
+                    assert.ok(['medium', 'low'].includes(c.likelihood), `${detector}/${kind}/${subject}: "${c.cause}" is ${c.likelihood}`);
+                }
+            }
+        }
+    }
+    assert.ok(seen > 50, `every combination was looked at (${seen} causes)`);
+    const mail = (summary) => advisor.ruleAdvice({ detector: 'services', kind: 'down', subject: 'email', evidence: { summary } });
+    assert.match(mail('Cannot reach the mail server').summary, /cannot be reached/);
+    assert.ok(!mail('Cannot reach the mail server').causes.some((c) => /password/i.test(c.cause)), 'an unreachable server is not blamed on the password');
+    assert.match(mail('Cannot log in to the mail server').summary, /cannot log in/);
+    assert.match(advisor.ruleAdvice({ detector: 'services', kind: 'down', subject: 'email', evidence: JSON.stringify({ summary: 'Cannot reach the mail server' }) }).summary, /cannot be reached/, 'evidence as saved text works too');
+    assert.match(mail('').summary, /keeps failing/, 'no check text: no claim about which part failed');
+    assert.ok(!advisor.ruleAdvice({ detector: 'services', kind: 'slow', subject: 'database' }).causes.some((c) => /stopped/.test(c.cause)), 'a slow database is not called stopped');
+});
+
+test('rule advice saved with "high" is shown as "medium", the model\'s capped answer is shown as saved', () => {
+    const saved = { source: 'rules', summary: 's', causes: [{ cause: 'a', likelihood: 'high' }, { cause: 'b', likelihood: 'low' }], action: 'none' };
+    const shown = advisor.shownAdvice(saved);
+    assert.deepEqual(shown.causes.map((c) => c.likelihood), ['medium', 'low']);
+    assert.equal(saved.causes[0].likelihood, 'high', 'the saved event itself is not changed');
+    const llm = { source: 'llm', causes: [{ cause: 'a pattern it named', likelihood: 'high' }] };
+    assert.equal(advisor.shownAdvice(llm), llm);
+    assert.equal(advisor.shownAdvice(null), null);
 });
 // <Jun Kai end>

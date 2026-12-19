@@ -250,7 +250,6 @@
 
 const express = require('express');
 const { normalizeVipTabletIp } = require('../feedback/vipTablet');
-const axios = require('axios');
 const router = express.Router();
 const auth = require('../../core/auth');
 // <Jun Kai start>
@@ -309,6 +308,7 @@ const { toSgtDay } = require('../archive/visitorSchedule');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 // the Local AI models switch of the incident settings: off, the analysis modes that run a model are refused
 const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings page
+const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -2026,104 +2026,26 @@ async function analyzeWithXenova(text, signal) {
         }
         return 'neutral';
     } catch (error) {
-        console.error(
-            '❌ Xenova analysis error:',
-            error
-        );
-        return 'neutral';
+        // <Jun Kai start> a failure stops the analysis with a clear message instead of counting the comment as neutral
+        throw feedbackModels.unavailable('Xenova AI', error, signal);
+        // <Jun Kai end>
     }
 }
 
-// LocalGPT Analysis Engine
+// <Jun Kai start> the three Ollama engines: the same prompt and models, now with a time limit, and a failure stops the
+// analysis instead of being counted as neutral (feedbackModels.js)
 async function analyzeWithLocalGPT(text, signal) {
-    try {
-        throwIfAnalysisAborted(signal);
-        const prompt = `Reply ONLY with one word: positive, negative, or neutral. Text: "${text}" `;
-
-        const response = await axios.post(
-            (process.env.OLLAMA_URL || 'http://127.0.0.1:11434') + '/api/generate',
-            { model: 'phi3', prompt, stream: false },
-            { signal }
-        );
-
-        throwIfAnalysisAborted(signal);
-
-        const result = String(response.data.response || '').trim().toLowerCase();
-        if (result.includes('positive')) {
-            return 'positive';
-        }
-        if (result.includes('negative')) {
-            return 'negative';
-        }
-        return 'neutral';
-
-    } catch (error) {
-        console.error('❌ LocalGPT analysis error:', error);
-        return 'neutral';
-    }
+    return feedbackModels.askOllama({ name: 'LocalGPT', model: 'phi3', text, signal });
 }
 
-// Qwen Analysis Engine
 async function analyzeWithQwen(text, signal) {
-    try {
-        throwIfAnalysisAborted(signal);
-        const prompt = `Reply ONLY with one word: positive, negative, or neutral. Text: "${text}" `;
-        
-        const response = await axios.post((process.env.OLLAMA_URL || 'http://127.0.0.1:11434') + '/api/generate', {
-            model: 'qwen2.5:3b',
-            prompt,
-            stream: false
-        }, {
-            signal
-        });
-
-        throwIfAnalysisAborted(signal);
-
-        const result = String(response.data.response || '').trim().toLowerCase();
-        if (result.includes('positive')) {
-            return 'positive';
-        }
-
-        if (result.includes('negative')) {
-            return 'negative';
-        }
-
-        return 'neutral';
-
-    } catch (error) {
-        console.error('❌ Qwen analysis error:', error.message);
-        return 'neutral';
-    }
+    return feedbackModels.askOllama({ name: 'Qwen AI', model: 'qwen2.5:3b', text, signal });
 }
 
-// Gemma Analysis Engine
 async function analyzeWithGemma(text, signal) {
-    try {
-        throwIfAnalysisAborted(signal);
-        const response = await axios.post((process.env.OLLAMA_URL || 'http://127.0.0.1:11434') + '/api/generate', {
-            model: 'gemma2:2b',
-            prompt: `Reply ONLY with one word: positive, negative, or neutral. Text: "${text}" `,
-            stream: false
-        }, {
-            signal
-        });
-
-        throwIfAnalysisAborted(signal);
-
-        const result = String(response.data.response || '').trim().toLowerCase();
-        if (result.includes('positive')) {
-            return 'positive';
-        }
-        if (result.includes('negative')) {
-            return 'negative';
-        }
-        return 'neutral';
-
-    } catch (error) {
-        console.error('❌ Gemma analysis error:', error.message);
-        return 'neutral';
-    }
+    return feedbackModels.askOllama({ name: 'Gemma AI', model: 'gemma2:2b', text, signal });
 }
+// <Jun Kai end>
 
 
 // Master Classifier
@@ -2559,43 +2481,31 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
                 ? await feedbackAnalysisCacheStore.getMany(mode, modelName, uniqueItems.map(item => item.text))
                 : new Map();
 
-            const analysisByText = new Map();
-            const cacheWrites = [];
+            // <Jun Kai start> a failed model call stops the run with a clear message (it used to count as neutral and be
+            // cached), and switching the model modes off on the AI Settings page stops a running analysis
+            const usesModel = modelModes.includes(mode);
+            const run = await feedbackModels.analyseAll({
+                items: uniqueItems,
+                cached: cachedItems,
+                classify: (text) => classifySentiment(text, mode, signal),
+                signal,
+                stillOn: () => !usesModel || aiSettings.on('reportModels')
+            });
+            const analysisByText = run.byText;
+            const cacheWrites = cacheableMode ? run.fresh.map(({ text, sentiment }) => ({ mode, modelName, text, sentiment })) : [];
 
-            for (const item of uniqueItems) {
-                throwIfAnalysisAborted(signal);
-
-                const cached = cachedItems.get(item.normalizedText);
-                if (cached) {
-                    analysisByText.set(item.normalizedText, cached.sentiment);
-                    continue;
-                }
-
-                let sentiment = 'neutral';
-                try {
-                    sentiment = await classifySentiment(item.text, mode, signal);
-                } catch (err) {
-                    if (err.name === 'AbortError') {
-                        return;
-                    }
-                    console.error('❌ classifySentiment failed:', err.message);
-                }
-
-                analysisByText.set(item.normalizedText, sentiment);
-
-                if (cacheableMode) {
-                    cacheWrites.push({
-                        mode,
-                        modelName,
-                        text: item.text,
-                        sentiment
-                    });
-                }
-            }
-
+            // the answers that did come back are kept, so the next try only asks the model about the rest
             if (cacheWrites.length > 0) {
                 await feedbackAnalysisCacheStore.saveMany(cacheWrites);
             }
+            if (run.switchedOff) {
+                return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true });
+            }
+            if (run.failure) {
+                console.error(`❌ Feedback analysis stopped: ${run.failure}`);
+                return res.status(503).json({ success: false, error: feedbackModels.failureText(run.failure, analysisByText.size, uniqueItems.length), modelUnavailable: true });
+            }
+            // <Jun Kai end>
 
             const items = rawItems.map(item => {
                 const normalizedText = feedbackAnalysisCacheStore.normalizeAnalysisText(item.text);
@@ -7817,6 +7727,7 @@ const { readSchedulesConfig, writeSchedulesConfig, readModeConfig, writeModeConf
 // The rules live in features/serverControl/policies.js.
 const schedulePolicies = require('../serverControl/policies');
 const kioskOpenState = require('../serverControl/openState'); // whether the kiosk page is open now (Close kiosk, policies)
+const policyDraftCheck = require('../serverControl/draftCheck'); // what a change would do, before it is saved
 // every save below is recorded before and after, so Maintenance & Diagnostics can undo a save that closed the kiosk
 router.use('/server-schedules', require('../serverControl/policyChanges').middleware);
 
@@ -7827,11 +7738,8 @@ function placement(list, policy) {
   const index = list.indexOf(policy);
   const below = list[index + 1] || null;
   const above = index > 0 ? list[index - 1] : null;
-  const beatenBy = list.slice(0, index).filter((other) => other.is_active !== false
-    && schedulePolicies.actionOf(other) !== schedulePolicies.actionOf(policy)
-    && schedulePolicies.overlaps(other, policy, new Date())).map((other) => other.schedule_name);
   return {
-    beatenBy,
+    beatenBy: schedulePolicies.beatenBy(list, policy, new Date()),
     position: index + 1,
     total: list.length,
     placedAbove: below && schedulePolicies.rank(policy) > schedulePolicies.rank(below) ? below.schedule_name : null,
@@ -7866,7 +7774,7 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
       created_by: req.session?.user?.username || 'unknown',
       created_at: new Date().toLocaleString('sv-SE')
     };
-    config.schedules.splice(schedulePolicies.insertIndex(config.schedules, policy), 0, policy);
+    config.schedules = schedulePolicies.place(config.schedules, policy).list;
     if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
     console.debug(`✅ Policy "${policy.schedule_name}" added (${policy.action}, ${policy.schedule_type})`);
     res.json({ success: true, message: 'Policy created', schedule: policy, ...placement(config.schedules, policy) });
@@ -7890,13 +7798,9 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
       return res.status(400).json({ success: false, error: `A policy called "${checked.policy.schedule_name}" already exists` });
     }
     const updated = { ...existing, ...checked.policy, id: existing.id, updated_at: new Date().toLocaleString('sv-SE') };
-    const moved = schedulePolicies.rank(updated) !== schedulePolicies.rank(existing);
-    if (moved) {
-      config.schedules.splice(index, 1);
-      config.schedules.splice(schedulePolicies.insertIndex(config.schedules, updated), 0, updated);
-    } else {
-      config.schedules[index] = updated;
-    }
+    const placed = schedulePolicies.place(config.schedules, updated, index);
+    const moved = placed.moved;
+    config.schedules = placed.list;
     if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
     const where = placement(config.schedules, updated);
     if (!moved) { where.placedAbove = null; where.reason = null; }
@@ -7953,6 +7857,20 @@ router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
     res.status(500).json({ success: false, error: 'Failed to build the preview' });
+  }
+});
+
+// POST /api/admin/server-schedules/check  { kind, id, policy, is_active }  what a change would do, before the page saves
+// it: closes the kiosk now or not, which higher policies still beat it, the open hours of the next 7 days. Writes nothing
+// (the change record above only keeps saves that changed the list).
+router.post('/server-schedules/check', auth.requireAdmin, (req, res) => {
+  try {
+    const result = policyDraftCheck.check(req.body || {});
+    if (result.error) return res.status(result.status || 400).json({ success: false, error: result.error });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    console.error('❌ Error checking the policy change:', err);
+    res.status(500).json({ success: false, error: 'Failed to check the change' });
   }
 });
 // <Jun Kai end>

@@ -62,14 +62,22 @@ pool.on('connection', (connection) => {
 // A small pool of its own (same settings, UTC session) for short bookkeeping that must never queue behind the main
 // pool: the kiosk save gate is asked while a delete transaction holds row locks that main-pool queries may wait on
 const sidePools = new Map();
+const newPoolListeners = [];
 function sidePool(name, connectionLimit = 2) {
     if (!sidePools.has(name)) {
         const side = mysql.createPool({ ...POOL_OPTIONS, connectionLimit });
         side.on('connection', (connection) => connection.query("SET time_zone = '+00:00'"));
         sidePools.set(name, side);
+        for (const fn of newPoolListeners) {
+            try { fn(name, side); } catch { /* a listener's fault never stops the pool being made */ }
+        }
     }
     return sidePools.get(name);
 }
+// every pool this process has made so far, as [name, pool], for the readings in features/aiops/serverReadings.js
+const pools = () => [['main', pool], ...sidePools.entries()];
+// fn(name, pool) runs for each pool made from now on, right after it is made, so the readings miss none of its waits
+const onNewPool = (fn) => { newPoolListeners.push(fn); };
 // <Jun Kai end>
 
 // =================== 2. DATABASE CONNECTION TEST =================== 
@@ -224,6 +232,8 @@ module.exports = {
 
     withTransaction,
     // <Jun Kai start>
-    sidePool
+    sidePool,
+    pools,
+    onNewPool
     // <Jun Kai end>
 };

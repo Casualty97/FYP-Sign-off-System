@@ -10,6 +10,8 @@ const vm = require('node:vm');
 
 const usual = require('../../backend/features/trace/usualTimes');
 const page = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTwinPlan.js'), 'utf8');
+// the page loads the one table of parts and steps before these scripts (admin.html)
+globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const plan = vm.runInThisContext(`${page}\nmaintenanceTwinPlan;`, { filename: 'maintenanceTwinPlan.js' });
 
 // a saved submission with these step times
@@ -54,6 +56,12 @@ test('each step only counts the past submissions where that step really happened
     assert.equal(steps.wall2d.n, 1);
     assert.equal(steps.wall3d.n, 1, 'a wall time below 0 counts as 0');
     assert.equal(usual.summarise(rows.concat(range(1, 19).map(() => saved(1, { wall3d_ms: 0 })))).wall3d.median, 0);
+});
+
+test('a save that ended late counts for the save step but has no reply', () => {
+    const steps = usual.summarise([saved(10), saved(10, { outcome: 'saved_late', feedback_id: 7, save_ms: 70000, reply_ms: null })]);
+    assert.equal(steps.save.n, 2);
+    assert.equal(steps.reply.n, 1);
 });
 
 test('summarise takes numbers as text, skips missing and broken ones, and copes with no rows', () => {

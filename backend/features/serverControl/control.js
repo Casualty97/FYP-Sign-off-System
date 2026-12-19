@@ -192,7 +192,8 @@ function logKioskStatusIfNeeded(result) {
 
 // ---------------------------------------------------------------- actions
 // Starts the kiosk server if it is not reachable. callback({ success, message | error, ... })
-function startKiosk(callback) {
+// <Jun Kai/> callers use startKiosk below, which lets only one of these run at a time
+function startKioskOnce(callback) {
     if (process.platform !== 'win32') {
         exec('sudo systemctl start kiosk.service', (err, stdout, stderr) => {
             if (err) {
@@ -208,6 +209,7 @@ function startKiosk(callback) {
         if (statusInfo.running) {
             return callback({ success: true, message: 'Server is already running', platform: 'windows', source: statusInfo.source });
         }
+        noteStartAttempt(); // <Jun Kai/> a start from the Start kiosk button counts for the policies and the incident fix too
         try {
             const child = spawn(process.execPath, [kioskControlConfig.kioskScriptPath], {
                 cwd: paths.BACKEND,
@@ -263,10 +265,27 @@ let lastStartAttemptMs = 0;
 const noteStartAttempt = (at = Date.now()) => { lastStartAttemptMs = at; };
 const lastStartAttempt = () => lastStartAttemptMs;
 
+// One kiosk start at a time. A cold start takes up to 30 s, and a second call in that time (the Start kiosk button
+// pressed twice, or the button and a policy together) would start a second kioskServer.js and overwrite
+// kioskServer.pid. A call that comes while a start is still running gets that start's answer instead.
+function sharedStart(run) {
+    let waiters = null;
+    return (callback) => {
+        if (waiters) { waiters.push(callback); return; }
+        waiters = [callback];
+        run((result) => {
+            const list = waiters;
+            waiters = null;
+            list.forEach((cb) => cb(result));
+        });
+    };
+}
+const startKiosk = sharedStart(startKioskOnce);
+
 module.exports = {
     SCHEDULE_CONFIG_PATH, MODE_FILE, AUTOMATION_FILE, kioskControlConfig,
     readSchedulesConfig, writeSchedulesConfig, onSchedulesChanged, readModeConfig, writeModeConfig, setKioskClosed, // <Jun Kai/> setKioskClosed
     readAutomation, recordEvent, byTime, MAX_EVENTS, setLastHibernateKey,
-    resolveKioskStatus, logKioskStatusIfNeeded, startKiosk, hibernateNow, noteStartAttempt, lastStartAttempt, START_GAP_MS
+    resolveKioskStatus, logKioskStatusIfNeeded, startKiosk, hibernateNow, noteStartAttempt, lastStartAttempt, START_GAP_MS, sharedStart
 };
 // <Jun Kai end>

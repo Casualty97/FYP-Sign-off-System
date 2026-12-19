@@ -314,7 +314,8 @@ function detectDrift({ series, metric, now, sensitivity }) {
 }
 
 // points: 30 days of hourly used GB; percent: disk_percent now. Straight-line forecast from forecast.diskForecast,
-// trusted once the points span a day; the percent rules need no history.
+// trusted once the points span forecast.DISK_READY_DAYS (6 days, the same wait as every page that shows a full date;
+// a day was enough before 16 Dec 2026); the percent rules need no history.
 function detectDisk({ points, totalGb, percent, sensitivity }) {
     const list = clean(points || []);
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
@@ -323,7 +324,7 @@ function detectDisk({ points, totalGb, percent, sensitivity }) {
     const percentNow = Number.isFinite(given) ? given : last && total ? (last.v / total) * 100 : null;
     if (percentNow === null) return noData('No disk samples yet');
     const fit = list.length >= 2 && total ? forecast.diskForecast(list, total) : null;
-    const ready = Boolean(fit && fit.spanDays >= 1);
+    const ready = forecast.diskReady(fit);
     const usedGb = last ? last.v : total ? (percentNow / 100) * total : null;
     const usedText = usedGb !== null && total ? ` (${Math.round(usedGb)} of ${Math.round(total)} GB)` : '';
     const growth = !ready ? ''
@@ -339,8 +340,8 @@ function detectDisk({ points, totalGb, percent, sensitivity }) {
             `The disk is ${pct(percentNow)} full${usedText}.${growth}`, evidence);
     }
     if (!ready) {
-        const hours = list.length >= 2 ? round1((last.t - list[0].t) / HOUR) : 0;
-        return learning(`Needs a day of disk samples to forecast (has ${hours} h)`);
+        const days = list.length >= 2 ? round1((last.t - list[0].t) / (24 * HOUR)) : 0;
+        return learning(`Needs ${forecast.DISK_READY_DAYS} days of disk samples to forecast (has ${days} ${days === 1 ? 'day' : 'days'})`);
     }
     if (fit.daysUntilFull !== null && fit.daysUntilFull <= D[sens(sensitivity)]) {
         return anomaly('disk', 'filling', null, 'warn',

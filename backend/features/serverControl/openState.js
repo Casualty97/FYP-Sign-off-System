@@ -16,13 +16,22 @@ const policies = require('./policies');
 const CACHE_MS = 5000; // every kiosk page asks every 10 seconds: read the two files at most this often
 let cached = null;     // { at, state }
 
+// The policy list when the policies decide the opening hours on this machine, or null when they do not (Manual mode,
+// automation off or dry-run, or no enabled policy). Also used by the archive settings check (archive/settingsReview.js).
+function policiesInForce({ env = process.env, readMode = () => control.readModeConfig().mode,
+    readPolicies = () => control.readSchedulesConfig().schedules } = {}) {
+    if (readMode() !== 'auto') return null;
+    const automation = String(env.KIOSK_AUTOMATION || 'on').toLowerCase();
+    if (automation === 'off' || automation === 'dry-run') return null;
+    const list = readPolicies() || [];
+    return list.some(policies.isEnabled) ? list : null;
+}
+
 function work({ now = new Date(), env = process.env, readMode = () => control.readModeConfig().mode,
     readPolicies = () => control.readSchedulesConfig().schedules, readClosed = () => control.readModeConfig().kioskClosed } = {}) {
     if (readMode() !== 'auto') return readClosed() ? { open: false, opensAt: null, closedBy: null, byAdmin: true } : { open: true };
-    const automation = String(env.KIOSK_AUTOMATION || 'on').toLowerCase();
-    if (automation === 'off' || automation === 'dry-run') return { open: true };
-    const list = readPolicies() || [];
-    if (!list.some(policies.isEnabled)) return { open: true };
+    const list = policiesInForce({ env, readMode: () => 'auto', readPolicies });
+    if (!list) return { open: true };
     const status = policies.status(list, now);
     if (status.on) return { open: true };
     return {
@@ -46,5 +55,5 @@ function reset() {
     cached = null;
 }
 
-module.exports = { work, current, reset, CACHE_MS };
+module.exports = { work, policiesInForce, current, reset, CACHE_MS };
 // <Jun Kai end>

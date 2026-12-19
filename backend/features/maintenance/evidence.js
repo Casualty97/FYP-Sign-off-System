@@ -4,12 +4,16 @@
 // cause, and it says so when the history is too short to compare. No AI is used. The functions are pure and
 // unit-tested in tests/unit/maintenanceEvidence.test.js.
 // <Jun Kai start>
+const { groupEpisodes } = require('../aiops/episodes');
+
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SGT_MS = 8 * HOUR;
-// incidents of one kind that open within this of the one before are one episode
+// an incident of one kind that opens within this of the end of the episode before joins that episode
 const EPISODE_GAP_MS = 30 * MINUTE;
+// a stored onset (the first failing check) further than this before the opening time is not used
+const ONSET_MAX_MS = 60 * MINUTE;
 // how far back from a moment a condition is read
 const BEFORE_MS = 30 * MINUTE;
 // a longer pause between two health rounds means the PC slept or the server was off
@@ -23,6 +27,8 @@ const MIN_MINUTES = 5;
 // a condition counts only when incidents and normal moments differ by 20 points in the older and in the newer part
 const MIN_DIFF = 0.2;
 const ALPHA = 0.05;
+// the newer part must have this many incidents with a known value before a difference there counts
+const MIN_NEWER = 4;
 
 // Each audit action is a setting change, an archive or clean up job, or other (it changes neither how the kiosk runs
 // nor the database load). An action on no list is unknown and counts for neither; a unit test scans the backend so a
@@ -118,19 +124,30 @@ function prepare(raw) {
     };
 }
 
+// The stored onset of an incident: the first failing check its detector saw (evidence.since). A detector waits for
+// two failing checks in a row, so the opening time is about 5 to 10 minutes after it. Only an onset before the
+// opening and at most ONSET_MAX_MS before it is used; otherwise the opening time is the start.
+function onsetOf(incident) {
+    const opened = Number(incident.openedAt);
+    const since = incident.evidence && typeof incident.evidence.since === 'string' ? Date.parse(incident.evidence.since) : NaN;
+    return Number.isFinite(since) && since <= opened && opened - since <= ONSET_MAX_MS ? since : opened;
+}
+
+// The episodes here are grouped episodes, made only for these statistics: incidents of one kind that follow each
+// other closely count as one stretch of trouble, so a check that keeps failing and recovering is not counted ten times
+// against the same normal moments. They are not the actual episodes (aiops/episodes.js actualEpisodes, the stretches
+// an incident was really open), and they group whole incident rows, from the first onset to the last closing. An
+// incident starts a new group only when it starts more than EPISODE_GAP_MS after the end of the group before (the
+// latest closing or opening in it), so a second alarm that opens while the first one is still open joins it; an
+// incident that is still open blocks everything after it. at is the onset of the first incident (fromOnset when that
+// came from a stored onset, not the opening time).
 function episodesOf(incidents, family) {
-    const out = [];
-    let last = -Infinity;
-    for (const incident of incidents) {
-        if (familyOf(incident) !== family) continue;
-        if (incident.openedAt - last > EPISODE_GAP_MS) out.push({ at: incident.openedAt, until: incident.openedAt, ids: [] });
-        const episode = out[out.length - 1];
-        episode.ids.push(incident.id);
-        // an incident that is still open blocks everything after it
-        episode.until = Math.max(episode.until, incident.closedAt === null ? Infinity : incident.closedAt);
-        last = incident.openedAt;
-    }
-    return out;
+    const items = incidents.filter((incident) => familyOf(incident) === family).map((incident) => ({
+        start: onsetOf(incident), end: incident.closedAt === null ? null : Math.max(incident.openedAt, incident.closedAt), id: incident.id, openedAt: incident.openedAt
+    }));
+    return groupEpisodes(items, EPISODE_GAP_MS).map((group) => ({
+        at: group.start, until: group.end, fromOnset: group.start < group.items[0].openedAt, ids: group.items.map((item) => item.id)
+    }));
 }
 
 // the items of a list sorted by .at with from <= at <= to
@@ -323,7 +340,8 @@ function investigate(family, data, options = {}) {
     const span = data.rounds.length ? { from: data.rounds[0].at, to: data.rounds[data.rounds.length - 1].at } : { from: null, to: null };
     // marked as a false alarm by an admin, so not an episode
     const leftOut = (data.falseAlarms || []).filter((i) => familyOf(i) === family).length;
-    const base = { family, episodes: episodes.length, leftOut, normal: normal.length, need: { episodes: MIN_EPISODES, normal: MIN_NORMAL }, ...span };
+    // episodes: grouped episodes (see episodesOf); incidents: the incident rows in them; groupMinutes: the gap that joins them
+    const base = { family, episodes: episodes.length, incidents: episodes.reduce((n, e) => n + e.ids.length, 0), groupMinutes: EPISODE_GAP_MS / MINUTE, leftOut, normal: normal.length, need: { episodes: MIN_EPISODES, normal: MIN_NORMAL }, ...span };
     if (episodes.length < MIN_EPISODES || normal.length < MIN_NORMAL) return { ...base, state: 'not-enough-history', splitAt: null, limits: null, factors: [] };
     const splitAt = episodes[Math.ceil((episodes.length * 2) / 3)].at;
     const limits = limitsOf(data, splitAt);
@@ -341,8 +359,10 @@ function investigate(family, data, options = {}) {
         const gapOlder = tested ? rateOf(older.incidents) - rateOf(older.normal) : null;
         const gapNewer = tested ? rateOf(newer.incidents) - rateOf(newer.normal) : null;
         const held = tested && Math.sign(gapOlder) === Math.sign(gapNewer) && Math.abs(gapOlder) >= MIN_DIFF - 1e-9 && Math.abs(gapNewer) >= MIN_DIFF - 1e-9;
+        const newerEnough = newer.incidents.yes + newer.incidents.no >= MIN_NEWER && newer.normal.yes + newer.normal.no >= MIN_NORMAL;
+        const split = tested && Math.abs(gapOlder) >= MIN_DIFF - 1e-9 && Math.abs(gapNewer) >= MIN_DIFF - 1e-9 && Math.sign(gapOlder) !== Math.sign(gapNewer);
         return {
-            key: f.key, text: f.text, time: f.time === true, older, newer, all, tested, held,
+            key: f.key, text: f.text, time: f.time === true, older, newer, all, tested, held, newerEnough, split, gapOlder,
             more: tested ? rateOf(all.incidents) > rateOf(all.normal) : null,
             p: tested ? fisher(all.incidents.yes, all.incidents.no, all.normal.yes, all.normal.no) : null
         };
@@ -351,12 +371,32 @@ function investigate(family, data, options = {}) {
     for (const f of factors) {
         f.pass = f.held && f.p < ALPHA / tests;
         f.guard = f.pass && !f.time ? timeGuard(f.key, f.more, incidentRows, normalRows) : null;
-        // a time of day is context, and a condition that only follows the time of day explains nothing
-        f.finding = f.pass && !f.time && f.guard.result !== 'follows-time';
+        // a time of day is context and gets no grade; only a "sufficient" condition is a finding
+        Object.assign(f, f.time ? { grade: null, gradeWhy: null } : gradeOf(f, tests));
+        f.finding = f.grade === 'sufficient';
+        delete f.gapOlder;
     }
     factors.sort((a, b) => Number(b.finding) - Number(a.finding) || Number(b.pass) - Number(a.pass) || (a.p === null ? 2 : a.p) - (b.p === null ? 2 : b.p));
-    return { ...base, state: factors.some((f) => f.finding) ? 'findings' : 'no-cause-found', splitAt, limits, tests, factors };
+    return { ...base, state: stateOf(factors), splitAt, limits, tests, factors };
 }
+
+// One grade per condition (not for a time of day). Only "sufficient" may be offered as a possible cause.
+// insufficient: too few counts to tell. preliminary: it looks like a pattern but one check is still missing.
+// conflicting: the two parts of the history disagree, or it only follows the time of day. no-relationship: checked, no pattern.
+function gradeOf(f, tests) {
+    if (!f.tested) return { grade: 'insufficient', gradeWhy: 'not-tested' };
+    if (!f.newerEnough) {
+        const olderStrong = Math.abs(f.gapOlder) >= MIN_DIFF - 1e-9 && f.p < ALPHA / tests;
+        return { grade: olderStrong ? 'preliminary' : 'insufficient', gradeWhy: 'newer-small' };
+    }
+    if (f.split) return { grade: 'conflicting', gradeWhy: 'parts' };
+    if (!f.pass) return { grade: 'no-relationship', gradeWhy: null };
+    if (f.guard.result === 'follows-time') return { grade: 'conflicting', gradeWhy: 'time' };
+    if (f.guard.result === 'not-checked') return { grade: 'preliminary', gradeWhy: 'time-not-checked' };
+    return { grade: 'sufficient', gradeWhy: null };
+}
+
+const stateOf = (factors) => (factors.some((f) => f.finding) ? 'findings' : 'no-cause-found');
 
 // What was measured at one moment, so the report shows the reading behind each yes or no. It never changes a count.
 // The engine can open an incident a second or two before the health round of the same wake-up is stored; that round
@@ -394,24 +434,36 @@ function detailsAt(ms, family, data, limits) {
     return out;
 }
 
+// A control that failed, or could not be made, leaves no condition trusted enough to be a finding: each one that was
+// "sufficient" becomes "preliminary" and says why
+function demoted(factors, control) {
+    if (control && control.trusted === true) return factors;
+    const why = control && control.trusted === false ? 'control' : 'control-not-made';
+    return factors.map((f) => (f.finding ? { ...f, grade: 'preliminary', gradeWhy: why, finding: false } : f));
+}
+
 // The investigation of one incident: its family's result, and for each condition whether it was there at this incident.
 // A condition that passed and was there supports the finding; one that passed and was missing here speaks against it.
 function reportFor(incident, data) {
     const family = familyOf(incident);
     const found = investigate(family, data);
     const episode = episodesOf(data.incidents, family).find((e) => e.ids.includes(incident.id));
-    const at = episode ? episode.at : Number(incident.openedAt);
+    const at = episode ? episode.at : onsetOf(incident);
+    // inRun: an earlier incident of the same episode started it; fromOnset: at is a stored onset, not an opening time
+    const inRun = Boolean(episode) && episode.ids[0] !== incident.id;
+    const fromOnset = episode ? episode.fromOnset : at < Number(incident.openedAt);
     // an incident from before the first stored health round is not in the counts (prepare leaves it out), and neither
     // is one an admin marked as a false alarm
     const inHistory = Boolean(episode);
     const falseAlarm = incident.verdict === 'false-alarm' || (data.falseAlarms || []).some((i) => i.id === incident.id);
     const details = detailsAt(at, family, data, found.limits);
-    if (found.state === 'not-enough-history') return { ...found, at, inHistory, falseAlarm, details, control: null, supporting: [], against: [], notRecorded: [] };
+    if (found.state === 'not-enough-history') return { ...found, at, inRun, fromOnset, inHistory, falseAlarm, details, control: null, supporting: [], against: [], notRecorded: [] };
     const here = conditionsAt(at, family, data, found.limits);
-    const factors = found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] }));
+    const control = controlFor(family, data);
+    const factors = demoted(found.factors.map((f) => ({ ...f, here: here[f.key] === undefined ? null : here[f.key] })), control);
     const passed = factors.filter((f) => f.finding);
     return {
-        ...found, at, inHistory, falseAlarm, details, factors, control: controlFor(family, data),
+        ...found, state: stateOf(factors), at, inRun, fromOnset, inHistory, falseAlarm, details, factors, control,
         supporting: passed.filter((f) => f.here !== null && f.here === f.more).map((f) => f.key),
         against: passed.filter((f) => f.here !== null && f.here !== f.more).map((f) => f.key),
         notRecorded: passed.filter((f) => f.here === null).map((f) => f.key)
@@ -430,52 +482,106 @@ function seeded(seed) {
     };
 }
 
-// The control that can fail: the same counting with every episode moved to a random recorded health round. Random
-// moments have no cause, so a condition that still passes often means the counting cannot be trusted. ran counts the
-// shuffles that still had enough normal moments to be counted; trusted is null when none had.
-// 20 shuffles take under a second on 30 days of a busy test history and about 3.5 s on 90 days, the first time a
-// family is opened after a read; on the kiosk's real history the slowest family took under 0.2 s.
-const CONTROL_REPEATS = 20;
+// the 6 hour part of the day of a moment in Singapore time: 0 night, 1 morning, 2 afternoon, 3 evening (as conditionsAt)
+const partOfDay = (ms) => Math.floor(((((ms + SGT_MS) % DAY) + DAY) % DAY) / (6 * HOUR));
+
+// One copy of the history for the control: every real episode moves to a random health round in the same part of the
+// day, and no two picks are within EPISODE_GAP_MS of each other, so a round is never used twice and the copy keeps the
+// real mix of times of day. null when a part of the day has no free round left, so that copy is not counted.
+const PICK_TRIES = 50;
+function drawEpisodes(real, byPart, random) {
+    const picked = [];
+    for (const episode of real) {
+        const pool = byPart[partOfDay(episode.at)];
+        let at = null;
+        for (let tries = 0; tries < PICK_TRIES && at === null && pool.length; tries++) {
+            const candidate = pool[Math.floor(random() * pool.length)].at;
+            if (picked.every((p) => Math.abs(p - candidate) > EPISODE_GAP_MS)) at = candidate;
+        }
+        if (at === null) return null;
+        picked.push(at);
+    }
+    return picked.sort((a, b) => a - b).map((at) => ({ at, until: at, ids: [] }));
+}
+
+// The control that can fail: the same counting with every episode moved to a random recorded health round at the same
+// time of day. Random moments have no cause, so a condition that still passes often means the counting cannot be
+// trusted. ran counts the copies that could be drawn and still had enough normal moments to be counted; trusted is null
+// when none had. The steps yield after every copy, so controlReady can let the server answer other requests between them.
+const CONTROL_REPEATS = 100;
 const CONTROL_SEED = 1;
-function control(family, data, options = {}) {
+function* controlSteps(family, data, options = {}) {
     const repeats = options.repeats || CONTROL_REPEATS;
     const random = seeded(options.seed === undefined ? CONTROL_SEED : options.seed);
-    const real = episodesOf(data.incidents, family).length;
+    const real = episodesOf(data.incidents, family);
+    const byPart = [[], [], [], []];
+    for (const round of data.rounds) byPart[partOfDay(round.at)].push(round);
     const passes = {};
     let runsWithAPass = 0;
     let ran = 0;
     for (let i = 0; i < repeats; i++) {
-        const episodes = [];
-        for (let n = 0; n < real && data.rounds.length; n++) {
-            const at = data.rounds[Math.floor(random() * data.rounds.length)].at;
-            episodes.push({ at, until: at, ids: [] });
-        }
-        episodes.sort((a, b) => a.at - b.at);
+        if (i > 0) yield;
+        const episodes = drawEpisodes(real, byPart, random);
+        if (!episodes) continue;
         const result = investigate(family, data, { episodes });
         if (result.state === 'not-enough-history') continue;
         ran++;
-        const passed = result.factors.filter((f) => f.pass);
+        // the copies keep the real times of day on purpose, so a time of day always "passes" in them and says nothing;
+        // it is never a finding either, so only the other conditions are counted
+        const passed = result.factors.filter((f) => f.pass && !f.time);
         if (passed.length) runsWithAPass++;
         for (const f of passed) passes[f.key] = (passes[f.key] || 0) + 1;
     }
     return { repeats, ran, runsWithAPass, passes, trusted: ran === 0 ? null : runsWithAPass <= ran * ALPHA };
 }
+function control(family, data, options = {}) {
+    const steps = controlSteps(family, data, options);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+}
 
 // the control in a report: run once per family for one read of the history (the read is kept for 10 minutes)
 const controls = new WeakMap();
-function controlFor(family, data) {
+const keptFor = (data) => {
     if (!controls.has(data)) controls.set(data, new Map());
-    const kept = controls.get(data);
-    if (!kept.has(family)) {
-        const { repeats, ran, runsWithAPass, trusted } = control(family, data, { repeats: CONTROL_REPEATS, seed: CONTROL_SEED });
-        kept.set(family, { repeats, seed: CONTROL_SEED, ran, runsWithAPass, trusted });
-    }
+    return controls.get(data);
+};
+const shown = ({ repeats, ran, runsWithAPass, trusted }) => ({ repeats, seed: CONTROL_SEED, ran, runsWithAPass, trusted });
+function controlFor(family, data) {
+    const kept = keptFor(data);
+    if (!kept.has(family)) kept.set(family, shown(control(family, data, { repeats: CONTROL_REPEATS, seed: CONTROL_SEED })));
     return kept.get(family);
+}
+
+// The same control for the incident file, run in steps that give the server back between copies, so other requests
+// are answered while it counts. Two files of the same family opened at once share one run. reportFor then finds the
+// result kept and does not count again. A family without enough episodes for a control is not run here.
+const running = new WeakMap();
+async function controlReady(family, data) {
+    const kept = keptFor(data);
+    if (kept.has(family)) return kept.get(family);
+    if (episodesOf(data.incidents, family).length < MIN_EPISODES) return null;
+    if (!running.has(data)) running.set(data, new Map());
+    const pending = running.get(data);
+    if (!pending.has(family)) {
+        pending.set(family, (async () => {
+            const steps = controlSteps(family, data, { repeats: CONTROL_REPEATS, seed: CONTROL_SEED });
+            let step = steps.next();
+            while (!step.done) {
+                await new Promise((resolve) => setImmediate(resolve));
+                step = steps.next();
+            }
+            kept.set(family, shown(step.value));
+            return kept.get(family);
+        })().finally(() => pending.delete(family)));
+    }
+    return pending.get(family);
 }
 
 module.exports = {
     auditKind, CONTROL_REPEATS, CONTROL_SEED,
-    familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control,
-    timeGuard, FACTORS, MIN_EPISODES, MIN_NORMAL, EPISODE_GAP_MS, BEFORE_MS, CLEAR_MS
+    familyOf, isChange, prepare, episodesOf, normalMoments, limitsOf, conditionsAt, detailsAt, fisher, investigate, reportFor, control, controlReady, drawEpisodes, partOfDay,
+    timeGuard, gradeOf, demoted, onsetOf, FACTORS, MIN_EPISODES, MIN_NORMAL, MIN_NEWER, EPISODE_GAP_MS, ONSET_MAX_MS, BEFORE_MS, CLEAR_MS
 };
 // <Jun Kai end>

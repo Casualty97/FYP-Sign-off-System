@@ -9,6 +9,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceVerdict.js'), 'utf8');
+// the page loads the one table of parts and steps before these scripts (admin.html)
+globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const mv = vm.runInThisContext(`${SCRIPT}\nmaintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
 
 const NOW = Date.parse('2026-12-05T06:00:00Z');
@@ -190,11 +192,50 @@ test('the boxes: steps from the run, the rest from System Health, database users
     assert.match(bad.database.title, /ECONNREFUSED/);
     const empty3 = mv.nodes(overview({ state: 'warn', steps: withStep('questions', { state: 'warn', summary: 'The feedback form has no questions' }) }), health);
     assert.deepEqual([empty3.database.s, empty3.database.line], ['warn', 'No questions']);
+    // failed questions while step 2 passed: the function failed, the database is not shown down
+    const q = mv.nodes(overview({ state: 'down', steps: withStep('questions', { state: 'down', summary: 'The questions route answered 500' }) }), health);
+    assert.deepEqual([q.database.s, q.database.line], ['warn', 'Not loading']);
+    assert.match(q.database.title, /^Step 3 failed: The questions route answered 500\. The database answered its own check \(step 2\)/);
+    assert.equal(q.admin.s, 'ok', 'step 1 passed, so the Admin server box stays as its own check says');
+    assert.deepEqual([q.tree.s, q.archive.s, q.pledge.s], ['idle', 'idle', 'idle'], 'nothing that needs the database is expected down');
+    // both failed: the database's own check wins and the box is red
+    const both = withStep('db', { state: 'down', ms: null, summary: 'The database did not answer: ECONNREFUSED' }).map((s) => (s.key === 'questions' ? Object.assign(s, { state: 'down', summary: 'x' }) : s));
+    assert.equal(mv.nodes(overview({ state: 'down', steps: both }), health).database.s, 'fail');
     assert.equal(bad.admin.line, '1 fault open');
     assert.deepEqual([bad.tree.s, bad.archive.s, bad.pledge.s], ['warn', 'warn', 'warn']);
     // nothing loaded yet: every box neutral, none green
     const empty = mv.nodes(null, null);
     assert.ok(Object.values(empty).every((x) => x.s === 'idle'), JSON.stringify(empty));
+});
+
+test('the boxes no check watches are expected from what they need, else not watched, and never green', () => {
+    const dbDown = withStep('db', { state: 'down', ms: null, summary: 'The database did not answer' });
+    const kiosk = (status) => [{ key: 'kiosk', status, summary: 'x' }];
+    // the database down: all three expected, each saying it was not seen
+    const bad = mv.nodes(overview({ state: 'down', steps: dbDown }), kiosk('ok'));
+    assert.deepEqual([bad.tree.k, bad.tree.line], ['expected', 'Leaves cannot load']);
+    assert.equal(bad.tree.title, 'Expected, not seen: no check watches the tree wall itself, and the database it needs is down.');
+    assert.deepEqual([bad.archive.k, bad.archive.line, bad.pledge.line], ['expected', 'Cannot open', 'Pledges cannot load']);
+    // the kiosk server down: the tree and the pledgeboard need it, the archive does not
+    const kd = mv.nodes(overview(), kiosk('down'));
+    assert.deepEqual([kd.tree.s, kd.tree.k, kd.pledge.k, kd.archive.k], ['warn', 'expected', 'expected', 'unknown']);
+    assert.match(kd.tree.title, /the kiosk server it needs is down\.$/);
+    // both down: both named, nearest first
+    const both = mv.nodes(overview({ state: 'down', steps: dbDown }), kiosk('down'));
+    assert.match(both.tree.title, /the kiosk server and the database it needs are down\.$/);
+    // everything it needs seen working still is not proof: idle, never ok
+    const fine = mv.nodes(overview(), kiosk('ok'));
+    assert.deepEqual([fine.tree.s, fine.tree.k, fine.tree.line], ['idle', 'unknown', 'Not watched']);
+    assert.equal(fine.tree.title, 'It shows the leaves. No check watches it. What it needs, the kiosk server and the database, are working, but that does not show the tree wall works.');
+    // a run too old to trust (state unknown) and a stale kiosk check count as not seen
+    const old = mv.nodes(Object.assign(overview({ state: 'unknown', steps: dbDown }), { kioskServer: { stale: true } }), kiosk('down'));
+    assert.deepEqual([old.tree.k, old.archive.k, old.pledge.k], ['unknown', 'unknown', 'unknown']);
+    assert.match(old.tree.title, /Nothing it needs was seen down/);
+    // an open "Kiosk server down" fault with no fresh running check still counts as down
+    const open = mv.nodes(Object.assign(overview(), { kioskDown: { id: 7 } }), null);
+    assert.deepEqual([open.tree.k, open.archive.k], ['expected', 'unknown']);
+    // but a fresh check that finds it running again wins over the open fault
+    assert.equal(mv.nodes(Object.assign(overview(), { kioskDown: { id: 7 } }), kiosk('ok')).tree.k, 'unknown');
 });
 
 test('the total and the caption', () => {
@@ -292,7 +333,8 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
 });
 
 // the kiosk server's own state as the status route sends it: the newest kiosk health check and whether the kiosk is open
-const withServer = (o, answers, open, more) => Object.assign(o, { kioskServer: { answers, open } }, more);
+// (its check ran 4 minutes ago, the visitor path check 2 minutes ago, so the band's time shows which one it names)
+const withServer = (o, answers, open, more) => Object.assign(o, { kioskServer: { answers, open, checkedAt: new Date(NOW - 4 * 60000).toISOString(), stale: false } }, more);
 const quiet = { id: 9, by: 'systemadmin', at: new Date(NOW - 600000).toISOString() };
 const openDown = { id: 7, since: new Date(NOW - 600000).toISOString() };
 
@@ -304,7 +346,7 @@ test('a kiosk server that does not answer is named even with no open incident: e
     // 2. open, the incident was marked as a false alarm, still down
     const r2 = mv.verdict(withServer(overview(), false, true, { kioskQuiet: quiet }), { now: NOW });
     assert.deepEqual([r2.s, r2.pill, r2.text, r2.dot], ['warn', 'Needs a look', 'The kiosk server is not answering.', 'Needs a look: kiosk server']);
-    assert.match(r2.sub, /^The tablets still work\. systemadmin marked it as a false alarm, so no incident opens\. Checked 2 min ago/);
+    assert.equal(r2.sub, 'The tablets still work. systemadmin marked it as a false alarm, so no incident opens. Checked 4 min ago.');
     assert.match(mv.verdict(withServer(overview(), false, true, { kioskQuiet: { id: 9, by: null, at: null } }), { now: NOW }).sub, /^The tablets still work\. It was marked as a false alarm, so no incident opens\./);
     // 3. open, no incident yet: the band says so, and names anomaly detection when it is off
     const r3 = mv.verdict(withServer(overview(), false, true), { now: NOW });
@@ -342,6 +384,24 @@ test('when the kiosk server answers nothing changes, and an old false alarm mark
     const old = mv.verdict(Object.assign(overview(), { kioskQuiet: quiet }), { now: NOW });
     assert.deepEqual([old.s, old.note], ['ok', undefined]);
     assert.doesNotMatch(old.sub, /still down/);
+});
+
+test('a kiosk server check too old to show the server now is said with its age, and never reads as a pass or a fault', () => {
+    const stale = (o, at) => Object.assign(o, { kioskServer: { answers: null, open: true, checkedAt: at, stale: true } });
+    const v = mv.verdict(stale(overview(), new Date(NOW - 25 * 60000).toISOString()), { now: NOW });
+    assert.deepEqual([v.s, v.pill], ['ok', 'All working'], 'the visitor path still passed, so the pill stays');
+    assert.match(v.sub, / The kiosk server was last checked 25 min ago, so its state now is not known\.$/);
+    const noTime = mv.verdict(stale(overview(), null), { now: NOW });
+    assert.match(noTime.sub, / The kiosk server has not been checked recently, so its state now is not known\.$/);
+    const closed = mv.verdict(stale(overview({ steps: closedSteps(null) }), new Date(NOW - 3 * 3600000).toISOString()), { now: NOW });
+    assert.equal(closed.s, 'meant');
+    assert.match(closed.sub, /The kiosk server was last checked at /);
+    // an open incident or a failed page says its own thing
+    assert.doesNotMatch(mv.verdict(stale(overview(), null), { now: NOW, kiosk: { id: 7 } }).sub, /not known/);
+    assert.equal(mv.verdict(stale(overview(), null), { now: NOW, failed: true }).s, 'off');
+    assert.doesNotMatch(mv.verdict(stale(overview(), null), { now: NOW, failed: true }).sub, /kiosk server/);
+    // a fresh check adds nothing
+    assert.doesNotMatch(mv.verdict(withServer(overview(), true, true), { now: NOW }).sub, /kiosk server/);
 });
 
 test('only a passed path says the tablets work, and a path fault or warning keeps its own words', () => {
@@ -391,7 +451,7 @@ test('one table says which box each step belongs to', () => {
 test('the incident panel sends each step to the same box as the table', () => {
     // the panel script binds itself to the page only when the page parts are there, so it loads here with none
     const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
-    const ctx = vm.createContext({ document: { getElementById: () => null } });
+    const ctx = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies });
     vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     const { miPartOf } = vm.runInContext(`${read('maintenanceIncidents.js')}\n({ miPartOf });`, ctx, { filename: 'maintenanceIncidents.js' });
     assert.equal(miPartOf({ detector: 'path', kind: 'fault', subject: 'start' }), 'admin');
@@ -400,6 +460,28 @@ test('the incident panel sends each step to the same box as the table', () => {
     assert.equal(miPartOf({ detector: 'services', kind: 'down', subject: 'email' }), 'email');
     assert.equal(miPartOf({ detector: 'services', kind: 'down', subject: 'kiosk' }), 'kiosk');
     assert.equal(miPartOf({ detector: 'services', kind: 'restarted', subject: 'server' }), 'admin');
+});
+
+test('an open questions incident sits at the Database box but never shows the database down', () => {
+    const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+    // incidentText comes from incidents.js, which the page loads first
+    const ctx = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, incidentText: String });
+    vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
+    const { miPartOf, miPartDown, mtIncidentTones } = vm.runInContext(`${read('maintenanceIncidents.js')}\n({ miPartOf, miPartDown, mtIncidentTones });`, ctx, { filename: 'maintenanceIncidents.js' });
+    const questions = { detector: 'path', kind: 'fault', subject: 'questions', severity: 'critical', title: 'Feedback questions not loading' };
+    const db = { detector: 'path', kind: 'fault', subject: 'db', severity: 'critical', title: 'Feedback cannot be saved' };
+    assert.equal(miPartOf(questions), 'database');
+    assert.equal(miPartDown(questions), null);
+    assert.equal(miPartDown({ detector: 'path', kind: 'fault', subject: 'save' }), null);
+    assert.equal(miPartDown(db), 'database');
+    assert.equal(miPartDown({ detector: 'services', kind: 'down', subject: 'database' }), 'database');
+    // the step passes again while the incident is still open: amber, not red
+    const nodes = { database: { s: 'ok', line: 'Running', title: '' } };
+    mtIncidentTones(nodes, [questions]);
+    assert.deepEqual([nodes.database.s, nodes.database.line], ['warn', 'Fault open']);
+    const real = { database: { s: 'ok', line: 'Running', title: '' } };
+    mtIncidentTones(real, [db]);
+    assert.equal(real.database.s, 'fail');
 });
 
 test('a failed step 1 turns the Admin server box red and leaves the Kiosk server box as its own check says', () => {
@@ -469,7 +551,7 @@ test('after a kiosk fix: the words name what was checked and the level of 5 it r
 
 test('the incident file names the level the checks after a fix reached, in its header line and under "How it ended"', () => {
     const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
-    const ctx = vm.createContext({ document: { getElementById: () => null } });
+    const ctx = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies });
     vm.runInContext(`${SCRIPT}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     // the page's own escaper, from analysis.js
     const escaper = read('analysis.js').match(/function escapeHtml\(text\) \{[^}]*\}/)[0];

@@ -92,7 +92,8 @@ test('test incidents never teach the advisor or tune a detector, but the advisor
 
     let asked = 0;
     const cpu = await engine.openTest('a', 'cpu');
-    const advisor = createAdvisor({ store, settings: () => settings.DEFAULTS, now: () => clock.t, ask: async () => { asked++; return { summary: 'Busy PC', causes: [{ cause: 'Another programme', likelihood: 'high' }], action: 'close-heavy-apps', why: 'x' }; } });
+    // the adviser is off by default, so it is switched on here as a supervisor would
+    const advisor = createAdvisor({ store, settings: () => ({ ...settings.DEFAULTS, advisor: { ...settings.DEFAULTS.advisor, enabled: true } }), aiAllOn: () => true, now: () => clock.t, ask: async () => { asked++; return { summary: 'Busy PC', causes: [{ cause: 'Another programme', likelihood: 'high' }], action: 'close-heavy-apps', why: 'x' }; } });
     assert.equal(await advisor.sweep(), 1);
     // it answers in the background: wait until its queue is empty
     for (let i = 0; i < 100 && (advisor.getStatus().busy !== null || advisor.getStatus().queued); i++) await new Promise((resolve) => setImmediate(resolve));

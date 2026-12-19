@@ -23,6 +23,11 @@ const maintenancePlayback = (() => {
     const RANK = { ok: 0, warn: 1, down: 2 };
     // the server PC is sampled every 15 s to 10 minutes (the Hardware page setting), so a reading counts for 11 minutes
     const LOAD_FOR_MS = 11 * MIN;
+    // the incident stops: 5 minutes before it opened and after it closed, landing on a snapshot at most 15 minutes from
+    // that aim, from the 8 days of snapshots the server keeps (playback.js MAX_AGE_MS, snapshots.js KEEP_DAYS)
+    const STOP_LEAD_MS = 5 * MIN;
+    const STOP_NEAR_MS = 15 * MIN;
+    const KEEP_MS = 8 * 24 * 60 * MIN;
 
     const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
     const list = (v) => (Array.isArray(v) ? v : []);
@@ -48,10 +53,17 @@ const maintenancePlayback = (() => {
     }
 
     // an incident counts at t when it had opened and not yet closed. A false alarm only counts as one from the moment it
-    // was marked, so a later answer never changes how an earlier moment looked
-    function openAt(inc, t) {
-        const opened = num(inc.openedAt), closed = num(inc.closedAt);
-        return Number.isFinite(opened) && opened <= t && !(Number.isFinite(closed) && closed <= t);
+    // was marked, so a later answer never changes how an earlier moment looked.
+    // episodeAt gives the stretch it was open in at t, as { from, to } (to is null while it is still open), or null. A
+    // reopened incident has one stretch for each time it was open (spans, from its events), so the hours between a
+    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used
+    function episodeAt(inc, t) {
+        const spans = Array.isArray(inc.spans) && inc.spans.length ? inc.spans : [[inc.openedAt, inc.closedAt]];
+        for (const s of spans) {
+            const from = num(s && s[0]), to = num(s && s[1]);
+            if (Number.isFinite(from) && from <= t && !(Number.isFinite(to) && to <= t)) return { from, to: Number.isFinite(to) ? to : null };
+        }
+        return null;
     }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
@@ -69,7 +81,13 @@ const maintenancePlayback = (() => {
             else missing.push(key);
         });
         const walk = latest(list(d.walks).filter(Boolean), t, WALK_FOR_MS);
-        const open = list(d.incidents).filter((inc) => inc && openAt(inc, t));
+        // each open incident as it was in that stretch: openedAt and closedAt are the stretch's own times, so "since"
+        // and the three stops follow the time it was open then, not its first opening
+        const open = [];
+        list(d.incidents).forEach((inc) => {
+            const ep = inc && episodeAt(inc, t);
+            if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }));
+        });
         // the same rules as the live faults (runner.js faults()): path incidents, one for each step
         const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault')
             .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
@@ -142,6 +160,55 @@ const maintenancePlayback = (() => {
             if (!best || rank > best.rank || (rank === best.rank && t < best.t)) best = { t, rank };
         });
         return best ? best.t : null;
+    }
+
+    // The three fixed stops of an incident, to compare the time before, during and after it: 5 minutes before it
+    // opened, its worst saved moment while it was open, and 5 minutes after it closed. Each one lands on a saved
+    // snapshot on its own side of the incident, at most STOP_NEAR_MS from the time it aims at, so a gap in the saving
+    // never moves "before" into the incident. state says why a stop has no moment: 'not-saved' (no snapshot near it),
+    // 'too-old' (older than the 8 days kept), 'open' (the incident has not closed, for the after stop), 'not-yet'
+    // (5 minutes after the close has not come yet) or 'elsewhere' (outside the stretch loaded, so the page loads the
+    // stretch around want first).
+    function incidentStops(data, inc, now) {
+        const d = data || {}, opened = num(inc && inc.openedAt), closed = num(inc && inc.closedAt);
+        const snaps = list(d.snaps).map((s) => num(s && s.t)).filter(Number.isFinite).sort((a, b) => a - b);
+        const from = num(d.from), to = num(d.to);
+        const stop = (key, want, pick) => {
+            if (!Number.isFinite(want)) return { key, want: null, t: null, state: 'not-saved' };
+            if (want < now - KEEP_MS) return { key, want, t: null, state: 'too-old' };
+            if (want > now) return { key, want, t: null, state: 'not-yet' };
+            if (!(want >= from && want <= to)) return { key, want, t: null, state: 'elsewhere' };
+            const t = pick();
+            return { key, want, t: Number.isFinite(t) ? t : null, state: Number.isFinite(t) ? 'saved' : 'not-saved' };
+        };
+        const before = opened - STOP_LEAD_MS;
+        // the last snapshot at or before the aim, never a later one
+        const out = [stop('before', before, () => snaps.filter((t) => t <= before && t >= before - STOP_NEAR_MS).pop())];
+        // the worst saved check or walk while it was open (up to the end of the loaded stretch while it is still open),
+        // then the snapshot of that round, still inside the incident
+        const end = Number.isFinite(closed) ? closed : to;
+        const peak = Number.isFinite(opened) && Number.isFinite(from) ? worst(d, Math.max(opened, from), end) : null;
+        if (Number.isFinite(peak)) {
+            out.push(stop('worst', peak, () => {
+                let best = null;
+                for (const t of snaps) {
+                    if (t >= opened && t <= end && Math.abs(t - peak) <= STOP_NEAR_MS && (best === null || Math.abs(t - peak) < Math.abs(best - peak))) best = t;
+                }
+                return best;
+            }));
+        } else {
+            const gone = Number.isFinite(opened) && (Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
+            // an incident wholly outside the loaded stretch is looked for in the stretch around its opening
+            const away = !gone && Number.isFinite(opened) && (opened > to || end < from);
+            out.push({ key: 'worst', want: away ? opened : null, t: null, state: gone ? 'too-old' : away ? 'elsewhere' : 'not-saved' });
+        }
+        if (!Number.isFinite(closed)) out.push({ key: 'after', want: null, t: null, state: 'open' });
+        else {
+            const after = closed + STOP_LEAD_MS;
+            // the first snapshot at or after the aim, never one inside the incident
+            out.push(stop('after', after, () => snaps.find((t) => t >= after && t <= after + STOP_NEAR_MS)));
+        }
+        return out;
     }
 
     // The twin model at t: the map's boxes from maintenanceVerdict.nodes with t as now, coloured by the incidents open
@@ -228,6 +295,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, model, journeysAt, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, journeysAt, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>

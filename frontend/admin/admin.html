@@ -4120,6 +4120,7 @@
                             <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
                             <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
                             <section class="mt-card mt-time" id="mt-time" aria-label="Timeline of the past 7 days"></section>
+                            <section class="mt-card mt-rel is-shut" id="mt-rel" aria-labelledby="mt-rel-title"></section>
                         </div>
                         <aside class="mt-side" id="mt-side">
                             <div class="mt-ahead" id="mt-ahead" hidden></div>
@@ -4581,7 +4582,7 @@
                             <div class="inc-drawer-body" id="hardware-drawer-body">
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Forecast sampling</div>
-                                    <div class="hw-drawer-text">The graphs and the forecast are built from these samples. A forecast is dependable for about as far ahead as the samples go back. Forecasts more than 2 days ahead also use the daily summaries, which are kept for good.</div>
+                                    <div class="hw-drawer-text">The graphs and the forecast are built from these samples. A forecast needs samples going back at least as far as it looks ahead, and a CPU, memory or GPU forecast line is only drawn once it has beaten simple guesses when replayed on these samples. Forecasts more than 2 days ahead also use the daily summaries, which are kept for good.</div>
                                     <div class="hw-drawer-fields">
                                         <div class="ui-field">
                                             <label class="ui-label" for="hardware-interval">Sample every</label>
@@ -5609,6 +5610,7 @@
     <script src="/admin/js/health.js"></script>
     <!-- <Jun Kai start> -->
     <script src="/admin/js/incidents.js"></script>
+    <script src="/admin/js/maintenanceDependencies.js"></script>
     <script src="/admin/js/maintenanceVerdict.js"></script>
     <script src="/admin/js/maintenanceTwinPlan.js"></script>
     <script src="/admin/js/maintenancePlayback.js"></script>
@@ -5618,6 +5620,7 @@
     <script src="/admin/js/maintenanceImpact.js"></script>
     <script src="/admin/js/maintenanceIncidents.js"></script>
     <script src="/admin/js/maintenanceTimeline.js"></script>
+    <script src="/admin/js/maintenanceReliability.js"></script>
     <script src="/admin/js/maintenanceSubmissions.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->
     <script src="/admin/js/hardware.js"></script>

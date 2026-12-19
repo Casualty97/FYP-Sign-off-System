@@ -88,6 +88,17 @@ make those unreadable. After the migrations, install and update also encrypt the
 before migration 010 (`database/encrypt-lostfound-contacts.js --apply`, safe to run twice; the update backup comes first). Keep a copy of
 `backend\.env` somewhere safe: an archive can only be opened with the key that wrote it.
 
+Both servers check the key when they start (`backend/core/keyCheck.js`). They only warn and then start as before,
+because a test copy or CI runs without a key on purpose. The terminal shows a line when `ENCRYPTION_KEY` is empty (the
+public development key is in use), when it does not start with 64 hex characters (only those 64 are used), when a key
+rotation stopped half way (`npm run db:rotate-key`), and when `DB_PASSWORD` is empty, so the built-in database password from
+`backend/core/db.js` is in use. About 15 seconds later each server tries the key on the 20 newest stored visitor emails
+and warns when some or none of them open, which is what a changed key looks like. No stored email, or no answer from the
+database, gives no line at all: it is not counted as proof that the key fits. The same key lines, without the database
+password line, are shown under the MySQL database card on the System Health page; the email sample there is taken again at most
+every 10 minutes. The card's status stays the database's own, because the incident engine and the reliability numbers
+read it as "the database answers".
+
 ## Notes
 
 - On a fresh copy (`npm ci` not run yet) `-Check` says the packages are missing and leaves the database for later, and a

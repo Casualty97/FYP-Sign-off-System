@@ -62,28 +62,63 @@ async function longRows(secondsBack, bucketSeconds) {
     return dailyStore.mergeBuckets(summaries, await bucketedRows(secondsBack, bucketSeconds, next || '1970-01-01'));
 }
 
-async function stepForecast(horizonHours) {
+// <Jun Kai start> The replay check of the CPU, memory and GPU forecast (17 Dec 2026, forecast.replayCheck) and what past
+// days showed at the time the forecast ends (forecast.pastRange). It reads every kept 10-minute average, so like the long
+// forecast its answer is kept for LONG_CACHE_MS.
+const REPLAY_PARTS = ['cpu', 'memory', 'gpu'];
+let replayCache = { key: null, at: 0, value: null };
+
+async function replayChecks(current, horizonHours) {
+    const key = [horizonHours, current.retentionDays].join('|');
+    if (replayCache.key === key && Date.now() - replayCache.at < LONG_CACHE_MS) return replayCache.value;
+    const bucketMs = FORECAST_BUCKET_SECONDS * 1000;
+    const buckets = await bucketedRows(current.retentionDays * 86400, FORECAST_BUCKET_SECONDS);
+    const steps = Math.round((horizonHours * 3600) / FORECAST_BUCKET_SECONDS);
+    const windowMs = Math.max(24, 2 * horizonHours) * 3600000;
+    const value = {};
+    for (const part of REPLAY_PARTS) {
+        value[part] = { ...forecast.replayCheck(buckets, part, steps, { bucketMs, windowMs }), usual: forecast.pastRange(buckets, part, Date.now() + horizonHours * 3600000) };
+    }
+    replayCache = { key, at: Date.now(), value };
+    return value;
+}
+// <Jun Kai end>
+
+async function stepForecast(current) {
+    const horizonHours = current.forecastHours;
     const steps = Math.round((horizonHours * 3600) / FORECAST_BUCKET_SECONDS);
     const windowSeconds = Math.max(24 * 3600, 2 * horizonHours * 3600);
     const buckets = await bucketedRows(windowSeconds, FORECAST_BUCKET_SECONDS);
     // only the unbroken run of buckets up to the latest one: a gap (the PC was hibernated) is not a step
-    let cut = buckets.length - 1;
-    while (cut > 0 && buckets[cut].t - buckets[cut - 1].t <= FORECAST_BUCKET_SECONDS * 1500) cut--;
-    const history = buckets.slice(Math.max(0, cut));
+    const history = forecast.unbrokenRun(buckets, FORECAST_BUCKET_SECONDS * 1000); // <Jun Kai/> shared with the replay check
     const lastT = history.length ? history[history.length - 1].t : null;
     const stamp = (series) => series && { ...series, points: series.points.map((p, i) => ({ t: lastT + (i + 1) * FORECAST_BUCKET_SECONDS * 1000, ...p })) };
     const diskPoints = (await hourlyDisk()).points;
     const diskTotal = diskPoints.length ? history.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
+    // <Jun Kai start>
+    const replay = await replayChecks(current, horizonHours);
+    const part = (key) => forecast.keepIfChecked(stamp(forecast.holtForecast(history.map((p) => p[key]), steps)), replay[key]);
     return {
-        method: `Holt damped trend (double exponential smoothing) over the unbroken run of 10-minute averages in the last ${Math.round(windowSeconds / 3600)} hours: a trend is trusted for about as long as it has been seen, at most 6 hours, and never carries the value further than the readings moved; disk: straight-line fit over the last 30 days. Statistics only, no AI.`,
+        method: `Holt damped trend (double exponential smoothing) over the unbroken run of 10-minute averages in the last ${Math.round(windowSeconds / 3600)} hours: a trend is trusted for about as long as it has been seen, at most 6 hours, and never carries the value further than the readings moved. A dashed line is only drawn for a part whose forecast, made again from at least ${forecast.CHECK_MIN_STARTS} earlier starting points on this PC's samples, came closer than both the last reading held flat and the same time on earlier days. Disk: straight-line fit over the last 30 days. Statistics only, no AI.`,
         basis: 'steps',
         windowHours: Math.round(windowSeconds / 3600),
         stepSeconds: FORECAST_BUCKET_SECONDS,
         basedOnPoints: history.length,
-        cpu: stamp(forecast.holtForecast(history.map((p) => p.cpu), steps)),
-        memory: stamp(forecast.holtForecast(history.map((p) => p.memory), steps)),
-        gpu: stamp(forecast.holtForecast(history.map((p) => p.gpu), steps)),
-        disk: forecast.diskForecast(diskPoints, diskTotal)
+        cpu: part('cpu'),
+        memory: part('memory'),
+        gpu: part('gpu'),
+        replay,
+        ...diskPart(diskPoints, diskTotal)
+    };
+    // <Jun Kai end>
+}
+
+// the disk full date only once the readings span DISK_READY_DAYS; until then diskWait says how far along they are
+function diskPart(points, totalGb) {
+    const fit = forecast.diskForecast(points, totalGb);
+    return {
+        disk: forecast.diskReady(fit) ? fit : null,
+        diskWait: { readyDays: forecast.DISK_READY_DAYS, recordedDays: fit ? fit.spanDays : 0 }
     };
 }
 
@@ -96,21 +131,25 @@ async function dailyForecast(current) {
     const windowDays = Math.max(30, 2 * days);
     const enough = Math.ceil(3600 / current.intervalSeconds);
     const daily = (await longRows(windowDays * 86400, 86400)).filter((p) => p.n >= enough);
-    const from = Date.now();
-    const stamp = (series) => series && { ...series, points: series.points.map((p) => ({ t: from + p.day * 86400000, value: p.value, low: p.low, high: p.high })) };
     const diskPoints = daily.filter((p) => p.diskUsedGb !== null).map((p) => ({ t: p.t, v: p.diskUsedGb }));
     const diskTotal = diskPoints.length ? daily.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
+    // <Jun Kai start> CPU, memory and GPU this far ahead cannot be replayed against enough past stretches (48 of them
+    // would need months of history), so they get no forecast line, only the spread of the daily averages (17 Dec 2026)
+    const replay = {};
+    for (const part of REPLAY_PARTS) replay[part] = { verdict: 'unchecked', daily: true, starts: 0, needed: forecast.CHECK_MIN_STARTS, errors: null, band: null, usual: forecast.pastDailyRange(daily.map((p) => p[part])) };
     const value = {
-        method: `Daily averages of the last ${windowDays} days (${daily.length} with samples) continued with Holt's damped trend. This far ahead CPU, memory and GPU show their usual level and range, not a prediction for one day; disk: straight-line fit over the same days. Statistics only, no AI.`,
+        method: `CPU, memory and GPU this far ahead: no forecast line, only the daily averages of the last ${windowDays} days (${daily.length} with samples). Disk: straight-line fit over the same days. Statistics only, no AI.`,
         basis: 'daily',
         windowHours: windowDays * 24,
         stepSeconds: 86400,
         basedOnPoints: daily.length,
-        cpu: stamp(forecast.dailyForecast(daily.map((p) => p.cpu), days)),
-        memory: stamp(forecast.dailyForecast(daily.map((p) => p.memory), days)),
-        gpu: stamp(forecast.dailyForecast(daily.map((p) => p.gpu), days)),
-        disk: forecast.diskForecast(diskPoints, diskTotal)
+        cpu: null,
+        memory: null,
+        gpu: null,
+        replay,
+        ...diskPart(diskPoints, diskTotal)
     };
+    // <Jun Kai end>
     longCache = { key, at: Date.now(), value };
     return value;
 }
@@ -127,8 +166,9 @@ async function sampleHistory() {
     return { oldest, hours: hoursSince(oldest), longOldest, longHours: hoursSince(longOldest) };
 }
 
-// The horizon check plus the dates the page shows: the oldest sample and when the forecast becomes dependable
-// A forecast more than 2 days ahead reads the daily summaries, which are never deleted: only waiting makes it dependable
+// The horizon check plus the dates the page shows: the oldest sample and when the history reaches as far back as the
+// forecast looks ahead. A forecast more than 2 days ahead reads the daily summaries, which are never deleted, so only
+// waiting gets it there.
 function describeCheck(current, history) {
     const long = forecast.usesDailyAverages(current.forecastHours);
     const oldest = long ? history.longOldest : history.oldest;
@@ -137,7 +177,7 @@ function describeCheck(current, history) {
     return {
         ...check,
         oldestAt: oldest === null ? null : new Date(oldest).toISOString(),
-        dependableAt: check.reason === 'history' ? new Date(start + current.forecastHours * 3600000).toISOString() : null
+        reachesAt: check.reason === 'history' ? new Date(start + current.forecastHours * 3600000).toISOString() : null
     };
 }
 
@@ -153,7 +193,7 @@ function readHorizon(value, saved) {
 // <Jun Kai end>
 
 async function buildForecast(current) {
-    const body = forecast.usesDailyAverages(current.forecastHours) ? await dailyForecast(current) : await stepForecast(current.forecastHours);
+    const body = forecast.usesDailyAverages(current.forecastHours) ? await dailyForecast(current) : await stepForecast(current);
     return { ...body, horizonHours: current.forecastHours, check: describeCheck(current, await sampleHistory()) };
 }
 

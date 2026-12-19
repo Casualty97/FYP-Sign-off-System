@@ -65,8 +65,10 @@ function miSet(el, html) {
     if (!el || mi.html.get(el) === html) return false;
     const active = document.activeElement;
     const held = active && el.contains(active) && active.dataset ? active.dataset.act : null;
+    const opened = el.querySelector('details.mt-proc[open]') !== null;
     mi.html.set(el, html);
     el.innerHTML = html;
+    if (opened) el.querySelectorAll('details.mt-proc').forEach((d) => { d.open = true; });
     if (held) {
         const again = el.querySelector('[data-act="' + held + '"]');
         if (again) again.focus();
@@ -87,8 +89,9 @@ function miRowOf(data) {
     const advice = last('advice'), fix = last('fix'), done = last('fix-done'), verified = last('fix-verified');
     const fixed = (fix && fix.detail) || {}, ended = (done && done.detail) || {};
     const status = data.fix ? data.fix.status || {} : null;
-    // the checks after a fix count only when they came after its last run
-    const checked = done && verified && Date.parse(verified.at) >= Date.parse(done.at) ? miCheckOf(verified) : null;
+    // the checks after a fix count only when they came after its last run, and (when both carry one) for the same attempt
+    const run = ended.attempt, checkedRun = verified && verified.detail ? verified.detail.attempt : null;
+    const checked = done && verified && Date.parse(verified.at) >= Date.parse(done.at) && !(run && checkedRun && run !== checkedRun) ? miCheckOf(verified) : null;
     return Object.assign({}, data.incident, {
         advice: advice ? Object.assign({ at: advice.at }, advice.detail) : null,
         adviceBusy: false,
@@ -151,6 +154,12 @@ function miPartOf(inc) {
     if (inc.detector === 'logs') return 'admin';
     return null;
 }
+// the part an incident shows is down, or null. A fault of a step that tries one function (the questions, saving a sign
+// off) sits at its box but does not show the whole part is down (own in maintenanceDependencies.STEPS)
+function miPartDown(inc) {
+    const step = miStepOf(inc), info = step ? maintenanceDependencies.stepOf(step) : null;
+    return info && info.own === false ? null : miPartOf(inc);
+}
 
 function miFixName(data) {
     const events = data && Array.isArray(data.events) ? data.events : [];
@@ -174,7 +183,8 @@ function miFix(inc, data) {
         return {
             label: full.label, state: st.state || 'offer', by: st.by || null, automatic: !!st.automatic, at: st.at || null,
             message: st.message || '', test: !!(full.test || st.test), dryRun: !!st.dryRun, last: st.last || null, check: st.check || null,
-            mode: full.mode, delay: full.delayMinutes || 5, automation: full.automation, minutes: full.confirmMinutes || 15
+            mode: full.mode, delay: full.delayMinutes || 5, automation: full.automation, minutes: full.confirmMinutes || 15,
+            procedure: full.procedure || null, limits: full.limits || null
         };
     }
     if (inc.fix) {
@@ -343,6 +353,22 @@ function miFlagHtml(inc) {
     return '<div class="mt-flag"><span><b>Flagged:</b> ' + miT(miFlag(inc)) + '</span>' + again + '</div>';
 }
 
+// Another open incident on a part this incident's part cannot work without (the required lines of the one table,
+// maintenanceDependencies.providers). Only a hint to look there first: both stay open and keep their own tone
+const miReal = (i) => !!i && !i.test && i.detector !== 'test' && i.verdict !== 'false-alarm';
+function miLinkedHtml(inc) {
+    if (miDone(inc) || !miReal(inc)) return '';
+    const part = miPartOf(inc);
+    if (!part) return '';
+    const needs = maintenanceDependencies.providers(part);
+    const linked = miOpen().filter((i) => i !== inc && miReal(i) && needs.includes(miPartDown(i)));
+    if (!linked.length) return '';
+    const name = (p) => maintenanceDependencies.PARTS[p].name.toLowerCase();
+    return '<p class="mt-soft"><b>May be caused by:</b> ' + linked.map((i) => '<button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(i.id) + '">' +
+        miT(miNoStop(i.title || 'Incident #' + i.id)) + '</button>').join(', ') + '. The ' + miEsc(name(part)) + ' cannot work without the ' +
+        miEsc(needs.filter((p) => linked.some((i) => miPartDown(i) === p)).map(name).join(' or the ')) + ', so look there first. This closes no incident.</p>';
+}
+
 function miCauseHtml(cause) {
     const low = cause.likelihood === 'low';
     return '<div class="mt-cause"><span class="mt-likely' + (low ? ' is-low' : '') + '">' + (INCIDENT_LIKELY[cause.likelihood] || 'Possible') + '</span><span>' + miT(cause.cause) + '</span></div>';
@@ -359,12 +385,15 @@ function miAdviserHtml(inc) {
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
     else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('');
     else if (advice) inner = '<div class="mt-none"><b>No likely cause found</b><span>' + (advice.summary ? miT(advice.summary) : 'Nothing in the readings or the earlier incidents explains this.') + '</span></div>';
-    else if (!on) inner = '<p class="mt-soft">The AI adviser is switched off in Detection settings.</p>';
-    else if (done) inner = '<p class="mt-soft">The AI adviser was not asked about this one.</p>';
+    else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
+    // AI off: the built in rules still answer
+    else if (!on) inner = '<p class="mt-soft">AI is switched off, so the built in rules give the advice.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
     else inner = '<p class="mt-soft">The AI adviser has not looked at this one yet.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
-    const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">Ask again</button>' : '';
-    const from = advice ? (advice.source === 'llm' ? 'From the local AI' + (advice.model ? ' (' + advice.model + ')' : '') : 'From the built in rules') + ', ' + miClock(advice.at) : '';
-    return '<div class="mt-adv"><div class="mt-adv-head"' + (from ? ' title="' + miEsc(from) + '"' : '') + '>' + uiIcon('brain', 14) + '<b>AI adviser</b>' + again + '</div>' + inner + '</div>';
+    const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">' + (advice.source === 'llm' ? 'Ask again' : 'Ask the AI adviser') + '</button>' : '';
+    // the box is titled by where its advice came from, not by the feature
+    const fromAi = advice ? advice.source === 'llm' : on;
+    const from = advice ? (fromAi ? 'From the local AI' + (advice.model ? ' (' + advice.model + ')' : '') : 'From the built in rules' + (advice.fallbackReason ? ' (' + advice.fallbackReason + ')' : '')) + ', ' + miClock(advice.at) : '';
+    return '<div class="mt-adv"><div class="mt-adv-head"' + (from ? ' title="' + miEsc(from) + '"' : '') + '>' + uiIcon(fromAi ? 'brain' : 'clipboard', 14) + '<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>' + again + '</div>' + inner + '</div>';
 }
 
 function miStepsOf(data, afterFail) {
@@ -389,7 +418,7 @@ function miFixHtml(inc, data) {
         const steps = miStepsOf(data, true);
         const again = admin && !done && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
         return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix did not work.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + (fix.message ? ' ' + miT(miSentence(fix.message)) : '') + '</p>' +
-            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
+            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + miProcedureHtml(fix) + '</div>';
     }
     const check = fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
     if (check && check.state === 'not-verified' && !done) {
@@ -397,7 +426,7 @@ function miFixHtml(inc, data) {
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
         const what = check.service ? 'The kiosk server answers, but the wall page or its data does not load from it.' : 'The kiosk server still does not answer.';
         return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '. ' + what + '</p>' +
-            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + '</div>';
+            (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + miProcedureHtml(fix) + '</div>';
     }
     if (check && check.state === 'checking') {
         return '<div class="mt-do">' + badge() + '<p>' + name + miEsc(' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.') + '</p><div class="mt-bar"><u></u></div></div>';
@@ -420,8 +449,9 @@ function miFixHtml(inc, data) {
         else say = admin ? 'Fixes need approval, so it waits for you.' : 'It waits for a System Admin to approve it.';
         if (fix.test) say += admin ? ' This is a test incident, so approving it starts nothing.' : ' This is a test incident, so nothing is started.';
         if (fix.last && fix.last.at) say += ' The run ' + miAt(fix.last.at) + ' did not bring it back.';
+        if (self && (fix.mode === 'auto' || fix.mode === 'delayed')) say = miSelfLimits(inc, fix, say);
         const approve = admin ? '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="approve">' + (fix.test ? 'Approve' : 'Approve and start') + '</button></div>' : '';
-        return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + '</div>';
+        return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + miProcedureHtml(fix) + '</div>';
     }
     if (done) {
         const end = miEnding(inc, data);
@@ -432,6 +462,35 @@ function miFixHtml(inc, data) {
     const off = data && data.fixKind;
     return '<div class="mt-do"><p>' + (off ? '<b>Fixes are switched off.</b> A System Admin can switch them on in Detection settings.' : '<b>No fix can run for this one.</b> A person has to do it.') + '</p></div>' +
         (steps ? '<div class="mt-next"><h5>What to try</h5>' + steps + '</div>' : '');
+}
+
+// The runs by itself on an incident with an automatic mode, from the server's fixLimits (fixes.js). The time is the
+// earliest one: the fixer also waits for its other rules (Operating Hours, another kiosk start), so it says "not before".
+function miSelfLimits(inc, fix, say) {
+    const lim = fix.limits;
+    if (!lim) return say;
+    if (inc.status === 'acknowledged') return 'It does not run by itself now, because the incident was acknowledged.';
+    if (lim.left === 0) return 'It ran by itself ' + lim.used + ' times and did not fix it, so it waits for a System Admin now.';
+    const tries = ' At most ' + lim.max + ' runs by itself on this incident: ' + lim.left + ' left.';
+    const next = miMs(lim.notBefore);
+    if (next === null || next <= Date.now()) return say + tries;
+    // a run by itself has to wait, so "within a minute" or "N minutes after it opened" would not be true now
+    const before = fix.last && fix.last.at ? ' The run ' + miAt(fix.last.at) + ' did not bring it back.' : '';
+    return 'If nobody approves it, it runs by itself not before ' + maintenanceVerdict.when(next, next) + '.' + before + tries;
+}
+
+// "How this fix works": the rules the fix runs under, from the server's fixProcedure (fixes.js). Folded, read only.
+function miProcedureHtml(fix) {
+    const p = fix && fix.procedure;
+    if (!p) return '';
+    const list = (items, tag) => '<' + tag + '>' + (items || []).map((t) => '<li>' + miEsc(t) + '</li>').join('') + '</' + tag + '>';
+    const row = (term, body) => '<dt>' + miEsc(term) + '</dt><dd>' + body + '</dd>';
+    return '<details class="mt-proc"><summary>How this fix works</summary><dl>' +
+        row('Runs on', miEsc(p.runsOn)) + row('Who can run it', miEsc(p.who)) +
+        row('Before an approval runs', list(p.byHand, 'ul')) + row('Before it runs by itself', list(p.byItself, 'ul')) +
+        row('Steps', list(p.steps, 'ol')) + row('Check after', miEsc(p.check)) + row('Time limit', miEsc(p.timeLimit)) +
+        row('Tries', miEsc(p.tries)) + row('Wait between tries', miEsc(p.wait)) + row('When it gives up', miEsc(p.givesUp)) +
+        row('Undo', miEsc(p.undo)) + '</dl></details>';
 }
 
 function miFalseHint(inc) {
@@ -485,7 +544,7 @@ function miFaultView(fault) {
     const step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     miText(P.sub, (step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path. ' : '') +
         (done ? 'Closed ' + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
-    miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + '</section>');
+    miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + '</section>');
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
@@ -498,16 +557,20 @@ function miPartView(fault) {
     const node = maintenanceVerdict.nodes(o, mt.health)[id] || { s: 'idle', line: '', title: '' };
     const flagged = node.s === 'fail' || node.s === 'warn';
     const about = N.about || (N.steps || []).map((k) => maintenanceVerdict.ABOUT[k]).filter(Boolean).join(' ');
-    fault.dataset.tone = node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : 'green';
+    // expected or unknown: no check watches this box, so the panel never says it works (k from maintenanceVerdict.nodes)
+    const unwatched = node.k === 'expected' || node.k === 'unknown';
+    fault.dataset.tone = node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : node.s === 'ok' ? 'green' : 'grey';
     fault.classList.remove('is-failed');
-    miSet(P.tag, '<i></i>' + (flagged ? 'Flagged' : 'Nothing flagged'));
+    miSet(P.tag, '<i></i>' + (node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not watched' : flagged ? 'Flagged' : 'Nothing flagged'));
     miText(P.title, N.name);
-    miText(P.sub, o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '');
+    miText(P.sub, !unwatched && o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '');
     const again = '<button type="button" class="mt-btn" data-act="again"' + (mt.checking ? ' disabled>Checking' : '>Check again') + '</button>';
     const said = [id === 'pc' ? 'disk' : miLower(String(node.line || '')), miLower(miNoStop(node.title))].filter(Boolean).join(', ');
-    const flag = flagged
-        ? '<span><b>Flagged:</b> ' + miEsc(said || 'its check needs a look') + '</span>'
-        : '<span><b>Nothing flagged.</b> ' + (id === 'pc' ? 'The disk is normal.' : 'It works as usual.') + '</span>';
+    const flag = unwatched
+        ? '<span><b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not watched.') + '</b> ' + miEsc(node.title) + '</span>'
+        : flagged
+            ? '<span><b>Flagged:</b> ' + miEsc(said || 'its check needs a look') + '</span>'
+            : '<span><b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'It works as usual.') : miEsc(node.line ? node.line + '.' : 'Not checked.')) + '</span>';
     const since = Date.now() - 7 * MI_DAY;
     const last = incidentsList.filter((i) => miDone(i) && miPartOf(i) === id && (miMs(i.resolved_at) || 0) >= since)
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
@@ -618,7 +681,7 @@ function miShowPart(node) {
     const open = miOpen();
     // the tree, the archive and the pledge board all need the database
     const needsDb = ['tree', 'archive', 'pledge'].includes(node);
-    const inc = open.find((i) => miPartOf(i) === node) || (needsDb ? open.find((i) => miPartOf(i) === 'database' && i.severity === 'critical') : null);
+    const inc = open.find((i) => miPartOf(i) === node) || (needsDb ? open.find((i) => miPartDown(i) === 'database' && i.severity === 'critical') : null);
     if (inc) { miShowFault(inc.id); return; }
     if (node === 'kiosk' && mi.policy.change && !mi.policy.change.kept) { miShowPolicy(); return; }
     mi.faultId = null;
@@ -679,7 +742,7 @@ function mtIncidentTones(nodes, list) {
     for (const inc of Array.isArray(list) ? list : miOpen()) {
         const part = miPartOf(inc), node = part && nodes[part];
         if (!node) continue;
-        const tone = inc.severity === 'critical' ? 'fail' : 'warn';
+        const tone = inc.severity === 'critical' && miPartDown(inc) ? 'fail' : 'warn';
         if (node.s === 'fail' || node.s === tone) continue;
         if (part !== 'pc' && (node.s === 'ok' || node.s === 'idle')) {
             node.line = 'Fault open';
@@ -960,14 +1023,16 @@ function mtFitFeed() {
 
 // ---- the incident file ----
 
-// again: read once more while the old file stays on screen (an open incident's receipt after the incident closed)
+// again: read once more while the old file stays on screen (an open incident's receipt after the incident closed).
+// A file whose history was left out while the database was slow (investigation 'skipped') is read again on the next open.
 async function miLoadFile(id, again) {
     const key = String(id), have = mi.files.get(key);
-    if (!again && have && (have.file || have.loading)) return;
+    if (!again && have && ((have.file && !have.retry) || have.loading)) return;
     if (!again) mi.files.set(key, { loading: true });
     try {
         const data = await incidentsFetch(`/api/admin/maintenance/incident-file/${encodeURIComponent(key)}`);
-        mi.files.set(key, { file: data.file || {}, again: Boolean(again) });
+        const file = data.file || {};
+        mi.files.set(key, { file, again: Boolean(again), retry: Boolean(file.investigation && file.investigation.state === 'skipped') });
     } catch (error) {
         if (!again) mi.files.set(key, { error: true });
     }
@@ -1009,7 +1074,7 @@ function miFileSteps(inc, data) {
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : 'Found it again']);
                 break;
             case 'advice':
-                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : '')]);
+                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : d.advisorOff ? ', because the AI adviser is switched off' : d.offDuring ? ', because AI was switched off while the model was answering' : '')]);
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';
@@ -1077,7 +1142,7 @@ function miFileReads(extra, data) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + '</section>';
+    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + '</section>';
 }
 
 // the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not now
@@ -1092,6 +1157,27 @@ function miFileProgrammes(data) {
     return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.</p>';
 }
 
+// under the readings: what the readings from inside the admin and kiosk servers say (serverDiagnosis.js on the server)
+const MI_SRV_TAG = { seen: 'Seen', 'not seen': 'Not seen', 'not seen in the readings kept': 'Not seen in the readings kept', 'not known': 'Not known' };
+function miFileServers(extra) {
+    const s = extra.file ? extra.file.servers : undefined;
+    if (extra.error || s === undefined) return '';
+    const wrap = (inner) => '<div class="mt-srv"><h5>Inside the admin and kiosk servers</h5>' + inner + '</div>';
+    if (s === null) return wrap('<p class="mt-soft">The readings from inside the servers could not be read.</p>');
+    if (s.test) return wrap('<p class="mt-soft">This is a test incident, so the real readings from inside the servers are not shown for it.</p>');
+    if (!s.used) return wrap('<p class="mt-soft">The readings from inside the servers are not used for this kind of incident.</p>');
+    const n = (k) => (s.readings && Number.isFinite(Number(s.readings[k])) ? Number(s.readings[k]) : 0);
+    const lead = (s.reopened && s.started ? 'It opened again at ' + miClock(s.started) + ', so these are the minutes around that latest start. ' : '') +
+        'From ' + miClock(s.from) + ' to ' + miClock(s.to) + ' the admin server kept ' + n('admin') + ' reading' + (n('admin') === 1 ? '' : 's') +
+        ' and the kiosk server ' + n('kiosk') + ' (one every 30 s).';
+    const lines = (list, cls) => (Array.isArray(list) ? list.map((t) => '<small class="' + cls + '">' + miEsc(t) + '</small>').join('') : '');
+    const items = (Array.isArray(s.causes) ? s.causes : []).map((c) => '<li data-v="' + miEsc(String(c.verdict).split(' ').join('-')) + '"><span class="mt-inv-here">' +
+        miEsc(MI_SRV_TAG[c.verdict] || c.verdict) + '</span>' + miEsc(c.title) + lines(c.for, 'mt-srv-for') + lines(c.against, 'mt-srv-against') + lines(c.unknown, 'mt-srv-unknown') + '</li>').join('');
+    const unknown = (Array.isArray(s.unknown) ? s.unknown : []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
+    return wrap('<p class="mt-soft">' + miEsc(lead) + '</p>' + unknown + (items ? '<ul class="mt-inv-list mt-srv-list">' + items + '</ul>' : '') +
+        '<p class="mt-soft mt-inv-note">Seen means the readings show it in these minutes. It does not prove it caused the incident.</p>');
+}
+
 // section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)
 const miImpactCtx = (inc) => ({ test: Boolean(inc.test || inc.detector === 'test'), short: incidentShort, clock: (ms) => miClock(new Date(ms).toISOString()) });
 function miFileImpact(extra, inc) {
@@ -1101,7 +1187,14 @@ function miFileImpact(extra, inc) {
     if (!extra.file) return wrap('<p class="mt-soft">Counting the sign offs.</p>');
     const r = maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
     if (!r) return '';
-    return wrap('<p><b>' + miEsc(r.lead) + '</b></p>' + r.lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') + r.soft.map((l) => '<p class="mt-soft">' + miEsc(l) + '</p>').join(''));
+    return wrap('<p><b>' + miEsc(r.lead) + '</b></p>' + r.lines.map((l) => '<p>' + miEsc(l) + '</p>').join('') + r.soft.map((l) => '<p class="mt-soft">' + miEsc(l) + '</p>').join('') + miFileTiming(extra.file.impact));
+}
+// the fixed table of where the sign offs spent their time, under what visitors met
+function miFileTiming(impact) {
+    const t = maintenanceImpact.timing(impact && impact.timing, miImpactCtx({}));
+    if (!t) return '';
+    const items = t.causes.map((c) => '<li data-v="' + miEsc(c.verdict) + '"><span class="mt-inv-here">' + miEsc(c.tag) + '</span>' + miEsc(c.claim) + '<small>' + miEsc(c.because) + '</small></li>').join('');
+    return '<h5>Where the sign offs spent their time</h5><p class="mt-soft">' + miEsc(t.lead) + '</p>' + (items ? '<ul class="mt-inv-list mt-time-list">' + items + '</ul>' : '');
 }
 
 // the level of proof the checks after a fix reached, under "How it ended"
@@ -1133,7 +1226,12 @@ function miFileHistory(extra, inc) {
     html += (r.notes || []).map((n) => '<p class="mt-soft">' + miEsc(n) + '</p>').join('');
     html += (r.findings || []).map((f) => '<div class="mt-inv-find" data-here="' + miEsc(f.here.replace(' ', '-')) + '"><p><b>' + miEsc(f.title) + '</b></p><p>' + miEsc(f.text) + '</p><p class="mt-soft">' + miEsc(f.halves) + '</p>' +
         '<p><span class="mt-inv-here">At this incident: ' + miEsc(f.here) + '</span> ' + miEsc(f.verdict) + '</p>' + (f.look ? '<p class="mt-soft">Where to look next: ' + miEsc(f.look) + '</p>' : '') + '</div>').join('');
+    if (r.preliminary && r.preliminary.length) {
+        html += '<h5>Seen, but not yet a pattern</h5>' + r.preliminary.map((f) => '<div class="mt-inv-find mt-inv-prelim"><p><b>' + miEsc(f.title) + '</b></p><p>' + miEsc(f.text) + '</p><p class="mt-soft">' + miEsc(f.halves) + '</p>' +
+            (f.missing ? '<p class="mt-soft">What would change this: ' + miEsc(f.missing) + '</p>' : '') + '</div>').join('');
+    }
     html += (r.context || []).map((c) => '<p>' + miEsc(c) + '</p>').join('');
+    html += (r.conflicting || []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
     html += (r.timeOnly || []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
     if (r.tested && r.tested.length) html += '<h5>What was checked</h5><ul class="mt-inv-list">' + r.tested.map((t) => '<li><span>' + miEsc(t.text) + '</span><small>' + miEsc(t.counts) + '</small></li>').join('') + '</ul>';
     if (r.measured && r.measured.length) html += '<h5>Measured around this incident</h5><ul class="mt-inv-list">' + r.measured.map((m) => '<li><span>' + line(m) + '</span></li>').join('') + '</ul>';

@@ -9,7 +9,7 @@ const auth = require('../../core/auth');
 const { logAudit } = require('../../core/audit');
 const settings = require('./settings');
 const engine = require('./engine');
-const { ACTIONS } = require('./advisor');
+const { ACTIONS, shownAdvice } = require('./advisor');
 const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
@@ -17,6 +17,7 @@ const fixes = require('./fixes');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
+const settingsReview = require('./settingsReview');
 
 const router = express.Router();
 const STATUSES = ['open', 'resolved', 'all'];
@@ -39,14 +40,32 @@ const confirmMs = (conf) => (Number(conf.healthEverySeconds) || 300) * 1000 + (N
 
 // The fix on offer for this incident and where it stands (fixes.fixStatus), or null: not on a resolved one and not while
 // fixes are switched off. An approval runs whatever KIOSK_AUTOMATION says (a test incident's fix is only recorded).
-// runs: its newest 'fix', 'fix-done' and 'fix-verified' events.
+// runs: its newest 'fix', 'fix-done', 'fix-verified' and 'reopened' events (a run from before the reopening does not count).
 function fixOn(incident, conf, runs = {}) {
     if (!incident || incident.status === 'resolved') return null;
     const fix = fixes.describeFix(incident, conf, engine.fixer);
     if (!fix || !fix.offered) return null;
-    const status = fixes.fixStatus({ running: fix.running, verifying: fix.verifying, lastFix: runs.fix || null, lastDone: runs.done || null, lastVerified: runs.verified || null, nowMs: Date.now(), confirmMs: confirmMs(conf) });
+    const status = fixes.fixStatus({ running: fix.running, verifying: fix.verifying, lastFix: runs.fix || null, lastDone: runs.done || null, lastVerified: runs.verified || null, nowMs: Date.now(), confirmMs: confirmMs(conf), sinceMs: runs.reopened ? Date.parse(runs.reopened.at) || 0 : 0 });
     return { ...fix, status, confirmMinutes: Math.round(confirmMs(conf) / 60000) };
 }
+
+// <Jun Kai start>
+// For the incident card: the rules the fix runs under (fixes.fixProcedure, plain text) and how far its runs by itself
+// are on this incident (fixes.fixLimits, from the whole timeline). Read only: the fixer checks its own rules.
+function fixRules(incident, fix, events, reopened) {
+    const gapMs = require('../serverControl/control').START_GAP_MS;
+    const { ROUNDS, GAP_MS } = require('./verifyFix');
+    const { REMIND_AFTER_MS } = require('./faultMail');
+    const procedure = fixes.fixProcedure(fix.key, {
+        delayMinutes: fix.delayMinutes, gapMinutes: Math.round(gapMs / 60000), confirmMinutes: fix.confirmMinutes,
+        rounds: ROUNDS, roundGapSeconds: Math.round(GAP_MS / 1000), remindMinutes: Math.round(REMIND_AFTER_MS / 60000)
+    });
+    const limits = fixes.fixLimits(incident, events, {
+        mode: fix.mode, automation: fix.automation, sinceMs: reopened ? Date.parse(reopened.at) || 0 : 0, delayMs: fix.delayMinutes * 60000, gapMs
+    });
+    return { procedure, limits };
+}
+// <Jun Kai end>
 
 // How a fix that ran turned out, for the list ("Fixed by an approved start"), or null
 function fixRun(fixEvent, doneEvent, verifiedEvent = null) {
@@ -86,18 +105,18 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
         // the newest advice and fix of each incident ride along, so the page sees them arrive (the incident row itself
         // does not change)
         const ids = incidents.map((i) => i.id);
-        const [advice, fixEvents, doneEvents, verifiedEvents] = await Promise.all(['advice', 'fix', 'fix-done', 'fix-verified'].map((type) => engine.store.latestEvents(ids, type)));
+        const [advice, fixEvents, doneEvents, verifiedEvents, reopenedEvents] = await Promise.all(['advice', 'fix', 'fix-done', 'fix-verified', 'reopened'].map((type) => engine.store.latestEvents(ids, type)));
         const conf = settings.read();
         res.json({
             success: true,
             incidents: incidents.map((i) => {
-                const fix = fixOn(i, conf, { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id] });
+                const fix = fixOn(i, conf, { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id] });
                 return {
                     ...i,
                     test: fixes.isTest(i),
                     fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
                     fixRun: fixRun(fixEvents[i.id], doneEvents[i.id], verifiedEvents[i.id]),
-                    advice: advice[i.id] ? { at: advice[i.id].at, ...advice[i.id].detail } : null,
+                    advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail) } : null, // <Jun Kai/> saved rule advice never says "high"
                     adviceBusy: engine.advisor.isBusy(i.id)
                 };
             })
@@ -112,11 +131,12 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
     try {
         const incident = await engine.store.get(id);
         if (!incident) return notFound(res);
-        const events = await engine.store.events(id);
+        const events = (await engine.store.events(id)).map((e) => (e.type === 'advice' ? { ...e, detail: shownAdvice(e.detail) } : e)); // <Jun Kai/>
         const conf = settings.read();
         const last = (type) => events.filter((e) => e.type === type).pop() || null;
         const lastAdvice = last('advice');
-        const fix = fixOn(incident, conf, { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified') });
+        const fix = fixOn(incident, conf, { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened') });
+        if (fix) Object.assign(fix, fixRules(incident, fix, events, last('reopened'))); // <Jun Kai/>
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
         res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident) }, events, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
@@ -165,8 +185,8 @@ router.post('/incidents/:id/advice', auth.requireAuth, async (req, res) => {
         const incident = await engine.store.get(id);
         if (!incident) return notFound(res);
         if (incident.status === 'resolved') return res.status(400).json({ success: false, error: 'This incident is resolved: there is nothing to advise on' });
+        // with AI off the built in rules answer, so the advisor never refuses here
         const result = engine.advisor.request(id, { force: true });
-        if (!result.queued && result.reason === 'off') return res.status(409).json({ success: false, error: 'The advisor is switched off in the settings' });
         if (!result.queued && result.reason === 'soon') return res.status(429).json({ success: false, error: 'The advisor was asked a moment ago: wait half a minute' });
         res.json({ success: true, queued: true });
     } catch (error) { fail(res, error, 'ask the advisor'); }
@@ -219,6 +239,16 @@ router.get('/settings', auth.requireAuth, (req, res) => {
     });
 });
 
+// POST /api/admin/aiops/settings/review  (system_admin) what a save of this body would change, and the warnings for
+// allowed values that leave the kiosk less watched. Saves nothing: the page shows it before the PUT
+router.post('/settings/review', auth.requireAdmin, (req, res) => {
+    const result = settings.validate(req.body);
+    if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
+    try {
+        res.json({ success: true, ...settingsReview.review(settings.read(), result.settings) });
+    } catch (error) { fail(res, error, 'check the settings'); }
+});
+
 // PUT /api/admin/aiops/settings  (system_admin) the whole settings object, or only the keys that change
 router.put('/settings', auth.requireAdmin, (req, res) => {
     const result = settings.validate(req.body);
@@ -226,6 +256,8 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
     try {
         // a level the admin saves wins over what the verdicts taught that detector
         const before = settings.read();
+        // the same warnings the page showed first, also for a save that did not come from the page
+        const { warnings } = settingsReview.review(before, result.settings);
         const changed = settings.DETECTORS.map((x) => x.key).filter((key) => before.detectors[key].sensitivity !== result.settings.detectors[key].sensitivity);
         if (changed.length) learning.resetFor(changed);
         settings.write(result.settings);
@@ -238,7 +270,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         if (before.offerFixes !== result.settings.offerFixes) logAudit(result.settings.offerFixes ? 'AIOPS_FIXES_ON' : 'AIOPS_FIXES_OFF', who(req), 'aiops', null, req);
         // the local AI models switched on or off for the whole app (the advisor, Feedback Reports, System Health)
         if (before.localAi !== result.settings.localAi) logAudit(result.settings.localAi ? 'AIOPS_LOCAL_AI_ON' : 'AIOPS_LOCAL_AI_OFF', who(req), 'aiops', null, req);
-        res.json({ success: true, settings: result.settings });
+        res.json({ success: true, settings: result.settings, warnings });
     } catch (error) { fail(res, error, 'save the settings'); }
 });
 

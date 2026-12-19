@@ -225,6 +225,14 @@ function hardwareBackWords(hours) {
     return `${months} month${months === 1 ? '' : 's'}`;
 }
 
+// "Needs 4 more days of disk readings (2 of 6 recorded)", from the server's diskWait
+function hardwareDiskWait(wait) {
+    const need = Number(wait && wait.readyDays) || 6;
+    const have = Math.min(need, Math.max(0, Math.floor(Number(wait && wait.recordedDays) || 0)));
+    const more = Math.max(1, need - have);
+    return `Needs ${more} more ${more === 1 ? 'day' : 'days'} of disk readings (${have} of ${need} recorded)`;
+}
+
 function hardwareDaysWords(days) {
     return days > 3650 ? '10+ years' : `${days} day${days === 1 ? '' : 's'}`;
 }
@@ -619,8 +627,10 @@ function renderHardwareSeries(data) {
         } else if (forecastMode && key !== 'disk' && known && usable(fc)) {
             const ahead = fc.points.filter((p) => p.t > lastT);
             projected.data = [{ x: lastT, y: lastValue }, ...ahead.map((p) => ({ x: p.t, y: p.value }))];
-            low.data = [{ x: lastT, y: lastValue }, ...ahead.map((p) => ({ x: p.t, y: p.low }))];
-            high.data = [{ x: lastT, y: lastValue }, ...ahead.map((p) => ({ x: p.t, y: p.high }))];
+            // the band only when it held often enough in the replay check (fc.band false: the server sends no band)
+            const band = fc.band !== false;
+            low.data = band ? [{ x: lastT, y: lastValue }, ...ahead.map((p) => ({ x: p.t, y: p.low }))] : [];
+            high.data = band ? [{ x: lastT, y: lastValue }, ...ahead.map((p) => ({ x: p.t, y: p.high }))] : [];
         } else {
             projected.data = []; low.data = []; high.data = [];
         }
@@ -652,10 +662,13 @@ function renderHardwareSeries(data) {
         HARDWARE_METRICS.forEach((key, i) => hardwarePaint(together.data.datasets.slice(i * 4, i * 4 + 4), key)); // <Jun Kai/>
         // <Jun Kai start>
         together.$hardwareNow = forecastMode ? now : null;
-        // CPU, memory and GPU wait for the same samples: one sentence for the three, even when the disk has its line
+        // CPU, memory and GPU wait for the same samples: one sentence for the three, even when the disk has its line. When
+        // the replay check gave them different reasons (17 Dec 2026), each reason is on the part's own graph instead
         const diskLine = !!(hardwareCharts.disk && hardwareCharts.disk.data.datasets[1].data.length);
-        const waiting = forecastMode && !drawn ? hardwareWaitingText('cpu', info, shown.length > 0) : null;
-        together.$hardwareWaiting = waiting && diskLine ? waiting.replace(/^No forecast yet/, 'No CPU, memory or GPU forecast yet') : waiting;
+        let waiting = forecastMode && !drawn ? hardwareWaitingText('cpu', info, shown.length > 0) : null;
+        const reasons = new Set(['cpu', 'memory', 'gpu'].map((key) => info.parts[key].reason).filter((r) => r !== 'No GPU reading on this PC'));
+        if (waiting && shown.length && reasons.size > 1) waiting = 'No CPU, memory or GPU forecast line. Click a part to see why.';
+        together.$hardwareWaiting = waiting && diskLine ? waiting.replace(/^No forecast (yet|line)/, 'No CPU, memory or GPU forecast $1') : waiting;
         // <Jun Kai end>
         together.$hardwareTheme = theme;
         together.$hardwareSpans = spans;
@@ -680,6 +693,7 @@ function renderHardwareSeries(data) {
 function hardwareWaitingText(key, info, known) {
     if (!known) return key === 'gpu' ? 'No GPU reading on this PC, so no forecast' : 'No samples yet, so no forecast';
     const part = info.parts[key];
+    if (part && part.withheld) return `No forecast line. ${part.reason}.`;
     return part && part.reason ? `No forecast yet. ${part.reason}.` : 'No forecast yet';
 }
 // <Jun Kai end>
@@ -750,10 +764,16 @@ function hardwareForecastFacts(key, info, current) {
     }
     const part = info.parts[key];
     const basis = hardwareBasisWords(info);
-    if (!part.ready) return [[ahead, '–', part.reason], ['Likely range', '–', ''], ['Based on', basis[0], basis[1]]];
+    // <Jun Kai start> a withheld forecast shows what past days showed instead of an empty range (17 Dec 2026)
+    if (!part.ready) {
+        const past = hardwarePastFact(part, info);
+        return [[ahead, '–', part.reason], past ? ['Past days', past.value, `${past.when}, ${past.spread}`] : ['Likely range', '–', ''], ['Based on', basis[0], basis[1]]];
+    }
+    const range = part.band ? ['Likely range', `${part.end.low.toFixed(0)} to ${part.end.high.toFixed(0)}%`, 'the shaded band on the graph'] : ['Likely range', '–', 'not shown: in past checks it held too rarely'];
     return [
         [ahead, `${part.end.value.toFixed(0)}%`, info.daily ? 'the usual daily average' : 'where the dashed line ends'],
-        ['Likely range', `${part.end.low.toFixed(0)} to ${part.end.high.toFixed(0)}%`, 'the shaded band on the graph'],
+        range,
+        // <Jun Kai end>
         ['Based on', basis[0], basis[1]]
     ];
 }
@@ -791,8 +811,15 @@ function hardwarePartWords() {
     // Forecast mode the words also say what the dashed line is, and the legend shows the forecast
     const allStart = forecastMode ? 'Every part on one graph: measured up to now, then the dashed forecast.' : 'Every part on one graph.';
     const allText = hardwareLinesDiffer() ? `${allStart} The alert lines differ by part: click a part on the left to see it with its own.` : `${allStart} Click a part on the left to see it on its own.`;
+    // what the dashed line and band of CPU, memory or GPU are, or that there is none (the replay check, 17 Dec 2026)
+    const shown = hardwareLastForecast && hardwarePart !== 'all' && hardwarePart !== 'disk'
+        ? hardwareForecastInfo(hardwareLastForecast, hardwareLatest(hardwareLastOverview && hardwareLastOverview.latest)).parts[hardwarePart] : null;
+    const lineText = !shown ? ' The dashed line is the forecast, the shaded band its typical error.'
+        : !shown.ready ? ' No forecast line: the graph says why.'
+            : shown.band ? ' The dashed line is the forecast, the shaded band its typical error.'
+                : ' The dashed line is the forecast. No shaded band: in past checks the range held too rarely.';
     const partText = hardwarePart === 'disk' ? (forecastMode ? hardwareDiskForecastText : HARDWARE_PART_TEXT.disk)
-        : `${HARDWARE_PART_TEXT[hardwarePart]}${forecastMode ? ' The dashed line is the forecast, the shaded band its typical error.' : ''}`;
+        : `${HARDWARE_PART_TEXT[hardwarePart]}${forecastMode ? lineText : ''}`;
     const tableText = forecastMode ? 'The measured averages before now, every part, newest first. The forecast is only on the graph.' : 'The same averages as the graph, every part, newest first.';
     if (words) words.textContent = hardwareTableOpen ? tableText : hardwarePart === 'all' ? allText : partText;
     const legend = document.getElementById('hardware-legend-forecast');
@@ -886,6 +913,28 @@ function renderHardwareCards(overview) {
 }
 
 // <Jun Kai start>
+// Why a part has no forecast line after the replay check (forecast.replay from the server, 17 Dec 2026): it was
+// checked and lost to a simple guess, or there are not enough past stretches to check it yet. No reason ends in a full stop.
+function hardwareReplayReason(replay, hours) {
+    if (replay.daily) return 'This far ahead the forecast cannot be checked against past samples';
+    if (replay.verdict === 'loses') {
+        const guess = replay.errors && replay.errors.sameTime < replay.errors.last ? 'the same time on earlier days' : 'the last reading held flat';
+        return `Replayed on this PC's past samples, the forecast was not clearly closer than ${guess}`;
+    }
+    return `It is checked once there are ${replay.needed} past stretches of ${hardwareHorizonWords(hours)} to replay it on (${replay.starts} so far)`;
+}
+
+// The fact shown in place of a withheld forecast: what past days showed at the time the forecast would end (a daily
+// average this far ahead), labelled as the past and never as a forecast. usual is { median, low, high, days } from the
+// server. Returns { value, when, spread } or null when there is nothing to show.
+function hardwarePastFact(part, info) {
+    if (!part.withheld || !part.usual) return null;
+    const { median, low, high, days } = part.usual;
+    const spread = low === high ? `over ${days} days` : `mostly ${low.toFixed(0)} to ${high.toFixed(0)}% over ${days} days`;
+    const clock = new Date(Date.now() + info.hours * 3600000).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+    return { value: `${median.toFixed(0)}%`, when: info.daily ? 'as a daily average' : `at ${clock}`, spread };
+}
+
 // What the forecast says for each part, from the last GET /series answer: for CPU, memory and GPU the point where the
 // forecast ends (or why there is none), the disk's growth, and the forecast length in words. A forecast whose end has
 // already passed (no new samples since the server came back) counts as not ready.
@@ -898,14 +947,18 @@ function hardwareForecastInfo(forecast, latest) {
     for (const key of ['cpu', 'memory', 'gpu']) {
         const fc = f[key];
         const end = fc && Array.isArray(fc.points) && fc.points.length ? fc.points[fc.points.length - 1] : null;
+        const replay = (f.replay && f.replay[key]) || null; // <Jun Kai/> the replay check (17 Dec 2026)
         let reason = '';
         if (key === 'gpu' && latest && !latest.gpu) reason = 'No GPU reading on this PC';
+        else if (replay && replay.verdict !== 'beats') reason = hardwareReplayReason(replay, hours); // <Jun Kai/>
         else if (!end) reason = daily ? `Needs 6 days with samples (${f.basedOnPoints || 0} so far)` : 'Needs an hour of samples without a break, and the count restarts when the PC wakes';
         else if (end.t <= now) reason = 'Waiting for new samples';
-        parts[key] = { ready: !reason, end: reason ? null : end, reason };
+        const withheld = !!replay && replay.verdict !== 'beats' && !(key === 'gpu' && latest && !latest.gpu);
+        parts[key] = { ready: !reason, end: reason ? null : end, reason, withheld, band: !!(fc && fc.band !== false), usual: replay ? replay.usual : null };
     }
-    // the disk fits a line through hourly averages (up to 2 days ahead) or daily ones (further ahead): it needs two of them
-    parts.disk = { ready: !!f.disk, disk: f.disk || null, reason: f.disk ? '' : daily ? 'Needs 2 days with samples' : 'Needs a few hours of samples' };
+    // the disk fits a line through hourly averages (up to 2 days ahead) or daily ones (further ahead); the server sends a
+    // full date only once the readings span diskWait.readyDays, the same wait as the Maintenance page
+    parts.disk = { ready: !!f.disk, disk: f.disk || null, reason: f.disk ? '' : hardwareDiskWait(f.diskWait) };
     return { hours, words: hardwareHorizonWords(hours), daily, parts, basedOn: f.basedOnPoints || 0, method: f.method || '', check: f.check || null };
 }
 
@@ -918,7 +971,7 @@ function renderHardwareForecast(forecast, latest) {
     const set = (id, text) => { const el = document.getElementById(id); if (el && el.textContent !== text) el.textContent = text; };
     for (const key of ['cpu', 'memory', 'gpu']) {
         const part = info.parts[key];
-        set(`hardware-${key}-next`, part.ready ? `${part.end.value.toFixed(0)}% in ${info.words}` : 'forecast not ready');
+        set(`hardware-${key}-next`, part.ready ? `${part.end.value.toFixed(0)}% in ${info.words}` : part.withheld ? 'no forecast line' : 'forecast not ready'); // <Jun Kai/>
     }
     const disk = info.parts.disk.disk;
     set('hardware-disk-next', !disk ? 'forecast not ready' : disk.daysUntilFull === null ? 'not growing' : `full in ${hardwareDaysWords(disk.daysUntilFull)}`);
@@ -931,7 +984,12 @@ function renderHardwareForecast(forecast, latest) {
         const cells = ['cpu', 'memory', 'gpu'].map((key) => {
             const part = info.parts[key];
             const label = `${HARDWARE_NAMES[key]} in ${info.words}`;
+            // <Jun Kai start> a withheld forecast: what past days showed, labelled as the past
+            const past = part.ready ? null : hardwarePastFact(part, info);
+            if (past) return [`${HARDWARE_NAMES[key]} on past days`, past.value, `${past.when}, ${past.spread}. No forecast line`];
             if (!part.ready) return [label, '–', part.reason];
+            // <Jun Kai end>
+            if (!part.band) return [label, `${part.end.value.toFixed(0)}%`, 'no likely range: in past checks the range held too rarely']; // <Jun Kai/>
             const likely = `likely ${part.end.low.toFixed(0)} to ${part.end.high.toFixed(0)}%`;
             return [label, `${part.end.value.toFixed(0)}%`, info.daily ? `usual daily average, ${likely}` : likely];
         });
@@ -944,7 +1002,7 @@ function renderHardwareForecast(forecast, latest) {
     if (rough) {
         const show = forecastMode && !!(info.check && info.check.rough);
         rough.hidden = !show;
-        const text = show ? `Rough guide. ${hardwareRoughLines(info.check).join(' ')}` : '';
+        const text = show ? `Short history. ${hardwareRoughLines(info.check).join(' ')}` : ''; // <Jun Kai/>
         if (rough.textContent !== text) rough.textContent = text;
     }
     set('hardware-forecast-method', forecastMode && info.method ? `Method: ${info.method}` : '');
@@ -968,10 +1026,10 @@ function hardwareRoughLines(check) {
     const horizon = hardwareHorizonWords(check.horizonHours);
     // <Jun Kai start> a long forecast also counts the daily summaries, which are kept for good
     const history = check.keptForGood ? 'The hardware history on this PC (the samples and the daily summaries)' : 'The samples on this PC';
-    const lines = [`${history} go${check.keptForGood ? 'es' : ''} back ${hardwareHistoryWords(check.historyHours)} and the forecast looks ${horizon} ahead. A forecast is dependable for about as far ahead as the history goes back.`];
+    const lines = [`${history} go${check.keptForGood ? 'es' : ''} back ${hardwareHistoryWords(check.historyHours)} and the forecast looks ${horizon} ahead. A forecast needs a history at least as long as it looks ahead.`];
     // <Jun Kai end>
     if (check.reason === 'retention') lines.push(`Samples are kept for ${hardwareSpell('retention', check.retentionDays)}, so the history can never reach ${horizon}. Set "Keep samples for" in Settings to at least ${hardwareSpell('retention', check.neededRetentionDays)} to let it get there.`);
-    else if (check.dependableAt) lines.push(`While the sampler keeps running it becomes dependable around ${hardwareDateWords(check.dependableAt)}.`);
+    else if (check.reachesAt) lines.push(`While the sampler keeps running the history gets there around ${hardwareDateWords(check.reachesAt)}.`); // <Jun Kai/>
     return lines;
 }
 
