@@ -257,7 +257,7 @@ let bearVoicePreview;
 
 async function playBearVoicePreview() {
     const status = document.getElementById('param-bearVoiceStatus');
-    const voice = getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki';
+    const voice = getInputValue('param-guideCharacter') === 'beary' ? 'chutki' : 'lutz';
     bearVoicePreview?.pause();
     const audio = new Audio('/feedback/audio/' + voice + '/preview.mp3');
     bearVoicePreview = audio;
@@ -568,7 +568,7 @@ function populateParameterForm(config) {
     setInputValue('param-pledgePrompt', feedback.pledgePrompt);
 
     setInputValue('param-vipTabletIp', content.vipTabletIp || '');
-    setInputValue('param-bearVoice', content.bearVoice === 'lutz' ? 'lutz' : 'chutki');
+    setInputValue('param-guideCharacter', content.guideCharacter === 'beary' ? 'beary' : 'student');
     for (const [category, colour] of Object.entries(DEFAULT_PLEDGE_CATEGORY_COLOURS)) {
         setInputValue('param-pledgeColour-' + category, content.pledgeCategoryColours?.[category] || colour);
     }
@@ -791,7 +791,7 @@ function collectParameterForm() {
         },
         contentSettings: {
             vipTabletIp: getInputValue('param-vipTabletIp').trim(),
-            bearVoice: getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki',
+            guideCharacter: getInputValue('param-guideCharacter') === 'beary' ? 'beary' : 'student',
             pledgeCategoryColours: Object.fromEntries(Object.keys(DEFAULT_PLEDGE_CATEGORY_COLOURS).map(category =>
                 [category, getInputValue('param-pledgeColour-' + category)]
             )),

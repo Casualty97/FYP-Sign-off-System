@@ -7,6 +7,17 @@ let rpBearLastPageId = null; // Guided companion page memory - changes made by n
 const RP_BEAR_ANIMATIONS = ['wave', 'dance', 'think', 'jump'];
 let rpBearAnimationRequest = 0;
 let rpBearPlayer;
+const RP_STUDENT_INTRO = {
+    en: ['Welcome to the RP Xperience Centre!', 'Let’s start with your name and email.'],
+    zh: ['欢迎来到共和理工学院体验中心！', '请先填写你的姓名和电邮。'],
+    ms: ['Selamat datang ke RP Xperience Centre!', 'Mari mulakan dengan nama dan e-mel anda.'],
+    ta: ['RP Xperience Centre-க்கு வரவேற்கிறோம்!', 'உங்கள் பெயர் மற்றும் மின்னஞ்சலுடன் தொடங்குவோம்.']
+};
+
+function isRpStudentGuide() {
+    return kioskParameters.contentSettings?.guideCharacter !== 'beary';
+}
+
 
 async function createRpBearPlayer(companion, fallback) {
     const { THREE, GLTFLoader, MeshoptDecoder } = await import('/3dTree/vendor/three-runtime.js');
@@ -130,6 +141,7 @@ async function createRpBearPlayer(companion, fallback) {
     let previousTime;
     let fallbackMotion;
     let warming = false;
+    let studentModule;
 
     function render(time) {
         if (companion.hidden) return;
@@ -147,7 +159,7 @@ async function createRpBearPlayer(companion, fallback) {
 
     function showFallback() {
         canvas.style.display = 'none';
-        fallback.style.display = '';
+        fallback.style.display = isRpStudentGuide() ? 'none' : '';
     }
 
     canvas.addEventListener('webglcontextlost', event => {
@@ -156,82 +168,86 @@ async function createRpBearPlayer(companion, fallback) {
         showFallback();
     });
 
-    function loadModel(name) {
-    if (!models.has(name)) {
-        const pending = loader.loadAsync('/bearAnimation/' + name + '.glb').then(({ scene: model, animations }) => {
-            let bearRoot;
-            model.traverse(node => {
-                // Blender's glTF exporter can strip spaces or add a numeric suffix.
-                if (/^bear[\s_.-]*root(?:[\s_.-]*\d+)?$/i.test(node.name)) bearRoot ??= node;
-            });
+    function loadModel(name, student) {
+        const cacheKey = (student ? 'student:' : 'beary:') + name;
+        if (!models.has(cacheKey)) {
+            const asset = student
+                ? (studentModule ??= import('./studentModel.mjs')).then(module => module.createStudentModel(THREE, name))
+                : loader.loadAsync('/bearAnimation/' + name + '.glb');
+            const pending = asset.then(({ scene: model, animations }) => {
+                let bearRoot;
+                model.traverse(node => {
+                    // Blender's glTF exporter can strip spaces or add a numeric suffix.
+                    if (/^bear[\s_.-]*root(?:[\s_.-]*\d+)?$/i.test(node.name)) bearRoot ??= node;
+                });
 
-            model.updateMatrixWorld(true);
-            const bounds = new THREE.Box3();
-            const meshBounds = new THREE.Box3();
-            model.traverse(node => {
-                if (!node.isMesh) return;
-                let ancestor = node;
-                while (ancestor && ancestor !== bearRoot) ancestor = ancestor.parent;
-                const isSceneProp = /floor|ground|stage|backdrop|pedestal|platform|shadow|cyclorama/i.test(
-                    node.name + ' ' + (node.geometry?.name || '')
-                );
-                if ((bearRoot && !ancestor) || isSceneProp) {
-                    node.visible = false;
-                    return;
-                }
-                restoreBearColors(node);
-                if (!node.visible) return;
-                node.geometry.computeBoundingBox();
-                meshBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
-                bounds.union(meshBounds);
-            });
-            if (bounds.isEmpty()) throw new Error(name + '.glb has no visible geometry.');
-            const tracks = new Map();
-            let firstMotion = Infinity;
-            for (const clip of animations) {
-                for (const track of clip.tracks) {
-                    const stride = track.getValueSize();
-                    const firstChange = track.values.findIndex((value, index) =>
-                        index >= stride && Math.abs(value - track.values[index % stride]) > 0.00001
+                model.updateMatrixWorld(true);
+                const bounds = new THREE.Box3();
+                const meshBounds = new THREE.Box3();
+                model.traverse(node => {
+                    if (!node.isMesh) return;
+                    let ancestor = node;
+                    while (ancestor && ancestor !== bearRoot) ancestor = ancestor.parent;
+                    const isSceneProp = /floor|ground|stage|backdrop|pedestal|platform|shadow|cyclorama/i.test(
+                        node.name + ' ' + (node.geometry?.name || '')
                     );
-                    const moving = firstChange !== -1;
-                    if (moving) {
-                        const start = track.times[Math.floor(firstChange / stride) - 1];
-                        firstMotion = Math.min(firstMotion, start);
+                    if ((bearRoot && !ancestor) || isSceneProp) {
+                        node.visible = false;
+                        return;
                     }
+                    if (!student) restoreBearColors(node);
+                    if (!node.visible) return;
+                    node.geometry.computeBoundingBox();
+                    meshBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld);
+                    bounds.union(meshBounds);
+                });
+                if (bounds.isEmpty()) throw new Error(name + ' has no visible guide geometry.');
+                const tracks = new Map();
+                let firstMotion = Infinity;
+                for (const clip of animations) {
+                    for (const track of clip.tracks) {
+                        const stride = track.getValueSize();
+                        const firstChange = track.values.findIndex((value, index) =>
+                            index >= stride && Math.abs(value - track.values[index % stride]) > 0.00001
+                        );
+                        const moving = firstChange !== -1;
+                        if (moving) {
+                            const start = track.times[Math.floor(firstChange / stride) - 1];
+                            firstMotion = Math.min(firstMotion, start);
+                        }
 
-                    // Held transforms still matter, for example a paw held at the chin.
-                    // A held transform must never override a moving track for the same joint.
-                    const previous = tracks.get(track.name);
-                    if (!previous || (moving && (!previous.moving || previous.track.times.length < track.times.length))) {
-                        tracks.set(track.name, { track, moving });
+                        // Held transforms still matter, for example a paw held at the chin.
+                        // A held transform must never override a moving track for the same joint.
+                        const previous = tracks.get(track.name);
+                        if (!previous || (moving && (!previous.moving || previous.track.times.length < track.times.length))) {
+                            tracks.set(track.name, { track, moving });
+                        }
                     }
                 }
-            }
-            const mixer = new THREE.AnimationMixer(model);
-            const actions = [];
-            if (Number.isFinite(firstMotion)) {
-                const clip = new THREE.AnimationClip(name, -1, Array.from(tracks.values(), entry => entry.track));
-                const action = mixer.clipAction(clip);
-                action.setLoop(THREE.LoopOnce, 1);
-                action.clampWhenFinished = true;
-                actions.push(action);
-            }
-            const thinkingPose = name === 'think' ? getThinkingPose(model) : null;
-            return { model, bounds, mixer, actions, firstMotion, thinkingPose };
-        }).catch(error => {
-            models.delete(name);
-            throw error;
-        });
-        models.set(name, pending);
-    }
-        return models.get(name);
+                const mixer = new THREE.AnimationMixer(model);
+                const actions = [];
+                if (Number.isFinite(firstMotion)) {
+                    const clip = new THREE.AnimationClip(name, -1, Array.from(tracks.values(), entry => entry.track));
+                    const action = mixer.clipAction(clip);
+                    action.setLoop(THREE.LoopOnce, 1);
+                    action.clampWhenFinished = true;
+                    actions.push(action);
+                }
+                const thinkingPose = !student && name === 'think' ? getThinkingPose(model) : null;
+                return { model, bounds, mixer, actions, firstMotion, thinkingPose };
+            }).catch(error => {
+                models.delete(cacheKey);
+                throw error;
+            });
+            models.set(cacheKey, pending);
+        }
+        return models.get(cacheKey);
     }
 
     async function warmModels() {
         for (const name of RP_BEAR_ANIMATIONS) {
             try {
-                await loadModel(name);
+                await loadModel(name, false);
             } catch (error) {
                 console.warn('Could not preload ' + name + ' bear:', error);
             }
@@ -241,7 +257,8 @@ async function createRpBearPlayer(companion, fallback) {
     return {
         stop,
         async play(name, request) {
-            const next = await loadModel(name);
+            const student = isRpStudentGuide();
+            const next = await loadModel(name, student);
             if (request !== rpBearAnimationRequest || companion.hidden) return;
 
             stop();
@@ -269,7 +286,7 @@ async function createRpBearPlayer(companion, fallback) {
             canvas.style.display = 'block';
             fallback.style.display = 'none';
             previousTime = performance.now();
-            if (!warming) {
+            if (!student && !warming) {
                 warming = true;
                 void warmModels();
             }
@@ -401,6 +418,11 @@ function updateProgressIndicator(activePageId) {
 }
 
 function getRpBearPageMessage(pageId) {
+    const intro = RP_STUDENT_INTRO[currentLanguage] || RP_STUDENT_INTRO.en;
+    if (isRpStudentGuide()) {
+        if (pageId === 'landing-page') return intro[0];
+        if (pageId === 'details-page') return intro[1];
+    }
     if (pageId === 'landing-page') return (translations[currentLanguage] || translations.en).bearyWelcome;
 
     return RP_BEAR_LOCALIZED_MESSAGES[currentLanguage]?.[pageId] ||
@@ -413,9 +435,11 @@ function playRpBearGuide(pageId) {
     const guide = RP_BEAR_PAGE_GUIDES[pageId];
     if (!rpBearVoiceEnabled || currentLanguage !== 'en' || !guide) return;
 
-    const voice = kioskParameters.contentSettings?.bearVoice === 'lutz' ? 'lutz' : 'chutki';
+    const student = isRpStudentGuide();
+    const voice = student ? 'lutz' : 'chutki';
+    const recording = student && pageId === 'details-page' ? 'student-details' : guide[0];
     rpBearGuideAudio ??= new Audio();
-    rpBearGuideAudio.src = '/feedback/audio/' + voice + '/' + guide[0] + '.mp3';
+    rpBearGuideAudio.src = '/feedback/audio/' + voice + '/' + recording + '.mp3';
     rpBearGuideAudio.play().catch(error => {
         if (error.name !== 'AbortError' && error.name !== 'NotAllowedError') {
             console.warn('Could not play Beary’s guide audio:', error);
@@ -508,6 +532,7 @@ function updateRpBearCompanion(pageId) { // changes made by nick
     const isLanding = pageId === 'landing-page';
     const shouldShow = isLanding || FLOW_PAGE_IDS.includes(pageId);
     companion.hidden = !shouldShow;
+    companion.classList.toggle('is-student-guide', isRpStudentGuide());
     companion.classList.toggle('is-landing-guide', isLanding);
     updateRpBearVoiceToggle(pageId);
 
@@ -530,7 +555,11 @@ function updateRpBearCompanion(pageId) { // changes made by nick
     setRpBearSpeech(getRpBearPageMessage(pageId), pageChanged);
     if (pageChanged) {
         playRpBearGuide(pageId);
-        playRpBearAnimation(companion, 'jump');
+        let gesture = 'jump';
+        if (isRpStudentGuide()) {
+            gesture = isLanding ? 'wave' : pageId === 'thankyou-page' ? 'thumbs-up' : 'point';
+        }
+        playRpBearAnimation(companion, gesture);
     }
     rpBearLastPageId = pageId;
 }
@@ -549,7 +578,8 @@ function setupRpBearCompanion() { // changes made by nick
         }
 
         const pageId = activeFlowPageId || rpBearLastPageId || getVisibleFlowPageId();
-        const animation = RP_BEAR_ANIMATIONS[rpBearInteractionCount % RP_BEAR_ANIMATIONS.length];
+        const animations = isRpStudentGuide() ? ['wave', 'point', 'thumbs-up'] : RP_BEAR_ANIMATIONS;
+        const animation = animations[rpBearInteractionCount % animations.length];
         rpBearInteractionCount += 1;
         playRpBearAnimation(companion, animation);
         setRpBearSpeech(getRpBearPageMessage(pageId), true);
