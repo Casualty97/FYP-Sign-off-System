@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { diagnose, forIncident, groupOf } = require('../../backend/features/maintenance/serverDiagnosis');
+const { diagnose, forIncident, groupOf, windowOf, readRangeOf } = require('../../backend/features/maintenance/serverDiagnosis');
 
 const OPENED = '2026-12-17T04:00:00.000Z'; // 12:00 pm in Singapore
 const O = Date.parse(OPENED);
@@ -1045,11 +1045,103 @@ test('a copy with one more figure, a number as text, or an empty count for a poo
     // a figure this code does not know may matter, and calling a reading disputed can only take a claim away
     assert.deepEqual(withCopies(asSaved, (l) => ({ ...l, note: 'copied' })), DISPUTED);
     assert.deepEqual(withCopies(asSaved, (l) => ({ ...l, loopMaxMs: '1800' })), DISPUTED);
-    // an empty count for a pool is a count that could not be read, and a pool left out was not counted at all: saved
-    // once, the first rules waiting out and the second cannot, so the two are not the same reading
+    // a pool left out of the counts had no waits to count, and an empty count for it is a count that could not be read:
+    // saved once, the first rules waiting out and the second cannot, so the two are not the same reading
     const [without, empty] = [(l) => ({ ...l, queued: { main: 0 } }), (l) => ({ ...l, queued: { main: 0, kiosk: null } })];
     const pool = (remake) => verdicts(diagnose(slowDb, { admin: twoPools().map((l) => (l.at === OPENED ? remake(l) : l)), kiosk: series({ pid: 20 }) }, NOW)).pool;
     assert.deepEqual([pool(without), pool(empty)], ['not seen', 'not known']);
     assert.deepEqual(withCopies(without, empty), DISPUTED);
+});
+
+// what forIncident says when a folder holds these lines as the day's files
+async function fromFiles(incident, files, now = NOW) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-diagnosis-'));
+    try {
+        for (const [server, lines] of Object.entries(files)) {
+            fs.writeFileSync(path.join(dir, `${server}-2026-12-17.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+        }
+        return await forIncident(incident, now, dir);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+// admin readings saved by ms late and by ms early in turn against the server's own timer, so the PC's clock moved by up
+// to twice that between them
+const swung = (by, extra = () => ({}), to = 150) => series({
+    to,
+    change: (s) => ({ at: new Date(O + s * 1000 + (s > -600 && s <= 120 ? (((s + 600) / 30) % 2 ? by : -by) : 0)).toISOString(), ...extra(s) })
+});
+const openedAt = (ms) => ({ ...slowDb, opened_at: new Date(O + ms).toISOString() });
+const UNREAD = 'The PC\'s clock moved by as much as 40 s against the servers\' own timers, so a reading saved up to 40 s before or after this time ' +
+    'may belong to it. The readings were not read that far out, so what such a reading shows is not known.';
+
+test('forIncident reads the reading saved just before the window that a small clock change brings into it', async () => {
+    // the admin server's reading at 11:50 am shows a block and lies before the window by less than the clock moved (200 ms
+    // against 300 ms), then by exactly as much as it moved (5 s, the most a window with no hole can have)
+    for (const [by, late] of [[150, 200], [2500, 5000]]) {
+        const files = { admin: swung(by, (s) => (s === -600 ? BLOCK : {})), kiosk: series({ pid: 20, to: 150 }) };
+        const all = diagnose(openedAt(late), files, NOW);
+        assert.deepEqual([verdicts(all).blocked, all.complete, all.readings.admin], ['not known', true, 26], `${late} ms`);
+        assert.deepEqual(await fromFiles(openedAt(late), files), all, `${late} ms`);
+    }
+});
+
+test('forIncident reads the long reading saved after the window that a small clock change brings into it', async () => {
+    // the clock moved by up to 5 s, so the window may end up to 5 s later than the readings' times say. The admin server's
+    // next reading was saved 75.5 s after the window's end and covers 75 s, so it starts inside those 5 s
+    const base = swung(2500, undefined, 120);
+    const last = base[base.length - 1];
+    const long = { ...last, ...BLOCK, at: new Date(O + 192500).toISOString(), mono: last.mono + 75000, spanMs: 75000, loopMaxMs: 60000 };
+    const files = { admin: [...base, long], kiosk: series({ pid: 20, to: 150 }) };
+    const all = diagnose(openedAt(-3000), files, NOW);
+    assert.deepEqual([verdicts(all).blocked, all.complete, all.readings.admin], ['not known', true, 26]);
+    assert.deepEqual(await fromFiles(openedAt(-3000), files), all);
+});
+
+test('a clock change that reaches past the readings read is said once, and what was read is not taken as all there is', async () => {
+    // the PC's clock was put 40 s forward at 11:55 am, so a reading saved up to 40 s outside the window may belong to it.
+    // The admin server's block at 11:49:30 am is such a reading, and forIncident reads only 5 s before the window
+    const forward = (s) => (s > -300 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {});
+    const files = {
+        admin: series({ from: -660, to: 150, change: (s) => ({ ...forward(s), ...(s === -630 ? BLOCK : {}) }) }),
+        kiosk: series({ pid: 20, from: -660, to: 150, change: forward })
+    };
+    const moved = (name) => `The PC's clock and the ${name} server's own timer disagree between its readings at 11:55 am and 11:56 am (the clock was changed or the PC slept), so that time is not covered.`;
+    const all = diagnose(slowDb, files, NOW);
+    assert.deepEqual([verdicts(all).blocked, all.complete, all.unknown], ['not known', false, [moved('admin'), moved('kiosk')]]);
+    const read = await fromFiles(slowDb, files);
+    assert.deepEqual([verdicts(read).blocked, read.complete, read.unknown], ['not seen in the readings kept', false, [moved('admin'), UNREAD, moved('kiosk')]]);
+    // given by hand with the range that was read: too short before the window, too short after it, just far enough, and
+    // no range at all (the readings given are all there are)
+    const [from, to] = [O - 600000, O + 120000];
+    const told = (range) => diagnose(slowDb, files, NOW, null, range).unknown.filter((line) => line === UNREAD).length;
+    assert.deepEqual([told([from - 5000, to + 60000]), told([from - 60000, to + 5000]), told([from - 40000, to + 40000]), told(null)], [1, 1, 0, 0]);
+    // a server whose file could not be read keeps its own line
+    assert.deepEqual(diagnose(slowDb, { ...files, kiosk: null }, NOW, null, [from - 5000, to + 5000]).unknown,
+        [moved('admin'), UNREAD, 'The kiosk server\'s readings could not be read.']);
+});
+
+test('readings whose times wobble by a millisecond add no line and stay complete through forIncident', async () => {
+    const files = { admin: swung(1), kiosk: series({ pid: 20, to: 150 }) };
+    const read = await fromFiles(openedAt(10000), files);
+    assert.deepEqual([read.complete, read.unknown, verdicts(read).blocked], [true, [], 'not seen']);
+    assert.deepEqual(read, diagnose(openedAt(10000), files, NOW));
+    // the clock did move here (2 ms): read over the window alone, the same readings would not be complete
+    assert.equal(diagnose(openedAt(10000), files, NOW, null, windowOf(openedAt(10000), NOW)).complete, false);
+});
+
+test('forIncident reads the files over exactly the range readRangeOf gives', async () => {
+    const readings = require('../../backend/features/aiops/serverReadings');
+    const real = readings.readWindow;
+    const asked = [];
+    readings.readWindow = (fromMs, toMs, dir) => { asked.push([fromMs, toMs]); return real(fromMs, toMs, dir); };
+    try {
+        await fromFiles(slowDb, quiet());
+    } finally {
+        readings.readWindow = real;
+    }
+    assert.deepEqual(asked, [readRangeOf(windowOf(slowDb, NOW))]);
+    // 5 s before the window, and 75 s and 5 s more after it
+    assert.deepEqual(readRangeOf([O - 600000, O + 120000]), [O - 605000, O + 200000]);
 });
 // <Jun Kai end>
