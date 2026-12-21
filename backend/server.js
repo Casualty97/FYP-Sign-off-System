@@ -754,6 +754,9 @@ function printServerInfo(isHttps) {
     reliabilityRecorder.start();
     // this server's own CPU, memory, delays and database waits every 30 s, for the incident file (aiops/serverReadings.js)
     require('./features/aiops/serverReadings').start({ server: 'admin', pools: db.pools, onNewPool: db.onNewPool });
+    // a saved copy of those readings for each time an incident opened, because the readings themselves are deleted
+    // after 3 days (maintenance/incidentEvidence.js). It only writes files; it starts no action and sends nothing
+    require('./features/maintenance/incidentEvidence').start();
     if (process.env.MAINTENANCE_TEST_OUTBOX) console.warn('⚠️  MAINTENANCE_TEST_OUTBOX is set: fault emails are written to that file instead of being sent (tests only)');
     visitorArchiveScheduler.start(); // finishes interrupted archives, then automatic archiving and file expiry
     require('./features/feedback/emailLookup').start(); // fills users.email_lookup for visitors saved without it
