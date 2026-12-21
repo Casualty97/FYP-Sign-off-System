@@ -1061,6 +1061,13 @@ test('a missing or empty folder has no saved copies, and a folder that cannot be
     assert.deepEqual(await evidence.listSaved({ dir: 5 }), NOT_LISTED);
     assert.deepEqual(await evidence.listSaved({ dir: w.dir, get limit() { throw new Error('made up for the test'); } }), NOT_LISTED);
     assert.equal(said.length, 0);
+
+    // with nothing given it lists the usual folder. Both file calls are replaced here, so the real folder is never read
+    const asked = [];
+    const usual = await withFs('readdir', (real, dir) => { asked.push(dir); throw failWith('ENOENT'); },
+        () => withFs('readFile', () => { throw failWith('ENOENT'); }, async () => [await evidence.listSaved(), await evidence.listSaved(null)]));
+    assert.deepEqual(asked, [evidence.DIR, evidence.DIR]);
+    assert.deepEqual(usual, [NO_COPIES, NO_COPIES]);
 });
 
 test('more copies than the list reads: the newest are read, the older ones are counted, and the number read has a top', async (t) => {
