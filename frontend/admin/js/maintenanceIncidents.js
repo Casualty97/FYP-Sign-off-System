@@ -1142,7 +1142,7 @@ function miFileReads(extra, data) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + '</section>';
+    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
 }
 
 // the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not now
@@ -1176,6 +1176,32 @@ function miFileServers(extra) {
     const unknown = (Array.isArray(s.unknown) ? s.unknown : []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
     return wrap('<p class="mt-soft">' + miEsc(lead) + '</p>' + unknown + (items ? '<ul class="mt-inv-list mt-srv-list">' + items + '</ul>' : '') +
         '<p class="mt-soft mt-inv-note">Seen means the readings show it in these minutes. It does not prove it caused the incident.</p>');
+}
+
+// under those findings: advice in plain words that follows them (staffGuidance.js on the server). It is only text to read:
+// nothing here can be pressed, and it is the same whether AI advice is on or off.
+const MI_GUIDE_NOTE = 'This advice follows fixed rules on the findings above. It does not use AI and it starts nothing by itself.';
+const MI_GUIDE_SEEN = ' Confirmed means the readings show it in these minutes. It does not prove it caused the incident.';
+function miFileGuidance(extra) {
+    const g = extra.file ? extra.file.guidance : undefined;
+    if (extra.error || !g || typeof g !== 'object') return '';
+    const list = (k) => (Array.isArray(g[k]) ? g[k].filter((x) => x && typeof x === 'object') : []);
+    const item = (v, tag, text, small) => '<li' + (v ? ' data-v="' + v + '"' : '') + '><span class="mt-inv-here">' + tag + '</span>' + miEsc(text) +
+        small.map((t) => '<small>' + miEsc(t) + '</small>').join('') + '</li>';
+    const steps = list('steps').filter((s) => miStr(s.text));
+    // a check that is also given as a step is not printed twice
+    const check = (u) => (miStr(u.check) && !steps.some((s) => s.text === u.check) ? ['Check: ' + u.check] : []);
+    const items = [].concat(
+        list('seen').map((c) => item('seen', 'Confirmed by the readings', c.title, Array.isArray(c.evidence) ? c.evidence : [])),
+        list('possible').map((p) => item('', 'Possible, not confirmed', p.text, [])),
+        // the sentences behind these are in the findings above, so only the name is repeated
+        list('against').map((a) => (a.mixed ? item('not-seen-in-the-readings-kept', 'Some readings point away', a.title, [])
+            : a.limited ? item('not-seen-in-the-readings-kept', 'Not seen in the readings kept', a.title, []) : item('not-seen', 'The readings point away', a.title, []))),
+        list('unknown').map((u) => item('not-known', 'Cannot be told', u.text, check(u))));
+    if (!items.length && !steps.length) return '';
+    return '<div class="mt-srv mt-guide"><h5>What the readings point to</h5>' + (items.length ? '<ul class="mt-inv-list mt-srv-list">' + items.join('') + '</ul>' : '') +
+        (steps.length ? '<h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list">' + steps.map((s) => '<li>' + miEsc(s.text) + '</li>').join('') + '</ol>' : '') +
+        '<p class="mt-soft mt-inv-note">' + MI_GUIDE_NOTE + (list('seen').length ? MI_GUIDE_SEEN : '') + '</p></div>';
 }
 
 // section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)

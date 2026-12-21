@@ -77,7 +77,7 @@ const STEPS = {
         `look in ${PART_1}, for an admin action or an error around then (a data export, an archive run, a large upload).`,
     pool: 'Requests had to queue for the database. Find out what used the database at that time: a large data export, an archive run, or many visitors saving at once. ' +
         `Part 1 of this incident file lists the admin actions before it. If a database incident opened at about the same time, ${ADVICE_BOX} too.`,
-    heap: 'The server named in that finding was close to its own memory limit. The kiosk does not restart anything by itself for this finding. ' +
+    heap: 'The server named in that finding was close to its own memory limit. This advice restarts nothing by itself. ' +
         'If it keeps happening, restarting the kiosk application frees that memory: a System Admin can do it by hand with the Restart application button on the Operating Hours page, ' +
         'which only works in Manual mode. It restarts the whole kiosk application, so choose a time when no visitor is using the kiosk.',
     cpuShare: "The two kiosk servers used a large part of the PC's CPU, so the kiosk's own work added to the load. " +
@@ -96,12 +96,17 @@ const OTHER_CPU_CHECK = "In the readings that were kept, the two kiosk servers u
 const OTHER_MEMORY_CHECK = "In the readings that were kept, the two kiosk servers held only a small part of the PC's memory. Memory is read once per reading, so a rise between two readings would not show. " +
     `Check Task Manager on the server PC, sorted by Memory, for another program that holds a lot (${PROGRAMS}). ${TASK_MANAGER}`;
 
-const NONE_SEEN = 'The readings show none of the causes they check inside the two kiosk servers. That does not mean nothing was wrong, only that the cause was not found there. ' +
-    `Look at the possible explanations listed here and ${ADVICE_BOX}.`;
-const NOT_RULED_OUT = 'The readings that were kept show none of the causes they check inside the two kiosk servers, but they do not cover every moment, so a cause inside them is not ruled out. ' +
-    `Look at the possible explanations listed here and ${ADVICE_BOX}.`;
+const NONE_SEEN = 'The readings show none of the causes they check inside the two kiosk servers. That does not mean nothing was wrong, only that the cause was not found there.';
+const NOT_RULED_OUT = 'The readings that were kept show none of the causes they check inside the two kiosk servers, but they may not cover every moment, so a cause inside them is not ruled out.';
 const CANNOT_TELL = 'The readings cannot say for certain what happened inside the two kiosk servers in these minutes, so a cause inside them is not ruled out. ' +
     `Do the checks listed here for what cannot be told, and ${ADVICE_BOX}.`;
+// how the last step ends when nothing was seen: it only points at the possible explanations when some are listed
+const LOOK_AT_POSSIBLE = `Look at the possible explanations listed here and ${ADVICE_BOX}.`;
+const SEE_ADVICE = `For what to do next, ${ADVICE_BOX}.`;
+
+const NO_RULE = 'These findings hold something this advice has no rule for, so it is left out of this advice.';
+const NO_RULE_CHECK = 'Read it in the list "Inside the admin and kiosk servers" in this incident file.';
+const NO_KIND = 'These findings do not name a kind of incident this advice knows, so it cannot say whether every cause was checked.';
 
 const UNREAD = 'The readings from inside the servers could not be read, so they say nothing about what caused this incident. That is not a sign that nothing was wrong.';
 const UNREAD_CHECK = 'Open this incident file again in a few minutes. If the readings still cannot be read, check the server log (logs folder) for an error about them.';
@@ -145,7 +150,8 @@ function sortOf(cause, whole) {
 function read(diagnosis) {
     const out = empty('read');
     const group = Object.prototype.hasOwnProperty.call(EXPECTED, diagnosis.group) ? diagnosis.group : null;
-    const causes = (Array.isArray(diagnosis.causes) ? diagnosis.causes : []).filter((c) => isObject(c) && KEYS.includes(c.key));
+    const given = Array.isArray(diagnosis.causes) ? diagnosis.causes : [];
+    const causes = given.filter((c) => isObject(c) && KEYS.includes(c.key));
     // the list of what is missing in the readings: without it nobody can say the readings were whole
     const holes = Array.isArray(diagnosis.unknown) ? diagnosis.unknown : null;
     const whole = holes !== null && holes.length === 0;
@@ -182,24 +188,34 @@ function read(diagnosis) {
     if (holes === null) out.unknown.push({ key: null, text: 'These findings do not say whether any readings were missing for this time.', why: [], check: CHECKS.other });
     else if (holes.length) out.unknown.push({ key: null, text: 'Some readings from inside the servers are missing or cannot be used for this time.', why: linesOf(holes), check: CHECKS.other });
     if (!sorts.size) out.unknown.push({ key: null, text: 'These findings name no cause this advice knows, so no advice can be drawn from them. That is not a sign that nothing was wrong.', why: [], check: CHECKS.other });
-
-    out.possible = (group ? POSSIBLE[group] : []).map((text) => ({ text }));
+    // without the kind of incident nobody can say which causes should have been checked
+    else if (!group) out.unknown.push({ key: null, text: NO_KIND, why: [], check: CHECKS.other });
+    // a cause this file does not know may be one the readings showed, so leaving it out is said, never passed over
+    if (given.length > causes.length) out.unknown.push({ key: null, text: NO_RULE, why: [], check: NO_RULE_CHECK });
 
     const is = (key, sort) => sorts.get(key) === sort;
+    // other programs are what the readings do not measure. Once the readings firmly show the two servers used little of
+    // the CPU, that is no longer only possible: the step below says it.
+    const shown = group === 'cpu' && is('cpuShare', 'against');
+    out.possible = (group && !shown ? POSSIBLE[group] : []).map((text) => ({ text }));
+
     for (const key of KEYS) {
         if (!is(key, 'seen')) continue;
         // a full core and a large share of the CPU lead to the same step, so it is given once
         if (key === 'busy' && is('cpuShare', 'seen')) continue;
         out.steps.push({ key, text: STEPS[key] });
     }
-    // little of it was the two servers': look at the other programs. Only a firm CPU finding may say they used the rest.
-    if (is('cpuShare', 'against')) out.steps.push({ key: 'cpuShare', text: OTHER_CPU });
-    else if (is('cpuShare', 'limited')) out.steps.push({ key: 'cpuShare', text: OTHER_CPU_CHECK });
-    if (is('memoryShare', 'against') || is('memoryShare', 'limited')) out.steps.push({ key: 'memoryShare', text: OTHER_MEMORY_CHECK });
+    // little of it was the two servers': look at the other programs. This is only said for an incident about the PC's CPU
+    // or memory, where something did use it, and only a firm CPU finding may say the other programs used the rest.
+    if (shown) out.steps.push({ key: 'cpuShare', text: OTHER_CPU });
+    else if (group === 'cpu' && is('cpuShare', 'limited')) out.steps.push({ key: 'cpuShare', text: OTHER_CPU_CHECK });
+    if (group === 'memory' && (is('memoryShare', 'against') || is('memoryShare', 'limited'))) out.steps.push({ key: 'memoryShare', text: OTHER_MEMORY_CHECK });
     if (!out.seen.length) {
-        // nothing found is only said when every cause of this kind of incident was checked and firmly not seen
-        const allChecked = Boolean(group) && EXPECTED[group].every((key) => is(key, 'against')) && diagnosis.complete === true;
-        out.steps.push({ key: null, text: out.unknown.length ? CANNOT_TELL : allChecked ? NONE_SEEN : NOT_RULED_OUT });
+        // with anything not known the step says so. Otherwise every cause here was not seen, and that is only called
+        // firm when the readings were complete and none of the causes was only "not seen in the readings kept".
+        const firm = diagnosis.complete === true && [...sorts.values()].every((sort) => sort === 'against');
+        const end = out.possible.length ? LOOK_AT_POSSIBLE : SEE_ADVICE;
+        out.steps.push({ key: null, text: out.unknown.length ? CANNOT_TELL : `${firm ? NONE_SEEN : NOT_RULED_OUT} ${end}` });
     }
     return out;
 }

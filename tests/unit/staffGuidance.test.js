@@ -5,6 +5,9 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const { guidanceFor } = require('../../backend/features/maintenance/staffGuidance');
 const { diagnose } = require('../../backend/features/maintenance/serverDiagnosis');
 
@@ -88,9 +91,9 @@ test('each cause that is seen gets the step written for it', () => {
     assert.match(step('memory', 'memoryShare'), /the kiosk's own work added to the load. Find out what the kiosk was doing at that time/);
 });
 
-test('a server close to its memory limit: the step names the real restart button and says the kiosk does not use it by itself', () => {
+test('a server close to its memory limit: the step names the real restart button and says this advice does not press it', () => {
     const text = stepFor(guidanceFor(found('memory', { heap: 'seen' })), 'heap');
-    assert.match(text, /The kiosk does not restart anything by itself for this finding/);
+    assert.match(text, /^The server named in that finding was close to its own memory limit\. This advice restarts nothing by itself\. If it keeps happening/);
     assert.match(text, /a System Admin can do it by hand with the Restart application button on the Operating Hours page, which only works in Manual mode/);
     assert.match(text, /It restarts the whole kiosk application, so choose a time when no visitor is using the kiosk/);
 });
@@ -179,11 +182,33 @@ test('a cause this file does not know is left out, and broken entries do not sto
     assert.deepEqual(keysOf(out.seen), ['blocked']);
     assert.deepEqual(keysOf(out.against), ['pool']);
     assert.equal(JSON.stringify(out).includes('Aliens'), false);
-    // the two causes of this kind of incident that are missing were not checked, and that is said
+    // the two causes of this kind of incident that are missing were not checked, and that is said. So is what was left out.
     assert.deepEqual(out.unknown.map((u) => [u.key, u.text]), [
         ['restart', 'These findings do not say whether a server started or restarted, so it was not checked.'],
-        ['busy', "These findings do not say whether a server used a full core's worth of CPU, so it was not checked."]
+        ['busy', "These findings do not say whether a server used a full core's worth of CPU, so it was not checked."],
+        [null, 'These findings hold something this advice has no rule for, so it is left out of this advice.']
     ]);
+    assert.equal(out.unknown[2].check, 'Read it in the list "Inside the admin and kiosk servers" in this incident file.');
+});
+
+test('a cause this file has no rule for may be one the readings showed, so "none seen" is never said over it', () => {
+    const firm = GROUPS.requests.map((key) => cause(key, 'not seen'));
+    assert.match(lastStep(guidanceFor(found('requests', {}, { causes: firm }))).text, /^The readings show none of the causes they check/);
+    for (const extra of [{ key: 'gpuHot', title: 'The GPU was hot', for: [FOR], against: [], unknown: [], verdict: 'seen' }, { key: 'gpuHot', verdict: 'not seen', against: [AGAINST] }, null, 7, 'pool', []]) {
+        const out = guidanceFor(found('requests', {}, { causes: [...firm, extra] }));
+        assert.deepEqual(out.seen, [], JSON.stringify(extra));
+        assert.deepEqual(out.unknown.map((u) => u.text), ['These findings hold something this advice has no rule for, so it is left out of this advice.'], JSON.stringify(extra));
+        assert.match(lastStep(out).text, /^The readings cannot say for certain what happened inside the two kiosk servers/, JSON.stringify(extra));
+    }
+});
+
+test('a cause of another kind of incident counts too: one that is only "not seen in the readings kept" keeps "none seen" from being said', () => {
+    const firm = GROUPS.requests.map((key) => cause(key, 'not seen'));
+    const weak = guidanceFor(found('requests', {}, { causes: [...firm, cause('heap', 'not seen in the readings kept')] }));
+    assert.deepEqual(weak.unknown, []);
+    assert.match(lastStep(weak).text, /^The readings that were kept show none of the causes they check inside the two kiosk servers, but they may not cover every moment/);
+    // firmly not seen, it changes nothing
+    assert.match(lastStep(guidanceFor(found('requests', {}, { causes: [...firm, cause('heap', 'not seen')] }))).text, /^The readings show none of the causes they check/);
 });
 
 test('two answers for one cause are not used, and it is listed once as not known', () => {
@@ -213,15 +238,46 @@ test('findings with no cause this file knows say that no advice can be drawn, ne
 test('possible explanations are the ones the readings do not measure, per kind of incident, with no order of chance', () => {
     assert.equal(guidanceFor(found('memory')).possible.length, 1);
     assert.match(guidanceFor(found('memory')).possible[0].text, /^Another program on the server PC used memory at the same time.*do not measure other programs\.$/);
-    assert.match(guidanceFor(found('cpu')).possible[0].text, /^Another program on the server PC used the CPU at the same time/);
+    const weakCpu = found('cpu', { cpuShare: 'not seen in the readings kept' });
+    assert.equal(guidanceFor(weakCpu).possible.length, 1);
+    assert.match(guidanceFor(weakCpu).possible[0].text, /^Another program on the server PC used the CPU at the same time.*do not measure other programs\.$/);
     assert.deepEqual(guidanceFor(found('requests')).possible.map((p) => p.text.split('.')[0]), [
         'The database program (MySQL) was slow or not running by itself', 'The server PC as a whole was held up: another program kept it busy, it was short of memory, or it went to sleep',
         'Something these readings do not cover, such as a wrong setting, a missing file or the network'
     ]);
     // they stay possible when a cause is seen: a share the two servers held does not say what the other programs did
-    assert.deepEqual(guidanceFor(found('cpu', { cpuShare: 'seen' })).possible, guidanceFor(found('cpu')).possible);
-    for (const out of [guidanceFor(found('memory')), guidanceFor(found('cpu')), guidanceFor(found('requests'))]) {
+    assert.deepEqual(guidanceFor(found('cpu', { cpuShare: 'seen' })).possible, guidanceFor(weakCpu).possible);
+    assert.deepEqual(guidanceFor(found('cpu', { cpuShare: 'not known' })).possible, guidanceFor(weakCpu).possible);
+    assert.deepEqual(guidanceFor(found('requests', { blocked: 'seen', restart: 'not known' })).possible, guidanceFor(found('requests')).possible);
+    for (const out of [guidanceFor(found('memory')), guidanceFor(weakCpu), guidanceFor(found('requests'))]) {
         for (const p of out.possible) assert.deepEqual(Object.keys(p), ['text']);
+    }
+});
+
+test('once the readings firmly show the two servers used little of the CPU, other programs are no longer listed as only possible', () => {
+    const out = guidanceFor(found('cpu'));
+    assert.deepEqual(out.possible, []);
+    assert.match(out.steps[0].text, /so other programs on the server PC used the rest/);
+    // the last step then does not point at a list that is empty
+    assert.equal(lastStep(out).text, 'The readings show none of the causes they check inside the two kiosk servers. That does not mean nothing was wrong, only that the cause was not found there. ' +
+        'For what to do next, follow the advice shown with this incident.');
+    assert.match(lastStep(guidanceFor(found('requests'))).text, /only that the cause was not found there\. Look at the possible explanations listed here and follow the advice shown with this incident\.$/);
+    assert.match(lastStep(guidanceFor(found('cpu', { busy: 'not seen in the readings kept' }))).text, /is not ruled out\. For what to do next, follow the advice shown with this incident\.$/);
+    assert.match(lastStep(guidanceFor(found('memory'))).text, /only that the cause was not found there\. Look at the possible explanations listed here and follow the advice shown with this incident\.$/);
+});
+
+test('the step about other programs is only given for an incident about the CPU or the memory of the PC', () => {
+    const firm = GROUPS.requests.map((key) => cause(key, 'not seen'));
+    for (const verdict of ['not seen', 'not seen in the readings kept']) {
+        for (const group of ['requests', 'memory', 'weather', undefined]) {
+            const out = guidanceFor(found('requests', {}, { group, causes: [...firm, cause('cpuShare', verdict)] }));
+            assert.equal(stepFor(out, 'cpuShare'), '', `${verdict} ${group}`);
+            assert.equal(JSON.stringify(out.steps).includes('Task Manager'), false, `${verdict} ${group}`);
+        }
+        for (const group of ['requests', 'cpu', 'weather', undefined]) {
+            const out = guidanceFor(found('requests', {}, { group, causes: [...firm, cause('memoryShare', verdict)] }));
+            assert.equal(stepFor(out, 'memoryShare'), '', `${verdict} ${group}`);
+        }
     }
 });
 
@@ -251,12 +307,16 @@ test('nothing seen: the last step says what that does and does not mean, and nev
     // every cause of this kind checked and firmly not seen
     assert.match(lastStep(guidanceFor(found('requests'))).text, /^The readings show none of the causes they check inside the two kiosk servers\. That does not mean nothing was wrong, only that the cause was not found there\./);
     // only seen in the readings kept, the readings not complete, a cause of this kind not checked, or a kind this file does not know
-    const open = /^The readings that were kept show none of the causes they check inside the two kiosk servers, but they do not cover every moment, so a cause inside them is not ruled out\./;
+    const open = /^The readings that were kept show none of the causes they check inside the two kiosk servers, but they may not cover every moment, so a cause inside them is not ruled out\./;
     assert.match(lastStep(guidanceFor(found('requests', { pool: 'not seen in the readings kept' }))).text, open);
     for (const complete of [false, undefined, null, 'true', 1]) assert.match(lastStep(guidanceFor(found('requests', {}, { complete }))).text, open, String(complete));
-    assert.match(lastStep(guidanceFor(found('requests', {}, { group: 'weather' }))).text, open);
-    // anything not known
-    const cannot = /^The readings cannot say for certain what happened inside the two kiosk servers in these minutes, so a cause inside them is not ruled out\. Do the checks listed here for what cannot be told/;
+    // anything not known, a kind of incident this file does not know among it
+    const cannot = /^The readings cannot say for certain what happened inside the two kiosk servers in these minutes, so a cause inside them is not ruled out\. Do the checks listed here for what cannot be told, and follow the advice shown with this incident\.$/;
+    for (const group of ['weather', undefined, null, 'constructor', 7]) {
+        const out = guidanceFor(found('requests', {}, { group }));
+        assert.deepEqual(out.unknown.map((u) => u.text), ['These findings do not name a kind of incident this advice knows, so it cannot say whether every cause was checked.'], String(group));
+        assert.match(lastStep(out).text, cannot, String(group));
+    }
     assert.match(lastStep(guidanceFor(found('requests', { restart: 'not known' }))).text, cannot);
     assert.match(lastStep(guidanceFor(found('requests', {}, { unknown: [HOLE] }))).text, cannot);
     assert.match(lastStep(guidanceFor(found('requests', {}, { causes: [cause('pool', 'not seen'), cause('blocked', 'not seen'), cause('busy', 'not seen')] }))).text, cannot);
@@ -321,8 +381,10 @@ test('findings saved in an older form are read as far as they go, and what they 
     const out = guidanceFor(old);
     assert.deepEqual(keysOf(out.seen), ['blocked']);
     assert.deepEqual(out.against.map((a) => [a.key, a.limited]), [['pool', true]]);
-    assert.deepEqual(out.unknown.map((u) => u.text), ['These findings do not say whether any readings were missing for this time.']);
+    assert.deepEqual(out.unknown.map((u) => u.text), ['These findings do not say whether any readings were missing for this time.',
+        'These findings do not name a kind of incident this advice knows, so it cannot say whether every cause was checked.']);
     assert.deepEqual(out.possible, []);
+    assert.deepEqual(keysOf(out.steps), ['blocked']);
     // no "used" flag at all, only the causes
     assert.deepEqual(guidanceFor({ causes: old.causes }), out);
     // a cause without a title gets this file's own
@@ -360,7 +422,8 @@ test('the findings are not changed, and the advice is plain data', () => {
 // every kind of answer this file can give, for the wording checks below
 function everyAnswer() {
     const verdicts = ['seen', 'not seen', 'not seen in the readings kept', 'not known'];
-    const out = [guidanceFor(null), guidanceFor({ used: false, test: true }), guidanceFor({ used: false }), guidanceFor({ used: true }), guidanceFor(found('requests', {}, { unknown: undefined }))];
+    const out = [guidanceFor(null), guidanceFor({ used: false, test: true }), guidanceFor({ used: false }), guidanceFor({ used: true }), guidanceFor(found('requests', {}, { unknown: undefined })),
+        guidanceFor(found('requests', {}, { group: 'weather' })), guidanceFor(found('requests', {}, { causes: [...found('requests').causes, { key: 'other', verdict: 'seen', for: [FOR] }] }))];
     for (const [group, keys] of Object.entries(GROUPS)) {
         for (const key of keys) for (const verdict of verdicts) {
             out.push(guidanceFor(found(group, { [key]: verdict })), guidanceFor(found(group, { [key]: verdict }, { unknown: [HOLE], complete: false })));
@@ -422,6 +485,7 @@ test('real findings, quiet servers: a CPU incident points at other programs, a m
     const cpu = guidanceFor(diagnose(cpuSpike, quiet(), NOW));
     assert.deepEqual(cpu.against.map((a) => [a.key, a.limited]), [['cpuShare', false], ['busy', false]]);
     assert.match(cpu.steps[0].text, /so other programs on the server PC used the rest/);
+    assert.deepEqual([cpu.possible, cpu.unknown], [[], []]);
     const memory = guidanceFor(diagnose(memorySpike, quiet(), NOW));
     assert.deepEqual(memory.against.map((a) => [a.key, a.limited]), [['heap', true], ['memoryShare', true]]);
     assert.match(memory.steps[0].text, /^In the readings that were kept, the two kiosk servers held only a small part of the PC's memory/);
@@ -449,5 +513,127 @@ test('real findings of a test incident and of a kind that does not use the readi
     assert.equal(guidanceFor(diagnose(made, quiet(), NOW), made).state, 'test');
     const disk = { detector: 'disk', kind: 'low', opened_at: OPENED };
     assert.equal(guidanceFor(diagnose(disk, quiet(), NOW), disk).state, 'unused');
+});
+
+const ROOT = path.join(__dirname, '..', '..');
+// the incident file's own code (frontend/admin/js/maintenanceIncidents.js) without the page: miBind() is left out, and
+// the escaper is the page's own, from analysis.js
+function incidentFilePage(more = {}) {
+    const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', name), 'utf8');
+    const page = vm.createContext({ console, ...more });
+    vm.runInContext(read('analysis.js').match(/function escapeHtml\(text\) \{[^}]*\}/)[0], page, { filename: 'analysis.js' });
+    const source = read('maintenanceIncidents.js').split(/\r?\n/).filter((line) => line.trim() !== 'miBind();').join('\n');
+    return vm.runInContext(`${source}\n({ miFileGuidance, miFileReads });`, page, { filename: 'maintenanceIncidents.js' });
+}
+const shown = (guidance) => incidentFilePage().miFileGuidance({ file: { guidance } });
+const count = (html, part) => html.split(part).length - 1;
+// what is left of the block once the few tags it may use are taken out: any other tag, a button or a link among them, stays
+const withoutItsTags = (html) => html.replace(/<\/?(div|h5|ul|ol|li|span|small|p)( (class|data-v)="[a-z -]*")*>/g, '');
+const NOTE = 'This advice follows fixed rules on the findings above. It does not use AI and it starts nothing by itself.';
+
+test('the incident file shows the advice in its four groups, each with its own tag, and the steps as a numbered list', () => {
+    const html = shown(guidanceFor(found('requests', { blocked: 'seen', restart: 'not known', pool: 'not seen in the readings kept' })));
+    assert.equal(html.startsWith('<div class="mt-srv mt-guide"><h5>What the readings point to</h5><ul class="mt-inv-list mt-srv-list">'), true, html.slice(0, 120));
+    assert.equal(html.includes(`<li data-v="seen"><span class="mt-inv-here">Confirmed by the readings</span>A server was blocked and could not answer<small>${FOR}</small></li>`), true);
+    assert.equal(count(html, '<li><span class="mt-inv-here">Possible, not confirmed</span>'), 3);
+    assert.equal(html.includes('<li><span class="mt-inv-here">Possible, not confirmed</span>The database program (MySQL) was slow or not running by itself.'), true);
+    assert.equal(html.includes('<li data-v="not-seen-in-the-readings-kept"><span class="mt-inv-here">Not seen in the readings kept</span>Requests waited for a free database connection</li>'), true);
+    assert.equal(html.includes('<li data-v="not-seen"><span class="mt-inv-here">The readings point away</span>A server used a full core&#39;s worth of CPU over a reading</li>'), true);
+    assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Cannot be told</span>The readings cannot say whether a server started or restarted.' +
+        '<small>Check: Check the server log (logs folder) for a start or a restart at that time. The History on the Operating Hours page says when the kiosk stopped and started, and why.</small></li>'), true);
+    assert.equal(html.includes('</ul><h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list"><li>A server stopped answering for a moment.'), true);
+    assert.equal(count(html, '<ol'), 1);
+    assert.equal(html.endsWith(`</ol><p class="mt-soft mt-inv-note">${NOTE} Confirmed means the readings show it in these minutes. It does not prove it caused the incident.</p></div>`), true, html.slice(-200));
+    // confirmed first, then possible, then what the readings point away from, then what cannot be told, then the steps
+    const places = ['Confirmed by the readings', 'Possible, not confirmed', 'Not seen in the readings kept', 'The readings point away', 'Cannot be told', 'What you can do'].map((part) => html.indexOf(part));
+    assert.deepEqual(places, [...places].sort((a, b) => a - b));
+    assert.equal(places.includes(-1), false);
+});
+
+test('the incident file leaves out a group that has nothing, and only speaks of "confirmed" when something is', () => {
+    const cpu = shown(guidanceFor(found('cpu')));
+    for (const tag of ['Confirmed by the readings', 'Possible, not confirmed', 'Cannot be told', 'Not seen in the readings kept', 'Confirmed means']) assert.equal(cpu.includes(tag), false, tag);
+    assert.equal(count(cpu, '<span class="mt-inv-here">The readings point away</span>'), 2);
+    assert.equal(count(cpu.slice(cpu.indexOf('<ol')), '<li>'), 2);
+    assert.equal(cpu.endsWith(`<p class="mt-soft mt-inv-note">${NOTE}</p></div>`), true);
+    // readings against a cause that others showed get their own tag
+    const mixed = shown(guidanceFor(found('requests', {}, { causes: GROUPS.requests.map((key) => (key === 'blocked' ? cause(key, 'seen', { against: [AGAINST] }) : cause(key, 'not seen'))) })));
+    assert.equal(mixed.includes('<li data-v="not-seen-in-the-readings-kept"><span class="mt-inv-here">Some readings point away</span>A server was blocked and could not answer</li>'), true);
+    // steps alone, or groups alone, still make a block
+    assert.equal(shown({ steps: [{ key: null, text: 'Check the server log.' }] }),
+        `<div class="mt-srv mt-guide"><h5>What the readings point to</h5><h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list"><li>Check the server log.</li></ol><p class="mt-soft mt-inv-note">${NOTE}</p></div>`);
+    assert.equal(shown({ possible: [{ text: 'Another program.' }] }),
+        `<div class="mt-srv mt-guide"><h5>What the readings point to</h5><ul class="mt-inv-list mt-srv-list"><li><span class="mt-inv-here">Possible, not confirmed</span>Another program.</li></ul><p class="mt-soft mt-inv-note">${NOTE}</p></div>`);
+});
+
+test('the incident file shows no advice block for a test incident, a kind that does not use the readings, or a file that did not load', () => {
+    const { miFileGuidance } = incidentFilePage();
+    const real = guidanceFor(found('requests', { blocked: 'seen' }));
+    assert.equal(miFileGuidance({ file: { guidance: real } }).includes('What the readings point to'), true);
+    assert.equal(miFileGuidance({ file: { guidance: guidanceFor({ used: false, test: true }) } }), '');
+    assert.equal(miFileGuidance({ file: { guidance: guidanceFor({ used: false }) } }), '');
+    assert.equal(miFileGuidance({ error: true, file: { guidance: real } }), '');
+    assert.equal(miFileGuidance({}), '');
+    assert.equal(miFileGuidance({ file: {} }), '');
+    for (const guidance of [null, undefined, '', 'text', 7, true, {}, [], { seen: 'yes', steps: 'restart' }, { seen: [null, 7, 'x'], steps: [null, { text: '' }, { key: 'blocked' }] }]) {
+        assert.equal(miFileGuidance({ file: { guidance } }), '', JSON.stringify(guidance));
+    }
+});
+
+test('readings that could not be read: the incident file says so once, with the check as the one step', () => {
+    const html = shown(guidanceFor(null));
+    assert.equal(count(html, '<li'), 2);
+    assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Cannot be told</span>The readings from inside the servers could not be read, so they say nothing about what caused this incident. ' +
+        'That is not a sign that nothing was wrong.</li>'), true);
+    assert.equal(html.includes('<ol class="mt-inv-list"><li>Open this incident file again in a few minutes.'), true);
+    // the check is the step, so it is not printed a second time under the line
+    assert.equal(html.includes('Check: '), false);
+    assert.equal(count(html, 'Open this incident file again in a few minutes.'), 1);
+});
+
+test('the advice block is only text to read: no button, link or other tag, even when the text holds some', () => {
+    const hostile = {
+        seen: [{ key: 'blocked', title: '<img src=x onerror=alert(1)>', evidence: ['<script>alert(1)</script>', '"quoted" & \'single\''] }],
+        possible: [{ text: '<b>bold</b>' }],
+        against: [{ key: 'pool', title: '<a href="/api/admin/maintenance/fix">Run the fix</a>', limited: true }, { key: 'busy', title: '<i>x</i>', mixed: true }, { key: 'restart', title: '<u>x</u>' }],
+        unknown: [{ key: null, text: '<button onclick="run()">Restart</button>', check: '<input type="submit">' }],
+        steps: [{ key: null, text: '<button data-fix="start-kiosk">Approve and start</button>' }]
+    };
+    const html = shown(hostile);
+    assert.equal(/[<>]/.test(withoutItsTags(html)), false, withoutItsTags(html));
+    assert.equal(html.includes('&lt;button data-fix=&quot;start-kiosk&quot;&gt;Approve and start&lt;/button&gt;'), true);
+    assert.equal(html.includes('&quot;quoted&quot; &amp; &#39;single&#39;'), true);
+    assert.equal(count(html, '<small>'), 3);
+    // the check itself can fail: a real button in the block is found
+    assert.equal(/[<>]/.test(withoutItsTags(html.replace('</ol>', '</ol><button>Run</button>'))), true);
+    // and every answer the server can give is shown without one
+    for (const out of everyAnswer()) {
+        const block = shown(out);
+        assert.equal(/[<>]/.test(withoutItsTags(block)), false, block);
+        assert.equal(/<(button|a|input|form|select|textarea)\b|onclick|href=/i.test(block), false, block);
+    }
+});
+
+test('the advice block sits right under the findings from inside the servers, in the readings part of the incident file', () => {
+    // the findings above the block print clock times, which another page script words: a fixed word stands in for it here
+    const { miFileReads } = incidentFilePage({ maintenanceVerdict: { when: () => 'then' } });
+    const servers = found('requests', { blocked: 'seen' });
+    const html = miFileReads({ file: { reading: null, servers, guidance: guidanceFor(servers) } }, { events: [] });
+    assert.equal(html.includes('Seen means the readings show it in these minutes. It does not prove it caused the incident.</p></div><div class="mt-srv mt-guide"><h5>What the readings point to</h5>'), true);
+    assert.equal(html.endsWith('</p></div></section>'), true);
+    assert.equal(count(html, 'What the readings point to'), 1);
+    // a test incident keeps its one line under the findings heading and gets no advice block
+    const made = miFileReads({ file: { reading: null, servers: { used: false, test: true }, guidance: guidanceFor({ used: false, test: true }) } }, { events: [] });
+    assert.equal(made.includes('This is a test incident, so the real readings from inside the servers are not shown for it.'), true);
+    assert.equal(made.includes('mt-guide'), false);
+});
+
+test('the incident file route adds the advice from the findings it has just read, before it answers', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'backend', 'features', 'maintenance', 'routes.js'), 'utf8');
+    const from = source.indexOf("router.get('/incident-file/:id'");
+    const route = source.slice(from, source.indexOf('router.', from + 10));
+    const [read, add, answer] = ['serverDiagnosis.forIncident(incident)', 'file.guidance = staffGuidance.guidanceFor(file.servers, incident);', 'res.json({ success: true, file })'].map((part) => route.indexOf(part));
+    assert.equal(from > 0 && read > 0, true);
+    assert.equal(add > read && answer > add, true, JSON.stringify([read, add, answer]));
 });
 // <Jun Kai end>
