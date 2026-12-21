@@ -63,9 +63,10 @@ pool.on('connection', (connection) => {
 // pool: the kiosk save gate is asked while a delete transaction holds row locks that main-pool queries may wait on
 const sidePools = new Map();
 const newPoolListeners = [];
-function sidePool(name, connectionLimit = 2) {
+// more: pool options of this pool alone, for example a shorter connectTimeout for a quick "does it answer" question
+function sidePool(name, connectionLimit = 2, more = {}) {
     if (!sidePools.has(name)) {
-        const side = mysql.createPool({ ...POOL_OPTIONS, connectionLimit });
+        const side = mysql.createPool({ ...POOL_OPTIONS, connectionLimit, ...more });
         side.on('connection', (connection) => connection.query("SET time_zone = '+00:00'"));
         sidePools.set(name, side);
         for (const fn of newPoolListeners) {

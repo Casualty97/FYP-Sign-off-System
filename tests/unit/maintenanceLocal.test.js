@@ -1,0 +1,439 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what the Maintenance page can still read while the database does not answer
+// (backend/features/maintenance/localView.js and GET /api/admin/maintenance/local). No database is used: the database
+// module is replaced by a pool the tests control, and the readings come from a temporary folder.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const express = require('express');
+const session = require('express-session');
+
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'maintenance-local-'));
+const ROUTE_DIR = path.join(DIR, 'route');
+fs.mkdirSync(ROUTE_DIR);
+test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+
+const stub = (relative, exports) => {
+    const file = require.resolve(relative);
+    require.cache[file] = { id: file, filename: file, loaded: true, exports };
+};
+
+// the pool the route's own question gets. mode: 'ok', 'refuse', 'throw', 'hang' (never calls back) or 'stall' (hands
+// out a connection whose query never answers)
+const fake = { mode: 'ok', asked: 0, options: null, destroyed: 0, queries: [] };
+function fakePool(control) {
+    return {
+        getConnection(cb) {
+            control.asked += 1;
+            if (control.mode === 'throw') throw Object.assign(new Error('pool broke at 10.1.2.3 as kioskuser'), { code: 'EPOOLBROKE' });
+            if (control.mode === 'hang') return;
+            if (control.mode === 'refuse') return void setImmediate(() => cb(Object.assign(new Error('connect ECONNREFUSED 10.1.2.3:3306 as kioskuser'), { code: 'ECONNREFUSED' })));
+            const connection = {
+                query(sql, done) {
+                    control.queries.push(sql);
+                    if (control.mode === 'stall') return;
+                    if (control.mode === 'denied') return void setImmediate(() => done(Object.assign(new Error("Access denied for user 'kioskuser'@'10.1.2.3'"), { code: 'ER_ACCESS_DENIED_ERROR' })));
+                    setImmediate(() => done(null, [{ 1: 1 }]));
+                },
+                destroy() { control.destroyed += 1; },
+                release() { control.released = (control.released || 0) + 1; }
+            };
+            if (control.late) return void setTimeout(() => cb(null, connection), control.late);
+            setImmediate(() => cb(null, connection));
+        }
+    };
+}
+
+const realReadings = require('../../backend/features/aiops/serverReadings');
+const readingCalls = [];
+stub('../../backend/features/aiops/serverReadings', {
+    ...realReadings,
+    readWindow: (...args) => { readingCalls.push(args); return realReadings.readWindow(args[0], args[1], ROUTE_DIR); }
+});
+stub('../../backend/core/db', {
+    all: () => { throw new Error('the database is not used here'); },
+    get: () => { throw new Error('the database is not used here'); },
+    run: () => { throw new Error('the database is not used here'); },
+    sidePool: (name, limit, more) => {
+        fake.options = { name, limit, more };
+        if (fake.mode === 'no-module') throw Object.assign(new Error('Cannot reach 10.1.2.3 as kioskuser'), { code: 'ENOTFOUND' });
+        return fakePool(fake);
+    }
+});
+stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
+stub('../../backend/features/maintenance/kioskStatus', { kioskServer: () => ({ answers: null, open: null, checkedAt: null, stale: false }) });
+
+const localView = require('../../backend/features/maintenance/localView');
+const auth = require('../../backend/core/auth');
+const router = require('../../backend/features/maintenance/routes');
+
+const T = Date.UTC(2026, 11, 21, 4, 0, 0);
+const SEC = 1000;
+const MIN = 60 * SEC;
+const line = (at, more = {}) => JSON.stringify({
+    at: new Date(at).toISOString(), pid: 10, started: '2026-12-21T00:00:00.000Z', mono: 1, spanMs: 30000, cpuMs: 3600, cpu: 12, rssMb: 180,
+    heapMb: 60, heapLimitMb: 4096, loopP99Ms: 4, loopMaxMs: 45, pcMemMb: 16000, cores: 8, queued: {}, limits: { main: 10 }, watched: ['main'], ...more
+});
+const writeDay = (dir, server, at, lines) => fs.writeFileSync(path.join(dir, `${server}-${new Date(at).toISOString().slice(0, 10)}.jsonl`), lines.join('\n') + '\n');
+const folder = (name) => { const dir = path.join(DIR, name); fs.mkdirSync(dir); return dir; };
+const answering = () => ({ pool: () => fakePool({ mode: 'ok', asked: 0, destroyed: 0, queries: [] }) });
+const view = (dir, more = {}) => localView.createLocalView({
+    now: () => T,
+    readWindow: (from, to) => realReadings.readWindow(from, to, dir),
+    path: () => ({ state: 'unknown', note: 'The first check has not run yet', checking: false, lastRun: null }),
+    pathRuns: () => [],
+    kiosk: () => ({ answers: null, open: null, checkedAt: null, stale: false }),
+    healthRuns: () => [],
+    ...answering(),
+    ...more
+});
+
+// ---------------------------------------------------------------- the readings from disk
+test('each server shows its newest reading from the readings folder, with its time and age', async () => {
+    const dir = folder('newest');
+    writeDay(dir, 'admin', T, [line(T - 80 * SEC, { cpu: 90 }), line(T - 50 * SEC, { cpu: 70 }), line(T - 20 * SEC, { queued: { main: 2, maintenance: 1 }, watched: ['main', 'maintenance'] })]);
+    writeDay(dir, 'kiosk', T, [line(T - 5 * MIN, { cpu: 3, rssMb: 95, loopMaxMs: 12 })]);
+    const { live } = await view(dir).build();
+    assert.deepEqual(live.servers.map((s) => s.key), ['admin', 'kiosk']);
+    const [admin, kiosk] = live.servers;
+    assert.deepEqual(admin, {
+        key: 'admin', name: 'Admin server', state: 'read', at: new Date(T - 20 * SEC).toISOString(), ageMs: 20 * SEC, late: false,
+        spanMs: 30000, cpu: 12, memoryMb: 180, loopP99Ms: 4, loopMaxMs: 45, poolWaits: 3
+    });
+    assert.equal(kiosk.state, 'read');
+    assert.equal(kiosk.ageMs, 5 * MIN);
+    assert.equal(kiosk.late, true, 'a reading is due every 30 s, so one from 5 minutes ago is late');
+    assert.equal(kiosk.poolWaits, 0, 'a watched pool with no waits is a real zero');
+    assert.equal(live.everyMs, 30 * SEC);
+});
+
+test('the reading is late only after three missed readings', async () => {
+    for (const [age, late] of [[90 * SEC, false], [90 * SEC + 1, true]]) {
+        const dir = folder(`late-${age}`);
+        writeDay(dir, 'admin', T, [line(T - age)]);
+        assert.equal((await view(dir).build()).live.servers[0].late, late, `${age} ms old`);
+    }
+});
+
+test('no reading in the past 30 minutes says none, and a file that cannot be read says unreadable: neither shows figures', async () => {
+    const dir = folder('missing');
+    writeDay(dir, 'admin', T, [line(T - 31 * MIN), 'not json at all', JSON.stringify({ at: 'no time' })]);
+    fs.mkdirSync(path.join(dir, `kiosk-${new Date(T).toISOString().slice(0, 10)}.jsonl`)); // a folder with the file's name: reading it fails
+    const { live } = await view(dir).build();
+    assert.deepEqual(live.servers, [{ key: 'admin', name: 'Admin server', state: 'none' }, { key: 'kiosk', name: 'Kiosk server', state: 'unreadable' }]);
+    const empty = await view(folder('empty')).build();
+    assert.deepEqual(empty.live.servers.map((s) => s.state), ['none', 'none']);
+});
+
+test('a figure the reading does not hold stays null and never turns into 0', async () => {
+    const dir = folder('holes');
+    writeDay(dir, 'admin', T, [line(T - 10 * SEC, { cpu: null, rssMb: '180', loopP99Ms: undefined, loopMaxMs: 'slow', spanMs: null, queued: {}, watched: [] })]);
+    writeDay(dir, 'kiosk', T, [line(T - 10 * SEC, { queued: { main: 'many' } })]);
+    const [admin, kiosk] = (await view(dir).build()).live.servers;
+    for (const key of ['cpu', 'memoryMb', 'loopP99Ms', 'loopMaxMs', 'spanMs']) assert.equal(admin[key], null, key);
+    assert.equal(admin.poolWaits, null, 'no pool was watched, so no wait count is known');
+    assert.equal(kiosk.poolWaits, null, 'a count that is not a number is not a count');
+    assert.equal(localView.serverView('admin', [{ at: 'never' }], T).state, 'unreadable');
+    assert.equal(localView.serverView('admin', undefined, T).state, 'unreadable');
+});
+
+test('the reading folder failing as a whole still gives an answer, with both servers unreadable', async () => {
+    for (const readWindow of [() => { throw new Error('disk gone'); }, () => Promise.reject(new Error('disk gone')), () => null, () => ({})]) {
+        const { live } = await view(null, { readWindow }).build();
+        assert.deepEqual(live.servers.map((s) => s.state), ['unreadable', 'unreadable']);
+    }
+});
+
+// ---------------------------------------------------------------- what memory holds
+test('the path check and the kiosk server check come from memory, without any error text', async () => {
+    const run = {
+        at: new Date(T - 2 * MIN).toISOString(), trigger: 'timer', state: 'down', totalMs: 40,
+        steps: [
+            { key: 'start', label: 'Start screen', state: 'ok', ms: 12, summary: 'The start screen loads', detail: null },
+            { key: 'db', label: 'Database', state: 'down', ms: 3, summary: 'The database did not answer: connect ECONNREFUSED 10.1.2.3:3306', detail: { host: '10.1.2.3' } },
+            { key: 'questions', label: 'Questions', state: 'skipped', ms: null, summary: 'Not checked: needs the database', detail: null }
+        ]
+    };
+    const kiosk = { answers: true, open: true, checkedAt: new Date(T - 40 * SEC).toISOString(), stale: false };
+    const local = await view(folder('memory'), { path: () => ({ state: 'down', note: null, checking: true, everySeconds: 300, lastRun: run }), kiosk: () => kiosk }).build();
+    assert.deepEqual(local.live.path, {
+        state: 'down', note: null, checking: true, checkedAt: run.at,
+        steps: [{ key: 'start', label: 'Start screen', state: 'ok' }, { key: 'db', label: 'Database', state: 'down' }, { key: 'questions', label: 'Questions', state: 'skipped' }]
+    });
+    assert.deepEqual(local.live.kiosk, kiosk);
+    assert.equal(JSON.stringify(local).includes('10.1.2.3'), false, 'no step summary or detail is passed on');
+});
+
+test('a part of memory that throws or is not there yet becomes null, and the answer still comes', async () => {
+    const boom = () => { throw new Error('not started'); };
+    const local = await view(folder('throws'), { path: boom, kiosk: boom, pathRuns: boom, healthRuns: boom }).build();
+    assert.equal(local.live.path, null);
+    assert.equal(local.live.kiosk, null);
+    assert.equal(local.database.lastAnsweredAt, new Date(T).toISOString(), 'this question was answered just now');
+    assert.equal(localView.pathView(null), null);
+    assert.deepEqual(localView.pathView({ state: 'ok', lastRun: { at: 'never' } }).checkedAt, null);
+});
+
+// ---------------------------------------------------------------- does the database answer now
+test('a database that answers is asked SELECT 1 on a new connection, which is closed again', async () => {
+    const control = { mode: 'ok', asked: 0, destroyed: 0, queries: [] };
+    const local = await view(folder('answers'), { pool: () => fakePool(control) }).build();
+    assert.equal(local.database.answers, true);
+    assert.equal(local.database.reason, null);
+    assert.equal(local.database.waitMs, 1500);
+    assert.equal(local.database.checkedAt, new Date(T).toISOString());
+    assert.equal(local.database.lastAnsweredAt, new Date(T).toISOString());
+    assert.equal(local.database.lastAnsweredFrom, 'ping');
+    assert.deepEqual(control.queries, ['SELECT 1'], 'it only reads');
+    assert.equal(control.destroyed, 1, 'the connection is not kept for the next question');
+    assert.equal(control.released || 0, 0);
+});
+
+test('a database that refuses, throws or answers with an error reads as not answering, with the error code and never its text', async () => {
+    const cases = [
+        [{ mode: 'refuse' }, 'ECONNREFUSED'],
+        [{ mode: 'throw' }, 'EPOOLBROKE'],
+        [{ mode: 'denied' }, 'ER_ACCESS_DENIED_ERROR']
+    ];
+    for (const [control, reason] of cases) {
+        Object.assign(control, { asked: 0, destroyed: 0, queries: [] });
+        const local = await view(folder(`fails-${control.mode}`), { pool: () => fakePool(control) }).build();
+        assert.equal(local.database.answers, false, control.mode);
+        assert.equal(local.database.reason, reason, control.mode);
+        assert.equal(local.database.lastAnsweredAt, null, 'nothing saw it answer');
+        const text = JSON.stringify(local);
+        assert.equal(/kioskuser|10\.1\.2\.3|Access denied/.test(text), false, `${control.mode}: no error text leaves the server`);
+        assert.equal(local.unavailable.length, 6, 'the list is still there');
+    }
+    const denied = { mode: 'denied', asked: 0, destroyed: 0, queries: [] };
+    await view(folder('fails-closed'), { pool: () => fakePool(denied) }).build();
+    assert.equal(denied.destroyed, 1, 'a connection whose query failed is closed');
+});
+
+test('an error with no usable code gives the fixed word, not the error text', async () => {
+    const weird = [new Error('secret host 10.1.2.3'), Object.assign(new Error('x'), { code: 42 }), Object.assign(new Error('x'), { code: 'lower case words 10.1.2.3' }), null, 'a string'];
+    for (const error of weird) {
+        const pool = () => ({ getConnection: (cb) => setImmediate(() => cb(error || new Error('x'))) });
+        const local = await view(null, { pool, readWindow: () => ({}) }).build();
+        assert.equal(local.database.reason, 'error');
+    }
+    const local = await view(null, { pool: () => { throw new Error('no module at C:/secret'); }, readWindow: () => ({}) }).build();
+    assert.deepEqual([local.database.answers, local.database.reason], [false, 'error']);
+});
+
+test('a database that never answers cannot hold the answer past the wait, and its connection is closed', async () => {
+    for (const mode of ['hang', 'stall']) {
+        const control = { mode, asked: 0, destroyed: 0, queries: [] };
+        const started = Date.now();
+        const local = await view(folder(`slow-${mode}`), { pool: () => fakePool(control), waitMs: 80 }).build();
+        const took = Date.now() - started;
+        assert.equal(local.database.answers, false, mode);
+        assert.equal(local.database.reason, 'no-answer-in-time', mode);
+        assert.ok(took >= 70 && took < 1000, `${mode}: answered after ${took} ms, the wait is 80 ms`);
+        assert.equal(control.destroyed, mode === 'stall' ? 1 : 0, `${mode}: a connection that was handed out is closed`);
+        assert.equal(local.live.servers.length, 2, 'the rest of the answer is complete');
+    }
+    assert.ok(localView.PING_CONNECT_MS < localView.PING_WAIT_MS, 'a hanging connect ends itself before the wait is over');
+    assert.ok(localView.PING_WAIT_MS <= 2000, 'the wait stays short');
+});
+
+test('a connection that arrives after the wait is over is closed and never turns the answer around', async () => {
+    const control = { mode: 'ok', late: 160, asked: 0, destroyed: 0, queries: [] };
+    const local = await view(folder('late-connection'), { pool: () => fakePool(control), waitMs: 60 }).build();
+    assert.equal(local.database.answers, false);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(control.destroyed, 1, 'the late connection is closed');
+    assert.deepEqual(control.queries, [], 'and nothing is asked on it');
+});
+
+test('after a question that got no answer, the next one asks again and sees the database back', async () => {
+    const control = { mode: 'stall', asked: 0, destroyed: 0, queries: [] };
+    let now = T;
+    const local = view(folder('recovers'), { pool: () => fakePool(control), waitMs: 60, now: () => now });
+    const down = await local.build();
+    assert.equal(down.database.answers, false);
+    assert.equal(down.database.lastAnsweredAt, null);
+    assert.equal(local._state.inFlight, null, 'the question that ran out of time is not kept');
+    control.mode = 'ok';
+    now = T + 9 * SEC;
+    const up = await local.build();
+    assert.equal(up.database.answers, true);
+    assert.equal(control.asked, 2, 'a new connection was asked for');
+    assert.equal(up.database.lastAnsweredAt, new Date(T + 9 * SEC).toISOString());
+    control.mode = 'refuse';
+    now = T + 18 * SEC;
+    const again = await local.build();
+    assert.equal(again.database.answers, false);
+    assert.equal(again.database.lastAnsweredAt, new Date(T + 9 * SEC).toISOString(), 'the last answer it saw is remembered');
+    assert.equal(again.database.lastAnsweredFrom, 'ping');
+});
+
+test('requests that arrive together share one question', async () => {
+    const control = { mode: 'ok', asked: 0, destroyed: 0, queries: [] };
+    const local = view(folder('together'), { pool: () => fakePool(control) });
+    const all = await Promise.all([local.build(), local.build(), local.build()]);
+    assert.equal(control.asked, 1);
+    assert.deepEqual(all.map((a) => a.database.answers), [true, true, true]);
+    await local.build();
+    assert.equal(control.asked, 2, 'a later request asks again');
+});
+
+test('the last time the database answered comes from memory: the newest passed check, never a failed one', async () => {
+    const refuse = { pool: () => fakePool({ mode: 'refuse', asked: 0, destroyed: 0, queries: [] }) };
+    const run = (ago, state) => ({ at: new Date(T - ago).toISOString(), steps: [{ key: 'start', state: 'ok' }, { key: 'db', state }] });
+    const round = (ago, status, extra = {}) => ({ at: new Date(T - ago).toISOString(), results: [{ key: 'kiosk', status: 'ok' }, { key: 'database', status }], ...extra });
+    const seen = async (pathRuns, healthRuns) => {
+        const { database } = await view(null, { ...refuse, readWindow: () => ({}), pathRuns: () => pathRuns, healthRuns: () => healthRuns }).build();
+        return [database.lastAnsweredAt, database.lastAnsweredFrom];
+    };
+    assert.deepEqual(await seen([], []), [null, null], 'not known since this server started');
+    assert.deepEqual(await seen([run(20 * MIN, 'ok'), run(15 * MIN, 'ok'), run(10 * MIN, 'down'), run(5 * MIN, 'skipped')], []), [new Date(T - 15 * MIN).toISOString(), 'path']);
+    assert.deepEqual(await seen([run(15 * MIN, 'ok')], [round(12 * MIN, 'ok'), round(7 * MIN, 'down'), round(2 * MIN, 'unknown')]), [new Date(T - 12 * MIN).toISOString(), 'health']);
+    assert.deepEqual(await seen([run(3 * MIN, 'ok')], [round(12 * MIN, 'ok')]), [new Date(T - 3 * MIN).toISOString(), 'path']);
+    assert.deepEqual(await seen([run(3 * MIN, 'warn'), { at: 'never', steps: [{ key: 'db', state: 'ok' }] }, { at: new Date(T).toISOString() }], [{ at: new Date(T).toISOString() }]), [null, null],
+        'a warning, a run with no readable time and a round with no results prove nothing');
+});
+
+// ---------------------------------------------------------------- what cannot be read, and the empty slot
+test('the things that need the database are a fixed list of plain names, and saved evidence is an empty slot', async () => {
+    const first = await view(folder('list')).build();
+    assert.deepEqual(first.unavailable.map((u) => u.key), ['incidents', 'checks', 'resources', 'feedback', 'playback', 'settings']);
+    for (const item of first.unavailable) assert.ok(typeof item.name === 'string' && item.name.length > 10, item.key);
+    assert.equal(first.preserved, null);
+    assert.ok('preserved' in first);
+    first.unavailable[0].name = 'changed';
+    first.unavailable.push({ key: 'x', name: 'y' });
+    const second = await view(folder('list-2')).build();
+    assert.equal(second.unavailable.length, 6, 'an answer that was changed does not change the next one');
+    assert.notEqual(second.unavailable[0].name, 'changed');
+    assert.throws(() => { 'use strict'; localView.UNAVAILABLE.push({}); });
+});
+
+// ---------------------------------------------------------------- the route
+let server, base;
+test.before(async () => {
+    const app = express();
+    app.use(express.json());
+    app.use(session({ secret: 'unit-test-only', resave: false, saveUninitialized: false }));
+    app.post('/sign-in-for-the-test', (req, res) => { req.session.user = { id: 7, username: 'tester', role: req.body.role || 'admin' }; res.json({ ok: true }); });
+    app.use('/api/admin/maintenance', router);
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = { host: '127.0.0.1', port: server.address().port };
+});
+test.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
+
+function ask(method, url, { cookie, body } = {}) {
+    return new Promise((resolve, reject) => {
+        const text = body ? JSON.stringify(body) : null;
+        const headers = { ...(cookie ? { cookie } : {}), ...(text ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } : {}) };
+        const req = http.request({ ...base, method, path: url, headers }, (res) => {
+            let data = '';
+            res.on('data', (chunk) => { data += chunk; });
+            res.on('end', () => {
+                let json = null;
+                try { json = JSON.parse(data); } catch { json = null; }
+                resolve({ status: res.statusCode, json, cookie: (res.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ') });
+            });
+        });
+        req.on('error', reject);
+        req.end(text || undefined);
+    });
+}
+const signIn = async (role) => (await ask('POST', '/sign-in-for-the-test', { body: { role } })).cookie;
+const LOCAL = '/api/admin/maintenance/local';
+
+test('without a sign-in the route answers 401 like its neighbours, before anything is read or asked', async () => {
+    fake.mode = 'ok';
+    fake.asked = 0;
+    readingCalls.length = 0;
+    const neighbour = await ask('GET', '/api/admin/maintenance/status');
+    const local = await ask('GET', LOCAL);
+    assert.equal(local.status, 401);
+    assert.deepEqual(local.json, { error: 'Authentication required' });
+    assert.deepEqual([local.status, local.json], [neighbour.status, neighbour.json]);
+    assert.equal((await ask('GET', LOCAL, { cookie: 'connect.sid=s%3Amade-up.signature' })).status, 401, 'a made-up cookie signs nobody in');
+    assert.equal(fake.asked, 0, 'the database was not asked');
+    assert.equal(readingCalls.length, 0, 'no reading was read');
+});
+
+test('a signed-in admin gets the readings, the list and the empty slot while the database refuses, throws or cannot be loaded', async () => {
+    const now = Date.now();
+    writeDay(ROUTE_DIR, 'admin', now, [line(now - 20 * SEC)]);
+    const cookie = await signIn('admin');
+    for (const [mode, reason] of [['refuse', 'ECONNREFUSED'], ['throw', 'EPOOLBROKE'], ['no-module', 'ENOTFOUND'], ['denied', 'ER_ACCESS_DENIED_ERROR']]) {
+        fake.mode = mode;
+        const answer = await ask('GET', LOCAL, { cookie });
+        assert.equal(answer.status, 200, mode);
+        assert.equal(answer.json.success, true);
+        const local = answer.json.local;
+        assert.deepEqual([local.database.answers, local.database.reason], [false, reason], mode);
+        assert.equal(local.live.servers[0].state, 'read', mode);
+        assert.equal(local.live.servers[0].cpu, 12);
+        assert.ok(local.live.servers[0].ageMs >= 20 * SEC && local.live.servers[0].ageMs < 80 * SEC, `age ${local.live.servers[0].ageMs}`);
+        assert.equal(local.live.servers[1].state, 'none');
+        assert.equal(local.unavailable.length, 6);
+        assert.equal(local.preserved, null);
+        assert.equal(/kioskuser|10\.1\.2\.3/.test(JSON.stringify(answer.json)), false, 'no error text');
+    }
+    assert.deepEqual(fake.options, { name: 'local-ping', limit: 1, more: { connectTimeout: localView.PING_CONNECT_MS, waitForConnections: false } },
+        'the question has a pool of its own that never queues and whose connect ends before the wait');
+});
+
+test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', async () => {
+    const cookie = await signIn('admin');
+    for (const mode of ['hang', 'stall']) {
+        fake.mode = mode;
+        const started = Date.now();
+        const answer = await ask('GET', LOCAL, { cookie });
+        const took = Date.now() - started;
+        assert.equal(answer.status, 200, mode);
+        assert.deepEqual([answer.json.local.database.answers, answer.json.local.database.reason], [false, 'no-answer-in-time'], mode);
+        assert.ok(took >= localView.PING_WAIT_MS - 100 && took < localView.PING_WAIT_MS + 1500, `${mode}: answered after ${took} ms`);
+    }
+    fake.mode = 'ok';
+    const back = await ask('GET', LOCAL, { cookie });
+    assert.equal(back.json.local.database.answers, true, 'the next request after the hang sees the database back');
+});
+
+test('nothing in the request changes what is read', async () => {
+    fake.mode = 'ok';
+    const cookie = await signIn('admin');
+    readingCalls.length = 0;
+    const plain = (await ask('GET', LOCAL, { cookie })).json.local;
+    const pushed = (await ask('GET', `${LOCAL}?dir=..%2F..%2F&server=..%2Fsecret&file=C%3A%5Cx&from=0&to=9999999999999&minutes=100000`, { cookie })).json.local;
+    assert.deepEqual(pushed.live.servers.map((s) => [s.key, s.state, s.at]), plain.live.servers.map((s) => [s.key, s.state, s.at]));
+    assert.deepEqual(Object.keys(pushed).sort(), ['at', 'database', 'live', 'preserved', 'unavailable']);
+    assert.equal(readingCalls.length, 2);
+    for (const args of readingCalls) {
+        assert.equal(args.length, 2, 'only a start and an end time are handed to the readings, never a folder or a name');
+        assert.equal(args[1] - args[0], 30 * MIN);
+        assert.ok(Math.abs(args[1] - Date.now()) < 5000, 'the window ends now');
+    }
+    assert.equal((await ask('GET', `${LOCAL}/..%2F..%2Fsecret`, { cookie })).status, 404);
+});
+
+test('the route is read only: GET alone, behind the same sign-in check, and no other route was added', async () => {
+    const cookie = await signIn('system_admin');
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) assert.equal((await ask(method, LOCAL, { cookie, body: { a: 1 } })).status, 404, method);
+    const routes = router.stack.filter((layer) => layer.route).map((layer) => ({
+        line: `${Object.keys(layer.route.methods).filter((m) => layer.route.methods[m]).map((m) => m.toUpperCase()).join(',')} ${layer.route.path}`,
+        first: layer.route.stack[0].handle
+    }));
+    assert.deepEqual(routes.map((r) => r.line), [
+        'GET /status', 'GET /overview', 'GET /local', 'GET /windows', 'GET /archive-room', 'GET /playback', 'GET /resources', 'GET /incident-file/:id',
+        'POST /check-now', 'GET /policy-change', 'POST /policy-change/:id/undo', 'POST /policy-change/:id/keep'
+    ]);
+    // the two System Admin routes start with requireAdmin, which checks the sign-in and the role in one step
+    for (const route of routes) assert.ok([auth.requireAuth, auth.requireAdmin].includes(route.first), `${route.line}: a sign-in check runs first`);
+    assert.equal(router.stack.filter((layer) => !layer.route).length, 0, 'no middleware sits in front of the routes');
+    const local = router.stack.find((layer) => layer.route && layer.route.path === '/local').route;
+    assert.equal(local.stack[0].handle, auth.requireAuth, 'the same sign-in check as /status and /overview');
+    assert.equal(local.stack.length, 2, 'the sign-in check and the handler, nothing else');
+});
+// <Jun Kai end>

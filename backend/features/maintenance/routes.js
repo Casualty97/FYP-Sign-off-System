@@ -22,6 +22,7 @@ const { kioskServer } = require('./kioskStatus');
 const { logAudit } = require('../../core/audit');
 const windows = require('./windows'); // <Jun Kai/>
 const archiveRoom = require('./archiveRoom');
+const localView = require('./localView');
 
 const router = express.Router();
 
@@ -76,6 +77,14 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
     try { open = require('../serverControl/openState').current(); } catch { open = null; }
     const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, open, Date.now()) } : ahead;
     res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+});
+
+// GET /api/admin/maintenance/local  what can still be shown while the database does not answer (localView.js): the
+// newest server readings from disk, the path check and the kiosk server check from memory, whether the database
+// answers now, and the names of what cannot be read without it. Read only. Nothing of the request is used, so the
+// request cannot choose what is read.
+router.get('/local', auth.requireAuth, async (req, res) => {
+    res.json({ success: true, local: await localView.build() });
 });
 
 // <Jun Kai start>
