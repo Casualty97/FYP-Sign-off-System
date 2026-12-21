@@ -970,6 +970,216 @@ test('the incident file gets every saved episode oldest first, without the readi
     assert.equal(await evidence.forIncident(null, w.dir), null);
 });
 
+// what a folder holds: every name with its size and the time it was last written
+const holds = (dir) => fs.readdirSync(dir).sort().map((name) => {
+    const s = fs.statSync(path.join(dir, name));
+    return [name, s.isDirectory() ? 'folder' : s.size, s.mtimeMs];
+});
+
+// what the module remembers between two calls
+const remembered = () => {
+    const s = evidence._state;
+    return JSON.stringify([[...s.finals], [...s.settled], [...s.told], s.lastError, s.lastSweep, s.tempSeq, s.running]);
+};
+
+// the text of a saved copy as if it had been made for another incident and another start, with one thing changed
+function copyFor(text, id, ms, change = (r) => r) {
+    const r = JSON.parse(text);
+    r.incidentId = id;
+    r.episodeStart = iso(ms);
+    r.diagnosis.started = iso(ms);
+    return JSON.stringify(change(r));
+}
+
+const NO_COPIES = { readable: true, total: 0, shown: [], more: 0, unreadable: 0, evicted: { removed: 0, complete: true }, rulesNow: diagnosis.RULES_VERSION };
+const NOT_LISTED = { readable: false, total: null, shown: null, more: null, unreadable: null, evicted: null, rulesNow: diagnosis.RULES_VERSION };
+
+test('the list of saved copies reads the folder only: newest first, in short, and it changes nothing', async (t) => {
+    const w = world(t);
+    const again = O + 30 * MIN;
+    w.both(series());
+    w.both(series({ at: again }));
+    const id = await open(w.store);
+    await resolve(w.store, id, O + 10 * MIN);
+    await reopen(w.store, id, again);
+    const now = again + 60 * SEC;
+    assert.deepEqual(await w.sweep(now), { ok: true, finals: 1, partials: 1, later: 0, removed: 0 });
+
+    const folder = holds(w.dir);
+    const memory = remembered();
+    const lines = said.length;
+    const list = await evidence.listSaved({ dir: w.dir });
+    assert.deepEqual(Object.keys(list), ['readable', 'total', 'shown', 'more', 'unreadable', 'evicted', 'rulesNow']);
+    assert.deepEqual({ ...list, shown: list.shown.length }, { ...NO_COPIES, total: 2, shown: 2 });
+    const short = (at) => w.record(id, at).diagnosis.causes.map((c) => ({ key: c.key, verdict: c.verdict }));
+    assert.equal(short(O).length, 4);
+    assert.deepEqual(list.shown, [{
+        incidentId: id, detector: 'services', kind: 'slow', subject: 'database', openedAt: OPENED, episodeStart: iso(again), state: 'partial',
+        capturedAt: iso(now), finalisedAt: null, rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, linesLeftOut: false,
+        complete: w.record(id, again).diagnosis.complete === true, causes: short(again)
+    }, {
+        incidentId: id, detector: 'services', kind: 'slow', subject: 'database', openedAt: OPENED, episodeStart: OPENED, state: 'final',
+        capturedAt: iso(now), finalisedAt: iso(now), rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, linesLeftOut: false,
+        complete: true, causes: short(O)
+    }]);
+    assert.equal(w.record(id).diagnosis.complete, true);
+    // no reading line and no sentence of the saved diagnosis is passed on
+    const text = JSON.stringify(list);
+    for (const part of ['"rssMb"', '"readings"', '"window"', '"title"', '"against"', '"unknown"', '"group"']) {
+        assert.equal(w.text(id).includes(part), true, part);
+        assert.equal(text.includes(part), false, part);
+    }
+    assert.deepEqual([...new Set(list.shown.flatMap((item) => item.causes.map((cause) => Object.keys(cause).join())))], ['key,verdict']);
+
+    // the call wrote nothing, removed nothing, remembered nothing and said nothing
+    assert.deepEqual(holds(w.dir), folder);
+    assert.equal(remembered(), memory);
+    assert.equal(said.length, lines);
+    assert.equal(told.length, 0);
+});
+
+test('a missing or empty folder has no saved copies, and a folder that cannot be listed is not an empty one', async (t) => {
+    const w = world(t);
+    const none = path.join(w.root, 'none');
+    assert.deepEqual(await evidence.listSaved({ dir: none }), NO_COPIES);
+    assert.equal(fs.existsSync(none), false);
+    fs.mkdirSync(w.dir);
+    assert.deepEqual(await evidence.listSaved({ dir: w.dir }), NO_COPIES);
+    // files that are not copies are not counted: a temp file, a name with a path in it, a note
+    for (const name of [`1-${O}.json.5.tmp`, `1-${O}.json.bak`, `0-${O}.json`, `1-${O}.txt`, 'notes.json']) fs.writeFileSync(path.join(w.dir, name), '{}');
+    assert.deepEqual(await evidence.listSaved({ dir: w.dir }), NO_COPIES);
+    assert.equal(holds(w.dir).length, 5);
+
+    // the folder is there but cannot be listed: that is said, and never given as a folder with nothing in it
+    fs.writeFileSync(path.join(w.root, 'a-file'), '');
+    assert.deepEqual(await evidence.listSaved({ dir: path.join(w.root, 'a-file') }), NOT_LISTED);
+    await withFs('readdir', () => { throw failWith('EACCES'); }, async () => {
+        assert.deepEqual(await evidence.listSaved({ dir: w.dir }), NOT_LISTED);
+    });
+    // whatever it is given, it answers and does not throw
+    assert.deepEqual(await evidence.listSaved({ dir: null }), NOT_LISTED);
+    assert.deepEqual(await evidence.listSaved({ dir: 5 }), NOT_LISTED);
+    assert.deepEqual(await evidence.listSaved({ dir: w.dir, get limit() { throw new Error('made up for the test'); } }), NOT_LISTED);
+    assert.equal(said.length, 0);
+});
+
+test('more copies than the list reads: the newest are read, the older ones are counted, and the number read has a top', async (t) => {
+    const w = world(t);
+    const [a, b, c] = await three(w);
+    const starts = async (limit) => {
+        const list = await evidence.listSaved({ dir: w.dir, limit });
+        return [list.shown.map((item) => [item.incidentId, item.episodeStart]), list.total, list.more, list.unreadable];
+    };
+    assert.deepEqual(await starts(2), [[[c, iso(O + 2 * HOUR)], [b, iso(O + HOUR)]], 3, 1, 0]);
+    assert.deepEqual(await starts(1), [[[c, iso(O + 2 * HOUR)]], 3, 2, 0]);
+    assert.deepEqual(await starts(3), [[[c, iso(O + 2 * HOUR)], [b, iso(O + HOUR)], [a, OPENED]], 3, 0, 0]);
+    // these copies were saved when the readings were already gone: the list says so and gives no verdict of not seen
+    const list = await evidence.listSaved({ dir: w.dir });
+    assert.deepEqual(list.shown.map((item) => [item.readingsAvailable, item.complete, item.state]), [[false, false, 'final'], [false, false, 'final'], [false, false, 'final']]);
+    assert.deepEqual([...new Set(list.shown.flatMap((item) => item.causes.map((cause) => cause.verdict)))], ['not known']);
+
+    // two copies with the same start: the higher incident id comes first, whatever order the folder gives them in
+    const text = w.text(c, O + 2 * HOUR);
+    for (const id of [8, 30, 9]) fs.writeFileSync(w.file(id, O + 2 * HOUR), copyFor(text, id, O + 2 * HOUR));
+    assert.deepEqual((await evidence.listSaved({ dir: w.dir, limit: 4 })).shown.map((item) => item.incidentId), [30, 9, 8, c]);
+
+    // 70 copies: without a number 20 are read, a number that is not a whole number from 1 means 20, and 50 is the most
+    const w2 = world(t);
+    fs.mkdirSync(w2.dir);
+    for (let i = 0; i < 70; i += 1) fs.writeFileSync(w2.file(7, O + i * MIN), copyFor(text, 7, O + i * MIN));
+    const folder = holds(w2.dir);
+    for (const [limit, most] of [[undefined, 20], [0, 20], [-3, 20], [2.5, 20], ['30', 20], [null, 20], [NaN, 20], [30, 30], [50, 50], [51, 50], [1000, 50], [Infinity, 20]]) {
+        let reads = 0;
+        const got = await withFs('readFile', (real, file, ...rest) => { if (/^\d+-\d+\.json$/.test(path.basename(String(file)))) reads += 1; return real(file, ...rest); },
+            () => evidence.listSaved({ dir: w2.dir, limit }));
+        assert.deepEqual([got.shown.length, got.total, got.more, got.unreadable, reads], [most, 70, 70 - most, 0, most], String(limit));
+        assert.equal(got.shown[0].episodeStart, iso(O + 69 * MIN));
+        assert.equal(got.shown[most - 1].episodeStart, iso(O + (70 - most) * MIN));
+    }
+    assert.equal(evidence.LIST_SAVED_MAX, 50);
+    assert.equal(evidence.LIST_SAVED_DEFAULT, 20);
+    assert.deepEqual(holds(w2.dir), folder);
+});
+
+test('a copy that cannot be read is counted in the list, never dropped, and the good ones are still listed', async (t) => {
+    const w = world(t);
+    const [a, b, c] = await three(w);
+    const text = w.text(a);
+    fs.writeFileSync(w.file(b, O + HOUR), 'damaged');
+    // a copy of another incident under this name, and a folder where a copy should be
+    fs.writeFileSync(w.file(40, O + 3 * HOUR), copyFor(text, 41, O + 3 * HOUR));
+    fs.mkdirSync(w.file(42, O + 4 * HOUR));
+    const folder = holds(w.dir);
+    const list = await evidence.listSaved({ dir: w.dir });
+    assert.deepEqual([list.readable, list.total, list.more, list.unreadable], [true, 5, 0, 3]);
+    assert.deepEqual(list.shown.map((item) => [item.incidentId, item.episodeStart]), [[c, iso(O + 2 * HOUR)], [a, OPENED]]);
+    // the two newest are both unreadable: nothing is shown, and that is two unreadable copies with three more not read
+    const two = await evidence.listSaved({ dir: w.dir, limit: 2 });
+    assert.deepEqual([two.total, two.shown, two.more, two.unreadable], [5, [], 3, 2]);
+    assert.deepEqual(holds(w.dir), folder);
+    assert.equal(said.length, 0);
+
+    // a copy removed between the listing and the read is no longer one of the copies, and is not called unreadable
+    const gone = await withFs('readFile', (real, file, ...rest) => { if (path.basename(String(file)) === `${c}-${O + 2 * HOUR}.json`) throw failWith('ENOENT'); return real(file, ...rest); },
+        () => evidence.listSaved({ dir: w.dir }));
+    assert.deepEqual([gone.total, gone.shown.map((item) => item.incidentId), gone.more, gone.unreadable], [4, [a], 0, 3]);
+    // every copy held by another program: all of them are counted, none is shown, and the removal list is not known
+    const held = await withFs('readFile', () => { throw failWith('EACCES'); }, () => evidence.listSaved({ dir: w.dir }));
+    assert.deepEqual(held, { ...NO_COPIES, total: 5, unreadable: 5, evicted: null });
+});
+
+test('the list says how many copies were removed, or that this is not known', async (t) => {
+    const w = world(t);
+    await three(w);
+    assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1 })).removed, 2);
+    const list = await evidence.listSaved({ dir: w.dir });
+    assert.deepEqual([list.total, list.shown.length, list.evicted], [1, 1, { removed: 2, complete: true }]);
+
+    const file = path.join(w.dir, 'evicted.json');
+    const whole = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...whole, complete: false }));
+    assert.deepEqual((await evidence.listSaved({ dir: w.dir })).evicted, { removed: 2, complete: false });
+    fs.writeFileSync(file, 'damaged');
+    assert.deepEqual((await evidence.listSaved({ dir: w.dir })).evicted, { removed: 0, complete: false });
+    // the list of removed copies cannot be opened: the count is not known, which is not the same as none removed
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    const unknown = await evidence.listSaved({ dir: w.dir });
+    assert.deepEqual([unknown.readable, unknown.total, unknown.shown.length, unknown.evicted], [true, 1, 1, null]);
+});
+
+test('the list gives a copy saved without its lines, and passes on nothing but short plain values', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    const bare = Buffer.byteLength(JSON.stringify({ ...w.record(id), readings: null, linesLeftOut: true }));
+    const w2 = world(t);
+    w2.both(series());
+    await open(w2.store);
+    assert.equal((await w2.sweep(O + HOUR, { maxRecordBytes: bare })).finals, 1);
+    const [left] = (await evidence.listSaved({ dir: w2.dir })).shown;
+    assert.deepEqual([left.linesLeftOut, left.readingsAvailable, left.state, left.complete, left.causes.length], [true, true, 'final', true, 4]);
+    assert.equal((await evidence.listSaved({ dir: w.dir })).shown[0].linesLeftOut, false);
+
+    // a copy that was changed by hand: text is cut short, anything that is not text or not a time is left out as null,
+    // and what a cause carries besides its key and its verdict stays in the file
+    const long = 'x'.repeat(500);
+    fs.writeFileSync(w.file(id), copyFor(w.text(id), id, O, (r) => ({
+        ...r, detector: 7, kind: { a: 1 }, subject: long, openedAt: 'never', capturedAt: '2026-12-17T05:00:00+08:00', linesLeftOut: 'yes',
+        diagnosis: { ...r.diagnosis, complete: 'yes', causes: [{ key: 'restart', verdict: long, text: 'a sentence', error: 'EACCES: a path' }, null, { key: 5 }, 'restart'] }
+    })));
+    const [odd] = (await evidence.listSaved({ dir: w.dir })).shown;
+    assert.deepEqual(odd, {
+        incidentId: id, detector: null, kind: null, subject: 'x'.repeat(120), openedAt: null, episodeStart: OPENED, state: 'final',
+        capturedAt: '2026-12-16T21:00:00.000Z', finalisedAt: iso(O + HOUR), rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, linesLeftOut: false,
+        complete: false, causes: [{ key: 'restart', verdict: 'x'.repeat(120) }, { key: null, verdict: null }, { key: null, verdict: null }, { key: null, verdict: null }]
+    });
+    // a partial copy never carries a time it was closed, whatever its file says
+    fs.writeFileSync(w.file(id), copyFor(w.text(id), id, O, (r) => ({ ...r, state: 'partial', finalisedAt: iso(O + HOUR) })));
+    assert.deepEqual((await evidence.listSaved({ dir: w.dir })).shown.map((item) => [item.state, item.finalisedAt]), [['partial', null]]);
+});
+
 test('the timers sweep by themselves and never keep the server alive', async (t) => {
     const w = world(t);
     let listed = 0;
