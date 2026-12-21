@@ -654,3 +654,732 @@ Stop, do the cleanup and tell the owner when:
 
 Record: the name of the backup folder, the size of `database.sql`, the eight baseline numbers and their time, the
 eight drill numbers, the result of part C or the reason it was not done, and the result of the cleanup.
+
+## 3. Installer checks on the test VM
+
+The installer is described in [command-line-install.md](features/command-line-install.md). This check does not
+repeat that page. It says which runs must be done by a person on the test VM, in which order, and what to write
+down. The installer's own tests already run in CI on a Windows runner (`tests/install/package-flow.ps1`): install,
+repair, update, three failed updates that are put back, a refused older package, export, uninstall and reinstall.
+The VM checks are the things CI cannot do, plus two things this project wants seen by a person: that AI is off after
+a fresh install, and what a real power cut leaves behind.
+
+### Who, where and what you need
+
+- Who: the owner, or a teammate the owner has signed in. Some steps need a second Windows account that is an
+  administrator and a first one that is not.
+- Where: the team's test VM only.
+- Two packages: an older build and a newer build. See
+  [Building the package](features/command-line-install.md#building-the-package). The update and the power cut need
+  the newer one.
+- A way to power the VM off from outside, in the program that hosts the VM. A shut down inside Windows is not a
+  power cut.
+- If the VM host offers snapshots: take one before part A and one after part A. The power cut in part D is done
+  twice, and each time the VM must be back on the older build.
+- No real visitor data on the VM, and no `-ImportData` in part A. Imported data brings its own settings, so the AI
+  check of part B would not show what a fresh install does.
+
+Every run of `install.cmd`, `update.cmd` and `uninstall.cmd` ends with an exit code. Print it right after the run
+with `$LASTEXITCODE`. The installer document lists them under
+[Safety features](features/command-line-install.md#safety-features): 0 done, 1 failed and undone, 2 an
+administrator step is missing, 3 refused.
+
+### Part A: fresh install
+
+Steps and their order are in [Install, in order](features/command-line-install.md#install-in-order). Use the older
+build.
+
+1. In the unpacked package folder, run the check first. It installs nothing:
+
+   ```powershell
+   .\install.cmd -Check
+   $LASTEXITCODE
+   ```
+
+2. Run the install the way a centre would, by double clicking `install.cmd`, and answer its questions. Write down
+   each question and what you answered.
+3. Run `C:\RPXperienceKiosk\app\kiosk-status.cmd`.
+4. Open the admin page at the address that the status prints and sign in with the admin account made during the
+   install.
+
+What you should see: the status says that the MySQL service `RPXKioskMySQL` is running and that the kiosk servers
+run, and the admin page opens.
+
+The installer document lists what CI cannot cover, at the end of its
+[Tests](features/command-line-install.md#tests) section. Do each one once and write down what happened. This page
+gives no expected result for them, because none could be read from the code: all five are to confirm on the VM.
+
+- The Windows prompt for an administrator, answered by a different administrator account while a standard user
+  runs the install.
+- The questions that appear when `install.cmd` is double clicked.
+- A PC that never had Visual Studio or the Visual C++ runtime.
+- A network that Windows calls Public.
+- A real restart of the VM after an install with `-Role WallPC`. The package's `start-kiosk.cmd` says that the
+  Startup shortcut of a Wall PC runs it at sign in, so the kiosk window should open by itself after the Windows
+  user signs in.
+
+- Pass: exit code 0, the status shows both parts running, and the sign in works.
+- Fail: any other exit code, or a status that says a part is not running.
+- Undo: part E (uninstall), or the snapshot from before part A.
+
+### Part B: AI is off after a fresh install, and switching AI on allows no fix
+
+Do this right after part A, before anyone changes a setting.
+
+What the code says:
+
+- The AI settings fail closed (`backend/features/aiSettings/store.js`). A PC with no AI settings file gets one with
+  everything off: the master switch and the three features "Feedback Reports AI modes", "Pledge check at
+  submission" and "Translate to English".
+- The incident advisor is a fourth feature. Its switch is part of the incident settings, and the copy that a fresh
+  install starts with has it off (`backend/config/defaults/aiops-settings.json`).
+- A model is only asked when the advisor's own switch is on and "All AI features" is on
+  (`backend/features/aiops/advisor.js`).
+- The kiosk has one fix: "Start the kiosk server" (`backend/features/aiops/fixes.js`). Each fix has a mode: "Ask
+  first", "Ask, then automatic" or "Automatic". The mode is "Ask first" unless a System Admin chose another one in
+  Detection settings. The fix code never reads the AI settings, and saving the AI settings only writes the advisor's
+  switch. So switching AI on cannot change a fix mode.
+- A change of a fix mode is written to Audit Logs with an action that starts with `AIOPS_FIX_MODE_`
+  (`backend/features/aiops/routes.js`).
+
+Steps, signed in as a System Admin:
+
+1. Open "AI Settings". Write down what "All AI features" shows, and the pill of each of the four features.
+2. Open "Maintenance and Diagnostics", then "Detection settings". Write down the mode shown for "Start the kiosk
+   server", and whether "Offer fixes on incidents" and "Email every admin about faults" are on.
+3. Print the stored values. Run this in `C:\RPXperienceKiosk\app`. The two files hold switches and no secrets, and
+   the commands print only the named fields:
+
+   ```powershell
+   Get-Content backend\data\ai-settings.json | ConvertFrom-Json | Format-List
+   $s = Get-Content backend\data\aiops-settings.json | ConvertFrom-Json
+   "advisor on: $($s.advisor.enabled)   fix mode: $($s.fixes.'start-kiosk')   fault emails: $($s.faultEmails)"
+   ```
+
+4. On "AI Settings", switch "All AI features" on and then "Incident advisor" on.
+5. Repeat steps 2 and 3.
+6. Open "Audit Logs" and look at the entries since step 4.
+7. Switch "Incident advisor" and "All AI features" off again, unless the owner wants AI on for a later check.
+
+What you should see:
+
+- Step 1: "All AI features" is off and no feature shows "On".
+- Steps 2 and 3, before AI is switched on: the mode reads "Ask first", `fix mode: ask`, `advisor on: False`,
+  `fault emails: False`, and the first command lists `all`, `reportModels`, `pledgeCheck` and `translate` as
+  `False`.
+- Step 5, after AI is switched on: `advisor on: True`, and the mode still reads "Ask first" with `fix mode: ask`.
+  `fault emails` is still `False`.
+- Step 6: no entry whose action starts with `AIOPS_FIX_MODE_`.
+
+- Pass: all four points above.
+- Fail: anything is on after a fresh install, or the fix mode is different after step 4.
+- Not proven: step 3 was skipped. The page alone shows a label, not the stored value.
+- Stop when a fix mode other than "Ask first" shows on a fresh install. Change nothing and tell the owner.
+
+The names and the place of the two files are to confirm on the VM. If a file is not there, write that down. Do not
+search the folder for it.
+
+Two more values depend on how the PC was installed, and they decide what check 4 will show. Write both down:
+
+- The line that starts with `backend/.env:` in the output of `.\install.cmd -Check` ends with `KIOSK_AUTOMATION=`
+  and its value. The installer sets it to off for the Laptop role and to on for the WallPC role
+  (`scripts/install/setup.js`).
+- The "Automatic mode" switch on the "Operating Hours" page. A fresh install starts in Manual mode
+  (`backend/config/defaults/server-control-mode.json`).
+
+### Part C: update, and an update that is put back
+
+Steps and their order are in [Update, in order](features/command-line-install.md#update-in-order).
+
+1. Do part A of check 2 (the baseline counts).
+2. Rehearse a put back first. The installer document says how: set `KIOSK_INSTALL_TEST_FAIL` to `check` before the
+   update, and the check of the new version then finds the new start screen down. This is for a test PC only. Never
+   set it on a centre PC. Run this in the folder of the newer package:
+
+   ```powershell
+   $env:KIOSK_INSTALL_TEST_FAIL = 'check'
+   .\install.cmd
+   $LASTEXITCODE
+   Remove-Item Env:KIOSK_INSTALL_TEST_FAIL
+   ```
+
+3. Run `kiosk-status.cmd` and write down the build. Write down which of these two lines the update printed: "the
+   database is back as it was before the update (from the backup)" or "the database was not changed".
+4. Do parts B and C of check 2 now. Right after a put back, the newest backup folder and the installed build match,
+   so the page check of part C is valid.
+5. Check that the variable is gone. This must print `False`:
+
+   ```powershell
+   Test-Path Env:KIOSK_INSTALL_TEST_FAIL
+   ```
+
+6. Do part A of check 2 again, then run the real update with `.\install.cmd` in the folder of the newer package.
+7. Run `kiosk-status.cmd`, sign in on the admin page, and do part B of check 2 with the newest backup folder.
+
+What you should see:
+
+- Step 2: exit code 1, which means failed and undone. Step 3: the older build.
+- Step 6: the update prints its steps, among them "Stop the kiosk and back up", a line of the form "Kiosk build X to
+  Y", "Database changes of the new version", "Switch to the new version" and the check of the new version
+  (`scripts/install/package/Install-Kiosk.ps1`). Exit code 0.
+- Step 7: the newer build, and one more folder in `data\backups`.
+
+- Pass: the put back left the older build running with the baseline counts, and the real update ended with exit
+  code 0, the newer build and counts that match its baseline.
+- Fail: a put back that leaves the kiosk stopped, or counts that differ.
+- Undo: the snapshot from after part A.
+
+Every update also leaves a record that Maintenance and Diagnostics shows as a warning that is already over. See the
+end of [Update, in order](features/command-line-install.md#update-in-order). After step 3, look for that warning
+and write down what it says.
+
+### Part D: a power cut half way through an update
+
+The installer document says: "A run that stopped half way (power cut) is finished first by the next `install.cmd`."
+This part cuts the power on purpose, by hand, and writes down what the next run does.
+
+Do it twice, each time starting from the older build (the snapshot from after part A): once during the step "Kiosk
+build X to Y" (the files are being switched), and once during "Database changes of the new version".
+
+1. Do part A of check 2 (the baseline counts).
+2. Start the update with `.\install.cmd` in the folder of the newer package and watch the step lines.
+3. The moment the chosen step line appears, power the VM off in the program that hosts the VM. Do not use Shut down
+   inside Windows, because Windows would end the installer in an orderly way.
+4. Power the VM on and sign in. Before anything else, run `C:\RPXperienceKiosk\app\kiosk-status.cmd` and write down
+   everything it prints. If the file is not there, write that down. List the names in the install folder, names
+   only:
+
+   ```powershell
+   Get-ChildItem C:\RPXperienceKiosk -Name
+   Get-ChildItem C:\RPXperienceKiosk\data\backups -Name
+   ```
+
+5. Run `.\install.cmd` in the folder of the newer package again. Write down the first lines it prints and its exit
+   code.
+6. Run `kiosk-status.cmd`, sign in on the admin page, and count the tables with part A of check 2.
+
+What you should see in step 5, from `Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`: one of these
+lines before the update goes on. "an update stopped half way: the previous version is put back first", "an
+unfinished new version was found: its data goes back and the folder is removed", or "the leftovers of the
+unfinished run are cleared".
+
+To confirm on the VM, and the main reason for this part: the code that clears up after a stopped run moves folders
+and data back, but no line in it loads the database backup. A normal failed update does load it back
+(`Restore-KioskDatabase`). So after a cut during "Database changes of the new version", the database may hold some
+of the new changes while the older build is put back. Write down the `schema_migrations` count of step 6 and whether
+the run of step 5 finished the update by itself.
+
+If nobody can power the VM off from outside, the closest thing by hand is to end the installer's own PowerShell
+process in Task Manager at the same moment. That shows what a stopped run leaves, but MySQL and Windows keep
+running, so it is not a power cut. Record it as "installer process ended", never as "power cut".
+
+- Pass: after step 5 the kiosk runs on one complete build, the status shows no error, and the visitor tables have
+  the baseline counts.
+- Fail: the kiosk does not start, the second run stops with exit code 1 again, or visitor rows are missing.
+- Undo: the snapshot. Without a snapshot, part E with `-RemoveData` and a fresh install.
+- Stop when the second run does not finish. Do not delete or rename folders by hand. Write down the names of the
+  files in `C:\RPXperienceKiosk\data\logs` (the installer document says that the log never holds a password or a
+  key) and tell the owner.
+
+### Part E: uninstall
+
+Described in [Uninstall](features/command-line-install.md#uninstall).
+
+1. Dry run first. It changes nothing:
+
+   ```powershell
+   C:\RPXperienceKiosk\app\uninstall.cmd -DryRun
+   ```
+
+2. Uninstall and keep the data:
+
+   ```powershell
+   C:\RPXperienceKiosk\app\uninstall.cmd
+   $LASTEXITCODE
+   ```
+
+3. Install again from the package and check that the earlier data is found: sign in with the same admin account
+   and compare the counts with part A of check 2.
+4. Uninstall and delete everything. It asks you to type `DELETE`. This cannot be undone, which is why it is only
+   done on the VM:
+
+   ```powershell
+   C:\RPXperienceKiosk\app\uninstall.cmd -RemoveData
+   $LASTEXITCODE
+   ```
+
+5. Check what is left. The first command must print nothing:
+
+   ```powershell
+   Get-Service RPXKioskMySQL -ErrorAction SilentlyContinue
+   Test-Path C:\RPXperienceKiosk
+   ```
+
+What you should see (`scripts/install/package/Uninstall-Kiosk.ps1`): step 1 prints "Dry run: nothing is changed.".
+Step 2 prints a line that starts with "Kept: the database" and says that the visitor photos, settings and keys were
+moved to `data\kept`. Step 4 prints a line that starts with "ALSO DELETED:". Both uninstalls end with the step
+"Check that nothing is left".
+
+- Pass: exit code 0 for both, the data is back after step 3, and no service is left after step 4.
+- Fail: a service or a running `node.exe` of the kiosk is left, or the data is not found in step 3.
+- To confirm on the VM: whether the install folder itself is gone after step 4. Write down what `Test-Path` prints.
+
+### What to record for check 3
+
+For each part: the two build numbers, each exit code, the step lines and messages in the installer's own words,
+the time each run took, and for part D the exact step at which the power was cut.
+
+## 4. Device recovery drills
+
+In these drills a person breaks one real thing by hand, watches what the kiosk shows, and writes down what it
+showed and after how long. There is no fault button and no fault script in the kiosk, and none is to be made for
+this.
+
+### Rules for these drills
+
+- Who: a teammate with a System Admin account, and a second person who watches the admin page on another device
+  and writes down the times.
+- Where: drills A, B and C are done on the centre's devices (the wall PC that runs the kiosk, and one kiosk
+  tablet). Drill D stops the database and is done on the team's test VM only, never at the centre.
+- When: while the centre is closed to visitors, but inside the operating hours of the kiosk. Drill A takes the wall
+  screen down for several minutes.
+- Rehearse every drill on the test VM first. Go to the centre only after the rehearsal showed what this page says.
+- One drill at a time. Finish the undo and wait until the admin page shows everything as normal before the next
+  one.
+- Never change a setting to make an expected result appear. The settings below decide what should happen. Write
+  them down and leave them as they are.
+
+### Before you start: write down the state
+
+What the kiosk does by itself depends on six things. Write all six down before each visit.
+
+1. "Operating Hours" page: is "Automatic mode" on (Automatic) or off (Manual), and is a policy in force right now?
+2. The value of `KIOSK_AUTOMATION` (on, off or dry-run). On an installed kiosk, run this in
+   `C:\RPXperienceKiosk\app` and read the end of the line that starts with `backend/.env:`. The line shows secrets
+   only as "set" or "EMPTY":
+
+   ```powershell
+   .\runtime\node\node.exe scripts\install\setup.js check
+   ```
+
+3. "Maintenance and Diagnostics", "Detection settings": the values of "Run the health checks every", "Check the
+   visitor path every", "Check every", "Close an incident once it has been normal for", and the sensitivity of
+   "Services down or slow", "Named tablets offline" and "Visitor path check".
+4. The same drawer: "Offer fixes on incidents", the mode of "Start the kiosk server", and the wait of ""Ask, then
+   automatic" waits for an approval for".
+5. The same drawer: "Email every admin about faults". If it is on, drill A sends a real email to every active
+   admin who has an email address, a reminder 30 minutes later when nobody acknowledged the incident, and one more
+   when it is fixed (`backend/features/aiops/faultMail.js`). Tell every admin before the drill, or ask the owner
+   whether the drill should be done at all. Do not switch the setting off for the drill.
+6. "System Health": the value of "Offline after" for the tablets.
+
+### The timings
+
+"Setting" means a value an admin can change, with its name on the admin page. "Fixed" means the value is written
+in the code and the admin page cannot change it.
+
+| What | Value | Setting or fixed | Read from |
+|---|---|---|---|
+| Health checks run | every 300 seconds, first run 20 seconds after the server starts | Setting "Run the health checks every" (60 to 3600 seconds). The 20 seconds are fixed. | `backend/features/aiops/settings.js`, `healthRecorder.js` |
+| A service counts as down | after its last 2 health checks both failed | Fixed | `backend/features/aiops/detectors.js` |
+| Anomaly detection looks at the results | every 60 seconds, first time 90 seconds after the server starts | Setting "Check every" (30 to 600 seconds). The 90 seconds are fixed. | `backend/features/aiops/settings.js`, `engine.js` |
+| Visitor path check runs | every 300 seconds, first run 60 seconds after the server starts, 5 seconds for each step | Setting "Check the visitor path every" (60 to 3600 seconds). The other two are fixed. | `backend/features/aiops/settings.js`, `backend/features/maintenance/runner.js`, `probes.js` |
+| A visitor path step counts as a fault | Normal: 2 failed checks in a row that are at least 60 seconds apart. Very high: the first failed check. | Setting: the sensitivity of "Visitor path check" (default Normal) | `backend/features/maintenance/detector.js` |
+| The schedule starts a stopped kiosk server | looks once a minute, and not within 5 minutes of the last start attempt, and not in the first 90 seconds after the admin server started | Fixed. Only in Automatic mode, while a policy is in force, with `KIOSK_AUTOMATION` on. | `backend/features/serverControl/scheduler.js`, `control.js` |
+| A start waits for the kiosk server to answer | up to 30 seconds | Fixed | `backend/features/serverControl/control.js` |
+| The fix waits for an approval in the mode "Ask, then automatic" | 5 minutes | Setting ""Ask, then automatic" waits for an approval for" (1 to 60 minutes) | `backend/features/aiops/settings.js` |
+| The fix runs by itself | at most 2 times for one incident, 10 minutes apart, and never within 5 minutes of a kiosk start | Fixed | `backend/features/aiops/fixes.js` |
+| A fix is checked afterwards | 3 looks, 20 seconds apart | Fixed | `backend/features/aiops/verifyFix.js` |
+| An incident closes by itself | after 10 minutes of normal results | Setting "Close an incident once it has been normal for" (1 to 120 minutes) | `backend/features/aiops/settings.js` |
+| The tablet page shows "The kiosk is offline" | after 30 seconds without an answer. It asks every 10 seconds, and every 3 seconds while it waits. | Fixed | `frontend/feedback/js/heartbeat.js` |
+| A tablet reports that it is alive | every 60 seconds | Fixed | `frontend/feedback/js/heartbeat.js` |
+| System Health shows a tablet as Offline | after 3 minutes without a report | Setting "Offline after" (2 to 30 minutes) | `backend/features/health/settings.js` |
+| A named tablet opens an incident | after 10 quiet minutes at Normal. Very low 30, Low 20, High 5, Very high 3. | Setting: the sensitivity of "Named tablets offline" (default Normal) | `backend/features/aiops/detectors.js` |
+| The live twin shows "No screen since" for a wall | 3 minutes after the wall screen last asked. A wall screen asks at least every 2 minutes. | Fixed | `frontend/admin/js/maintenanceTwinPlan.js`, `backend/features/trace/wallWatch.js` |
+| A database outage counts | at least 2 failed checks, and still down 5 minutes after the server started | Fixed | `backend/features/aiops/outage.js` |
+
+The defaults in this table are the code defaults. A fresh install starts with the same values
+(`backend/config/defaults/aiops-settings.json`).
+
+### Drill A: stop the kiosk server process
+
+The kiosk is two server programs. The kiosk server (port 3003) serves the wall screen. The admin server (port 3000)
+serves the admin page and the tablets. This drill stops only the kiosk server.
+
+Before you start: the state is written down, nobody is using the wall screen, and the admin page is open on
+"Maintenance and Diagnostics" on another device.
+
+Steps, on the wall PC, in PowerShell 7 as the Windows user that runs the kiosk:
+
+1. Find the process that listens on the kiosk server's port. Check that the name is `node`:
+
+   ```powershell
+   $kiosk = (Get-NetTCPConnection -LocalPort 3003 -State Listen).OwningProcess | Select-Object -First 1
+   Get-Process -Id $kiosk | Select-Object Id, ProcessName, StartTime
+   ```
+
+2. Note the time with seconds and end that one process:
+
+   ```powershell
+   Get-Date -Format 'HH:mm:ss'
+   Stop-Process -Id $kiosk -Force
+   ```
+
+3. Watch three places and write down the time of every change: "Maintenance and Diagnostics", the "Kiosk server
+   (:3003)" card on "System Health", and the History drawer on "Operating Hours".
+
+What should show, by the state you wrote down:
+
+- Automatic mode, a policy in force, `KIOSK_AUTOMATION` on. The schedule finds the kiosk server not reachable at
+  its next look, which comes once a minute, and starts it. The start waits up to 30 seconds for an answer. So the
+  kiosk server should be back about 1 to 2 minutes after step 2. If the kiosk was started less than 5 minutes
+  before step 2, it takes up to about 6 minutes. An incident "Kiosk server down" will most likely not open, because
+  that needs 2 failed health checks in a row and the checks are 5 minutes apart.
+- Manual mode, or `KIOSK_AUTOMATION` off or dry-run. Nothing starts the kiosk server on a schedule. "System Health"
+  shows the kiosk server card as "Not reachable" the next time it checks. After 2 failed health checks the incident
+  "Kiosk server down" opens, marked critical. With the default 300 seconds, that is between about 5 and 11 minutes
+  after step 2. The incident says "The wall screen on the server PC cannot load its pages."
+  (`frontend/admin/js/maintenanceIncidents.js`).
+- `startAll.js` does not start the kiosk server again by itself in either state. It only does that for the admin
+  server (`startAll.js`, `backend/core/starter.js`).
+
+Which recovery the kiosk may do by itself today:
+
+- The start by the schedule, in the first state above.
+- The fix "Start the kiosk server" on the incident. In the mode "Ask first", which is the default, nothing runs
+  until a System Admin presses "Approve and start" on the incident. In the modes "Ask, then automatic" and
+  "Automatic" the fix may run by itself, but only while "Offer fixes on incidents" is on, `KIOSK_AUTOMATION` is on,
+  the incident is open and not acknowledged, and no policy keeps the kiosk closed
+  (`backend/features/aiops/fixes.js`, `engine.js`). With `KIOSK_AUTOMATION` set to dry-run the fix is only recorded.
+  An approval by hand always runs.
+- Nothing else. Do not change a mode to see more.
+
+Undo by hand, in this order of preference:
+
+1. If the incident is open: "Approve and start" on the incident. This also tests the fix.
+2. In Manual mode: the "Start kiosk" button on "Operating Hours".
+3. If neither brings it back: stop the kiosk with Ctrl+C in its window and start it with
+   `C:\RPXperienceKiosk\app\start-kiosk.cmd`.
+
+After the undo, check that the kiosk server listens again and that the wall screen shows the tree:
+
+```powershell
+(Get-NetTCPConnection -LocalPort 3003 -State Listen).OwningProcess
+```
+
+What to write down: the time of step 2, the time and the words of each change in the three places, who or what
+started the kiosk server again, the lines of the incident's timeline, the time the incident closed, and whether an
+email arrived.
+
+- Pass: what showed matches the state you wrote down, the kiosk server came back by the allowed way, and the
+  incident (if one opened) closed by itself after the kiosk server had been normal for the time of the setting.
+- Fail: the kiosk server was started by something the state does not allow, or it did not come back after the
+  undo.
+- To confirm on the VM first: which line the History drawer shows for a process that was ended by hand
+  (`docs/features/serverControl.md` lists the lines).
+
+### Drill B: close the kiosk browser
+
+There are two browsers. Do them as two drills.
+
+B1, the wall screen browser on the wall PC:
+
+1. Note the time and close the browser window that shows the tree.
+2. Watch the live twin on "Maintenance and Diagnostics".
+
+What should show: the wall's label reads "Screen open" at first and changes to "No screen since" with a time, 3
+minutes after the wall screen last asked the kiosk server. No incident opens, because no detector watches the wall
+screens (`backend/features/aiops/detectors.js`). Nothing opens the browser again. No code does that.
+
+Undo: open the wall page again the way the centre opens it every morning. The label should read "Screen open"
+again after the page has loaded.
+
+B2, the browser on one kiosk tablet:
+
+1. Note the time and close the browser on the tablet.
+2. Watch the tablets card on "System Health" and the incidents on "Maintenance and Diagnostics".
+
+What should show: the tablet stops reporting. "System Health" shows it as Offline after the time of "Offline after"
+(default 3 minutes). If the tablet has a name, a warning incident with the tablet's name and "offline for" opens
+after the quiet minutes of the sensitivity (default 10). A tablet without a name never opens an incident. If every
+named tablet is quiet and there are at least 2 of them, one critical incident "All N named tablets offline" opens
+instead. A quiet tablet sends no fault email, because only three kinds of fault do: the kiosk server down, a
+visitor path step failing at Very high, and the database not answering (`backend/features/aiops/faultMail.js`).
+
+Undo: open the kiosk page on the tablet again. It reports within 60 seconds.
+
+Which recovery the kiosk may do by itself today, for B1 and B2: none. A person has to open the browser.
+
+What to write down: the two times, the words on the admin page, and how long each change took.
+
+- Pass: the labels and the incident appear at the times of the table, within one checking round.
+- Fail: the admin page still shows the screen or the tablet as present 15 minutes after it was closed.
+
+### Drill C: take the tablet off the network
+
+1. Note the time and switch Wi-Fi off on one kiosk tablet. Leave the kiosk page open.
+2. Watch the tablet, and the same two places on the admin page as in drill B2.
+
+What should show on the tablet (`frontend/feedback/js/heartbeat.js`): after 30 seconds without an answer the page
+shows "The kiosk is offline" and "This screen comes back by itself when the kiosk is on again." The admin page shows
+the same as in drill B2, because the server only sees that the tablet stopped reporting.
+
+Which recovery the kiosk may do by itself today: the tablet page comes back by itself. While it shows the offline
+screen it asks every 3 seconds, and after 2 answers in a row it removes the screen.
+
+Undo: switch Wi-Fi on again.
+
+What to write down: the seconds until the offline screen appeared, the seconds until it went away after Wi-Fi was
+back, and what the admin page showed in between.
+
+- Pass: the offline screen appears after about 30 seconds and goes away by itself, and the tablet shows as online
+  on "System Health" again within about a minute after that.
+- Fail: the page stays on the offline screen with Wi-Fi back, or it has to be reloaded by hand.
+- Stop and undo at once when a visitor wants to use the tablet.
+
+### Drill D: stop the MySQL service (test VM only)
+
+Never do this at the centre. While the database is stopped, no sign off can be saved.
+
+Before you start: the kiosk on the VM has been running for more than 5 minutes, and you are signed in on the admin
+page, because a sign in needs the database.
+
+1. Open PowerShell 7 with "Run as administrator". Note the time and stop the kiosk's own MySQL:
+
+   ```powershell
+   Get-Date -Format 'HH:mm:ss'
+   sc.exe stop RPXKioskMySQL
+   ```
+
+2. Watch "System Health" and "Maintenance and Diagnostics" for 5 minutes and write down what each shows.
+3. Note the time and start it again:
+
+   ```powershell
+   Get-Date -Format 'HH:mm:ss'
+   sc.exe start RPXKioskMySQL
+   ```
+
+4. Watch for 5 more minutes.
+
+What should show:
+
+- While it is stopped: the "MySQL database" card on "System Health" reads "Not reachable"
+  (`backend/features/health/checks.js`). The database part of the map on "Maintenance and Diagnostics" reads "No
+  answer" (`frontend/admin/js/maintenanceVerdict.js`). No incident appears yet, because an incident is saved in the
+  database. The failed checks are counted in memory and in a small file instead
+  (`backend/features/aiops/outage.js`).
+- After it is back: at the next check that reaches the database, one incident is written that is already over. Its
+  title has the form "Database down for N minutes" and it is marked critical and resolved
+  (`backend/features/aiops/incidents.js`). It is only written when at least 2 checks failed.
+- With "Email every admin about faults" on: one email when the outage counts and one when the database answers
+  again.
+
+Which recovery the kiosk may do by itself today: none. No fix starts MySQL. `start-kiosk.cmd` starts MySQL only when
+the kiosk itself is started.
+
+Undo: step 3. Then run `kiosk-status.cmd`. It must say that the MySQL service is running.
+
+What to write down: the two times, the words of both pages while the database was stopped, whether the open admin
+page stayed usable (to confirm on the VM), the title and the times of the incident, and whether N matches the
+minutes you measured.
+
+- Pass: the incident appears after the database is back, and its times match your two times to within one check.
+- Fail: no incident appears within 10 minutes after the database is back, or the kiosk needs a restart to reach
+  the database again.
+
+### Stop conditions and record for check 4
+
+Stop the drill and do its undo when: a visitor arrives, the admin page itself stops answering, a second incident
+opens that the drill does not explain, or the undo does not bring the part back within 5 minutes. In the last case
+stop the kiosk with Ctrl+C, start it with `start-kiosk.cmd` and tell the owner.
+
+Record for every drill: the six values of the state, the time of the break and of the undo, each thing the admin
+page showed with its time, what started the part again, and pass, fail or not proven. A drill with no times written
+down is not proven.
+
+## 5. Load benchmark
+
+### What the load lab is
+
+`npm run load:lab` (`scripts/load-lab.js`, with `scripts/load-lab/lab.js`, `guard.js` and `report.js`) answers one
+question: how many tablets can sign visitors off at the same time before the kiosk slows down or fails, and which
+part slows down first.
+
+- It starts its own copy of the two server programs from a throwaway copy of the backend in the temp folder, on
+  its own ports (3190 and 3193 unless `--port` says something else).
+- It then acts as a number of tablets. Each visitor is four requests: the questions, the photo, the processed
+  photo and the sign off.
+- Without options it runs 1, 2 and 4 tablets at once, with 10 visitors on each. `--full` goes up to 40 tablets.
+  `--steps`, `--per-tablet`, `--repeat`, `--warm-up` and `--no-recovery` are explained at the top of
+  `scripts/load-lab.js`.
+- For each step it reports how many sign offs worked and failed, the typical time of a sign off (p50), the slowest
+  5% (p95), and readings of the lab's server taken every 250 milliseconds: the CPU of the server process, its
+  memory, how long the server was blocked, and how many database connections were in use or waiting.
+- It stops early when more than 5% of the sign offs of a step fail or the slowest 5% take longer than 30 seconds.
+- A typical time needs at least 10 sign offs in a step and a slowest 5% needs at least 100. Below that the report
+  says "too few samples" (`scripts/load-lab/report.js`).
+
+### What its guards refuse
+
+Before it starts (`refusals` in `scripts/load-lab/lab.js`), it refuses to run when:
+
+- the port is 3000 or 3003 (the real kiosk), or outside 1024 to 65532;
+- `DB_NAME` is missing, is `dp_kiosk_db`, or does not end in `_citest` or `_loadlab`;
+- `DB_USER` is missing or the database password is empty;
+- `DB_HOST` is not this PC;
+- `DB_PORT` is set to anything other than 3306.
+
+The database login is taken only from the five `DB_` values in the shell. The file `backend/.env` is not read.
+
+While it runs, `scripts/load-lab/guard.js` is loaded into the lab's servers before any other code:
+
+- Mail is never sent. The mail library's sender is replaced by a recorder that writes one line for each message,
+  with the number of recipients and the subject, and gives back the id `load-lab-not-sent`.
+- Network connections to any PC other than this one are refused, and so are connections to ports 3000 and 3003 on
+  this PC.
+- Starting another program from the lab's servers is refused.
+
+The lab's servers also run with `KIOSK_AUTOMATION` off, with the Bluetooth scanner off, with the incident settings
+of the copy switched off, with their own random keys, and bound to this PC only.
+
+### How the test records are kept apart from real visitors
+
+- They are in another database. The name rule above makes sure it is not the kiosk's own.
+- Every lab visitor has a name that starts with "Load Lab" and the id of the run, and an email address at a domain
+  that ends in `.invalid`. Such a domain can never receive mail.
+- A sign off queues a thank you email like a real one (`backend/features/feedback/routes.js`). The recorder
+  catches it, and the end of the run prints how many were recorded: "Mail recorded, not sent: N. Connections
+  blocked: N".
+- Photos go into the `uploads` folder of the throwaway copy, which is removed at the end
+  (`backend/core/paths.js`).
+- At the end, every visitor of the run is deleted again from the tables `submission_traces`, `feedback_answers`,
+  `feedback` and `users`. The run prints "Clean up: N sign offs and N visitors deleted, N left." and ends with exit
+  code 1 when rows are left. A run that was stopped hard is cleaned up at the start of the next run.
+
+Three gaps were found while reading the code. They are listed again under
+[Findings and open points](#findings-and-open-points):
+
+- Nothing in the code refuses to run on the PC that runs the real kiosk. `guard.js` even expects the real kiosk on
+  the same PC and only blocks its two ports. "Use a spare PC" is a rule of this page, not a guard.
+- The cleanup covers the four tables above. Whether a sign off leaves rows in any other table of the test database
+  was not traced: to confirm on the spare PC by counting every table before and after a run.
+- The network guard checks connections that have a host and a port. A connection by a path (a named pipe on
+  Windows) is not checked.
+
+### Why it must not run on a PC that runs the real kiosk
+
+- The real kiosk watches its own PC. Its detectors look at the CPU, the memory and the GPU of the PC
+  (`backend/features/aiops/detectors.js`, floors of 60% for CPU and GPU and 80% for memory). A load test keeps the
+  CPU busy, so the real kiosk can open a real incident about a busy PC. That incident would be true for the PC and
+  false for the centre.
+- A warning about a busy CPU sends no email (`backend/features/aiops/faultMail.js`). But if the load makes the real
+  kiosk server stop answering for 2 health checks, makes a visitor path step fail at Very high, or makes the
+  database stop answering, and "Email every admin about faults" is on, every admin gets a real fault email.
+- Real visitors would get a slow kiosk while the test runs.
+- The lab only accepts MySQL on port 3306. On a PC where the real kiosk uses a MySQL on that port, the test
+  database would sit in the same MySQL as the real one, apart only by its name.
+
+### Who, where and what you need
+
+- Who: a teammate.
+- Where: a spare PC or laptop. It must not run the real kiosk and must not hold the real kiosk database.
+- A development copy of this repository with its packages installed, the Node.js version named in `.nvmrc`, and
+  MySQL 8.4 listening on port 3306.
+- Nothing else heavy running on the PC, and the PC on mains power.
+
+### Steps
+
+All commands run in PowerShell 7 in the repository folder on the spare PC.
+
+1. Create the test database once. Open the MySQL client as root (`mysql -u root -p`) and run these statements. Pick
+   your own user name and a new password for `LAB_USER` and `LAB_PASSWORD`. Never use a login of the real kiosk:
+
+   ```sql
+   CREATE DATABASE kiosk_loadlab CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER 'LAB_USER'@'localhost' IDENTIFIED BY 'LAB_PASSWORD';
+   GRANT ALL PRIVILEGES ON kiosk_loadlab.* TO 'LAB_USER'@'localhost';
+   ```
+
+2. Put the login into the shell. The password is typed hidden:
+
+   ```powershell
+   $env:DB_HOST = 'localhost'
+   $env:DB_PORT = '3306'
+   $env:DB_NAME = 'kiosk_loadlab'
+   $env:DB_USER = Read-Host 'Test database user'
+   $env:DB_PASSWORD = Read-Host -MaskInput 'Test database password'
+   ```
+
+3. Check the name before every command that follows. This must print `kiosk_loadlab`:
+
+   ```powershell
+   $env:DB_NAME
+   ```
+
+4. Load the tables and the starting questions, then the database changes. The client asks for the password of the
+   test user:
+
+   ```powershell
+   mysql -u $env:DB_USER -p kiosk_loadlab -e "source database/schema.sql"
+   node database/migrate.js up
+   ```
+
+5. Run the lab three times over, so that the spread between runs can be seen:
+
+   ```powershell
+   npm run load:lab -- --repeat=3
+   $LASTEXITCODE
+   ```
+
+6. Make the report from the saved results:
+
+   ```powershell
+   npm run load:lab:report
+   ```
+
+Steps 1 to 4 are to confirm on the spare PC. They follow what the CI job does (`schema.sql`, then
+`node database/migrate.js up`), but were not run for this page. Do not use `tests/ci-db-setup.js` for step 4: it
+falls back to the kiosk's own database name when `DB_NAME` is not set in the shell.
+
+What you should see:
+
+- Step 5 prints one line for each step with the numbers above. It ends with three lines that start with "Clean up:",
+  "Mail recorded, not sent:" and "Lab copy: removed. Result:". The last one names the result file in
+  `backend/data/load-lab`. The exit code is 0.
+- Step 6 writes `docs/benchmarks/load-lab.md`. It contains the sentence "These numbers describe this PC and this
+  test database. They are not a capacity promise for the real kiosk."
+
+- Pass, for the run itself: exit code 0, "0 left" in the "Clean up:" line, and a result file.
+- Fail: exit code 1, rows left, or a refusal.
+- There is no pass or fail for the numbers. The lab measures. It does not judge.
+
+Undo and cleanup: the lab removes its own copy and its own visitors. If a run was stopped hard, run it once more:
+the next run cleans up the earlier one. When the benchmark is finished, remove the test database as root with
+`DROP DATABASE kiosk_loadlab;` and `DROP USER 'LAB_USER'@'localhost';`, and close the PowerShell window so the login
+leaves the shell.
+
+Stop when:
+
+- the lab prints a refusal. Read it. Do not point the lab at another database or another port to get past it;
+- "Connections blocked" is above 0. Write the number down and tell the owner, because it means the lab's servers
+  tried to reach something outside the lab;
+- step 3 prints anything other than `kiosk_loadlab`.
+
+### How to report the result honestly
+
+Write down with every result: the CPU model, the number of cores and the memory of the PC (not its name), the
+MySQL version, the commit of the repository, the exact command, and how many times it was repeated.
+
+- One PC and one run is one observation. It is not a capacity figure for the kiosk. Do not write "the kiosk
+  supports N tablets".
+- Write what was measured: "On this PC, in this run, with N tablets at once, a typical sign off took X and the
+  slowest 5% took Y, from n sign offs."
+- Give n with every time. Where the report says "too few samples", report no time at all.
+- When the runs of `--repeat=3` differ, give all three numbers, not the best one.
+- Say what the lab is not. The tablets are requests from the same PC, so the lab's servers and its tablets share
+  one CPU. The result file says so itself. There is no Wi-Fi, no real browser and no camera. The test database is
+  almost empty, while the real one holds every visitor so far.
+- A step that stopped early is a result too. Report at which number of tablets it stopped and which rule stopped
+  it.
+- Read the report file before you share it or commit it. It must hold no computer name and no user name. Whether
+  it is committed is the owner's decision.
