@@ -66,6 +66,18 @@ function inside(l, win, point = false) {
 }
 // a process: its pid and the time it started, compared as a time, so the same start written another way is one process
 const procOf = (l) => { const t = Date.parse(l.started); return `${l.pid}|${Number.isFinite(t) ? t : l.started}`; };
+// a reading's figures in one fixed form, so that a copy holding the same figures written another way compares equal: the
+// names in order at every level, an empty figure the same as one left out, and the pools watched in order (only which
+// pools they are is ever read). An empty count inside queued or limits stays, because it reads as a count that could not
+// be read and not as a pool that is not there. Nothing else is evened out, such as a number saved as text or a figure
+// only one copy has: a figure this code does not know may matter, and a dispute can only take a claim away
+const inOrder = (v) => (Array.isArray(v) ? v.map(inOrder)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, inOrder(v[k])])) : v);
+const figuresOf = (l) => {
+    const own = Object.fromEntries(Object.entries(l).filter(([k, v]) => v !== null && v !== undefined && !['at', 'mono', 'started'].includes(k)));
+    if (Array.isArray(own.watched)) own.watched = [...own.watched].sort();
+    return JSON.stringify(inOrder(own));
+};
 
 // which group of causes fits the incident; null when the servers' own state cannot explain this kind
 function groupOf(incident) {
@@ -615,7 +627,7 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
             if (!Number.isFinite(at)) return false;
             const proc = procOf(l);
             const keys = [`${proc} at ${at}`, ...(num(l.mono) === null ? [] : [`${proc} mono ${num(l.mono)}`])];
-            const figures = JSON.stringify({ ...l, at: undefined, mono: undefined, started: undefined });
+            const figures = figuresOf(l);
             const inWindow = at >= lo && (at <= hi || (spanOf(l) !== null && at - spanOf(l) < hi));
             // the same time with timers far apart is two readings around a clock set back, not one saved twice
             const copyOf = keys.find((k) => seen.has(k)
