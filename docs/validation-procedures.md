@@ -143,6 +143,10 @@ Why this order:
    `backend/.env.example`. Names that belong to step E are the keys of online services, for example
    `GROQ_API_KEY`, `OPENAI_API_KEY` and `AI_SENTIMENT_API_KEY`.
 
+How steps A to E are written: who and where is the owner on the PC that runs the kiosk, unless the step names
+another place. What you should see is written inside each numbered step, in the words "This must print" or
+"It prints". Each step ends with pass, fail, undo and when to stop.
+
 ### Step A: the mail account app password
 
 Who and where: the owner, first on the mail provider's website, then on the admin page of the kiosk.
@@ -408,7 +412,10 @@ For each name of the list from "Before you start" that is not covered by steps A
    ```
 
 - Pass: the service shows the old key as deleted or revoked.
+- Fail: the service still lists the old key as active.
 - Undo: none. A revoked key cannot come back.
+- Stop when the owner cannot sign in to the service. Leave that row open in the record, with the name of the
+  setting only, so that it is not counted as rotated.
 
 ### What to record for check 1
 
@@ -438,7 +445,7 @@ never copy a backup folder to another PC and never upload one.
 The update itself restores over the live database. This drill never does that. It loads `database.sql` into a
 second database with another name, counts, and removes that second database again.
 
-### Who, where and what you need
+### Who, where and before you start
 
 - Who: the owner, or a teammate the owner has signed in. The Windows account must be an administrator, because
   only administrators can read the MySQL root password file (`mysql-data\kiosk-root-password.txt`).
@@ -671,7 +678,7 @@ repair, update, three failed updates that are put back, a refused older package,
 The VM checks are the things CI cannot do, plus two things this project wants seen by a person: that AI is off after
 a fresh install, and what a real power cut leaves behind.
 
-### Who, where and what you need
+### Who, where and before you start
 
 - Who: the owner, or a teammate the owner has signed in. Some steps need a second Windows account that is an
   administrator and a first one that is not.
@@ -1078,9 +1085,9 @@ What should show, by the state you wrote down:
   before step 2, it takes up to about 6 minutes. An incident "Kiosk server down" will most likely not open, because
   that needs 2 failed health checks in a row and the checks are 5 minutes apart.
 - Manual mode, or `KIOSK_AUTOMATION` set to `off` or `dry-run`. Nothing starts the kiosk server on a schedule.
-  "System Health" shows the kiosk server card as "Not reachable" the next time it checks. After 2 failed health checks the incident
-  "Kiosk server down" opens, marked critical. With the default 300 seconds, that is between about 5 and 11 minutes
-  after step 2. The incident says "The wall screen on the server PC cannot load its pages."
+  "System Health" shows the kiosk server card as "Not reachable" the next time it checks. After 2 failed health
+  checks the incident "Kiosk server down" opens, marked critical. With the default 300 seconds, that is between
+  about 5 and 11 minutes after step 2. The incident says "The wall screen on the server PC cannot load its pages."
   (`frontend/admin/js/maintenanceIncidents.js`).
 - `startAll.js` does not start the kiosk server again by itself in either state. It only does that for the admin
   server (`startAll.js`, `backend/core/starter.js`).
@@ -1212,6 +1219,13 @@ Steps:
 
 2. Watch "System Health" and "Maintenance and Diagnostics" for 6 minutes and write down what each shows. Six
    minutes are needed so that one visitor path check falls inside the time (it runs every 300 seconds by default).
+   Once a minute, also look at the service in the same PowerShell window and write down its status. It is expected
+   to stay `Stopped` until step 3:
+
+   ```powershell
+   (Get-Service RPXKioskMySQL).Status
+   ```
+
 3. Note the time and start it again:
 
    ```powershell
@@ -1241,10 +1255,14 @@ What should show:
   because the pages themselves read from the database.
 
 Which recovery the kiosk may do by itself today: none. No fix starts MySQL. `start-kiosk.cmd` starts MySQL only when
-the kiosk itself is started. Windows also does nothing in this drill: `sc.exe stop` is a normal stop, and Windows
-only starts a service again by itself when its program ended without being asked to. The installer does set that
-up for the kiosk's MySQL service, with a new start after 5, 10 and 60 seconds (`Install-MySqlService` in
-`scripts/install/package/KioskMachine.ps1`). This drill does not test that part.
+the kiosk itself is started.
+
+The installer also tells Windows to start the kiosk's MySQL service again after a failure, after 5, 10 and 60
+seconds (`Install-MySqlService` in `scripts/install/package/KioskMachine.ps1`). A stop with `sc.exe stop` is a
+normal stop, so Windows is expected to leave the service stopped in this drill. That is how Windows handles
+services and is not written in this repository's code: to confirm on the VM with the status of step 2. If the
+status turns to `Running` before step 3, write down the time and treat that time as the end of the outage. This
+drill does not test the new start after a real failure.
 
 Undo: step 3. Then run `kiosk-status.cmd`. It must print "MySQL service RPXKioskMySQL is running" again.
 
@@ -1349,7 +1367,7 @@ Three gaps were found while reading the code. They are listed again under
 - The lab only accepts MySQL on port 3306. On a PC where the real kiosk uses a MySQL on that port, the test
   database would sit in the same MySQL as the real one, apart only by its name.
 
-### Who, where and what you need
+### Who, where and before you start
 
 - Who: a teammate.
 - Where: a spare PC or laptop. It must not run the real kiosk and must not hold the real kiosk database.
@@ -1471,7 +1489,8 @@ says what the code already has, what is still missing, and why it matters for th
 
 ### Sleep and wake of the wall PC in off hours (Ryan, Role 4)
 
-- What the code has today. In off hours the kiosk page shows its closed screen and both servers keep running. The
+- What the main branch has today. Only the main branch was read for this entry, so work that is not merged yet is
+  not counted. In off hours the kiosk page shows its closed screen and both servers keep running. The
   header of `backend/features/serverControl/scheduler.js` says that putting the PC to sleep and waking it again is
   the system level hibernation scheduling of Role 4. The times for it are already worked out: `wakeTimes` in
   `backend/features/serverControl/policies.js` returns when Windows should wake the PC, a few minutes before each
@@ -1479,15 +1498,22 @@ says what the code already has, what is still missing, and why it matters for th
   `onSchedulesChanged` in `backend/features/serverControl/control.js` can tell other code that the policies were
   saved. `hibernateNow` in the same file hibernates the PC with `hibernate.bat`, and it only runs when an admin
   presses the button that stops the kiosk and hibernates the PC.
-- What is missing. Nothing calls `wakeTimes` and nothing listens to `onSchedulesChanged`. No code sets a Windows
-  wake timer or hibernates the PC when off hours begin. The installer leaves the power settings alone on purpose
-  (see "Hibernate and wake timers" in [the installer document](features/command-line-install.md)).
+- What is missing on the main branch. Nothing calls `wakeTimes` and nothing listens to `onSchedulesChanged`. The
+  Operating Hours policies do not hibernate the PC when off hours begin, and no code sets a Windows wake timer for
+  the next on hours. The installer leaves the power settings alone on purpose (see "Hibernate and wake timers" in
+  [the installer document](features/command-line-install.md)).
+- The one scheduled task that the package can make is the automatic update, and only when someone switches it on
+  (`scripts/install/package/app/auto-update.ps1`). It runs once a day at the time that was given when it was
+  switched on, and the installer document says to pick a time after the centre closes. Its settings do not wake
+  the PC, and the installer document says that a missed run is skipped. So a PC that hibernates in off hours would
+  not run the automatic update, unless the system level part wakes it for that time.
 - Why it matters here. No check on this page can prove that the wall PC sleeps in off hours and is awake again
-  before the centre opens, because that part is not built. The drills of check 4 are written for a PC that stays
-  awake. When the system level part is built, it needs its own drill on the real wall PC, and part A of check 3
-  needs a step that checks what the installer sets up for it.
+  before the centre opens, because that part is not on the main branch. The drills of check 4 are written for a PC
+  that stays awake. When the system level part is built, it needs its own drill on the real wall PC, and part A of
+  check 3 needs a step that checks what the installer sets up for it.
 - What to ask Ryan: nothing about the times, because the two functions above already give them. Only when the
-  system level part is planned, so that the new drill can be written with it.
+  system level part is planned and how it treats the time of the automatic update, so that the new drill can be
+  written with it.
 
 ### The tree preview on the admin page (Ryan and Wei Jie)
 
@@ -1510,10 +1536,18 @@ says what the code already has, what is still missing, and why it matters for th
   long to draw makes the admin page slow to load, and a time that is written down in check 4 would then be later
   than the event.
 - What is still open. How long the preview takes was not measured for this page, and whether the stored count is
-  what makes it slow is not proven. To confirm on the VM: after check 3, load the admin page in the normal browser
-  window and then in a private window, which starts with no stored count. Write down for both how long it takes
-  until the page can be used. A clear difference between the two points to the stored count. Give both times to
-  Ryan and Wei Jie. Do not change any of the three files.
+  what makes it slow is not proven. It can only be measured where two things are true: the database holds far more
+  visitors of this year than the leaf setting, and the browser last loaded the admin page before many of those
+  visitors signed off. The test VM does not have that: check 3 ends with the uninstall, and a kiosk that was just
+  installed has not had weeks of visitors. The admin PC at the centre can have it, on the first load of the admin
+  page after days in which many visitors signed off.
+- How to measure it there. It only needs a normal sign in and a page load. On that first load, write down how
+  long it takes until the page can be used. This can be measured once only, because the load saves a new count when
+  the leaves have fallen. Then open a private window, which starts with no stored count, sign in and write down the
+  same time. Record with the two times how many visitors signed off since the admin page was last open (the owner
+  gives the number). A much longer time in the normal window points to the stored count. If the browser was used
+  the day before, or few visitors came since, both loads draw about the same leaves: write "not proven", not "no
+  difference". Give the record to Ryan and Wei Jie. Do not change any of the three files.
 - What to ask the two owners, and only if a measured time is long: Ryan, whether the preview can be mounted when
   its own section is opened and not on every page load. Wei Jie, whether a browser with an old stored count has to
   draw every leaf it missed, or can start from the current tree the way a browser with no stored count does.
@@ -1573,14 +1607,15 @@ Load benchmark:
 - The lab only accepts MySQL on port 3306, so it cannot use the MySQL of an installed kiosk, which listens on
   another port.
 
-To confirm on the VM or on the spare PC, collected from the checks above:
+To confirm on the VM, on the spare PC or at the centre, collected from the checks above:
 
 - Check 1: the two commands for an installed kiosk in steps B and C, which use the package's own Node.js.
 - Check 2: what the drill database holds before the backup is loaded, and all of part C.
 - Check 3: the five points that CI does not cover (part A), the names and the place of the two settings files
   (part B), what the next run does after a power cut (part D), and whether the install folder is gone after an
   uninstall with `-RemoveData` (part E).
-- Check 4: the order of the History lines (drill A), and what the admin pages can show while the database is
-  stopped (drill D).
+- Check 4: the order of the History lines (drill A), what the admin pages can show while the database is stopped,
+  and that the MySQL service stays stopped after a normal stop (drill D).
 - Check 5: steps 1 to 4, and whether a sign off leaves rows in a table that the cleanup does not cover.
-- The time the admin page needs to load with the tree preview (see [Needs a teammate](#needs-a-teammate)).
+- At the centre, not on the VM: the time the admin page needs to load with the tree preview (see
+  [Needs a teammate](#needs-a-teammate)).
