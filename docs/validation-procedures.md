@@ -962,10 +962,14 @@ moved to `data\kept`. Step 4 prints a line that starts with "ALSO DELETED:". Bot
 - Fail: a service or a running `node.exe` or `mysqld.exe` of the kiosk is left, or the data is not found in step 3.
 - To confirm on the VM: whether the install folder itself is gone after step 4. Write down what `Test-Path` prints.
 
-### What to record for check 3
+### Stop conditions and record for check 3
 
-For each part: the two build numbers, each exit code, the step lines and messages in the installer's own words,
-the time each run took, and for part D the exact step at which the power was cut.
+Stop and tell the owner when: a run ends with an exit code that its part does not expect, the installer prints an
+error that the part does not name, or `kiosk-status.cmd` shows a build that the part does not expect. Do not delete,
+move or rename a folder by hand to get past it. The folders are the evidence.
+
+What to record, for each part: the two build numbers, each exit code, the step lines and messages in the
+installer's own words, the time each run took, and for part D the exact step at which the power was cut.
 
 ## 4. Device recovery drills
 
