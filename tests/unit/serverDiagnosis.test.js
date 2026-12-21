@@ -1016,4 +1016,40 @@ test('copies of a reading that differ in one figure only still leave the whole r
     const result = diagnose(slowDb, { admin: copies(series(), 0, BLOCK, { ...BLOCK, rssMb: 250 }), kiosk: series({ pid: 20 }) }, NOW);
     assert.deepEqual([causeOf(result, 'blocked').for, verdicts(result).blocked, result.readings.admin, savedAgain(result).length], [[], 'not seen in the readings kept', 24, 1]);
 });
+
+// every admin reading watches two pools, and the one at 12:00 pm shows a block
+const twoPools = () => series({ change: (s) => ({ queued: { main: 0, kiosk: 0 }, limits: { main: 10, kiosk: 5 }, watched: ['main', 'kiosk'], ...(s === 0 ? BLOCK : {}) }) });
+// what the diagnosis says when the 12:00 pm reading has these copies, in this order and the other way round
+const withCopies = (...figs) => [figs, [...figs].reverse()].map((order) => {
+    const admin = twoPools().flatMap((l) => (l.at === OPENED ? order.map((remake) => remake(l)) : [l]));
+    const result = diagnose(slowDb, { admin, kiosk: series({ pid: 20 }) }, NOW);
+    return [verdicts(result).blocked, result.complete, result.readings.admin, savedAgain(result).length];
+});
+const asSaved = (l) => l;
+const ONE_READING = [['seen', true, 25, 0], ['seen', true, 25, 0]];
+const DISPUTED = [['not seen in the readings kept', false, 24, 1], ['not seen in the readings kept', false, 24, 1]];
+
+for (const [how, remake] of [
+    ['its figures in another order', (l) => Object.fromEntries(Object.entries(l).reverse())],
+    ['its pools in another order', (l) => ({ ...l, queued: { kiosk: 0, main: 0 }, limits: { kiosk: 5, main: 10 } })],
+    ['an empty figure that the other copy leaves out', (l) => ({ ...l, note: null })],
+    // only which pools were watched is ever read, never their order, so the two orders are one reading
+    ['the pools it watched in another order', (l) => ({ ...l, watched: ['kiosk', 'main'] })]
+]) {
+    test(`a copy of a reading with ${how} is the same reading, not a disputed one`, () => {
+        assert.deepEqual(withCopies(asSaved, remake), ONE_READING);
+    });
+}
+
+test('a copy with one more figure, a number as text, or an empty count for a pool is still disputed, on purpose', () => {
+    // a figure this code does not know may matter, and calling a reading disputed can only take a claim away
+    assert.deepEqual(withCopies(asSaved, (l) => ({ ...l, note: 'copied' })), DISPUTED);
+    assert.deepEqual(withCopies(asSaved, (l) => ({ ...l, loopMaxMs: '1800' })), DISPUTED);
+    // an empty count for a pool is a count that could not be read, and a pool left out was not counted at all: saved
+    // once, the first rules waiting out and the second cannot, so the two are not the same reading
+    const [without, empty] = [(l) => ({ ...l, queued: { main: 0 } }), (l) => ({ ...l, queued: { main: 0, kiosk: null } })];
+    const pool = (remake) => verdicts(diagnose(slowDb, { admin: twoPools().map((l) => (l.at === OPENED ? remake(l) : l)), kiosk: series({ pid: 20 }) }, NOW)).pool;
+    assert.deepEqual([pool(without), pool(empty)], ['not seen', 'not known']);
+    assert.deepEqual(withCopies(without, empty), DISPUTED);
+});
 // <Jun Kai end>
