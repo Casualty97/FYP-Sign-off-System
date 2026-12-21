@@ -136,6 +136,51 @@ test('a "not seen" verdict is not firm when readings were missing, or when the l
     assert.deepEqual(unsure.against.filter((a) => a.limited).map((a) => a.key), ['pool']);
 });
 
+const NONE_SHOWN = 'The readings show none of the causes';
+const CLOCK = "The PC's clock moved by as much as 42 s against the servers' own timers, so a reading saved up to 42 s before or after this time may belong to it. " +
+    'The readings were not read that far out, so what such a reading shows is not known.';
+const SAVED_AGAIN = 'A reading from the admin server at 12:00 pm was saved again with different figures, so none of the copies is used.';
+
+test('a clock that moved is the only thing missing, and it names no server: nothing is firm and "none of the causes" is never said', () => {
+    for (const group of Object.keys(GROUPS)) for (const verdict of ['not seen', 'not seen in the readings kept']) {
+        const name = `${group} ${verdict}`;
+        // the cause sentences are as sure as they can be, so only the line about the clock holds the advice back
+        const causes = GROUPS[group].map((key) => cause(key, verdict, { unknown: [] }));
+        const out = guidanceFor(found(group, {}, { complete: false, unknown: [CLOCK], causes }));
+        assert.deepEqual(keysOf(out.against).sort(), [...GROUPS[group]].sort(), name);
+        assert.equal(out.against.every((a) => a.limited === true), true, name);
+        assert.deepEqual(out.seen, [], name);
+        assert.deepEqual(out.unknown.map((u) => u.why), [[CLOCK]], name);
+        assert.match(out.unknown[0].check, /Check the server log \(logs folder\)/, name);
+        assert.equal(out.steps.some((s) => s.text.startsWith(NONE_SHOWN)), false, name);
+        assert.match(lastStep(out).text, /^The readings cannot say for certain what happened inside the two kiosk servers/, name);
+        assert.match(lastStep(out).text, /a cause inside them is not ruled out/, name);
+    }
+    // the line alone decides it: a flag that wrongly says every reading was kept changes nothing
+    const flagged = guidanceFor(found('requests', {}, { complete: true, unknown: [CLOCK] }));
+    assert.equal(flagged.against.length, 4);
+    assert.equal(flagged.against.some((a) => !a.limited), false);
+    assert.equal(lastStep(flagged).text.startsWith(NONE_SHOWN), false);
+    // without the line the same findings are firm, so it is the line that held them back
+    const whole = guidanceFor(found('requests'));
+    assert.equal(whole.against.every((a) => a.limited === false), true);
+    assert.equal(lastStep(whole).text.startsWith(NONE_SHOWN), true);
+});
+
+test('a reading that was saved twice with different figures is not used: every cause stays limited and the line is given as the reason', () => {
+    for (const own of [{}, { unknown: [] }]) {
+        const causes = GROUPS.requests.map((key) => cause(key, 'not seen in the readings kept', own));
+        const out = guidanceFor(found('requests', {}, { complete: false, unknown: [SAVED_AGAIN], causes }));
+        assert.deepEqual(keysOf(out.against), ['restart', 'blocked', 'pool', 'busy']);
+        assert.equal(out.against.filter((a) => a.limited === false).length, 0);
+        assert.equal(out.against.find((a) => a.key === 'blocked').limited, true);
+        assert.equal(out.unknown.some((u) => u.why.includes(SAVED_AGAIN)), true);
+        assert.equal(lastStep(out).text.startsWith(NONE_SHOWN), false);
+        assert.match(lastStep(out).text, /^The readings cannot say for certain/);
+        assert.equal(ownText(out).some((text) => /ruled out/.test(text) && !/not ruled out/.test(text)), false);
+    }
+});
+
 test('a cause that is not known goes to "unknown" with why and the check that would help', () => {
     const checks = {
         pool: /part 1 of this incident file, "What changed in the 30 minutes before", for a database error or a large job/,
