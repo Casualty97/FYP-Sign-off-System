@@ -58,12 +58,19 @@ On a PC where the kiosk was installed with `install.cmd`:
 - The kiosk runs in a window with the title "RP Xperience Centre Kiosk server"
   (`scripts/install/package/app/start-kiosk.cmd`).
 - Stop: click into that window and press Ctrl+C. The same file says that Ctrl+C stops the servers. The kiosk's own
-  MySQL (the Windows service `RPXKioskMySQL`) keeps running.
-- Start: run `C:\RPXperienceKiosk\app\start-kiosk.cmd`.
+  MySQL is a separate program and is not stopped by Ctrl+C.
+- Start: run `C:\RPXperienceKiosk\app\start-kiosk.cmd`. It starts the kiosk's own MySQL first when that is not
+  running yet, then both servers.
 - Look: run `C:\RPXperienceKiosk\app\kiosk-status.cmd`. It changes nothing
-  (`scripts/install/package/Show-KioskStatus.ps1`). It prints the build, whether the MySQL service is running and
-  on which port, and either "the kiosk servers run" with the address of the admin page, or "the kiosk servers are
-  not running".
+  (`scripts/install/package/Show-KioskStatus.ps1`). It prints the build, how MySQL runs and on which port, and
+  either "the kiosk servers run" with the address of the admin page, or "the kiosk servers are not running".
+- The kiosk's own MySQL runs in one of two ways, and the status says which. Normally it is the Windows service
+  `RPXKioskMySQL`, and the status prints "MySQL service RPXKioskMySQL is running". When the install was done with
+  no administrator rights, it is a hidden program of the Windows user, and the status prints "MySQL answers on
+  port N (a program of this user)" (`scripts/install/package/KioskCommon.ps1`, `Start-KioskMySql`). Write down
+  which one the PC has. Drill D of check 4 needs the service.
+- `kiosk-status.cmd` and `uninstall.cmd` wait for a key press at the end when they are started with no option.
+  Press a key to get the prompt back. The exit code is kept.
 
 On a development copy of the repository: stop with Ctrl+C in the terminal that runs `node startAll.js`, and start
 with `node startAll.js` in the repository folder.
@@ -702,8 +709,9 @@ build.
 4. Open the admin page at the address that the status prints and sign in with the admin account made during the
    install.
 
-What you should see: the status says that the MySQL service `RPXKioskMySQL` is running and that the kiosk servers
-run, and the admin page opens.
+What you should see: the status says that MySQL runs and that the kiosk servers run, and the admin page opens.
+After an install where the Windows prompt for an administrator was answered, the MySQL line reads "MySQL service
+RPXKioskMySQL is running". Write down the MySQL line as it is printed.
 
 The installer document lists what CI cannot cover, at the end of its
 [Tests](features/command-line-install.md#tests) section. Do each one once and write down what happened. This page
@@ -734,11 +742,14 @@ What the code says:
 - The incident advisor is a fourth feature. Its switch is part of the incident settings, and the copy that a fresh
   install starts with has it off (`backend/config/defaults/aiops-settings.json`).
 - A model is only asked when the advisor's own switch is on and "All AI features" is on
-  (`backend/features/aiops/advisor.js`).
+  (`backend/features/aiops/advisor.js`). The incident settings file also holds a field `localAi` that is `true`.
+  It is an older switch that is kept for old settings files. It switches nothing on by itself, because the advisor
+  still needs the two switches above.
 - The kiosk has one fix: "Start the kiosk server" (`backend/features/aiops/fixes.js`). Each fix has a mode: "Ask
   first", "Ask, then automatic" or "Automatic". The mode is "Ask first" unless a System Admin chose another one in
-  Detection settings. The fix code never reads the AI settings, and saving the AI settings only writes the advisor's
-  switch. So switching AI on cannot change a fix mode.
+  Detection settings. The fix code never reads the AI settings. Saving the AI settings writes the AI settings file,
+  and in the incident settings it changes only the advisor's switch (`save` in
+  `backend/features/aiSettings/store.js`). So switching AI on cannot change a fix mode.
 - A change of a fix mode is written to Audit Logs with an action that starts with `AIOPS_FIX_MODE_`
   (`backend/features/aiops/routes.js`).
 
@@ -776,14 +787,16 @@ What you should see:
 - Not proven: step 3 was skipped. The page alone shows a label, not the stored value.
 - Stop when a fix mode other than "Ask first" shows on a fresh install. Change nothing and tell the owner.
 
-The names and the place of the two files are to confirm on the VM. If a file is not there, write that down. Do not
-search the folder for it.
+The names and the place of the two files are to confirm on the VM. The AI settings file is only made the first time
+the kiosk reads the AI settings, so do step 1 before step 3. If a file is not there, write that down. Do not search
+the folder for it.
 
 Two more values depend on how the PC was installed, and they decide what check 4 will show. Write both down:
 
-- The line that starts with `backend/.env:` in the output of `.\install.cmd -Check` ends with `KIOSK_AUTOMATION=`
-  and its value. The installer sets it to off for the Laptop role and to on for the WallPC role
-  (`scripts/install/setup.js`).
+- The value of `KIOSK_AUTOMATION`. The installer sets it to off for the Laptop role and to on for the WallPC role
+  (`AUTOMATION` in `scripts/install/setup.js`). Read it with the command in point 2 of
+  [Before you start: write down the state](#before-you-start-write-down-the-state) in check 4. The line it prints
+  starts with `backend/.env:` and ends with `KIOSK_AUTOMATION=` and the value.
 - The "Automatic mode" switch on the "Operating Hours" page. A fresh install starts in Manual mode
   (`backend/config/defaults/server-control-mode.json`).
 
@@ -838,8 +851,17 @@ and write down what it says.
 The installer document says: "A run that stopped half way (power cut) is finished first by the next `install.cmd`."
 This part cuts the power on purpose, by hand, and writes down what the next run does.
 
-Do it twice, each time starting from the older build (the snapshot from after part A): once during the step "Kiosk
-build X to Y" (the files are being switched), and once during "Database changes of the new version".
+Do it twice, each time starting from the older build (the snapshot from after part A):
+
+- Once during the step "Kiosk build X to Y". In this step the new build is unpacked into a folder `app.new` next to
+  the running one, and the settings, keys, visitor photos and logs are moved into it. The database is not changed
+  yet.
+- Once during the step "Database changes of the new version".
+
+The folders are only switched in the later step "Switch to the new version", which renames `app` to `app.old` and
+`app.new` to `app` (`Install-Update` in `scripts/install/package/Install-Kiosk.ps1`). That step is two folder moves
+and is over in a moment, so it is hard to hit by hand. If the folder list of step 4 shows `app.old` and no `app`,
+the cut landed inside it. Write that down as a third case.
 
 1. Do part A of check 2 (the baseline counts).
 2. Start the update with `.\install.cmd` in the folder of the newer package and watch the step lines.
@@ -858,16 +880,29 @@ build X to Y" (the files are being switched), and once during "Database changes 
    code.
 6. Run `kiosk-status.cmd`, sign in on the admin page, and count the tables with part A of check 2.
 
-What you should see in step 5, from `Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`: one of these
-lines before the update goes on. "an update stopped half way: the previous version is put back first", "an
-unfinished new version was found: its data goes back and the folder is removed", or "the leftovers of the
-unfinished run are cleared".
+What you should see in step 4: after a cut in either of the two chosen steps, the install folder holds both `app`
+and `app.new`.
+
+What you should see in step 5, from `Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`, before the
+update goes on:
+
+- After a cut in either of the two chosen steps: "an unfinished new version was found: its data goes back and the
+  folder is removed".
+- After a cut inside "Switch to the new version", when `app.old` is there and `app` is not: "an update stopped half
+  way: the previous version is put back first". The line above follows it when the folder `app.new` is still there.
+- Then, in every case: "the leftovers of the unfinished run are cleared". This line can also show alone, when only
+  the record of the stopped run was left.
 
 To confirm on the VM, and the main reason for this part: the code that clears up after a stopped run moves folders
 and data back, but no line in it loads the database backup. A normal failed update does load it back
 (`Restore-KioskDatabase`). So after a cut during "Database changes of the new version", the database may hold some
 of the new changes while the older build is put back. Write down the `schema_migrations` count of step 6 and whether
 the run of step 5 finished the update by itself.
+
+Keep the name of the backup folder that the first run made (the newest name in `data\backups` in step 4). The run of
+step 5 makes a new backup folder before it changes anything, and after a cut during the database changes that new
+backup is a copy of a database that may already hold some of the new changes. Only the folder from the first run
+is the copy from before the update.
 
 If nobody can power the VM off from outside, the closest thing by hand is to end the installer's own PowerShell
 process in Task Manager at the same moment. That shows what a stopped run leaves, but MySQL and Windows keep
@@ -908,10 +943,12 @@ Described in [Uninstall](features/command-line-install.md#uninstall).
    $LASTEXITCODE
    ```
 
-5. Check what is left. The first command must print nothing:
+5. Check what is left. The first two commands must print nothing. The second one looks for a MySQL or Node.js
+   program that still runs from the install folder, which also covers an install where MySQL was not a service:
 
    ```powershell
    Get-Service RPXKioskMySQL -ErrorAction SilentlyContinue
+   Get-Process mysqld, node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\RPXperienceKiosk\*' }
    Test-Path C:\RPXperienceKiosk
    ```
 
@@ -920,8 +957,9 @@ Step 2 prints a line that starts with "Kept: the database" and says that the vis
 moved to `data\kept`. Step 4 prints a line that starts with "ALSO DELETED:". Both uninstalls end with the step
 "Check that nothing is left".
 
-- Pass: exit code 0 for both, the data is back after step 3, and no service is left after step 4.
-- Fail: a service or a running `node.exe` of the kiosk is left, or the data is not found in step 3.
+- Pass: exit code 0 for both, the data is back after step 3, and no service and no program of the kiosk is left
+  after step 4.
+- Fail: a service or a running `node.exe` or `mysqld.exe` of the kiosk is left, or the data is not found in step 3.
 - To confirm on the VM: whether the install folder itself is gone after step 4. Write down what `Test-Path` prints.
 
 ### What to record for check 3
@@ -1043,6 +1081,14 @@ What should show, by the state you wrote down:
 - `startAll.js` does not start the kiosk server again by itself in either state. It only does that for the admin
   server (`startAll.js`, `backend/core/starter.js`).
 
+What the History drawer on "Operating Hours" should show, in both states: the admin server asks the kiosk server
+once a minute and writes down a change (`KIOSK_WATCH_MS` in `backend/features/serverControl/runLog.js`). So within
+about a minute of step 2 a line "Kiosk server not answering" appears, and a line "Kiosk server answers again" once
+it is back (`frontend/admin/js/historyLines.js`). In the first state the schedule adds a line "Starting the kiosk"
+that names the policy and says the kiosk server is not reachable, and then "Kiosk started" or "Kiosk start failed"
+(`backend/features/serverControl/scheduler.js`). In Manual mode the schedule writes no line. A start with the "Start
+kiosk" button writes its own line with the name of the admin who pressed it (`docs/features/serverControl.md`).
+
 Which recovery the kiosk may do by itself today:
 
 - The start by the schedule, in the first state above.
@@ -1075,8 +1121,8 @@ email arrived.
   incident (if one opened) closed by itself after the kiosk server had been normal for the time of the setting.
 - Fail: the kiosk server was started by something the state does not allow, or it did not come back after the
   undo.
-- To confirm on the VM first: which line the History drawer shows for a process that was ended by hand
-  (`docs/features/serverControl.md` lists the lines).
+- To confirm on the VM first: that the History drawer shows the lines named above for a kiosk server that was
+  ended by hand, and in which order (`docs/features/serverControl.md` lists every line).
 
 ### Drill B: close the kiosk browser
 
@@ -1125,7 +1171,9 @@ shows "The kiosk is offline" and "This screen comes back by itself when the kios
 the same as in drill B2, because the server only sees that the tablet stopped reporting.
 
 Which recovery the kiosk may do by itself today: the tablet page comes back by itself. While it shows the offline
-screen it asks every 3 seconds, and after 2 answers in a row it removes the screen.
+screen it asks every 3 seconds and waits for 2 answers in a row. Then it takes the offline screen away and a
+visitor's answers stay, because only the network was away. If the servers were started again in between, it loads
+the page again instead.
 
 Undo: switch Wi-Fi on again.
 
@@ -1141,8 +1189,15 @@ back, and what the admin page showed in between.
 
 Never do this at the centre. While the database is stopped, no sign off can be saved.
 
-Before you start: the kiosk on the VM has been running for more than 5 minutes, and you are signed in on the admin
-page, because a sign in needs the database.
+Before you start:
+
+- The kiosk on the VM has been running for more than 5 minutes, and you are signed in on the admin page, because a
+  sign in needs the database.
+- `kiosk-status.cmd` prints "MySQL service RPXKioskMySQL is running". If it prints "MySQL answers on port N (a
+  program of this user)" instead, there is no service to stop. Do not do this drill on that install. Install the
+  kiosk again with administrator rights first.
+
+Steps:
 
 1. Open PowerShell 7 with "Run as administrator". Note the time and stop the kiosk's own MySQL:
 
@@ -1151,7 +1206,8 @@ page, because a sign in needs the database.
    sc.exe stop RPXKioskMySQL
    ```
 
-2. Watch "System Health" and "Maintenance and Diagnostics" for 5 minutes and write down what each shows.
+2. Watch "System Health" and "Maintenance and Diagnostics" for 6 minutes and write down what each shows. Six
+   minutes are needed so that one visitor path check falls inside the time (it runs every 300 seconds by default).
 3. Note the time and start it again:
 
    ```powershell
@@ -1164,20 +1220,26 @@ page, because a sign in needs the database.
 What should show:
 
 - While it is stopped: the "MySQL database" card on "System Health" reads "Not reachable"
-  (`backend/features/health/checks.js`). The database part of the map on "Maintenance and Diagnostics" reads "No
-  answer" (`frontend/admin/js/maintenanceVerdict.js`). No incident appears yet, because an incident is saved in the
-  database. The failed checks are counted in memory and in a small file instead
-  (`backend/features/aiops/outage.js`).
+  (`backend/features/health/checks.js`). After the next visitor path check, the "Database" part of the map on
+  "Maintenance and Diagnostics" should read "No answer" (`frontend/admin/js/maintenanceVerdict.js`). No incident
+  appears yet, because an incident is saved in the database. The failed checks are counted in memory and in a small
+  file instead (`backend/features/aiops/outage.js`).
 - After it is back: at the next check that reaches the database, one incident is written that is already over. Its
   title has the form "Database down for N minutes" and it is marked critical and resolved
   (`backend/features/aiops/incidents.js`). It is only written when at least 2 checks failed.
-- With "Email every admin about faults" on: one email when the outage counts and one when the database answers
-  again.
+- With "Email every admin about faults" on: one email with the subject "Fault: Database not answering" once the
+  outage counts. That is after 2 failed checks, about 1 to 2 minutes after step 1 with the default "Check every" of
+  60 seconds. It goes to the list of admin addresses that the kiosk saved while the database still answered. A
+  second email with a subject that starts with "Fixed: Database answering again" follows once the incident was
+  written (`outageDown` and `outageBack` in `backend/features/aiops/faultMail.js`). Each is sent once for one
+  outage.
+- To confirm on the VM: whether the two admin pages can still show these words while the database is stopped,
+  because the pages themselves read from the database.
 
 Which recovery the kiosk may do by itself today: none. No fix starts MySQL. `start-kiosk.cmd` starts MySQL only when
 the kiosk itself is started.
 
-Undo: step 3. Then run `kiosk-status.cmd`. It must say that the MySQL service is running.
+Undo: step 3. Then run `kiosk-status.cmd`. It must print "MySQL service RPXKioskMySQL is running" again.
 
 What to write down: the two times, the words of both pages while the database was stopped, whether the open admin
 page stayed usable (to confirm on the VM), the title and the times of the incident, and whether N matches the
@@ -1216,8 +1278,9 @@ part slows down first.
   5% (p95), and readings of the lab's server taken every 250 milliseconds: the CPU of the server process, its
   memory, how long the server was blocked, and how many database connections were in use or waiting.
 - It stops early when more than 5% of the sign offs of a step fail or the slowest 5% take longer than 30 seconds.
-- A typical time needs at least 10 sign offs in a step and a slowest 5% needs at least 100. Below that the report
-  says "too few samples" (`scripts/load-lab/report.js`).
+- A typical time needs at least 10 sign offs in a step and a slowest 5% needs at least 100. Below that no time is
+  given. The terminal shows how many sign offs there were instead (`n=` and the number), and the report page says
+  "too few samples" with the number (`scripts/load-lab.js`, `scripts/load-lab/report.js`).
 
 ### What its guards refuse
 
@@ -1338,8 +1401,14 @@ All commands run in PowerShell 7 in the repository folder on the spare PC.
    ```
 
 Steps 1 to 4 are to confirm on the spare PC. They follow what the CI job does (`schema.sql`, then
-`node database/migrate.js up`), but were not run for this page. Do not use `tests/ci-db-setup.js` for step 4: it
-falls back to the kiosk's own database name when `DB_NAME` is not set in the shell.
+`node database/migrate.js up`), but were not run for this page.
+
+Two warnings for step 4:
+
+- `database/migrate.js` also reads the file `backend/.env` of the repository copy. A value that is set in the shell
+  wins over the file, so all five values of step 2 must be set in the same PowerShell window before step 4. When
+  `DB_NAME` is set nowhere, the tool falls back to the kiosk's own database name. This is why step 3 comes first.
+- Do not use `tests/ci-db-setup.js` for step 4. It falls back to the kiosk's own database name in the same way.
 
 What you should see:
 
@@ -1349,8 +1418,9 @@ What you should see:
 - Step 6 writes `docs/benchmarks/load-lab.md`. It contains the sentence "These numbers describe this PC and this
   test database. They are not a capacity promise for the real kiosk."
 
-- Pass, for the run itself: exit code 0, "0 left" in the "Clean up:" line, and a result file.
-- Fail: exit code 1, rows left, or a refusal.
+- Pass, for the run itself: exit code 0, "0 left" in the "Clean up:" line, "Lab copy: removed", and a result file.
+- Fail: exit code 1, rows left, a refusal, a line "Clean up failed:", or a "Lab copy:" line that says the copy was
+  kept or not removed.
 - There is no pass or fail for the numbers. The lab measures. It does not judge.
 
 Undo and cleanup: the lab removes its own copy and its own visitors. If a run was stopped hard, run it once more:
@@ -1368,7 +1438,10 @@ Stop when:
 ### How to report the result honestly
 
 Write down with every result: the CPU model, the number of cores and the memory of the PC (not its name), the
-MySQL version, the commit of the repository, the exact command, and how many times it was repeated.
+MySQL version, the commit of the repository, the exact command, and how many times it was repeated. The result file
+already holds the commit, whether the copy had uncommitted changes, the Node.js version, the CPU model, the number
+of cores, the memory and the MySQL version (`runHeader` in `scripts/load-lab/lab.js`). Run the benchmark from a
+copy with no uncommitted changes, so the commit really names the code that was measured.
 
 - One PC and one run is one observation. It is not a capacity figure for the kiosk. Do not write "the kiosk
   supports N tablets".
