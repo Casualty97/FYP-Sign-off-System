@@ -997,4 +997,23 @@ test('a reading saved again with other figures just outside the window counts on
         assert.equal(savedAgain(result).length, 1);
     }
 });
+
+test('the other server\'s own reading, saved once, still shows the cause while this one\'s reading is disputed', () => {
+    // the admin server's reading at 12:00 pm was saved again with other figures. The kiosk server's reading of that time
+    // was saved once and shows a block, so the block is seen, and from the kiosk server alone
+    const kiosk = series({ pid: 20, change: (s) => (s === 0 ? BLOCK : {}) });
+    for (const figs of [[BLOCK, {}], [{}, BLOCK]]) {
+        const result = diagnose(slowDb, { admin: copies(series(), 0, ...figs), kiosk }, NOW);
+        const proof = causeOf(result, 'blocked').for;
+        assert.deepEqual([proof[0], verdicts(result).blocked, result.complete], ['The kiosk server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).', 'seen', false]);
+        assert.equal(proof.some((line) => line.includes('admin server')), false);
+        assert.equal(savedAgain(result).length, 1);
+    }
+});
+
+test('copies of a reading that differ in one figure only still leave the whole reading unused', () => {
+    // both copies show the same 1.8 s block and differ only in the memory figure: no figure of that reading is used
+    const result = diagnose(slowDb, { admin: copies(series(), 0, BLOCK, { ...BLOCK, rssMb: 250 }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.deepEqual([causeOf(result, 'blocked').for, verdicts(result).blocked, result.readings.admin, savedAgain(result).length], [[], 'not seen in the readings kept', 24, 1]);
+});
 // <Jun Kai end>
