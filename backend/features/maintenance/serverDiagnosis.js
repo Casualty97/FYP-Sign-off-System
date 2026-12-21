@@ -201,6 +201,11 @@ function unknownsOf(covers) {
                 out.push(`${count} of the ${NAMES[server]}'s readings ${count === 1 ? 'was' : 'were'} saved again with different figures, ` +
                     'so it is not known which copy is right; none of the copies is used, and what happened in the time they cover is not known.');
             }
+            else if (kind === 'unread') {
+                // names no server, so both servers' holes read the same and it is said once
+                out.push(`The PC's clock moved by as much as ${seconds(count)} against the servers' own timers, so a reading saved up to ${seconds(count)} ` +
+                    'before or after this time may belong to it. The readings were not read that far out, so what such a reading shows is not known.');
+            }
             else if (kind === 'old') {
                 out.push(`${count} of the ${NAMES[server]}'s readings kept ${count === 1 ? 'was' : 'were'} saved before readings kept the time each one measured, ` +
                     'so they cannot show for certain that no time between them was missed.');
@@ -602,8 +607,10 @@ function startOf(incident, now, episodeAt) {
 }
 
 // incident: { detector, subject, opened_at, resolved_at }; readings: readWindow() of serverReadings.js over
-// windowOf(incident, now, episodeAt); now caps the window's end for an incident that started less than 2 minutes ago
-function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
+// readRangeOf(windowOf(incident, now, episodeAt)); now caps the window's end for an incident that started less than 2 minutes ago
+// read: the [from, to] times the readings were read over. A caller that read them from the files must pass it, so that
+// a clock change reaching past it is said; null means the readings given are all there are
+function diagnose(incident, readings, now = Date.now(), episodeAt = null, read = null) {
     // a test incident is made up, so the real readings of that moment would make it look like a real one
     if (isTest(incident)) return { used: false, test: true };
     const group = groupOf(incident);
@@ -667,6 +674,11 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
         // with its only readings disputed the server has none left, and the reason must still be said
         covers[server].whole = false;
     }
+    // the causes now look that far outside the window too: where the files were not read that far, a reading that
+    // belongs to this time may not have been given, so nothing is complete
+    if (read && (fromMs - win.shift < read[0] || toMs + win.shift > read[1])) {
+        for (const server of SERVERS) if (covers[server]) covers[server].missing.push([fromMs, toMs, 'unread', win.shift]);
+    }
     // memory is read at the moment of each reading, so one saved after the window says nothing about it
     const points = Object.fromEntries(SERVERS.map((s) => [s, kept[s].filter((l) => Date.parse(l.at) <= toMs + win.shift)]));
     let causes;
@@ -704,6 +716,10 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
     const start = startOf(incident, now, episodeAt);
     return start ? [start.at - BEFORE_MS, start.at + AFTER_MS] : null;
 }
+// the times to read the files over for that span, to pass to diagnose() with the readings: SLACK_MS more on both sides,
+// because the PC's clock can move that much with no hole to show for it and readings saved that far outside the window
+// then count too, and GAP_MS more at the end, for the reading whose span covers the window's last seconds
+const readRangeOf = (span) => [span[0] - SLACK_MS, span[1] + GAP_MS + SLACK_MS];
 
 const eventsOf = (id) => require('../aiops/engine').store.events(id);
 
@@ -713,13 +729,12 @@ async function forIncident(incident, now = Date.now(), dir, events = eventsOf) {
     if (!groupOf(incident) || !startOf(incident, now, null)) return { used: false };
     try {
         const episodeAt = incident.id ? latestStart(await events(incident.id)) : null;
-        const span = windowOf(incident, now, episodeAt);
-        // a little past the window's end too, for the reading whose span covers the window's last seconds
-        return diagnose(incident, await require('../aiops/serverReadings').readWindow(span[0], span[1] + GAP_MS, dir), now, episodeAt);
+        const read = readRangeOf(windowOf(incident, now, episodeAt));
+        return diagnose(incident, await require('../aiops/serverReadings').readWindow(read[0], read[1], dir), now, episodeAt, read);
     } catch {
         return null;
     }
 }
 
-module.exports = { diagnose, forIncident, windowOf, groupOf, coverOf, BEFORE_MS, AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, BLOCKED_MS, CORE_FULL, HEAP_NEAR, SHARE_FOR, SHARE_AGAINST };
+module.exports = { diagnose, forIncident, windowOf, readRangeOf, groupOf, coverOf, BEFORE_MS, AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, BLOCKED_MS, CORE_FULL, HEAP_NEAR, SHARE_FOR, SHARE_AGAINST };
 // <Jun Kai end>
