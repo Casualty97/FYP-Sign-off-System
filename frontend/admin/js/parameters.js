@@ -257,7 +257,7 @@ let bearVoicePreview;
 
 async function playBearVoicePreview() {
     const status = document.getElementById('param-bearVoiceStatus');
-    const voice = getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki';
+    const voice = getInputValue('param-guideCharacter') === 'beary' ? 'chutki' : 'lutz';
     bearVoicePreview?.pause();
     const audio = new Audio('/feedback/audio/' + voice + '/preview.mp3');
     bearVoicePreview = audio;
@@ -568,7 +568,7 @@ function populateParameterForm(config) {
     setInputValue('param-pledgePrompt', feedback.pledgePrompt);
 
     setInputValue('param-vipTabletIp', content.vipTabletIp || '');
-    setInputValue('param-bearVoice', content.bearVoice === 'lutz' ? 'lutz' : 'chutki');
+    setInputValue('param-guideCharacter', content.guideCharacter === 'beary' ? 'beary' : 'student');
     for (const [category, colour] of Object.entries(DEFAULT_PLEDGE_CATEGORY_COLOURS)) {
         setInputValue('param-pledgeColour-' + category, content.pledgeCategoryColours?.[category] || colour);
     }
@@ -688,6 +688,7 @@ function populateParameterForm(config) {
     setRadioValue('overlay-upload', overlay.enableOverlayUpload);
     setInputValue('param-maxOverlayFileSize', bytesToMegabytes(overlay.maxOverlayFileSize, 10));
     setInputValue('param-gifOverlaySpeed', overlay.gifOverlaySpeed || 1); // changes made by nick
+    setInputValue('param-backgroundDescription', feedbackStyle.backgroundDescription || '');
     setInputValue('param-feedbackBackground', feedbackStyle.backgroundCss || assets.feedbackBackground);
     setInputValue('param-feedbackCardOpacity', clampNumber(feedbackStyle.cardOpacity, 0.55, 1, 0.9).toFixed(2));
     setInputValue('param-feedbackAccentColor', normalizeHexColor(feedbackStyle.accentColor, '#4a7c59'));
@@ -791,7 +792,7 @@ function collectParameterForm() {
         },
         contentSettings: {
             vipTabletIp: getInputValue('param-vipTabletIp').trim(),
-            bearVoice: getInputValue('param-bearVoice') === 'lutz' ? 'lutz' : 'chutki',
+            guideCharacter: getInputValue('param-guideCharacter') === 'beary' ? 'beary' : 'student',
             pledgeCategoryColours: Object.fromEntries(Object.keys(DEFAULT_PLEDGE_CATEGORY_COLOURS).map(category =>
                 [category, getInputValue('param-pledgeColour-' + category)]
             )),
@@ -871,6 +872,7 @@ function collectParameterForm() {
         },
         feedbackPageStyle: {
             backgroundCss: feedbackBackground,
+            backgroundDescription: getInputValue('param-backgroundDescription').trim(),
             cardOpacity: clampNumber(getInputValue('param-feedbackCardOpacity'), 0.55, 1, 0.9),
             accentColor: normalizeHexColor(getInputValue('param-feedbackAccentColor'), '#4a7c59')
         },
@@ -959,6 +961,7 @@ async function uploadParameterBackground() {
         setParameterStatus('Uploading background...', 'info');
         const formData = new FormData();
         formData.append('background', file);
+        formData.append('backgroundDescription', getInputValue('param-backgroundDescription').trim());
 
         const response = await fetch('/api/admin/parameters/background', {
             method: 'POST',
