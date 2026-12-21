@@ -1184,7 +1184,7 @@ const MI_GUIDE_NOTE = 'This advice follows fixed rules on the findings above. It
 const MI_GUIDE_SEEN = ' Confirmed means the readings show it in these minutes. It does not prove it caused the incident.';
 function miFileGuidance(extra) {
     const g = extra.file ? extra.file.guidance : undefined;
-    if (extra.error || !g || typeof g !== 'object') return '';
+    if (extra.error || !g) return '';
     const list = (k) => (Array.isArray(g[k]) ? g[k].filter((x) => x && typeof x === 'object') : []);
     const item = (v, tag, text, small) => '<li' + (v ? ' data-v="' + v + '"' : '') + '><span class="mt-inv-here">' + tag + '</span>' + miEsc(text) +
         small.map((t) => '<small>' + miEsc(t) + '</small>').join('') + '</li>';

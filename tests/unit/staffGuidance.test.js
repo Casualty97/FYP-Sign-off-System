@@ -324,7 +324,9 @@ test('nothing seen: the last step says what that does and does not mean, and nev
 });
 
 test('readings that could not be read: said as such with a check, never as nothing wrong', () => {
-    for (const broken of [null, undefined, 'used', 0, 7, true, [], [{ used: true }], {}, { causes: 'none' }, { used: 'yes' }]) {
+    // a list is never findings, even one that carries the fields of findings
+    const list = Object.assign([], { used: true, causes: [cause('blocked', 'seen')] });
+    for (const broken of [null, undefined, 'used', 0, 7, true, [], [{ used: true }], list, {}, { causes: 'none' }, { used: 'yes' }]) {
         const out = guidanceFor(broken);
         assert.equal(out.state, 'unread', JSON.stringify(broken));
         assert.match(out.note, /could not be read, so they say nothing about what caused this incident\. That is not a sign that nothing was wrong\./);
@@ -564,6 +566,19 @@ test('the incident file leaves out a group that has nothing, and only speaks of 
         `<div class="mt-srv mt-guide"><h5>What the readings point to</h5><h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list"><li>Check the server log.</li></ol><p class="mt-soft mt-inv-note">${NOTE}</p></div>`);
     assert.equal(shown({ possible: [{ text: 'Another program.' }] }),
         `<div class="mt-srv mt-guide"><h5>What the readings point to</h5><ul class="mt-inv-list mt-srv-list"><li><span class="mt-inv-here">Possible, not confirmed</span>Another program.</li></ul><p class="mt-soft mt-inv-note">${NOTE}</p></div>`);
+});
+
+test('the incident file adds no line under an item that has none: no check, no sentences', () => {
+    const line = (v, tag, text) => `<li data-v="${v}"><span class="mt-inv-here">${tag}</span>${text}</li>`;
+    // something that cannot be told with no check, or an empty one, gets no "Check:" line
+    const told = shown({ unknown: [{ key: null, text: 'One thing.' }, { key: null, text: 'Another thing.', check: '' }, { key: null, text: 'A third thing.', check: null }] });
+    assert.equal(told.includes(line('not-known', 'Cannot be told', 'One thing.') + line('not-known', 'Cannot be told', 'Another thing.') + line('not-known', 'Cannot be told', 'A third thing.')), true, told);
+    assert.equal(told.includes('Check'), false);
+    assert.equal(told.includes('undefined') || told.includes('null'), false);
+    // a confirmed cause whose sentences are missing, or are not a list, still shows its name
+    const bare = shown({ seen: [{ key: 'blocked', title: 'A server was blocked' }, { key: 'pool', title: 'Requests waited', evidence: 'at noon' }, { key: 'heap', title: 'Close to its limit', evidence: null }] });
+    assert.equal(bare.includes(line('seen', 'Confirmed by the readings', 'A server was blocked') + line('seen', 'Confirmed by the readings', 'Requests waited') + line('seen', 'Confirmed by the readings', 'Close to its limit')), true, bare);
+    assert.equal(bare.includes('<small>'), false);
 });
 
 test('the incident file shows no advice block for a test incident, a kind that does not use the readings, or a file that did not load', () => {
