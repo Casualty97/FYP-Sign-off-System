@@ -269,6 +269,13 @@ The limits of the saved copies:
 - A copy stays partial for good when the admin server was off from before the copy's minutes ended until the readings were deleted.
 - Copies only exist for openings whose readings were still kept when the admin server first ran with this part. An older incident has no copy, and the file says so.
 
+A list of the copies that needs no database (listSaved() in incidentEvidence.js):
+
+- It is for a page that still has to open while the database does not answer. It reads the folder of the copies only, writes nothing and never throws.
+- It gives the newest copies by their start time, 20 unless the caller asks for another number and 50 at most. Each one says which incident and which start it is about, whether it is partial or final, when it was saved, and the verdict of each cause. It carries no reading lines and no sentences.
+- It also gives how many copies the folder holds, how many of the newest could not be read, how many older ones it did not read, and how many copies were removed to stay within the limits.
+- When the folder cannot be listed it says that the folder could not be read. That is not the same as a folder with no copies, and neither one means that no incident happened.
+
 What the incident file shows from the copies (maintenanceIncidents.js; GET /api/admin/maintenance/incident-file/:id sends them as `evidence`, read from disk only):
 
 - When the copy saved for the start shown holds more readings than are still kept, the copy is shown in place of the live result, under the line "Saved on (date) from the readings of that time." A partial copy adds "This copy is partial: the server stopped saving before the window ended.", or "This copy is partial: it is still being saved." in the first 10 minutes after the start. A copy made under another version of the rules says that the rules have changed since then.

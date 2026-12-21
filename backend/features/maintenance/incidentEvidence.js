@@ -42,6 +42,10 @@ const UNREADABLE_WAIT_MS = 30 * 60 * 1000;
 const MAX_READS = 40;
 const TEMP_OLD_MS = 10 * 60 * 1000;
 const LIST_MAX = 500; // the most incidents the store lists at once (aiops/incidents.js)
+// listSaved() reads this many copies at most, so no caller can make it read the whole folder
+const LIST_SAVED_MAX = 50;
+const LIST_SAVED_DEFAULT = 20;
+const TEXT_MAX = 120; // the longest text listSaved() passes on from a copy
 const RETRY_CODES = ['EPERM', 'EBUSY', 'EACCES'];
 // only names made of the two numbers are copies: a temp file or evicted.json can never be read as one
 const FILE_NAME = /^([1-9]\d{0,14})-(\d{13})\.json$/;
@@ -427,6 +431,66 @@ async function forIncident(incident, dir = DIR) {
     }
 }
 
+const textOf = (value) => (typeof value === 'string' ? value.slice(0, TEXT_MAX) : null);
+const timeTextOf = (value) => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? iso(Date.parse(value)) : null);
+
+// one saved copy in short: what it is about and what it concluded, without the reading lines or any sentence
+function itemOf(r, startMs) {
+    return {
+        incidentId: r.incidentId, detector: textOf(r.detector), kind: textOf(r.kind), subject: textOf(r.subject), openedAt: timeTextOf(r.openedAt),
+        episodeStart: iso(startMs), state: r.state, capturedAt: timeTextOf(r.capturedAt), finalisedAt: r.state === 'final' ? timeTextOf(r.finalisedAt) : null,
+        rulesVersion: r.rulesVersion, readingsAvailable: r.readingsAvailable, linesLeftOut: r.linesLeftOut === true,
+        complete: r.diagnosis.complete === true, causes: r.diagnosis.causes.map((c) => ({ key: textOf(c && c.key), verdict: textOf(c && c.verdict) }))
+    };
+}
+
+// The newest saved copies, for a page that has to work while the database does not answer. Reads this folder only: it
+// never asks the incident store, writes nothing, changes nothing this module remembers, and never throws.
+// limit: how many copies to read, a whole number from 1 (anything else means LIST_SAVED_DEFAULT), at most LIST_SAVED_MAX.
+// Returns { readable, total, shown, more, unreadable, evicted, rulesNow }. readable is false when the folder could not
+// be listed, and everything but rulesNow is then null: that is not the same as a folder with no copies. Else total = the
+// copies in the folder; shown = the newest of them by the start in the file name, each { incidentId, detector, kind,
+// subject, openedAt, episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable, linesLeftOut, complete,
+// causes: [{ key, verdict }] }; unreadable = how many of the newest could not be read or are not whole copies; more =
+// the older copies that were not read; evicted = { removed, complete } from the list of removed copies, or null when
+// that list could not be read. There is no incident row to compare a copy with here, so every whole copy is listed.
+async function listSaved(options) {
+    const none = { readable: false, total: null, shown: null, more: null, unreadable: null, evicted: null, rulesNow: diagnosis.RULES_VERSION };
+    try {
+        const { dir = DIR, limit = LIST_SAVED_DEFAULT } = options || {};
+        let names = [];
+        try {
+            names = await fs.promises.readdir(dir);
+        } catch (err) {
+            if (err.code !== 'ENOENT') return none;
+        }
+        const files = [];
+        for (const name of names) {
+            const m = FILE_NAME.exec(name);
+            if (m) files.push({ id: Number(m[1]), start: Number(m[2]) });
+        }
+        files.sort((a, b) => b.start - a.start || b.id - a.id);
+        const most = Math.min(whole(limit) || LIST_SAVED_DEFAULT, LIST_SAVED_MAX);
+        let total = files.length;
+        let unreadable = 0;
+        const shown = [];
+        for (const f of files.slice(0, most)) {
+            const got = await readRecord(dir, f.id, f.start);
+            // removed between the listing and this read: it is no longer one of the copies
+            if (got.missing) total -= 1;
+            else if (!got.record) unreadable += 1;
+            else shown.push(itemOf(got.record, f.start));
+        }
+        const evicted = await readEvicted(dir);
+        return {
+            readable: true, total, shown, more: total - shown.length - unreadable, unreadable,
+            evicted: evicted ? { removed: evicted.entries.length, complete: evicted.complete } : null, rulesNow: diagnosis.RULES_VERSION
+        };
+    } catch {
+        return none;
+    }
+}
+
 // called once by the admin server (backend/server.js). The timers never keep the process alive.
 function start({ store, dir = DIR, everyMs = SWEEP_EVERY_MS, firstMs = FIRST_SWEEP_MS } = {}) {
     if (state.timer) return false;
@@ -461,7 +525,8 @@ function reset() {
 }
 
 module.exports = {
-    sweep, forIncident, start, stop, fileOf, pathIn, readRecord, readEvicted, prune, writeAtomic, reset,
-    DIR, FORMAT, MAX_FILES, MAX_BYTES, MAX_AGE_DAYS, MAX_RECORD_BYTES, EVICTED_MAX, UNREADABLE_WAIT_MS, SWEEP_EVERY_MS, _state: state
+    sweep, forIncident, listSaved, start, stop, fileOf, pathIn, readRecord, readEvicted, prune, writeAtomic, reset,
+    DIR, FORMAT, MAX_FILES, MAX_BYTES, MAX_AGE_DAYS, MAX_RECORD_BYTES, EVICTED_MAX, UNREADABLE_WAIT_MS, SWEEP_EVERY_MS, LIST_SAVED_MAX,
+    LIST_SAVED_DEFAULT, _state: state
 };
 // <Jun Kai end>
