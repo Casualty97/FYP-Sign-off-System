@@ -553,7 +553,10 @@ test('readings of two processes saved side by side, or one reading saved twice, 
     // a second copy of that reading with other figures: which copy is right is not known, so the window is not complete
     const differ = diagnose(slowDb, { admin: [...waits.slice(0, i + 1), { ...waits[i], queued: { main: 7 } }, ...waits.slice(i + 1)], kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(differ.complete, false);
-    assert.deepEqual(differ.unknown, ["1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."]);
+    assert.deepEqual(differ.unknown, [
+        'No readings from the admin server from 11:59 am to 12:00 pm: readings were taken then, but were not saved or could not be read.',
+        "1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; none of the copies is used, and what happened in the time they cover is not known."
+    ]);
     assert.deepEqual(diagnose(slowDb, quiet(), NaN), { used: false });
 });
 
@@ -651,7 +654,7 @@ test('a process already running, a clock set back, unreadable wait counts, a lat
     const lines = series();
     const late = diagnose(slowDb, { admin: [...lines, { ...lines[lines.length - 1], at: new Date(O + 160000).toISOString(), queued: { main: 9 } }], kiosk }, NOW);
     assert.equal(late.complete, false);
-    assert.ok(late.unknown.includes("1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."));
+    assert.ok(late.unknown.includes("1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; none of the copies is used, and what happened in the time they cover is not known."));
     // no time to look at: the incident's start lies 10 minutes after now
     assert.deepEqual(diagnose(slowDb, { admin: series(), kiosk }, O - 10 * 60 * 1000), { used: false });
 });

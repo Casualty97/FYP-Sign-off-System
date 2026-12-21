@@ -187,7 +187,7 @@ function unknownsOf(covers) {
             else if (kind === 'mixed') out.push(`The ${NAMES[server]}'s readings come from more than one of its processes saved side by side, so they cannot show what happened in order.`);
             else if (kind === 'twice') {
                 out.push(`${count} of the ${NAMES[server]}'s readings ${count === 1 ? 'was' : 'were'} saved again with different figures, ` +
-                    'so it is not known which copy is right; the first copy is used.');
+                    'so it is not known which copy is right; none of the copies is used, and what happened in the time they cover is not known.');
             }
             else if (kind === 'old') {
                 out.push(`${count} of the ${NAMES[server]}'s readings kept ${count === 1 ? 'was' : 'were'} saved before readings kept the time each one measured, ` +
@@ -605,10 +605,11 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
     // a reading covers the span before it, so the first one after toMs still counts when its span reaches into the window.
     // A line read twice (a file copied into itself, or saved again with its time written another way) is kept once,
     // so its waits and CPU time are not counted twice: one process cannot take two readings at one moment
-    // A second copy with other figures is counted too: then it is not known which copy is right
+    // A second copy with other figures makes the reading disputed: it is not known which copy is right, so none of its
+    // copies is used, however many agree. Its time then reads like any other time without a reading
     const pick = (server, lo, hi) => {
         const seen = new Map();
-        let twice = 0;
+        const disputed = new Set();
         const lines = readings && Array.isArray(readings[server]) ? readings[server].filter((l) => {
             const at = Date.parse(l && l.at);
             if (!Number.isFinite(at)) return false;
@@ -622,27 +623,38 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null) {
             if (copyOf) {
                 // judged by the copy kept, not by this copy's own time, which can lie outside the window
                 const first = seen.get(copyOf);
-                if ((inWindow || first.kept) && first.figures !== figures) twice += 1;
+                if ((inWindow || first.kept) && first.figures !== figures) disputed.add(first.line);
                 return false;
             }
-            keys.forEach((k) => seen.set(k, { figures, kept: inWindow, mono: num(l.mono) }));
+            keys.forEach((k) => seen.set(k, { figures, kept: inWindow, mono: num(l.mono), line: l }));
             return inWindow;
-        }) : null;
-        return { lines, twice };
+        }).filter((l) => !disputed.has(l)) : null;
+        return { lines, twice: disputed.size };
     };
     const kept = {};
     const covers = {};
+    const twice = {};
     for (const server of SERVERS) {
-        const { lines, twice } = pick(server, fromMs, toMs);
-        kept[server] = lines || [];
-        covers[server] = lines === null ? null : coverOf(lines, fromMs, toMs, now);
-        if (twice) covers[server].missing.push([fromMs, toMs, 'twice', twice]);
+        const base = pick(server, fromMs, toMs);
+        kept[server] = base.lines || [];
+        covers[server] = base.lines === null ? null : coverOf(base.lines, fromMs, toMs, now);
+        twice[server] = base.twice;
     }
     // both servers read the same PC clock, so a change one of them saw moves the other's readings too
     win.shift = Math.max(0, ...SERVERS.map((s) => (covers[s] && covers[s].shift) || 0));
     // then a reading written up to that far outside the window may have been taken inside it: the causes read those too,
     // and each one shows such a reading as not known, never as seen
-    if (win.shift) for (const server of SERVERS) kept[server] = pick(server, fromMs - win.shift, toMs + win.shift).lines || [];
+    if (win.shift) for (const server of SERVERS) {
+        // the wider pick finds the same disputed readings again, and those written just outside the window as well
+        const wider = pick(server, fromMs - win.shift, toMs + win.shift);
+        [kept[server], twice[server]] = [wider.lines || [], wider.twice];
+    }
+    for (const server of SERVERS) {
+        if (!twice[server]) continue;
+        covers[server].missing.push([fromMs, toMs, 'twice', twice[server]]);
+        // with its only readings disputed the server has none left, and the reason must still be said
+        covers[server].whole = false;
+    }
     // memory is read at the moment of each reading, so one saved after the window says nothing about it
     const points = Object.fromEntries(SERVERS.map((s) => [s, kept[s].filter((l) => Date.parse(l.at) <= toMs + win.shift)]));
     let causes;
