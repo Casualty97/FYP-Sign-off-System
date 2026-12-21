@@ -73,7 +73,7 @@ const DEFAULT_CONFIG = {
   contentSettings: {
     temporaryRetentionDays: 7,
     allowMultiplePledges: false,
-    bearVoice: 'chutki',
+    guideCharacter: 'student',
     vipTabletIp: '',
     pledgePresets: defaultContentSettings.pledgePresets,
 
@@ -159,6 +159,7 @@ const DEFAULT_CONFIG = {
   tree3dParameters: DEFAULT_TREE3D_PARAMETERS,
   feedbackPageStyle: {
     backgroundCss: "",
+    backgroundDescription: "",
     cardOpacity: 0.9,
     accentColor: "#4a7c59"
   },

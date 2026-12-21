@@ -88,7 +88,7 @@ test('a policy file changed outside the routes takes the offer away', () => {
 test('Undo puts the policies back, records the Undo and opens the kiosk again', () => {
     fresh(OPEN);
     const entry = save(OPEN, STOP);
-    const result = changes.undo(entry.id, 'bob', { file: FILE });
+    const result = changes.undo(entry.id, 'bob', { file: FILE, at: NOW.getTime() + 60_000 });
     assert.equal(result.status, 200);
     assert.deepEqual(control.readSchedulesConfig().schedules, OPEN);
     assert.equal(result.change.undoOf, entry.id);
