@@ -271,7 +271,7 @@ From the code (`database/rotate-encryption-key.js`, npm script `db:rotate-key`):
 
 Before you start: step B is done and the kiosk was started once with the new login. The kiosk is stopped now. MySQL
 is running. No update is running and none is due in the next hour (see "Automatic updates on centre PCs" in
-[command-line-install.md](features/command-line-install.md#automatic-updates-on-centre-pcs)).
+[the installer document](features/command-line-install.md#automatic-updates-on-centre-pcs)).
 
 The commands below are for a development copy. On an installed kiosk, replace `npm run db:rotate-key --` with
 `.\runtime\node\node.exe database\rotate-encryption-key.js` (the package holds the `database` folder and its own
@@ -664,7 +664,7 @@ eight drill numbers, the result of part C or the reason it was not done, and the
 
 ## 3. Installer checks on the test VM
 
-The installer is described in [command-line-install.md](features/command-line-install.md). This check does not
+The installer has its own page: [the installer document](features/command-line-install.md). This check does not
 repeat that page. It says which runs must be done by a person on the test VM, in which order, and what to write
 down. The installer's own tests already run in CI on a Windows runner (`tests/install/package-flow.ps1`): install,
 repair, update, three failed updates that are put back, a refused older package, export, uninstall and reinstall.
@@ -992,7 +992,7 @@ this.
 What the kiosk does by itself depends on six things. Write all six down before each visit.
 
 1. "Operating Hours" page: is "Automatic mode" on (Automatic) or off (Manual), and is a policy in force right now?
-2. The value of `KIOSK_AUTOMATION` (on, off or dry-run). On an installed kiosk, run this in
+2. The value of `KIOSK_AUTOMATION` (`on`, `off` or `dry-run`). On an installed kiosk, run this in
    `C:\RPXperienceKiosk\app` and read the end of the line that starts with `backend/.env:`. The line shows secrets
    only as "set" or "EMPTY":
 
@@ -1073,8 +1073,8 @@ What should show, by the state you wrote down:
   kiosk server should be back about 1 to 2 minutes after step 2. If the kiosk was started less than 5 minutes
   before step 2, it takes up to about 6 minutes. An incident "Kiosk server down" will most likely not open, because
   that needs 2 failed health checks in a row and the checks are 5 minutes apart.
-- Manual mode, or `KIOSK_AUTOMATION` off or dry-run. Nothing starts the kiosk server on a schedule. "System Health"
-  shows the kiosk server card as "Not reachable" the next time it checks. After 2 failed health checks the incident
+- Manual mode, or `KIOSK_AUTOMATION` set to `off` or `dry-run`. Nothing starts the kiosk server on a schedule.
+  "System Health" shows the kiosk server card as "Not reachable" the next time it checks. After 2 failed health checks the incident
   "Kiosk server down" opens, marked critical. With the default 300 seconds, that is between about 5 and 11 minutes
   after step 2. The incident says "The wall screen on the server PC cannot load its pages."
   (`frontend/admin/js/maintenanceIncidents.js`).
@@ -1096,7 +1096,7 @@ Which recovery the kiosk may do by itself today:
   until a System Admin presses "Approve and start" on the incident. In the modes "Ask, then automatic" and
   "Automatic" the fix may run by itself, but only while "Offer fixes on incidents" is on, `KIOSK_AUTOMATION` is on,
   the incident is open and not acknowledged, and no policy keeps the kiosk closed
-  (`backend/features/aiops/fixes.js`, `engine.js`). With `KIOSK_AUTOMATION` set to dry-run the fix is only recorded.
+  (`backend/features/aiops/fixes.js`, `engine.js`). With `KIOSK_AUTOMATION` set to `dry-run` the fix is only recorded.
   An approval by hand always runs.
 - Nothing else. Do not change a mode to see more.
 
@@ -1163,7 +1163,7 @@ What to write down: the two times, the words on the admin page, and how long eac
 
 ### Drill C: take the tablet off the network
 
-1. Note the time and switch Wi-Fi off on one kiosk tablet. Leave the kiosk page open.
+1. Note the time and switch the wireless network off on one kiosk tablet. Leave the kiosk page open.
 2. Watch the tablet, and the same two places on the admin page as in drill B2.
 
 What should show on the tablet (`frontend/feedback/js/heartbeat.js`): after 30 seconds without an answer the page
@@ -1175,14 +1175,14 @@ screen it asks every 3 seconds and waits for 2 answers in a row. Then it takes t
 visitor's answers stay, because only the network was away. If the servers were started again in between, it loads
 the page again instead.
 
-Undo: switch Wi-Fi on again.
+Undo: switch the wireless network on again.
 
-What to write down: the seconds until the offline screen appeared, the seconds until it went away after Wi-Fi was
-back, and what the admin page showed in between.
+What to write down: the seconds until the offline screen appeared, the seconds until it went away after the
+wireless network was back, and what the admin page showed in between.
 
 - Pass: the offline screen appears after about 30 seconds and goes away by itself, and the tablet shows as online
   on "System Health" again within about a minute after that.
-- Fail: the page stays on the offline screen with Wi-Fi back, or it has to be reloaded by hand.
+- Fail: the page stays on the offline screen with the wireless network back, or it has to be reloaded by hand.
 - Stop and undo at once when a visitor wants to use the tablet.
 
 ### Drill D: stop the MySQL service (test VM only)
@@ -1237,7 +1237,10 @@ What should show:
   because the pages themselves read from the database.
 
 Which recovery the kiosk may do by itself today: none. No fix starts MySQL. `start-kiosk.cmd` starts MySQL only when
-the kiosk itself is started.
+the kiosk itself is started. Windows also does nothing in this drill: `sc.exe stop` is a normal stop, and Windows
+only starts a service again by itself when its program ended without being asked to. The installer does set that
+up for the kiosk's MySQL service, with a new start after 5, 10 and 60 seconds (`Install-MySqlService` in
+`scripts/install/package/KioskMachine.ps1`). This drill does not test that part.
 
 Undo: step 3. Then run `kiosk-status.cmd`. It must print "MySQL service RPXKioskMySQL is running" again.
 
@@ -1450,9 +1453,130 @@ copy with no uncommitted changes, so the commit really names the code that was m
 - Give n with every time. Where the report says "too few samples", report no time at all.
 - When the runs of `--repeat=3` differ, give all three numbers, not the best one.
 - Say what the lab is not. The tablets are requests from the same PC, so the lab's servers and its tablets share
-  one CPU. The result file says so itself. There is no Wi-Fi, no real browser and no camera. The test database is
-  almost empty, while the real one holds every visitor so far.
+  one CPU. The result file says so itself. There is no wireless network, no real browser and no camera. The test
+  database is almost empty, while the real one holds every visitor so far.
 - A step that stopped early is a result too. Report at which number of tablets it stopped and which rule stopped
   it.
 - Read the report file before you share it or commit it. It must hold no computer name and no user name. Whether
   it is committed is the owner's decision.
+
+## Needs a teammate
+
+Two things on this page depend on code that belongs to a teammate. Only the owner of a file changes it. Each entry
+says what the code already has, what is still missing, and why it matters for the checks.
+
+### Sleep and wake of the wall PC in off hours (Ryan, Role 4)
+
+- What the code has today. In off hours the kiosk page shows its closed screen and both servers keep running. The
+  header of `backend/features/serverControl/scheduler.js` says that putting the PC to sleep and waking it again is
+  the system level hibernation scheduling of Role 4. The times for it are already worked out: `wakeTimes` in
+  `backend/features/serverControl/policies.js` returns when Windows should wake the PC, a few minutes before each
+  switch to on hours, and `status` in the same file gives the current state and the next switches.
+  `onSchedulesChanged` in `backend/features/serverControl/control.js` can tell other code that the policies were
+  saved. `hibernateNow` in the same file hibernates the PC with `hibernate.bat`, and it only runs when an admin
+  presses the button that stops the kiosk and hibernates the PC.
+- What is missing. Nothing calls `wakeTimes` and nothing listens to `onSchedulesChanged`. No code sets a Windows
+  wake timer or hibernates the PC when off hours begin. The installer leaves the power settings alone on purpose
+  (see "Hibernate and wake timers" in [the installer document](features/command-line-install.md)).
+- Why it matters here. No check on this page can prove that the wall PC sleeps in off hours and is awake again
+  before the centre opens, because that part is not built. The drills of check 4 are written for a PC that stays
+  awake. When the system level part is built, it needs its own drill on the real wall PC, and part A of check 3
+  needs a step that checks what the installer sets up for it.
+- What to ask Ryan: nothing about the times, because the two functions above already give them. Only when the
+  system level part is planned, so that the new drill can be written with it.
+
+### The tree preview on the admin page (Ryan and Wei Jie)
+
+- What the code does. The admin page loads `frontend/admin/js/wall-editor.js` on every page load. As soon as the
+  page is ready, it reads the saved wall layout and mounts every item of it, whichever section of the admin page is
+  open. A tree item is mounted by `mount` in `frontend/tree/composition.js` as a frame that loads the whole tree
+  page (`/tree/?tile=tree`). When no layout was saved, one tree item that fills the wall is mounted.
+- The tree page (`frontend/tree/tree.js`) gives each new leaf a place by trying up to 900 random spots
+  (`findRandomPositionInLeavesMask`), and up to 500 more when none of them fits (`findRandomPositionInOval`). Each
+  try compares the spot with every leaf that is already placed (`leafOverlapAt`). So the work for one leaf grows with
+  the number of leaves on the tree.
+- How many leaves it draws. The tree keeps as many leaves as its leaf setting says (`leafFallThreshold`, 15 unless
+  the tree settings say otherwise), and the older leaves fall away. The tree page remembers in the browser's own
+  storage how many old leaves have already fallen (`getClearedLeafOverflow` and `setClearedLeafOverflow`). A browser
+  with no stored count starts with the kept leaves only. A browser with a stored count first draws every visitor of
+  the tree's data that came after that count, and then lets the extra leaves fall (`getLeafCycleState`). The new
+  count is saved only when the fall has finished. So an admin browser that last showed the tree a long time ago can
+  draw far more leaves than the leaf setting on the next load of the admin page.
+- Why it matters here. Every check on this page reads its result from the admin page. A tree preview that takes
+  long to draw makes the admin page slow to load, and a time that is written down in check 4 would then be later
+  than the event.
+- What is still open. How long the preview takes was not measured for this page, and whether the stored count is
+  what makes it slow is not proven. To confirm on the VM: after check 3, load the admin page in the normal browser
+  window and then in a private window, which starts with no stored count. Write down for both how long it takes
+  until the page can be used. A clear difference between the two points to the stored count. Give both times to
+  Ryan and Wei Jie. Do not change any of the three files.
+- What to ask the two owners, and only if a measured time is long: Ryan, whether the preview can be mounted when
+  its own section is opened and not on every page load. Wei Jie, whether a browser with an old stored count has to
+  draw every leaf it missed, or can start from the current tree the way a browser with no stored count does.
+
+## Findings and open points
+
+These points were found while reading the code for this page. None of them was fixed here. Each one names the file
+it was read from.
+
+Secrets:
+
+- Two tracked files show logins to anyone who reads the repository. See the end of
+  [Why this is needed](#why-this-is-needed).
+- Every backup folder that an update makes in `data\backups` holds a copy of the settings file (`env.txt`) and of
+  `backend\data`, so it holds the kiosk's keys and its mail login (`Install-Update` in
+  `scripts/install/package/Install-Kiosk.ps1`). After check 1, the older backup folders still hold the old values.
+  The owner decides when they are deleted.
+- A fresh install that was stopped half way keeps its database login in `data\install-state.json` until the next
+  run of `install.cmd` finishes it (`Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`).
+- The kiosk server keeps the old mail login until it is started again (step A of check 1).
+
+Installer:
+
+- After a hard stop during the database changes of an update, the next run puts the folders and the data back but
+  does not load the database backup. The backup that this next run makes can then already hold some of the new
+  changes (part D of check 3).
+- The backup of an update is made before the database changes. The newer build is therefore not a valid reader of
+  it, which is why part C of check 2 is only done right after a put back.
+- The offline package has its own Node.js but no npm. Every instruction that starts with `npm run` cannot be
+  followed on an installed kiosk. That includes the message the kiosk prints when a key rotation did not finish
+  (step C of check 1 gives the command that works there).
+- "System Health" tells the admin to check that the service `MySQL84` is running when the database does not answer
+  (`backend/features/health/checks.js`). An installed kiosk has no service of that name. Its service is
+  `RPXKioskMySQL`.
+- `install.cmd -Check` of the package does not show the value of `KIOSK_AUTOMATION`. Only
+  `scripts\install\setup.js check` does.
+- `database/migrate.js` and `tests/ci-db-setup.js` fall back to the kiosk's own database name when `DB_NAME` is not
+  set. A command that was meant for a test database can then reach the real one.
+
+Device recovery:
+
+- With "Email every admin about faults" on, a drill sends real emails to every active admin.
+- No detector watches the wall screen browser. A closed wall browser opens no incident, and nothing opens it again
+  (drill B1).
+- No fix of the kiosk starts its own MySQL. After a normal stop of the service, a person has to start it (drill D).
+  Windows is set to start the service again only when the MySQL program ended by itself, and no drill on this page
+  tests that (`Install-MySqlService` in `scripts/install/package/KioskMachine.ps1`).
+- An install without administrator rights has no MySQL service. MySQL then runs as a hidden program of the Windows
+  user, so drill D cannot be done on it and Windows does not start that program again after a crash.
+
+Load benchmark:
+
+- No other page of `docs` describes the load lab, and `docs/benchmarks/load-lab.md` does not exist yet. No
+  benchmark result is recorded in the repository.
+- The three gaps listed under
+  [How the test records are kept apart from real visitors](#how-the-test-records-are-kept-apart-from-real-visitors).
+- The lab only accepts MySQL on port 3306, so it cannot use the MySQL of an installed kiosk, which listens on
+  another port.
+
+To confirm on the VM or on the spare PC, collected from the checks above:
+
+- Check 1: the two commands for an installed kiosk in steps B and C, which use the package's own Node.js.
+- Check 2: what the drill database holds before the backup is loaded, and all of part C.
+- Check 3: the five points that CI does not cover (part A), the names and the place of the two settings files
+  (part B), what the next run does after a power cut (part D), and whether the install folder is gone after an
+  uninstall with `-RemoveData` (part E).
+- Check 4: the order of the History lines (drill A), and what the admin pages can show while the database is
+  stopped (drill D).
+- Check 5: steps 1 to 4, and whether a sign off leaves rows in a table that the cleanup does not cover.
+- The time the admin page needs to load with the tree preview (see [Needs a teammate](#needs-a-teammate)).
