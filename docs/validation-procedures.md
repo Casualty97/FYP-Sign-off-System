@@ -5,10 +5,12 @@
 This page holds five checks that cannot be proven on a development PC. Each one needs something a development PC
 does not have: the owner's own sign ins, the team's test VM, the real devices at the centre, or a spare PC.
 
-Read these three points before you use the page:
+Read these four points before you use the page:
 
-- Nothing on this page has been run yet. The table below says "not run yet" for every check. Change a status only
-  after the check was done and its record was written.
+- No check has been run the way this page describes it. The table below says "not run yet" for checks 2 to 5.
+  Change a status only after the check was done and its record was written.
+- Whether check 1 was done is not written on this page, because this repository is public. The owner keeps that
+  record outside the repository.
 - The commands were written from the code and have not been run. Try every command on the team's test VM before you
   rely on it. Where a behaviour could not be read from the code, the text says "to confirm on the VM".
 - Every fact about the kiosk names the file it was read from, so you can open that file and check it.
@@ -17,7 +19,7 @@ Read these three points before you use the page:
 
 | # | Check | Who must do it | What it needs | Status |
 |---|---|---|---|---|
-| 1 | [Credential rotation](#1-credential-rotation) | The owner, with the owner's own sign ins. Nobody else. | The mail provider account, the MySQL root login, a closed centre, a backup made the same day | not run yet |
+| 1 | [Credential rotation](#1-credential-rotation) | The owner, with the owner's own sign ins. Nobody else. | The mail provider account, the MySQL root login, a closed centre, a backup made the same day | kept by the owner, outside this repository |
 | 2 | [Backup restore drill](#2-backup-restore-drill) | The owner, or a teammate the owner signs in, on the team's test VM | An installed kiosk on the test VM that has been updated once, PowerShell 7 as administrator | not run yet |
 | 3 | [Installer checks](#3-installer-checks-on-the-test-vm) | The same person, on the team's test VM | Two builds of the offline package, a way to cut the VM's power from outside | not run yet |
 | 4 | [Device recovery drills](#4-device-recovery-drills) | A teammate at the centre with a System Admin account. The database drill is done on the test VM only. | The wall PC, one kiosk tablet, a clock that shows seconds | not run yet |
@@ -85,7 +87,8 @@ anyone, until that login or key is changed where it is issued.
 
 - The history is not rewritten. The repository is public and was already cloned, so a rewrite would not take the
   values back, and it would break every teammate's clone. Changing each value is the real fix.
-- Nothing has been rotated yet.
+- This page does not say whether a value has been changed. The repository is public, so the owner keeps that record
+  outside it. Treat every value as known to anyone until the owner's record says it was changed.
 - Every step in this check needs the owner's explicit approval and is done by the owner, with the owner's own sign
   ins. A teammate may read the steps out loud, but does not type them.
 
