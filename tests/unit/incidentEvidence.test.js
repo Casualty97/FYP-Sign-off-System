@@ -1,0 +1,771 @@
+// Checks for the saved copies of what the servers' readings showed around each time an incident opened
+// (backend/features/maintenance/incidentEvidence.js): when a copy is partial or final, that a final copy never changes,
+// that a failed write leaves the old copy, that the folder stays within its limits and notes what it removed, and that
+// a copy which is missing, removed or damaged is never read as "nothing was seen". No database, no network: an incident
+// store in memory and temp folders for the readings and the copies.
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const evidence = require('../../backend/features/maintenance/incidentEvidence');
+const diagnosis = require('../../backend/features/maintenance/serverDiagnosis');
+const readingFiles = require('../../backend/features/aiops/serverReadings');
+const { memoryStore } = require('../../backend/features/aiops/incidents');
+
+const SEC = 1000;
+const MIN = 60 * SEC;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const OPENED = '2026-12-17T04:00:00.000Z';
+const O = Date.parse(OPENED);
+const STARTED = '2026-12-17T01:00:00.000Z';
+// the first moment a copy is final: the minutes read are over and one more reading step has passed
+const OVER = O + diagnosis.AFTER_MS + diagnosis.GAP_MS + diagnosis.EVERY_MS;
+const SLOW_DB = { fingerprint: 'services:slow:database', detector: 'services', kind: 'slow', subject: 'database', severity: 'warn', status: 'open', title: 'The database answers slowly' };
+const iso = (ms) => new Date(ms).toISOString();
+
+// what the module said (quietly, and aloud for a removal), so a test can count it and the test output stays clean
+const said = [];
+const told = [];
+console.debug = (line) => { said.push(String(line)); };
+console.log = (line) => { told.push(String(line)); };
+
+// one server's readings every 30 seconds around a start, from and to in seconds from it
+function series({ at = O, from = -600, to = 180, pid = 10, change = () => ({}) } = {}) {
+    const out = [];
+    for (let s = from; s <= to; s += 30) {
+        const t = at + s * SEC;
+        out.push({
+            at: iso(t), pid, started: STARTED, cpu: 5, cpuMs: 1500, rssMb: 200, heapMb: 60, heapLimitMb: 4096, loopP99Ms: 2, loopMaxMs: 10,
+            pcMemMb: 16384, cores: 8, queued: {}, limits: { main: 10 }, mono: t - Date.parse(STARTED), spanMs: 30000, watched: ['main'], ...change(s)
+        });
+    }
+    return out;
+}
+
+// adds reading lines to the day files of one server, the way serverReadings.js names them
+function put(dir, server, lines) {
+    for (const line of lines) fs.appendFileSync(path.join(dir, `${server}-${line.at.slice(0, 10)}.jsonl`), JSON.stringify(line) + '\n');
+}
+
+// a fresh set of folders and an incident store; the module forgets what it knew, like a server that just started
+function world(t) {
+    evidence.reset();
+    said.length = 0;
+    told.length = 0;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'incident-evidence-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const w = { root, dir: path.join(root, 'evidence'), readingsDir: path.join(root, 'readings'), store: memoryStore() };
+    fs.mkdirSync(w.readingsDir);
+    w.sweep = (now, limits, store = w.store) => evidence.sweep({ store, dir: w.dir, readingsDir: w.readingsDir, now, limits });
+    w.names = () => (fs.existsSync(w.dir) ? fs.readdirSync(w.dir).sort() : []);
+    w.file = (id, at = O) => path.join(w.dir, `${id}-${at}.json`);
+    w.text = (id, at = O) => fs.readFileSync(w.file(id, at), 'utf8');
+    w.record = (id, at = O) => JSON.parse(w.text(id, at));
+    w.both = (lines) => { put(w.readingsDir, 'admin', lines); put(w.readingsDir, 'kiosk', lines); };
+    return w;
+}
+
+async function open(store, at = O, row = {}) {
+    const id = await store.insert({ ...SLOW_DB, opened_at: iso(at), last_seen_at: iso(at), ...row });
+    await store.addEvent(id, 'opened', { severity: 'warn' }, iso(at));
+    return id;
+}
+
+async function resolve(store, id, at) {
+    await store.update(id, { status: 'resolved', resolved_at: iso(at) });
+    await store.addEvent(id, 'resolved', {}, iso(at));
+}
+
+async function reopen(store, id, at) {
+    const row = await store.get(id);
+    await store.update(id, { status: 'open', resolved_at: null, last_seen_at: iso(at), occurrences: row.occurrences + 1 });
+    await store.addEvent(id, 'reopened', { severity: 'warn' }, iso(at));
+}
+
+// a store that answers like the given one, with some calls replaced
+const storeWith = (store, changes) => ({ ...store, ...changes });
+
+// runs fn with one fs.promises call replaced, and puts the real one back
+async function withFs(name, fake, fn) {
+    const real = fs.promises[name];
+    fs.promises[name] = (...args) => fake(real, ...args);
+    try {
+        return await fn();
+    } finally {
+        fs.promises[name] = real;
+    }
+}
+
+const failWith = (code) => Object.assign(new Error(`${code}: made up for the test`), { code });
+
+test('a copy is partial while its minutes are not over, and final from one reading step after them', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+
+    assert.deepEqual(await w.sweep(O + 60 * SEC), { ok: true, finals: 0, partials: 1, later: 0, removed: 0 });
+    assert.deepEqual(w.names(), [`${id}-${O}.json`]);
+    const partial = w.record(id);
+    assert.equal(partial.state, 'partial');
+    assert.equal(partial.finalisedAt, null);
+    assert.equal(partial.capturedAt, iso(O + 60 * SEC));
+    assert.equal(partial.readings.admin.length, 23);
+
+    w.both(series({ from: 90, to: 180 }));
+    assert.equal((await w.sweep(OVER - 1)).partials, 1);
+    assert.equal(w.record(id).state, 'partial');
+    assert.equal(w.record(id).readings.kiosk.length, 27);
+
+    // a restart in between changes nothing: the partial copy on disk is picked up again
+    evidence.reset();
+    assert.deepEqual(await w.sweep(OVER), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
+    const row = await w.store.get(id);
+    const lines = await readingFiles.readWindow(O - diagnosis.BEFORE_MS, O + diagnosis.AFTER_MS + diagnosis.GAP_MS, w.readingsDir);
+    const final = w.record(id);
+    assert.deepEqual(final, {
+        format: 1, rulesVersion: diagnosis.RULES_VERSION, incidentId: id, detector: 'services', kind: 'slow', subject: 'database',
+        openedAt: OPENED, episodeStart: OPENED, window: { from: iso(O - 10 * MIN), to: iso(O + 2 * MIN + 75 * SEC) },
+        state: 'final', capturedAt: iso(OVER), finalisedAt: iso(OVER), readingsAvailable: true,
+        // the lines exactly as they were read, and the diagnosis exactly as diagnose() gave it
+        readings: lines, diagnosis: JSON.parse(JSON.stringify(diagnosis.diagnose(row, lines, OVER, OPENED)))
+    });
+    assert.equal(final.diagnosis.used, true);
+    assert.deepEqual(final.diagnosis.readings, { admin: 25, kiosk: 25 });
+});
+
+test('a final copy is never written again, also after a restart and when the readings changed', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    const text = w.text(id);
+
+    fs.rmSync(w.readingsDir, { recursive: true });
+    fs.mkdirSync(w.readingsDir);
+    w.both(series({ change: () => ({ cpu: 99, cpuMs: 29700 }) }));
+    assert.deepEqual(await w.sweep(O + HOUR + 2 * MIN), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.text(id), text);
+
+    evidence.reset();
+    assert.deepEqual(await w.sweep(O + 2 * HOUR), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.text(id), text);
+});
+
+test('after a restart an episode that was missed is saved as final from the readings still on disk', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    await resolve(w.store, id, O + 20 * MIN);
+
+    assert.equal((await w.sweep(O + 2 * DAY)).finals, 1);
+    const record = w.record(id);
+    assert.equal(record.state, 'final');
+    assert.equal(record.capturedAt, iso(O + 2 * DAY));
+    assert.equal(record.finalisedAt, iso(O + 2 * DAY));
+    assert.equal(record.readingsAvailable, true);
+    assert.equal(record.readings.admin.length, 27);
+    assert.deepEqual(record.diagnosis.readings, { admin: 25, kiosk: 25 });
+});
+
+test('when the readings are already gone the copy says so: not known for every cause, never nothing seen', async (t) => {
+    const w = world(t);
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 2 * DAY)).finals, 1);
+    const record = w.record(id);
+    assert.equal(record.state, 'final');
+    assert.equal(record.readingsAvailable, false);
+    assert.deepEqual(record.readings, { admin: [], kiosk: [] });
+    assert.ok(record.diagnosis.causes.length > 0);
+    for (const cause of record.diagnosis.causes) assert.equal(cause.verdict, 'not known', cause.key);
+    assert.equal(record.diagnosis.complete, false);
+    assert.ok(record.diagnosis.unknown.length > 0);
+});
+
+test('an episode older than the readings are kept gets no copy, and a partial copy of it stays partial', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+    const text = w.text(id);
+    // the server was off for 4 days: the readings of that time are deleted by then, so nothing more can be added
+    evidence.reset();
+    assert.deepEqual(await w.sweep(O + 4 * DAY), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.text(id), text);
+
+    // an incident that is still open after 5 days: its start is older than any readings kept
+    const w2 = world(t);
+    w2.both(series({ at: O - 5 * DAY }));
+    await open(w2.store, O - 5 * DAY);
+    assert.deepEqual(await w2.sweep(O), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.deepEqual(w2.names(), []);
+});
+
+test('each time a reopened incident opened gets its own copy with its own readings', async (t) => {
+    const w = world(t);
+    const again = O + 30 * MIN;
+    w.both(series());
+    w.both(series({ at: again, pid: 11, change: () => ({ cpu: 80, cpuMs: 24000 }) }));
+    const id = await open(w.store);
+    await resolve(w.store, id, O + 10 * MIN);
+    await reopen(w.store, id, again);
+
+    assert.equal((await w.sweep(O + HOUR)).finals, 2);
+    assert.deepEqual(w.names(), [`${id}-${O}.json`, `${id}-${again}.json`]);
+    const [first, second] = [w.record(id), w.record(id, again)];
+    assert.equal(first.diagnosis.started, OPENED);
+    assert.equal(first.diagnosis.reopened, false);
+    assert.equal(first.readings.admin[0].at, iso(O - 10 * MIN));
+    assert.equal(first.readings.admin.every((line) => line.pid === 10), true);
+    assert.equal(second.diagnosis.started, iso(again));
+    assert.equal(second.diagnosis.reopened, true);
+    assert.equal(second.episodeStart, iso(again));
+    assert.equal(second.openedAt, OPENED);
+    assert.equal(second.readings.admin[0].at, iso(again - 10 * MIN));
+    assert.equal(second.readings.admin.every((line) => line.pid === 11), true);
+
+    // only the newer episode is within the 3 days: the older one is left as it is
+    const w2 = world(t);
+    const old = await open(w2.store, O - 5 * DAY);
+    await resolve(w2.store, old, O - 5 * DAY + 10 * MIN);
+    await reopen(w2.store, old, O);
+    assert.equal((await w2.sweep(O + HOUR)).finals, 1);
+    assert.deepEqual(w2.names(), [`${old}-${O}.json`]);
+});
+
+test('a test incident and a kind the servers cannot explain get no copy', async (t) => {
+    const w = world(t);
+    w.both(series());
+    await open(w.store, O, { fingerprint: 'test:services:slow:database' });
+    await open(w.store, O, { detector: 'test' });
+    await open(w.store, O, { fingerprint: 'services:down:email', kind: 'down', subject: 'email' });
+    assert.deepEqual(await w.sweep(O + 60 * SEC), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.deepEqual(await w.sweep(O + HOUR), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.deepEqual(w.names(), []);
+});
+
+test('the first opening is saved under the time on the incident row when its event is a moment earlier', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await w.store.insert({ ...SLOW_DB, opened_at: OPENED, last_seen_at: OPENED });
+    await w.store.addEvent(id, 'opened', {}, iso(O - 400));
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    assert.deepEqual(w.names(), [`${id}-${O}.json`]);
+    assert.equal(w.record(id).diagnosis.started, OPENED);
+
+    // an incident with no opening event still opened once
+    const bare = await w.store.insert({ ...SLOW_DB, opened_at: iso(O + MIN), last_seen_at: iso(O + MIN) });
+    assert.equal((await w.sweep(O + HOUR + 2 * MIN)).finals, 1);
+    assert.equal(w.record(bare, O + MIN).episodeStart, iso(O + MIN));
+});
+
+test('an opening the diagnosis does not take as a start is not saved under another start', async (t) => {
+    const w = world(t);
+    const now = O + HOUR;
+    // the row says the incident closed 5 days ago, but an event says it opened again an hour ago
+    const row = { ...SLOW_DB, id: 7, status: 'resolved', opened_at: iso(now - 5 * DAY), resolved_at: iso(now - 5 * DAY + 10 * MIN), last_seen_at: iso(now - 5 * DAY), occurrences: 1 };
+    const events = [
+        { id: 1, incident_id: 7, type: 'opened', at: row.opened_at },
+        { id: 2, incident_id: 7, type: 'resolved', at: row.resolved_at },
+        { id: 3, incident_id: 7, type: 'reopened', at: OPENED }
+    ];
+    const store = { list: async () => [row], events: async () => events };
+    assert.deepEqual(await w.sweep(now, undefined, store), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.deepEqual(w.names(), []);
+});
+
+test('an opening later than the clock is left for a later sweep', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    // the PC clock was set back an hour
+    assert.deepEqual(await w.sweep(O - HOUR), { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+    assert.equal((await w.sweep(O - HOUR + 2 * MIN)).later, 1);
+    assert.equal((await w.sweep(O - HOUR + 4 * MIN)).later, 1);
+    assert.deepEqual(w.names(), []);
+    assert.equal((await w.sweep(OVER)).finals, 1);
+    assert.equal(w.record(id).state, 'final');
+});
+
+test('a partial copy is not replaced by one made at an earlier clock time', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 90 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 100 * SEC)).partials, 1);
+    const text = w.text(id);
+    assert.deepEqual(await w.sweep(O + 50 * SEC), { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+    assert.equal(w.text(id), text);
+});
+
+test('a failed rename leaves the old copy, leaves no temp file, and the next sweep tries again', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+    const text = w.text(id);
+    w.both(series({ from: 90, to: 180 }));
+
+    let tries = 0;
+    await withFs('rename', () => { tries += 1; throw failWith('EPERM'); }, async () => {
+        assert.deepEqual(await w.sweep(OVER), { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+        assert.deepEqual(await w.sweep(OVER + 2 * MIN), { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+    });
+    // Windows refuses a rename while another program holds the file, so each write tries a few times
+    assert.equal(tries, 10);
+    assert.equal(w.text(id), text);
+    assert.deepEqual(w.names(), [`${id}-${O}.json`]);
+    assert.equal(said.filter((line) => line.includes('a copy could not be saved')).length, 1);
+    const read = await evidence.forIncident(await w.store.get(id), w.dir);
+    assert.equal(read.episodes.length, 1);
+    assert.equal(read.episodes[0].state, 'partial');
+
+    let held = 0;
+    await withFs('rename', (real, ...args) => { held += 1; if (held <= 2) throw failWith('EBUSY'); return real(...args); }, async () => {
+        assert.equal((await w.sweep(OVER + 4 * MIN)).finals, 1);
+    });
+    assert.equal(held, 3);
+    assert.equal(w.record(id).state, 'final');
+    assert.deepEqual(w.names(), [`${id}-${O}.json`]);
+});
+
+test('a full disk while the temp file is written leaves the old copy', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+    const text = w.text(id);
+    await withFs('open', () => { throw failWith('ENOSPC'); }, async () => {
+        assert.equal((await w.sweep(OVER)).later, 1);
+    });
+    assert.equal(w.text(id), text);
+    assert.deepEqual(w.names(), [`${id}-${O}.json`]);
+});
+
+test('a temp file is never read as a copy, and an old one is cleaned up', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    const now = O + HOUR;
+    assert.equal((await w.sweep(now)).finals, 1);
+    const text = w.text(id);
+    fs.rmSync(w.file(id));
+    const stale = path.join(w.dir, `.${id}-${O}.json.99.1.tmp`);
+    const fresh = path.join(w.dir, `.${id}-${O}.json.99.2.tmp`);
+    fs.writeFileSync(stale, text);
+    fs.writeFileSync(fresh, text);
+    fs.utimesSync(stale, new Date(now - 11 * MIN), new Date(now - 11 * MIN));
+    fs.utimesSync(fresh, new Date(now - 5 * MIN), new Date(now - 5 * MIN));
+
+    assert.deepEqual((await evidence.forIncident(await w.store.get(id), w.dir)).episodes, []);
+    await w.sweep(now);
+    assert.deepEqual(w.names(), [path.basename(fresh)]);
+});
+
+test('broken JSON, another format and a copy under the wrong name read as could not be read', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    const text = w.text(id);
+    // the same copy as if it had been made for another start, with one thing changed
+    const copyAt = (ms, change = (r) => r) => {
+        const r = JSON.parse(text);
+        r.episodeStart = iso(ms);
+        r.diagnosis.started = iso(ms);
+        return JSON.stringify(change(r));
+    };
+    const damaged = [
+        () => text, // a copy under a name that is not its own
+        () => '{"format":1,"incidentId":',
+        (ms) => copyAt(ms, (r) => ({ ...r, format: 2 })),
+        (ms) => copyAt(ms, (r) => ({ ...r, incidentId: id + 1 })),
+        (ms) => copyAt(ms, (r) => ({ ...r, state: 'done' })),
+        (ms) => copyAt(ms, (r) => ({ ...r, capturedAt: 'some day' })),
+        (ms) => copyAt(ms, (r) => ({ ...r, finalisedAt: null })),
+        (ms) => copyAt(ms, (r) => ({ ...r, rulesVersion: '1' })),
+        (ms) => copyAt(ms, (r) => { delete r.readingsAvailable; return r; }),
+        (ms) => copyAt(ms, (r) => ({ ...r, diagnosis: { used: false } })),
+        (ms) => copyAt(ms, (r) => ({ ...r, diagnosis: { ...r.diagnosis, causes: null } })),
+        (ms) => copyAt(ms, (r) => ({ ...r, diagnosis: { ...r.diagnosis, started: OPENED } })),
+        () => 'null'
+    ];
+    damaged.forEach((make, i) => fs.writeFileSync(w.file(id, O + (i + 1) * 1000), make(O + (i + 1) * 1000)));
+    // the same change of start alone leaves a copy that reads, so each one above fails for its own reason
+    const good = O + 60 * 1000;
+    fs.writeFileSync(w.file(id, good), copyAt(good));
+    fs.writeFileSync(w.file(id + 1, O + 4000), text);
+    // before the incident opened: a leftover of another incident that had this id
+    fs.writeFileSync(w.file(id, O - 1000), 'not json');
+    fs.writeFileSync(path.join(w.dir, 'evicted.json'), JSON.stringify({ format: 1, complete: true, entries: [] }));
+
+    const read = await evidence.forIncident(await w.store.get(id), w.dir);
+    assert.deepEqual(read.episodes.map((e) => [e.episodeStart, e.unreadable === true, e.state]), [
+        [OPENED, false, 'final'], ...damaged.map((make, i) => [iso(O + (i + 1) * 1000), true, undefined]), [iso(good), false, 'final']
+    ]);
+    assert.deepEqual(await evidence.readRecord(w.dir, id + 1, O + 4000), { unreadable: true });
+    assert.deepEqual(await evidence.readRecord(w.dir, id, O + 500), { missing: true });
+    assert.deepEqual(await evidence.readRecord(w.dir, '../x', O), { unreadable: true });
+});
+
+test('a copy that cannot be read is left alone, not written over', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    fs.mkdirSync(w.dir);
+    fs.writeFileSync(w.file(id), 'damaged');
+    assert.deepEqual(await w.sweep(O + HOUR), { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+    assert.equal(w.text(id), 'damaged');
+    assert.deepEqual((await evidence.forIncident(await w.store.get(id), w.dir)).episodes, [{ episodeStart: OPENED, unreadable: true }]);
+});
+
+test('a copy of another incident that had the same id is not shown and not written over', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    const text = w.text(id);
+
+    // the database was set up again: the same id and time, another incident
+    const w2 = world(t);
+    const other = await open(w2.store, O, { fingerprint: 'services:slow:kiosk', subject: 'kiosk' });
+    assert.equal(other, id);
+    fs.mkdirSync(w2.dir);
+    fs.writeFileSync(w2.file(id), text);
+    assert.deepEqual((await evidence.forIncident(await w2.store.get(other), w2.dir)).episodes, []);
+    assert.equal((await w2.sweep(O + HOUR)).later, 1);
+    assert.equal(w2.text(id), text);
+
+    const w3 = world(t);
+    const later = await open(w3.store, O + 1);
+    fs.mkdirSync(w3.dir);
+    fs.writeFileSync(w3.file(later), text);
+    assert.deepEqual((await evidence.forIncident(await w3.store.get(later), w3.dir)).episodes, []);
+});
+
+test('no id or time can make a path outside the folder', async (t) => {
+    const w = world(t);
+    const inside = path.join(w.dir, `5-${O}.json`);
+    assert.equal(evidence.fileOf(w.dir, 5, O), inside);
+    // numbers only: text is never put into a file name, also when it is made of digits
+    for (const id of ['5', '../5', '..\\5', '5/../../x', 0, -5, 1.5, NaN, null, undefined, 1e16, {}]) assert.equal(evidence.fileOf(w.dir, id, O), null, String(id));
+    for (const at of [String(O), '../x', 5, 0, -O, O + 0.5, NaN, null, O * 100]) assert.equal(evidence.fileOf(w.dir, 5, at), null, String(at));
+    assert.equal(evidence.pathIn(w.dir, 'a.json'), path.join(w.dir, 'a.json'));
+    for (const name of ['../a.json', 'sub/a.json', '../evidence/../a.json', path.join(w.root, 'a.json')]) assert.equal(evidence.pathIn(w.dir, name), null, name);
+
+    w.both(series());
+    const rows = ['../../evil', '5/../6', '5.json', -3, 2.5].map((id) => ({ ...SLOW_DB, id, opened_at: OPENED, last_seen_at: OPENED, occurrences: 1 }));
+    const store = { list: async () => rows, events: async () => [{ id: 1, type: 'opened', at: OPENED }] };
+    assert.deepEqual(await w.sweep(O + HOUR, undefined, store), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.deepEqual(fs.readdirSync(w.root).sort(), ['readings']);
+    assert.equal(await evidence.forIncident({ ...rows[0] }, w.dir), null);
+});
+
+test('while the database is down a sweep changes nothing', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+    const text = w.text(id);
+    fs.writeFileSync(w.file(99, O - 400 * DAY), 'old');
+
+    const down = storeWith(w.store, { list: async () => { throw failWith('ECONNREFUSED'); } });
+    assert.deepEqual(await w.sweep(OVER, undefined, down), { ok: false, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.text(id), text);
+    assert.deepEqual(w.names(), [`${id}-${O}.json`, `99-${O - 400 * DAY}.json`]);
+    assert.equal((await w.sweep(OVER + 2 * MIN)).finals, 1);
+});
+
+test('events that cannot be read for one incident do not stop the copies of the others', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const first = await open(w.store);
+    const second = await open(w.store, O + MIN, { fingerprint: 'services:slow:kiosk', subject: 'kiosk' });
+    const store = storeWith(w.store, { events: async (id) => { if (id === first) throw failWith('ETIMEDOUT'); return w.store.events(id); } });
+    assert.deepEqual(await w.sweep(O + HOUR, undefined, store), { ok: true, finals: 1, partials: 0, later: 1, removed: 0 });
+    assert.deepEqual(w.names(), [`${second}-${O + MIN}.json`]);
+    assert.equal((await w.sweep(O + HOUR + 2 * MIN)).finals, 1);
+});
+
+test('only one sweep runs at a time, and an incident listed twice is one incident', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    const row = await w.store.get(id);
+    const store = storeWith(w.store, { list: async () => [row, { ...row }] });
+    const running = w.sweep(O + 60 * SEC, undefined, store);
+    assert.equal(await w.sweep(O + 60 * SEC, undefined, store), null);
+    assert.deepEqual(await running, { ok: true, finals: 0, partials: 1, later: 0, removed: 0 });
+    assert.deepEqual(w.names(), [`${id}-${O}.json`]);
+    assert.equal((await w.sweep(O + 90 * SEC, undefined, store)).partials, 1);
+});
+
+test('a later read with fewer lines never takes lines away from a copy', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+    const saved = w.record(id).readings.admin;
+    assert.equal(saved.length, 23);
+
+    // the admin server's readings file is lost before the minutes are over; the kiosk server's file grows
+    fs.rmSync(path.join(w.readingsDir, 'admin-2026-12-17.jsonl'));
+    put(w.readingsDir, 'kiosk', series({ from: 90, to: 180 }));
+    assert.equal((await w.sweep(OVER)).finals, 1);
+    const final = w.record(id);
+    assert.deepEqual(final.readings.admin, saved);
+    assert.equal(final.readings.kiosk.length, 27);
+    assert.equal(final.diagnosis.readings.admin, 23);
+});
+
+test('readings that cannot be read keep the copy partial for a while, then it closes as could not be read', async (t) => {
+    const w = world(t);
+    put(w.readingsDir, 'kiosk', series());
+    // a folder where the admin server's day file should be: it is there but reading it fails
+    fs.mkdirSync(path.join(w.readingsDir, 'admin-2026-12-17.jsonl'));
+    const id = await open(w.store);
+
+    assert.equal((await w.sweep(OVER)).partials, 1);
+    assert.equal(w.record(id).readings.admin, null);
+    assert.equal((await w.sweep(OVER + evidence.UNREADABLE_WAIT_MS - 1)).partials, 1);
+    assert.equal(w.record(id).state, 'partial');
+    assert.equal((await w.sweep(OVER + evidence.UNREADABLE_WAIT_MS)).finals, 1);
+    const final = w.record(id);
+    assert.equal(final.state, 'final');
+    assert.equal(final.readings.admin, null);
+    assert.equal(final.readingsAvailable, true);
+    assert.ok(final.diagnosis.unknown.some((line) => /could not be read/.test(line)));
+});
+
+test('a copy that is far too large keeps its diagnosis and leaves the reading lines out', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    const whole = w.record(id);
+    const bare = Buffer.byteLength(JSON.stringify({ ...whole, readings: null, linesLeftOut: true }));
+    assert.ok(Buffer.byteLength(w.text(id)) > bare + 1000);
+
+    const w2 = world(t);
+    w2.both(series());
+    await open(w2.store);
+    assert.equal((await w2.sweep(O + HOUR, { maxRecordBytes: bare })).finals, 1);
+    const small = w2.record(id);
+    assert.equal(small.linesLeftOut, true);
+    assert.equal(small.readings, null);
+    assert.deepEqual(small.diagnosis, whole.diagnosis);
+    assert.equal((await evidence.forIncident(await w2.store.get(id), w2.dir)).episodes[0].linesLeftOut, true);
+
+    const w3 = world(t);
+    w3.both(series());
+    await open(w3.store);
+    assert.deepEqual(await w3.sweep(O + HOUR, { maxRecordBytes: bare - 1 }), { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+    assert.deepEqual(w3.names(), []);
+});
+
+test('one sweep makes only so many copies, the rest follow on the next sweeps', async (t) => {
+    const w = world(t);
+    w.both(series());
+    await open(w.store);
+    await open(w.store, O + MIN, { fingerprint: 'services:slow:kiosk', subject: 'kiosk' });
+    await open(w.store, O + 2 * MIN, { fingerprint: 'services:slow:admin', subject: 'admin' });
+    assert.deepEqual(await w.sweep(O + HOUR, { maxReads: 2 }), { ok: true, finals: 2, partials: 0, later: 1, removed: 0 });
+    assert.equal(w.names().length, 2);
+    assert.deepEqual(await w.sweep(O + HOUR + 2 * MIN, { maxReads: 2 }), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.names().length, 3);
+});
+
+test('an incident whose copies are all done is not asked for again until its row changes', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const again = O + 2 * HOUR;
+    w.both(series({ at: again }));
+    const id = await open(w.store);
+    await resolve(w.store, id, O + 10 * MIN);
+    let asked = 0;
+    const store = storeWith(w.store, { events: async (i) => { asked += 1; return w.store.events(i); } });
+
+    assert.equal((await w.sweep(O + HOUR, undefined, store)).finals, 1);
+    await w.sweep(O + HOUR + 2 * MIN, undefined, store);
+    assert.equal(asked, 2);
+    await w.sweep(O + HOUR + 4 * MIN, undefined, store);
+    await w.sweep(O + HOUR + 6 * MIN, undefined, store);
+    assert.equal(asked, 2);
+
+    // the engine changes the row a moment before it writes the event of the new opening: a sweep in between must not
+    // take the incident as done
+    const row = await w.store.get(id);
+    await w.store.update(id, { status: 'open', resolved_at: null, last_seen_at: iso(again), occurrences: row.occurrences + 1 });
+    await w.sweep(again + 1, undefined, store);
+    assert.equal(asked, 3);
+    await w.store.addEvent(id, 'reopened', {}, iso(again));
+    assert.equal((await w.sweep(again + 10 * MIN, undefined, store)).finals, 1);
+    assert.equal(asked, 4);
+    assert.deepEqual(w.names(), [`${id}-${O}.json`, `${id}-${again}.json`]);
+});
+
+// three incidents an hour apart, each with a final copy that says the readings were gone
+async function three(w) {
+    const ids = [];
+    for (const [i, subject] of ['database', 'kiosk', 'admin'].entries()) {
+        ids.push(await open(w.store, O + i * HOUR, { fingerprint: `services:slow:${subject}`, subject }));
+    }
+    assert.equal((await w.sweep(O + 3 * HOUR)).finals, 3);
+    return ids;
+}
+
+test('too many copies: the oldest are removed first and every removal is noted', async (t) => {
+    const w = world(t);
+    const [a, b, c] = await three(w);
+    const now = O + 4 * HOUR;
+    assert.deepEqual(told, []);
+    assert.deepEqual(await w.sweep(now, { maxFiles: 1 }), { ok: true, finals: 0, partials: 0, later: 0, removed: 2 });
+    assert.deepEqual(told, ['[incident evidence] removed 2 saved copies to stay within the storage limits']);
+    assert.deepEqual(w.names(), [`${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(w.dir, 'evicted.json'), 'utf8')), {
+        format: 1, complete: true, entries: [
+            { incidentId: a, episodeStart: OPENED, at: iso(now), why: 'limit' },
+            { incidentId: b, episodeStart: iso(O + HOUR), at: iso(now), why: 'limit' }
+        ]
+    });
+    const read = await evidence.forIncident(await w.store.get(a), w.dir);
+    assert.deepEqual(read.episodes, []);
+    assert.deepEqual(read.removed, [{ episodeStart: OPENED, at: iso(now), why: 'limit' }]);
+    assert.equal(read.removedListComplete, true);
+    assert.deepEqual((await evidence.forIncident(await w.store.get(c), w.dir)).removed, []);
+
+    // a removed copy is not made again, also not after a restart with room for it
+    evidence.reset();
+    assert.deepEqual(await w.sweep(now + 2 * MIN), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 });
+    assert.deepEqual(w.names(), [`${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
+});
+
+test('too many bytes: the oldest copy goes, the others stay', async (t) => {
+    const w = world(t);
+    const [a, b, c] = await three(w);
+    const total = w.names().reduce((sum, name) => sum + fs.statSync(path.join(w.dir, name)).size, 0);
+    assert.equal((await w.sweep(O + 4 * HOUR, { maxBytes: total })).removed, 0);
+    assert.equal((await w.sweep(O + 4 * HOUR, { maxBytes: total - 1 })).removed, 1);
+    assert.deepEqual(w.names(), [`${b}-${O + HOUR}.json`, `${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
+    assert.deepEqual((await evidence.readEvicted(w.dir)).entries.map((e) => [e.incidentId, e.why]), [[a, 'limit']]);
+});
+
+test('copies older than the oldest age are removed by the time in their name, and noted as age', async (t) => {
+    const w = world(t);
+    const [a, b, c] = await three(w);
+    // a copied or restored file has a new date of its own: the age is the episode start in the name
+    const now = O + 365 * DAY + 90 * MIN;
+    assert.equal(await evidence.prune(w.dir, O + 365 * DAY), 0);
+    assert.equal(await evidence.prune(w.dir, now), 2);
+    assert.deepEqual(w.names(), [`${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
+    assert.deepEqual((await evidence.readEvicted(w.dir)).entries, [
+        { incidentId: a, episodeStart: OPENED, at: iso(now), why: 'age' },
+        { incidentId: b, episodeStart: iso(O + HOUR), at: iso(now), why: 'age' }
+    ]);
+});
+
+test('nothing is removed when its removal cannot be noted', async (t) => {
+    const w = world(t);
+    await three(w);
+    const before = w.names();
+    await withFs('rename', (real, from, to) => { if (path.basename(to) === 'evicted.json') throw failWith('ENOSPC'); return real(from, to); }, async () => {
+        assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1 })).removed, 0);
+    });
+    assert.deepEqual(w.names(), before);
+
+    // the list is there but cannot be opened right now: it is not written over, and nothing is removed
+    fs.mkdirSync(path.join(w.dir, 'evicted.json'));
+    assert.equal(await evidence.readEvicted(w.dir), null);
+    assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1 })).removed, 0);
+    assert.deepEqual(w.names(), before.concat('evicted.json'));
+    const read = await evidence.forIncident(await w.store.get(1), w.dir);
+    assert.equal(read.episodes.length, 1);
+    assert.equal(read.removedListComplete, false);
+});
+
+test('a copy that could not be deleted is still shown, and is removed on a later sweep', async (t) => {
+    const w = world(t);
+    const [a, b, c] = await three(w);
+    await withFs('unlink', (real, file) => { if (path.basename(file) === `${a}-${O}.json`) throw failWith('EPERM'); return real(file); }, async () => {
+        assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1 })).removed, 1);
+    });
+    assert.deepEqual(w.names(), [`${a}-${O}.json`, `${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
+    const read = await evidence.forIncident(await w.store.get(a), w.dir);
+    assert.equal(read.episodes.length, 1);
+    assert.deepEqual(read.removed, []);
+
+    assert.equal((await w.sweep(O + 4 * HOUR + 2 * MIN, { maxFiles: 1 })).removed, 1);
+    assert.deepEqual(w.names(), [`${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
+    const entries = (await evidence.readEvicted(w.dir)).entries;
+    assert.deepEqual(entries.map((e) => e.incidentId), [b, a]);
+    assert.equal(entries[1].at, iso(O + 4 * HOUR + 2 * MIN));
+});
+
+test('a list of removed copies that lost entries or is damaged reads as not complete', async (t) => {
+    const w = world(t);
+    const [a, b] = await three(w);
+    assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1, evictedMax: 1 })).removed, 2);
+    assert.deepEqual(await evidence.readEvicted(w.dir), { complete: false, entries: [{ incidentId: b, episodeStart: iso(O + HOUR), at: iso(O + 4 * HOUR), why: 'limit' }] });
+    const read = await evidence.forIncident(await w.store.get(a), w.dir);
+    assert.deepEqual(read.removed, []);
+    assert.equal(read.removedListComplete, false);
+
+    for (const text of ['{"format":1,"comp', JSON.stringify({ format: 2, complete: true, entries: [] }), JSON.stringify({ format: 1, complete: true, entries: [{ incidentId: 'x' }] }), '[]']) {
+        fs.writeFileSync(path.join(w.dir, 'evicted.json'), text);
+        assert.deepEqual(await evidence.readEvicted(w.dir), { entries: [], complete: false }, text);
+    }
+    assert.equal((await evidence.forIncident(await w.store.get(a), w.dir)).removedListComplete, false);
+});
+
+test('the incident file gets every saved episode oldest first, without the reading lines', async (t) => {
+    const w = world(t);
+    const again = O + 30 * MIN;
+    w.both(series());
+    w.both(series({ at: again }));
+    const id = await open(w.store);
+    await resolve(w.store, id, O + 10 * MIN);
+    await reopen(w.store, id, again);
+    assert.equal((await w.sweep(again + 60 * SEC)).finals, 1);
+
+    const row = await w.store.get(id);
+    const read = await evidence.forIncident(row, w.dir);
+    assert.deepEqual(Object.keys(read), ['episodes', 'removed', 'removedListComplete', 'maxAgeDays', 'readingsKeptDays']);
+    assert.deepEqual([read.removed, read.removedListComplete, read.maxAgeDays, read.readingsKeptDays], [[], true, 365, 3]);
+    assert.deepEqual(read.episodes.map((e) => [e.episodeStart, e.state]), [[OPENED, 'final'], [iso(again), 'partial']]);
+    assert.deepEqual(Object.keys(read.episodes[0]), ['episodeStart', 'state', 'capturedAt', 'finalisedAt', 'rulesVersion', 'readingsAvailable', 'linesLeftOut', 'diagnosis']);
+    assert.deepEqual(read.episodes[0], {
+        episodeStart: OPENED, state: 'final', capturedAt: iso(again + 60 * SEC), finalisedAt: iso(again + 60 * SEC), rulesVersion: diagnosis.RULES_VERSION,
+        readingsAvailable: true, linesLeftOut: false, diagnosis: w.record(id).diagnosis
+    });
+    assert.equal(read.episodes[1].finalisedAt, null);
+    assert.equal(read.episodes[1].diagnosis.started, iso(again));
+    assert.equal(JSON.stringify(read).includes('rssMb'), false);
+
+    // no folder yet: nothing was saved, which is not the same as a folder that cannot be read
+    assert.deepEqual(await evidence.forIncident(row, path.join(w.root, 'none')), { episodes: [], removed: [], removedListComplete: true, maxAgeDays: 365, readingsKeptDays: 3 });
+    fs.writeFileSync(path.join(w.root, 'a-file'), '');
+    assert.equal(await evidence.forIncident(row, path.join(w.root, 'a-file')), null);
+    assert.equal(await evidence.forIncident({ ...row, id: null }, w.dir), null);
+    assert.equal(await evidence.forIncident({ ...row, opened_at: 'never' }, w.dir), null);
+    assert.equal(await evidence.forIncident(null, w.dir), null);
+});
+
+test('the timers sweep by themselves and never keep the server alive', async (t) => {
+    const w = world(t);
+    let listed = 0;
+    const store = { list: async () => { listed += 1; return []; }, events: async () => [] };
+    t.after(() => evidence.stop());
+    assert.equal(evidence.start({ store, dir: w.dir, everyMs: 15, firstMs: 1 }), true);
+    assert.equal(evidence.start({ store, dir: w.dir }), false);
+    assert.equal(evidence._state.timer.hasRef(), false);
+    assert.equal(evidence._state.first.hasRef(), false);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.ok(listed >= 2);
+    evidence.stop();
+    assert.equal(evidence._state.timer, null);
+    const seen = listed;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(listed, seen);
+});
+// <Jun Kai end>

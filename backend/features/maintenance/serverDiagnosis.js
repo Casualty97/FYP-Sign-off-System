@@ -8,6 +8,10 @@
 const { isTest } = require('../aiops/fixes');
 const { latestStart } = require('../aiops/episodes');
 
+// goes up by one whenever a rule or a limit below changes what a verdict means, so a diagnosis saved on disk
+// (incidentEvidence.js) says which rules made it
+const RULES_VERSION = 1;
+
 const BEFORE_MS = 10 * 60 * 1000;
 const AFTER_MS = 2 * 60 * 1000;
 const EVERY_MS = 30 * 1000;   // a server adds a reading every 30 s
@@ -697,5 +701,5 @@ async function forIncident(incident, now = Date.now(), dir, events = eventsOf) {
     }
 }
 
-module.exports = { diagnose, forIncident, windowOf, groupOf, coverOf, BEFORE_MS, AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, BLOCKED_MS, CORE_FULL, HEAP_NEAR, SHARE_FOR, SHARE_AGAINST };
+module.exports = { diagnose, forIncident, windowOf, groupOf, coverOf, BEFORE_MS, AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, BLOCKED_MS, CORE_FULL, HEAP_NEAR, SHARE_FOR, SHARE_AGAINST, RULES_VERSION };
 // <Jun Kai end>
