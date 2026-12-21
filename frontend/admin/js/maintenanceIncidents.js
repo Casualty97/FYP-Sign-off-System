@@ -1190,7 +1190,7 @@ function miFileGuidance(extra) {
         small.map((t) => '<small>' + miEsc(t) + '</small>').join('') + '</li>';
     const steps = list('steps').filter((s) => miStr(s.text));
     // a check that is also given as a step is not printed twice
-    const check = (u) => (miStr(u.check) && !steps.some((s) => s.text === u.check) ? ['Check: ' + u.check] : []);
+    const check = (u) => (miStr(u.check) && !steps.some((s) => s.text === u.check) ? ['To find out: ' + u.check] : []);
     const items = [].concat(
         list('seen').map((c) => item('seen', 'Confirmed by the readings', c.title, Array.isArray(c.evidence) ? c.evidence : [])),
         list('possible').map((p) => item('', 'Possible, not confirmed', p.text, [])),

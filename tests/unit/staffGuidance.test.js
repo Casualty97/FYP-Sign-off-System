@@ -181,6 +181,27 @@ test('a reading that was saved twice with different figures is not used: every c
     }
 });
 
+test('a "not seen" verdict is not firm unless the findings say themselves that every reading was kept, even with nothing listed as missing', () => {
+    for (const complete of [false, undefined, null, 'true', 1, 0]) {
+        const name = String(complete);
+        const out = guidanceFor(found('requests', {}, { complete }));
+        assert.equal(out.against.length, 4, name);
+        assert.equal(out.against.every((a) => a.limited === true), true, name);
+        assert.equal(lastStep(out).text.startsWith(NONE_SHOWN), false, name);
+        assert.match(lastStep(out).text, /a cause inside them is not ruled out/, name);
+        // a CPU incident: the step about other programs stays a check, and another program stays only possible
+        const cpu = guidanceFor(found('cpu', {}, { complete }));
+        assert.equal(cpu.against.length === 2 && cpu.against.every((a) => a.limited === true), true, name);
+        assert.match(stepFor(cpu, 'cpuShare'), /^In the readings that were kept, the two kiosk servers used only a small part of the PC's CPU\. .* so this is not certain\./, name);
+        assert.equal(cpu.possible.length, 1, name);
+    }
+    // the same findings with the flag set are firm, so it is the flag that held them back
+    const whole = guidanceFor(found('cpu'));
+    assert.equal(whole.against.length === 2 && whole.against.every((a) => a.limited === false), true);
+    assert.match(stepFor(whole, 'cpuShare'), /^The readings show the two kiosk servers used only a small part of the PC's CPU, so other programs on the server PC used the rest\./);
+    assert.deepEqual(whole.possible, []);
+});
+
 test('a cause that is not known goes to "unknown" with why and the check that would help', () => {
     const checks = {
         pool: /part 1 of this incident file, "What changed in the 30 minutes before", for a database error or a large job/,
@@ -570,7 +591,7 @@ function incidentFilePage(more = {}) {
     const page = vm.createContext({ console, ...more });
     vm.runInContext(read('analysis.js').match(/function escapeHtml\(text\) \{[^}]*\}/)[0], page, { filename: 'analysis.js' });
     const source = read('maintenanceIncidents.js').split(/\r?\n/).filter((line) => line.trim() !== 'miBind();').join('\n');
-    return vm.runInContext(`${source}\n({ miFileGuidance, miFileReads });`, page, { filename: 'maintenanceIncidents.js' });
+    return vm.runInContext(`${source}\n({ miFileGuidance, miFileReads, miFileServers });`, page, { filename: 'maintenanceIncidents.js' });
 }
 const shown = (guidance) => incidentFilePage().miFileGuidance({ file: { guidance } });
 const count = (html, part) => html.split(part).length - 1;
@@ -587,7 +608,7 @@ test('the incident file shows the advice in its four groups, each with its own t
     assert.equal(html.includes('<li data-v="not-seen-in-the-readings-kept"><span class="mt-inv-here">Not seen in the readings kept</span>Requests waited for a free database connection</li>'), true);
     assert.equal(html.includes('<li data-v="not-seen"><span class="mt-inv-here">The readings point away</span>A server used a full core&#39;s worth of CPU over a reading</li>'), true);
     assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Cannot be told</span>The readings cannot say whether a server started or restarted.' +
-        '<small>Check: Check the server log (logs folder) for a start or a restart at that time. The History on the Operating Hours page says when the kiosk stopped and started, and why.</small></li>'), true);
+        '<small>To find out: Check the server log (logs folder) for a start or a restart at that time. The History on the Operating Hours page says when the kiosk stopped and started, and why.</small></li>'), true);
     assert.equal(html.includes('</ul><h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list"><li>A server stopped answering for a moment.'), true);
     assert.equal(count(html, '<ol'), 1);
     assert.equal(html.endsWith(`</ol><p class="mt-soft mt-inv-note">${NOTE} Confirmed means the readings show it in these minutes. It does not prove it caused the incident.</p></div>`), true, html.slice(-200));
@@ -647,7 +668,7 @@ test('readings that could not be read: the incident file says so once, with the 
         'That is not a sign that nothing was wrong.</li>'), true);
     assert.equal(html.includes('<ol class="mt-inv-list"><li>Open this incident file again in a few minutes.'), true);
     // the check is the step, so it is not printed a second time under the line
-    assert.equal(html.includes('Check: '), false);
+    assert.equal(html.includes('To find out: ') || html.includes('<small>'), false);
     assert.equal(count(html, 'Open this incident file again in a few minutes.'), 1);
 });
 
@@ -676,15 +697,23 @@ test('the advice block is only text to read: no button, link or other tag, even 
 
 test('the advice block sits right under the findings from inside the servers, in the readings part of the incident file', () => {
     // the findings above the block print clock times, which another page script words: a fixed word stands in for it here
-    const { miFileReads } = incidentFilePage({ maintenanceVerdict: { when: () => 'then' } });
+    const page = incidentFilePage({ maintenanceVerdict: { when: () => 'then' } });
     const servers = found('requests', { blocked: 'seen' });
-    const html = miFileReads({ file: { reading: null, servers, guidance: guidanceFor(servers) } }, { events: [] });
-    assert.equal(html.includes('Seen means the readings show it in these minutes. It does not prove it caused the incident.</p></div><div class="mt-srv mt-guide"><h5>What the readings point to</h5>'), true);
-    assert.equal(html.endsWith('</p></div></section>'), true);
+    const extra = { file: { reading: null, servers, guidance: guidanceFor(servers) } };
+    const html = page.miFileReads(extra, { events: [] });
+    const [findings, advice] = [page.miFileServers(extra), page.miFileGuidance(extra)];
+    assert.equal(findings.includes('A server was blocked and could not answer'), true, findings);
+    assert.equal(advice.startsWith('<div class="mt-srv mt-guide"><h5>What the readings point to</h5>'), true, advice.slice(0, 80));
+    // the findings come first and the advice follows them with nothing in between, inside the readings part
+    assert.equal(html.includes(findings + advice), true);
+    assert.equal(html.startsWith('<section') && html.endsWith('</section>'), true);
+    assert.equal(count(html, '<section'), 1);
     assert.equal(count(html, 'What the readings point to'), 1);
-    // a test incident keeps its one line under the findings heading and gets no advice block
-    const made = miFileReads({ file: { reading: null, servers: { used: false, test: true }, guidance: guidanceFor({ used: false, test: true }) } }, { events: [] });
-    assert.equal(made.includes('This is a test incident, so the real readings from inside the servers are not shown for it.'), true);
+    // a test incident keeps what the findings say about it and gets no advice block
+    const drill = { file: { reading: null, servers: { used: false, test: true }, guidance: guidanceFor({ used: false, test: true }) } };
+    const made = page.miFileReads(drill, { events: [] });
+    assert.equal(page.miFileServers(drill).includes('test incident'), true);
+    assert.equal(made.includes(page.miFileServers(drill)), true);
     assert.equal(made.includes('mt-guide'), false);
 });
 
@@ -692,7 +721,7 @@ test('the incident file route adds the advice from the findings it has just read
     const source = fs.readFileSync(path.join(ROOT, 'backend', 'features', 'maintenance', 'routes.js'), 'utf8');
     const from = source.indexOf("router.get('/incident-file/:id'");
     const route = source.slice(from, source.indexOf('router.', from + 10));
-    const [read, add, answer] = ['serverDiagnosis.forIncident(incident)', 'file.guidance = staffGuidance.guidanceFor(file.servers, incident);', 'res.json({ success: true, file })'].map((part) => route.indexOf(part));
+    const [read, add, answer] = ['serverDiagnosis.forIncident(', 'file.guidance = staffGuidance.guidanceFor(file.servers, incident);', 'res.json({ success: true, file })'].map((part) => route.indexOf(part));
     assert.equal(from > 0 && read > 0, true);
     assert.equal(add > read && answer > add, true, JSON.stringify([read, add, answer]));
 });

@@ -154,7 +154,8 @@ function read(diagnosis) {
     const causes = given.filter((c) => isObject(c) && KEYS.includes(c.key));
     // the list of what is missing in the readings: without it nobody can say the readings were whole
     const holes = Array.isArray(diagnosis.unknown) ? diagnosis.unknown : null;
-    const whole = holes !== null && holes.length === 0;
+    // whole only when the findings say so themselves and list nothing as missing
+    const whole = diagnosis.complete === true && holes !== null && holes.length === 0;
     const sorts = new Map();
     const titleOf = (cause) => sentence(cause.title) || TITLES[cause.key];
     const notKnown = (key, text, why = []) => out.unknown.push({ key, text, why, check: CHECKS[key] });
@@ -212,8 +213,8 @@ function read(diagnosis) {
     if (group === 'memory' && (is('memoryShare', 'against') || is('memoryShare', 'limited'))) out.steps.push({ key: 'memoryShare', text: OTHER_MEMORY_CHECK });
     if (!out.seen.length) {
         // with anything not known the step says so. Otherwise every cause here was not seen, and that is only called
-        // firm when the readings were complete and none of the causes was only "not seen in the readings kept".
-        const firm = diagnosis.complete === true && [...sorts.values()].every((sort) => sort === 'against');
+        // firm when none of them was only "not seen in the readings kept" (which also needs the readings to be whole).
+        const firm = [...sorts.values()].every((sort) => sort === 'against');
         const end = out.possible.length ? LOOK_AT_POSSIBLE : SEE_ADVICE;
         out.steps.push({ key: null, text: out.unknown.length ? CANNOT_TELL : `${firm ? NONE_SEEN : NOT_RULED_OUT} ${end}` });
     }
