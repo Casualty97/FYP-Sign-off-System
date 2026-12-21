@@ -11,7 +11,8 @@
 // Only the admin server runs the sweep (backend/server.js). The sweep asks the database which incidents there are: while
 // the database is down it changes nothing and the next sweep tries again, so an incident whose readings are deleted
 // before the database is back keeps no copy of them. At most LIST_MAX incidents are looked at in one sweep.
-// Nothing here starts an action, sends anything or changes a verdict. Unit-tested in tests/unit/incidentEvidence.test.js.
+// listSaved() gives the newest copies in short without the database, for a page that must open while it is down.
+// Nothing here starts an action, sends anything or changes a verdict. The unit tests are in tests/unit/incidentEvidence.test.js.
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
