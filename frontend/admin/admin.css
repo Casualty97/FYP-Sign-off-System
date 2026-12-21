@@ -11002,6 +11002,15 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-srv-list li[data-v="not-seen"] .mt-inv-here { background: color-mix(in srgb, var(--wg-green) 20%, transparent); }
 .mt-srv-list li[data-v="not-seen-in-the-readings-kept"] .mt-inv-here { background: color-mix(in srgb, var(--wg-green) 10%, transparent); }
 .mt-srv-list li[data-v="not-known"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
+/* the saved copies for the other times an incident opened: one line each, and a click opens a copy's own result */
+.mt-srv h5.mt-srv-more { margin-top: 10px; }
+.mt-srv .mt-srv-ep { margin: 4px 0 0; font-size: 11.5px; line-height: 1.36; color: var(--wg-soft); }
+.mt-srv-ep b { margin-right: 2px; color: var(--wg-ink); font-variant-numeric: tabular-nums; }
+.mt-srv-ep > summary { cursor: pointer; width: fit-content; }
+.mt-srv-ep > summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: 2px; border-radius: 4px; }
+.mt-srv-ep[open] { padding-bottom: 4px; }
+.mt-srv-ep[open] > summary { margin-bottom: 3px; }
+.mt-srv-ep .mt-srv-list { color: var(--wg-ink); }
 
 /* the status of the visitor path in the admin header, on every page */
 .mt-status { --c: var(--wg-graphite); position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; height: 32px; padding: 0 12px 0 11px; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 999px; background: transparent; color: var(--l3-head-text); font: inherit; font-size: 12.5px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: border-color 0.25s, background 0.15s; }

@@ -66,9 +66,12 @@ function miSet(el, html) {
     const active = document.activeElement;
     const held = active && el.contains(active) && active.dataset ? active.dataset.act : null;
     const opened = el.querySelector('details.mt-proc[open]') !== null;
+    // the saved copies a reader opened in the incident file stay open, each by its own start time
+    const copies = [...el.querySelectorAll('details.mt-srv-ep[open]')].map((d) => d.dataset.k);
     mi.html.set(el, html);
     el.innerHTML = html;
     if (opened) el.querySelectorAll('details.mt-proc').forEach((d) => { d.open = true; });
+    if (copies.length) el.querySelectorAll('details.mt-srv-ep').forEach((d) => { if (copies.includes(d.dataset.k)) d.open = true; });
     if (held) {
         const again = el.querySelector('[data-act="' + held + '"]');
         if (again) again.focus();
@@ -1159,23 +1162,96 @@ function miFileProgrammes(data) {
 
 // under the readings: what the readings from inside the admin and kiosk servers say (serverDiagnosis.js on the server)
 const MI_SRV_TAG = { seen: 'Seen', 'not seen': 'Not seen', 'not seen in the readings kept': 'Not seen in the readings kept', 'not known': 'Not known' };
+const MI_SRV_PARTIAL_MS = 10 * 60000;
+const miSrvSoft = (text) => (text ? '<p class="mt-soft">' + miEsc(text) + '</p>' : '');
+const miSrvN = (d, k) => (d && d.readings && Number.isFinite(Number(d.readings[k])) ? Number(d.readings[k]) : 0);
+const miSrvCount = (d) => miSrvN(d, 'admin') + miSrvN(d, 'kiosk');
+const miSrvList = (list) => (Array.isArray(list) ? list : []);
+
+// one diagnosis as the page shows it: the one from the readings still kept, or a copy saved while they were kept
+// (incidentEvidence.js on the server). above and below are the lines before and after the lead
+function miSrvBody(d, first, above, below) {
+    const lead = first + 'From ' + miClock(d.from) + ' to ' + miClock(d.to) + ' the admin server kept ' + miSrvN(d, 'admin') + ' reading' + (miSrvN(d, 'admin') === 1 ? '' : 's') +
+        ' and the kiosk server ' + miSrvN(d, 'kiosk') + ' (one every 30 s).';
+    const lines = (list, cls) => miSrvList(list).map((t) => '<small class="' + cls + '">' + miEsc(t) + '</small>').join('');
+    const items = miSrvList(d.causes).map((c) => '<li data-v="' + miEsc(String(c.verdict).split(' ').join('-')) + '"><span class="mt-inv-here">' +
+        miEsc(MI_SRV_TAG[c.verdict] || c.verdict) + '</span>' + miEsc(c.title) + lines(c.for, 'mt-srv-for') + lines(c.against, 'mt-srv-against') + lines(c.unknown, 'mt-srv-unknown') + '</li>').join('');
+    return above.map(miSrvSoft).join('') + miSrvSoft(lead) + below.map(miSrvSoft).join('') + miSrvList(d.unknown).map(miSrvSoft).join('') +
+        (items ? '<ul class="mt-inv-list mt-srv-list">' + items + '</ul>' : '');
+}
+
+// what is said above a saved copy: when it was saved, and what it lacks. A copy without readings says so in words,
+// so its "not known" results are not taken for a quiet server
+function miSrvSaved(e, ev) {
+    const notes = ['Saved on ' + miStamp(e.finalisedAt || e.capturedAt) + ' from the readings of that time.'];
+    const start = miMs(e.episodeStart);
+    if (e.state !== 'final') {
+        notes.push(start !== null && Date.now() - start < MI_SRV_PARTIAL_MS ? 'This copy is partial: it is still being saved.'
+            : 'This copy is partial: the server stopped saving before the window ended.');
+    }
+    if (e.readingsAvailable === false) notes.push('No readings of that time were on disk when this copy was saved, so it shows nothing about these minutes.');
+    if (Number.isFinite(Number(ev.rulesNow)) && Number.isFinite(Number(e.rulesVersion)) && Number(e.rulesVersion) !== Number(ev.rulesNow)) notes.push('The rules it was judged by have changed since then.');
+    return notes;
+}
+
+const miSrvRemoved = (r, ev) => 'removed on ' + miStamp(r.at) + (r.why === 'age' && Number.isFinite(Number(ev.maxAgeDays))
+    ? ' because saved copies are kept for ' + Number(ev.maxAgeDays) + ' days.' : ' to stay within the storage limit.');
+const miSrvLost = (ev) => (ev.removedListComplete ? '' : ' The list of removed copies is not complete, so a copy may have been saved and removed since.');
+
+// the readings still kept hold nothing for the minutes around this start: why, in words
+function miSrvWhy(startMs, ev) {
+    if (ev === undefined) return '';
+    if (ev === null) return 'The saved copies of the readings could not be read.';
+    const at = (e) => miMs(e.episodeStart) === startMs;
+    const saved = miSrvList(ev.episodes).find(at), removed = miSrvList(ev.removed).find(at);
+    if (saved && saved.unreadable) return 'A copy of these readings was saved, but the saved copy could not be read.';
+    if (saved) return 'A copy was saved on ' + miStamp(saved.finalisedAt || saved.capturedAt) + ', but no readings of that time were on disk then, so nothing is known about these minutes.';
+    if (removed) return 'A copy of these readings was saved. It was ' + miSrvRemoved(removed, ev);
+    const days = Number(ev.readingsKeptDays);
+    if (!Number.isFinite(days) || startMs === null || Date.now() - startMs <= days * MI_DAY) return '';
+    return 'The readings of that time are no longer kept (they are deleted after ' + days + ' days) and no copy of them was saved.' + miSrvLost(ev);
+}
+
+// the saved copies for the other times this incident opened, one line each; a click opens a copy's own result.
+// mainMs is the start shown above (null when nothing is shown above); said: a line above already said the copies could not be read
+function miSrvOthers(mainMs, ev, reopened, said) {
+    if (ev === undefined) return '';
+    if (ev === null) return reopened && !said ? miSrvSoft('The saved copies of the readings for the earlier times it opened could not be read.') : '';
+    const others = [...miSrvList(ev.episodes), ...miSrvList(ev.removed).map((r) => ({ ...r, removed: true }))]
+        .filter((e) => miMs(e.episodeStart) !== null && miMs(e.episodeStart) !== mainMs)
+        .sort((a, b) => miMs(a.episodeStart) - miMs(b.episodeStart));
+    if (!others.length) return reopened ? miSrvSoft('No copy of the readings was saved for the earlier times it opened.' + miSrvLost(ev)) : '';
+    const rows = others.map((e) => {
+        const when = '<b>' + miEsc(miClock(e.episodeStart)) + '</b> ';
+        if (e.removed) return '<p class="mt-srv-ep">' + when + miEsc('The saved copy was ' + miSrvRemoved(e, ev)) + '</p>';
+        if (e.unreadable || !e.diagnosis) return '<p class="mt-srv-ep">' + when + 'The saved copy could not be read.</p>';
+        const counts = Object.keys(MI_SRV_TAG).map((v) => [miSrvList(e.diagnosis.causes).filter((c) => c.verdict === v).length, MI_SRV_TAG[v].toLowerCase()])
+            .filter(([n]) => n > 0).map(([n, tag]) => n + ' ' + tag);
+        const short = (e.readingsAvailable === false ? ['no readings were on disk when it was saved'] : counts).concat(e.state === 'final' ? [] : ['partial copy']).join(', ');
+        return '<details class="mt-srv-ep" data-k="' + miMs(e.episodeStart) + '"><summary>' + when + miEsc(short) + '</summary>' + miSrvBody(e.diagnosis, '', miSrvSaved(e, ev), []) + '</details>';
+    }).join('');
+    return '<h5 class="mt-srv-more">' + (mainMs === null ? 'Saved copies of the readings' : 'Other times it opened') + '</h5>' +
+        miSrvSoft('A copy of the readings is saved each time the incident opens, while those readings are still kept. A time that is not listed here has no saved copy.' + miSrvLost(ev)) + rows;
+}
+
 function miFileServers(extra) {
     const s = extra.file ? extra.file.servers : undefined;
     if (extra.error || s === undefined) return '';
+    const ev = extra.file.evidence;
     const wrap = (inner) => '<div class="mt-srv"><h5>Inside the admin and kiosk servers</h5>' + inner + '</div>';
-    if (s === null) return wrap('<p class="mt-soft">The readings from inside the servers could not be read.</p>');
+    if (s === null) return wrap('<p class="mt-soft">The readings from inside the servers could not be read.</p>' + miSrvOthers(null, ev, false, false));
     if (s.test) return wrap('<p class="mt-soft">This is a test incident, so the real readings from inside the servers are not shown for it.</p>');
     if (!s.used) return wrap('<p class="mt-soft">The readings from inside the servers are not used for this kind of incident.</p>');
-    const n = (k) => (s.readings && Number.isFinite(Number(s.readings[k])) ? Number(s.readings[k]) : 0);
-    const lead = (s.reopened && s.started ? 'It opened again at ' + miClock(s.started) + ', so these are the minutes around that latest start. ' : '') +
-        'From ' + miClock(s.from) + ' to ' + miClock(s.to) + ' the admin server kept ' + n('admin') + ' reading' + (n('admin') === 1 ? '' : 's') +
-        ' and the kiosk server ' + n('kiosk') + ' (one every 30 s).';
-    const lines = (list, cls) => (Array.isArray(list) ? list.map((t) => '<small class="' + cls + '">' + miEsc(t) + '</small>').join('') : '');
-    const items = (Array.isArray(s.causes) ? s.causes : []).map((c) => '<li data-v="' + miEsc(String(c.verdict).split(' ').join('-')) + '"><span class="mt-inv-here">' +
-        miEsc(MI_SRV_TAG[c.verdict] || c.verdict) + '</span>' + miEsc(c.title) + lines(c.for, 'mt-srv-for') + lines(c.against, 'mt-srv-against') + lines(c.unknown, 'mt-srv-unknown') + '</li>').join('');
-    const unknown = (Array.isArray(s.unknown) ? s.unknown : []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
-    return wrap('<p class="mt-soft">' + miEsc(lead) + '</p>' + unknown + (items ? '<ul class="mt-inv-list mt-srv-list">' + items + '</ul>' : '') +
-        '<p class="mt-soft mt-inv-note">Seen means the readings show it in these minutes. It does not prove it caused the incident.</p>');
+    const startMs = miMs(s.started);
+    // the copy saved for this start is shown when it holds more readings than are still kept
+    const saved = ev && startMs !== null ? miSrvList(ev.episodes).find((e) => miMs(e.episodeStart) === startMs && e.diagnosis && !e.unreadable) : null;
+    const copy = saved && miSrvCount(saved.diagnosis) > miSrvCount(s) ? saved : null;
+    const d = copy ? copy.diagnosis : s;
+    const why = copy || miSrvCount(s) > 0 ? '' : miSrvWhy(startMs, ev);
+    const first = d.reopened && d.started ? 'It opened again at ' + miClock(d.started) + ', so these are the minutes around that latest start. ' : '';
+    return wrap(miSrvBody(d, first, copy ? miSrvSaved(copy, ev) : [], why ? [why] : []) +
+        '<p class="mt-soft mt-inv-note">Seen means the readings show it in these minutes. It does not prove it caused the incident.</p>' +
+        miSrvOthers(startMs, ev, Boolean(s.reopened), ev === null && Boolean(why)));
 }
 
 // section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)

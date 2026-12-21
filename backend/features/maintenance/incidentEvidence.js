@@ -378,9 +378,10 @@ async function sweep({ store, dir = DIR, readingsDir, now = Date.now(), limits }
 
 // Everything saved for one incident, for the incident file. Reads this folder only, never the database.
 // incident: the row; its id, detector, subject and opened_at decide which copies are its own.
-// Returns null when the folder cannot be read, else { episodes, removed, removedListComplete, maxAgeDays, readingsKeptDays }:
-// episodes oldest first, each { episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable, linesLeftOut,
-// diagnosis } or { episodeStart, unreadable: true }; removed: the copies taken out to stay within the limits.
+// Returns null when the folder cannot be read, else { episodes, removed, removedListComplete, maxAgeDays, readingsKeptDays,
+// rulesNow }: episodes oldest first, each { episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable,
+// linesLeftOut, diagnosis } or { episodeStart, unreadable: true }; removed: the copies taken out to stay within the limits;
+// rulesNow: the rules version of today, so the page can say when a copy was judged by other rules.
 async function forIncident(incident, dir = DIR) {
     try {
         const id = idOf(incident && incident.id);
@@ -414,7 +415,10 @@ async function forIncident(incident, dir = DIR) {
             .filter((e) => e.incidentId === id && Date.parse(e.episodeStart) >= opened && !have.has(Date.parse(e.episodeStart)))
             .map((e) => ({ episodeStart: iso(Date.parse(e.episodeStart)), at: e.at, why: e.why }))
             .sort((a, b) => Date.parse(a.episodeStart) - Date.parse(b.episodeStart));
-        return { episodes, removed, removedListComplete: !!evicted && evicted.complete, maxAgeDays: MAX_AGE_DAYS, readingsKeptDays: readingFiles.KEEP_DAYS };
+        return {
+            episodes, removed, removedListComplete: !!evicted && evicted.complete, maxAgeDays: MAX_AGE_DAYS, readingsKeptDays: readingFiles.KEEP_DAYS,
+            rulesNow: diagnosis.RULES_VERSION
+        };
     } catch {
         return null;
     }

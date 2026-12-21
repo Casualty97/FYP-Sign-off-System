@@ -730,8 +730,8 @@ test('the incident file gets every saved episode oldest first, without the readi
 
     const row = await w.store.get(id);
     const read = await evidence.forIncident(row, w.dir);
-    assert.deepEqual(Object.keys(read), ['episodes', 'removed', 'removedListComplete', 'maxAgeDays', 'readingsKeptDays']);
-    assert.deepEqual([read.removed, read.removedListComplete, read.maxAgeDays, read.readingsKeptDays], [[], true, 365, 3]);
+    assert.deepEqual(Object.keys(read), ['episodes', 'removed', 'removedListComplete', 'maxAgeDays', 'readingsKeptDays', 'rulesNow']);
+    assert.deepEqual([read.removed, read.removedListComplete, read.maxAgeDays, read.readingsKeptDays, read.rulesNow], [[], true, 365, 3, diagnosis.RULES_VERSION]);
     assert.deepEqual(read.episodes.map((e) => [e.episodeStart, e.state]), [[OPENED, 'final'], [iso(again), 'partial']]);
     assert.deepEqual(Object.keys(read.episodes[0]), ['episodeStart', 'state', 'capturedAt', 'finalisedAt', 'rulesVersion', 'readingsAvailable', 'linesLeftOut', 'diagnosis']);
     assert.deepEqual(read.episodes[0], {
@@ -743,7 +743,8 @@ test('the incident file gets every saved episode oldest first, without the readi
     assert.equal(JSON.stringify(read).includes('rssMb'), false);
 
     // no folder yet: nothing was saved, which is not the same as a folder that cannot be read
-    assert.deepEqual(await evidence.forIncident(row, path.join(w.root, 'none')), { episodes: [], removed: [], removedListComplete: true, maxAgeDays: 365, readingsKeptDays: 3 });
+    assert.deepEqual(await evidence.forIncident(row, path.join(w.root, 'none')),
+        { episodes: [], removed: [], removedListComplete: true, maxAgeDays: 365, readingsKeptDays: 3, rulesNow: diagnosis.RULES_VERSION });
     fs.writeFileSync(path.join(w.root, 'a-file'), '');
     assert.equal(await evidence.forIncident(row, path.join(w.root, 'a-file')), null);
     assert.equal(await evidence.forIncident({ ...row, id: null }, w.dir), null);
