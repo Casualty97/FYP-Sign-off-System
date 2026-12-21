@@ -58,7 +58,8 @@ const whole = (value) => (typeof value === 'number' && Number.isSafeInteger(valu
 // an incident id as the store gives it: a whole number, or the same written in digits. Anything else is no id
 const idOf = (value) => (typeof value === 'string' && /^[1-9]\d{0,14}$/.test(value) ? Number(value) : whole(value));
 const subjectOf = (incident) => (incident.subject === null || incident.subject === undefined ? null : String(incident.subject));
-const countOf = (lines) => (Array.isArray(lines) ? lines.length : -1);
+// readings that could not be read count as no lines: they never replace saved lines, and saved "no lines" never hide them
+const countOf = (lines) => (Array.isArray(lines) ? lines.length : 0);
 const keyOf = (id, startMs) => `${id}-${startMs}`;
 
 // the path of a file of this folder, or null when the name would lead out of the folder
@@ -269,6 +270,9 @@ async function capture(ctx, incident, id, episode) {
         quiet('the readings could not be read', err);
         return 'later';
     }
+    // what this read could not get. Lines put back from the saved copy below do not change that: the file may be
+    // readable a little later, and a copy closed now would keep fewer lines for good
+    const unread = SERVERS.some((server) => !Array.isArray(lines[server]));
     // a later read never takes lines away from a copy: a readings file can be deleted or damaged between two sweeps
     const saved = old.record && old.record.readings;
     if (saved) for (const server of SERVERS) if (countOf(lines[server]) < countOf(saved[server])) lines[server] = saved[server];
@@ -276,7 +280,6 @@ async function capture(ctx, incident, id, episode) {
     if (!result || result.used !== true || Date.parse(result.started) !== startMs) return 'kept';
     // every line of the span is on disk once the span ended one reading step ago
     const overAt = readTo + diagnosis.EVERY_MS;
-    const unread = SERVERS.some((server) => !Array.isArray(lines[server]));
     const final = now >= overAt && (!unread || now >= overAt + UNREADABLE_WAIT_MS);
     const record = {
         format: FORMAT, rulesVersion: diagnosis.RULES_VERSION, incidentId: id, detector: String(incident.detector),

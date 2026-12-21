@@ -538,6 +538,62 @@ test('readings that cannot be read keep the copy partial for a while, then it cl
     assert.ok(final.diagnosis.unknown.some((line) => /could not be read/.test(line)));
 });
 
+test('readings that can no longer be read keep the saved lines, and the copy stays open for a while', async (t) => {
+    const hold = (w) => {
+        const file = path.join(w.readingsDir, 'admin-2026-12-17.jsonl');
+        const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+        fs.rmSync(file, { force: true });
+        fs.mkdirSync(file);
+        return () => { fs.rmdirSync(file); fs.writeFileSync(file, text); };
+    };
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+
+    // the admin server's file cannot be read when the minutes are over: a copy closed now would keep 23 lines for good
+    const release = hold(w);
+    put(w.readingsDir, 'kiosk', series({ from: 90, to: 180 }));
+    assert.deepEqual(await w.sweep(OVER), { ok: true, finals: 0, partials: 1, later: 0, removed: 0 });
+    assert.equal(w.record(id).state, 'partial');
+    assert.equal(w.record(id).readings.admin.length, 23);
+    assert.equal(w.record(id).readings.kiosk.length, 27);
+
+    // it can be read again within the wait: the copy closes with every line
+    release();
+    put(w.readingsDir, 'admin', series({ from: 90, to: 180 }));
+    assert.equal((await w.sweep(OVER + 2 * MIN)).finals, 1);
+    assert.equal(w.record(id).readings.admin.length, 27);
+    assert.equal(w.record(id).diagnosis.complete, true);
+
+    // it stays unreadable: after the wait the copy closes with the lines it has and says which minutes are missing
+    const w2 = world(t);
+    w2.both(series({ to: 60 }));
+    const second = await open(w2.store);
+    assert.equal((await w2.sweep(O + 60 * SEC)).partials, 1);
+    hold(w2);
+    assert.equal((await w2.sweep(OVER + evidence.UNREADABLE_WAIT_MS - 1)).partials, 1);
+    assert.equal((await w2.sweep(OVER + evidence.UNREADABLE_WAIT_MS)).finals, 1);
+    const final = w2.record(second);
+    assert.equal(final.readings.admin.length, 23);
+    assert.equal(final.diagnosis.complete, false);
+    assert.ok(final.diagnosis.unknown.some((line) => /^No readings from the admin server from /.test(line)));
+    for (const cause of final.diagnosis.causes) assert.notEqual(cause.verdict, 'not seen', cause.key);
+
+    // a saved "no lines" does not hide readings that cannot be read now
+    const w3 = world(t);
+    put(w3.readingsDir, 'kiosk', series({ to: 60 }));
+    const third = await open(w3.store);
+    assert.equal((await w3.sweep(O + 60 * SEC)).partials, 1);
+    assert.deepEqual(w3.record(third).readings.admin, []);
+    hold(w3);
+    assert.equal((await w3.sweep(OVER)).partials, 1);
+    assert.equal(w3.record(third).readings.admin, null);
+    assert.equal((await w3.sweep(OVER + evidence.UNREADABLE_WAIT_MS)).finals, 1);
+    assert.equal(w3.record(third).readings.admin, null);
+    assert.ok(w3.record(third).diagnosis.unknown.some((line) => /could not be read/.test(line)));
+});
+
 test('a copy that is far too large keeps its diagnosis and leaves the reading lines out', async (t) => {
     const w = world(t);
     w.both(series());
