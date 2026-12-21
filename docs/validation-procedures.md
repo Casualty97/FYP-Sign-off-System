@@ -144,8 +144,8 @@ Why this order:
    `GROQ_API_KEY`, `OPENAI_API_KEY` and `AI_SENTIMENT_API_KEY`.
 
 How steps A to E are written: who and where is the owner on the PC that runs the kiosk, unless the step names
-another place. What you should see is written inside each numbered step, in the words "This must print" or
-"It prints". Each step ends with pass, fail, undo and when to stop.
+another place. What you should see is written inside the numbered steps, in sentences such as "This prints",
+"The status must read" or "It must ask". Each of the steps A to E ends with pass, fail, undo and when to stop.
 
 ### Step A: the mail account app password
 
@@ -792,6 +792,7 @@ What you should see:
 - Pass: all four points above.
 - Fail: anything is on after a fresh install, or the fix mode is different after step 4.
 - Not proven: step 3 was skipped. The page alone shows a label, not the stored value.
+- Undo: step 7, which switches the two AI switches off again.
 - Stop when a fix mode other than "Ask first" shows on a fresh install. Change nothing and tell the owner.
 
 The names and the place of the two files are to confirm on the VM. The AI settings file is only made the first time
@@ -1266,9 +1267,9 @@ drill does not test the new start after a real failure.
 
 Undo: step 3. Then run `kiosk-status.cmd`. It must print "MySQL service RPXKioskMySQL is running" again.
 
-What to write down: the two times, the words of both pages while the database was stopped, whether the open admin
-page stayed usable (to confirm on the VM), the title and the times of the incident, and whether N matches the
-minutes you measured.
+What to write down: the two times, the status of the service at each minute of step 2, the words of both pages
+while the database was stopped, whether the open admin page stayed usable (to confirm on the VM), the title and
+the times of the incident, and whether N matches the minutes you measured.
 
 - Pass: the incident appears after the database is back, and its times match your two times to within one check.
 - Fail: no incident appears within 10 minutes after the database is back, or the kiosk needs a restart to reach
@@ -1541,13 +1542,13 @@ says what the code already has, what is still missing, and why it matters for th
   visitors signed off. The test VM does not have that: check 3 ends with the uninstall, and a kiosk that was just
   installed has not had weeks of visitors. The admin PC at the centre can have it, on the first load of the admin
   page after days in which many visitors signed off.
-- How to measure it there. It only needs a normal sign in and a page load. On that first load, write down how
-  long it takes until the page can be used. This can be measured once only, because the load saves a new count when
-  the leaves have fallen. Then open a private window, which starts with no stored count, sign in and write down the
-  same time. Record with the two times how many visitors signed off since the admin page was last open (the owner
-  gives the number). A much longer time in the normal window points to the stored count. If the browser was used
-  the day before, or few visitors came since, both loads draw about the same leaves: write "not proven", not "no
-  difference". Give the record to Ryan and Wei Jie. Do not change any of the three files.
+- How to measure it there. The owner does it, outside visitor hours. It only needs a normal sign in and a page
+  load. On that first load, write down how long it takes until the page can be used. This can be measured once
+  only, because the load saves a new count when the leaves have fallen. Then open a private window, which starts
+  with no stored count, sign in and write down the same time. Record with the two times how many visitors signed
+  off since the admin page was last open. A much longer time in the normal window points to the stored count. If
+  the browser was used the day before, or few visitors came since, both loads draw about the same leaves: write
+  "not proven", not "no difference". Give the record to Ryan and Wei Jie. Do not change any of the three files.
 - What to ask the two owners, and only if a measured time is long: Ryan, whether the preview can be mounted when
   its own section is opened and not on every page load. Wei Jie, whether a browser with an old stored count has to
   draw every leaf it missed, or can start from the current tree the way a browser with no stored count does.
