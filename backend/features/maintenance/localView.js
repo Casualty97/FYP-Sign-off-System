@@ -1,7 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // What the Maintenance page can still show while the database does not answer (GET /api/admin/maintenance/local).
 // Nothing here reads the database: the newest server readings come from the files on disk (serverReadings.js), the
-// visitor path check and the kiosk server check from memory. The database is only asked whether it answers, and that
+// saved copies of incident readings from their own folder (incidentEvidence.js), the visitor path check and the kiosk
+// server check from memory. The database is only asked whether it answers, and that
 // question never holds the answer back for longer than PING_WAIT_MS.
 // <Jun Kai start>
 const fs = require('fs');
@@ -34,6 +35,8 @@ const UNAVAILABLE = Object.freeze([
     { key: 'playback', name: 'Playback of an earlier moment' },
     { key: 'settings', name: 'Admin accounts, questions and the other settings that are saved in the database' }
 ].map((item) => Object.freeze(item)));
+// what the route sends when the list of saved copies failed: the same keys as a folder that could not be read
+const UNREAD_SAVED = Object.freeze({ readable: false, total: null, shown: null, more: null, unreadable: null, evicted: null, rulesNow: null });
 
 const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const timeOf = (value) => {
@@ -170,6 +173,8 @@ function createLocalView(given = {}) {
         pathRuns: () => require('./runner').pathInput().runs,
         kiosk: () => require('./kioskStatus').kioskServer(),
         healthRuns: () => require('../aiops/healthRecorder').runs(),
+        // the saved copies of incident readings (incidentEvidence.js): the files on disk only, never the database
+        saved: () => require('./incidentEvidence').listSaved(),
         ...given
     };
     const state = { inFlight: null, answeredAt: null, last: null, lastMono: 0 };
@@ -252,9 +257,11 @@ function createLocalView(given = {}) {
     async function build() {
         const nowMs = d.now();
         const fromMs = nowMs - WINDOW_MS, toMs = nowMs + AHEAD_LOOK_MS;
-        const [readings, database] = await Promise.all([
+        const [readings, database, preserved] = await Promise.all([
             Promise.resolve().then(() => d.readWindow(fromMs, toMs)).catch(() => null),
-            ping()
+            ping(),
+            // a list that failed or came back as something else reads as a folder that could not be read, never as no copies
+            Promise.resolve().then(() => d.saved()).then((got) => (got !== null && typeof got === 'object' && !Array.isArray(got) ? got : { ...UNREAD_SAVED })).catch(() => ({ ...UNREAD_SAVED }))
         ]);
         const servers = [];
         for (const key of serverReadings.SERVERS) {
@@ -278,9 +285,9 @@ function createLocalView(given = {}) {
             },
             database: { ...database, kind: kindOf(database), waitMs: d.waitMs, reuseMs: d.reuseMs, lastAnsweredAt: iso(seen.at), lastAnsweredFrom: seen.from },
             unavailable: UNAVAILABLE.map((item) => ({ ...item })),
-            // Saved incident evidence will be handed in here once it is kept on disk. Until then the slot is null,
-            // and the page says that no saved evidence can be shown yet. null never means that no evidence exists.
-            preserved: null
+            // the saved copies of incident readings as listSaved() gives them: { readable, total, shown, more, unreadable,
+            // evicted, rulesNow }. readable: false means the folder could not be read, which never means that none is saved
+            preserved
         };
     }
 

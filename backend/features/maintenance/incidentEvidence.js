@@ -682,7 +682,7 @@ function itemOf(r, startMs) {
     };
 }
 
-// The newest saved copies, for a page that has to work while the database does not answer (no page calls it yet). Reads this folder only: it
+// The newest saved copies, for a page that has to work while the database does not answer (the database panel of the Maintenance page, through localView.js). Reads this folder only: it
 // never asks the incident store, writes nothing, changes nothing this module remembers, and never throws.
 // limit: how many copies to read, a whole number from 1 (anything else means LIST_SAVED_DEFAULT), at most LIST_SAVED_MAX.
 // Returns { readable, total, shown, more, unreadable, evicted, rulesNow }. readable is false when the folder could not

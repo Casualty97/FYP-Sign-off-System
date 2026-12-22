@@ -71,6 +71,18 @@ stub('../../backend/core/db', {
 });
 stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
 stub('../../backend/features/maintenance/kioskStatus', { kioskServer: () => ({ answers: null, open: null, checkedAt: null, stale: false }) });
+// the route reads the saved copies of incident readings with the real reader, from a folder of the test's own
+const EVIDENCE_DIR = path.join(DIR, 'evidence');
+const realEvidence = require('../../backend/features/maintenance/incidentEvidence');
+const RULES = require('../../backend/features/maintenance/serverDiagnosis').RULES_VERSION;
+const savedCalls = [];
+stub('../../backend/features/maintenance/incidentEvidence', {
+    ...realEvidence,
+    listSaved: (...args) => { savedCalls.push(args); return realEvidence.listSaved({ ...args[0], dir: EVIDENCE_DIR }); }
+});
+// what the reader gives for a folder that does not exist yet, and what the route gives when the reader itself failed
+const NO_COPIES = { readable: true, total: 0, shown: [], more: 0, unreadable: 0, evicted: { removed: 0, complete: true }, rulesNow: RULES };
+const UNREAD = { readable: false, total: null, shown: null, more: null, unreadable: null, evicted: null, rulesNow: null };
 
 const localView = require('../../backend/features/maintenance/localView');
 const auth = require('../../backend/core/auth');
@@ -100,6 +112,7 @@ const view = (dir, more = {}) => localView.createLocalView({
     pathRuns: () => [],
     kiosk: () => ({ answers: null, open: null, checkedAt: null, stale: false }),
     healthRuns: () => [],
+    saved: () => realEvidence.listSaved({ dir: path.join(dir, 'evidence') }),
     ...answering(),
     ...more
 });
@@ -502,19 +515,54 @@ test('the last time the database answered comes from memory: the newest passed c
     assert.deepEqual(await seen([{ at: old, steps: [{ key: 'db', state: 'ok' }] }], []), [old, 'path']);
 });
 
-// ---------------------------------------------------------------- what cannot be read, and the empty slot
-test('the things that need the database are a fixed list of plain names, and saved evidence is an empty slot', async () => {
+// ---------------------------------------------------------------- what cannot be read, and the saved copies
+test('the things that need the database are a fixed list of plain names, and the saved copies come from their own folder', async () => {
     const first = await view(folder('list')).build();
     assert.deepEqual(first.unavailable.map((u) => u.key), ['incidents', 'checks', 'resources', 'feedback', 'playback', 'settings']);
     for (const item of first.unavailable) assert.ok(typeof item.name === 'string' && item.name.length > 10, item.key);
-    assert.equal(first.preserved, null);
-    assert.ok('preserved' in first);
+    // no evidence folder yet: readable, with nothing in it
+    assert.deepEqual(first.preserved, NO_COPIES);
     first.unavailable[0].name = 'changed';
     first.unavailable.push({ key: 'x', name: 'y' });
     const second = await view(folder('list-2')).build();
     assert.equal(second.unavailable.length, 6, 'an answer that was changed does not change the next one');
     assert.notEqual(second.unavailable[0].name, 'changed');
     assert.throws(() => { 'use strict'; localView.UNAVAILABLE.push({}); });
+});
+
+test('the list of saved copies is handed on as its reader gives it, and a reader that fails reads as a folder that could not be read', async () => {
+    const given = { readable: true, total: 3, shown: [{ id: '7' }], more: 1, unreadable: 1, evicted: null, rulesNow: RULES };
+    let asked = 0;
+    const once = await view(folder('saved-given'), { saved: () => { asked += 1; return given; } }).build();
+    assert.deepEqual([once.preserved, asked], [given, 1]);
+    assert.deepEqual((await view(folder('saved-later'), { saved: async () => given }).build()).preserved, given);
+    const failing = [
+        () => { throw new Error('read failed in C:/kiosk/backend/data'); }, () => Promise.reject(new Error('EIO in C:/kiosk/backend/data')),
+        () => null, () => undefined, () => 'none', () => 0, () => true, () => [], async () => null, async () => [given]
+    ];
+    for (const [i, saved] of failing.entries()) {
+        const local = await view(folder(`saved-bad-${i}`), { saved }).build();
+        assert.deepEqual(local.preserved, UNREAD, String(i));
+        assert.equal(JSON.stringify(local).includes('C:/kiosk'), false, 'no error text');
+        // the readings and the database answer still come
+        assert.deepEqual([local.live.servers.length, local.database.answers], [2, true], String(i));
+    }
+    // every answer gets its own copy, so changing one answer cannot change the next
+    const changed = await view(folder('saved-copy-1'), { saved: () => null }).build();
+    changed.preserved.readable = true;
+    assert.deepEqual((await view(folder('saved-copy-2'), { saved: () => null }).build()).preserved, UNREAD);
+});
+
+test('the copies are read while the database question waits, so a database that hangs does not hold them up', { timeout: 5000 }, async () => {
+    let readAt = null;
+    const started = Date.now();
+    const local = await view(folder('saved-hang'), {
+        pool: () => fakePool({ mode: 'hang', asked: 0, destroyed: 0, queries: [] }),
+        saved: () => { readAt = Date.now() - started; return realEvidence.listSaved({ dir: path.join(DIR, 'saved-hang', 'evidence') }); }
+    }).build();
+    assert.equal(local.database.answers, false);
+    assert.deepEqual(local.preserved, NO_COPIES);
+    assert.ok(readAt !== null && readAt < 500, `the copies were read ${readAt} ms after the start`);
 });
 
 // ---------------------------------------------------------------- the route
@@ -555,6 +603,7 @@ test('without a sign-in the route answers 401 like its neighbours, before anythi
     fake.mode = 'ok';
     fake.asked = 0;
     readingCalls.length = 0;
+    savedCalls.length = 0;
     const neighbour = await ask('GET', '/api/admin/maintenance/status');
     const local = await ask('GET', LOCAL);
     assert.equal(local.status, 401);
@@ -563,9 +612,10 @@ test('without a sign-in the route answers 401 like its neighbours, before anythi
     assert.equal((await ask('GET', LOCAL, { cookie: 'connect.sid=s%3Amade-up.signature' })).status, 401, 'a made-up cookie signs nobody in');
     assert.equal(fake.asked, 0, 'the database was not asked');
     assert.equal(readingCalls.length, 0, 'no reading was read');
+    assert.equal(savedCalls.length, 0, 'no saved copy was read');
 });
 
-test('a signed-in admin gets the readings, the list and the empty slot while the database refuses, throws or cannot be loaded', async () => {
+test('a signed-in admin gets the readings, the list and the saved copies while the database refuses, throws or cannot be loaded', async () => {
     const now = Date.now();
     writeDay(ROUTE_DIR, 'admin', now, [line(now - 20 * SEC)]);
     const cookie = await signIn('admin');
@@ -582,11 +632,34 @@ test('a signed-in admin gets the readings, the list and the empty slot while the
         assert.ok(local.live.servers[0].ageMs >= 20 * SEC && local.live.servers[0].ageMs < 80 * SEC, `age ${local.live.servers[0].ageMs}`);
         assert.equal(local.live.servers[1].state, 'none');
         assert.equal(local.unavailable.length, 6);
-        assert.equal(local.preserved, null);
+        assert.deepEqual(local.preserved, NO_COPIES, mode);
         assert.equal(/kioskuser|10\.1\.2\.3|Access denied|sqlMessage/.test(JSON.stringify(answer.json)), false, 'no error text');
     }
     assert.deepEqual(fake.options, { name: 'local-ping', limit: 1, more: { connectTimeout: localView.PING_CONNECT_MS, waitForConnections: false } },
         'the question has a pool of its own that never queues and whose connect ends before the wait');
+});
+
+test('while the database refuses, a damaged copy is counted as one that could not be read, and a folder that cannot be read is said so', async () => {
+    fake.mode = 'refuse';
+    const cookie = await signIn('admin');
+    try {
+        fs.mkdirSync(EVIDENCE_DIR);
+        // named like a copy, but not a copy inside; a file with another name is not one of the copies at all
+        fs.writeFileSync(path.join(EVIDENCE_DIR, '41-1765000000000.json'), '{ not a copy');
+        fs.writeFileSync(path.join(EVIDENCE_DIR, 'notes.txt'), 'not a copy either');
+        let local = (await ask('GET', LOCAL, { cookie })).json.local;
+        assert.equal(local.database.answers, false);
+        assert.deepEqual(local.preserved, { ...NO_COPIES, total: 1, unreadable: 1 });
+        // a file where the folder should be: the folder cannot be read, and that never reads as no copies
+        fs.rmSync(EVIDENCE_DIR, { recursive: true, force: true });
+        fs.writeFileSync(EVIDENCE_DIR, 'not a folder');
+        forget();
+        local = (await ask('GET', LOCAL, { cookie })).json.local;
+        assert.equal(local.database.answers, false);
+        assert.deepEqual(local.preserved, { ...UNREAD, rulesNow: RULES });
+    } finally {
+        fs.rmSync(EVIDENCE_DIR, { recursive: true, force: true });
+    }
 });
 
 test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', { timeout: 10000 }, async () => {
@@ -613,10 +686,13 @@ test('nothing in the request changes what is read', async () => {
     fake.mode = 'ok';
     const cookie = await signIn('admin');
     readingCalls.length = 0;
+    savedCalls.length = 0;
     const plain = (await ask('GET', LOCAL, { cookie })).json.local;
-    const pushed = (await ask('GET', `${LOCAL}?dir=..%2F..%2F&server=..%2Fsecret&file=C%3A%5Cx&from=0&to=9999999999999&minutes=100000`, { cookie })).json.local;
+    const pushed = (await ask('GET', `${LOCAL}?dir=..%2F..%2F&server=..%2Fsecret&file=C%3A%5Cx&from=0&to=9999999999999&minutes=100000&limit=50`, { cookie })).json.local;
     assert.deepEqual(pushed.live.servers.map((s) => [s.key, s.state, s.at]), plain.live.servers.map((s) => [s.key, s.state, s.at]));
     assert.deepEqual(Object.keys(pushed).sort(), ['at', 'database', 'live', 'preserved', 'unavailable']);
+    // the copies are listed with the reader's own folder and its own limit of 20: nothing is handed to it
+    assert.deepEqual([pushed.preserved, savedCalls], [plain.preserved, [[], []]]);
     assert.equal(readingCalls.length, 2);
     for (const args of readingCalls) {
         assert.equal(args.length, 2, 'only a start and an end time are handed to the readings, never a folder or a name');
