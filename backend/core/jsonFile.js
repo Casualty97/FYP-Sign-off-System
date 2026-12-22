@@ -12,15 +12,26 @@ function readJson(file, fallback) {
     }
 }
 
-function writeJsonAtomic(file, data) {
+const RENAME_MS = 300;
+// flush: the text is on the disk before the rename, so a power cut cannot leave the new name on an empty file
+function writeJsonAtomic(file, data, { flush = false } = {}) {
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-    // Windows refuses the rename while the other server has the file open for a read; retry briefly
+    const dropTmp = () => { try { fs.unlinkSync(tmp); } catch { /* ignore */ } };
+    try {
+        fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { flush });
+    } catch (error) {
+        dropTmp(); // the disk is full: half a temp file helps nobody
+        throw error;
+    }
+    // Windows refuses the rename while the other server has the file open for a read. A read is short, so many quick
+    // tries get through where a few slow ones meet a read each time.
+    const started = Date.now();
     for (let attempt = 0; ; attempt++) {
         try { fs.renameSync(tmp, file); return; }
         catch (error) {
-            if (attempt >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) { try { fs.unlinkSync(tmp); } catch { /* ignore */ } throw error; }
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+            const waited = Date.now() - started;
+            if ((attempt >= 10 && (waited >= RENAME_MS || waited < 0)) || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) { dropTmp(); throw error; }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
         }
     }
 }

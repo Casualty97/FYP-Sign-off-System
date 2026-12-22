@@ -6034,24 +6034,20 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
 // ==================== 20. FORM UI CONFIGURATION ====================
 // Read + write feedback form UI settings 
 
-const FORM_UI_CONFIG_PATH = paths.dataFile('form-ui.json');
+// <Jun Kai/> reads backend/data/form-ui.json, and keeps a copy of a damaged file before it is saved over
+const formUiFile = require('../../core/settingsFile').open('form-ui.json');
 
 // GET /api/admin/form-ui
 // Load current form UI configuration
 router.get('/form-ui', auth.requireAuth, (req, res) => {
   try {
-    if (!fs.existsSync(FORM_UI_CONFIG_PATH)) {
-      return res.json({
-        background: '',
-        landingTitle: '',
-        landingSubtitle: '',
-        showLandingPageQRCode: false
-      });
-    }
-
-    const raw = fs.readFileSync(FORM_UI_CONFIG_PATH, 'utf8');
-    const data = JSON.parse(raw);
-    res.json(data);
+    // <Jun Kai/> nothing that can be read: the built in start screen
+    res.json(formUiFile.read() || {
+      background: '',
+      landingTitle: '',
+      landingSubtitle: '',
+      showLandingPageQRCode: false
+    });
   } catch (error) {
     console.error('❌ Error reading form-ui.json:', error);
     res.status(500).json({ success: false, error: 'Failed to load form UI config' });
@@ -6085,11 +6081,7 @@ router.put('/form-ui', auth.requireAdmin, (req, res) => { // <Jun Kai/> System A
       showLandingPageQRCode
     };
 
-    // Ensure config folder exists
-    const dir = path.dirname(FORM_UI_CONFIG_PATH);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-    fs.writeFileSync(FORM_UI_CONFIG_PATH, JSON.stringify(payload, null, 2), 'utf8');
+    formUiFile.save(payload); // <Jun Kai/>
 
     // Optional: audit log (uses your existing audit logger)
     if (req.session?.user?.username) {
