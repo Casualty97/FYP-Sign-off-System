@@ -376,6 +376,6 @@ test('the panel for a database that answers again keeps its evidence and its wor
 
 test('the new words of the page are plain', () => {
     const words = [PAGE.match(/'The Maintenance overview could not be read in time\.[^']*'/)[0], read('maintenanceLocal.js').match(/'Read ' \+ [^\n]*/)[0]];
-    for (const text of words) assert.doesNotMatch(text, /[–—]|\b\w+-\w+\b|\bplease\b/i, text);
+    for (const text of words) assert.doesNotMatch(text, /[\u2013\u2014]|\b\w+-\w+\b|\bplease\b/i, text);
 });
 // <Jun Kai end>
