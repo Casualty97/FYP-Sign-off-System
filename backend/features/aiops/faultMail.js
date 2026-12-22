@@ -155,7 +155,7 @@ function quietLines(row, closedAt, run, mine, clock, conf) {
     if (!run) return `${quiet}. No fix was run from this incident${mine[0].type === 'reopened' ? ' since it came back' : ''}. ${unknown}`;
     const after = ms(closedAt) - ms(run.at);
     const span = spanText(run.at, closedAt);
-    if (run.check === 'passed' && !run.nothing && after >= 0 && after <= usualMs && !(seenAt < ms(run.at) - 2 * everyMs)) {
+    if (run.check === 'passed' && !run.nothing && after >= 0 && after <= usualMs && seenAt >= ms(run.at) - 2 * everyMs) {
         return `After that the alarm went quiet, and the incident closed by itself ${span} after the fix ran.`;
     }
     return `${quiet}${span ? `, ${span} after the fix ran` : ''}. The app cannot say that the fix ended the fault. ${unknown}`;

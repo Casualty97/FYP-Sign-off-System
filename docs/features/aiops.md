@@ -428,18 +428,26 @@ Before this change the last email looked only at the result of the start command
 
 Now the email says only what is recorded in the incident's timeline and its row (`endingOf`): first each fix that ran (the last 2 when there were more), then what closed the incident, with a false alarm mark before or after it by its time.
 
-| What is recorded | What the email says | Subject |
+What it says about each fix that ran:
+
+| What is recorded | What the email says |
+|---|---|
+| The check after the fix passed (`fix-verified` with `ok: true`) | "At 9:05 am the app ran the fix ... by itself" or "... jane approved the fix ...", "and the checks right after it found the kiosk server working" |
+| The check after the fix failed | "but the checks right after it failed", and whether the kiosk server did not answer or its wall page did not load |
+| No check result, or one that cannot be read | "no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up" |
+| The start failed, or its result was never recorded | "the start is recorded as failed" with the reason, or "no clear result of the start is recorded" |
+| The kiosk server was already running | "nothing was started" |
+
+What it says about the closing, which also decides the first word of the subject:
+
+| What closed the incident | What the email says | Subject |
 |---|---|---|
-| A fix ran and the check after it passed (`fix-verified` with `ok: true`) | "At 9:05 am the app ran the fix ... by itself" or "... jane approved the fix ...", "and the checks right after it found the kiosk server working" | Fixed |
-| The check after the fix failed | "but the checks right after it failed", and whether the kiosk server did not answer or its wall page did not load | Fixed |
-| No check result, or one that cannot be read | "no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up" | Fixed |
-| The start failed, or its result was never recorded | "the start is recorded as failed" with the reason, or "no clear result of the start is recorded" | Fixed |
-| The fix found the kiosk server already running | "nothing was started" | Fixed |
-| The alarm stayed quiet and the incident closed by itself | when the alarm was last on, that no fix was run from the incident, and "The app does not know whether somebody did something on the PC" | Fixed |
-| An admin closed it | "jane marked it as fixed" with the time and the note | Fixed |
-| An admin marked it as a false alarm, before or after it closed | who did it, and nothing about a repair | Closed |
+| The alarm stayed quiet | when the alarm was last on, that no fix was run from the incident (when none was), and "The app does not know whether somebody did something on the PC" | Fixed |
+| An admin | "jane marked it as fixed" with the time and the note | Fixed |
+| A false alarm mark, also one set after the incident closed | who set it and when | Closed |
 | Its detector was switched off | that the app does not know whether the fault is gone | Closed |
-| The same fault is open again as a new incident (a short cooldown) | the number of the new incident | Closed |
+| Not recorded | "It is not recorded who or what closed the incident." | Closed |
+| Any of these, but the same fault is open again as a new incident (a short cooldown) | the number of the new incident as well | Closed |
 
 - When a fix is followed by a quiet closing, the email says how long after the fix the incident closed. "After that the alarm went quiet" is only written when the check after the last run passed and the incident closed within the time a start that worked needs: one health check interval, the quiet time of "Close an incident once it has been normal for", two checks and one minute (18 minutes at the defaults). In every other case the email says that the app cannot say that the fix ended the fault.
 - The time line says when the incident closed, not when the fault was fixed, because an incident closes some minutes after the last alarm. A fault that closed and came back inside the 10 minutes is told from its last opening, and the email says how often it came back.

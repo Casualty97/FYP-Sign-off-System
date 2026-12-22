@@ -282,7 +282,7 @@ test('the credit follows the times: too late, before the fix, or a clock that wa
             { at: at(6.5), type: 'fix-verified', detail: { fix: 'start-kiosk', ok: true, service: true, wall: true, attempt: 'a1' } },
             { at: at(closed), type: 'resolved', detail: { auto: true } }
         ].map((e, i) => (ids ? { id: i + 1, ...e } : e));
-        return howFixed({ resolved_by: 'auto', last_seen_at: at(seen) }, events, at(0), conf);
+        return howFixed({ resolved_by: 'auto', last_seen_at: Number.isNaN(seen) ? null : at(seen) }, events, at(0), conf);
     };
     const credited = /After that the alarm went quiet, and the incident closed by itself/;
     assert.match(story({ closed: 23 }), credited, '18 minutes: 5 for the health check, 10 quiet, 3 to spare');
@@ -291,6 +291,7 @@ test('the credit follows the times: too late, before the fix, or a clock that wa
     assert.match(story({ closed: 60, conf: { healthEverySeconds: 1800, clearAfterMinutes: 30, intervalSeconds: 60 } }), credited, 'slower settings give it longer');
     assert.doesNotMatch(story({ closed: 23, conf: { healthEverySeconds: 60, clearAfterMinutes: 1, intervalSeconds: 60 } }), credited, 'and faster ones less');
     assert.doesNotMatch(story({ closed: 13, seen: 2 }), credited, 'the alarm was quiet before the fix ran');
+    assert.doesNotMatch(story({ closed: 19, seen: NaN }), credited, 'when the alarm was last on is not recorded');
     const back = story({ closed: -30 });
     assert.doesNotMatch(back, credited);
     assert.doesNotMatch(back, /after the fix ran|NaN|-\d/, 'no made up time when the clock was set back');
@@ -565,7 +566,7 @@ test('the events of the episode are found by the order they were written, and by
     const end = { id: 9, at: at(15), type: 'resolved', detail: { auto: true } };
     assert.match(howFixed({ resolved_by: 'auto' }, [opened, ...fix(2, 1, { test: true }), end], at(0)), /No fix was run from this incident\./);
     assert.match(howFixed({ resolved_by: 'auto' }, [opened, ...fix(2, 14.9), end], at(0), { healthEverySeconds: 60, clearAfterMinutes: 1 }), /1 minute after the fix ran/);
-    assert.match(howFixed({ resolved_by: 'auto' }, [opened, ...fix(2, 15), end], at(0)), /closed by itself less than a minute after the fix ran\./);
+    assert.match(howFixed({ resolved_by: 'auto', last_seen_at: at(4) }, [opened, ...fix(2, 15), end], at(0)), /closed by itself, less than a minute after the fix ran\. The app cannot say/);
 });
 
 test('times on another day carry their date, and an email that is late still says closed', async () => {
