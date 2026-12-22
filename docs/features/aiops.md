@@ -545,3 +545,34 @@ Limits and known gaps:
 
 - On a new PC the kiosk server (through the pledge check) and the admin server can both make the missing AI settings file in the same first seconds. The kiosk server's copy, with everything off, can then replace an admin's first save. The result is off, never on, and the code before this change had the same race.
 - The route and the page were checked only on a test copy with the test database, never on the real kiosk. The failed write was made with a read only file. A full disk or another kind of write failure was not made.
+
+## What the last fault email says, 23 Dec 2026
+
+With "Email every admin about faults" on, a fault sends up to three emails: when it is found, a reminder after 30 minutes when nobody acknowledged it, and one more once its incident has stayed closed for 10 minutes (backend/features/aiops/faultMail.js). The database not answering has its own two emails, when the outage counts and when the database answers again.
+
+Before this change the last email looked only at the result of the start command. A kiosk server that was started, fell over again and was repaired by an admin an hour later was still mailed as "The app fixed it by itself", and the admin's name and note were left out. Every closing with no fix ended with "It fixed itself ... nobody had to step in", which the app cannot know: a start from Operating Hours or by hand on the PC leaves nothing on the incident.
+
+Now the email says only what is recorded in the incident's timeline and its row (`endingOf`): first each fix that ran (the last 2 when there were more), then what closed the incident, then a false alarm mark that came later.
+
+| What is recorded | What the email says | Subject |
+|---|---|---|
+| A fix ran and the check after it passed (`fix-verified` with `ok: true`) | "At 9:05 am the app ran the fix ... by itself" or "... jane approved the fix ...", "and the checks right after it found the kiosk server working" | Fixed |
+| The check after the fix failed | "but the checks right after it failed", and whether the kiosk server did not answer or its wall page did not load | Fixed |
+| No check result, or one that cannot be read | "no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up" | Fixed |
+| The start failed, or its result was never recorded | "the start is recorded as failed" with the reason, or "no clear result of the start is recorded" | Fixed |
+| The fix found the kiosk server already running | "nothing was started" | Fixed |
+| The alarm stayed quiet and the incident closed by itself | when the checks last found the fault, that no fix was run from the incident, and "The app does not know whether somebody did something on the PC" | Fixed |
+| An admin closed it | "jane marked it as fixed" with the time and the note | Fixed |
+| An admin marked it as a false alarm, before or after it closed | who did it, and nothing about a repair | Closed |
+| Its detector was switched off | that the app does not know whether the fault is gone | Closed |
+| The same fault is open again as a new incident (a short cooldown) | the number of the new incident | Closed |
+
+- When a fix is followed by a quiet closing, the email says how long after the fix the incident closed. "After that the checks stopped finding the fault" is only written when the check after the last run passed and the incident closed within the time a start that worked needs: one health check interval, the quiet time of "Close an incident once it has been normal for", two checks and one minute (18 minutes at the defaults). In every other case the email says that the app cannot say that the fix ended the fault.
+- The time line says when the incident closed, not when the fault was fixed, because an incident closes some minutes after the last alarm. A fault that closed and came back inside the 10 minutes is told from its last opening, and the email says how often it came back.
+- A dry run and a test incident start nothing, so they are not told as a fix.
+- The events of one run belong together by their attempt id, and they are read in the order they were written, so a changed PC clock does not move a fix out of its incident.
+- The email about the database says when it did not answer and that the app has no fix for it. When the PC slept or the server was off in between, it says that the end is not known and gives no length. It only goes out while the database really answers, and it waits for the next check when it does not. That wait is kept in memory, so a restart of the admin server in that time drops the email.
+
+What the emails cannot tell: whether the schedule, the Start kiosk button or a person on the PC started the kiosk server, because none of these is written on the incident. A check that passed means that the kiosk server answered and served the wall page and its data three times in about 40 seconds, not that a wall screen showed it.
+
+Tests: tests/unit/aiopsFaultMailWords.test.js plays a kiosk minute by minute with the real incident engine, detectors, fixer and checks after a fix, with one test per ending. The kiosk start and the mail service are fakes, so no real email was sent and no real kiosk server was started.
