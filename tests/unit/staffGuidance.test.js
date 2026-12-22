@@ -93,6 +93,19 @@ test('each cause that is seen gets the step written for it', () => {
     assert.match(step('memory', 'memoryShare'), /the kiosk's own work added to the load. Find out what the kiosk was doing at that time/);
 });
 
+test('the full core step says only what a reading measured: one server, one core, not the whole PC and not the cause', () => {
+    const step = stepFor(guidanceFor(found('requests', { busy: 'seen' })), 'busy');
+    assert.match(step, /^A server named in that finding used about a full core's worth of CPU over a reading, all its threads together\. /);
+    assert.match(step, /Node\.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores\./);
+    assert.match(step, /The reading alone does not show how busy the whole PC was, or that this caused the incident\./);
+    assert.match(step, /Find out what the kiosk was doing at that time: many sign offs at once, or a data export\.$/);
+    // no CPU text of this advice may say a server or the PC was kept fully busy
+    for (const group of Object.keys(GROUPS)) {
+        const all = Object.fromEntries(GROUPS[group].map((key) => [key, 'seen']));
+        for (const text of ownText(guidanceFor(found(group, all)))) assert.doesNotMatch(text, /fully busy|ran out of CPU/i, text);
+    }
+});
+
 const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) or an error from the server logs. ' +
     'Part 1 is a short list of the 30 minutes before this incident first opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
 const AGAIN = 'This incident opened again later. Part 1 stops at the first opening, so it does not show what happened between then and the latest start: use the Audit Logs page and the server log for that time.';

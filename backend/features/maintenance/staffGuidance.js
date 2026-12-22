@@ -104,7 +104,11 @@ const STEPS = {
         'Find out what the kiosk was doing at that time: many sign offs at once, a data export or an archive run.',
     memoryShare: "The two kiosk servers held a large part of the PC's memory, so the kiosk's own work added to the load. " +
         'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once.',
-    busy: 'A server was kept fully busy. Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
+    // the finding is CPU time of one server process over one reading, so the step says no more than that
+    busy: "A server named in that finding used about a full core's worth of CPU over a reading, all its threads together. " +
+        "Node.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores. " +
+        'The reading alone does not show how busy the whole PC was, or that this caused the incident. ' +
+        'Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
 };
 
 // the other programs can be the kiosk's own database or local AI, which are not the two kiosk servers
