@@ -32,7 +32,9 @@ const mt = { built: false, loaded: false, overview: null, failed: false, failTex
     // mtNow's clock), the answers that decide the panel, its state and the timer of a question asked at once
     local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localHtml: '', localVotes: [], localMode: null, localSoon: 0,
     // when the overview request that is out started, when the last one that ended started, and the status of a failed one
-    overviewSince: 0, overviewFrom: null, failStatus: null };
+    overviewSince: 0, overviewFrom: null, failStatus: null,
+    // the number of the newest request of each source (mtLoad), and whether the last overview request brought no answer
+    asks: {}, overviewStale: false };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
@@ -298,7 +300,8 @@ function mtPaint() {
 
 // what the page knows about the database, for the panel's state (maintenanceLocal.judge) and for whether to ask the route
 function mtLocalSigns() {
-    return { local: mt.local, mode: mt.localMode, now: mtNow(), overview: mt.overview, overviewFailed: mt.failed, failStatus: mt.failStatus,
+    // Check now clears mt.failed but brings no week or timeline, so only a new overview answer counts as read
+    return { local: mt.local, mode: mt.localMode, now: mtNow(), overview: mt.overview, overviewFailed: mt.failed || mt.overviewStale === true, failStatus: mt.failStatus,
         overviewFrom: mt.overviewFrom, overviewWaitMs: mt.overviewSince ? mtNow() - mt.overviewSince : 0,
         incidentsStatus: typeof incidentsErrorStatus === 'undefined' ? null : incidentsErrorStatus };
 }
@@ -388,29 +391,59 @@ async function mtLoad(source) {
     if (mt.busy[source]) return;
     mt.busy[source] = true;
     const from = mtNow();
+    // each request has a number, so the answer of one that ran out of time is never used
+    const asks = mt.asks || (mt.asks = {});
+    const ask = (asks[source] || 0) + 1;
+    asks[source] = ask;
+    const mine = () => asks[source] === ask;
+    // the server gives up its overview reads after 1.5 s and its slowest health check (mail) after 15 s, so a request
+    // still out after this gets no useful answer; giving it up frees the next round (overview 10 s, health 60 s)
+    const waitMs = source === 'health' ? 20000 : 8000;
+    const stop = typeof AbortController === 'function' ? new AbortController() : null;
+    const options = stop ? { cache: 'no-store', signal: stop.signal } : undefined;
+    const timer = setTimeout(() => {
+        if (!mine()) return;
+        asks[source] += 1;
+        mt.busy[source] = false;
+        if (stop) stop.abort();
+        // no answer in time is not an answer: the overview counts as not read, never as read and empty
+        if (source === 'overview') {
+            mt.failed = true; mt.overviewStale = true; mt.failStatus = null; mt.loaded = true; mt.overviewSince = 0;
+            mt.failText = 'The Maintenance overview could not be read in time. The page tries again every 10 seconds.';
+        } else if (source === 'health') mt.health = null;
+        else mt.live = null;
+        if (source === 'live') mtPaintLive(); else mtPaint();
+    }, waitMs);
     try {
         if (source === 'overview') {
             // how long this request has been waiting is one of the signs of a database fault (mtLocalSync)
             mt.overviewSince = from;
-            const data = await incidentsFetch('/api/admin/maintenance/overview');
+            const data = await incidentsFetch('/api/admin/maintenance/overview', options);
+            if (!mine()) return;
             // overviewFrom: the database panel ends only on an overview asked after the database answered again
-            mt.overview = data.overview; mt.failed = false; mt.failStatus = null; mt.overviewFrom = from;
+            mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from;
         } else if (source === 'health') {
-            const data = await incidentsFetch('/api/admin/health?all=1');
+            const data = await incidentsFetch('/api/admin/health?all=1', options);
+            if (!mine()) return;
             mt.health = data.health && data.health.checks;
             mt.healthAt = data.health ? data.health.checkedAt || null : null;
         } else {
-            const data = await incidentsFetch('/api/admin/hardware/live');
+            const data = await incidentsFetch('/api/admin/hardware/live', options);
+            if (!mine()) return;
             mt.live = data.live;
         }
     } catch (err) {
-        if (err.status === 401) return;
-        if (source === 'overview') { mt.failed = true; mt.failStatus = err.status || null; mt.overviewFrom = from; mt.failText = err.status ? err.message : 'Cannot reach the server. The page tries again every 10 seconds.'; }
+        if (!mine() || err.status === 401) return;
+        if (source === 'overview') { mt.failed = true; mt.overviewStale = true; mt.failStatus = err.status || null; mt.overviewFrom = from; mt.failText = err.status ? err.message : 'Cannot reach the server. The page tries again every 10 seconds.'; }
         else if (source === 'health') mt.health = null;
         else mt.live = null;
     } finally {
-        mt.busy[source] = false;
-        if (source === 'overview') { mt.loaded = true; mt.overviewSince = 0; }
+        clearTimeout(timer);
+        // a request that was given up never frees the source of the newer one
+        if (mine()) {
+            mt.busy[source] = false;
+            if (source === 'overview') { mt.loaded = true; mt.overviewSince = 0; }
+        }
     }
     if (source === 'live') mtPaintLive(); else mtPaint();
 }

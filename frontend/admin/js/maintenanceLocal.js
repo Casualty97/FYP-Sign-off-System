@@ -7,7 +7,7 @@ const maintenanceLocal = (() => {
     // the page asks the route only while a sign of a database fault is on the page: this often while the database is not
     // answering or was not asked yet, and this often once it answers again and the sign is still there
     const ASK_EVERY_MS = 9000, ASK_CALM_MS = 30000;
-    // the database reads of the overview have no time limit, so a request that waits this long is a sign by itself
+    // the server gives up the overview's database reads after 1.5 s, so a request that still waits this long is a sign by itself
     const SLOW_OVERVIEW_MS = 4000;
     // an answer older than this says so in the panel
     const OLD_AFTER_MS = 30000;
@@ -28,7 +28,7 @@ const maintenanceLocal = (() => {
     const AHEAD_MS = 60 * 1000;
     // the database pools of the admin server, in the words of the page
     const POOL_WORDS = { main: 'main', maintenance: 'maintenance', outlook: 'disk forecast', 'twin-feed': 'live twin',
-        'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check' };
+        'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check', 'maintenance-overview': 'overview reads' };
     const MAY_CHANGE = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
     // The words of each state of the panel. 'unreachable' and 'error' are the two kinds of a database that does not work:
     // no answer came, or it answered with a MySQL error
@@ -149,7 +149,9 @@ const maintenanceLocal = (() => {
             return tail >= 2 || !list.some((v) => v.ok) ? 'down' : 'mixed';
         }
         if (failed && run < 2) return was || parts.length ? 'mixed' : null;
-        if (!was || was === 'partial') return parts.length ? 'partial' : null;
+        if (!was) return parts.length ? 'partial' : null;
+        // an overview that could not be read (a limit of requests, no answer in time) or was not read yet ends nothing
+        if (was === 'partial') return parts.length || !clean(x) ? 'partial' : null;
         if (run < 2) return 'back';
         // parts that could not be read before the database answered again are read once more before they count
         const from = num(x.overviewFrom), fresh = from !== null && from >= list[list.length - run + 1].seen;
@@ -366,8 +368,7 @@ const maintenanceLocal = (() => {
             const list = (Array.isArray(o.unread) ? o.unread : []).map(word).filter(Boolean);
             return { title: w.title, lead: ['The database answered a short check, but the page could not read ' + (list.length ? and(list) : 'some of its parts') + '.'], old, parts: [], changes: [] };
         }
-        if (mode === 'back') return { title: w.title, lead: ['The database answers again. This panel stays until the database has answered 2 checks in a row and the page has read the Maintenance overview again.'], old, parts: [], changes: [] };
-        const db = isObj(local) && isObj(local.database) ? local.database : {}, live = isObj(local) && isObj(local.live) ? local.live : {};
+        const db =isObj(local) && isObj(local.database) ? local.database : {}, live = isObj(local) && isObj(local.live) ? local.live : {};
         const when = typeof o.when === 'function' ? o.when : (ms) => 'on ' + new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
         const at = isObj(local) ? toMs(local.at) : null;
         const since = (iso) => { const t = toMs(iso); return t === null || at === null || at < t ? null : at - t + passed; };
@@ -379,6 +380,14 @@ const maintenanceLocal = (() => {
         const names = (isObj(local) && Array.isArray(local.unavailable) ? local.unavailable : []).map((item) => (isObj(item) ? word(item.name) : '')).filter(Boolean);
         // once the panel could not be updated for a while, no line about now is taken as now
         const mark = (line) => (old && !line.includes('may not be how it is now') ? line + ' This may not be how it is now.' : line);
+        const now = (servers.length ? servers.map((s) => serverLine(s, live, passed)) : ['The server readings could not be read.'])
+            .concat([pathLine(live.path, since), kioskLine(live.kiosk, since)]).map(mark);
+        // until the overview is read again, what the admin server read without the database stays, with its age
+        if (mode === 'back') {
+            const read = isObj(local) ? ['Read ' + ago(passed) + ' from the admin server\'s own files and checks, not from the database.'] : [];
+            return { title: w.title, lead: ['The database answers again. This panel stays until the database has answered 2 checks in a row and the page has read the Maintenance overview again.'], old,
+                parts: [{ key: 'now', head: 'What the servers showed', lines: read.concat(now) }, savedPart(isObj(local) ? local.preserved : undefined, when, at)], changes: [] };
+        }
         const changes = CHANGES.slice();
         if (w.first) changes[0] = w.first;
         return {
@@ -386,8 +395,7 @@ const maintenanceLocal = (() => {
             lead: (mode === 'mixed' ? ['The database comes and goes: some of its last checks answered and some did not.'] : []).concat([last], db.answers === false ? [seen] : []),
             old,
             parts: [
-                { key: 'now', head: 'What the servers show now', lines: (servers.length ? servers.map((s) => serverLine(s, live, passed)) : ['The server readings could not be read.'])
-                    .concat([pathLine(live.path, since), kioskLine(live.kiosk, since)]).map(mark) },
+                { key: 'now', head: 'What the servers show now', lines: now },
                 savedPart(isObj(local) ? local.preserved : undefined, when, at),
                 { key: 'unread', head: w.unread, list: names.length ? names : [w.none] }
             ],
