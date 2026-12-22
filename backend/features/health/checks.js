@@ -73,7 +73,9 @@ async function checkDatabase() {
         return { ...base, status: ms > 1000 ? 'warn' : 'ok', summary: `MySQL ${value.version} answered in ${ms} ms`, detail: { database: value.name, host: process.env.DB_HOST || 'localhost', hint }, latencyMs: ms };
         // <Jun Kai end>
     } catch (error) {
-        return { ...base, status: 'down', summary: 'Not reachable', detail: { error: error.message, hint: 'Check that the MySQL84 service is running' }, latencyMs: null };
+        // <Jun Kai start> the service name from the last lookup (mysqlService.js); this check never waits for it
+        return { ...base, status: 'down', summary: 'Not reachable', detail: { error: error.message, hint: require('./mysqlService').hint() }, latencyMs: null };
+        // <Jun Kai end>
     }
 }
 

@@ -2,8 +2,10 @@
 // "What to do" on the Incidents panel: step-by-step help for each kind of incident, written here once so the wording is
 // always right. The advisor only picks which help fits, from the ones allowed for that detector; it never writes steps.
 // Markup for the page: **bold**, [[Key]] for a keyboard key, and {busiest}, which the page replaces with the busiest
-// programmes right now (that step is left out when the list cannot be read). Pure functions.
+// programmes right now (that step is left out when the list cannot be read). Pure functions, apart from the MySQL
+// service name, which comes from the last lookup in health/mysqlService.js unless one is given.
 // <Jun Kai start>
+const mysqlService = require('../health/mysqlService');
 const key = (name) => `[[${name}]]`;
 const step = (text, live = null) => (live ? { text, live } : { text });
 const OPEN_TASK_MANAGER = `Press ${key('Ctrl')} + ${key('Shift')} + ${key('Esc')} to open Task Manager.`;
@@ -85,17 +87,17 @@ const STEPS = {
             step('Wait half a minute: this incident closes once the kiosk answers again.')
         ];
     },
-    'check-mysql': (incident) => (incident.kind === 'slow'
+    'check-mysql': (incident, { mysql = mysqlService.current() } = {}) => (incident.kind === 'slow'
         ? [
             step(`${OPEN_TASK_MANAGER} Click the **CPU** column, then the **Disk** column.`),
             step('If **mysqld** is at the top, give it a few minutes: a backup or a large archive slows it for a while.'),
             step('A programme using the disk heavily may be a backup, an export or an archive run, so do not end it. ' +
                 'Check first whether one is planned or running: the **Visitor Data Archive** page shows the archive runs, and you can ask IT for the backup times.'),
-            step('If it stays slow for an hour, restart MySQL at a quiet time: **Services**, right-click **MySQL84**, **Restart**.')
+            step(mysqlService.restartStep(mysql))
         ]
         : [
             step(`Press the ${key('Windows')} key, type **Services** and open it.`),
-            step('Find **MySQL84** (or **MySQL**) in the list.'),
+            step(mysqlService.findStep(mysql)),
             step('If its status is not **Running**, right-click it and choose **Start**.'),
             step('Wait a minute: this incident closes once the database answers.'),
             step('If it will not start, open **Event Viewer**, **Windows Logs**, **Application**, look for MySQL errors and tell the team.')
@@ -155,11 +157,12 @@ const STEPS = {
 
 // The help for one incident: the steps, and the fix the app can do itself when one applies (fixKey from fixes.js).
 // With a fix on offer, its card leads and the steps become what to try if it does not come back. localAi: the Local
-// AI models switch (the steps say to keep Ollama running only while it is on).
-function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true } = {}) {
+// AI models switch (the steps say to keep Ollama running only while it is on). mysql: the service lookup's answer, for
+// tests; left out, the last lookup is used and a new one starts in the background, so this never waits.
+function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true, mysql } = {}) {
     if (!incident) return null;
     const action = chooseAction(incident, advice);
-    const steps = (STEPS[action] || STEPS.none)(incident, { localAi });
+    const steps = (STEPS[action] || STEPS.none)(incident, { localAi, ...(mysql ? { mysql } : {}) });
     if (fixKey && fixesOn) {
         const fallback = action === 'restart-kiosk-server' && incident.detector === 'services' ? KIOSK_LOG : steps;
         return { action, fix: fixKey, steps: [], fallback: { title: 'If it does not come back', steps: fallback } };

@@ -77,7 +77,8 @@ test('the steps name the real things: the tablet, the log file, MySQL', () => {
     assert.match(texts(playbooks.helpFor(incident('tablets', 'all-offline'), null).steps), /Wi-Fi router/);
     assert.match(texts(playbooks.helpFor(incident('logs', 'burst', null, { process: 'kiosk' }), null).steps), /app-events-kiosk\.jsonl/);
     assert.match(texts(playbooks.helpFor(incident('logs', 'burst', null, { process: 'server' }), null).steps), /app-events-server\.jsonl/);
-    assert.match(texts(playbooks.helpFor(incident('services', 'down', 'database'), null).steps), /MySQL84/);
+    // no lookup in a test, so both service names are given, each with where it is used
+    assert.match(texts(playbooks.helpFor(incident('services', 'down', 'database'), null).steps), /\*\*RPXKioskMySQL\*\* on an installed kiosk, or \*\*MySQL84\*\* on a development PC/);
     assert.match(texts(playbooks.helpFor(incident('services', 'slow', 'database'), null).steps), /mysqld/);
 });
 
