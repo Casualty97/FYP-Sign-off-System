@@ -37,7 +37,10 @@ function fakePool(control) {
                 query(sql, done) {
                     control.queries.push(sql);
                     if (control.mode === 'stall') return;
-                    if (control.mode === 'denied') return void setImmediate(() => done(Object.assign(new Error("Access denied for user 'kioskuser'@'10.1.2.3'"), { code: 'ER_ACCESS_DENIED_ERROR' })));
+                    if (control.mode === 'denied') {
+                        const said = "Access denied for user 'kioskuser'@'10.1.2.3' (using password: YES)";
+                        return void setImmediate(() => done(Object.assign(new Error(said), { code: 'ER_ACCESS_DENIED_ERROR', errno: 1045, sqlState: '28000', sqlMessage: said })));
+                    }
                     setImmediate(() => done(null, [{ 1: 1 }]));
                 },
                 destroy() { control.destroyed += 1; },
@@ -580,7 +583,7 @@ test('a signed-in admin gets the readings, the list and the empty slot while the
         assert.equal(local.live.servers[1].state, 'none');
         assert.equal(local.unavailable.length, 6);
         assert.equal(local.preserved, null);
-        assert.equal(/kioskuser|10\.1\.2\.3/.test(JSON.stringify(answer.json)), false, 'no error text');
+        assert.equal(/kioskuser|10\.1\.2\.3|Access denied|sqlMessage/.test(JSON.stringify(answer.json)), false, 'no error text');
     }
     assert.deepEqual(fake.options, { name: 'local-ping', limit: 1, more: { connectTimeout: localView.PING_CONNECT_MS, waitForConnections: false } },
         'the question has a pool of its own that never queues and whose connect ends before the wait');
