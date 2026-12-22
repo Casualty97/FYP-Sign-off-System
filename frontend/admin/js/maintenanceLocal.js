@@ -136,7 +136,8 @@ const maintenanceLocal = (() => {
             readings: item.readingsAvailable === true ? true : item.readingsAvailable === false ? false : null,
             leftOut: whole(item.linesLeftOut),
             complete: item.complete === true ? true : item.complete === false ? false : null,
-            causes: Array.isArray(item.causes) ? item.causes.filter(isObj).map((c) => ({ key: word(c.key), verdict: word(c.verdict) })) : null
+            // one entry that is no cause makes the whole list unreadable, so a damaged list never reads as a shorter or an empty one
+            causes: Array.isArray(item.causes) && item.causes.every(isObj) ? item.causes.map((c) => ({ key: word(c.key), verdict: word(c.verdict) })) : null
         }));
         // copies removed to stay within the storage limits. complete: false means the list of them is damaged, so 0 is not "none"
         const evicted = isObj(preserved.evicted) && whole(preserved.evicted.removed) !== null ? { removed: preserved.evicted.removed, complete: preserved.evicted.complete === true } : null;

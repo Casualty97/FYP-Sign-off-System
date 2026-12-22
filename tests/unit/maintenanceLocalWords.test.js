@@ -293,7 +293,10 @@ test('the reader takes the count of removed copies only from the key removed, an
     assert.equal(ml.saved(folder({ rulesNow: undefined })).rulesNow, '');
     const odd = ml.saved(folder({ total: 1, shown: [copy({ incidentId: null, state: 'draft', readingsAvailable: 'yes', complete: 1, linesLeftOut: -2, causes: 'database', rulesVersion: null, openedAt: 'x', finalisedAt: null })] })).shown[0];
     assert.deepEqual([odd.id, odd.state, odd.readings, odd.complete, odd.leftOut, odd.causes, odd.rulesVersion, odd.openedAt, odd.finalisedAt], ['', 'unknown', null, null, null, null, '', null, null]);
-    assert.deepEqual(ml.saved(folder({ total: 1, shown: [copy({ causes: [{ key: 'disk' }, null, 'x', { verdict: 'seen' }] })] })).shown[0].causes, [{ key: 'disk', verdict: '' }, { key: '', verdict: 'seen' }]);
+    assert.deepEqual(ml.saved(folder({ total: 1, shown: [copy({ causes: [{ key: 'disk' }, { verdict: 'seen' }] })] })).shown[0].causes, [{ key: 'disk', verdict: '' }, { key: '', verdict: 'seen' }]);
+    // one entry that is no cause makes the whole list unreadable
+    for (const causes of [[{ key: 'disk' }, null, 'x', { verdict: 'seen' }], [null], ['x'], [[]]]) assert.equal(ml.saved(folder({ total: 1, shown: [copy({ causes })] })).shown[0].causes, null, JSON.stringify(causes));
+    assert.deepEqual(ml.saved(folder({ total: 1, shown: [copy({ causes: [] })] })).shown[0].causes, []);
 });
 
 test('saved evidence that cannot be shown or read never reads as nothing saved', () => {
@@ -373,6 +376,12 @@ test('a saved copy shows what kind of copy it is right in front of its causes, s
     assert.match(item({ causes: null }).lines[1], /\. Its causes could not be read\. /);
     assert.match(item({ causes: [] }).lines[1], /\. It names no cause\. /);
     assert.match(item({ causes: [{ key: '', verdict: '' }] }).lines[1], /\. Causes: a cause with no name: no verdict\. /);
+    // a list of causes that holds an entry that is no cause is damaged as a whole: it never reads as no cause or as a shorter list
+    for (const causes of [[null], ['database'], [[]], [{ key: 'database', verdict: 'seen' }, null]]) {
+        const said = item({ causes }).lines[1];
+        assert.match(said, /\. Its causes could not be read\. /, JSON.stringify(causes));
+        assert.doesNotMatch(said, /It names no cause|Causes:/, JSON.stringify(causes));
+    }
     // missing names and times are said, and the episode start is left out when it is the opening time
     assert.equal(item({ incidentId: null, detector: '', kind: '', subject: '' }).head, 'An incident');
     assert.equal(item({ kind: '', detector: '' }).head, 'Incident 41: kiosk');
