@@ -45,7 +45,6 @@
 //    router.post('/send-email'        - Send email endpoint (manual) (DONE BY PRETI)
 //    router.post('/feedback/:id/retry-email' - Retry sending email for feedback entry (DONE BY PRETI)
 //    router.post('/test-email'        - Test email endpoint (DONE BY PRETI)
-//    router.get('/email-status'       - Check email service status (DONE BY PRETI)
 //
 // 6. DATABASE OPERATIONS
 //    function isValidEmail()          - Validate email format (DONE BY PRETI)
@@ -506,7 +505,6 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
             message: 'Photo saved successfully',
             filename: filename,
             photoId: filename,
-            filepath: filepath,
             device: device
         });
     } catch (error) {
@@ -596,7 +594,6 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
             message: 'Processed photo saved successfully',
             filename: filename,
             processedPhotoId: filename,
-            filepath: filepath,
             device: device,
             theme: theme
         });
@@ -1021,25 +1018,6 @@ router.post('/test-email', auth.requireAuth, async (req, res) => {
             success: false,
             error: 'Failed to test email service',
             details: error.message
-        });
-    }
-});
-
-// Check email service status
-router.get('/email-status', async (req, res) => {
-    try {
-        const status = await emailService.checkEmailService();
-        
-        res.json({
-            success: status.available,
-            data: status
-        });
-        
-    } catch (error) {
-        console.error('Error checking email status:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Failed to check email service status'
         });
     }
 });
@@ -1623,8 +1601,7 @@ router.get('/', (req, res) => {
             getArchive: 'GET /api/feedback/archive',
             updateArchiveStatus: 'POST /api/feedback/archive/update-status',
             archiveStats: 'GET /api/feedback/archive/stats',
-            visitorCount: 'GET /api/feedback/visitor-count',
-            emailStatus: 'GET /api/feedback/email-status'
+            visitorCount: 'GET /api/feedback/visitor-count'
         }
     });
 });
@@ -1659,11 +1636,6 @@ router.get('/countdown-timer', (req, res) => {
             countdown_seconds: safeSeconds
         });
     });
-});
-
-// Serve the languages.json file
-router.get('/languages/languages.json', (req, res) => {
-    res.sendFile(path.join(paths.ROOT, 'languages.json'));
 });
 
 // <Jun Kai start>

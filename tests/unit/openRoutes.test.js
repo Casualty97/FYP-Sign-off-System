@@ -1,0 +1,89 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what the open feedback routes answer and what the admin picture uploads store. The real routers run in
+// a small express app on a free port. MySQL and the mail library are stand ins, and every file goes to a new temporary
+// folder. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const express = require('express');
+
+for (const say of ['log', 'debug', 'warn', 'error']) console[say] = () => {}; // the routes print a line for each step
+
+const paths = require('../../backend/core/paths');
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-open-routes-'));
+test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
+paths.UPLOADS = path.join(HOME, 'uploads');
+paths.ASSETS = path.join(HOME, 'assets');
+paths.dataFile = (name) => path.join(HOME, name);
+fs.copyFileSync(path.join(paths.DEFAULTS, 'parametersConfig.json'), paths.dataFile('parametersConfig.json'));
+
+const standIn = (name, exports) => {
+    const file = require.resolve(name);
+    require.cache[file] = { id: file, filename: file, loaded: true, exports };
+};
+standIn('nodemailer', { createTransport: () => ({ verify: (done) => done && done(null, true), sendMail() { throw new Error('no mail in a test'); } }) });
+const ask = (sql, params, callback) => setImmediate(() => typeof callback === 'function' && callback.call({ lastID: 1, changes: 1 }, null, []));
+const pool = { on() {}, query: ask, promise: () => ({ query: async () => [[]] }), getConnection() {} };
+standIn('../../backend/core/db', {
+    pool, get: ask, all: ask, run: ask, query: ask,
+    withTransaction(work, done) { done(new Error('not used here')); }, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {}
+});
+
+const emailService = require('../../backend/features/email/service');
+let mailChecks = 0;
+emailService.checkEmailService = async () => { mailChecks++; return { available: true, sender: 'kiosk@example.test' }; };
+
+const app = express();
+app.use(express.json({ limit: '50mb' }));
+app.use((req, res, next) => { req.session = { user: req.get('x-admin') ? { id: 1, username: 'staff', role: 'system_admin' } : undefined }; next(); });
+app.use('/api/feedback', require('../../backend/features/feedback/routes'));
+app.use('/api/admin', require('../../backend/features/admin/routes'));
+const server = http.createServer(app);
+let base;
+test.before(async () => {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+test.after(() => new Promise((resolve) => server.close(resolve)));
+
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const send = async (route, body) => {
+    const res = await fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, text: await res.text() };
+};
+
+test('nobody without a sign-in can make the kiosk log in at the mail provider', async () => {
+    const statuses = [];
+    for (let i = 0; i < 6; i++) statuses.push((await fetch(`${base}/api/feedback/email-status`)).status);
+    assert.equal(mailChecks, 0, 'logins at the mail provider');
+    assert.deepEqual([...new Set(statuses)], [404]);
+    const list = await (await fetch(`${base}/api/feedback/`)).json();
+    assert.equal(list.success, true);
+    assert.equal(JSON.stringify(list).includes('email-status'), false, 'the list of routes does not name it either');
+});
+
+test('the route of the languages file that does not exist is gone', async () => {
+    const res = await fetch(`${base}/api/feedback/languages/languages.json`);
+    assert.equal(res.status, 404);
+    assert.match(await res.text(), /Cannot GET/, 'no route takes it, instead of a file that is not found');
+});
+
+for (const [route, folder, more] of [
+    ['/api/feedback/save-photo', 'photos', {}],
+    ['/api/feedback/save-processed-photo', 'processed', { theme: 'nature' }]
+]) {
+    test(`${route} answers with the name of the picture and never with a folder of the server`, async () => {
+        const { status, text } = await send(route, { photo: PNG, userName: 'Mei Lin', device: 'kiosk', ...more });
+        assert.equal(status, 200, text);
+        const answer = JSON.parse(text);
+        assert.ok(fs.existsSync(path.join(paths.UPLOADS, folder, answer.filename)), 'the picture is saved under that name');
+        assert.equal(answer.photoId || answer.processedPhotoId, answer.filename, 'what the page sends back with the feedback');
+        assert.equal('filepath' in answer, false);
+        assert.equal(text.includes(path.basename(HOME)), false, 'no part of the folder path');
+    });
+}
+// <Jun Kai end>
