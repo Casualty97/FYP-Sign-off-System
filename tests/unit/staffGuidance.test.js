@@ -615,6 +615,10 @@ test('findings saved in an older form are read as far as they go, and what they 
     const bare = guidanceFor({ used: true, causes: [{ key: 'heap', for: [FOR], verdict: 'seen' }, { key: 'restart', title: 42, for: [], against: [AGAINST], unknown: [], verdict: 'not seen' }] });
     assert.deepEqual(bare.seen, [{ key: 'heap', title: TITLES.heap, evidence: [FOR] }]);
     assert.equal(bare.against[0].title, TITLES.restart);
+    // the same Not seen without its lists of sentences for and unsure cannot be told, so it is never read as firm
+    const listless = guidanceFor({ used: true, causes: [{ key: 'heap', for: [FOR], verdict: 'seen' }, { key: 'restart', title: 42, against: [AGAINST], verdict: 'not seen' }] });
+    assert.deepEqual(listless.against, []);
+    assert.equal(keysOf(listless.unknown).includes('restart'), true, JSON.stringify(listless.unknown));
 });
 
 test('the name of a cause is tidied: spaces around it go, a very long one is cut, and a blank one becomes the name this advice knows', () => {
