@@ -257,7 +257,8 @@ const maintenanceLocal = (() => {
             state: item.state === 'final' || item.state === 'partial' ? item.state : 'unknown',
             capturedAt: toMs(item.capturedAt), finalisedAt: toMs(item.finalisedAt), rulesVersion: word(item.rulesVersion),
             readings: item.readingsAvailable === true ? true : item.readingsAvailable === false ? false : null,
-            leftOut: whole(item.linesLeftOut),
+            // true: the copy grew too large, so its reading lines were not kept (its diagnosis was still made from them)
+            leftOut: item.linesLeftOut === true ? true : item.linesLeftOut === false ? false : null,
             complete: item.complete === true ? true : item.complete === false ? false : null,
             // one entry that is no cause makes the whole list unreadable, so a damaged list never reads as a shorter or an empty one
             causes: Array.isArray(item.causes) && item.causes.every(isObj) ? item.causes.map((c) => ({ key: word(c.key), verdict: word(c.verdict) })) : null
@@ -279,12 +280,13 @@ const maintenanceLocal = (() => {
             ' Saved ' + at(c.capturedAt) + (c.finalisedAt === null ? '.' : ', finished ' + when(c.finalisedAt) + '.');
         const kind = [c.state === 'final' ? 'Final copy' : c.state === 'partial' ? 'Partial copy (not the final one, so parts can be missing)' : 'A copy of a kind this page does not know',
             c.complete === true ? 'diagnosis complete' : c.complete === false ? 'diagnosis incomplete' : 'not known whether the diagnosis is complete',
-            c.readings === true ? 'server readings saved with it' : c.readings === false ? 'no server readings saved with it' : 'not known whether server readings were saved with it'].join(', ') + '.';
+            c.readings === true && c.leftOut === true ? 'judged from server readings that were not kept with it, because the copy was too large'
+                : c.readings === true ? 'server readings saved with it' : c.readings === false ? 'no server readings saved with it' : 'not known whether server readings were saved with it'].join(', ') + '.';
         const causes = c.causes === null ? 'Its causes could not be read.' : !c.causes.length ? 'It names no cause.'
             : 'Causes: ' + c.causes.map((x) => (x.key || 'a cause with no name') + ': ' + (x.verdict || 'no verdict')).join('; ') + '.';
         const sound = c.state === 'final' && c.complete === true && c.readings === true;
         const extra = [sound ? '' : 'A cause that this copy does not show as seen is not ruled out.',
-            c.leftOut > 0 ? many(c.leftOut, 'line was', 'lines were') + ' left out of this copy.' : c.leftOut === null ? 'Whether lines were left out of this copy is not known.' : '',
+            c.leftOut === null ? 'Whether its reading lines were kept is not known.' : '',
             !c.rulesVersion ? 'Its rules version is not known.' : rulesNow && c.rulesVersion !== rulesNow ? 'Judged by rules version ' + c.rulesVersion + ', not version ' + rulesNow + ' that is in use now.' : 'Rules version ' + c.rulesVersion + '.'].filter(Boolean);
         return { head, lines: [times, [kind, causes].concat(extra).join(' ')] };
     }

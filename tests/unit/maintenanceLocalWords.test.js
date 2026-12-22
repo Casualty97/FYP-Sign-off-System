@@ -514,7 +514,7 @@ test('a length of time is rounded down and an unknown one stays unknown', () => 
 // ---- saved evidence ----
 
 const copy = (more) => Object.assign({ incidentId: 41, detector: 'services', kind: 'down', subject: 'kiosk', openedAt: before(20 * MIN), episodeStart: before(25 * MIN),
-    state: 'final', capturedAt: before(15 * MIN), finalisedAt: before(10 * MIN), rulesVersion: 4, readingsAvailable: true, linesLeftOut: 0, complete: true,
+    state: 'final', capturedAt: before(15 * MIN), finalisedAt: before(10 * MIN), rulesVersion: 4, readingsAvailable: true, linesLeftOut: false, complete: true,
     causes: [{ key: 'database', verdict: 'seen' }, { key: 'disk', verdict: 'not seen' }] }, more);
 const folder = (more) => Object.assign({ readable: true, total: 0, shown: [], more: 0, unreadable: 0, evicted: { removed: 0, complete: true }, rulesNow: 4 }, more);
 const savedPart = (preserved, opts) => part(down({ preserved }), 'saved', opts);
@@ -541,7 +541,7 @@ test('the one reader of the saved evidence tells an empty slot, a folder that co
     // an entry that is itself a list is not a copy
     assert.equal(ml.saved(folder({ total: 2, shown: [[], copy()] })).shown.length, 1);
     assert.deepEqual(full.shown[0], { id: '41', detector: 'services', kind: 'down', subject: 'kiosk', openedAt: Date.parse(before(20 * MIN)), episodeStart: Date.parse(before(25 * MIN)), state: 'final',
-        capturedAt: Date.parse(before(15 * MIN)), finalisedAt: Date.parse(before(10 * MIN)), rulesVersion: '4', readings: true, leftOut: 0, complete: true,
+        capturedAt: Date.parse(before(15 * MIN)), finalisedAt: Date.parse(before(10 * MIN)), rulesVersion: '4', readings: true, leftOut: false, complete: true,
         causes: [{ key: 'database', verdict: 'seen' }, { key: 'disk', verdict: 'not seen' }] });
 });
 
@@ -615,11 +615,11 @@ test('a saved copy shows what kind of copy it is right in front of its causes, s
         'Opened on 2026-12-05 05:40 UTC. This episode started on 2026-12-05 05:35 UTC. Saved on 2026-12-05 05:45 UTC, finished on 2026-12-05 05:50 UTC.',
         'Final copy, diagnosis complete, server readings saved with it. Causes: database: seen; disk: not seen. Rules version 4.'
     ] });
-    const partial = item({ state: 'partial', complete: false, readingsAvailable: false, finalisedAt: null, linesLeftOut: 12, rulesVersion: 3,
+    const partial = item({ state: 'partial', complete: false, readingsAvailable: false, finalisedAt: null, linesLeftOut: true, rulesVersion: 3,
         causes: [{ key: 'database', verdict: 'not seen in the readings kept' }, { key: 'disk', verdict: 'not known' }] });
     assert.equal(partial.lines[0], 'Opened on 2026-12-05 05:40 UTC. This episode started on 2026-12-05 05:35 UTC. Saved on 2026-12-05 05:45 UTC.');
     assert.equal(partial.lines[1], 'Partial copy (not the final one, so parts can be missing), diagnosis incomplete, no server readings saved with it. ' +
-        'Causes: database: not seen in the readings kept; disk: not known. A cause that this copy does not show as seen is not ruled out. 12 lines were left out of this copy. ' +
+        'Causes: database: not seen in the readings kept; disk: not known. A cause that this copy does not show as seen is not ruled out. ' +
         'Judged by rules version 3, not version 4 that is in use now.');
     // each thing that makes a copy less than whole brings the warning by itself, and so does a field that is missing
     const WARN = / A cause that this copy does not show as seen is not ruled out\./;
@@ -629,8 +629,15 @@ test('a saved copy shows what kind of copy it is right in front of its causes, s
     }
     assert.match(item({ state: 'draft' }).lines[1], /^A copy of a kind this page does not know, diagnosis complete, server readings saved with it\./);
     assert.match(item({ complete: undefined, readingsAvailable: 'yes' }).lines[1], /^Final copy, not known whether the diagnosis is complete, not known whether server readings were saved with it\./);
-    assert.match(item({ linesLeftOut: 1 }).lines[1], / 1 line was left out of this copy\. Rules version 4\.$/);
-    assert.match(item({ linesLeftOut: undefined }).lines[1], / Whether lines were left out of this copy is not known\. Rules version 4\.$/);
+    // linesLeftOut true: the copy was too large, so its lines were not kept, but its diagnosis was made from them
+    assert.equal(item({ linesLeftOut: true }).lines[1], 'Final copy, diagnosis complete, judged from server readings that were not kept with it, because the copy was too large. ' +
+        'Causes: database: seen; disk: not seen. Rules version 4.');
+    assert.equal(item({ linesLeftOut: true, readingsAvailable: false }).lines[1], 'Final copy, diagnosis complete, no server readings saved with it. ' +
+        'Causes: database: seen; disk: not seen. A cause that this copy does not show as seen is not ruled out. Rules version 4.');
+    // anything but true or false (the count an older shape had, a missing field) is not known, never "all lines kept"
+    for (const odd of [undefined, null, 0, 3, 'true']) {
+        assert.match(item({ linesLeftOut: odd }).lines[1], / Whether its reading lines were kept is not known\. Rules version 4\.$/, String(odd));
+    }
     // rules: an older version is named, a missing one is said, and with no version in use nothing is compared
     assert.match(item({ rulesVersion: 3 }).lines[1], / Judged by rules version 3, not version 4 that is in use now\.$/);
     assert.match(item({ rulesVersion: null }).lines[1], / Its rules version is not known\.$/);
@@ -656,7 +663,7 @@ test('a saved copy shows what kind of copy it is right in front of its causes, s
 // ---- what goes into the page ----
 
 test('every text of the panel goes through the escape helper it is given, and with no helper nothing is written', () => {
-    const preserved = folder({ total: 5, shown: [copy(), copy({ state: 'partial', linesLeftOut: 2 })], more: null, unreadable: 1, evicted: { removed: 1, complete: false } });
+    const preserved = folder({ total: 5, shown: [copy(), copy({ state: 'partial', linesLeftOut: true })], more: null, unreadable: 1, evicted: { removed: 1, complete: false } });
     for (const local of [down(), down({ preserved }), down({ preserved: folder() }), down({ preserved: { readable: false } })]) {
         const panel = ml.view(local, { passedMs: 2 * MIN });
         const texts = [];
