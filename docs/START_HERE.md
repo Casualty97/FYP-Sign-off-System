@@ -79,7 +79,8 @@ additively and you tell Jun Kai. Your own folders are yours.
   is not there yet. The admin page edits the copies in `backend/data/`. If a default file changes on `main` and you
   already have the copy, delete that file in `backend/data/` and start again to get the new defaults.
 - `backend/.env` is yours and never committed. Copy it from `backend/.env.example`.
-- Visitor photos (`uploads/`), logs and the analysis cache are never committed either. `.gitignore` and CI block them.
+- Visitor photos (`uploads/`), logs and the analysis cache are never committed either. `.gitignore` leaves them out, and
+  CI fails when a pull request adds one or when git tracks one already (`.github/scripts/never-commit.js` holds the list).
 - The HTTPS certificate in `backend/certs/` is made on each PC at the first start (`backend/core/httpsCert.js`) and
   is never committed, so its key stays on that PC. It names `localhost`, `127.0.0.1` and the PC's network addresses,
   and the server replaces it by itself when it is about to run out. A browser warns about it until the PC trusts it.

@@ -12,17 +12,7 @@ const SCOPES = [
   'assets', 'alerts', 'canvas',
   'users', 'audit', 'vips', 'countdown', 'lostFound', 'themes', 'admin',
 ];
-const FORBIDDEN = [
-  [/^uploads\/(?!.*\.gitkeep$)/, 'visitor photos'],
-  [/\.log$/, 'log files'],
-  [/^logs\//, 'log files'],
-  [/^backend\/\.env$/, 'the real .env'],
-  [/^backend\/\.env\.(?!example$)/, '.env variants'],
-  [/^backend\/certs\//, 'certificates'],
-  [/^backend\/cache\//, 'the analysis cache'],
-  [/^backend\/data\//, 'runtime settings (edit backend/config/defaults/ instead)'],
-  [/(^|\/)node_modules\//, 'node_modules'],
-];
+const FORBIDDEN = require('./never-commit');
 const BIG_CHANGE_LINES = 1500;
 
 const env = process.env;

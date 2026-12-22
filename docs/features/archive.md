@@ -103,7 +103,6 @@ A kiosk save always goes before a delete. The kiosk thanks the visitor first and
 **What other pages notice after an archive**
 
 - Archived visitors leave the pledgeboard, the Feedback Data and Feedback Reports pages (those screens show what is in the database). On the digital tree their leaf stays, without the name and the pledge (see "Leaves stay on the tree" above): it keeps its colour and its gold VIP look, but it moves once to a new spot, because the tree places a leaf by its name among other things. With "Remove the leaf" the leaf goes and the year book adds "· N archived". The kiosk's "visitor #N", the pledge totals on the thank-you page and on Pulse, and the tree's year book keep their totals.
-- On a development checkout, archiving deletes the previous team's photos that are tracked in git under uploads/; `git checkout -- uploads/` brings them back.
 
 **Task-sheet items for this feature**
 
