@@ -67,8 +67,9 @@ test('the route is asked only while a sign of a database fault is on the page', 
     assert.equal(ml.SLOW_OVERVIEW_MS, 4000);
     // the overview sends null for the parts it reads from the database when those reads failed
     assert.equal(ml.hint({ overview: Object.assign(fine(), { week: null, line: null }) }), true);
-    assert.equal(ml.hint({ overview: Object.assign(fine(), { week: null }) }), false);
-    assert.equal(ml.hint({ overview: Object.assign(fine(), { line: null }) }), false);
+    assert.equal(ml.hint({ overview: Object.assign(fine(), { week: null }) }), true, 'the 7 day record could not be read');
+    assert.equal(ml.hint({ overview: Object.assign(fine(), { line: null }) }), true, 'the timeline could not be read');
+    for (const part of ['week', 'line']) assert.equal(ml.hint({ overview: Object.assign(fine(), { [part]: undefined }) }), false, 'a part that is left out is no read that failed: ' + part);
     // the last path check saw the database fail
     assert.equal(ml.hint({ overview: Object.assign(fine(), { lastRun: { steps: [{ key: 'db', state: 'down' }] } }) }), true);
     assert.equal(ml.hint({ overview: Object.assign(fine(), { lastRun: { steps: [{ key: 'db', state: 'warn' }, { key: 'questions', state: 'down' }, null] } }) }), false);
@@ -907,6 +908,21 @@ test('a database that answers while the incident list fails with a server error 
     // the list is read again: the panel ends
     page.ctx.incidentsErrorStatus = null;
     assert.equal(page.judge(), null);
+});
+
+test('an overview with only one part that could not be read makes the page ask, and a database that answers gives a panel that names that part', QUICK, async () => {
+    for (const [part, name] of [['week', 'the 7 day record'], ['line', 'the timeline of the past 7 days']]) {
+        const page = pageThatAsks();
+        page.mt.overview = Object.assign({ week: {}, line: [], lastRun: { steps: [{ key: 'db', state: 'ok' }] } }, { [part]: null });
+        const run = page.sync();
+        assert.deepEqual(page.asked, ['/api/admin/maintenance/local'], part);
+        await page.answer(run, reply(true, 0));
+        assert.equal(page.mt.localMode, 'partial', part);
+        assert.deepEqual(Array.from(vm.runInContext('maintenanceLocal.unread(mtLocalSigns())', page.ctx)), [name]);
+        // the part is read again: the panel ends
+        page.mt.overview[part] = part === 'week' ? {} : [];
+        assert.equal(page.judge(), null, part);
+    }
 });
 
 test('a request to the route that fails keeps the last answer and its votes, sets no quick question, and the page waits 9 s before it asks again', QUICK, async () => {

@@ -107,8 +107,8 @@ const maintenanceLocal = (() => {
         if (overviewBroke(x) || x.overviewWaitMs > SLOW_OVERVIEW_MS) return true;
         const o = x.overview;
         if (!isObj(o)) return false;
-        // the overview sends null for a part only when its database read failed
-        if (o.week === null && o.line === null) return true;
+        // the overview sends null for a part only when its database read failed, and one failed read is enough
+        if (o.week === null || o.line === null) return true;
         const steps = isObj(o.lastRun) && Array.isArray(o.lastRun.steps) ? o.lastRun.steps : [];
         return steps.some((step) => isObj(step) && step.key === 'db' && step.state === 'down');
     }
