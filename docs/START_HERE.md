@@ -162,6 +162,7 @@ wrong address start the server with `$env:SERVER_IP="192.168.x.x"; node startAll
 2. `docs/review-status.md`: the full bug list, per role, with fixed or open. Yours are the open rows in your section.
 3. `README.md` (the Team table), `CONTRIBUTING.md` (the rules CI enforces), `GIT_WORKFLOW_GUIDE.md` (git step by step).
 4. The first line of every file you open tells you whose it is.
+5. [docs/validation-procedures.md](validation-procedures.md): the five checks that need the test VM, the centre or the owner, with the steps for each one.
 
 ## 9. Every task, step by step
 
