@@ -148,7 +148,8 @@ test('the busiest programmes: grouped, named plainly, the kiosk\'s own marked ke
     const cpu = processes.summarise(rows, 'cpu', 8);
     assert.deepEqual(cpu.map((p) => p.name), ['Node.js', 'Google Chrome', 'Microsoft Teams'], 'percent of the whole PC, busiest first, at most 3');
     assert.equal(cpu[0].cpu, 50, '(300 + 100) / 8 cores');
-    assert.equal(cpu[0].keep, 'the kiosk', 'listed, so the page can say to leave it running');
+    // with no process ids to compare, the name alone does not make Node.js the kiosk
+    assert.equal(cpu[0].keep, undefined, 'no pids known, so no claim that it is the kiosk');
     assert.equal(cpu[1].cpu, 40);
     assert.equal(cpu[1].keep, undefined);
     const memory = processes.summarise(rows, 'memory', 8);

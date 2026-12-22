@@ -47,9 +47,11 @@ const CHANGES_REOPENED = 'This incident opened again later. Part 1 stops at the 
     'use the Audit Logs page and the server log for that time.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. ' +
     'The History on the Operating Hours page says when the kiosk stopped and started, and why.';
-// the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js gives them
+// the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js
+// gives them. Only "Node.js (the kiosk)" was matched by process id; a list saved before that check says plain "Node.js"
 const SAVED = (by) => `Look first at the line "Busiest programmes ${by} when it opened" above the findings, when this incident file has it: ` +
-    'it names the programs that were busiest at that moment, and Node.js in it is the kiosk.';
+    'it names the programs that were busiest at that moment, where "Node.js (the kiosk)" means the kiosk\'s own servers, matched by their process ids, ' +
+    'and any other Node.js entry may or may not be the kiosk, because other programs can run on Node.js too.';
 const TASK_CPU = 'Then open Task Manager on the server PC and sort by CPU, which shows what uses the CPU now and may differ from the time of the incident.';
 const TASK_MEMORY = 'Then open Task Manager on the server PC and sort by Memory, which shows what holds the memory now and may differ from the time of the incident.';
 // the adviser box in the incident's panel on the Maintenance page: its two names and its two buttons, with AI off and with AI on

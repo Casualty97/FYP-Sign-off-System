@@ -304,9 +304,14 @@ test('the saved line of the busiest programmes is named the way the incident fil
     assert.equal(page.includes('body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra)'), true);
     // processes.js names the kiosk's own programmes like this in that line
     const names = sourceOf('backend/features/aiops/processes.js');
-    for (const part of ["node: 'the kiosk'", "node: 'Node.js'", "mysqld: 'MySQL'", "ollama: 'Ollama'", "ollama: 'the local AI'"]) assert.equal(names.includes(part), true, part);
+    for (const part of ["NODE_KIOSK = 'Node.js (the kiosk)'", "NODE_OTHER = 'Node.js (not identified as the kiosk)'", "node: 'Node.js'", "mysqld: 'MySQL'", "ollama: 'Ollama'", "ollama: 'the local AI'"]) assert.equal(names.includes(part), true, part);
+    // a name alone never makes Node.js the kiosk: only a process id match does
+    assert.equal(names.includes("node: 'the kiosk'"), false);
     const firm = stepFor(guidanceFor(found('cpu')), 'cpuShare');
-    assert.match(firm, /so other programs on the server PC used the rest\. That can be the kiosk's own database \(MySQL\) or the local AI \(Ollama\), or a program that is not part of the kiosk, such as Windows Update, a virus scan or a browser left open\. Look first at the line "Busiest programmes by CPU when it opened" above the findings, when this incident file has it: it names the programs that were busiest at that moment, and Node\.js in it is the kiosk\. Then open Task Manager/);
+    assert.match(firm, /so other programs on the server PC used the rest\. That can be the kiosk's own database \(MySQL\) or the local AI \(Ollama\), or a program that is not part of the kiosk, such as Windows Update, a virus scan or a browser left open\. Look first at the line "Busiest programmes by CPU when it opened" above the findings, when this incident file has it: it names the programs that were busiest at that moment, where "Node\.js \(the kiosk\)" means the kiosk's own servers, matched by their process ids, and any other Node\.js entry may or may not be the kiosk, because other programs can run on Node\.js too\. Then open Task Manager/);
+    for (const out of [guidanceFor(found('cpu')), guidanceFor(found('memory'))]) {
+        for (const text of ownText(out)) assert.doesNotMatch(text, /Node\.js in it is the kiosk/, text);
+    }
     // the possible "another program" line of a CPU or a memory incident names them too
     for (const out of [guidanceFor(found('memory')), guidanceFor(found('cpu', { cpuShare: 'not seen in the readings kept' }))]) {
         assert.match(out.possible[0].text, /, the database program \(MySQL\) or the local AI \(Ollama\)\. /, out.possible[0].text);
