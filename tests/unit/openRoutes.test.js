@@ -87,6 +87,26 @@ for (const [route, folder, more] of [
     });
 }
 
+test('an error that no route handles is answered without folders of the server', async () => {
+    const plain = express();
+    require('../../backend/core/securityHeaders').apply(plain); // the first line of both servers
+    plain.post('/feedback/:id/retry-email', (req, res) => res.json({}));
+    plain.get('/fault', () => { throw new Error('ENOENT: no such file C:\\kiosk\\languages.json'); });
+    const own = http.createServer(plain);
+    await new Promise((resolve) => own.listen(0, '127.0.0.1', resolve));
+    try {
+        const at = `http://127.0.0.1:${own.address().port}`;
+        for (const [method, url, status] of [['POST', '/feedback/%ff/retry-email', 400], ['GET', '/fault', 500]]) {
+            const res = await fetch(at + url, { method });
+            const text = await res.text();
+            assert.equal(res.status, status, url);
+            assert.doesNotMatch(text, /node_modules|kiosk|\.js/, `${url} shows no file of the server`);
+        }
+    } finally {
+        await new Promise((resolve) => own.close(resolve));
+    }
+});
+
 // the four picture uploads of the admin page: route, field name, folder under assets
 const PICTURES = [
     ['/api/admin/parameters/background', 'background', 'backgrounds'],

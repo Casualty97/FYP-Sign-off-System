@@ -27,7 +27,7 @@
 //    GET /api/parameters              - Exposes retention text, pledge examples, tree settings and assets to frontend (DONE BY XY)
 //
 // 4. KIOSK PHOTO UPLOAD BODY LIMIT
-//    upload error middleware          - Returns JSON for oversized uploads instead of an HTML error page (DONE BY XY)
+//    upload error middleware          - Returns JSON for oversized uploads instead of an HTML error page (DONE BY XY), now in backend/core/bodyLimit.js
 //
 //=============================================================
 // FIND COMMAND
