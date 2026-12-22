@@ -340,7 +340,7 @@ function incidentFacts(incident) {
 // **bold**, [[Key]] and {busiest} in the steps written by the server (playbooks.js); the text is escaped first
 function incidentStepHtml(text, busiest) {
     let html = escapeHtmlSafe(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\[\[(.+?)\]\]/g, '<kbd>$1</kbd>');
-    if (busiest !== undefined) html = html.replace('{busiest}', busiest);
+    if (busiest !== undefined) html = html.replace('{busiest}', () => busiest); // a programme name may hold $&
     return html;
 }
 

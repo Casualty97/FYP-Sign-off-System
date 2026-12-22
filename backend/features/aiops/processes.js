@@ -8,6 +8,7 @@
 // <Jun Kai start>
 const { execFile } = require('child_process');
 const os = require('os');
+const serverReadings = require('./serverReadings');
 
 const CACHE_MS = 15 * 1000;
 const TIMEOUT_MS = 10 * 1000;
@@ -30,61 +31,59 @@ const HIDDEN = new Set([
 ]);
 const cache = { cpu: { at: 0, list: [] }, memory: { at: 0, list: [] } };
 
+// a programme can be called constructor.exe, so only the table's own names count
+const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
 const baseName = (name) => String(name || '').replace(/#\d+$/, '').replace(/\.exe$/i, '').trim();
 function friendly(name) {
     const base = baseName(name);
-    return FRIENDLY[base.toLowerCase()] || base;
+    return own(FRIENDLY, base.toLowerCase()) || base;
 }
 
-// How a Node.js row is named. The kiosk: its pid and start time match a kiosk server. Not identified: pids were read but
-// this one matched none. Plain Node.js: no pids to compare, so no claim either way.
+// How a Node.js row is named. The kiosk: its pid and start time match a kiosk server, or it started one. Not identified:
+// both kiosk servers were found in this list and this row is neither. Plain Node.js: a kiosk server was not found (no
+// reading in the last 90 s because it is stuck or just started, or its file cannot be read), so this row may be it.
 const NODE_KIOSK = 'Node.js (the kiosk)';
 const NODE_OTHER = 'Node.js (not identified as the kiosk)';
-// a reading's start time is rounded to the second and Windows gives the age in whole seconds, so allow 3 s
+// a reading's start time is rounded to the second and the age in the list is in whole seconds, so allow 3 s on top of
+// the time the list itself took
 const START_SLACK_MS = 3000;
 // a server's readings are 30 s apart, so 90 s is about three of them: one late or unsaved reading does not lose it
 const FRESH_MS = 90 * 1000;
 
-const sameStart = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= START_SLACK_MS;
+// The list gives an age, and the list takes time to read, so a process started somewhere from startFrom to startTo
+const startFits = (row, startMs) => startMs >= row.startFrom - START_SLACK_MS && startMs <= row.startTo + START_SLACK_MS;
 const isPid = (n) => Number.isInteger(n) && n > 0;
 
-// rows of node processes -> the pids that are the kiosk: a server whose pid and start match `kiosk` ([{ pid, startMs }]),
-// and the node process that started one of them (its parent pid, started no later than the child)
-function kioskPids(nodeRows, kiosk) {
-    const own = new Set();
-    for (const row of nodeRows) {
-        if (isPid(row.pid) && kiosk.some((k) => k.pid === row.pid && sameStart(k.startMs, row.startMs))) own.add(row);
-    }
-    for (const row of nodeRows) {
-        if (own.has(row) || !isPid(row.pid) || !Number.isFinite(row.startMs)) continue;
-        const child = [...own].find((c) => c.ppid === row.pid && row.startMs <= c.startMs + START_SLACK_MS);
-        if (child) own.add(row);
-    }
-    return own;
+// rows of node processes and the readings' processes per server ({ admin: [{ pid, startMs }], kiosk: [...] }) -> the
+// rows that are the kiosk (a server, or the node process that started one: its parent pid, started no later than it),
+// and whether both servers were found. Only a server's own parent counts, never the programme that started that one
+function kioskRows(nodeRows, kiosk) {
+    const matches = (server) => nodeRows.filter((row) => isPid(row.pid)
+        && (Array.isArray(kiosk[server]) ? kiosk[server] : []).some((k) => k.pid === row.pid && startFits(row, k.startMs)));
+    const found = serverReadings.SERVERS.map(matches);
+    const servers = found.flat();
+    const starters = nodeRows.filter((row) => isPid(row.pid) && servers.some((s) => s.ppid === row.pid && row.startFrom <= s.startFrom + START_SLACK_MS));
+    return { rows: new Set([...servers, ...starters]), both: found.every((list) => list.length > 0) };
 }
 
-// rows: [{ name, cpu (percent of one core), memoryBytes, pid?, ppid?, startMs? }] -> one entry per programme, cpu as a
-// percent of the whole PC, the busiest first, at most `limit`; MySQL and Ollama carry keep: what they are. kiosk is the
-// kiosk servers' [{ pid, startMs }], or null when they could not be read
+// rows: [{ name, cpu (percent of one core), memoryBytes, pid?, ppid?, startFrom?, startTo? }] -> one entry per programme,
+// cpu as a percent of the whole PC, the busiest first, at most `limit`; MySQL and Ollama carry keep: what they are.
+// kiosk is what kioskFromReadings gives, or null when no reading could be used
 function summarise(rows, by = 'cpu', cores = (os.cpus() || []).length || 1, limit = 3, kiosk = null) {
     const groups = new Map();
     const list = (Array.isArray(rows) ? rows : []).filter((row) => row && typeof row === 'object');
     const nodeRows = list.filter((row) => baseName(row.name).toLowerCase() === 'node');
-    const known = Array.isArray(kiosk) && kiosk.length > 0;
-    const own = known ? kioskPids(nodeRows, kiosk) : new Set();
+    const mine = kioskRows(nodeRows, kiosk || {});
     for (const row of list) {
         const base = baseName(row.name);
         if (!base || HIDDEN.has(base.toLowerCase())) continue;
-        let keep = KEEP[base.toLowerCase()];
-        let name = friendly(base);
-        let mine = false;
-        if (nodeRows.includes(row) && known && isPid(row.pid)) {
-            mine = own.has(row);
-            name = mine ? NODE_KIOSK : NODE_OTHER;
-            keep = mine ? 'the kiosk' : undefined;
-        }
-        const group = keep || nodeRows.includes(row) ? name.toLowerCase() : base.toLowerCase(); // ollama and its runner are one programme
-        const entry = groups.get(group) || { name, cpu: 0, memoryMb: 0, ...(keep ? { keep } : {}), ...(mine ? { kiosk: true } : {}) };
+        const isNode = nodeRows.includes(row);
+        const isKiosk = mine.rows.has(row);
+        const keep = isKiosk ? 'the kiosk' : own(KEEP, base.toLowerCase());
+        const name = isKiosk ? NODE_KIOSK : isNode && mine.both && isPid(row.pid) ? NODE_OTHER : friendly(base);
+        // Ollama and its runner are one programme; the prefix keeps another programme with the same name apart
+        const group = isNode || keep ? `own:${name}` : `other:${base.toLowerCase()}`;
+        const entry = groups.get(group) || { name, cpu: 0, memoryMb: 0, ...(keep ? { keep } : {}), ...(isKiosk ? { kiosk: true } : {}) };
         entry.cpu += Math.max(0, Number(row.cpu) || 0) / Math.max(1, cores);
         entry.memoryMb += Math.max(0, Number(row.memoryBytes) || 0) / (1024 * 1024);
         groups.set(group, entry);
@@ -97,29 +96,30 @@ function summarise(rows, by = 'cpu', cores = (os.cpus() || []).length || 1, limi
         .map((e) => ({ name: e.name, cpu: Math.round(e.cpu), memoryMb: Math.round(e.memoryMb), ...(e.keep ? { keep: e.keep } : {}), ...(e.kiosk ? { kiosk: true } : {}) }));
 }
 
-// the time of the second read is taken inside PowerShell, so a process's start is that time less its age
+// the clock is read before and after the second read: an age in it was true somewhere in between
 const WINDOWS_SCRIPT = "$null = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process; Start-Sleep -Milliseconds 900; "
+    + '$from = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); '
     + '$rows = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Select-Object Name, IDProcess, CreatingProcessID, ElapsedTime, PercentProcessorTime, WorkingSetPrivate); '
-    + '[pscustomobject]@{ at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); rows = $rows } | ConvertTo-Json -Compress -Depth 3';
+    + '[pscustomobject]@{ from = $from; to = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); rows = $rows } | ConvertTo-Json -Compress -Depth 3';
 
 const numberOr = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+
+// an age in seconds read between two moments -> when that process started; NaN fits nothing, so it is never matched
+const startOf = (from, to, age) => (from <= to && age >= 0 ? { startFrom: from - age * 1000, startTo: to - age * 1000 } : { startFrom: NaN, startTo: NaN });
 
 // the PowerShell answer -> rows; one process comes back as an object, not a list
 function parseWindows(stdout) {
     try {
         const parsed = JSON.parse(String(stdout || '').trim() || '{}');
-        const at = numberOr(parsed && parsed.at);
+        const [from, to] = [numberOr(parsed && parsed.from), numberOr(parsed && parsed.to)];
         let list = parsed && parsed.rows;
         if (list && !Array.isArray(list) && Array.isArray(list.value)) list = list.value;
         list = Array.isArray(list) ? list : list && typeof list === 'object' ? [list] : [];
-        return list.filter((p) => p && typeof p === 'object').map((p) => {
-            const age = numberOr(p.ElapsedTime);
-            return {
-                name: p.Name, pid: numberOr(p.IDProcess), ppid: numberOr(p.CreatingProcessID),
-                startMs: Number.isFinite(at) && Number.isFinite(age) && age >= 0 ? at - age * 1000 : NaN,
-                cpu: p.PercentProcessorTime, memoryBytes: p.WorkingSetPrivate
-            };
-        });
+        return list.filter((p) => p && typeof p === 'object').map((p) => ({
+            name: p.Name, pid: numberOr(p.IDProcess), ppid: numberOr(p.CreatingProcessID),
+            ...startOf(from, to, numberOr(p.ElapsedTime)),
+            cpu: p.PercentProcessorTime, memoryBytes: p.WorkingSetPrivate
+        }));
     } catch {
         return [];
     }
@@ -134,36 +134,39 @@ function readWindows() {
 }
 
 // ps gives each process's average since it started (percent of one core, like the Windows counter), close enough for
-// "what is busy". etimes is the age in seconds, so the start is the time of the answer less the age
-function parsePs(stdout, at) {
+// "what is busy". etimes is the age in seconds; from and to are the clock before and after ps ran
+function parsePs(stdout, from, to) {
     return String(stdout || '').split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
-        .map((m) => ({ name: m[6], pid: Number(m[1]), ppid: Number(m[2]), startMs: at - Number(m[3]) * 1000, cpu: Number(m[4]), memoryBytes: Number(m[5]) * 1024 }));
+        .map((m) => ({ name: m[6], pid: Number(m[1]), ppid: Number(m[2]), ...startOf(from, to, Number(m[3])), cpu: Number(m[4]), memoryBytes: Number(m[5]) * 1024 }));
 }
 
 function readPs() {
     return new Promise((resolve) => {
+        const from = Date.now();
         execFile('ps', ['-eo', 'pid=,ppid=,etimes=,pcpu=,rss=,comm='], { timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-            resolve(error ? [] : parsePs(stdout, Date.now()));
+            resolve(error ? [] : parsePs(stdout, from, Date.now()));
         });
     });
 }
 
 // The kiosk servers' own pids and start times, from their readings of the last FRESH_MS only: an older reading may
-// belong to a server that has stopped since, and its pid may now be another program's. Null when a server's readings
-// cannot be read or none are recent, so nothing is claimed either way.
-async function kioskFromReadings({ read = (from, to) => require('./serverReadings').readWindow(from, to), now = Date.now() } = {}) {
+// belong to a server that has stopped since, and its pid may now be another program's. One list per server; a server
+// with no usable reading, or whose file cannot be read, has an empty one. Null when nothing at all could be used
+async function kioskFromReadings({ read = (from, to) => serverReadings.readWindow(from, to), now = Date.now() } = {}) {
     try {
         const out = await read(now - FRESH_MS, now);
-        const servers = Object.values(out || {});
-        if (servers.length === 0 || servers.some((lines) => !Array.isArray(lines))) return null;
-        const seen = new Map();
-        for (const line of servers.flat()) {
-            const at = Date.parse(line && line.at);
-            const startMs = Date.parse(line && line.started);
-            if (!isPid(line && line.pid) || !Number.isFinite(startMs) || !(at >= now - FRESH_MS && at <= now)) continue;
-            seen.set(`${line.pid}@${startMs}`, { pid: line.pid, startMs });
+        const kiosk = {};
+        for (const server of serverReadings.SERVERS) {
+            const seen = new Map();
+            for (const line of Array.isArray(out[server]) ? out[server] : []) {
+                const at = Date.parse(line && line.at);
+                const startMs = Date.parse(line && line.started);
+                if (!isPid(line && line.pid) || !Number.isFinite(startMs) || !(at >= now - FRESH_MS && at <= now)) continue;
+                seen.set(`${line.pid}@${startMs}`, { pid: line.pid, startMs });
+            }
+            kiosk[server] = [...seen.values()];
         }
-        return seen.size > 0 ? [...seen.values()] : null;
+        return Object.values(kiosk).some((list) => list.length > 0) ? kiosk : null;
     } catch {
         return null;
     }
@@ -173,10 +176,11 @@ async function kioskFromReadings({ read = (from, to) => require('./serverReading
 async function top(by = 'cpu', { reader, kiosk } = {}) {
     const kind = by === 'memory' ? 'memory' : 'cpu';
     const cached = cache[kind];
-    if (!reader && Date.now() - cached.at < CACHE_MS) return cached.list;
+    const age = Date.now() - cached.at; // negative after the clock was set back: read again
+    if (!reader && age >= 0 && age < CACHE_MS) return cached.list;
     const rows = await (reader ? reader() : process.platform === 'win32' ? readWindows() : readPs());
-    const own = kiosk ? await kiosk() : reader ? null : await kioskFromReadings();
-    const list = summarise(rows, kind, undefined, undefined, own);
+    const servers = kiosk ? await kiosk() : reader ? null : await kioskFromReadings();
+    const list = summarise(rows, kind, undefined, undefined, servers);
     if (!reader) Object.assign(cache[kind], { at: Date.now(), list });
     return list;
 }
