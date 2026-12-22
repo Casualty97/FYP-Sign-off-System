@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const processes = require('../../backend/features/aiops/processes');
 const incidents = require('../../backend/features/aiops/incidents');
+const serverReadings = require('../../backend/features/aiops/serverReadings');
 
 const AT = new Date('2026-12-14T03:00:00Z');
 const reading = (detector, subject) => ({ detector, kind: 'x', subject });
@@ -133,7 +134,8 @@ test('a reused pid is not the kiosk: the pid matches but the start time does not
 
 test('the kiosk pids come only from recent, readable server readings', async () => {
     const now = T0 + 600000;
-    const line = (atMs, pid, started) => ({ at: new Date(atMs).toISOString(), pid, started: new Date(started).toISOString() });
+    // built by the readings writer itself, so a renamed field there breaks this test instead of every live match
+    const line = (atMs, pid, started) => serverReadings.lineOf({ now: atMs, pid, started: new Date(started).toISOString() });
     const read = (out) => async (from, to) => { assert.equal(to - from, processes.FRESH_MS); return out; };
     const fresh = await processes.kioskFromReadings({ now, read: read({ admin: [line(now - 20000, 72032, ADMIN.startMs), line(now - 50000, 72032, ADMIN.startMs)], kiosk: [line(now - 10000, 164612, KIOSK.startMs)] }) });
     assert.deepEqual(fresh, [ADMIN, KIOSK], 'one entry per pid and start');

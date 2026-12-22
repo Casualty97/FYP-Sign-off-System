@@ -12,7 +12,8 @@ const TIMEOUT_MS = 10 * 1000;
 const KEEP_MS = 60 * 60 * 1000;
 const RETRY_MS = 5 * 60 * 1000;
 const MAX_NAMES = 10;
-const SCRIPT = 'ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Service | '
+// Stop makes a failed service query end with an error; without it PowerShell prints [] and the failure reads as "none"
+const SCRIPT = "$ErrorActionPreference = 'Stop'; ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Service | "
     + "Where-Object { $_.PathName -like '*mysqld*' } | ForEach-Object { $_.Name })";
 const UNKNOWN = { kind: 'unknown' };
 const state = { answer: UNKNOWN, at: 0, running: false };
@@ -27,10 +28,11 @@ function pick(names) {
     return names.length === 0 ? { kind: 'none' } : { kind: 'several', names };
 }
 
-// the PowerShell answer -> a list of names, or null when it cannot be trusted
+// the PowerShell answer -> a list of names, or null when it cannot be trusted. The script always prints a list, [] when
+// nothing matched, so no output at all means the lookup did not run as written
 function parse(stdout) {
     const text = String(stdout || '').trim();
-    if (!text) return [];
+    if (!text) return null;
     try {
         const parsed = JSON.parse(text);
         const list = Array.isArray(parsed) ? parsed : [parsed];
@@ -59,10 +61,8 @@ function lookup({ exec = runPowerShell, platform = process.platform } = {}) {
 }
 
 // only the two kiosk servers look the name up for real; tests and scripts that load this file get the fallback text
-const isServer = () => {
-    const main = require.main && require.main.filename;
-    return typeof main === 'string' && /[\\/]backend[\\/](server|kioskServer)\.js$/.test(main);
-};
+const isServer = (main = require.main && require.main.filename) => typeof main === 'string'
+    && /[\\/]backend[\\/](server|kioskServer)\.js$/.test(main);
 
 function current({ now = Date.now(), live = isServer(), exec } = {}) {
     const due = now - state.at >= (state.answer.kind === 'unknown' ? RETRY_MS : KEEP_MS);
@@ -102,5 +102,5 @@ function hint(answer = current()) {
     return `Check that the MySQL service is running: ${INSTALLED} (installed kiosk) or MySQL84 (development PC)`;
 }
 
-module.exports = { current, lookup, parse, pick, findStep, restartStep, hint, INSTALLED, SCRIPT, _state: state };
+module.exports = { current, lookup, parse, pick, findStep, restartStep, hint, isServer, INSTALLED, SCRIPT, _state: state };
 // <Jun Kai end>

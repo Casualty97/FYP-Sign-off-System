@@ -20,7 +20,8 @@ test('the lookup names one service, prefers RPXKioskMySQL among several, and say
     assert.deepEqual(await answerOf('"MySQL84"'), { kind: 'one', name: 'MySQL84' }, 'a single name may come back without a list');
     assert.deepEqual(await answerOf('["MySQL84","RPXKioskMySQL"]'), { kind: 'one', name: 'RPXKioskMySQL' });
     assert.deepEqual(await answerOf('[]'), { kind: 'none' });
-    assert.deepEqual(await answerOf(''), { kind: 'none' }, 'no output and no error: nothing matched');
+    assert.deepEqual(await answerOf(''), { kind: 'unknown' }, 'the script always prints a list, so no output is not "none"');
+    assert.match(mysqlService.SCRIPT, /^\$ErrorActionPreference = 'Stop'; /, 'a failed service query must end in an error, not print []');
     assert.deepEqual(await answerOf('["MySQL80","MySQL84"]'), { kind: 'several', names: ['MySQL80', 'MySQL84'] });
     assert.deepEqual(await answerOf('["MySQL84","MySQL84"]'), { kind: 'one', name: 'MySQL84' }, 'the same name twice is one service');
 });
@@ -53,6 +54,15 @@ test('current() answers at once, looks up in the background only in a kiosk serv
     assert.deepEqual(mysqlService.current({ live: true, exec }), { kind: 'one', name: 'RPXKioskMySQL' });
     assert.equal(calls, 1, 'a found name is kept');
     Object.assign(state, { answer: { kind: 'unknown' }, at: 0, running: false });
+});
+
+test('only the admin server and the kiosk server count as a kiosk server', () => {
+    for (const main of ['C:\\Kiosk\\app\\backend\\server.js', 'C:\\Kiosk\\app\\backend\\kioskServer.js', '/srv/kiosk/backend/server.js', '/srv/kiosk/backend/kioskServer.js']) {
+        assert.equal(mysqlService.isServer(main), true, main);
+    }
+    for (const main of ['C:\\Kiosk\\app\\startAll.js', 'C:\\Kiosk\\app\\tests\\unit\\mysqlService.test.js', '/srv/kiosk/xbackend/server.js', '/srv/kiosk/backend/server.js.bak', undefined]) {
+        assert.equal(mysqlService.isServer(main), false, String(main));
+    }
 });
 
 test('the database steps and the System Health hint name the service from the lookup', async () => {
