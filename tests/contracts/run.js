@@ -335,37 +335,10 @@ check('snapshot: the route table matches tests/contracts/routes.snapshot.txt', (
 // <Jun Kai start>
 // ---------------------------------------------------------------- 12. admin routes ask for a sign-in
 // 36 routes of the old admin router answered without a sign-in until 19 Nov 2026, and so did the admin routes of the
-// pledgeboard router. The check has to be the first thing after the path, so that nothing (a file upload, for one)
+// pledgeboard router. The sign-in has to be the first thing after the path, so that nothing (a file upload, for one)
 // runs before it.
-const SIGN_IN_FILES = [
-  {
-    file: 'backend/features/admin/routes.js',
-    needs: () => true,
-    open: new Map([
-      ['POST /login', 'the sign-in itself'],
-      ['POST /logout-audit', 'has to work after the session ended, to end "keep me signed in" on that browser'],
-    ]),
-  },
-  // the same router is on the kiosk server too, where nobody signs in: its /admin routes are for the admin page only
-  { file: 'backend/features/pledgeboard/routes.js', needs: (route) => route.startsWith('/admin/'), open: new Map() },
-];
-check('sign-in: every admin route in backend/features/admin/routes.js and pledgeboard/routes.js starts with auth.requireAuth or auth.requireAdmin', () => {
-  const problems = [];
-  for (const { file, needs, open } of SIGN_IN_FILES) {
-    const text = read(file);
-    const seen = new Set();
-    for (const m of text.matchAll(/^router\.(get|post|put|delete|patch|all)\(\s*(['"`])([^'"`]+)\2\s*,\s*([\w.]*)/gm)) {
-      const name = `${m[1].toUpperCase()} ${m[3]}`;
-      seen.add(name);
-      if (!needs(m[3])) continue;
-      const guarded = m[4] === 'auth.requireAuth' || m[4] === 'auth.requireAdmin';
-      if (open.has(name)) { if (guarded) problems.push(`${file}:${lineOf(text, m.index)} ${name} has a sign-in check now: take it off the open list in tests/contracts/run.js`); continue; }
-      if (!guarded) problems.push(`${file}:${lineOf(text, m.index)} ${name} answers without a sign-in: put auth.requireAuth (any admin role) or auth.requireAuth, auth.requireAdmin (system admin) right after the path`);
-    }
-    const all = [...text.matchAll(/^router\.(get|post|put|delete|patch|all)\(/gm)].length;
-    if (all !== seen.size) problems.push(`${file}: ${all} routes but ${seen.size} could be read by this check (a route written in a new shape, or the same route twice)`);
-    for (const name of open.keys()) if (!seen.has(name)) problems.push(`${file}: ${name} is on the open list in tests/contracts/run.js but is not a route any more`);
-  }
+check('sign-in: every admin route asks for a sign-in before anything else', () => {
+  const problems = require('./signInCheck')({ read, files: BACKEND_JS });
   return problems;
 });
 
@@ -391,7 +364,7 @@ for (const c of checks) {
   try { problems = c.fn(); } catch (e) { problems = [`check crashed: ${e.message}`]; }
   const ok = problems.length === 0;
   if (!ok) failed++;
-  summary.push(`${ok ? 'PASS' : 'FAIL'}  ${c.name}${ok ? '' : ` (${problems.length})`}`);
+  summary.push(`${ok ? 'PASS' : 'FAIL'}  ${c.name}${ok ? '' : ` (${problems.length})`}${problems.note ? `: ${problems.note}` : ''}`);
   if (!ok) for (const p of problems) summary.push(`        ${p}`);
 }
 summary.push(`\n${checks.length - failed}/${checks.length} contract checks passed; ${ROUTES.length} routes in the table`);

@@ -41,6 +41,7 @@ const app = express();
 app.use(express.json({ limit: '50mb' }));
 app.use((req, res, next) => { req.session = { user: req.get('x-admin') ? { id: 1, username: 'staff', role: 'system_admin' } : undefined }; next(); });
 app.use('/api/feedback', require('../../backend/features/feedback/routes'));
+app.use('/api/admin/data-export', require('../../backend/features/archive/exportRoutes'));
 app.use('/api/admin', require('../../backend/features/admin/routes'));
 const server = http.createServer(app);
 let base;
@@ -104,6 +105,20 @@ test('an error that no route handles is answered without folders of the server',
         }
     } finally {
         await new Promise((resolve) => own.close(resolve));
+    }
+});
+
+// these routes use a guard of their own instead of auth.requireAdmin
+test('the exports of the visitor data ask for a sign-in and for the unlock', async () => {
+    const file = path.join(paths.BACKEND, 'features', 'archive', 'exportRoutes.js');
+    const own = [...fs.readFileSync(file, 'utf8').matchAll(/^router\.get\('([^']+)', requireDataExportUnlocked,/gm)].map((m) => m[1]);
+    assert.ok(own.length >= 9, `${own.length} routes`);
+    for (const route of own) {
+        for (const [headers, why] of [[{}, /^Authentication required/], [{ 'x-admin': '1' }, /unlock again/]]) {
+            const res = await fetch(`${base}/api/admin/data-export${route}`, { headers });
+            assert.equal(res.status, 401, route);
+            assert.match((await res.json()).error, why, route);
+        }
     }
 });
 
