@@ -5985,6 +5985,7 @@ router.post('/vips', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
         }
 
         console.debug(`✅ VIP added with ID: ${this.lastID}`);
+        logAudit('ADD_VIP', req.session.user.username, 'vip', this.lastID, req); // <Jun Kai/> the number of the VIP, never the name
 
         return res.json({
             success: true,
@@ -6022,6 +6023,7 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
         }
 
         console.debug(`✅ VIP deleted: ${forLog(name)}`); // <Jun Kai/>
+        logAudit('DELETE_VIP', req.session.user.username, 'vip', null, req); // <Jun Kai/> without the name, so it does not outlive the VIP
         return res.json({
             success: true,
             message: 'VIP deleted successfully',
@@ -7551,15 +7553,19 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     const missing = need.filter((f) => !merged[merged.provider] || String(merged[merged.provider][f] ?? '').trim() === '');
     if (missing.length) return res.status(400).json({ success: false, error: `Missing ${merged.provider} settings: ${missing.join(', ')}` });
     emailConfigStore.saveEmailConfig(merged);
+    // <Jun Kai/> who changed the mail account and when, never the account itself
+    const logChange = () => logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req);
     if (emailService.reloadEmailService) {
       try {
         await emailService.reloadEmailService(); // no restart
       } catch (reloadErr) {
-        emailConfigStore.saveEmailConfig(existing); // keep the settings that worked
+        // <Jun Kai/> when the old settings cannot be put back, the new ones stay, so that is a change too
+        try { emailConfigStore.saveEmailConfig(existing); } catch (err) { logChange(); throw err; } // keep the settings that worked
         await emailService.reloadEmailService().catch(() => {});
         return res.status(400).json({ success: false, error: `Not saved, the mail service rejected these settings: ${reloadErr.message}` });
       }
     }
+    logChange(); // <Jun Kai/>
     res.json({ success: true, message: 'Email config saved and reloaded.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
