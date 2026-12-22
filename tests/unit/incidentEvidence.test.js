@@ -1079,6 +1079,28 @@ async function three(w) {
     return ids;
 }
 
+test('every file is written to the disk before it takes the place of the old one, so a power cut never leaves an empty copy', async (t) => {
+    const w = world(t);
+    const steps = {};
+    const step = (file, what) => { const name = path.basename(String(file)); (steps[name] = steps[name] || []).push(what); };
+    // each file opened for writing gets a handle that notes what is done with it, then its rename is noted
+    const watched = (real, file, flags, ...rest) => real(file, flags, ...rest).then((handle) => (flags !== 'w' ? handle : new Proxy(handle, {
+        get(target, key) {
+            const value = target[key];
+            if (typeof value !== 'function') return value;
+            return ['writeFile', 'sync', 'close'].includes(key) ? (...args) => { step(file, key); return value.apply(target, args); } : value.bind(target);
+        }
+    })));
+    await withFs('open', watched, () => withFs('rename', (real, from, to) => { step(from, 'rename'); return real(from, to); }, async () => {
+        await three(w);
+        assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1 })).removed, 2);
+    }));
+    const names = Object.keys(steps);
+    assert.equal(names.filter((name) => /^\.\d+-\d+\.json\..+\.tmp$/.test(name)).length, 3, names.join(' '));
+    assert.equal(names.filter((name) => /^\.evicted\.json\..+\.tmp$/.test(name)).length, 1, names.join(' '));
+    for (const name of names) assert.deepEqual(steps[name], ['writeFile', 'sync', 'close', 'rename'], name);
+});
+
 test('too many copies: the oldest are removed first and every removal is noted', async (t) => {
     const w = world(t);
     const [a, b, c] = await three(w);
