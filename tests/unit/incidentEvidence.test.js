@@ -102,6 +102,9 @@ async function withFs(name, fake, fn) {
     }
 }
 
+// a copy and the list of removed copies are read through open(file, 'r'): the fake sees only those, never a temp file
+const withRead = (fake, fn) => withFs('open', (real, file, flags, ...rest) => (flags === 'r' ? fake(real, file, flags, ...rest) : real(file, flags, ...rest)), fn);
+
 const failWith = (code) => Object.assign(new Error(`${code}: made up for the test`), { code });
 
 test('a copy is partial while the range it reads is not over, and final one reading step and 5 s after it', async (t) => {
@@ -355,9 +358,11 @@ test('a full disk while the temp file is written leaves the old copy', async (t)
     const id = await open(w.store);
     assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
     const text = w.text(id);
-    await withFs('open', () => { throw failWith('ENOSPC'); }, async () => {
+    // only the temp file is opened for writing: the saved copy is opened to be read and must still be readable
+    await withFs('open', (real, file, flags) => { if (flags === 'w') throw failWith('ENOSPC'); return real(file, flags); }, async () => {
         assert.equal((await w.sweep(OVER)).later, 1);
     });
+    assert.deepEqual(said, ['[incident evidence] a copy could not be saved: ENOSPC: made up for the test. The next sweep tries again.']);
     assert.equal(w.text(id), text);
     assert.deepEqual(w.names(), [`${id}-${O}.json`]);
 });
@@ -1013,7 +1018,7 @@ test('nothing is removed when its removal cannot be noted', async (t) => {
     assert.equal((await w2.sweep(O + 4 * HOUR, { maxFiles: 2 })).removed, 1);
     const list = fs.readFileSync(path.join(w2.dir, 'evicted.json'), 'utf8');
     const names = w2.names();
-    await withFs('readFile', (real, file, ...rest) => { if (path.basename(String(file)) === 'evicted.json') throw failWith('EACCES'); return real(file, ...rest); }, async () => {
+    await withRead((real, file, ...rest) => { if (path.basename(String(file)) === 'evicted.json') throw failWith('EACCES'); return real(file, ...rest); }, async () => {
         assert.equal(await evidence.readEvicted(w2.dir), null);
         assert.equal((await w2.sweep(O + 4 * HOUR + 2 * MIN, { maxFiles: 1 })).removed, 0);
     });
@@ -1191,7 +1196,7 @@ test('a missing or empty folder has no saved copies, and a folder that cannot be
     // with nothing given it lists the usual folder. Both file calls are replaced here, so the real folder is never read
     const asked = [];
     const usual = await withFs('readdir', (real, dir) => { asked.push(dir); throw failWith('ENOENT'); },
-        () => withFs('readFile', () => { throw failWith('ENOENT'); }, async () => [await evidence.listSaved(), await evidence.listSaved(null)]));
+        () => withRead(() => { throw failWith('ENOENT'); }, async () => [await evidence.listSaved(), await evidence.listSaved(null)]));
     assert.deepEqual(asked, [evidence.DIR, evidence.DIR]);
     assert.deepEqual(usual, [NO_COPIES, NO_COPIES]);
 });
@@ -1223,7 +1228,7 @@ test('more copies than the list reads: the newest are read, the older ones are c
     const folder = holds(w2.dir);
     for (const [limit, most] of [[undefined, 20], [0, 20], [-3, 20], [2.5, 20], ['30', 20], [null, 20], [NaN, 20], [30, 30], [50, 50], [51, 50], [1000, 50], [Infinity, 20]]) {
         let reads = 0;
-        const got = await withFs('readFile', (real, file, ...rest) => { if (/^\d+-\d+\.json$/.test(path.basename(String(file)))) reads += 1; return real(file, ...rest); },
+        const got = await withRead((real, file, ...rest) => { if (/^\d+-\d+\.json$/.test(path.basename(String(file)))) reads += 1; return real(file, ...rest); },
             () => evidence.listSaved({ dir: w2.dir, limit }));
         assert.deepEqual([got.shown.length, got.total, got.more, got.unreadable, reads], [most, 70, 70 - most, 0, most], String(limit));
         assert.equal(got.shown[0].episodeStart, iso(O + 69 * MIN));
@@ -1253,11 +1258,11 @@ test('a copy that cannot be read is counted in the list, never dropped, and the 
     assert.equal(said.length, 0);
 
     // a copy removed between the listing and the read is no longer one of the copies, and is not called unreadable
-    const gone = await withFs('readFile', (real, file, ...rest) => { if (path.basename(String(file)) === `${c}-${O + 2 * HOUR}.json`) throw failWith('ENOENT'); return real(file, ...rest); },
+    const gone = await withRead((real, file, ...rest) => { if (path.basename(String(file)) === `${c}-${O + 2 * HOUR}.json`) throw failWith('ENOENT'); return real(file, ...rest); },
         () => evidence.listSaved({ dir: w.dir }));
     assert.deepEqual([gone.total, gone.shown.map((item) => item.incidentId), gone.more, gone.unreadable], [4, [a], 0, 3]);
     // every copy held by another program: all of them are counted, none is shown, and the removal list is not known
-    const held = await withFs('readFile', () => { throw failWith('EACCES'); }, () => evidence.listSaved({ dir: w.dir }));
+    const held = await withRead(() => { throw failWith('EACCES'); }, () => evidence.listSaved({ dir: w.dir }));
     assert.deepEqual(held, { ...NO_COPIES, total: 5, unreadable: 5, evicted: null });
 });
 
@@ -1438,7 +1443,7 @@ const LATE = [
         name: 'the saved copy',
         mark: 'the copy would be remembered as closed',
         async set(w) { w.both(series()); await open(w.store); await w.sweep(OVER); evidence.reset(); return { now: OVER + 2 * MIN }; },
-        fs: ['readFile', A_COPY, 'wait']
+        fs: ['open', (file, flags) => flags === 'r' && A_COPY(file), 'wait']
     },
     {
         name: 'the readings',
@@ -1593,5 +1598,119 @@ test('events that are no list for one incident do not stop the copies of the oth
         assert.equal(out.ok, true, JSON.stringify(answer));
         assert.equal(w.names().includes(`${second}-${O + MIN}.json`), true, JSON.stringify(answer));
     }
+});
+
+const CAP = evidence.MAX_RECORD_BYTES;
+// a file of the given size made without writing its bytes
+function hollow(file, bytes) {
+    const fd = fs.openSync(file, 'w');
+    fs.ftruncateSync(fd, bytes);
+    fs.closeSync(fd);
+}
+
+// runs fn and gives the names of the files this module read bytes from
+async function readsIn(fn) {
+    const read = [];
+    await withRead(async (real, file, ...rest) => {
+        const handle = await real(file, ...rest);
+        const bytes = handle.read.bind(handle);
+        handle.read = (...args) => { read.push(path.basename(String(file))); return bytes(...args); };
+        return handle;
+    }, fn);
+    return read;
+}
+
+test('a file larger than a copy can be is never read, also under the name of the newest copy, and is removed first', async (t) => {
+    const w = world(t);
+    const [a, b, c] = await three(w);
+    const newest = `${c}-${O + 2 * HOUR}.json`;
+    hollow(path.join(w.dir, newest), 300 * 1024 * 1024);
+    evidence.reset();
+    said.length = 0;
+    const row = await w.store.get(c);
+    let list, file, one;
+    const read = await readsIn(async () => {
+        list = await evidence.listSaved({ dir: w.dir });
+        file = await evidence.forIncident(row, w.dir);
+        one = await evidence.readRecord(w.dir, c, O + 2 * HOUR);
+    });
+    // the two real copies were read, the large file never was
+    assert.deepEqual([...new Set(read)].sort(), [`${a}-${O}.json`, `${b}-${O + HOUR}.json`].sort());
+    assert.deepEqual([list.total, list.shown.map((item) => item.incidentId), list.unreadable], [3, [b, a], 1]);
+    assert.deepEqual(file.episodes, [{ episodeStart: iso(O + 2 * HOUR), unreadable: true }]);
+    assert.deepEqual(one, { unreadable: true });
+
+    // the sweep does not read it either. It removes that file and no real copy, with the real limits
+    const now = O + 2 * HOUR + 30 * MIN;
+    let out;
+    const swept = await readsIn(async () => { out = await w.sweep(now); });
+    assert.equal(swept.includes(newest), false);
+    assert.deepEqual(out, { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+    assert.deepEqual(w.names(), [`${a}-${O}.json`, `${b}-${O + HOUR}.json`, 'evicted.json']);
+    assert.deepEqual(told, []);
+    assert.deepEqual(said.filter((line) => line.includes('too large')),
+        [`[incident evidence] a file with the name of a saved copy is too large to be one and is removed: ${newest}. The next sweep tries again.`]);
+    const noted = (await evidence.readEvicted(w.dir)).entries;
+    assert.deepEqual(noted.map((e) => [e.incidentId, e.episodeStart, e.at, e.why]), [[c, iso(O + 2 * HOUR), iso(now), 'size']]);
+    // the list does not count it as a removed copy, and the incident file says why the file is gone
+    assert.deepEqual((await evidence.listSaved({ dir: w.dir })).evicted, { removed: 0, complete: true });
+    assert.deepEqual((await evidence.forIncident(row, w.dir)).removed.map((r) => [r.episodeStart, r.why]), [[iso(O + 2 * HOUR), 'size']]);
+    // it never was a copy, so the copy of that time is made again while its readings are still kept
+    assert.deepEqual(await w.sweep(now + 2 * MIN), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.record(c, O + 2 * HOUR).state, 'final');
+    assert.deepEqual((await evidence.forIncident(row, w.dir)).removed, []);
+});
+
+test('ten copies and one 26 MB file: the file goes, the ten copies stay, also when the removal cannot be noted', async (t) => {
+    for (const noted of [true, false]) {
+        const w = world(t);
+        const [a] = await three(w);
+        const text = w.text(a);
+        const copies = [];
+        for (let i = 0; i < 10; i += 1) {
+            copies.push(`${100 + i}-${O + i * MIN}.json`);
+            fs.writeFileSync(path.join(w.dir, copies[i]), copyFor(text, 100 + i, O + i * MIN));
+        }
+        for (const name of fs.readdirSync(w.dir)) if (!copies.includes(name)) fs.rmSync(path.join(w.dir, name));
+        const large = `999-${O + 5 * DAY}.json`;
+        hollow(path.join(w.dir, large), 26 * 1024 * 1024);
+        if (!noted) fs.mkdirSync(path.join(w.dir, 'evicted.json'));
+        evidence.reset();
+        // the real byte limit, and a file limit the ten copies just fit in: the large file counts towards neither
+        assert.deepEqual(await w.sweep(O + 5 * DAY + HOUR, { maxFiles: 10 }), { ok: true, finals: 0, partials: 0, later: 0, removed: 0 }, String(noted));
+        assert.deepEqual(w.names(), copies.concat('evicted.json').sort(), String(noted));
+        if (noted) assert.deepEqual((await evidence.readEvicted(w.dir)).entries.map((e) => [e.incidentId, e.why]), [[999, 'size']]);
+    }
+});
+
+test('a copy is read up to the size a copy may have and not one byte past it', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    await w.sweep(OVER);
+    const text = w.text(id);
+    const padded = (bytes) => fs.writeFileSync(w.file(id), text + ' '.repeat(bytes - Buffer.byteLength(text)));
+    padded(CAP);
+    assert.equal(fs.statSync(w.file(id)).size, CAP);
+    assert.equal((await evidence.readRecord(w.dir, id, O)).record.incidentId, id);
+    // a whole and valid copy with spaces after it, one byte over: not read, so not taken as a copy
+    padded(CAP + 1);
+    assert.deepEqual(await evidence.readRecord(w.dir, id, O), { unreadable: true });
+    assert.deepEqual(await readsIn(() => evidence.readRecord(w.dir, id, O)), []);
+});
+
+test('a list of removed copies far larger than a full list is not read, and reads as not complete', async (t) => {
+    const w = world(t);
+    await three(w);
+    assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 2 })).removed, 1);
+    assert.equal((await evidence.readEvicted(w.dir)).entries.length, 1);
+    hollow(path.join(w.dir, 'evicted.json'), 1024 * 1024 + 1);
+    let list;
+    assert.deepEqual(await readsIn(async () => { list = await evidence.readEvicted(w.dir); }), []);
+    assert.deepEqual(list, { entries: [], complete: false });
+    // the next removal writes a new, small list over it, and that list says it is not complete
+    assert.equal((await w.sweep(O + 4 * HOUR + 2 * MIN, { maxFiles: 1 })).removed, 1);
+    assert.equal(fs.statSync(path.join(w.dir, 'evicted.json')).size < 1000, true);
+    assert.equal((await evidence.readEvicted(w.dir)).complete, false);
 });
 // <Jun Kai end>

@@ -1196,6 +1196,8 @@ function miSrvSaved(e, ev) {
 
 const miSrvRemoved = (r, ev) => 'removed on ' + miStamp(r.at) + (r.why === 'age' && Number.isFinite(Number(ev.maxAgeDays))
     ? ' because saved copies are kept for ' + Number(ev.maxAgeDays) + ' days.' : ' to stay within the storage limit.');
+// a file larger than a copy can be was removed without being read, so nothing says it ever was a copy
+const miSrvTooLarge = (r) => 'The file saved for this time was larger than a saved copy can be, so it was removed on ' + miStamp(r.at) + ' without being read.';
 const miSrvLost = (ev) => (ev.removedListComplete ? '' : ' The list of removed copies is not complete, so a copy may have been saved and removed since.');
 
 // the readings still kept hold nothing for the minutes around this start: why, in words
@@ -1206,7 +1208,7 @@ function miSrvWhy(startMs, ev) {
     const saved = miSrvList(ev.episodes).find(at), removed = miSrvList(ev.removed).find(at);
     if (saved && saved.unreadable) return 'A copy of these readings was saved, but the saved copy could not be read.';
     if (saved) return 'A copy was saved on ' + miStamp(saved.finalisedAt || saved.capturedAt) + ', but no readings of that time were on disk then, so nothing is known about these minutes.';
-    if (removed) return 'A copy of these readings was saved. It was ' + miSrvRemoved(removed, ev);
+    if (removed) return removed.why === 'size' ? miSrvTooLarge(removed) : 'A copy of these readings was saved. It was ' + miSrvRemoved(removed, ev);
     const days = Number(ev.readingsKeptDays);
     if (!Number.isFinite(days) || startMs === null || Date.now() - startMs <= days * MI_DAY) return '';
     return 'The readings of that time are no longer kept (they are deleted after ' + days + ' days) and no copy of them was saved.' + miSrvLost(ev);
@@ -1223,7 +1225,7 @@ function miSrvOthers(mainMs, ev, reopened, said) {
     if (!others.length) return reopened ? miSrvSoft('No copy of the readings was saved for the earlier times it opened.' + miSrvLost(ev)) : '';
     const rows = others.map((e) => {
         const when = '<b>' + miEsc(miClock(e.episodeStart)) + '</b> ';
-        if (e.removed) return '<p class="mt-srv-ep">' + when + miEsc('The saved copy was ' + miSrvRemoved(e, ev)) + '</p>';
+        if (e.removed) return '<p class="mt-srv-ep">' + when + miEsc(e.why === 'size' ? miSrvTooLarge(e) : 'The saved copy was ' + miSrvRemoved(e, ev)) + '</p>';
         if (e.unreadable || !e.diagnosis) return '<p class="mt-srv-ep">' + when + 'The saved copy could not be read.</p>';
         const counts = Object.keys(MI_SRV_TAG).map((v) => [miSrvList(e.diagnosis.causes).filter((c) => c.verdict === v).length, MI_SRV_TAG[v].toLowerCase()])
             .filter(([n]) => n > 0).map(([n, tag]) => n + ' ' + tag);

@@ -41,6 +41,8 @@ const MAX_AGE_DAYS = 365;
 const MAX_RECORD_BYTES = 256 * 1024;
 const EVICTED_FILE = 'evicted.json';
 const EVICTED_MAX = 1000;
+// a full list is about 150 KB. A file far larger than that is not this list and is not read
+const EVICTED_MAX_BYTES = 1024 * 1024;
 // a readings file that is there but cannot be read may be readable a little later (another program holds it), so a
 // copy stays partial this long past the time it would be closed, then it is closed as it is
 const UNREADABLE_WAIT_MS = 30 * 60 * 1000;
@@ -148,20 +150,46 @@ function valid(record, id, startMs) {
         && !!d && d.used === true && Array.isArray(d.causes) && Date.parse(d.started) === startMs;
 }
 
+// The text of one file of this folder: { text }, { missing: true } when there is no file, { large: true } when it
+// holds more than cap bytes, or { err }. The size is asked first and through the same handle the text is read with,
+// so nothing of a file over the cap is ever read into memory, whatever its name is.
+async function readCapped(file, cap) {
+    let handle;
+    try {
+        handle = await fs.promises.open(file, 'r');
+    } catch (err) {
+        return err.code === 'ENOENT' ? { missing: true } : { err };
+    }
+    try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) return { err: new Error('not a file') };
+        if (stat.size > cap) return { large: true };
+        const buffer = Buffer.alloc(stat.size);
+        let got = 0;
+        while (got < stat.size) {
+            const { bytesRead } = await handle.read(buffer, got, stat.size - got, got);
+            if (!bytesRead) break;
+            got += bytesRead;
+        }
+        return { text: buffer.toString('utf8', 0, got) };
+    } catch (err) {
+        return { err };
+    } finally {
+        await handle.close().catch(() => {});
+    }
+}
+
 // One saved copy: { record }, { missing: true } when there is no file, or { unreadable: true } for anything else (it
-// cannot be opened, it is not JSON, another format, or not the copy its name says). A copy that cannot be read is never
-// taken as "nothing was seen", and never written over.
+// cannot be opened, it is larger than a copy can be, it is not JSON, another format, or not the copy its name says).
+// A copy that cannot be read is never taken as "nothing was seen", and never written over.
 async function readRecord(dir, id, startMs) {
     const file = fileOf(dir, id, startMs);
     if (!file) return { unreadable: true };
-    let text;
-    try {
-        text = await fs.promises.readFile(file, 'utf8');
-    } catch (err) {
-        return err.code === 'ENOENT' ? { missing: true } : { unreadable: true };
-    }
+    const got = await readCapped(file, MAX_RECORD_BYTES);
+    if (got.missing) return { missing: true };
+    if (got.text === undefined) return { unreadable: true };
     let record;
-    try { record = JSON.parse(text); } catch { return { unreadable: true }; }
+    try { record = JSON.parse(got.text); } catch { return { unreadable: true }; }
     return valid(record, id, startMs) ? { record } : { unreadable: true };
 }
 
@@ -172,21 +200,19 @@ function sameIncident(record, incident) {
         && Date.parse(record.openedAt) === timeOf(incident.opened_at);
 }
 
+// why: 'limit' and 'age' are copies removed to stay within the limits, 'size' is a file that was too large to be a copy
 const entryOk = (e) => !!e && whole(e.incidentId) !== null && Number.isFinite(Date.parse(e.episodeStart))
-    && Number.isFinite(Date.parse(e.at)) && (e.why === 'limit' || e.why === 'age');
+    && Number.isFinite(Date.parse(e.at)) && (e.why === 'limit' || e.why === 'age' || e.why === 'size');
 
-// The copies removed to stay within the limits: { entries, complete }. complete is false when entries fell off the
-// full list or the list was damaged, so a copy that is not on it may still have been removed. null when the file is
-// there but cannot be opened right now: the caller must then not write a new list over it.
-async function readEvicted(dir) {
-    let text;
+// The list of removed copies: { entries, complete }, or { err } when the file is there but cannot be opened right now.
+// complete is false when entries fell off the full list or the list was damaged (or far too large to be this list),
+// so a copy that is not on it may still have been removed.
+async function evictedOf(dir) {
+    const got = await readCapped(path.join(dir, EVICTED_FILE), EVICTED_MAX_BYTES);
+    if (got.missing) return { entries: [], complete: true };
+    if (got.err) return { err: got.err };
     try {
-        text = await fs.promises.readFile(path.join(dir, EVICTED_FILE), 'utf8');
-    } catch (err) {
-        return err.code === 'ENOENT' ? { entries: [], complete: true } : null;
-    }
-    try {
-        const data = JSON.parse(text);
+        const data = got.large ? null : JSON.parse(got.text);
         if (data && data.format === FORMAT && Array.isArray(data.entries)) {
             const entries = data.entries.filter(entryOk);
             return { entries, complete: data.complete === true && entries.length === data.entries.length };
@@ -195,10 +221,17 @@ async function readEvicted(dir) {
     return { entries: [], complete: false };
 }
 
-// Adds the copies about to be removed to the list. False when the list could not be written: then nothing is removed.
+// The same for a caller outside the sweep: null when the list cannot be opened right now.
+async function readEvicted(dir) {
+    const got = await evictedOf(dir);
+    return got.err ? null : got;
+}
+
+// Adds the files about to be removed to the list. False when the list could not be read or written: a new list is
+// never written over one that could not be read.
 async function noteEvicted(dir, files, now, limits, slot) {
-    const old = await readEvicted(dir);
-    if (!old) return false;
+    const old = await evictedOf(dir);
+    if (old.err) return false;
     const going = new Set(files.map((f) => keyOf(f.id, f.start)));
     let entries = old.entries.filter((e) => !going.has(keyOf(e.incidentId, Date.parse(e.episodeStart))))
         .concat(files.map((f) => ({ incidentId: f.id, episodeStart: iso(f.start), at: iso(now), why: f.why })));
@@ -223,16 +256,28 @@ async function prune(dir, now, limits = LIMITS, slot) {
     let names;
     try { names = await fs.promises.readdir(dir); } catch { return 0; }
     const files = [];
+    const large = [];
     for (const name of names) {
         const m = FILE_NAME.exec(name);
         let stat;
         // gone or held by another program: looked at again on the next sweep
         try { stat = await fs.promises.stat(path.join(dir, name)); } catch { continue; }
-        if (m) files.push({ name, id: Number(m[1]), start: Number(m[2]), size: stat.size });
+        if (m) (stat.size > MAX_RECORD_BYTES ? large : files).push({ name, id: Number(m[1]), start: Number(m[2]), size: stat.size });
         // a temp file left when the server stopped in the middle of a write: not a copy, and it must not pile up
         else if (name.endsWith('.tmp') && now - stat.mtimeMs > TEMP_OLD_MS) {
             own(slot);
             await fs.promises.unlink(path.join(dir, name)).catch(() => {});
+        }
+    }
+    // A file with a copy's name that is larger than any copy this module writes is not one of its copies. It goes
+    // first and is never counted, so it cannot push the real copies out. Its note is tried, but the removal does not
+    // wait for the note: the file must go also while the list cannot be written.
+    if (large.length) {
+        quiet('a file with the name of a saved copy is too large to be one and is removed', new Error(large[0].name), slot);
+        await noteEvicted(dir, large.map((f) => ({ ...f, why: 'size' })), now, limits, slot);
+        for (const f of large) {
+            own(slot);
+            await fs.promises.unlink(path.join(dir, f.name)).catch(() => {});
         }
     }
     files.sort((a, b) => a.start - b.start || a.id - b.id);
@@ -359,7 +404,9 @@ async function sweepOnce({ store, dir, readingsDir, now, limits, slot }) {
     }
     const evicted = await readEvicted(dir);
     own(slot);
-    const ctx = { dir, readingsDir, now, limits, slot, reads: 0, gone: new Set((evicted ? evicted.entries : []).map((e) => keyOf(e.incidentId, Date.parse(e.episodeStart)))) };
+    // a file removed for its size was never a copy, so the copy of that time may still be made
+    const gone = (evicted ? evicted.entries : []).filter((e) => e.why !== 'size').map((e) => keyOf(e.incidentId, Date.parse(e.episodeStart)));
+    const ctx = { dir, readingsDir, now, limits, slot, reads: 0, gone: new Set(gone) };
     const listed = new Set();
     for (const incident of Array.isArray(incidents) ? incidents : []) {
         const id = idOf(incident && incident.id);
@@ -540,7 +587,8 @@ async function listSaved(options) {
         const evicted = await readEvicted(dir);
         return {
             readable: true, total, shown, more: total - shown.length - unreadable, unreadable,
-            evicted: evicted ? { removed: evicted.entries.length, complete: evicted.complete } : null, rulesNow: diagnosis.RULES_VERSION
+            // a file removed for its size was never read as a copy, so it is not counted as a removed copy
+            evicted: evicted ? { removed: evicted.entries.filter((e) => e.why !== 'size').length, complete: evicted.complete } : null, rulesNow: diagnosis.RULES_VERSION
         };
     } catch {
         return none;
