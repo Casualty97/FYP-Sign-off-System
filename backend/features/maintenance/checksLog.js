@@ -53,7 +53,7 @@ const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, para
 // the overview reads wait at most READ_WAIT_MS, the same wait as the other parts of the overview (routes.js)
 const READ_WAIT_MS = 1500;
 // a pool of its own with one place for week and one for line. A connection that cannot be made is given up before the
-// page asks again (every 10 s), and Windows checks a silent connection after 10 s, so a dead one ends as an error
+// page asks again (every 10 s), and a connection that is silent for 10 s is checked, so one that died can be noticed
 const READ_POOL = ['maintenance-overview', 2, { connectTimeout: 5000, keepAliveInitialDelay: 10000 }];
 
 // the first block starts on a 3 hour mark, so a block keeps its place between two polls; the last one holds now
