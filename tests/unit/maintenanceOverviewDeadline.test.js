@@ -238,6 +238,29 @@ test('a server reading or a health request that never answers is given up too, a
     assert.deepEqual([page.mt.live, page.mt.health], [{ cpu: 55 }, [{ key: 'database', status: 'down' }]]);
 });
 
+test('an overview that runs out of time is a sign of a database fault, also right after a limit of requests', QUICK, async () => {
+    const page = pageAt();
+    const hint = () => page.run('maintenanceLocal.hint(mtLocalSigns())');
+    const load = page.run('mtLoad("overview")');
+    page.last(OVERVIEW).reject(Object.assign(new Error('Too many requests'), { status: 429 }));
+    await ended(load);
+    assert.equal(hint(), false, 'a limit of requests says nothing about the database');
+    page.run('mtLoad("overview")');
+    await page.pass(8000);
+    assert.equal(hint(), true, 'the limit of before is not the state of this request');
+    assert.deepEqual([...page.run('maintenanceLocal.unread(mtLocalSigns())')], ['the Maintenance overview']);
+});
+
+test('the panel names the pool of the overview reads in plain words', QUICK, () => {
+    const page = pageAt();
+    page.mt.local = reply(page, true);
+    page.mt.local.live.servers[0].poolsWatched = ['main', 'maintenance-overview'];
+    page.mt.localMode = 'back';
+    page.mt.localAt = page.mono;
+    page.run('mtLocalPaint()');
+    assert.match(page.box.innerHTML, /pools watched: main, overview reads/);
+});
+
 test('a signed out request still frees the page at once and paints nothing', QUICK, async () => {
     const page = pageAt();
     const load = page.run('mtLoad("overview")');

@@ -94,6 +94,8 @@ test('many overview reads against a database that never answers leave at most on
     assert.equal([...line.blocks].filter((b) => b === '-').length, log.BLOCKS - 1, 'no check ran in the other blocks');
     assert.deepEqual(f.open, { week: 0, line: 0 });
     assert.equal(f.pools.length > 0 && f.pools.every((p) => p.name === 'maintenance-overview' && p.limit === 2 && p.more.waitForConnections === false), true, JSON.stringify(f.pools));
+    // a connection that cannot be made gives its place back before the next read needs it
+    assert.ok(f.pools.every((p) => p.more.connectTimeout > 0 && p.more.connectTimeout < log.READ_WAIT_MS), JSON.stringify(f.pools));
 });
 
 test('calls that come while a read of the same kind is out share it, and the next call after it starts a new one', { timeout: 5000 }, async () => {
@@ -156,5 +158,30 @@ test('a pool that has no connection free, or that cannot be asked at all, answer
     assert.ok(Date.now() - started < 500);
     const broken = load(f).createReads({ pool: () => { throw new Error('Pool is closed.'); }, waitMs: 1000 });
     assert.deepEqual(await within([broken.week(), broken.line()], 500), [null, null]);
+});
+
+test('a query that throws answers null at once, and rows that come after the time limit never put a closed connection back', { timeout: 5000 }, async () => {
+    const f = database();
+    const seen = [];
+    const given = (query) => ({ getConnection: (cb) => setImmediate(cb, null, { query, release: () => seen.push('released'), destroy: () => seen.push('closed') }) });
+    const throwing = load(f).createReads({ pool: () => given(() => { throw new Error('Cannot send'); }), waitMs: 1000 });
+    assert.deepEqual(await within([throwing.week()], 500), [null]);
+    assert.deepEqual(seen, ['closed']);
+    // the rows arrive 40 ms after the read was given up
+    seen.length = 0;
+    const slow = load(f).createReads({ pool: () => given((sql, params, cb) => setTimeout(cb, 80, null, ROWS.week)), waitMs: 40 });
+    assert.equal(await slow.week(), null);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(seen, ['closed'], 'closed once, and not handed back');
+});
+
+test('a read that was answered leaves no timer behind', { timeout: 5000 }, async () => {
+    const f = database();
+    f.answering = true;
+    const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+    const reads = load(f).createReads({ pool: () => f.pool, waitMs: 4000 });
+    const before = timers();
+    assert.equal((await reads.week()).checks, 6);
+    assert.equal(timers(), before);
 });
 // <Jun Kai end>
