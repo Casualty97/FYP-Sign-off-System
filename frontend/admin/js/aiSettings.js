@@ -10,15 +10,17 @@ let adminAiState = null;
 function adminAiAllows(feature) {
     return !adminAiState || adminAiState[feature] !== false;
 }
+let aiSettingsSaves = 0; // saves answered so far: a read that was asked before the last one may hold the old switches
 async function refreshAdminAiState() {
+    const saves = aiSettingsSaves;
+    let data = null;
     try {
         const response = await fetch('/api/admin/ai-settings', { cache: 'no-store' });
-        const data = await response.json();
-        if (response.ok && data.success) adminAiState = data.effective;
-        return data;
-    } catch {
-        return null;
-    }
+        const answer = await response.json();
+        if (saves === aiSettingsSaves && response.ok && answer.success) adminAiState = answer.effective;
+        data = answer;
+    } catch { /* no answer, or one that cannot be read */ }
+    return saves === aiSettingsSaves ? data : { old: true };
 }
 
 const AI_FEATURES = [
@@ -88,6 +90,7 @@ async function loadAiSettingsPage() {
     const rows = document.getElementById('ai-settings-rows');
     if (rows && !aiSettingsData) rows.innerHTML = '<p class="ui-empty">Loading the AI settings</p>';
     const data = await refreshAdminAiState();
+    if (data && data.old) return; // a switch was saved in the meantime, and the page already shows that answer
     if (!data || !data.success) {
         if (rows) rows.innerHTML = `<p class="ui-empty">Could not read the AI settings${data && data.error ? `: ${escapeHtmlSafe(data.error)}` : ''}.</p>`;
         return;
@@ -98,12 +101,17 @@ async function loadAiSettingsPage() {
     if (data.unreadable) aiSettingsSay('The AI settings file on the server could not be read, so every AI feature counts as off. Switching one on saves a new file.', 'error');
 }
 
-// one switch flipped: saved at once; on a failure the switch goes back and the reason is shown
+// one switch flipped: saved at once. When the answer says it failed, or no answer comes, the server may still have
+// saved it, so the page reads the settings again: the switches always show what is saved, with a line that says only
+// what the page knows
 async function saveAiSetting(key, value) {
     const label = key === 'all' ? 'All AI features' : (AI_FEATURES.find((f) => f.key === key) || {}).name || key;
+    const asked = value ? 'on' : 'off';
     aiSettingsBusy = true;
     renderAiSettings();
-    aiSettingsSay(`Saving: ${label} ${value ? 'on' : 'off'}`);
+    aiSettingsSay(`Saving: ${label} ${asked}`);
+    let answer = null; // the server's answer when it says the save worked
+    let reason = 'No usable answer came back from the server.';
     try {
         const response = await fetch('/api/admin/ai-settings', {
             method: 'PUT',
@@ -111,12 +119,24 @@ async function saveAiSetting(key, value) {
             body: JSON.stringify({ [key]: value })
         });
         const data = await response.json();
-        if (!response.ok || !data.success) throw new Error(data.error || `The server answered ${response.status}`);
-        aiSettingsData = data;
-        adminAiState = data.effective;
-        aiSettingsSay(`Saved: ${label} is ${value ? 'on' : 'off'}.`);
-    } catch (error) {
-        aiSettingsSay(`Not saved: ${error.message}`, 'error');
+        if (response.ok && data.success) answer = data;
+        else reason = data.error || `The server answered ${response.status}`;
+    } catch { /* no answer, or one that cannot be read */ }
+    if (!/[.!?]$/.test(reason)) reason += '.';
+    aiSettingsSaves += 1;
+    try {
+        const now = answer || await refreshAdminAiState();
+        if (!now || !now.success) {
+            aiSettingsSay(`Could not check whether this was saved. ${reason} Open this page again before changing a switch.`, 'error');
+            return;
+        }
+        aiSettingsData = now;
+        adminAiState = now.effective;
+        const matches = now.settings[key] === value;
+        if (answer && matches) aiSettingsSay(`Saved: ${label} is ${asked}.`);
+        else if (matches) aiSettingsSay(`${label} is ${asked} now. The first answer of the server failed, so the page checked again.`);
+        else if (answer) aiSettingsSay(`The server saved ${label} as ${asked}, but it is ${value ? 'off' : 'on'} now. It may have been changed again.`, 'error');
+        else aiSettingsSay(`Not saved. ${reason} The switches show what is saved now.`, 'error');
     } finally {
         aiSettingsBusy = false;
         renderAiSettings();

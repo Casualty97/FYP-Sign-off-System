@@ -308,6 +308,7 @@ const { toSgtDay } = require('../archive/visitorSchedule');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 // the Local AI models switch of the incident settings: off, the analysis modes that run a model are refused
 const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings page
+const { saveRoute } = require('../aiSettings/saveRoute'); // <Jun Kai/> saving the AI Settings page
 const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
@@ -6596,19 +6597,7 @@ router.get('/ai-settings', auth.requireAuth, (req, res) => {
   }
 });
 
-router.put('/ai-settings', auth.requireAuth, auth.requireAdmin, (req, res) => {
-  try {
-    const result = aiSettings.save(req.body || {});
-    if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
-    const who = req.session.user && req.session.user.username;
-    // the switch's name goes in the target type: target_id is a number column
-    for (const [key, value] of result.changed) logAudit(value ? 'AI_SETTING_ON' : 'AI_SETTING_OFF', who, `ai_settings:${key}`, null, req);
-    res.json({ success: true, ...aiSettings.status(), changed: result.changed.map(([key]) => key) });
-  } catch (error) {
-    console.error('Could not save the AI settings:', error.message);
-    res.status(500).json({ success: false, error: 'Could not save the AI settings.' });
-  }
-});
+router.put('/ai-settings', auth.requireAuth, auth.requireAdmin, saveRoute({ aiSettings, logAudit }));
 // <Jun Kai end>
 
 router.post('/translate', auth.requireAuth, (req, res) => {
