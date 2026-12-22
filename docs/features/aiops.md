@@ -211,8 +211,9 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep?, kiosk? }] }`. A
   list saved before the process id check has `keep: 'the kiosk'` on plain `Node.js` and no `kiosk` field. The incident
   file (`miFileProgrammes`) shows only the names and amounts of a saved list, so an old one shows `Node.js` with no
-  claim. `incidentBusiestList` draws the list of right now; it says "leave it running" for a Node.js entry only with
-  `kiosk: true`, and "may include the kiosk" for one without it. The busy
+  claim. `incidentBusiestList` draws only the list of right now, where a Node.js entry says "leave it running" only
+  with `kiosk: true`. Its words "may include the kiosk" are for an entry marked by name alone, which the live list no
+  longer gives; they are there so that such an entry could never be shown as proven. The busy
   programme may be closed by the time an admin opens the incident, so the list from the moment it was found is kept.
   Only names and amounts are saved, never command lines. The check does not wait for the reading, and a failed reading
   or save is only logged. Disk, GPU and every other incident save nothing. Tests: tests/unit/aiopsProcesses.test.js
