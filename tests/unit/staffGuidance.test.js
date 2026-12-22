@@ -676,6 +676,9 @@ test('a very long sentence is cut at the end of a word, with three dots to show 
     const exact = `${'a'.repeat(596)} bcd`;
     assert.equal(evidenceOf(`${'a'.repeat(593)} bcd efgh ijkl`), `${'a'.repeat(593)} bcd...`);
     assert.equal(evidenceOf(exact), exact);
+    // two spaces where the cut falls: none of them is left in front of the dots
+    assert.equal(evidenceOf(`${'a'.repeat(590)}  ${'b'.repeat(30)}`), `${'a'.repeat(590)}...`);
+    assert.equal(evidenceOf(`${'a'.repeat(596)}  bcd`), `${'a'.repeat(596)}...`);
     // no space at all: a hard cut, still with the dots
     assert.equal(evidenceOf('z'.repeat(601)), `${'z'.repeat(597)}...`);
     // the missing readings and the unsure sentences are cut the same way
@@ -889,6 +892,9 @@ test('the incident file gives each check once: what cannot be told and shares a 
     assert.equal(html.includes(line('One. Three.', 'Look here.') + line('Two. Eight.', 'Look there.') + line('Four.') + line('Five.', 'Look here, too.') + line('Six.') + line('Seven.') + '</ul>'), true, html);
     assert.equal(count(html, 'Do this.'), 1);
     assert.equal(count(html, '<small>'), 3);
+    // an entry with no text adds no stray space to the line it shares
+    const gaps = shown({ unknown: [{ key: null, text: '', check: 'Look here.' }, { key: null, text: 'Two.', check: 'Look here.' }, { key: null, check: 'Look here.' }, { key: null, text: 'Four.', check: 'Look here.' }] });
+    assert.equal(gaps.includes(line('Two. Four.', 'Look here.') + '</ul>'), true, gaps);
     // the real advice: with no readings at all, the three causes that share the list of changes are one line, and so are the two that share the server log
     const none = guidanceFor(diagnose(slowDb, { admin: [], kiosk: [] }, NOW));
     assert.deepEqual(none.unknown.map((u) => u.check), [LOG, CHANGES, CHANGES, CHANGES, LOG]);
