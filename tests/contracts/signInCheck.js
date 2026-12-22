@@ -32,6 +32,9 @@ const withoutComments = (text) => text.replace(/^[ \t]*\/\*[^]*?\*\//gm, (commen
   .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
 const fileOf = (from, spec) => path.posix.normalize(path.posix.join(path.posix.dirname(from), spec)).replace(/(\.js)?$/, '.js');
 
+// what is mounted, as far as its first line goes: a handler written there goes on after it and is never one of the known names
+const firstLine = (rest) => rest.replace(/\);.*$/, '');
+
 // read(file) gives the text of a file, files are the scripts of the backend. Returns the problems; .note says what was checked.
 module.exports = function signInCheck({ read, files }) {
   const problems = [];
@@ -44,11 +47,12 @@ module.exports = function signInCheck({ read, files }) {
       const name = /\brouter\b(?:\s*:\s*(\w+))?/.exec(m[1]);
       if (name) routers[name[1] || 'router'] = fileOf(server, m[3]);
     }
-    for (const m of text.matchAll(/^[ \t]*app\.use\((['"`])(\/[^'"`]*)\1\s*,\s*(.*)\);/gm)) {
-      const inline = /^require\((['"])(\.[^'"]+)\1\)$/.exec(m[3]);
-      const file = inline ? fileOf(server, inline[2]) : routers[m[3]];
+    for (const m of text.matchAll(/\bapp\.use\(\s*(['"`])(\/[^'"`]*)\1\s*,\s*(.*)/g)) {
+      const what = firstLine(m[3]);
+      const inline = /^require\((['"])(\.[^'"]+)\1\)$/.exec(what);
+      const file = inline ? fileOf(server, inline[2]) : routers[what];
       if (file && files.includes(file) && /\bRouter\(/.test(read(file))) mounts.set(file, (mounts.get(file) || new Set()).add(m[2]));
-      else if (ADMIN.test(m[2]) && !inFront(m[3])) problems.push(`${server}:${lineOf(text, m.index)} app.use('${m[2]}', ${m[3]}) cannot be read by this check: mount one router file there, as the other lines do`);
+      else if (ADMIN.test(m[2]) && !inFront(what)) problems.push(`${server}:${lineOf(text, m.index)} app.use('${m[2]}', ${what}) cannot be read by this check: mount one router file there, as the other lines do`);
     }
   }
 
@@ -85,8 +89,8 @@ module.exports = function signInCheck({ read, files }) {
     if (!written || written !== routes.length) problems.push(`${file}: ${written} routes but ${routes.length} could be read by this check (a route written in a new shape)`);
     for (const prefix of mounts.get(file)) {
       for (const m of routes) look(file, text, m.index, m[1], (prefix + (m[3] === '/' ? '' : m[3])).replace(/\/+/g, '/'), m[4]);
-      for (const m of text.matchAll(/\brouter\.use\(\s*(['"`])([^'"`]+)\1\s*,\s*(.*)\);/g)) {
-        if (ADMIN.test(prefix + m[2]) && !inFront(m[3])) problems.push(`${file}:${lineOf(text, m.index)} router.use('${m[2]}', ...) can answer without a sign-in: write it as a route`);
+      for (const m of text.matchAll(/\brouter\.use\(\s*(['"`])([^'"`]+)\1\s*,\s*(.*)/g)) {
+        if (ADMIN.test(prefix + m[2]) && !inFront(firstLine(m[3]))) problems.push(`${file}:${lineOf(text, m.index)} router.use('${m[2]}', ...) can answer without a sign-in: write it as a route`);
       }
     }
   }

@@ -127,10 +127,10 @@ test('a body that cannot be read gets a short JSON answer: no folder, no stack a
     }
 });
 
-test('a fault of the server itself is not blamed on what was sent', async () => {
+for (const status of [undefined, 503]) test(`a fault of the server itself is not blamed on what was sent (status ${status})`, async () => {
     const other = express();
     other.set('env', 'production'); // as both servers do, see securityHeaders.js
-    other.use((req, res, next) => next(new Error('something else went wrong')));
+    other.use((req, res, next) => next(Object.assign(new Error('something else went wrong'), { status })));
     bodyLimit.apply(other);
     const own = http.createServer(other);
     await new Promise((resolve) => own.listen(0, '127.0.0.1', resolve));
@@ -138,7 +138,7 @@ test('a fault of the server itself is not blamed on what was sent', async () => 
     console.error = () => {}; // Express prints the fault
     try {
         const res = await fetch(`http://127.0.0.1:${own.address().port}/api/admin/login`, { method: 'POST', headers: JSON_TYPE, body: '{}' });
-        assert.equal(res.status, 500);
+        assert.equal(res.status, status || 500);
         assert.doesNotMatch(await res.text(), /could not read|went wrong/);
     } finally {
         console.error = error;
