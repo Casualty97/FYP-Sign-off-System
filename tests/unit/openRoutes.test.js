@@ -86,4 +86,41 @@ for (const [route, folder, more] of [
         assert.equal(text.includes(path.basename(HOME)), false, 'no part of the folder path');
     });
 }
+
+// the four picture uploads of the admin page: route, field name, folder under assets
+const PICTURES = [
+    ['/api/admin/parameters/background', 'background', 'backgrounds'],
+    ['/api/admin/parameters/leaf', 'leaf', 'Tree/leaf'],
+    ['/api/admin/parameters/vip-leaf', 'vipLeaf', 'Tree/vip-leaf'],
+    ['/api/admin/parameters/tree-background/upload', 'background', 'Tree/background']
+];
+async function upload(route, field, name, type, content = '<script>1</script>') {
+    const form = new FormData();
+    form.append(field, new Blob([content], { type }), name);
+    const res = await fetch(base + route, { method: 'POST', headers: { 'x-admin': '1' }, body: form });
+    return { status: res.status, ...await res.json() };
+}
+for (const [route, field, folder] of PICTURES) {
+    test(`${route} stores a picture with the ending of its type, never the one of its name`, async () => {
+        const dir = path.join(paths.ASSETS, folder);
+        const stored = () => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+        for (const [name, type, ending] of [
+            ['page.html', 'image/png', '.png'], ['page.svg', 'image/webp', '.webp'], ['page.HTM', 'image/jpeg', '.jpg'],
+            ['no ending', 'image/jpeg', '.jpg'], ['photo.jpeg', 'image/jpeg', '.jpg'], ['photo.png', 'image/png', '.png']
+        ]) {
+            const before = new Set(stored());
+            const answer = await upload(route, field, name, type);
+            assert.equal(answer.status, 200, JSON.stringify(answer));
+            const added = stored().filter((file) => !before.has(file));
+            assert.equal(added.length, 1);
+            assert.equal(path.extname(added[0]), ending, `${name} sent as ${type}`);
+            assert.equal(answer.assetPath, `/assets/${folder}/${added[0]}`, 'the page gets the address of the stored file');
+            fs.unlinkSync(path.join(dir, added[0])); // the name holds the time only, so the next one could be the same
+        }
+        const before = stored().length;
+        assert.equal((await upload(route, field, 'page.html', 'text/html')).status, 400, 'a type that is not a picture is still refused');
+        assert.equal((await upload(route, field, 'photo.png', 'image/svg+xml')).status, 400);
+        assert.equal(stored().length, before, 'and nothing is stored for it');
+    });
+}
 // <Jun Kai end>
