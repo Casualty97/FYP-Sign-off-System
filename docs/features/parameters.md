@@ -12,6 +12,8 @@
 
 One JSON file with the consent and pledge wording, validation rules, feature flags, photo settings, archive settings, tree parameters and email texts. The admin form edits it; the kiosk and tree read it.
 
+A settings file that is cut off or damaged (backend/core/settingsFile.js, 23 Dec 2026). A save writes a second file first and then swaps it in, so a power cut or a full disk leaves the old settings in place. When the file cannot be read, the kiosk runs on its built in settings, the log names the file once, and the next save first copies the damaged file next to it (parametersConfig.damaged-20261223-042015.json; the newest 3 are kept). System Health names the file until it is saved again, and for 7 days after a copy was made. To put old settings back, look them up in the copy and enter them again. The mail account (emailConfig.json), the badge emails (badgeEmailTemplates.json), the start screen text (form-ui.json) and the pledge topics (pledge-topics.json) work the same way.
+
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
 | Method | Path | Registered in |
@@ -31,7 +33,7 @@ One JSON file with the consent and pledge wording, validation rules, feature fla
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
 - getNumberValue turns an empty box into 0, and blank text fields are saved as "" (store.js 217; parameters.js 529): the form should keep the previous value or the default instead.
-- Settings files are written non-atomically and a corrupt parametersConfig.json is silently replaced by the defaults on the next save (store.js 248-271; same pattern in email/configStore.js, templateStore.js, assets/store.js, analysis/cacheStore.js).
+- Fixed 23 Dec 2026: the settings files were written straight over the old file, and a damaged parametersConfig.json was replaced by the defaults on the next save without a word (same in email/configStore.js, templateStore.js, the form texts and the pledge topics). Still written the old way: assets/store.js and analysis/cacheStore.js.
 
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.
