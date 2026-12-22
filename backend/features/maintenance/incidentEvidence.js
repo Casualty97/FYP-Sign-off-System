@@ -12,8 +12,10 @@
 // removed for that is noted in evicted.json, so the incident file says that a copy was removed instead of showing nothing.
 // Only the admin server runs the sweep (backend/server.js). The sweep asks the database which incidents there are: while
 // the database is down it changes nothing and the next sweep tries again, so an incident whose readings are deleted
-// before the database is back keeps no copy of them. At most LIST_MAX incidents are looked at in one sweep.
-// listSaved() gives the newest copies in short without the database, for a page that must open while it is down.
+// before the database is back keeps no copy of them. At most LIST_MAX incidents are looked at in one sweep, and
+// always the same first ones of the list, so an incident past them gets no copy and no note says why.
+// listSaved() gives the newest copies in short without the database. Nothing calls it yet: it is meant for a Maintenance
+// view that must open while the database is down, and that view is not built yet.
 // Nothing here starts an action, sends anything or changes a verdict. The unit tests are in tests/unit/incidentEvidence.test.js.
 // <Jun Kai start>
 const fs = require('fs');
@@ -664,7 +666,7 @@ function itemOf(r, startMs) {
     };
 }
 
-// The newest saved copies, for a page that has to work while the database does not answer. Reads this folder only: it
+// The newest saved copies, for a page that has to work while the database does not answer (no page calls it yet). Reads this folder only: it
 // never asks the incident store, writes nothing, changes nothing this module remembers, and never throws.
 // limit: how many copies to read, a whole number from 1 (anything else means LIST_SAVED_DEFAULT), at most LIST_SAVED_MAX.
 // Returns { readable, total, shown, more, unreadable, evicted, rulesNow }. readable is false when the folder could not

@@ -87,6 +87,25 @@ test('a removal note is said as a copy of this incident only when it names this 
     assert.equal(words(fileOf(evidenceOf({ removed: [note(START - DAY, false)] }))).includes('another time'), false);
 });
 
+test('an incident with no copy says that no copy was saved, and every cause stays Not known', () => {
+    const none = 'The readings of that time are no longer kept (they are deleted after 3 days) and no copy of them was saved.';
+    const main = words(fileOf(evidenceOf()));
+    assert.equal(main.includes(none), true, main);
+    assert.equal(main.includes('Not known A server restarted'), true, main);
+    for (const word of ['Not seen', 'Seen A', 'nothing found', 'No fault']) assert.equal(main.includes(word), false, `${word}: ${main}`);
+    // with notes of removed copies lost, it says that a copy may have been saved and removed since
+    const lost = words(fileOf(evidenceOf({ removedListComplete: false })));
+    assert.equal(lost.includes(none + ' The list of removed copies is not complete, so a copy may have been saved and removed since.'), true, lost);
+    // the readings of that time are still kept: nothing is said about a copy
+    const recent = Date.now() - DAY;
+    const kept = words(fileOf(evidenceOf(), diagnosisOf(0, { started: iso(recent) })));
+    assert.equal(kept.includes('no copy'), false, kept);
+    // a copy removed for its age says so, with the days copies are kept
+    const at = iso(START + DAY);
+    const aged = words(fileOf(evidenceOf({ removed: [{ episodeStart: iso(START), at, why: 'age', matched: true }], maxAgeDays: 365 })));
+    assert.equal(aged.includes(`A copy of these readings was saved. It was removed on ${page.miStamp(at)} because saved copies are kept for 365 days.`), true, aged);
+});
+
 const UNREAD = 'unreadable';
 test('readings that could not be read when the copy was made are never said as readings that were not on disk', () => {
     const stamp = page.miStamp(iso(START + 4 * MIN));

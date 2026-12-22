@@ -1549,6 +1549,26 @@ test('the list gives a copy saved without its lines, and passes on nothing but s
     assert.deepEqual((await evidence.listSaved({ dir: w.dir })).shown.map((item) => [item.state, item.finalisedAt]), [['partial', null]]);
 });
 
+test('one sweep lists 500 incidents at most, always the same first ones, so an incident past them gets no copy', async (t) => {
+    const w = world(t);
+    w.both(series());
+    // 500 open incidents of a kind that uses no readings come first in the list, before an acknowledged one
+    const first = [];
+    for (let i = 0; i < 500; i += 1) {
+        first.push(await w.store.insert({ ...SLOW_DB, fingerprint: `services:down:mail${i}`, kind: 'down', subject: 'email', opened_at: iso(O), last_seen_at: iso(O) }));
+    }
+    const late = await open(w.store, O, { status: 'acknowledged' });
+    for (const at of [O + HOUR, O + HOUR + 2 * MIN, O + HOUR + 4 * MIN]) {
+        const out = await w.sweep(at);
+        assert.deepEqual([out.ok, out.finals, out.partials], [true, 0, 0]);
+    }
+    assert.equal(fs.existsSync(w.file(late)), false);
+    // with one incident fewer before it, it is listed and gets its copy
+    await w.store.update(first[0], { status: 'resolved', resolved_at: iso(O - 4 * DAY) });
+    assert.equal((await w.sweep(O + HOUR + 6 * MIN)).finals, 1);
+    assert.equal(w.record(late).incidentId, late);
+});
+
 test('the timers sweep by themselves and never keep the server alive', async (t) => {
     const w = world(t);
     let listed = 0;
