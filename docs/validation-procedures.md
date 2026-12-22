@@ -7,12 +7,13 @@ does not have: the owner's own sign ins, the team's test VM, the real devices at
 
 Read these four points before you use the page:
 
-- No check has been run the way this page describes it. The table below says "not run yet" for checks 2 to 5.
+- Checks 2 to 5 have not been run the way this page describes them. The table below says "not run yet" for them.
   Change a status only after the check was done and its record was written.
 - Whether check 1 was done is not written on this page, because this repository is public. The owner keeps that
   record outside the repository.
-- The commands were written from the code and have not been run. Try every command on the team's test VM before you
-  rely on it. Where a behaviour could not be read from the code, the text says "to confirm on the VM".
+- The commands were written from the code. No command on this page was tried before it was written down, so try
+  every command on the team's test VM before you rely on it. Where a behaviour could not be read from the code, the
+  text says "to confirm on the VM".
 - Every fact about the kiosk names the file it was read from, so you can open that file and check it.
 
 ## The five checks
@@ -34,7 +35,9 @@ Two more lists are at the end: [Needs a teammate](#needs-a-teammate) and
    The commands on this page print counts, names and fingerprints only. If a command prints a value, stop and tell
    the owner, because that value now needs to be changed again.
 2. Never open `backend\.env`, the `env.txt` file of a backup or anything in `backend\data` to "have a look". Where a
-   step changes one line of the settings file, the step says exactly how.
+   step changes one line of the settings file, the step says exactly how. Only two steps open the settings file in
+   an editor: step B and step E of check 1, where the owner types a new value in. The owner does both alone at the
+   screen. Every other step reads or changes one line with a command that shows no value.
 3. Know which PC you are on. Only check 1 and the centre drills of check 4 touch the real kiosk. Checks 2 and 3 and
    the database drill of check 4 are for the team's test VM. Check 5 is for a spare PC.
 4. All commands are for PowerShell 7 on Windows. Every command block says where to run it.
@@ -425,6 +428,9 @@ For each name of the list from "Before you start" that is not covered by steps A
 
 For each step: the date and time, who did it, the status text or the printed counts, and the fingerprints from step
 C. For step E, the name of each setting and "revoked". Never the values.
+
+The record of check 1 stays with the owner, outside this repository. It never goes into a commit, a pull request,
+an issue or this page, because the repository is public and the record shows which values are still the old ones.
 
 ## 2. Backup restore drill
 
