@@ -1162,7 +1162,6 @@ function miFileProgrammes(data) {
 
 // under the readings: what the readings from inside the admin and kiosk servers say (serverDiagnosis.js on the server)
 const MI_SRV_TAG = { seen: 'Seen', 'not seen': 'Not seen', 'not seen in the readings kept': 'Not seen in the readings kept', 'not known': 'Not known' };
-const MI_SRV_PARTIAL_MS = 10 * 60000;
 const miSrvSoft = (text) => (text ? '<p class="mt-soft">' + miEsc(text) + '</p>' : '');
 const miSrvN = (d, k) => (d && d.readings && Number.isFinite(Number(d.readings[k])) ? Number(d.readings[k]) : 0);
 const miSrvCount = (d) => miSrvN(d, 'admin') + miSrvN(d, 'kiosk');
@@ -1192,12 +1191,9 @@ function miSrvEmpty(e) {
     return 'the readings of ' + unread + ' could not be read when the copy was made' + (unread.includes(' and ') ? '' : ' and no readings of the other server were on disk then');
 }
 function miSrvSaved(e, ev) {
-    const notes = ['Saved on ' + miStamp(e.finalisedAt || e.capturedAt) + ' from the readings of that time.'];
-    const start = miMs(e.episodeStart);
-    if (e.state !== 'final') {
-        notes.push(start !== null && Date.now() - start < MI_SRV_PARTIAL_MS ? 'This copy is partial: it is still being saved.'
-            : 'This copy is partial: the server stopped saving before the window ended.');
-    }
+    // a copy that is not closed says only that, and when it was last written: why it is still open cannot be known here
+    const notes = [e.state === 'final' ? 'Saved on ' + miStamp(e.finalisedAt || e.capturedAt) + ' from the readings of that time.'
+        : 'This copy of the readings of that time has not been closed yet. It was last updated on ' + miStamp(e.capturedAt) + '.'];
     const unread = miSrvUnread(e), empty = miSrvEmpty(e);
     if (e.readingsAvailable === false) notes.push(empty.charAt(0).toUpperCase() + empty.slice(1) + ', so it shows nothing about these minutes.');
     else if (unread) notes.push('The readings of ' + unread + ' could not be read when the copy was made, so readings that this copy does not hold may still have been on disk.');
@@ -1218,7 +1214,10 @@ function miSrvWhy(startMs, ev) {
     const at = (e) => miMs(e.episodeStart) === startMs;
     const saved = miSrvList(ev.episodes).find(at), removed = miSrvList(ev.removed).find(at);
     if (saved && saved.unreadable) return 'A copy of these readings was saved, but the saved copy could not be read.';
-    if (saved) return 'A copy was saved on ' + miStamp(saved.finalisedAt || saved.capturedAt) + ', but ' + miSrvEmpty(saved) + ', so nothing is known about these minutes.';
+    if (saved) {
+        return (saved.state === 'final' ? 'A copy was saved on ' + miStamp(saved.finalisedAt || saved.capturedAt) : 'A copy that has not been closed yet was last updated on ' + miStamp(saved.capturedAt)) +
+            ', but ' + miSrvEmpty(saved) + ', so nothing is known about these minutes.';
+    }
     if (removed) return removed.why === 'size' ? miSrvTooLarge(removed) : 'A copy of these readings was saved. It was ' + miSrvRemoved(removed, ev);
     const days = Number(ev.readingsKeptDays);
     if (!Number.isFinite(days) || startMs === null || Date.now() - startMs <= days * MI_DAY) return '';
@@ -1240,7 +1239,7 @@ function miSrvOthers(mainMs, ev, reopened, said) {
         if (e.unreadable || !e.diagnosis) return '<p class="mt-srv-ep">' + when + 'The saved copy could not be read.</p>';
         const counts = Object.keys(MI_SRV_TAG).map((v) => [miSrvList(e.diagnosis.causes).filter((c) => c.verdict === v).length, MI_SRV_TAG[v].toLowerCase()])
             .filter(([n]) => n > 0).map(([n, tag]) => n + ' ' + tag);
-        const short = (e.readingsAvailable === false ? [miSrvEmpty(e)] : counts).concat(e.state === 'final' ? [] : ['partial copy']).join(', ');
+        const short = (e.readingsAvailable === false ? [miSrvEmpty(e)] : counts).concat(e.state === 'final' ? [] : ['not closed yet']).join(', ');
         return '<details class="mt-srv-ep" data-k="' + miMs(e.episodeStart) + '"><summary>' + when + miEsc(short) + '</summary>' + miSrvBody(e.diagnosis, '', miSrvSaved(e, ev), []) + '</details>';
     }).join('');
     return '<h5 class="mt-srv-more">' + (mainMs === null ? 'Saved copies of the readings' : 'Other times it opened') + '</h5>' +

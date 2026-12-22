@@ -99,4 +99,34 @@ test('a copy that holds readings says which server could not be read when it was
     assert.equal(shown({ admin: 'read', kiosk: 'read' }).includes('could not be read'), false);
     assert.equal(shown({ admin: 'read', kiosk: 'none' }).includes('could not be read'), false);
 });
+
+test('a copy that is not closed says so with the time it was last updated, and never why', () => {
+    const updated = iso(START + MIN);
+    const open = { state: 'partial', finalisedAt: null, capturedAt: updated };
+    const line = `This copy of the readings of that time has not been closed yet. It was last updated on ${page.miStamp(updated)}.`;
+    const never = ['stopped saving', 'still being saved', 'Saved on', 'partial'];
+    // an incident of ten days ago and one of a minute ago: the words are the same, the page does not guess from the age
+    for (const start of [START, Date.now() - MIN]) {
+        const at = { episodeStart: iso(start), diagnosis: diagnosisOf(23, { started: iso(start) }) };
+        const main = words(fileOf(evidenceOf({ episodes: [copyOf(23, { ...open, ...at })] }), diagnosisOf(0, { started: iso(start) })));
+        assert.equal(main.includes(line), true, main);
+        for (const word of never) assert.equal(main.includes(word), false, `${word}: ${main}`);
+    }
+    // a closed copy says when it was saved
+    const closed = words(fileOf(evidenceOf({ episodes: [copyOf(23)] })));
+    assert.equal(closed.includes(`Saved on ${page.miStamp(iso(START + 4 * MIN))} from the readings of that time.`), true, closed);
+    assert.equal(closed.includes('not been closed'), false, closed);
+
+    // under "Other times it opened": in its one line and in its notes
+    const earlier = copyOf(23, { ...open, episodeStart: iso(START - DAY), diagnosis: diagnosisOf(23, { started: iso(START - DAY) }) });
+    const html = fileOf(evidenceOf({ episodes: [earlier] }), diagnosisOf(0, { reopened: true }));
+    assert.equal(html.includes(' 1 not seen, not closed yet</summary>'), true, html);
+    assert.equal(words(html).includes(line), true, words(html));
+    for (const word of never) assert.equal(words(html).includes(word), false, `${word}: ${words(html)}`);
+
+    // a copy with no readings that is not closed is not said as "saved"
+    const empty = words(fileOf(evidenceOf({ episodes: [copyOf(0, open)] })));
+    assert.equal(empty.includes(`A copy that has not been closed yet was last updated on ${page.miStamp(updated)}, but no readings of that time were on disk when the copy was made, so nothing is known about these minutes.`), true, empty);
+    assert.equal(empty.includes('A copy was saved'), false, empty);
+});
 // <Jun Kai end>
