@@ -23,7 +23,7 @@ const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((reso
 
 // up: whether the kiosk server answers. pathDown: a visitor path step that fails. mode: ask, delayed or auto
 function kiosk({ mode = 'ask', automation = 'on', conf = {}, verify = true, up = true } = {}) {
-    const w = { t: START, up, pathDown: null, pathState: 'down', runs: [], pathRuns: [], sent: [], probes: 0, dieAtProbe: null, wallOk: true, start: null, off: [], minute: 0, lose: () => false };
+    const w = { t: START, up, pathDown: null, pathState: 'down', runs: [], pathRuns: [], sent: [], probes: 0, dieAtProbe: null, wallOk: true, start: null, off: [], minute: 0, dbError: null, lose: () => false };
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'faultwords-'));
     // lose: a write to the timeline that fails, by event type
     const plain = incidents.memoryStore();
@@ -60,7 +60,7 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {}, verify = true, up =
     const mail = createFaultMail({
         store, now, settings: current,
         stateFile: () => path.join(folder, 'fault-mail.json'), recipientsFile: () => path.join(folder, 'fault-mail-recipients.json'),
-        recipients: async () => ['a@example.com'], ready: async () => true,
+        recipients: async () => { if (w.dbError) throw w.dbError; return ['a@example.com']; }, ready: async () => true,
         send: async (message) => { w.sent.push(message); return { success: true }; }, linkBase: () => ''
     });
     // one minute of the server: a health check and a path check every 5 minutes, then the check of the detection, the
@@ -532,6 +532,28 @@ test('the outage email says when the database did not answer, and that the app c
     assert.equal(await s.mail.outageBack(slept), true);
     assert.equal(s.w.sent[0].text.split('\n\n')[1], 'The first check that failed was at 23 Dec 2026, 9:00 am and the last one at 23 Dec 2026, 9:02 am (Singapore time). When it came back after that is not known.');
     assert.ok(!/minutes/.test(s.w.sent[0].text), 'no length when the end is not known');
+});
+
+test('the database answering again is only mailed while the database really answers, and is not lost', async () => {
+    const record = { since: START, until: START + 5 * MINUTE, endKnown: true };
+    const k = kiosk();
+    await k.run(1); // the address file is written
+    k.w.dbError = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    assert.equal(await k.mail.outageBack(record), false);
+    await k.mail.sweep();
+    assert.deepEqual(k.w.sent, [], 'it does not answer now, so nobody is told that it does');
+    k.w.dbError = null;
+    await k.mail.sweep();
+    await k.mail.sweep();
+    assert.equal(k.w.sent.length, 1, 'mailed once, at the first check the database answers');
+    assert.match(k.w.sent[0].subject, /^Fixed: Database answering again/);
+
+    // an answer that is an error is still an answer: the saved address list is used
+    const e = kiosk();
+    await e.run(1);
+    e.w.dbError = Object.assign(new Error('no such column'), { code: 'ER_BAD_FIELD_ERROR' });
+    assert.equal(await e.mail.outageBack(record), true);
+    assert.equal(e.w.sent.length, 1);
 });
 
 test('the words: no claim the app cannot prove, no dashes, and short enough to read', () => {

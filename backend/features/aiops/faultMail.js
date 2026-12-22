@@ -20,6 +20,7 @@ const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const fixes = require('./fixes');
 const { latestStart } = require('./episodes');
+const { unreachable } = require('./outage');
 
 const STATE_FILE = 'fault-mail.json';
 const RECIPIENTS_FILE = 'fault-mail-recipients.json';
@@ -232,6 +233,7 @@ function createFaultMail(overrides = {}) {
     };
     let state = null;
     let running = null;
+    let backWaiting = null; // an outage whose "answering again" email waits, because the database did not answer when it was due
     const on = () => (d.settings() || {}).faultEmails === true;
 
     function load() {
@@ -250,13 +252,15 @@ function createFaultMail(overrides = {}) {
         try { writeJsonAtomic(d.stateFile(), state); } catch (error) { console.warn(`[fault emails] could not save ${STATE_FILE}: ${error.message}`); }
     }
 
-    // the addresses from the database, kept in a file for the time the database is down
-    async function addresses() {
+    // the addresses from the database, kept in a file for the time the database is down. mustAnswer: null instead of the
+    // file while the database does not answer
+    async function addresses(mustAnswer = false) {
         try {
             const list = [...new Set((await d.recipients()).map((email) => String(email).trim()).filter((email) => /^[^\s@]+@[^\s@]+$/.test(email)))];
             try { writeJsonAtomic(d.recipientsFile(), { savedAt: d.now().toISOString(), emails: list }); } catch { /* the next check tries again */ }
             return list;
-        } catch {
+        } catch (error) {
+            if (mustAnswer && unreachable(error)) return null;
             const saved = readJson(d.recipientsFile(), null);
             return saved && Array.isArray(saved.emails) ? saved.emails : [];
         }
@@ -315,12 +319,14 @@ function createFaultMail(overrides = {}) {
         const nowMs = d.now().getTime();
         if (!on()) {
             // switched off: nothing waits, and switching on again starts by recording what is open
+            backWaiting = null;
             if (state.primed || Object.keys(state.episodes).length) {
                 state = { version: 1, primed: false, episodes: {}, lastFound: {}, outage: null };
                 save();
             }
             return { sent: 0 };
         }
+        if (backWaiting) await outageBack(backWaiting);
         const store = d.store;
         const openRows = await store.listOpen();
         const open = openRows.filter(isFault);
@@ -452,6 +458,10 @@ function createFaultMail(overrides = {}) {
         if (!on() || !record || !record.since) return false;
         load();
         if (state.outage && state.outage.since === record.since && state.outage.back) return false;
+        // the address list is read from the database, so this query shows whether it really answers now
+        const list = await addresses(true);
+        backWaiting = list ? null : record;
+        if (!list) return false;
         // the end is not known when the PC slept or the server was off: until is then the last check that failed
         const when = record.endKnown === false
             ? `The first check that failed was at ${sgtTime(record.since)} and the last one at ${sgtTime(record.until)} (Singapore time). When it came back after that is not known.`
@@ -462,7 +472,7 @@ function createFaultMail(overrides = {}) {
             'The app has no fix that starts the database, so it cannot say what brought it back. It does not know whether somebody did something on the PC.',
             'If the app could save the outage, it is on the Maintenance page as an incident.'
         ];
-        const ok = !!await deliver('database-back', `Fixed: Database answering again${state.outage && state.outage.since === record.since && state.outage.down ? '' : ' (it was down from ' + sgtTime(record.since) + ')'}`, lines, await addresses());
+        const ok = !!await deliver('database-back', `Fixed: Database answering again${state.outage && state.outage.since === record.since && state.outage.down ? '' : ' (it was down from ' + sgtTime(record.since) + ')'}`, lines, list);
         if (ok) { state.outage = { since: record.since, down: !!(state.outage && state.outage.down), back: true }; save(); }
         return ok;
     }
