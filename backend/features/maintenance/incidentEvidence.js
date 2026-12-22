@@ -27,6 +27,9 @@ const DIR = path.join(__dirname, '..', '..', 'data', 'incident-evidence');
 const FORMAT = 1;
 const SWEEP_EVERY_MS = 2 * 60 * 1000;
 const FIRST_SWEEP_MS = 20 * 1000;
+// a sweep that takes longer than this is given up, so one call that never answers (the database has no time limit of
+// its own) cannot stop every later sweep
+const SWEEP_LIMIT_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // one copy is about 15 to 30 KB (27 reading lines from each server), so 1000 copies stay under 25 MB in normal use.
 // The limits are chosen sizes: enough for about a year of incidents, small next to the PC's disk
@@ -57,8 +60,19 @@ const LIMITS = { maxFiles: MAX_FILES, maxBytes: MAX_BYTES, maxAgeDays: MAX_AGE_D
 
 // finals: the episodes known to have a final copy, so a sweep does not read their files again. settled: incident id ->
 // { mark, times }, the row as it was when every episode of it was done and in how many sweeps, so an unchanged closed
-// incident costs no database read
-const state = { timer: null, first: null, running: false, finals: new Set(), settled: new Map(), told: new Set(), lastError: null, lastSweep: null, tempSeq: 0 };
+// incident costs no database read. running: the number of the sweep that holds the slot, 0 when none does. slot: the
+// last number given out, never set back. work: the sweep that was started last, for the tests
+const state = {
+    timer: null, first: null, running: 0, slot: 0, work: null, finals: new Set(), settled: new Map(), told: new Set(), lastError: null, lastSweep: null,
+    tempSeq: 0
+};
+
+// thrown inside a sweep that was given up: it stops there, so an answer that comes late changes nothing
+const GIVEN_UP = new Error('this sweep was given up');
+// slot: the number of the sweep that asks, or undefined for a call from outside a sweep
+function own(slot) {
+    if (slot !== undefined && state.running !== slot) throw GIVEN_UP;
+}
 
 const iso = (ms) => new Date(ms).toISOString();
 const whole = (value) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null);
@@ -84,7 +98,8 @@ function fileOf(dir, id, startMs) {
 }
 
 // each kind of failure is said once (LOG_LEVEL=debug shows it), so a full disk does not fill the terminal every sweep
-function quiet(kind, err) {
+function quiet(kind, err, slot) {
+    own(slot);
     state.lastError = `${kind}: ${err && err.message ? err.message : err}`;
     if (state.told.has(kind)) return;
     state.told.add(kind);
@@ -94,7 +109,8 @@ function quiet(kind, err) {
 // Written to a temp file in the same folder and renamed over the real one, so a reader finds the old copy or the new
 // one and never half of one. Windows refuses the rename while another program holds the file: tried a few times, then
 // the temp file is removed, the old copy stays as it was and the caller tries again on a later sweep.
-async function writeAtomic(file, text) {
+async function writeAtomic(file, text, slot) {
+    own(slot);
     state.tempSeq += 1;
     const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${state.tempSeq}.tmp`);
     try {
@@ -106,6 +122,8 @@ async function writeAtomic(file, text) {
             await handle.close();
         }
         for (let attempt = 0; ; attempt += 1) {
+            // the temp file of a sweep that was given up is removed below and never takes the place of the copy
+            own(slot);
             try {
                 await fs.promises.rename(temp, file);
                 return;
@@ -178,7 +196,7 @@ async function readEvicted(dir) {
 }
 
 // Adds the copies about to be removed to the list. False when the list could not be written: then nothing is removed.
-async function noteEvicted(dir, files, now, limits) {
+async function noteEvicted(dir, files, now, limits, slot) {
     const old = await readEvicted(dir);
     if (!old) return false;
     const going = new Set(files.map((f) => keyOf(f.id, f.start)));
@@ -190,10 +208,10 @@ async function noteEvicted(dir, files, now, limits) {
         complete = false;
     }
     try {
-        await writeAtomic(path.join(dir, EVICTED_FILE), JSON.stringify({ format: FORMAT, complete, entries }));
+        await writeAtomic(path.join(dir, EVICTED_FILE), JSON.stringify({ format: FORMAT, complete, entries }), slot);
         return true;
     } catch (err) {
-        quiet('the list of removed copies could not be saved', err);
+        quiet('the list of removed copies could not be saved', err, slot);
         return false;
     }
 }
@@ -201,18 +219,21 @@ async function noteEvicted(dir, files, now, limits) {
 // Keeps the folder within the limits: copies older than the oldest age go first, then the oldest ones while there are
 // too many files or bytes. The age of a copy is the episode start in its name, because a file's own date changes when
 // it is copied or restored. Each removal is noted before the file is deleted, so a copy never goes missing without a note.
-async function prune(dir, now, limits = LIMITS) {
+async function prune(dir, now, limits = LIMITS, slot) {
     let names;
     try { names = await fs.promises.readdir(dir); } catch { return 0; }
     const files = [];
     for (const name of names) {
         const m = FILE_NAME.exec(name);
-        try {
-            const stat = await fs.promises.stat(path.join(dir, name));
-            if (m) files.push({ name, id: Number(m[1]), start: Number(m[2]), size: stat.size });
-            // a temp file left when the server stopped in the middle of a write: not a copy, and it must not pile up
-            else if (name.endsWith('.tmp') && now - stat.mtimeMs > TEMP_OLD_MS) await fs.promises.unlink(path.join(dir, name));
-        } catch { /* gone or held by another program: looked at again on the next sweep */ }
+        let stat;
+        // gone or held by another program: looked at again on the next sweep
+        try { stat = await fs.promises.stat(path.join(dir, name)); } catch { continue; }
+        if (m) files.push({ name, id: Number(m[1]), start: Number(m[2]), size: stat.size });
+        // a temp file left when the server stopped in the middle of a write: not a copy, and it must not pile up
+        else if (name.endsWith('.tmp') && now - stat.mtimeMs > TEMP_OLD_MS) {
+            own(slot);
+            await fs.promises.unlink(path.join(dir, name)).catch(() => {});
+        }
     }
     files.sort((a, b) => a.start - b.start || a.id - b.id);
     let count = files.length;
@@ -225,15 +246,16 @@ async function prune(dir, now, limits = LIMITS) {
         count -= 1;
         bytes -= f.size;
     }
-    if (!going.length || !(await noteEvicted(dir, going, now, limits))) return 0;
+    if (!going.length || !(await noteEvicted(dir, going, now, limits, slot))) return 0;
     let removed = 0;
     for (const f of going) {
+        own(slot);
         try {
             await fs.promises.unlink(path.join(dir, f.name));
             removed += 1;
         } catch (err) {
             if (err.code === 'ENOENT') removed += 1;
-            else quiet('a saved copy could not be removed', err);
+            else quiet('a saved copy could not be removed', err, slot);
         }
     }
     if (removed) console.log(`[incident evidence] removed ${removed} saved ${removed === 1 ? 'copy' : 'copies'} to stay within the storage limits`);
@@ -256,8 +278,9 @@ async function capture(ctx, incident, id, episode) {
     // a removed copy is not made again: it would only be removed again, and its note would no longer be true
     if (state.finals.has(key) || gone.has(key)) return 'kept';
     const old = await readRecord(dir, id, startMs);
+    own(ctx.slot);
     if (old.unreadable || (old.record && !sameIncident(old.record, incident))) {
-        quiet('a saved copy could not be read', new Error(path.basename(file)));
+        quiet('a saved copy could not be read', new Error(path.basename(file)), ctx.slot);
         return 'later';
     }
     if (old.record && old.record.state === 'final') {
@@ -275,9 +298,10 @@ async function capture(ctx, incident, id, episode) {
     try {
         lines = await readingFiles.readWindow(read[0], read[1], readingsDir);
     } catch (err) {
-        quiet('the readings could not be read', err);
+        quiet('the readings could not be read', err, ctx.slot);
         return 'later';
     }
+    own(ctx.slot);
     // what this read could not get. Lines put back from the saved copy below do not change that: the file may be
     // readable a little later, and a copy closed now would keep fewer lines for good
     const unreadable = SERVERS.some((server) => !Array.isArray(lines[server]));
@@ -309,11 +333,12 @@ async function capture(ctx, incident, id, episode) {
     try {
         if (Buffer.byteLength(text) > limits.maxRecordBytes) throw new Error(`${path.basename(file)} is too large to keep`);
         await fs.promises.mkdir(dir, { recursive: true });
-        await writeAtomic(file, text);
+        await writeAtomic(file, text, ctx.slot);
     } catch (err) {
-        quiet('a copy could not be saved', err);
+        quiet('a copy could not be saved', err, ctx.slot);
         return 'later';
     }
+    own(ctx.slot);
     if (final) state.finals.add(key);
     return record.state;
 }
@@ -321,7 +346,7 @@ async function capture(ctx, incident, id, episode) {
 // the parts of an incident row that change when it opens again or closes
 const markOf = (incident) => [timeOf(incident.opened_at), timeOf(incident.resolved_at), incident.status, incident.occurrences, timeOf(incident.last_seen_at)].join('|');
 
-async function sweepOnce({ store, dir, readingsDir, now, limits }) {
+async function sweepOnce({ store, dir, readingsDir, now, limits, slot }) {
     const out = { ok: true, finals: 0, partials: 0, later: 0, removed: 0 };
     const keepFrom = now - readingFiles.KEEP_DAYS * DAY_MS;
     let incidents;
@@ -329,11 +354,12 @@ async function sweepOnce({ store, dir, readingsDir, now, limits }) {
         incidents = await store.list({ status: 'all', limit: LIST_MAX, since: keepFrom });
     } catch (err) {
         // the database is down, so which incidents there are is not known: nothing on disk is touched
-        quiet('the incidents could not be listed', err);
+        quiet('the incidents could not be listed', err, slot);
         return { ...out, ok: false };
     }
     const evicted = await readEvicted(dir);
-    const ctx = { dir, readingsDir, now, limits, reads: 0, gone: new Set((evicted ? evicted.entries : []).map((e) => keyOf(e.incidentId, Date.parse(e.episodeStart)))) };
+    own(slot);
+    const ctx = { dir, readingsDir, now, limits, slot, reads: 0, gone: new Set((evicted ? evicted.entries : []).map((e) => keyOf(e.incidentId, Date.parse(e.episodeStart)))) };
     const listed = new Set();
     for (const incident of Array.isArray(incidents) ? incidents : []) {
         const id = idOf(incident && incident.id);
@@ -347,15 +373,17 @@ async function sweepOnce({ store, dir, readingsDir, now, limits }) {
         // done in two sweeps with the same row. One is not enough: the engine changes the row a moment before it writes the
         // event of a new episode, and a sweep that lands in between sees the new row with the old events
         if (before && before.mark === mark && before.times >= 2) continue;
-        let events;
+        let episodes;
         try {
-            events = await store.events(id);
+            const events = await store.events(id);
+            own(slot);
+            // inside the try: an answer that is no list of events must not stop the copies of the other incidents
+            episodes = actualEpisodes(events, incident.resolved_at).map((e, i) => ({ at: e.startEvent.at !== undefined ? e.startEvent.at : e.startEvent.t, ms: e.start, first: i === 0 }));
         } catch (err) {
-            quiet('the events of an incident could not be read', err);
+            quiet('the events of an incident could not be read', err, slot);
             out.later += 1;
             continue;
         }
-        const episodes = actualEpisodes(events, incident.resolved_at).map((e, i) => ({ at: e.startEvent.at !== undefined ? e.startEvent.at : e.startEvent.t, ms: e.start, first: i === 0 }));
         // an incident with no opening event still opened once, at the time on its row
         if (!episodes.length) episodes.push({ at: null, ms: timeOf(incident.opened_at), first: true });
         let done = true;
@@ -373,24 +401,42 @@ async function sweepOnce({ store, dir, readingsDir, now, limits }) {
     }
     for (const id of state.settled.keys()) if (!listed.has(id)) state.settled.delete(id);
     if (state.finals.size > 20000) state.finals.clear();
-    out.removed = await prune(dir, now, limits);
+    out.removed = await prune(dir, now, limits, slot);
     return out;
 }
 
 // One sweep: saves a copy for every episode of the last KEEP_DAYS that has no final copy yet, then keeps the folder
 // within its limits. Never throws. Returns null when a sweep is already running, else what it did.
-async function sweep({ store, dir = DIR, readingsDir, now = Date.now(), limits } = {}) {
+// A sweep that is not done after limitMs is given up ({ ok: false, givenUp: true }) and the next one may run. What the
+// old sweep still gets back after that changes nothing: it checks own() before each thing it would write, close,
+// remove, remember or say. Only a file call that was already handed to the disk still finishes.
+async function sweep({ store, dir = DIR, readingsDir, now = Date.now(), limits, limitMs = SWEEP_LIMIT_MS } = {}) {
     if (state.running) return null;
-    state.running = true;
-    try {
-        state.lastSweep = await sweepOnce({ store, dir, readingsDir, now, limits: { ...LIMITS, ...limits } });
-        return state.lastSweep;
-    } catch (err) {
-        quiet('the sweep stopped', err);
-        return { ok: false };
-    } finally {
-        state.running = false;
+    state.slot += 1;
+    const slot = state.slot;
+    state.running = slot;
+    let timer;
+    const late = new Promise((resolve) => {
+        timer = setTimeout(resolve, limitMs, GIVEN_UP);
+        timer.unref();
+    });
+    // a failure is kept as a value, so a sweep that fails after it was given up leaves no error nobody handles
+    state.work = sweepOnce({ store, dir, readingsDir, now, limits: { ...LIMITS, ...limits }, slot }).then((out) => ({ out }), (err) => ({ err }));
+    const first = await Promise.race([state.work, late]);
+    clearTimeout(timer);
+    // the slot is only freed by the sweep that still holds it (reset() may have freed it already)
+    const mine = state.running === slot;
+    if (mine) state.running = 0;
+    if (first === GIVEN_UP) {
+        if (mine) quiet('a sweep did not finish in time', new Error(`given up after ${Math.round(limitMs / 1000)} s`));
+        return { ok: false, givenUp: true };
     }
+    if (first.err) {
+        if (mine) quiet('the sweep stopped', first.err);
+        return { ok: false };
+    }
+    if (mine) state.lastSweep = first.out;
+    return first.out;
 }
 
 // Everything saved for one incident, for the incident file. Reads this folder only, never the database.
@@ -527,6 +573,9 @@ function stop() {
 
 // for the tests: what the module remembers between sweeps
 function reset() {
+    // frees the slot without setting the counter back, so a sweep still on its way from before can never own it again
+    state.running = 0;
+    state.work = null;
     state.finals.clear();
     state.settled.clear();
     state.told.clear();

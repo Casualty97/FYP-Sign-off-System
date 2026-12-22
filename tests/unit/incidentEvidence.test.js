@@ -1355,4 +1355,243 @@ test('a sweep that cannot start says so quietly and throws nothing into the serv
     assert.equal(said.filter((line) => line.includes('the sweep could not start')).length, 1);
     assert.deepEqual(w.names(), []);
 });
+
+// a call that a test answers by hand, for a store or a disk that answers late or never
+function gate() {
+    let open;
+    const promise = new Promise((resolve) => { open = resolve; });
+    return { promise, open };
+}
+
+// a sweep with a short time limit. The limit's timer does not keep the test process running, so this timer does
+function short(t, w, now, more = {}) {
+    const awake = setInterval(() => {}, 1000);
+    t.after(() => clearInterval(awake));
+    return evidence.sweep({ store: w.store, dir: w.dir, readingsDir: w.readingsDir, now, limitMs: 15, ...more });
+}
+
+// everything a sweep can change: the folder, what the module remembers and what it said
+const everything = (w) => JSON.stringify([fs.existsSync(w.dir) ? holds(w.dir) : null, remembered(), said, told]);
+
+test('a sweep that waits on a call that never answers is given up, said once, and the next sweep runs', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    const never = storeWith(w.store, { list: () => new Promise(() => {}) });
+    for (let i = 0; i < 3; i += 1) {
+        const running = short(t, w, OVER, { store: never });
+        // inside the time limit it is still the one sweep that runs
+        assert.equal(await w.sweep(OVER), null);
+        assert.deepEqual(await running, { ok: false, givenUp: true });
+        assert.equal(evidence._state.running, 0);
+    }
+    assert.deepEqual(said, ['[incident evidence] a sweep did not finish in time: given up after 0 s. The next sweep tries again.']);
+    assert.deepEqual(w.names(), []);
+    assert.deepEqual(await w.sweep(OVER), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.record(id).state, 'final');
+});
+
+test('the list of incidents that comes after its sweep was given up changes nothing, also after a newer sweep', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    const g = gate();
+    const slow = storeWith(w.store, { list: async (...args) => { await g.promise; return w.store.list(...args); } });
+    const stale = short(t, w, OVER, { store: slow });
+    const work = evidence._state.work;
+    assert.deepEqual(await stale, { ok: false, givenUp: true });
+    // the newer sweep does its own work while the old one still waits
+    assert.deepEqual(await w.sweep(O + 60 * SEC), { ok: true, finals: 0, partials: 1, later: 0, removed: 0 });
+    const before = everything(w);
+    w.both(series({ from: 90, to: 180 }));
+    g.open();
+    await work;
+    assert.equal(everything(w), before);
+    assert.equal(w.record(id).state, 'partial');
+});
+
+// One case for each place a sweep waits. set: makes the world and returns the sweep's time and limits. The call that
+// answers late is a store call, or a file call: 'wait' waits before the real call, 'hold' after it (a call that was
+// already handed to the disk), 'fail' waits and then fails. The sweep is given up while it waits there. What it gets
+// back afterwards must change nothing, and each case is built so that the step after the wait would leave a mark.
+const A_COPY = (file) => /-\d+\.json$/.test(String(file));
+const LATE = [
+    {
+        name: 'an empty list of incidents',
+        mark: 'the incident would be forgotten',
+        async set(w) { w.both(series()); await open(w.store); await w.sweep(OVER); return { now: OVER + 2 * MIN }; },
+        store: (w, wait) => ({ list: async () => { await wait(); return []; } })
+    },
+    {
+        name: 'a list of incidents that fails',
+        mark: 'the failure would be said and remembered',
+        async set(w) { await open(w.store); return { now: OVER }; },
+        store: (w, wait) => ({ list: async () => { await wait(); throw failWith('ETIMEDOUT'); } })
+    },
+    {
+        name: 'the events of an incident',
+        mark: 'the incident would be remembered as done a second time',
+        async set(w) { w.both(series()); await open(w.store); await w.sweep(OVER); return { now: OVER + 2 * MIN }; },
+        store: (w, wait) => ({ events: async (id) => { await wait(); return w.store.events(id); } })
+    },
+    {
+        name: 'the saved copy',
+        mark: 'the copy would be remembered as closed',
+        async set(w) { w.both(series()); await open(w.store); await w.sweep(OVER); evidence.reset(); return { now: OVER + 2 * MIN }; },
+        fs: ['readFile', A_COPY, 'wait']
+    },
+    {
+        name: 'the readings',
+        mark: 'the folder of the copies would be made',
+        async set(w) { w.both(series()); await open(w.store); return { now: OVER }; },
+        fs: ['readFile', (file) => String(file).endsWith('.jsonl'), 'wait']
+    },
+    {
+        name: 'the folder of the copies',
+        mark: 'a temp file would be counted and written',
+        async set(w) { w.both(series()); await open(w.store); return { now: OVER }; },
+        fs: ['mkdir', () => true, 'hold']
+    },
+    {
+        name: 'the temp file of a copy',
+        mark: 'the partial copy would be replaced',
+        async set(w) { w.both(series({ to: 60 })); await open(w.store); await w.sweep(O + 60 * SEC); w.both(series({ from: 90, to: 180 })); return { now: OVER }; },
+        fs: ['open', (file) => String(file).endsWith('.tmp'), 'wait']
+    },
+    {
+        name: 'the rename of a copy',
+        mark: 'the copy would be remembered as closed',
+        async set(w) { w.both(series()); await open(w.store); return { now: OVER }; },
+        fs: ['rename', () => true, 'hold']
+    },
+    {
+        name: 'the size of an old temp file',
+        mark: 'the temp file would be removed',
+        async set(w) {
+            fs.mkdirSync(w.dir);
+            const temp = path.join(w.dir, '.1-1.json.99.1.tmp');
+            fs.writeFileSync(temp, 'x');
+            fs.utimesSync(temp, new Date(OVER - 11 * MIN), new Date(OVER - 11 * MIN));
+            return { now: OVER };
+        },
+        fs: ['stat', (file) => String(file).endsWith('.tmp'), 'wait']
+    },
+    {
+        name: 'the removal of the first of two copies',
+        mark: 'the second copy would be removed and the removal said',
+        async set(w) { await three(w); return { now: O + 4 * HOUR, limits: { maxFiles: 1 } }; },
+        fs: ['unlink', A_COPY, 'hold']
+    },
+    {
+        name: 'a removal that fails',
+        mark: 'the failure would be said and remembered',
+        async set(w) { await three(w); return { now: O + 4 * HOUR, limits: { maxFiles: 2 } }; },
+        fs: ['unlink', A_COPY, 'fail']
+    }
+];
+
+for (const late of LATE) {
+    test(`given up while it waits for ${late.name}: what comes back later changes nothing (${late.mark})`, async (t) => {
+        // a slow PC can reach the time limit before the sweep is at the wait. That run proves nothing, so the case is
+        // run again with a longer limit until the sweep really waited in the place the case is about
+        for (let limitMs = 15; ; limitMs *= 4) {
+            const w = world(t);
+            const { now, limits } = await late.set(w);
+            const g = gate();
+            let waiting = 0;
+            const wait = async () => { waiting += 1; await g.promise; };
+            const run = async () => {
+                const stale = short(t, w, now, { limits, limitMs, store: late.store ? storeWith(w.store, late.store(w, wait)) : w.store });
+                const work = evidence._state.work;
+                assert.deepEqual(await stale, { ok: false, givenUp: true });
+                const reached = waiting === 1;
+                const before = everything(w);
+                g.open();
+                await work;
+                if (reached) assert.equal(everything(w), before);
+                return reached;
+            };
+            const [name, match, how] = late.fs || [];
+            let entered = false;
+            const reached = !late.fs ? await run() : await withFs(name, async (real, ...args) => {
+                if (entered || !match(...args)) return real(...args);
+                entered = true;
+                const out = how === 'hold' ? await real(...args) : null;
+                await wait();
+                if (how === 'fail') throw failWith('EPERM');
+                return how === 'hold' ? out : real(...args);
+            }, run);
+            if (reached) break;
+            assert.equal(limitMs < 4000, true, 'the sweep never got to the wait');
+        }
+    });
+}
+
+test('a sweep from before the module was told to forget frees nothing, says nothing and remembers nothing', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    await open(w.store);
+    const a = gate();
+    const b = gate();
+    const slowA = storeWith(w.store, { list: async () => { await a.promise; return []; } });
+    const slowB = storeWith(w.store, { list: async (...args) => { await b.promise; return w.store.list(...args); } });
+    const old = short(t, w, O + 60 * SEC, { store: slowA });
+    evidence.reset();
+    const newer = evidence.sweep({ store: slowB, dir: w.dir, readingsDir: w.readingsDir, now: O + 60 * SEC });
+    const slot = evidence._state.running;
+    assert.equal(slot > 0, true);
+    // the old sweep runs into its time limit while the newer one holds the slot
+    assert.deepEqual(await old, { ok: false, givenUp: true });
+    assert.equal(evidence._state.running, slot);
+    assert.equal(await w.sweep(O + 60 * SEC), null);
+    assert.deepEqual(said, []);
+    assert.equal(evidence._state.lastError, null);
+    a.open();
+    b.open();
+    assert.deepEqual(await newer, { ok: true, finals: 0, partials: 1, later: 0, removed: 0 });
+    assert.equal(evidence._state.running, 0);
+
+    // an old sweep that stops with an error after that says nothing
+    const c = gate();
+    const failing = evidence.sweep({ store: storeWith(w.store, { list: async () => { await c.promise; return []; } }), dir: w.dir, readingsDir: w.readingsDir, now: O + 90 * SEC });
+    evidence.reset();
+    c.open();
+    assert.deepEqual(await failing, { ok: false });
+    assert.deepEqual(said, []);
+    assert.equal(evidence._state.lastError, null);
+
+    // and one that still ends well is not remembered as the last sweep
+    const d = gate();
+    const there = gate();
+    let held = 0;
+    await withFs('readdir', async (real, ...args) => {
+        const names = await real(...args);
+        held += 1;
+        if (held === 1) {
+            there.open();
+            await d.promise;
+        }
+        return names;
+    }, async () => {
+        const ending = evidence.sweep({ store: w.store, dir: w.dir, readingsDir: w.readingsDir, now: O + 90 * SEC });
+        await there.promise;
+        evidence.reset();
+        d.open();
+        assert.deepEqual(await ending, { ok: true, finals: 0, partials: 1, later: 0, removed: 0 });
+    });
+    assert.equal(evidence._state.lastSweep, null);
+});
+
+test('events that are no list for one incident do not stop the copies of the others', async (t) => {
+    for (const answer of [{}, null, 'no', 5, [null], [{ type: 'opened' }, 7]]) {
+        const w = world(t);
+        w.both(series());
+        const first = await open(w.store);
+        const second = await open(w.store, O + MIN, { fingerprint: 'services:slow:kiosk', subject: 'kiosk' });
+        const store = storeWith(w.store, { events: async (id) => (id === first ? answer : w.store.events(id)) });
+        const out = await w.sweep(O + HOUR, undefined, store);
+        assert.equal(out.ok, true, JSON.stringify(answer));
+        assert.equal(w.names().includes(`${second}-${O + MIN}.json`), true, JSON.stringify(answer));
+    }
+});
 // <Jun Kai end>
