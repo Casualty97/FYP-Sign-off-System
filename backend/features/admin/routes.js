@@ -1028,6 +1028,10 @@ router.post('/login', (req, res) => {
             // <Jun Kai start> a wrong password counts; a database error (it carries a code) does not
             if (!err.code && loginLimit.fail(username, req.ip)) logAudit('LOGIN_LOCKED', username, null, null, req);
             // <Jun Kai end>
+            // <Jun Kai start> the text of a database error names the database's address and port, so it stays in the
+            // server's log (auth.loginUser prints it) and the login page gets a plain sentence instead
+            if (err.code) return res.status(503).json({ success: false, error: 'The sign in could not be checked because the database is not answering. Please try again in a few minutes.' });
+            // <Jun Kai end>
             return res.status(401).json({ error: err.message });
         }
         loginLimit.success(username, req.ip); // <Jun Kai/>
