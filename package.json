@@ -44,12 +44,12 @@
     "express-rate-limit": "^8.7.6",
     "express-session": "^1.18.2",
     "multer": "^2.5.0",
-    "mysql2": "^3.26.6",
-    "nodemailer": "^10.6.6",
+    "mysql2": "^3.27.0",
+    "nodemailer": "^10.6.7",
     "qrcode": "^1.5.4",
     "selfsigned": "^4.0.1",
     "sharp": "^0.35.6",
-    "sql-escaper": "^1.9.1",
+    "sql-escaper": "^1.10.5",
     "uuid": "^14.0.3",
     "yauzl": "^3.4.0"
   },
@@ -58,7 +58,7 @@
     "node": ">=22.12.0"
   },
   "devDependencies": {
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "globals": "^17.15.0"
   },
   "overrides": {
