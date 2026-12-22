@@ -232,6 +232,8 @@ test('every age is counted from the server clock plus the time since the answer 
     // a time after the server's own clock, or a clock that cannot be read, is not turned into an age
     const ahead = new Date(Date.parse(AT) + MIN).toISOString();
     assert.equal(ml.view(down({ database: { checkedAt: ahead } })).lead[0], 'The database refused the connection. Checked at a time that is not known.');
+    assert.equal(ml.view(down({ database: { checkedAt: ahead } }), { passedMs: 3 * MIN }).lead[0], 'The database refused the connection. Checked at a time that is not known.',
+        'the time the answer has been on the page does not turn it into an age either');
     assert.equal(ml.view(Object.assign(down(), { at: 'now' })).lead[0], 'The database refused the connection. Checked at a time that is not known.');
 });
 
@@ -699,8 +701,20 @@ function pageThatPaints() {
     vm.runInContext(`${cut('mtVerdict')}\n${cut('mtPaint')}`, ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.paint = () => vm.runInContext('mtPaint()', ctx);
+    page.give = (name, value) => { ctx[name] = value; };
     return page;
 }
+
+test('a band sentence that moves under the database sentence is written as text, never as HTML', () => {
+    const page = pageThatPaints();
+    // the sentence of an open incident, which the page normally writes as text, with the line under it that is already HTML
+    page.give('mtBandExtra', () => ({ text: 'Open: <img src=x onerror=alert(1)> & more', sub: '<a href="#i">See it</a>' }));
+    page.mt.failed = true;
+    page.mt.local = down();
+    page.paint();
+    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not answering.');
+    assert.equal(page.ids['mt-verdict-sub'].innerHTML, 'Open: &lt;img src=x onerror=alert(1)&gt; &amp; more <a href="#i">See it</a>');
+});
 
 test('while the panel shows, the band, the header dot, the Database box and the live map say that the database is not answering', () => {
     const page = pageThatPaints();

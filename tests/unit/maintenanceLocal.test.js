@@ -140,6 +140,17 @@ test('a figure the reading does not hold stays null and never turns into 0', asy
     assert.equal(kiosk.poolWaits, null, 'a count that is not a number is not a count');
     assert.equal(localView.serverView('admin', [{ at: 'never' }], T).state, 'unreadable');
     assert.equal(localView.serverView('admin', undefined, T).state, 'unreadable');
+    // a reading that names its pools but holds no wait counts: the count is not known, and the other figures still show
+    const bare = folder('no-counts');
+    writeDay(bare, 'admin', T, [line(T - 10 * SEC, { queued: undefined })]);
+    writeDay(bare, 'kiosk', T, [line(T - 10 * SEC, { queued: null })]);
+    for (const server of (await view(bare).build()).live.servers) assert.deepEqual([server.state, server.cpu, server.poolWaits], ['read', 12, null], server.key);
+    assert.equal(localView.serverView('admin', [JSON.parse(line(T - 10 * SEC, { queued: 'none' }))], T).poolWaits, null);
+});
+
+test('a reading with a time after the server clock has the age 0, never a negative age', () => {
+    const ahead = localView.serverView('admin', [JSON.parse(line(T + 5 * SEC))], T);
+    assert.deepEqual([ahead.state, ahead.ageMs, ahead.late], ['read', 0, false]);
 });
 
 test('the reading folder failing as a whole still gives an answer, with both servers unreadable', async () => {
@@ -240,6 +251,32 @@ test('a database that never answers cannot hold the answer past the wait, and it
     }
     assert.ok(localView.PING_CONNECT_MS < localView.PING_WAIT_MS, 'a hanging connect ends itself before the wait is over');
     assert.ok(localView.PING_WAIT_MS <= 2000, 'the wait stays short');
+});
+
+test('a query that throws on a connection that was handed out later reads as not answering, and the connection is closed', async () => {
+    let destroyed = 0;
+    const connection = { query() { throw Object.assign(new Error('query broke at 10.1.2.3 as kioskuser'), { code: 'EQUERYBROKE' }); }, destroy() { destroyed += 1; } };
+    const pool = () => ({ getConnection: (cb) => setImmediate(() => cb(null, connection)) });
+    const local = await view(null, { pool, readWindow: () => ({}), waitMs: 300 }).build();
+    assert.deepEqual([local.database.answers, local.database.reason], [false, 'EQUERYBROKE']);
+    assert.equal(destroyed, 1);
+    assert.equal(JSON.stringify(local).includes('10.1.2.3'), false);
+});
+
+test('a connection that cannot be closed still gives the answer, when the database answers and when it does not', async () => {
+    const gone = () => { throw new Error('already closed'); };
+    const answers = { query: (sql, done) => setImmediate(() => done(null, [{ 1: 1 }])), destroy: gone };
+    const silent = { query() {}, destroy: gone };
+    const cases = [[answers, true, null], [silent, false, 'no-answer-in-time']];
+    for (const [connection, expected, reason] of cases) {
+        const pool = () => ({ getConnection: (cb) => setImmediate(() => cb(null, connection)) });
+        const built = view(null, { pool, readWindow: () => ({}), waitMs: 80 }).build();
+        let timer;
+        const local = await Promise.race([built, new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2000); })]);
+        clearTimeout(timer);
+        assert.ok(local, 'the answer came');
+        assert.deepEqual([local.database.answers, local.database.reason], [expected, reason]);
+    }
 });
 
 test('a connection that arrives after the wait is over is closed and never turns the answer around', async () => {
