@@ -12,10 +12,12 @@ Read these four points before you use the page:
 - Whether check 1 was done is not written on this page, because this repository is public. The owner keeps that
   record outside the repository.
 - The commands were written from the code. No command on this page was run on a kiosk or on the test VM before it
-  was written down, so try every command on the team's test VM before you rely on it. Only the blocks that rewrite
-  or copy the settings file (step D of check 1, part C of check 2 with its undo, and the removal of the client
-  files in the cleanup of check 2) were tried, with made up values on scratch files. Where a behaviour could not be
-  read from the code, the text says "to confirm on the VM".
+  was written down, so try every command on the team's test VM before you rely on it. Only these blocks were tried,
+  on scratch copies with made up values, in Windows PowerShell 5.1 and in PowerShell 7: step D of check 1, the copy
+  and compare lines of steps B and E of check 1, part C of check 2 with its undo, and the cleanup of check 2. In
+  those runs every MySQL command went to a small stand in program that only writes down what it was asked. No real
+  MySQL answered them, so what MySQL itself does with those commands is still to confirm on the VM. Where a
+  behaviour could not be read from the code, the text says "to confirm on the VM".
 - Every fact about the kiosk names the file it was read from, so you can open that file and check it.
 
 ## The five checks
@@ -195,7 +197,7 @@ First decide whether this step is needed on this PC:
 - A kiosk that runs from a copy of the repository with a MySQL of the PC uses the login in its own `backend/.env`.
   If that login is the one from the old tracked file, or the one shown in `docs/START_HERE.md`, it is public and
   must be changed. The start of the kiosk also warns when no password is set at all: "DB_PASSWORD is not set in
-  backend/.env, so the database password is the built-in one from backend/core/db.js, which anyone with the code can
+  backend/.env, so the database password is the built in one from backend/core/db.js, which anyone with the code can
   read." (`backend/core/keyCheck.js`).
 
 Steps, for a kiosk that runs from a copy of the repository:
@@ -229,8 +231,30 @@ Steps, for a kiosk that runs from a copy of the repository:
    ```
 
 6. Type `exit` to leave the client.
-7. Open `backend\.env` in Notepad, replace the value after `DB_PASSWORD=` with the new password, save and close.
-   Nobody else may see the screen while the file is open.
+7. Keep a copy of the settings file first, so that a slip in Notepad can be found and put right. The copy is never
+   opened. This prints `copied`:
+
+   ```powershell
+   if (Test-Path -LiteralPath backend\.env.before-edit) { 'STOP: a copy is already there' } else { Copy-Item -LiteralPath backend\.env -Destination backend\.env.before-edit; 'copied' }
+   ```
+
+   If it prints `STOP`, an earlier try left its copy behind, and that copy may hold older values. Remove it with the
+   two lines at the end of step 8 and run this line again.
+
+   Then open `backend\.env` in Notepad, replace the value after `DB_PASSWORD=` with the new password, save and
+   close. Nobody else may see the screen while the file is open. Check that no other line was changed. This prints
+   `True` and then `0`, and it shows no value:
+
+   ```powershell
+   $a = @(Get-Content backend\.env); $b = @(Get-Content backend\.env.before-edit)
+   $a.Count -eq $b.Count
+   @(Compare-Object $a $b -CaseSensitive | Where-Object { $_.InputObject -cnotmatch '^DB_PASSWORD=' }).Count
+   Remove-Variable a, b
+   ```
+
+   If it prints anything else, another line was changed by mistake. Put the copy back with
+   `Move-Item -LiteralPath backend\.env.before-edit -Destination backend\.env -Force`, make the copy again and type
+   the new password again. The copy holds the old password, so putting it back is not an undo of this step.
 8. Check the login without showing it. Both commands print no value:
 
    ```powershell
@@ -239,7 +263,13 @@ Steps, for a kiosk that runs from a copy of the repository:
    ```
 
    The first prints `1`. The second (`scripts/install/setup.js`, the part named `check`) prints a line of the form
-   `database <name>: N tables, N admin account(s)`. That line only appears when the new login works.
+   `database <name>: N tables, N admin account(s)`. That line only appears when the new login works. When both are
+   right, remove the copy of step 7, because it holds the old password. The second line must print `False`:
+
+   ```powershell
+   Remove-Item -LiteralPath backend\.env.before-edit
+   Test-Path -LiteralPath backend\.env.before-edit
+   ```
 9. Start the kiosk. The start must not print the "DB_PASSWORD is not set" warning. Sign in on the admin page.
 10. Prove that the old login is dead. Run `mysql -u KIOSK_USER -p` and type the old password. MySQL must answer
     "Access denied".
@@ -277,7 +307,7 @@ From the code (`database/rotate-encryption-key.js`, npm script `db:rotate-key`):
   `pending.key` is removed.
 - If the tool stops anywhere, the same command is run again. It takes the key from `pending.key` and skips the
   values that were already moved. While `pending.key` exists, the kiosk shows "A key rotation did not finish. Stop
-  the kiosk and run npm run db:rotate-key again to finish it." (`backend/core/keyRotation.js`).
+  the kiosk and run `npm run db:rotate-key` again to finish it." (`backend/core/keyRotation.js`).
 - The tool never prints a key. It prints fingerprints of 16 characters.
 - Visitor archives that were written before the rotation keep the old key. The old key file must be kept with them.
 
@@ -381,16 +411,19 @@ was sent before the change stops working.
    that step: remove it with the commands of step 8 and never put it back.
 
    Then make the copy and write the new value. The new value is 64 random characters, the same form the installer
-   uses (`scripts/install/setup.js`). The settings file is only written when exactly one `SESSION_SECRET` line was
-   read from it. The block prints `written` and then `True`, and it shows no value. `True` means that the settings
-   file still has as many lines as the copy:
+   uses (`scripts/install/setup.js`). The block works in Windows PowerShell 5.1 and in PowerShell 7. The settings
+   file is only written when this paste made the copy, the new value has that form and exactly one
+   `SESSION_SECRET` line was read from the file. So a block pasted twice never writes over the copy. The block
+   prints `written` and then `True`, and it shows no value. `True` means that the settings file still has as many
+   lines as the copy:
 
    ```powershell
-   Copy-Item -LiteralPath backend\.env -Destination backend\.env.before-secret
-   $new = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
+   $fresh = -not (Test-Path -LiteralPath backend\.env.before-secret); if ($fresh) { Copy-Item -LiteralPath backend\.env -Destination backend\.env.before-secret }
+   $bytes = New-Object byte[] 32; $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($bytes); $rng.Dispose()
+   $new = -join ($bytes | ForEach-Object { $_.ToString('x2') })
    $lines = @(Get-Content backend\.env)
-   if (@($lines -match '^SESSION_SECRET=').Count -eq 1) { $lines -replace '^SESSION_SECRET=.*$', "SESSION_SECRET=$new" | Set-Content backend\.env; 'written' } else { 'NOT written: the settings file was not read as expected' }
-   Remove-Variable new, lines
+   if ($fresh -and $new -cmatch '^[0-9a-f]{64}$' -and @($lines -match '^SESSION_SECRET=').Count -eq 1) { $lines -replace '^SESSION_SECRET=.*$', "SESSION_SECRET=$new" | Set-Content backend\.env; 'written' } else { 'NOT written: the settings file was not read as expected' }
+   Remove-Variable fresh, bytes, rng, new, lines
    @(Get-Content backend\.env).Count -eq @(Get-Content backend\.env.before-secret).Count
    ```
 
@@ -444,7 +477,35 @@ For each name of the list from "Before you start" that is not covered by steps A
 1. Sign in to the service that issued the key and delete or revoke the old key there.
 2. Create a new key only if the kiosk uses that feature. The AI features start switched off
    (`backend/features/aiSettings/store.js`), so a key of an online AI service can stay empty until someone needs it.
-3. If a new key is needed, the owner types it into `backend\.env` in Notepad and restarts the kiosk.
+3. If a new key is needed, the owner types it into `backend\.env` in Notepad. First keep a copy of the settings
+   file, so that a slip in Notepad can be found and put right. The copy is never opened. This prints `copied`:
+
+   ```powershell
+   if (Test-Path -LiteralPath backend\.env.before-edit) { 'STOP: a copy is already there' } else { Copy-Item -LiteralPath backend\.env -Destination backend\.env.before-edit; 'copied' }
+   ```
+
+   If it prints `STOP`, an earlier try left its copy behind, and that copy may hold older values. Remove it with the
+   two lines at the end of this step and run this line again. After saving in Notepad, check that no other line was
+   changed. Put the name in place of `NAME`. This prints `True` and then `0`, and it shows no value. When the
+   setting had no line in the file before and the owner added one, the first line prints `False` and the second
+   still `0`, and that is right too:
+
+   ```powershell
+   $a = @(Get-Content backend\.env); $b = @(Get-Content backend\.env.before-edit)
+   $a.Count -eq $b.Count
+   @(Compare-Object $a $b -CaseSensitive | Where-Object { $_.InputObject -cnotmatch '^NAME=' }).Count
+   Remove-Variable a, b
+   ```
+
+   If it prints anything else, another line was changed by mistake. Put the copy back with
+   `Move-Item -LiteralPath backend\.env.before-edit -Destination backend\.env -Force`, make the copy again and type
+   the key again. When the check is right, remove the copy and restart the kiosk. The second line must print
+   `False`:
+
+   ```powershell
+   Remove-Item -LiteralPath backend\.env.before-edit
+   Test-Path -LiteralPath backend\.env.before-edit
+   ```
 4. Check without showing the value. Put the name in place of `NAME`. It prints `1` when a value is set and `0` when
    the setting is empty:
 
@@ -492,9 +553,10 @@ second database with another name, counts, and removes that second database agai
 ### Who, where and before you start
 
 - Who: the owner, or a teammate the owner has signed in. Use a Windows account that is an administrator. When MySQL
-  was installed as a Windows service, only administrators can read the MySQL root password file
-  (`mysql-data\kiosk-root-password.txt`). Without the service, the account that ran the install can read it too
-  (`Set-ServiceRootAcl` and `Set-PrivateAcl` in `KioskCommon.ps1`).
+  was installed as a Windows service, the MySQL root password file (`mysql-data\kiosk-root-password.txt`) can only
+  be read by administrators, by SYSTEM and by the account the MySQL service runs as (`Set-MySqlRights` in
+  `KioskMachine.ps1`), so of the people only administrators. Without the service, the account that ran the install
+  can read it too (`Set-PrivateAcl` in `KioskCommon.ps1`).
 - Where: the team's test VM only. Never a centre PC and never a PC that runs the real kiosk.
 - The kiosk on the VM was installed with `install.cmd` and is about to be updated (part A is done just before the
   update of check 3).
@@ -655,10 +717,20 @@ All of part C is to confirm on the VM.
    Test-Path -LiteralPath "$envFile.before-drill"
    ```
 
-   If the second number is `1` or the last line prints `True`, an earlier try left the drill database's name in the
-   settings file or left its copy of the settings file behind: do the undo below first, then start part C again.
+   If the second number is `1`, an earlier try left the drill database's name in the settings file: do the undo
+   below first, then start part C again.
+
+   If it prints `1`, `0` and `True`, the settings file already names the kiosk's own database, so the copy that an
+   earlier try left behind is not needed. That copy may hold older values, so never put it back. Remove it, then run
+   the check again:
+
+   ```powershell
+   Remove-Item -LiteralPath "$envFile.before-drill"
+   ```
+
    If it prints `0`, `0` and `False`, this kiosk does not use the installer's database name and part C does not
-   fit it: write "page check not done" into the record and go to the cleanup. Nothing was changed so far.
+   fit it: write "page check not done" into the record and go to the cleanup. Nothing was changed so far. If it
+   prints `0`, `0` and `True`, stop, change nothing and tell the owner.
 
    Then give the right. The name of the user is read from the settings file into a variable and is not shown:
 
@@ -668,6 +740,16 @@ All of part C is to confirm on the VM.
    $hosts   = & $mysql "--defaults-extra-file=$cnf" -N -B -e "SELECT host FROM mysql.user WHERE user = '$dbUser'"
    foreach ($h in $hosts) { & $mysql "--defaults-extra-file=$cnf" -e "GRANT ALL PRIVILEGES ON $drill.* TO '$dbUser'@'$h'" }
    ```
+
+   Then check that MySQL found the user and the right was given. This must print `True`:
+
+   ```powershell
+   [bool]$hosts
+   ```
+
+   If it prints `False`, MySQL gave no answer or has no user of that name, so no right was given. One reason is a
+   name written in quotes in the settings file (`DB_USER="..."`). Nothing was changed so far: write "page check not
+   done" into the record and go to the cleanup.
 
 3. Keep a copy of the settings file and change only the database name. The last line must print `1`. If it prints
    `0`, do the undo below and stop. The first line refuses to write over a copy that is already there, so the copy
@@ -695,26 +777,20 @@ All of part C is to confirm on the VM.
 7. Keep this part under 10 minutes. The kiosk still writes its settings files in `backend\data` while it reads the
    drill database.
 
-Undo of part C, always, also after a stop. Stop the kiosk first, with Ctrl+C in its window. Then check the names.
-This must print `True`:
+Undo of part C, always, also after a stop. Stop the kiosk first, with Ctrl+C in its window. The undo has two
+halves: first the settings file goes back, then the right is taken away.
 
-```powershell
-[bool]($mysql -and $cnf -and $drill -and $envFile -and $dbUser -and $hosts)
-```
-
-If it prints `False`, the window was closed in between, or part C stopped before its step 2 was finished. Run
-step 1 of part B, steps 2 and 3 of part A and the two blocks of step 2 of part C again, whatever the check in that
-step prints this time. They set the same names again. The second block gives the same right a second time, which
-changes nothing, and the undo takes it away.
+First the settings file. This half needs only the name of the settings file, so it also works when MySQL gives no
+answer. If the window was closed in between, set the name again with
+`$envFile = Join-Path 'C:\RPXperienceKiosk' 'app\backend\.env'` before the block. The count must print `1`:
 
 ```powershell
 if (Test-Path -LiteralPath "$envFile.before-drill") { Move-Item -LiteralPath "$envFile.before-drill" -Destination $envFile -Force }
 (Select-String -Path $envFile -Pattern '^DB_NAME=dp_kiosk_db$').Count
-foreach ($h in $hosts) { & $mysql "--defaults-extra-file=$cnf" -e "REVOKE ALL PRIVILEGES ON $drill.* FROM '$dbUser'@'$h'" }
 ```
 
-The count must print `1`. If it prints `0`, no copy was there and the settings file still names the drill
-database. Set the name back and count again. This changes the line only when it names the drill database:
+If it prints `0`, no copy was there and the settings file still names the drill database. Set the name back and
+count again. This changes the line only when it names the drill database:
 
 ```powershell
 (Get-Content $envFile) -replace '^DB_NAME=dp_kiosk_db_restoredrill$', 'DB_NAME=dp_kiosk_db' | Set-Content $envFile
@@ -722,6 +798,24 @@ database. Set the name back and count again. This changes the line only when it 
 ```
 
 If it still prints `0`, stop and tell the owner. Do not start the kiosk.
+
+Then the right. If part C stopped before the `[bool]$hosts` check of its step 2 printed `True`, no right was given:
+skip this half and go to the cleanup. Otherwise check the names. This must print `True`:
+
+```powershell
+[bool]($mysql -and $cnf -and (Test-Path -LiteralPath $cnf) -and $drill -and $dbUser -and $hosts)
+```
+
+If it prints `False`, the window was closed in between. Run step 1 of part B and steps 2 and 3 of part A again. Then
+run two blocks of step 2 of part C again: the check, whatever it prints this time, and the block that gives the
+right. They set the same names again. The block gives the same right a second time, which changes nothing, and the
+undo takes it away. If the
+check still prints `False`, stop and tell the owner, because the right may still be there. When it prints `True`,
+take the right away:
+
+```powershell
+foreach ($h in $hosts) { & $mysql "--defaults-extra-file=$cnf" -e "REVOKE ALL PRIVILEGES ON $drill.* FROM '$dbUser'@'$h'" }
+```
 
 - Pass: step 4 names the drill database with the right number of tables, the two pages load, and no key warning
   appears.
@@ -1006,12 +1100,11 @@ update goes on:
 - Then, in every case: "the leftovers of the unfinished run are cleared". This line can also show alone, when only
   the record of the stopped run was left.
 - In the fourth case (`app` and `app.old`, no `app.new`) that line shows alone too. The code removes `app.old`
-  without a line of its own and puts nothing back, so the kiosk stays on the newer build although the check of the
-  new version never finished. The run then goes on with "build Y is already installed: it is repaired (files put
-  back, settings and data kept)", where Y is the newer build. To confirm on the VM: whether that repair checks the
-  start screen, the database and the feedback questions before it says it is done. In this case do step 6 with
-  extra care, because no check of the new version has passed yet, and the `schema_migrations` count should be the
-  one of the newer build.
+  without a line of its own and puts nothing back, so the newer build stays in `app` although its check never
+  finished. The install record is only written at the end of an update (`Save-InstallInfo` in `Install-Kiosk.ps1`),
+  so it still names the older build X. The run then goes on with "build X is installed: it is updated to build Y,
+  keeping all data", and the whole update runs again, with its check of the new version (start screen, database,
+  feedback questions).
 
 To confirm on the VM, and the main reason for this part: the code that clears up after a stopped run moves folders
 and data back, but no line in it loads the database backup. A normal failed update does load it back
@@ -1510,14 +1603,16 @@ All commands run in PowerShell 7 in the repository folder on the spare PC.
    GRANT ALL PRIVILEGES ON kiosk_loadlab.* TO 'LAB_USER'@'localhost';
    ```
 
-2. Put the login into the shell. The password is typed hidden:
+2. Put the login into the shell. The password is typed hidden. The block works in Windows PowerShell 5.1 and in
+   PowerShell 7:
 
    ```powershell
    $env:DB_HOST = 'localhost'
    $env:DB_PORT = '3306'
    $env:DB_NAME = 'kiosk_loadlab'
    $env:DB_USER = Read-Host 'Test database user'
-   $env:DB_PASSWORD = Read-Host -MaskInput 'Test database password'
+   $s = Read-Host -AsSecureString 'Test database password'
+   $env:DB_PASSWORD = (New-Object pscredential 'x', $s).GetNetworkCredential().Password; Remove-Variable s
    ```
 
 3. Check the name before every command that follows. This must print `kiosk_loadlab`:
