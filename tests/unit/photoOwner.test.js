@@ -89,6 +89,9 @@ test('a photo of another visitor is not stored and not mailed, and the sign off 
     // the same with only one of the two names
     assert.deepEqual(outcome(await signOff(kiosk, { photoId: victim.photoId })), refusedPhotos);
     assert.deepEqual(outcome(await signOff(kiosk, { processedPhotoId: victim.processedPhotoId })), refusedPhotos);
+    // with other capitals: Windows opens the same file, and MySQL finds the same row
+    const capitals = (name) => name.toUpperCase().replace(/PNG$/, 'png');
+    assert.deepEqual(outcome(await signOff(kiosk, { photoId: capitals(victim.photoId), processedPhotoId: capitals(victim.processedPhotoId) })), refusedPhotos);
     // and as the photo of the other kind, whose column does not hold it
     assert.deepEqual(outcome(await signOff(kiosk, { photoId: victim.processedPhotoId, processedPhotoId: victim.photoId })), refusedPhotos);
 });
@@ -166,6 +169,8 @@ test('a name that does not exist, is in the wrong folder, holds a path or is ano
     for (const name of names) assert.deepEqual(outcome(await signOff(kiosk, { photoId: name })), refusedPhotos, JSON.stringify(name));
     assert.deepEqual(outcome(await signOff(kiosk, { processedPhotoId: raw })), refusedPhotos);
     assert.ok(!logged.some((line) => /Siti|secret|notes/.test(line)), logged.join('\n'));
+    assert.ok(!logged.some((line) => /could not be checked/.test(line)), 'a wrong name is not a fault of the kiosk');
+    assert.deepEqual(outcome(await signOff(kiosk, { photoId: names[0] }, null)), refusedPhotos, 'also when the server has no session for the request');
     assert.deepEqual((await signOff(kiosk, { photoId: raw, processedPhotoId: framed })).names, [raw, framed], 'the same files with their own names are accepted');
 });
 
