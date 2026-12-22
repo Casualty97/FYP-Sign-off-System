@@ -162,8 +162,8 @@ function quietLines(row, closedAt, run, mine, clock, conf) {
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
-// incident, with a false alarm mark before or after that by its time. conf: the incident settings. fixed is false when the closing says
-// nothing about the fault being gone, so the email must not call it fixed.
+// incident, with a false alarm mark before or after that by its time. conf: the incident settings. fixed is false when
+// the closing says nothing about the fault being gone, so the email must not call it fixed.
 function endingOf(row, events, episodeAt, conf = {}) {
     const mine = episodeEvents(events, episodeAt);
     const day = `${sgtTime(episodeAt).split(',')[0]}, `;
