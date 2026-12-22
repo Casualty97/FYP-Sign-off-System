@@ -20,6 +20,7 @@ const fs = require('fs');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const fixes = require('./fixes');
+const { fixRuns, inOrder, detailOf } = require('./fixRuns');
 const { latestStart } = require('./episodes');
 const { unreachable } = require('./outage');
 
@@ -83,54 +84,18 @@ function episodeStart(row, events) {
     return latestStart(events) || row.opened_at;
 }
 
-const detailOf = (event) => (event && event.detail && typeof event.detail === 'object' ? event.detail : {});
 const secondsOr = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback) * 1000;
 
 // the events of one episode, from the one that opened it, in the order they were written. The event ids give the order,
 // so a changed PC clock cannot move a fix out of its episode; when the opening is missing, the time decides
 function episodeEvents(events, episodeAt) {
     const list = (events || []).filter(Boolean);
-    const byId = list.every((event) => event.id !== null && Number.isFinite(Number(event.id)));
-    const written = byId ? list.slice().sort((a, b) => Number(a.id) - Number(b.id)) : list;
+    const written = inOrder(list);
     const since = ms(episodeAt);
     for (let i = written.length - 1; i >= 0; i--) {
         if (['opened', 'reopened'].includes(written[i].type) && ms(written[i].at) === since) return written.slice(i);
     }
     return written.filter((event) => !(ms(event.at) < since));
-}
-
-// The real runs of a fix in these events, each with what is recorded about it. A test or a dry run started nothing.
-// check is 'passed' or 'failed' only when the check after that run says so, else 'unknown'; started is null when no
-// result of the start is recorded, or two that differ. The attempt id ties the events of one run together, and events
-// without one count for the run they follow.
-function fixRuns(mine) {
-    const runs = [];
-    mine.forEach((event, i) => {
-        const fix = detailOf(event);
-        if (event.type !== 'fix' || fix.test || fix.dryRun) return;
-        const next = mine.findIndex((other, j) => j > i && other.type === 'fix');
-        const about = (type) => mine.filter((other, j) => {
-            if (other.type !== type || j < i) return false;
-            const attempt = detailOf(other).attempt;
-            return fix.attempt && attempt ? attempt === fix.attempt : next < 0 || j < next;
-        }).map(detailOf);
-        const results = about('fix-done');
-        const checks = about('fix-verified');
-        const all = (list, ok) => list.length > 0 && list.every((d) => d.ok === ok);
-        const bad = checks.find((d) => d.ok === false);
-        const started = all(results, true) ? true : all(results, false) ? false : null;
-        const message = String((results[results.length - 1] || {}).message || '').trim().replace(/\.$/, '').slice(0, 200);
-        runs.push({
-            at: event.at, by: fix.by || null, automatic: fix.automatic === true, readable: !!fix.fix,
-            label: (fixes.FIXES[fix.fix] || {}).label || fix.fix,
-            started, message,
-            check: bad ? 'failed' : all(checks, true) ? 'passed' : 'unknown',
-            answered: bad ? bad.service : null,
-            // the start found the kiosk server running and counts that as a good start (serverControl/control.js)
-            nothing: started === true && /already running/i.test(message)
-        });
-    });
-    return runs;
 }
 
 function runLine(run, at) {
