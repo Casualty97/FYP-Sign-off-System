@@ -1191,9 +1191,11 @@ function miFileGrows(entry) {
     const ev = miSrvChecked(entry.file.evidence);
     if (!ev) return false;
     const copy = miSrvList(ev.episodes).find((e) => miMs(e.episodeStart) === start);
+    // once the readings are not kept any more, no copy is made and one that is not final stays like that
+    if (!(Date.now() - start < Number(ev.readingsKeptDays) * 86400000)) return false;
     if (copy) return !copy.unreadable && copy.state !== 'final';
     if (ev.removed.some((r) => miMs(r.episodeStart) === start)) return false;
-    return Date.now() - start < Number(ev.readingsKeptDays) * 86400000 && Date.now() - entry.epAt < MI_COPY_WAIT_MS;
+    return Date.now() - entry.epAt < MI_COPY_WAIT_MS;
 }
 
 // What the file on screen is against the incident's newest opening. behind: the history is older than the list row, or
@@ -1211,8 +1213,8 @@ function miFileStand(inc, data, entry) {
 
 // Reads started from painting. An answer paints again, so each of them starts at most once for the same incident, list
 // row and opening: the history (once more when it came back with the new row but without its opening), the file of a
-// newer opening, and the count after the end. A file that can still change is read every MI_FILE_FRESH_MS. After a
-// failed read only a newer opening starts one: for the same opening, closing the file and opening it again tries again.
+// newer opening, and the count after the end. A file that can still change is read every MI_FILE_FRESH_MS, but not after
+// a failed read: closing the file and opening it again tries that again.
 function miFileFollow(key, inc, data, entry, st) {
     const once = (name) => {
         const k = name + ' ' + key + ' ' + st.want;
@@ -1231,13 +1233,13 @@ function miFileFollow(key, inc, data, entry, st) {
         if (!fresh && !(st.behind && mi.loading.has(key)) && once('new')) miLoadFile(key);
         return;
     }
-    if (entry.flight || entry.failed) return;
+    if (entry.flight) return;
     // the visitor count was made while the incident was open: read it once more for the proof after the end
-    if (entry.file.impact && entry.file.impact.open && miDone(inc)) {
+    if (entry.file && entry.file.impact && entry.file.impact.open && miDone(inc)) {
         if (once('again')) miLoadFile(key);
         return;
     }
-    if (!fresh && miFileGrows(entry)) miLoadFile(key);
+    if (!entry.failed && !fresh && miFileGrows(entry)) miLoadFile(key);
 }
 
 // What to show from the file. part is for the parts that follow the newest opening (the readings from inside the

@@ -568,6 +568,38 @@ test('an open incident that closes keeps its file on screen, and its count is re
     assert.equal(page.files().length, 2);
 });
 
+test('a read that failed while the incident was open does not cancel the count after it closes', async () => {
+    const opened = T0 - 3 * MIN;
+    const close = (page) => {
+        page.setRow({ status: 'resolved', resolved_at: iso(page.clock.now) });
+        page.story = story(page.ctx.incidentsList[0], [ev(1, 'opened', opened), ev(2, 'resolved', page.clock.now)]);
+    };
+    const row = openRow({ opened_at: iso(opened) });
+    const page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', opened)]);
+    await page.open();
+    await page.answer(page.lastFile(), fileOf(opened, { advice: ONE, open: true, state: 'partial' }));
+    page.clock.now += 20 * SEC;
+    await page.paint();
+    assert.equal(page.files().length, 2);
+    await page.fail(page.lastFile());
+    close(page);
+    await page.paint();
+    assert.equal(page.files().length, 3, 'the count is read after the end');
+    await page.fail(page.lastFile());
+    await page.wait(2 * MIN, 5 * SEC);
+    assert.equal(page.files().length, 3, 'and not in a loop when that fails too');
+    // a first read that failed has no count to read again, and closing the incident breaks nothing
+    const none = filePage(row);
+    none.story = story(row, [ev(1, 'opened', opened)]);
+    await none.open();
+    await none.fail(none.lastFile());
+    close(none);
+    await none.paint();
+    assert.equal(none.files().length, 1);
+    assert.ok(none.html().includes('What changed could not be read.'));
+});
+
 test('a new opening is noticed for a file that does not say which opening it was read for', async () => {
     const row = openRow();
     const page = filePage(row);
@@ -735,6 +767,7 @@ test('a saved copy that is still to be made is waited for, and one that will not
     assert.equal((await run(() => {}, 30)).files().length, 30, 'one read every 20 seconds for ten minutes');
     assert.equal((await run((f) => { f.evidence.removed = [{ episodeStart: iso(OPENED), at: iso(T0), why: 'age', matched: true }]; }, 2)).files().length, 1, 'a removed copy is not made again');
     assert.equal((await run((f) => { f.evidence.readingsKeptDays = 0; }, 2)).files().length, 1, 'the readings are no longer kept');
+    assert.equal((await run((f) => { f.evidence.readingsKeptDays = 0; f.evidence.episodes = fileOf(OPENED, { state: 'partial' }).file.evidence.episodes; }, 2)).files().length, 1, 'a copy that will never be final');
     assert.equal((await run((f) => { f.evidence = null; }, 2)).files().length, 1, 'the saved copies could not be read');
     assert.equal((await run((f) => { f.servers = { used: false }; }, 2)).files().length, 1, 'no readings of the servers for this kind');
     assert.equal((await run((f) => { f.evidence.episodes = [{ episodeStart: iso(OPENED), unreadable: true }]; }, 2)).files().length, 1, 'a copy that cannot be read');
