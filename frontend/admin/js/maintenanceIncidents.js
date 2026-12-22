@@ -1043,7 +1043,7 @@ function mtFitFeed() {
 const MI_FILE_FRESH_MS = 20000;
 // AFTER_MS in serverDiagnosis.js: the readings from inside the servers run until two minutes after the start
 const MI_AFTER_MS = 2 * 60000;
-// incidentEvidence.js saves a copy of those readings within a few minutes of the start
+// incidentEvidence.js looks every two minutes for openings with no saved copy yet
 const MI_COPY_WAIT_MS = 10 * 60000;
 
 // timeOf in episodes.js
@@ -1053,8 +1053,9 @@ function miTimeOf(value) {
     return Number.isFinite(t) ? t : null;
 }
 
-// latestStart in episodes.js: the start of the last stretch the incident was open, with overlapping stretches joined
-function miLatestStart(events) {
+// actualEpisodes in episodes.js: the last stretch the incident was open, with overlapping stretches joined. Its start is
+// what latestStart gives, and end is null while no closing is written for it
+function miLastStretch(events) {
     const opens = (type) => type === 'opened' || type === 'reopened';
     const timeOf = (e) => miTimeOf(e.at !== undefined ? e.at : e.t);
     const hasId = (e) => e.id !== null && e.id !== undefined && e.id !== '' && Number.isFinite(Number(e.id));
@@ -1082,37 +1083,54 @@ function miLatestStart(events) {
             if (last.end !== null && (s.end === null || s.end > last.end)) last.end = s.end;
         } else last = { ...s };
     }
-    return last ? last.start : null;
+    return last;
 }
 
-// the newest opening of an incident from its history (the story route), as startOf in serverDiagnosis.js picks it
+// The newest opening of an incident from its history (the story route), as startOf in serverDiagnosis.js picks it. The
+// server also leaves out an opening later than its own clock. This PC's clock can be behind the server's, so the page
+// does not: a new opening would otherwise be missed until this clock reaches it
 function miEpisodeMs(data) {
     const inc = data && data.incident;
     if (!inc || !Array.isArray(data.events)) return null;
     const opened = miTimeOf(inc.opened_at);
     if (opened === null) return null;
-    const episode = miLatestStart(data.events), resolved = miTimeOf(inc.resolved_at);
-    const end = resolved !== null ? resolved : Date.now();
-    return episode !== null && episode > opened && episode <= end ? episode : opened;
+    const last = miLastStretch(data.events), episode = last ? last.start : null, resolved = miTimeOf(inc.resolved_at);
+    return episode !== null && episode > opened && (resolved === null || episode <= resolved) ? episode : opened;
 }
 
-// the opening a file answer was read for: its servers part says it, or else its visitor count, which starts there too
+// the opening a file answer was read for: its servers part and its visitor count both start there. The server reads the
+// history once for each, so an opening written in between gives two starts, and the file is then for the earlier one
 function miFileEp(file) {
     const s = file && file.servers, imp = file && file.impact;
-    if (s && typeof s === 'object' && s.used && !s.test && miMs(s.started) !== null) return miMs(s.started);
-    return imp && typeof imp === 'object' && miMs(imp.from) !== null ? miMs(imp.from) : null;
+    const starts = [s && typeof s === 'object' && s.used && !s.test ? miMs(s.started) : null, imp && typeof imp === 'object' ? miMs(imp.from) : null].filter((t) => t !== null);
+    return starts.length ? Math.min(...starts) : null;
 }
 
 // a closed incident that gets a new end was opened again in the past, so its end is part of the mark
 const miRowMark = (inc) => (miDone(inc) ? 'closed ' + miTimeOf(inc.resolved_at) : 'open');
 
-// One entry per incident. file is the newest answer taken, ep the opening it was read for, mark the list row when it
-// was asked for and at the time it came. Every read gets a number: an answer for an older read than one already
-// settled is dropped, so a late answer never replaces a newer file or a newer failure.
+// The server saves the incident row a moment before it writes the opening or the closing to the history, so a history
+// read in between does not hold the last one yet
+function miHistoryWhole(data) {
+    if (!Array.isArray(data.events)) return false;
+    if (!miDone(data.incident)) {
+        const last = miLastStretch(data.events);
+        return Boolean(last) && last.end === null;
+    }
+    const resolved = miTimeOf(data.incident.resolved_at);
+    return data.events.some((e) => e && e.type === 'resolved' && miTimeOf(e.at) === resolved);
+}
+
+// One entry per incident. file is the newest answer taken, ep the opening it was read for and epAt when that opening was
+// first read, mark the list row when it was asked for and at the time it came. Every read gets a number: an answer for
+// an older read than one already settled is dropped, so a late answer never replaces a newer file or a newer failure.
 function miFileEntry(key) {
-    if (!mi.files.has(key)) mi.files.set(key, { file: null, ep: null, mark: null, at: 0, settled: 0, failed: false, flight: 0, flightEp: null, flightMark: null, sent: 0, retry: false });
+    if (!mi.files.has(key)) mi.files.set(key, { file: null, ep: null, epAt: 0, mark: null, at: 0, settled: 0, failed: false, flight: 0, flightEp: null, flightMark: null, sent: 0, retry: false });
     return mi.files.get(key);
 }
+
+// a read was sent within the page's own pace. A clock set back does not hold the next one until it catches up
+const miFileFresh = (entry) => Date.now() >= entry.sent && Date.now() - entry.sent < MI_FILE_FRESH_MS;
 
 async function miLoadFile(id) {
     const key = String(id), entry = miFileEntry(key), inc = miIncident(key);
@@ -1120,12 +1138,15 @@ async function miLoadFile(id) {
     Object.assign(entry, { flight: n, flightEp: asked, flightMark: mark, sent: Date.now() });
     try {
         const data = await incidentsFetch(`/api/admin/maintenance/incident-file/${encodeURIComponent(key)}`);
-        const file = data.file || {}, ep = miFileEp(file);
+        const file = data.file || {}, said = miFileEp(file), ep = said !== null ? said : asked;
         if (n > entry.settled) {
             entry.settled = n;
-            // never an answer for an older opening over a file for a newer one
-            if (!(entry.ep !== null && ep !== null && ep < entry.ep)) {
-                Object.assign(entry, { file, ep: ep !== null ? ep : asked, mark, at: Date.now(), failed: false,
+            // never an answer for an older opening over a file for a newer one, unless the history now names that older
+            // one as the newest: an outage written later can start before the last opening and join it
+            const row = miIncident(key), st = row ? miFileStand(row, miData(key), entry) : null;
+            if (!(entry.ep !== null && said !== null && said < entry.ep) || (st && !st.behind && st.cur === said)) {
+                if (ep !== entry.ep) entry.epAt = Date.now();
+                Object.assign(entry, { file, ep, mark, at: Date.now(), failed: false,
                     retry: Boolean(file.investigation && file.investigation.state === 'skipped') });
             }
         }
@@ -1141,12 +1162,15 @@ async function miLoadFile(id) {
 }
 
 // A file is read again on every open unless nothing in it can change any more: the incident is closed, the file was
-// read for its newest opening after it closed, and the saved copy of that opening is final. A read on its way is
-// not started twice.
+// read for its newest opening after it closed, and the saved copy of that opening is final. A read just sent is not sent
+// twice, but one that has not answered for longer than that does not stop a new one.
 function miFileKept(key) {
     const entry = mi.files.get(key), inc = miIncident(key);
-    if (entry && entry.flight) return true;
-    if (!entry || !entry.file || entry.failed || entry.retry || !inc || !miDone(inc) || entry.mark !== miRowMark(inc)) return false;
+    if (entry && entry.flight && miFileFresh(entry)) return true;
+    if (!entry || !entry.file || entry.failed || entry.retry) return false;
+    if (!inc || !miDone(inc) || entry.mark !== miRowMark(inc)) return false;
+    // a visitor count that could not be read, or that was made while the incident was open
+    if (!entry.file.impact || entry.file.impact.open) return false;
     const cur = miEpisodeMs(miData(key));
     if (cur === null || entry.ep !== cur) return false;
     const ev = miSrvChecked(entry.file.evidence);
@@ -1155,7 +1179,8 @@ function miFileKept(key) {
 }
 
 // a file that can still change by itself: the readings window after the start is not over yet, or the saved copy of
-// that opening is not final yet, or not made yet a few minutes after the start
+// that opening is not final yet, or is still to be made. The server makes one for an opening whose readings are still
+// kept, unless it was removed, and an outage written later gets its copy long after it started
 function miFileGrows(entry) {
     const s = entry.file.servers, start = entry.ep;
     if (!s || typeof s !== 'object' || !s.used || s.test || start === null) return false;
@@ -1165,24 +1190,27 @@ function miFileGrows(entry) {
     if (!ev) return false;
     const copy = miSrvList(ev.episodes).find((e) => miMs(e.episodeStart) === start);
     if (copy) return !copy.unreadable && copy.state !== 'final';
-    return Date.now() - start < MI_COPY_WAIT_MS;
+    if (ev.removed.some((r) => miMs(r.episodeStart) === start)) return false;
+    return Date.now() - start < Number(ev.readingsKeptDays) * 86400000 && Date.now() - entry.epAt < MI_COPY_WAIT_MS;
 }
 
-// what the file on screen is against the incident's newest opening. later: the history names a newer opening than
-// the file. moved: the file was read while the incident was closed, and since then it opened again or got a new end.
-// behind: the history is older than the list row. The file is for an earlier opening when it is later, or moved
-// while the history has not caught up.
-function miFileStand(key, inc, data, entry) {
+// What the file on screen is against the incident's newest opening. behind: the history is older than the list row, or
+// does not hold its last opening or closing yet. moved: the file was read while the incident was closed, and since then
+// it opened again or got a new end. later: the history names another opening than the file: a newer one, or for a new end
+// also one that starts before it (an outage written later can join the last opening). The file is for an earlier opening
+// when it is later, or moved while the history has not caught up.
+function miFileStand(inc, data, entry) {
     const mark = miRowMark(inc), cur = miEpisodeMs(data), has = Boolean(entry && entry.file);
-    const behind = !data || !data.incident || miRowMark(data.incident) !== mark;
-    const later = has && cur !== null && entry.ep !== null && cur > entry.ep;
+    const behind = !data || !data.incident || miRowMark(data.incident) !== mark || !miHistoryWhole(data);
     const moved = has && entry.mark !== null && entry.mark !== 'open' && entry.mark !== mark;
-    return { mark, cur, want: mark + ' ' + cur, behind, later, moved, earlier: later || (moved && behind) };
+    const later = has && cur !== null && entry.ep !== null && (cur > entry.ep || (moved && !behind && miDone(inc) && cur !== entry.ep));
+    return { mark, cur, want: mark + ' ' + cur, behind, later, earlier: later || (moved && behind) };
 }
 
-// Reads started from painting. Each one starts at most once for the same incident, list row and opening, because
-// its answer paints again. They are never sent more often than MI_FILE_FRESH_MS, and never again by themselves
-// after a failed read: closing the file and opening it again tries again.
+// Reads started from painting. An answer paints again, so each of them starts at most once for the same incident, list
+// row and opening: the history (once more when it came back with the new row but without its opening), the file of a
+// newer opening, and the count after the end. A file that can still change is read every MI_FILE_FRESH_MS. After a
+// failed read only a newer opening starts one: for the same opening, closing the file and opening it again tries again.
 function miFileFollow(key, inc, data, entry, st) {
     const once = (name) => {
         const k = name + ' ' + key + ' ' + st.want;
@@ -1190,10 +1218,9 @@ function miFileFollow(key, inc, data, entry, st) {
         mi.fileOnce.add(k);
         return true;
     };
-    if (data && data.incident && st.behind && !mi.loading.has(key) && !mi.gone.has(key) && once('story')) miLoadDetail(key);
+    if (data && data.incident && st.behind && !mi.loading.has(key) && !mi.gone.has(key) && once('story ' + miRowMark(data.incident))) miLoadDetail(key);
     if (!entry || (!entry.file && !entry.flight)) return;
-    // a clock set back does not hold the reads back until it catches up
-    const since = Date.now() - entry.sent, fresh = since >= 0 && since < MI_FILE_FRESH_MS;
+    const fresh = miFileFresh(entry);
     // the newest read sent, on its way or answered, is for an earlier opening or an older list row
     const ep = entry.flight ? entry.flightEp : entry.ep, mark = entry.flight ? entry.flightMark : entry.mark;
     const stale = (ep !== null && st.cur !== null && st.cur > ep) || (mark !== null && mark !== 'open' && mark !== st.mark);
@@ -1216,11 +1243,13 @@ function miFileFollow(key, inc, data, entry, st) {
 // note is the line at the top that says which opening the file is for.
 function miFileView(key, entry, st) {
     if (!entry) return { extra: {}, part: {}, note: '' };
-    const extra = { file: entry.file, error: !entry.file && entry.failed };
+    const extra = { file: entry.file, error: !entry.file && entry.failed && !entry.flight };
     const clock = (ms) => miClock(new Date(ms).toISOString());
     if (!entry.file) return { extra, part: extra, note: '' };
     if (!st.earlier) {
-        const note = entry.failed ? 'The newest copy of this file could not be read. This is the file as it was read at ' + clock(entry.at) + '. Close this file and open it again to try again.' : '';
+        const old = ' This is the file as it was read at ' + clock(entry.at) + '.';
+        const note = !entry.failed ? '' : entry.flight ? 'The newest copy of this file is being read.' + old
+            : 'The newest copy of this file could not be read.' + old + ' Close this file and open it again to try again.';
         return { extra, part: extra, note };
     }
     const when = st.later ? 'It opened again at ' + clock(st.cur) + '.' : 'It opened again after this file was read.';
@@ -1605,7 +1634,7 @@ function miPaintFile() {
             (mi.gone.has(key) ? 'This incident could not be found. It may have been removed.' : 'Reading the incident file.') + '</p></div><div></div></div>');
         return;
     }
-    const st = miFileStand(key, inc, data, mi.files.get(key) || null);
+    const st = miFileStand(inc, data, mi.files.get(key) || null);
     miFileFollow(key, inc, data, mi.files.get(key) || null, st);
     const view = miFileView(key, mi.files.get(key) || null, st), extra = view.extra, part = view.part;
     const note = view.note ? '<p class="mt-soft mt-file-ep">' + miEsc(view.note) + '</p>' : '';

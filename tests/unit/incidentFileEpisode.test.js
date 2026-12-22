@@ -138,8 +138,6 @@ test('the page works out the latest start of an incident by the same rule as the
         // a reopening at the opening time, and one after the incident closed
         [inc(-60, -10), [{ id: 1, type: 'opened', at: at(-60) }, { id: 2, type: 'reopened', at: at(-60) }, { id: 3, type: 'resolved', at: at(-10) }]],
         [inc(-60, -10), [{ id: 1, type: 'opened', at: at(-60) }, { id: 2, type: 'resolved', at: at(-50) }, { id: 3, type: 'reopened', at: at(-5) }]],
-        // a reopening the clock has not reached yet on an open incident
-        [inc(-60, null), [{ id: 1, type: 'opened', at: at(-60) }, { id: 2, type: 'resolved', at: at(-50) }, { id: 3, type: 'reopened', at: at(5) }]],
         // a time that cannot be read, ids written as text, a number for a time and t in place of at
         [inc(-60, null), [{ id: '1', type: 'opened', at: at(-60) }, { id: '2', type: 'resolved', at: at(-50) }, { id: '3', type: 'reopened', at: 'not a time' }]],
         [inc(-60, null), [{ id: 1, type: 'opened', at: T0 - 60 * MIN }, { id: 2, type: 'resolved', at: T0 - 50 * MIN }, { id: 3, type: 'reopened', at: T0 - 25 * MIN }]],
@@ -155,6 +153,9 @@ test('the page works out the latest start of an incident by the same rule as the
         const server = span ? span[0] + serverDiagnosis.BEFORE_MS : null;
         assert.equal(page.run('miEpisodeMs(' + JSON.stringify(sent) + ')'), server, JSON.stringify(events));
     }
+    // the one difference: an opening written by a server whose clock is ahead of this PC's is not left out
+    const ahead = { incident: inc(-60, null), events: [{ id: 1, type: 'opened', at: at(-60) }, { id: 2, type: 'resolved', at: at(-50) }, { id: 3, type: 'reopened', at: at(5) }] };
+    assert.equal(page.run('miEpisodeMs(' + JSON.stringify(ahead) + ')'), T0 + 5 * MIN, 'an opening this clock has not reached yet');
     assert.equal(page.run('miEpisodeMs(null)'), null, 'no history read yet');
     assert.equal(page.run('miEpisodeMs(' + JSON.stringify({ incident: inc(-60, null) }) + ')'), null, 'a history with no events list');
 });
@@ -435,6 +436,216 @@ test('a server answer that is still for the earlier opening is shown with that o
     assert.ok(!html.includes('being read'));
     await page.wait(2 * MIN, 5 * SEC);
     assert.equal(page.files().length, 2);
+});
+
+test('an outage written later that joins the last opening from an earlier start is followed too', async () => {
+    // the last opening on the file started at 10:02, and the outage started at 10:00:30 and ended after it
+    const start = EP2 - 90 * SEC, back = EP2 + 4 * MIN;
+    const begin = async () => {
+        const row = closedRow({ resolved_at: iso(EP2 + MIN) });
+        const page = filePage(row);
+        page.clock.now = EP2 + 2 * MIN;
+        const events = [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED), ev(3, 'reopened', EP2), ev(4, 'resolved', EP2 + MIN)];
+        page.story = story(row, events);
+        await page.open();
+        await page.answer(page.lastFile(), fileOf(EP2, { advice: ONE }));
+        assert.ok(page.html().includes(ONE));
+        page.clock.now += 5 * MIN;
+        return { page, later: () => {
+            page.setRow({ resolved_at: iso(back) });
+            page.story = story(page.ctx.incidentsList[0], [...events, ev(5, 'reopened', start), ev(6, 'resolved', back)]);
+        } };
+    };
+    // while the file is open
+    let { page, later } = await begin();
+    later();
+    await page.paint();
+    assert.equal(page.files().length, 2);
+    assert.ok(!page.html().includes(ONE));
+    assert.ok(page.html().includes('It opened again at ' + page.clockOf(start) + '.'));
+    await page.answer(page.lastFile(), fileOf(start, { advice: TWO }));
+    assert.ok(page.html().includes(TWO));
+    assert.ok(!page.html().includes('mt-file-ep'));
+    // while the file is closed, with the file answered before the history
+    ({ page, later } = await begin());
+    page.close();
+    later();
+    page.run('miOpenFile(7)');
+    assert.equal(page.files().length, 2);
+    await page.answer(page.lastFile(), fileOf(start, { advice: TWO }));
+    await page.stories_();
+    assert.ok(!page.html().includes(ONE), 'the earlier file is not shown as the current one');
+    await page.wait(20 * SEC, 5 * SEC, () => fileOf(start, { advice: TWO }));
+    assert.equal(page.files().length, 3);
+    assert.ok(page.html().includes(TWO));
+    await page.wait(2 * MIN, 5 * SEC);
+    assert.equal(page.files().length, 3);
+});
+
+test('a newer read that answers for an older opening does not replace the file of the newest one', async () => {
+    const row = openRow();
+    const page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED), ev(3, 'reopened', EP2)]);
+    page.clock.now = EP2 + 30 * SEC;
+    await page.open();
+    await page.answer(page.lastFile(), fileOf(EP2, { advice: TWO, to: EP2 + 30 * SEC }));
+    page.clock.now += 20 * SEC;
+    await page.paint();
+    assert.equal(page.files().length, 2);
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE }));
+    assert.ok(page.html().includes(TWO));
+    assert.ok(!page.html().includes(ONE));
+});
+
+test('a history read between the saved row and its new opening is read again, and the old file is not shown as current', async () => {
+    const page = await closedAndRead();
+    // the row says open, the history does not hold the reopening yet
+    page.setRow({ status: 'open', resolved_at: null, occurrences: 2 });
+    page.story = story(page.ctx.incidentsList[0], [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+    page.run('miPaintFile()');
+    assert.equal(page.stories().length, 2);
+    await page.answer(page.stories()[1], page.story);
+    assert.ok(!page.html().includes(ONE), 'an open incident is not shown with the file of its closed opening');
+    assert.equal(page.stories().length, 3, 'the history is read once more');
+    reopenLive(page);
+    await page.stories_();
+    assert.equal(page.files().length, 2);
+    assert.ok(page.html().includes('It opened again at ' + page.clockOf(EP2) + '.'));
+    await page.answer(page.lastFile(), fileOf(EP2, { advice: TWO }));
+    assert.ok(page.html().includes(TWO));
+    // the same for an outage written later: the row has its end, the history does not
+    const past = await closedAndRead();
+    past.setRow({ resolved_at: iso(T0 + 3 * MIN) });
+    past.story = story(past.ctx.incidentsList[0], [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+    past.run('miPaintFile()');
+    await past.answer(past.stories()[1], past.story);
+    assert.ok(!past.html().includes(ONE));
+    assert.equal(past.stories().length, 3);
+    // a history that never gets it is not read in a loop
+    await past.wait(2 * MIN, 5 * SEC);
+    assert.equal(past.stories().length, 3);
+});
+
+test('a history with no closing for a closed incident costs one more read of the history and changes nothing else', async () => {
+    const row = closedRow();
+    const page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', OPENED)]);
+    await page.open();
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE }));
+    await page.wait(2 * MIN, 5 * SEC);
+    assert.equal(page.stories().length, 2);
+    assert.equal(page.files().length, 1);
+    assert.ok(page.html().includes(ONE));
+    assert.ok(!page.html().includes('mt-file-ep'));
+});
+
+test('a file whose parts were read on both sides of a new opening is for the earlier one and is read again', async () => {
+    for (const older of ['servers', 'impact']) {
+        const row = openRow();
+        const page = filePage(row);
+        page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED), ev(3, 'reopened', EP2)]);
+        page.clock.now = EP2 + MIN;
+        await page.open();
+        const mixed = fileOf(EP2, { advice: ONE }), first = fileOf(OPENED);
+        mixed.file[older] = first.file[older];
+        await page.answer(page.lastFile(), mixed);
+        assert.ok(page.html().includes(BEING_READ), older);
+        assert.ok(!page.html().includes(ONE), older);
+        await page.wait(20 * SEC, 5 * SEC, () => fileOf(EP2, { advice: TWO }));
+        assert.equal(page.files().length, 2, older);
+        assert.ok(page.html().includes(TWO), older);
+    }
+});
+
+test('a new opening is taken from the history even when the clock of this PC is behind the server', async () => {
+    const page = await closedAndRead();
+    page.clock.now = EP2 - 10 * MIN;
+    reopenLive(page);
+    page.run('miPaintFile()');
+    await page.stories_();
+    assert.ok(!page.html().includes(ONE));
+    assert.ok(page.html().includes('It opened again at ' + page.clockOf(EP2) + '.'));
+});
+
+test('a read that never answers does not stop a new one when the file is opened again later', async () => {
+    const row = closedRow();
+    const page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+    await page.open();
+    page.close();
+    page.clock.now += 10 * SEC;
+    await page.open();
+    assert.equal(page.files().length, 1, 'a read just sent is not sent twice');
+    page.close();
+    page.clock.now += 10 * SEC;
+    await page.open();
+    assert.equal(page.files().length, 2);
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE }));
+    assert.ok(page.html().includes(ONE));
+});
+
+test('a saved copy that is still to be made is waited for, and one that will not come is not', async () => {
+    // an outage of an hour ago that was only written now, in a history the server has made no copy for yet
+    const run = async (edit, minutes) => {
+        const row = closedRow();
+        const page = filePage(row);
+        page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+        const none = () => { const f = fileOf(OPENED, { copies: [], advice: ONE }); edit(f.file); return f; };
+        await page.open();
+        await page.answer(page.lastFile(), none());
+        await page.wait(minutes * MIN, 5 * SEC, none);
+        return page;
+    };
+    const page = await run(() => {}, 1);
+    assert.equal(page.files().length, 4, 'read at 0, 20, 40 and 60 seconds');
+    await page.wait(20 * SEC, 5 * SEC, () => fileOf(OPENED, { advice: TWO }));
+    assert.equal(page.files().length, 5);
+    assert.ok(page.html().includes(TWO));
+    await page.wait(2 * MIN, 5 * SEC);
+    assert.equal(page.files().length, 5, 'the copy is final now');
+    // no copy after ten minutes: the page stops asking
+    assert.equal((await run(() => {}, 30)).files().length, 30, 'one read every 20 seconds for ten minutes');
+    assert.equal((await run((f) => { f.evidence.removed = [{ episodeStart: iso(OPENED), at: iso(T0), why: 'age', matched: true }]; }, 2)).files().length, 1, 'a removed copy is not made again');
+    assert.equal((await run((f) => { f.evidence.readingsKeptDays = 0; }, 2)).files().length, 1, 'the readings are no longer kept');
+    assert.equal((await run((f) => { f.evidence = null; }, 2)).files().length, 1, 'the saved copies could not be read');
+    assert.equal((await run((f) => { f.servers = { used: false }; }, 2)).files().length, 1, 'no readings of the servers for this kind');
+});
+
+test('a closed incident whose visitor count could not be read, or was made while it was open, is read again on the next open', async () => {
+    for (const impact of [null, { from: iso(OPENED), to: iso(ENDED), open: true, cut: false, reopenedAt: null, visitors: 'before' }]) {
+        const page = await closedAndRead();
+        page.run("mi.fileOnce.add('again 7 closed " + ENDED + ' ' + OPENED + "')");
+        page.run('mi.files.get("7").file.impact = ' + JSON.stringify(impact));
+        page.close();
+        await page.open();
+        assert.equal(page.files().length, 2);
+    }
+});
+
+test('a file that is tried again after a failed read says it is being read', async () => {
+    const row = closedRow();
+    let page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+    await page.open();
+    await page.fail(page.lastFile());
+    page.close();
+    await page.open();
+    assert.equal(page.files().length, 2);
+    assert.ok(!page.html().includes('What changed could not be read.'), 'the first failure is not said while the new read runs');
+
+    page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+    await page.open();
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE, state: 'partial' }));
+    page.close();
+    await page.open();
+    await page.fail(page.lastFile());
+    page.close();
+    await page.open();
+    assert.deepEqual(notesOf(page.html()), ['The newest copy of this file is being read. This is the file as it was read at ' + page.clockOf(T0) + '.']);
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: TWO }));
+    assert.deepEqual(notesOf(page.html()), []);
+    assert.ok(page.html().includes(TWO));
 });
 
 // the line at the top of the file about which opening it shows, and the line in its servers part
