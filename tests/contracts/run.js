@@ -368,6 +368,17 @@ check('sign-in: every admin route in backend/features/admin/routes.js and pledge
   }
   return problems;
 });
+
+// ---------------------------------------------------------------- 13. files of one PC
+// The pull request check only sees the files of that pull request, so a file that is already tracked needs this one.
+check('repo: git tracks no visitor photo, runtime setting, certificate, .env or log', () => {
+  const r = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
+  const files = r.status === 0 ? r.stdout.split('\0').filter(Boolean) : [];
+  if (!files.includes('tests/contracts/run.js')) return [`git ls-files gave no usable list, so this could not be checked: ${(r.error ? r.error.message : r.stderr || 'this file is not in the list').trim()}`];
+  const problems = [];
+  for (const f of files) for (const [re, what] of require('../../.github/scripts/never-commit')) if (re.test(f)) problems.push(`${f}: ${what} must not be in the repo (git rm --cached takes it out and leaves the file on this PC)`);
+  return problems;
+});
 // <Jun Kai end>
 
 // ---------------------------------------------------------------- run
