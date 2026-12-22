@@ -241,6 +241,8 @@ test('every age is counted from the server clock plus the time since the answer 
     assert.equal(ml.view(down({ database: { checkedAt: ahead } }), { passedMs: 3 * MIN }).lead[0], 'The database refused the connection. Checked at a time that is not known.',
         'the time the answer has been on the page does not turn it into an age either');
     assert.equal(ml.view(Object.assign(down(), { at: 'now' })).lead[0], 'The database refused the connection. Checked at a time that is not known.');
+    // a time before 1970 is a number below 0, and with no readable clock it is still not turned into an age
+    assert.equal(ml.view(Object.assign(down({ database: { checkedAt: '1960-01-01T00:00:00.000Z' } }), { at: 'now' })).lead[0], 'The database refused the connection. Checked at a time that is not known.');
 });
 
 test('a length of time is rounded down and an unknown one stays unknown', () => {

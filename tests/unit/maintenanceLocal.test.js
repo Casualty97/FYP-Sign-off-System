@@ -375,6 +375,9 @@ test('the last time the database answered comes from memory: the newest passed c
     assert.deepEqual(await seen([{ at: at4 }, run(6 * MIN, 'ok')], []), [at6, 'path']);
     assert.deepEqual(await seen([], [{ at: at4, results: [{ key: 'kiosk', status: 'ok' }] }, round(6 * MIN, 'ok')]), [at6, 'health']);
     assert.deepEqual(await seen([], [{ at: at4 }, round(6 * MIN, 'ok')]), [at6, 'health']);
+    // a clock set before 1970 gives a time below 0, and the first passed check still counts
+    const old = '1960-01-01T00:00:00.000Z';
+    assert.deepEqual(await seen([{ at: old, steps: [{ key: 'db', state: 'ok' }] }], []), [old, 'path']);
 });
 
 // ---------------------------------------------------------------- what cannot be read, and the empty slot
