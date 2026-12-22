@@ -654,6 +654,126 @@ test('a later read with fewer lines never takes lines away from a copy', async (
     assert.equal(final.diagnosis.readings.admin, 23);
 });
 
+test('the lines are read from 5 s before the minutes judged to 80 s after them, and no further', async (t) => {
+    const w = world(t);
+    // the admin server's readings lie 5 s before each half minute and the kiosk server's 20 s after it, so one of the
+    // admin server's lies exactly on the start of the range read and one of the kiosk server's exactly on its end
+    put(w.readingsDir, 'admin', series({ from: -635, to: 205 }));
+    put(w.readingsDir, 'kiosk', series({ from: -610, to: 230 }));
+    const id = await open(w.store);
+    const real = readingFiles.readWindow;
+    const asked = [];
+    readingFiles.readWindow = (...args) => { asked.push(args); return real(...args); };
+    try {
+        assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    } finally {
+        readingFiles.readWindow = real;
+    }
+    assert.deepEqual(asked, [[READ[0], READ[1], w.readingsDir]]);
+    const record = w.record(id);
+    const times = (server) => record.readings[server].map((l) => Date.parse(l.at));
+    assert.deepEqual([times('admin')[0], times('admin').at(-1), times('admin').length], [READ[0], O + 175 * SEC, 27]);
+    assert.deepEqual([times('kiosk')[0], times('kiosk').at(-1), times('kiosk').length], [O - 580 * SEC, READ[1], 27]);
+    assert.deepEqual(record.window, { from: iso(READ[0]), to: iso(READ[1]) });
+    // the copy holds what the incident file's own diagnosis says over the same files at the same moment
+    const row = await w.store.get(id);
+    const live = await diagnosis.forIncident(row, O + HOUR, w.readingsDir, (incidentId) => w.store.events(incidentId));
+    assert.equal(live.used, true);
+    assert.deepEqual(record.diagnosis, JSON.parse(JSON.stringify(live)));
+});
+
+test('a partial copy says the range its lines were read over, also while that range is not over', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+    const partial = w.record(id);
+    assert.deepEqual(partial.window, { from: iso(READ[0]), to: iso(READ[1]) });
+    // the minutes judged end at the time the copy was made, and the reading after that is still to come
+    assert.deepEqual([partial.diagnosis.from, partial.diagnosis.to], [iso(O - 10 * MIN), iso(O + 60 * SEC)]);
+    const row = await w.store.get(id);
+    assert.deepEqual(partial.diagnosis, JSON.parse(JSON.stringify(diagnosis.diagnose(row, partial.readings, O + 60 * SEC, OPENED, READ))));
+});
+
+test('a final copy never says that a reading had not come yet', async (t) => {
+    // the PC's clock was put 79.5 s forward 5 minutes before the start, so the readings are looked at up to 79.5 s past
+    // the 2 minutes after it. Each server's last reading on disk was saved 3 min 17 s after the start: for 35 s from
+    // then the diagnosis says the next one "had not come yet", and after that it is a time with no reading
+    const w = world(t);
+    const forward = (s) => (s > -300 ? { at: iso(O + s * SEC + 79500) } : {});
+    w.both(series({ from: -602.5, to: 117.5, change: forward }));
+    const id = await open(w.store);
+    const seen = [];
+    for (let s = 229; s <= 237; s += 1) {
+        await w.sweep(O + s * SEC);
+        const record = w.record(id);
+        seen.push([s, record.state, record.diagnosis.unknown.filter((line) => / had not come yet\.$/.test(line)).length, record.capturedAt === iso(O + s * SEC)]);
+    }
+    assert.deepEqual(seen, [
+        [229, 'partial', 2, true], [230, 'partial', 2, true], [231, 'partial', 2, true],
+        [232, 'partial', 0, true], [233, 'partial', 0, true], [234, 'partial', 0, true],
+        [235, 'final', 0, true], [236, 'final', 0, false], [237, 'final', 0, false]
+    ]);
+    assert.equal(w.record(id).diagnosis.complete, false);
+});
+
+test('a clock change that reaches past the range read is said in the copy, which is then never a complete finding', async (t) => {
+    // the PC's clock was put 40 s forward 5 minutes before the start, so a reading saved up to 40 s outside the minutes
+    // judged may belong to them. The admin server's reading 30 s before them shows a block, and the files are read only
+    // 5 s before them
+    const UNREAD = 'The PC\'s clock moved by as much as 40 s against the servers\' own timers, so a reading saved up to 40 s before or after this time ' +
+        'may belong to it. The readings were not read that far out, so what such a reading shows is not known.';
+    const w = world(t);
+    const forward = (s) => (s > -300 ? { at: iso(O + s * SEC + 40000) } : {});
+    put(w.readingsDir, 'admin', series({ from: -660, to: 150, change: (s) => ({ ...forward(s), ...(s === -630 ? { loopMaxMs: 1800, cpu: 0, cpuMs: 0 } : {}) }) }));
+    put(w.readingsDir, 'kiosk', series({ from: -660, to: 150, change: forward }));
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    const record = w.record(id);
+    assert.equal(record.diagnosis.unknown.filter((line) => line === UNREAD).length, 1);
+    assert.equal(record.diagnosis.complete, false);
+    for (const cause of record.diagnosis.causes) assert.notEqual(cause.verdict, 'not seen', cause.key);
+    // the copy shows how far its lines were read: the reading with the block is not among them
+    assert.deepEqual(record.window, { from: iso(READ[0]), to: iso(READ[1]) });
+    assert.equal(record.readings.admin.some((l) => l.loopMaxMs === 1800), false);
+    assert.ok(record.readings.admin.every((l) => Date.parse(l.at) >= READ[0] && Date.parse(l.at) <= READ[1]));
+    // the sentence comes from the range that goes along with the lines: the same lines without it get no such line
+    const row = await w.store.get(id);
+    assert.equal(diagnosis.diagnose(row, record.readings, O + HOUR, OPENED).unknown.includes(UNREAD), false);
+    assert.deepEqual(record.diagnosis, JSON.parse(JSON.stringify(diagnosis.diagnose(row, record.readings, O + HOUR, OPENED, READ))));
+    // the incident file gets that line with the saved copy
+    const shown = await evidence.forIncident(row, w.dir);
+    assert.deepEqual(shown.episodes.map((e) => e.diagnosis.unknown.filter((line) => line === UNREAD).length), [1]);
+});
+
+test('lines of an older copy are put back only when they were read over the same range', async (t) => {
+    const older = { from: iso(O - 10 * MIN), to: iso(O + 2 * MIN + 75 * SEC) };
+    const same = { from: iso(READ[0]), to: iso(READ[1]) };
+    // each case: the range written into the partial copy, and how many of its 23 admin lines the next copy holds
+    const cases = [
+        ['the same range', same, 23], ['another start and end', older, 0], ['another start', { ...same, from: older.from }, 0],
+        ['another end', { ...same, to: older.to }, 0], ['no range', undefined, 0], ['an empty range', null, 0], ['a text', 'all', 0], ['a number', 5, 0]
+    ];
+    for (const [name, range, kept] of cases) {
+        const w = world(t);
+        w.both(series({ to: 60 }));
+        const id = await open(w.store);
+        assert.equal((await w.sweep(O + 60 * SEC)).partials, 1, name);
+        const partial = w.record(id);
+        assert.equal(partial.readings.admin.length, 23, name);
+        fs.writeFileSync(w.file(id), JSON.stringify({ ...partial, window: range }));
+        // the admin server's readings file is lost before the copy is closed
+        fs.rmSync(path.join(w.readingsDir, 'admin-2026-12-17.jsonl'));
+        assert.deepEqual(await w.sweep(OVER), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 }, name);
+        const final = w.record(id);
+        assert.deepEqual([final.readings.admin.length, final.readings.kiosk.length, final.diagnosis.readings.admin], [kept, 23, kept], name);
+        assert.deepEqual(final.window, same, name);
+        assert.equal(final.diagnosis.complete, false, name);
+        for (const cause of final.diagnosis.causes) assert.notEqual(cause.verdict, 'not seen', `${name}: ${cause.key}`);
+        if (!kept) assert.ok(final.diagnosis.unknown.some((line) => /^No readings from the admin server/.test(line)), name);
+    }
+});
+
 test('readings that cannot be read keep the copy partial for a while, then it closes as could not be read', async (t) => {
     const w = world(t);
     put(w.readingsDir, 'kiosk', series());
