@@ -307,4 +307,77 @@ test('a saved copy whose result the page cannot draw is said as one that could n
     const whole = words(fileOf(evidenceOf({ episodes: [copyOf(27)] })));
     assert.equal(whole.includes('Not seen A server restarted No restart in the readings.'), true, whole);
 });
+
+// the advice under the findings is made on the server (staffGuidance.js) from the result shownFor() picks, so the page
+// and shownFor() must pick the same one in every case
+test('the server picks the same result as the page draws, the saved copy or the readings still kept', () => {
+    const { shownFor } = require('../../backend/features/maintenance/incidentEvidence');
+    const copy = copyOf(27);
+    const later = iso(START + DAY);
+    const withCause = (more) => copyOf(27, { diagnosis: diagnosisOf(27, { causes: [{ ...CAUSE, ...more }] }) });
+    // each case: the readings still kept, the saved copies, and which one is shown
+    const cases = {
+        'readings gone, copy kept': [diagnosisOf(0), evidenceOf({ episodes: [copy] }), 'copy'],
+        'fewer readings kept than the copy holds': [diagnosisOf(5), evidenceOf({ episodes: [copy] }), 'copy'],
+        'as many readings kept': [diagnosisOf(27), evidenceOf({ episodes: [copy] }), 'live'],
+        'more readings kept': [diagnosisOf(30), evidenceOf({ episodes: [copy] }), 'live'],
+        'one server only in the copy': [diagnosisOf(5), evidenceOf({ episodes: [copyOf(27, { diagnosis: diagnosisOf(27, { readings: { admin: 11, kiosk: 0 } }) })] }), 'copy'],
+        'a count in the copy that is not a number': [diagnosisOf(5), evidenceOf({ episodes: [copyOf(27, { diagnosis: diagnosisOf(27, { readings: { admin: 27, kiosk: 'lots' } }) })] }), 'copy'],
+        'something in the list that is not a copy': [diagnosisOf(5), evidenceOf({ episodes: [null, 5, copy] }), 'copy'],
+        'copy of another start': [diagnosisOf(0), evidenceOf({ episodes: [{ ...copy, episodeStart: iso(START - DAY) }] }), 'live'],
+        'copy that could not be read': [diagnosisOf(0), evidenceOf({ episodes: [{ episodeStart: iso(START), unreadable: true }] }), 'live'],
+        'copy marked unreadable that still has a result': [diagnosisOf(0), evidenceOf({ episodes: [{ ...copy, unreadable: true }] }), 'live'],
+        'copy with a verdict the page does not know': [diagnosisOf(0), evidenceOf({ episodes: [withCause({ verdict: 'maybe' })] }), 'live'],
+        'copy with a cause without a name': [diagnosisOf(0), evidenceOf({ episodes: [withCause({ title: 5 })] }), 'live'],
+        'copy whose sentences for a cause are not a list': [diagnosisOf(0), evidenceOf({ episodes: [withCause({ for: 'x' })] }), 'live'],
+        'copy whose sentences against a cause are not a list': [diagnosisOf(0), evidenceOf({ episodes: [withCause({ against: 'x' })] }), 'live'],
+        'copy whose unsure sentences of a cause are not a list': [diagnosisOf(0), evidenceOf({ episodes: [withCause({ unknown: 'x' })] }), 'live'],
+        'copy whose list of what is missing is not a list': [diagnosisOf(0), evidenceOf({ episodes: [copyOf(27, { diagnosis: diagnosisOf(27, { unknown: 'none' }) })] }), 'live'],
+        'copy whose causes are not a list': [diagnosisOf(0), evidenceOf({ episodes: [copyOf(27, { diagnosis: diagnosisOf(27, { causes: 'none' }) })] }), 'live'],
+        'copy with a cause that is not an object': [diagnosisOf(0), evidenceOf({ episodes: [copyOf(27, { diagnosis: diagnosisOf(27, { causes: [null] }) })] }), 'live'],
+        'copy without a result': [diagnosisOf(0), evidenceOf({ episodes: [copyOf(27, { diagnosis: null })] }), 'live'],
+        'copies that cannot be read': [diagnosisOf(0), null, 'live'],
+        'no list of copies': [diagnosisOf(0), undefined, 'live'],
+        'a list of copies that is not a list': [diagnosisOf(0), evidenceOf({ episodes: null }), 'live'],
+        'opened again later than the copy': [diagnosisOf(0, { reopened: true, started: later }), evidenceOf({ episodes: [copy] }), 'live'],
+        'copy of the latest start of a reopened incident': [diagnosisOf(0, { reopened: true, started: later }), evidenceOf({ episodes: [copyOf(27, { episodeStart: later })] }), 'copy'],
+        'start that is not a time': [diagnosisOf(0, { started: 'soon' }), evidenceOf({ episodes: [copy] }), 'live'],
+        'readings still kept without their counts': [diagnosisOf(0, { readings: undefined }), evidenceOf({ episodes: [copy] }), 'copy']
+    };
+    // the page's own count of one server's readings: anything that is not a number is 0
+    const n = (d, server) => (d.readings && Number.isFinite(Number(d.readings[server])) ? Number(d.readings[server]) : 0);
+    for (const [name, [servers, evidence, expected]] of Object.entries(cases)) {
+        const shown = shownFor(servers, evidence);
+        // the result drawn at the top, before the list of the other saved copies (under one of two headings)
+        const main = words(page.miFileServers({ file: { servers, evidence } })).split(/Other times it opened|Saved copies of the readings/)[0];
+        const fromCopy = shown !== servers;
+        assert.equal(fromCopy, expected === 'copy', name);
+        assert.equal(main.includes(`the admin server kept ${n(shown, 'admin')} reading`) && main.includes(`the kiosk server ${n(shown, 'kiosk')} (one`), true, `${name}: ${main}`);
+        assert.equal(main.includes('Saved on'), fromCopy, `${name}: ${main}`);
+    }
+    // the results the page shows without readings: nothing is picked in their place
+    for (const servers of [null, undefined, diagnosisOf(0, { test: true }), diagnosisOf(0, { used: false })]) assert.equal(shownFor(servers, evidenceOf({ episodes: [copy] })), servers);
+});
+
+test('once the readings are gone, the advice follows the saved copy the page shows, not the empty readings still kept', () => {
+    const { shownFor } = require('../../backend/features/maintenance/incidentEvidence');
+    const { guidanceFor } = require('../../backend/features/maintenance/staffGuidance');
+    const advice = vm.runInContext('miFileGuidance', ctx);
+    const pool = { key: 'pool', title: 'Waits for a database connection', verdict: 'seen', for: ['Requests waited 4 s for a connection.'], against: [], unknown: [] };
+    const seen = diagnosisOf(27, { group: 'requests', causes: [pool] });
+    const gone = diagnosisOf(0, { group: 'requests', unknown: ['No readings of these minutes are kept.'], causes: [{ ...pool, verdict: 'not known', for: [] }] });
+    const evidence = evidenceOf({ episodes: [copyOf(27, { diagnosis: seen })] });
+    const shownAdvice = (servers) => words(advice({ file: { servers, evidence, guidance: guidanceFor(shownFor(servers, evidence), null) } }));
+    const confirmed = 'Confirmed by the readings Waits for a database connection';
+    // the page shows the copy, where the cause is Seen, and the advice says the same
+    assert.equal(words(page.miFileServers({ file: { servers: gone, evidence } })).includes('Seen Waits for a database connection'), true);
+    const now = shownAdvice(gone);
+    assert.equal(now.includes(confirmed), true, now);
+    // the advice from the empty readings alone would have said it cannot be told
+    const old = words(advice({ file: { servers: gone, evidence, guidance: guidanceFor(gone, null) } }));
+    assert.equal(old.includes(confirmed), false, old);
+    assert.equal(old.includes('Cannot be told'), true, old);
+    // while the readings are still kept, the advice follows them
+    assert.equal(shownAdvice(seen).includes(confirmed), true);
+});
 // <Jun Kai end>

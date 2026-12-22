@@ -161,8 +161,9 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
             investigation.forIncident(incident), impact.forIncident(incident), serverDiagnosis.forIncident(incident),
             incidentEvidence.forIncident(incident)
         ]);
-        // advice in plain words that follows those findings: fixed rules, no AI, and nothing in it can be run (staffGuidance.js)
-        file.guidance = staffGuidance.guidanceFor(file.servers, incident);
+        // advice in plain words that follows those findings: fixed rules, no AI, and nothing in it can be run (staffGuidance.js).
+        // It follows the result the page shows, which is the saved copy once that holds more readings than are still kept
+        file.guidance = staffGuidance.guidanceFor(incidentEvidence.shownFor(file.servers, file.evidence), incident);
         res.json({ success: true, file });
     } catch (error) {
         console.error('[maintenance] incident file failed:', error.message);

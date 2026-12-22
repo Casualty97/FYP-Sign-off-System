@@ -653,6 +653,22 @@ async function forIncident(incident, dir = DIR) {
     }
 }
 
+// The result the incident file shows under "Inside the admin and kiosk servers": the copy saved for the latest start
+// when it holds more readings than are still kept, else the one from the readings still kept (servers). It is the same
+// rule as miFileServers() in frontend/admin/js/maintenanceIncidents.js, so the advice under it follows what the page shows.
+function shownFor(servers, evidence) {
+    if (!servers || servers.test || !servers.used || !evidence || !Array.isArray(evidence.episodes)) return servers;
+    // the page's count: a number of readings that is not a number is 0
+    const count = (d) => SERVERS.reduce((sum, server) => sum + (d.readings && Number.isFinite(Number(d.readings[server])) ? Number(d.readings[server]) : 0), 0);
+    // a start that is not a time matches no copy, as on the page
+    const startMs = Date.parse(servers.started);
+    // a copy the page cannot draw is said there as one that could not be read (miSrvWhole), so it is never used here either
+    const drawable = (d) => !!d && textsOk(d.unknown) && Array.isArray(d.causes) && d.causes.every((c) => !!c
+        && typeof c.title === 'string' && VERDICTS.includes(c.verdict) && textsOk(c.for) && textsOk(c.against) && textsOk(c.unknown));
+    const saved = evidence.episodes.find((e) => !!e && !e.unreadable && drawable(e.diagnosis) && Date.parse(e.episodeStart) === startMs);
+    return saved && count(saved.diagnosis) > count(servers) ? saved.diagnosis : servers;
+}
+
 const textOf = (value) => (typeof value === 'string' ? value.slice(0, TEXT_MAX) : null);
 const timeTextOf = (value) => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? iso(Date.parse(value)) : null);
 
@@ -752,7 +768,7 @@ function reset() {
 }
 
 module.exports = {
-    sweep, forIncident, listSaved, start, stop, fileOf, pathIn, readRecord, readEvicted, prune, writeAtomic, reset,
+    sweep, forIncident, shownFor, listSaved, start, stop, fileOf, pathIn, readRecord, readEvicted, prune, writeAtomic, reset,
     DIR, FORMAT, MAX_FILES, MAX_BYTES, MAX_AGE_DAYS, MAX_RECORD_BYTES, EVICTED_MAX, UNREADABLE_WAIT_MS, SWEEP_EVERY_MS, LIST_SAVED_MAX,
     LIST_SAVED_DEFAULT, _state: state
 };

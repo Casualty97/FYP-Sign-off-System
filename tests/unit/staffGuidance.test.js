@@ -1074,8 +1074,10 @@ test('the incident file route adds the advice from the findings it has just read
     const source = fs.readFileSync(path.join(ROOT, 'backend', 'features', 'maintenance', 'routes.js'), 'utf8');
     const from = source.indexOf("router.get('/incident-file/:id'");
     const route = source.slice(from, source.indexOf('router.', from + 10));
-    const [read, add, answer] = ['serverDiagnosis.forIncident(', 'file.guidance = staffGuidance.guidanceFor(file.servers, incident);', 'res.json({ success: true, file })'].map((part) => route.indexOf(part));
-    assert.equal(from > 0 && read > 0, true);
-    assert.equal(add > read && answer > add, true, JSON.stringify([read, add, answer]));
+    // the advice follows the result the page shows: the saved copy of the readings or the readings still kept (shownFor)
+    const [read, saved, add, answer] = ['serverDiagnosis.forIncident(', 'incidentEvidence.forIncident(',
+        'file.guidance = staffGuidance.guidanceFor(incidentEvidence.shownFor(file.servers, file.evidence), incident);', 'res.json({ success: true, file })'].map((part) => route.indexOf(part));
+    assert.equal(from > 0 && read > 0 && saved > 0, true);
+    assert.equal(add > read && add > saved && answer > add, true, JSON.stringify([read, saved, add, answer]));
 });
 // <Jun Kai end>
