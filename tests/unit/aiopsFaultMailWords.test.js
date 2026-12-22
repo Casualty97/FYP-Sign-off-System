@@ -160,7 +160,7 @@ test('a fix the app started whose checks passed: said as such, and the incident 
         subject: 'Fixed',
         times: ['It was found at 23 Dec 2026, 9:10 am and the incident closed at 23 Dec 2026, 9:24 am (Singapore time), 14 minutes later. It has stayed closed for 10 minutes.'],
         story: ['At 9:10 am the app ran the fix "Start the kiosk server" by itself, and the checks right after it found the kiosk server working.',
-            'After that the checks stopped finding the fault, and the incident closed by itself 14 minutes after the fix ran.']
+            'After that the alarm went quiet, and the incident closed by itself 14 minutes after the fix ran.']
     });
 });
 
@@ -173,7 +173,7 @@ test('a fix the app started whose checks failed, then a quiet closing: the fix g
     await k.run(30);
     assert.deepEqual(said(k).story, [
         'At 9:10 am the app ran the fix "Start the kiosk server" by itself, but the checks right after it failed: the kiosk server did not answer every time.',
-        `The checks last found the fault at 9:14 am. The alarm stayed quiet after that, so the incident closed by itself, 14 minutes after the fix ran. The app cannot say that the fix ended the fault. ${UNKNOWN}`
+        `The alarm was last on at 9:14 am. It stayed quiet after that, so the incident closed by itself, 14 minutes after the fix ran. The app cannot say that the fix ended the fault. ${UNKNOWN}`
     ]);
 });
 
@@ -217,7 +217,7 @@ test('a fix an admin approved names the admin and what the checks found', async 
     assert.equal(out.subject, 'Fixed');
     assert.deepEqual(out.story, [
         'At 9:10 am jane approved the fix "Start the kiosk server", and the checks right after it found the kiosk server working.',
-        'After that the checks stopped finding the fault, and the incident closed by itself 14 minutes after the fix ran.'
+        'After that the alarm went quiet, and the incident closed by itself 14 minutes after the fix ran.'
     ]);
 });
 
@@ -261,7 +261,7 @@ test('an incident that closed long after a fix does not credit it, and says how 
     assert.deepEqual((await k.store.events(row.id)).filter((e) => e.type === 'fix-verified').map((e) => e.detail.ok), [true]);
     assert.deepEqual(said(k).story, [
         'At 9:10 am jane approved the fix "Start the kiosk server", and the checks right after it found the kiosk server working.',
-        `The checks last found the fault at 10:04 am. The alarm stayed quiet after that, so the incident closed by itself, 1 hour 4 min after the fix ran. The app cannot say that the fix ended the fault. ${UNKNOWN}`
+        `The alarm was last on at 10:04 am. It stayed quiet after that, so the incident closed by itself, 1 hour 4 min after the fix ran. The app cannot say that the fix ended the fault. ${UNKNOWN}`
     ]);
 });
 
@@ -277,7 +277,7 @@ test('the credit follows the times: too late, before the fix, or a clock that wa
         ].map((e, i) => (ids ? { id: i + 1, ...e } : e));
         return howFixed({ resolved_by: 'auto', last_seen_at: at(seen) }, events, at(0), conf);
     };
-    const credited = /After that the checks stopped finding the fault, and the incident closed by itself/;
+    const credited = /After that the alarm went quiet, and the incident closed by itself/;
     assert.match(story({ closed: 23 }), credited, '18 minutes: 5 for the health check, 10 quiet, 3 to spare');
     assert.doesNotMatch(story({ closed: 23.5 }), credited);
     assert.match(story({ closed: 125 }), /closed by itself, 2 hours after the fix ran\. The app cannot say that the fix ended the fault/);
@@ -295,7 +295,7 @@ test('no fix: a quiet closing says only that, for the kiosk server and for a vis
     await wentDown(k);
     k.w.up = true;
     await k.run(30);
-    assert.deepEqual(said(k).story, [`The checks last found the fault at 9:14 am. The alarm stayed quiet after that, so the incident closed by itself. No fix was run from this incident. ${UNKNOWN}`]);
+    assert.deepEqual(said(k).story, [`The alarm was last on at 9:14 am. It stayed quiet after that, so the incident closed by itself. No fix was run from this incident. ${UNKNOWN}`]);
 
     const p = kiosk();
     await p.run(3);
@@ -305,7 +305,7 @@ test('no fix: a quiet closing says only that, for the kiosk server and for a vis
     await p.run(30);
     const out = said(p);
     assert.equal(out.subject, 'Fixed');
-    assert.deepEqual(out.story, [`The checks last found the fault at 9:14 am. The alarm stayed quiet after that, so the incident closed by itself. No fix was run from this incident. ${UNKNOWN}`]);
+    assert.deepEqual(out.story, [`The alarm was last on at 9:14 am. It stayed quiet after that, so the incident closed by itself. No fix was run from this incident. ${UNKNOWN}`]);
 });
 
 test('a dry run or a run on a test incident is not a fix that ran', async () => {
@@ -348,8 +348,15 @@ test('a false alarm is closed, not fixed', async () => {
     await later.engine.setVerdict(other.id, 'false-alarm', 'omar');
     await later.run(12);
     assert.equal(said(later).subject, 'Closed');
-    assert.deepEqual(said(later).story.map((l) => l.slice(0, 27)), ['The checks last found the f', 'omar marked it as a false a']);
-    assert.equal(said(later).story[1], 'omar marked it as a false alarm later.');
+    assert.match(said(later).story[0], /^The alarm was last on at 9:14 am\./);
+    assert.equal(said(later).story[1], 'At 9:25 am omar marked it as a false alarm.');
+
+    // marked, but the server stopped before the incident was closed: it closed by itself later, so the mark comes first
+    const at = (minute) => iso(START + minute * MINUTE);
+    const first = howFixed({ resolved_by: 'auto', verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(5) }, [
+        { id: 1, at: at(0), type: 'opened', detail: {} }, { id: 2, at: at(5), type: 'verdict', detail: { by: 'omar', verdict: 'false-alarm' } }, { id: 3, at: at(30), type: 'resolved', detail: { auto: true } }
+    ], at(0));
+    assert.match(first, /^At 9:05 am omar marked it as a false alarm\. The alarm stayed quiet, so the incident closed by itself\./);
 
     // the mark was taken back before the email: nobody said it was fixed, and it is not a false alarm any more
     const changed = kiosk();

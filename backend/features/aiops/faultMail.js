@@ -139,7 +139,7 @@ function runLine(run, at) {
     return `${ran}, but no clear result of the start is recorded, so it is not known whether it helped.`;
 }
 
-// The incident closed because its alarm stayed quiet. The checks no longer find the fault, but they never show why: a
+// The incident closed because its alarm stayed quiet. The app sees that the alarm stopped, but never why it stopped: a
 // start from Operating Hours or by hand on the PC is not on the incident. The closing is told as following the last run only
 // when the check after it passed and the incident closed as soon as a run that worked lets it: the next health check
 // sees the kiosk server, then the alarm stays quiet for clearAfterMinutes (plus two checks and a minute for the start).
@@ -148,7 +148,7 @@ function quietLines(row, closedAt, run, mine, clock, conf) {
     const usualMs = secondsOr(conf.healthEverySeconds, 300) + secondsOr(conf.clearAfterMinutes * 60, 600) + 2 * everyMs + MINUTE;
     const seenAt = ms(row.last_seen_at);
     const quiet = seenAt <= ms(closedAt)
-        ? `The checks last found the fault at ${clock(row.last_seen_at)}. The alarm stayed quiet after that, so the incident closed by itself`
+        ? `The alarm was last on at ${clock(row.last_seen_at)}. It stayed quiet after that, so the incident closed by itself`
         : 'The alarm stayed quiet, so the incident closed by itself';
     const unknown = 'The app does not know whether somebody did something on the PC.';
     if (!mine.length) return `${quiet}. Its timeline is empty, so the app cannot say what was done about it.`;
@@ -156,13 +156,13 @@ function quietLines(row, closedAt, run, mine, clock, conf) {
     const after = ms(closedAt) - ms(run.at);
     const span = spanText(run.at, closedAt);
     if (run.check === 'passed' && !run.nothing && after >= 0 && after <= usualMs && !(seenAt < ms(run.at) - 2 * everyMs)) {
-        return `After that the checks stopped finding the fault, and the incident closed by itself ${span} after the fix ran.`;
+        return `After that the alarm went quiet, and the incident closed by itself ${span} after the fix ran.`;
     }
     return `${quiet}${span ? `, ${span} after the fix ran` : ''}. The app cannot say that the fix ended the fault. ${unknown}`;
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
-// incident, then a false alarm mark that came later. conf: the incident settings. fixed is false when the closing says
+// incident, with a false alarm mark before or after that by its time. conf: the incident settings. fixed is false when the closing says
 // nothing about the fault being gone, so the email must not call it fixed.
 function endingOf(row, events, episodeAt, conf = {}) {
     const mine = episodeEvents(events, episodeAt);
@@ -179,7 +179,8 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const detail = detailOf(closing);
     const byRow = row.resolved_by && row.resolved_by !== 'auto' ? row.resolved_by : null;
     const by = detail.by || byRow;
-    const mark = detailOf(mine.filter((event) => event.type === 'verdict').pop());
+    const marked = mine.filter((event) => event.type === 'verdict').pop();
+    const mark = detailOf(marked);
     const falseAlarm = (row.verdict || mark.verdict) === 'false-alarm';
     const closedAsFalse = detail.reason === 'false-alarm' || (!closing && falseAlarm && !!byRow);
     let fixed = !falseAlarm;
@@ -198,7 +199,11 @@ function endingOf(row, events, episodeAt, conf = {}) {
         fixed = false;
         lines.push('It is not recorded who or what closed the incident.');
     }
-    if (falseAlarm && !closedAsFalse) lines.push(`${row.verdict_by || mark.by || 'An admin'} marked it as a false alarm later.`);
+    if (falseAlarm && !closedAsFalse) {
+        const markedAt = row.verdict_at || (marked && marked.at);
+        const line = `At ${clock(markedAt)} ${row.verdict_by || mark.by || 'an admin'} marked it as a false alarm.`;
+        lines.splice(ms(markedAt) < ms(closedAt) ? lines.length - 1 : lines.length, 0, line);
+    }
     return { fixed, lines };
 }
 

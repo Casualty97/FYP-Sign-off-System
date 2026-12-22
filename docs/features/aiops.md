@@ -552,7 +552,7 @@ With "Email every admin about faults" on, a fault sends up to three emails: when
 
 Before this change the last email looked only at the result of the start command. A kiosk server that was started, fell over again and was repaired by an admin an hour later was still mailed as "The app fixed it by itself", and the admin's name and note were left out. Every closing with no fix ended with "It fixed itself ... nobody had to step in", which the app cannot know: a start from Operating Hours or by hand on the PC leaves nothing on the incident.
 
-Now the email says only what is recorded in the incident's timeline and its row (`endingOf`): first each fix that ran (the last 2 when there were more), then what closed the incident, then a false alarm mark that came later.
+Now the email says only what is recorded in the incident's timeline and its row (`endingOf`): first each fix that ran (the last 2 when there were more), then what closed the incident, with a false alarm mark before or after it by its time.
 
 | What is recorded | What the email says | Subject |
 |---|---|---|
@@ -561,13 +561,13 @@ Now the email says only what is recorded in the incident's timeline and its row 
 | No check result, or one that cannot be read | "no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up" | Fixed |
 | The start failed, or its result was never recorded | "the start is recorded as failed" with the reason, or "no clear result of the start is recorded" | Fixed |
 | The fix found the kiosk server already running | "nothing was started" | Fixed |
-| The alarm stayed quiet and the incident closed by itself | when the checks last found the fault, that no fix was run from the incident, and "The app does not know whether somebody did something on the PC" | Fixed |
+| The alarm stayed quiet and the incident closed by itself | when the alarm was last on, that no fix was run from the incident, and "The app does not know whether somebody did something on the PC" | Fixed |
 | An admin closed it | "jane marked it as fixed" with the time and the note | Fixed |
 | An admin marked it as a false alarm, before or after it closed | who did it, and nothing about a repair | Closed |
 | Its detector was switched off | that the app does not know whether the fault is gone | Closed |
 | The same fault is open again as a new incident (a short cooldown) | the number of the new incident | Closed |
 
-- When a fix is followed by a quiet closing, the email says how long after the fix the incident closed. "After that the checks stopped finding the fault" is only written when the check after the last run passed and the incident closed within the time a start that worked needs: one health check interval, the quiet time of "Close an incident once it has been normal for", two checks and one minute (18 minutes at the defaults). In every other case the email says that the app cannot say that the fix ended the fault.
+- When a fix is followed by a quiet closing, the email says how long after the fix the incident closed. "After that the alarm went quiet" is only written when the check after the last run passed and the incident closed within the time a start that worked needs: one health check interval, the quiet time of "Close an incident once it has been normal for", two checks and one minute (18 minutes at the defaults). In every other case the email says that the app cannot say that the fix ended the fault.
 - The time line says when the incident closed, not when the fault was fixed, because an incident closes some minutes after the last alarm. A fault that closed and came back inside the 10 minutes is told from its last opening, and the email says how often it came back.
 - A dry run and a test incident start nothing, so they are not told as a fix.
 - The events of one run belong together by their attempt id, and they are read in the order they were written, so a changed PC clock does not move a fix out of its incident.
