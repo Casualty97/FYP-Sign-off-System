@@ -772,8 +772,8 @@ test('the page loads the panel script before the page script, the panel starts h
 
 // ---- asking the route ----
 
-// mtNow(), mtLocalSigns() and mtLocalSync() of maintenance.js, cut out of its file and run with stand-ins for the page around it
-const ASKS = ['mtNow', 'mtLocalSigns', 'mtLocalSync'].map((name) => new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}').exec(read('maintenance.js'))[0]).join('\n');
+// mtNow(), mtLocalSigns(), mtAsk() and mtLocalSync() of maintenance.js, cut out of its file and run with stand-ins for the page around it
+const ASKS = ['mtNow', 'mtLocalSigns', 'mtAsk', 'mtLocalSync'].map((name) => new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}').exec(read('maintenance.js'))[0]).join('\n');
 const QUICK = { timeout: 2000 };
 function pageThatAsks() {
     // page.t: the clock of the PC, which can be moved; page.mono: the steady clock of the page
@@ -841,7 +841,8 @@ test('with a sign the page asks the one route, one request at a time, and not ag
     assert.equal(page.asked.length, 1);
     await page.answer(first, reply(false, 0));
     assert.equal(page.mt.localBusy, false);
-    assert.equal(page.mt.localAt, 52000);
+    // the age of the answer counts from the question, so a slow answer never reads newer than it is
+    assert.equal(page.mt.localAt, 50000);
     assert.equal(page.paints, 1);
     assert.deepEqual(page.loads, []);
     // the time is counted from the moment of asking, not from the answer
@@ -1201,7 +1202,7 @@ function pageThatPaints() {
     page.el = { band: pair(), chip: each(), node: each(), line: each(), edge: each(), total: pair(), when: el() };
     const ctx = vm.createContext({
         maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml,
-        document: { getElementById: (id) => page.ids[id] },
+        document: { getElementById: (id) => page.ids[id] }, incidentsPageOpen: () => true,
         mt: { built: true, loaded: true, failed: false, failStatus: null, overview: freshRun(), overviewFrom: null, overviewSince: 0, health: [], checking: false,
             local: null, localVotes: [], localMode: null, el: page.el, subHtml: null },
         performance: { now: () => 50000 },
@@ -1407,7 +1408,7 @@ function pageThatPolls() {
         Date: Clock, mtTimer: null, mtTick: 0,
         performance: { now: () => page.mono },
         mt: { built: true, loaded: false, busy: {}, local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localVotes: [], localMode: null, localSoon: 0,
-            overview: null, failed: false, failStatus: null, failText: '', overviewFrom: null, overviewSince: 0 },
+            overview: null, failed: false, failStatus: null, failText: '', overviewFrom: null, overviewSince: 0, asks: {} },
         setInterval: (run, ms) => { page.rounds.push({ run, ms }); return 1; },
         setTimeout: () => { page.timers += 1; return page.timers; }, clearTimeout() {},
         document: { getElementById: (id) => (id === 'maintenance-page' ? { classList: { contains: (name) => name === 'active' && page.open } } : null) },
@@ -1418,7 +1419,7 @@ function pageThatPolls() {
         mtPaint: () => { page.paints += 1; }, mtLocalPaint: () => { page.panelPaints += 1; }
     });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtAsk', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.run = (code) => vm.runInContext(code, ctx);
     page.asks = (url) => page.asked.filter((asked) => asked === url).length;

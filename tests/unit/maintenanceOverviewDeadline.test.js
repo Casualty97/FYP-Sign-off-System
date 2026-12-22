@@ -33,7 +33,7 @@ function pageAt({ abort = true, aborts = true } = {}) {
         Date: Clock, mtTimer: null, mtTick: 0,
         performance: { now: () => page.mono },
         mt: { built: true, loaded: false, busy: {}, local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localHtml: '', localVotes: [], localMode: null, localSoon: 0,
-            overview: null, failed: false, failStatus: null, failText: '', overviewFrom: null, overviewSince: 0, health: null, live: null, checking: false, el: {} },
+            overview: null, failed: false, failStatus: null, failText: '', overviewFrom: null, overviewSince: 0, asks: {}, health: null, live: null, checking: false, el: {} },
         setInterval: (run, ms) => { page.rounds.push({ run, ms }); return 1; },
         setTimeout: (run, ms) => { page.next += 1; page.timers.set(page.next, { run, at: page.mono + ms, ms }); return page.next; },
         clearTimeout: (id) => { page.timers.delete(id); },
@@ -57,7 +57,7 @@ function pageAt({ abort = true, aborts = true } = {}) {
     });
     if (abort) ctx.AbortController = AbortController;
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtLocalPaint', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling', 'mtCheckNow'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtLocalPaint', 'mtAsk', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling', 'mtCheckNow'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.ctx = ctx;
     page.box = box;
     page.mt = ctx.mt;
@@ -96,9 +96,10 @@ function reply(page, ok) {
         preserved: null
     };
 }
-// the page asks the route (the calm wait of 30 s has passed) and gets one answer
+// the page asks the route and gets one answer: at once when it has set a quick question, else after the calm wait of 30 s
 async function answerLocal(page, ok) {
-    await page.pass(30000);
+    const quick = page.timers.get(page.mt.localSoon);
+    await page.pass(quick ? quick.at - page.mono : 30000);
     const sync = page.run('mtLocalSync()');
     const ask = page.last(LOCAL);
     assert.ok(ask && !ask.answered, 'the page asked the route');
@@ -166,7 +167,7 @@ test('the answer of an overview request that ran out of time is ignored, also wh
     // the old answer comes now: nothing of it is taken, and the newer request still counts as waiting
     late.resolve({ success: true, overview: CLEAN });
     await old;
-    assert.deepEqual([page.mt.busy.overview, page.mt.overview, page.mt.failed, page.mt.overviewSince, page.mt.overviewFrom], [true, null, true, newer.from, null]);
+    assert.deepEqual([page.mt.busy.overview, page.mt.overview, page.mt.failed, page.mt.overviewSince, page.mt.overviewFrom], [true, null, true, newer.from, late.from]);
     // the newer answer is taken
     const fresh = { week: { from: 'x', passed: 1, checks: 2 }, line: { blocks: [] } };
     newer.resolve({ success: true, overview: fresh });
@@ -200,7 +201,7 @@ test('a request that was stopped and fails afterwards changes nothing, and never
 test('the page still has its time limit in a browser that cannot stop a request', QUICK, async () => {
     const page = pageAt({ abort: false });
     const load = page.run('mtLoad("overview")');
-    assert.equal(page.last(OVERVIEW).options, undefined, 'asked as before, so the request is still never answered from the cache');
+    assert.deepEqual(Object.entries(page.last(OVERVIEW).options), [['cache', 'no-store']], 'nothing to stop it with, and still never answered from the cache');
     await page.pass(8000);
     assert.deepEqual([page.mt.busy.overview, page.mt.failed, page.mt.loaded], [false, true, true]);
     page.last(OVERVIEW).resolve({ success: true, overview: CLEAN });
@@ -269,20 +270,20 @@ test('a signed out request still frees the page at once and paints nothing', QUI
     assert.deepEqual([page.mt.busy.overview, page.mt.loaded, page.mt.overviewSince, page.mt.failed, page.paints, page.timers.size], [false, true, 0, false, 0, 0]);
 });
 
-test('an overview request that runs out of time after the database answers again does not end the database panel', QUICK, async () => {
+test('an overview request that runs out of time after the database answers again keeps the panel, which then says what was not read', QUICK, async () => {
     const page = pageAt();
     const again = await backAgain(page);
     await page.pass(8000);
     assert.equal(again.signal.aborted, true);
     assert.equal(page.mt.failed, true);
     // the next answers of the route: the database still answers, but the overview was not read again
+    assert.equal(page.judge(), 'partial');
     await answerLocal(page, true);
-    assert.equal(page.mt.localMode, 'back');
-    assert.equal(page.judge(), 'back');
+    assert.equal(page.mt.localMode, 'partial');
     // a late answer of the stopped request changes nothing
     again.resolve({ success: true, overview: CLEAN });
     await flush();
-    assert.equal(page.judge(), 'back');
+    assert.equal(page.judge(), 'partial');
 });
 
 test('Check now after an overview that was not read does not end the database panel', QUICK, async () => {
@@ -295,14 +296,16 @@ test('Check now after an overview that was not read does not end the database pa
         } else {
             await page.pass(8000);
         }
-        assert.equal(page.judge(), 'back', end);
+        // a limit of requests says nothing about the database, no answer in time does
+        const mode = end === 'limit' ? 'back' : 'partial';
+        assert.equal(page.judge(), mode, end);
         const check = page.run('mtCheckNow()');
         page.last('/api/admin/maintenance/check-now').resolve({ success: true, run: {}, status: { checking: true } });
         await check;
         // Check now hands back the state of the path check only, never the 7 day record or the timeline
         assert.equal(page.mt.failed, false);
         assert.equal(page.run('mtLocalSigns().overviewFailed'), true, end + ': the overview still counts as not read');
-        assert.equal(page.judge(), 'back', end + ': the old week and timeline are not a fresh read');
+        assert.equal(page.judge(), mode, end + ': the old week and timeline are not a fresh read');
         // the overview that Check now asks for comes back whole: now the panel ends
         page.last(OVERVIEW).resolve({ success: true, overview: CLEAN });
         await flush();
@@ -325,7 +328,7 @@ test('a good overview that was asked after the database answered again ends the 
 test('while the database answers again the panel keeps what the admin server read on this PC, with its age', QUICK, async () => {
     const page = pageAt();
     await backAgain(page);
-    await page.pass(40000);
+    await page.pass(41000);
     page.run('mtLocalPaint()');
     assert.match(page.box.innerHTML, /Read 40 s ago from the admin server's own files and checks, not from the database\./);
     assert.match(page.box.innerHTML, /the admin server: /);

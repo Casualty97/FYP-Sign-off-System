@@ -17,7 +17,7 @@ const MTL_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 
 const MTL_BLOCK = { o: 'Every check passed', w: 'A check needed a look', d: 'A check failed' };
 const MTL_STATES = ['learning', 'steady', 'filling', 'far'];
 const MTL_CHEV = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
-const mtl = { built: false, ready: false, open: true, f: 'all', key: '', marks: '', tipHtml: '', timer: 0, o: null, from: 0, blockMs: 3 * 3600000, el: {}, tip: null,
+const mtl = { built: false, ready: false, open: true, f: 'all', key: '', marks: '', tipHtml: '', timer: 0, o: null, stale: false, readAt: null, from: 0, blockMs: 3 * 3600000, el: {}, tip: null,
     res: { data: null, at: 0, failed: false, busy: false }, bands: {} };
 // the saved readings change once an hour, so the page asks for them at most every 5 minutes (1 after a failure)
 const MTL_RES_EVERY = 5 * 60000;
@@ -185,10 +185,13 @@ function mtlShown(now, f) {
     }).sort((x, y) => miMs(x.opened_at) - miMs(y.opened_at));
 }
 
-function mtPaintTimeline(o) {
+// stale: the last overview request brought no answer, so the Health checks lane is the one that was read at readAt
+function mtPaintTimeline(o, stale, readAt) {
     mtlBuild();
     if (!mtl.built) return;
     if (o) mtl.o = o;
+    mtl.stale = stale === true;
+    mtl.readAt = readAt || null;
     mtPaintAhead(mtl.o);
     mtlPaint(false);
 }
@@ -198,7 +201,7 @@ function mtlPaint(force) {
     const list = Array.isArray(incidentsList) ? incidentsList : [];
     const sig = list.map((inc) => JSON.stringify([inc.id, inc.status, inc.opened_at, inc.resolved_at, inc.title, inc.test, inc.fix, inc.fixRun, inc.occurrences, inc.verdict, inc.resolved_by])).join('|');
     if (mtl.open) mtlResLoad();
-    const key = [line ? line.from + line.blocks + line.since : o && o.line === null ? 'none' : 'wait', mtl.f, incidentsLoadedAt ? 1 : 0, incidentsError ? 1 : 0, Math.floor(now / 60000), sig, mtl.res.at, mtl.res.failed ? 1 : 0].join('~');
+    const key = [line ? line.from + line.blocks + line.since : o && o.line === null ? 'none' : 'wait', mtl.f, incidentsLoadedAt ? 1 : 0, incidentsError ? 1 : 0, Math.floor(now / 60000), sig, mtl.res.at, mtl.res.failed ? 1 : 0, mtl.stale ? 'read ' + mtl.readAt : ''].join('~');
     if (!force && key === mtl.key) return;
     mtl.key = key;
     mtl.blockMs = line && line.blockMs > 0 ? line.blockMs : 3 * 3600000;
@@ -207,7 +210,9 @@ function mtlPaint(force) {
     // the Health checks lane: one bar per block, nothing where no check was saved
     const since = line && line.since ? miMs(line.since) : null;
     const rec0 = since !== null && since - mtl.from >= mtl.blockMs ? since : mtl.from;
-    miSet(E.cap, rec0 > mtl.from ? 'Recorded since ' + mtlDay(rec0) : 'Past 7 days, recorded');
+    // a lane from before never looks current: it says when it was read
+    const read = line && mtl.stale && mtl.readAt ? 'read ' + miAt(new Date(mtl.readAt).toISOString()) : '';
+    miSet(E.cap, read ? 'Health checks ' + read : rec0 > mtl.from ? 'Recorded since ' + mtlDay(rec0) : 'Past 7 days, recorded');
     let bars = '', bad = 0, warn = 0;
     if (line) {
         const inset = mtl.blockMs / 30;
@@ -221,11 +226,11 @@ function mtlPaint(force) {
             bars += `<b${s === 'd' ? ' class="is-bad"' : s === 'w' ? ' class="is-warn"' : ''} style="left:${mtlPct(l)}%;width:${(((r - l) / MTL_SPAN) * 100).toFixed(3)}%"></b>`;
         });
     }
-    const healthNote = line ? 'No check recorded yet' : o && o.line === null ? 'Could not be read just now' : 'Loading';
+    const healthNote = line ? 'No check recorded yet' : mtl.stale || (o && o.line === null) ? 'Could not be read just now' : 'Loading';
     miSet(E.health, bars || `<span class="mt-lane-note">${healthNote}</span>`);
     const hours = Math.round(mtl.blockMs / 3600000);
     E.health.setAttribute('aria-label', line
-        ? `Health checks of the past 7 days in ${hours} hour blocks: ${bad ? bad + (bad === 1 ? ' block' : ' blocks') + ' with a failed check' : 'no failed check'}${warn ? ', ' + warn + ' that needed a look' : ''}`
+        ? `Health checks of the past 7 days in ${hours} hour blocks: ${bad ? bad + (bad === 1 ? ' block' : ' blocks') + ' with a failed check' : 'no failed check'}${warn ? ', ' + warn + ' that needed a look' : ''}${read ? ', ' + read : ''}`
         : 'Health checks of the past 7 days: ' + healthNote);
 
     // one day name at noon of each day
