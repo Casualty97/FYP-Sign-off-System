@@ -9,7 +9,10 @@ const { isTest } = require('../aiops/fixes');
 const { latestStart } = require('../aiops/episodes');
 
 // goes up by one whenever a rule or a limit below changes what a verdict means, so a diagnosis saved on disk
-// (incidentEvidence.js) says which rules made it
+// (incidentEvidence.js) says which rules made it. Version 1 is the rules of this file as they are now, with these
+// three among them: a reading saved twice with different figures is used by neither copy, a clock change that reaches
+// past the range the readings were read over (readRangeOf()) leaves an "unread" hole, and pastEdges() looks again at
+// both ends of the window. No diagnosis was saved under the rules before those three
 const RULES_VERSION = 1;
 
 const BEFORE_MS = 10 * 60 * 1000;
