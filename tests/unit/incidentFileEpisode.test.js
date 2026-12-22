@@ -895,7 +895,7 @@ test('the lines about the newest opening are these plain short sentences', async
 
     assert.equal(seen.length, 8);
     for (const line of seen) {
-        assert.doesNotMatch(line, /[–—;]/, line);
+        assert.doesNotMatch(line, /[\u2013\u2014;]/, line);
         for (const sentence of line.split('. ')) assert.ok(sentence.split(' ').length <= 14, sentence);
     }
 });
