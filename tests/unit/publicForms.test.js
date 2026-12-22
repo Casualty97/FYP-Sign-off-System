@@ -169,6 +169,30 @@ test('an answer is kept as text, a very long one keeps its first 5,000 character
     assert.equal(formInput.answerText(`${'a'.repeat(4998)}\u{1F600}b`), `${'a'.repeat(4998)}\u{1F600}`);
 });
 
+test('form data that is no record is an empty form', () => {
+    for (const userData of [['Ann'], 'Ann', 7, true, null, undefined]) {
+        const body = { userData };
+        assert.deepEqual(formInput.cleanSignOff(body), [], JSON.stringify(userData));
+        assert.deepEqual(body.userData, { name: '', answers: {}, q2: undefined, q3: undefined });
+    }
+});
+
+test('the photo routes read only values of the right type', () => {
+    const nothing = { photo: '', userName: '', device: '', theme: '', captureMode: '', expectedFormat: '', boomerangFrames: null, boomerangFrameDelayMs: null };
+    for (const wrong of [['boomerang', 'gif'], { a: 1 }, true]) {
+        const frames = Array.isArray(wrong) ? [wrong, wrong] : wrong;
+        assert.deepEqual(formInput.cleanPhotoForm({ photo: wrong, userName: wrong, device: wrong, theme: wrong, captureMode: wrong, expectedFormat: wrong, boomerangFrames: frames, boomerangFrameDelayMs: wrong }), nothing);
+    }
+    for (const body of [undefined, null, [], 'text']) assert.deepEqual(formInput.cleanPhotoForm(body), nothing);
+    const real = { photo: 'data:', userName: 'Ann', device: 'desktop', theme: 'nature', captureMode: 'boomerang', expectedFormat: 'gif', boomerangFrames: ['a', 'b'], boomerangFrameDelayMs: 90 };
+    assert.deepEqual(formInput.cleanPhotoForm(real), real);
+});
+
+test('a lost and found report that is no record cannot be read', () => {
+    for (const report of [['x'], 'x', null]) assert.equal(formInput.lostFoundProblem(report), 'The report could not be read.');
+    assert.equal(formInput.lostFoundProblem({ type: 'lost' }, null), null);
+});
+
 test('a list of answers is not read as answers by number', async () => {
     const kiosk = kioskWith();
     const [preset] = kiosk.config.contentSettings.pledgePresets;
@@ -204,8 +228,10 @@ test('the photo routes save a photo with a name of any length and refuse one tha
     }
 });
 
-test('a boomerang with a frame that is not text is refused', async () => {
+test('a boomerang with a frame that is not text, or with one frame only, is refused', async () => {
     const kiosk = kioskWith();
+    const single = await request(kiosk, 'POST', '/api/feedback/save-processed-photo', { body: { photo: null, boomerangFrames: ['data:image/png;base64,iVBORw0KGgo='], captureMode: 'boomerang', device: 'desktop' } });
+    assert.equal(single.status, 400, single.text);
     const answer = await request(kiosk, 'POST', '/api/feedback/save-processed-photo', { body: { photo: null, boomerangFrames: ['data:image/png;base64,iVBORw0KGgo=', { toString: 1 }], captureMode: 'boomerang', device: 'desktop' } });
     assert.equal(answer.status, 400, answer.text);
 });
