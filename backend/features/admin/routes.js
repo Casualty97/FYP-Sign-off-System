@@ -6158,8 +6158,8 @@ function normalizeContentSettings(contentSettings) {
     normalized.pledgeCategoryColours = Object.fromEntries(categories.map(category => [category, colours[category].toLowerCase()]));
   }
 
-  if (Object.hasOwn(normalized, 'bearVoice') && !['chutki', 'lutz'].includes(normalized.bearVoice)) {
-    const error = new Error('Invalid Beary voice');
+  if (Object.hasOwn(normalized, 'guideCharacter') && !['student', 'beary'].includes(normalized.guideCharacter)) {
+    const error = new Error('Invalid guide character');
     error.statusCode = 400;
     throw error;
   }
@@ -6304,6 +6304,11 @@ function normalizeFeedbackPageStyle(feedbackPageStyle) {
   }
 
   const normalized = { ...feedbackPageStyle };
+
+  if (Object.hasOwn(normalized, 'backgroundDescription')) {
+    normalized.backgroundDescription = typeof normalized.backgroundDescription === 'string'
+      ? normalized.backgroundDescription.trim().slice(0, 240) : '';
+  }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'backgroundCss')) {
     normalized.backgroundCss = String(normalized.backgroundCss || '').trim().slice(0, 500);
@@ -6646,7 +6651,7 @@ router.post('/parameters/background', auth.requireAdmin, uploadParameterBackgrou
     };
     config.feedbackPageStyle = {
       ...config.feedbackPageStyle,
-      backgroundCss
+      ...normalizeFeedbackPageStyle({ backgroundCss, backgroundDescription: req.body?.backgroundDescription })
     };
 
     const success = parametersConfigStore.writeParametersConfig(config);

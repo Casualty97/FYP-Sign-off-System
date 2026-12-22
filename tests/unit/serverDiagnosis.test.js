@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { diagnose, forIncident, groupOf } = require('../../backend/features/maintenance/serverDiagnosis');
+const { diagnose, forIncident, groupOf, windowOf, readRangeOf } = require('../../backend/features/maintenance/serverDiagnosis');
 
 const OPENED = '2026-12-17T04:00:00.000Z'; // 12:00 pm in Singapore
 const O = Date.parse(OPENED);
@@ -183,7 +183,10 @@ test('one reading that was taken but not saved is a hole, even with the readings
 test('a clock change between two readings of one process is not covered, even when the gap looks normal', () => {
     // the PC's clock moved 40 s ahead just before the reading at 12:00 pm, while the process's own timer ran on as usual
     const shifted = (s) => (s >= 0 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {});
-    const result = diagnose(slowDb, { admin: series({ change: shifted }), kiosk: series({ pid: 20 }) }, NOW);
+    // the readings go on past both ends of the window, as a real file's do: with the clock 40 s off, readings that stop at
+    // the window's own edges would leave the 40 s past each edge open as well
+    const past = { from: -660, to: 180 };
+    const result = diagnose(slowDb, { admin: series({ change: shifted, ...past }), kiosk: series({ pid: 20, ...past }) }, NOW);
     assert.equal(result.complete, false);
     assert.deepEqual(result.unknown, ["The PC's clock and the admin server's own timer disagree between its readings at 11:59 am and 12:00 pm " +
         '(the clock was changed or the PC slept), so that time is not covered.']);
@@ -553,7 +556,10 @@ test('readings of two processes saved side by side, or one reading saved twice, 
     // a second copy of that reading with other figures: which copy is right is not known, so the window is not complete
     const differ = diagnose(slowDb, { admin: [...waits.slice(0, i + 1), { ...waits[i], queued: { main: 7 } }, ...waits.slice(i + 1)], kiosk: series({ pid: 20 }) }, NOW);
     assert.equal(differ.complete, false);
-    assert.deepEqual(differ.unknown, ["1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."]);
+    assert.deepEqual(differ.unknown, [
+        'No readings from the admin server from 11:59 am to 12:00 pm: readings were taken then, but were not saved or could not be read.',
+        "1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; none of the copies is used, and what happened in the time they cover is not known."
+    ]);
     assert.deepEqual(diagnose(slowDb, quiet(), NaN), { used: false });
 });
 
@@ -651,7 +657,7 @@ test('a process already running, a clock set back, unreadable wait counts, a lat
     const lines = series();
     const late = diagnose(slowDb, { admin: [...lines, { ...lines[lines.length - 1], at: new Date(O + 160000).toISOString(), queued: { main: 9 } }], kiosk }, NOW);
     assert.equal(late.complete, false);
-    assert.ok(late.unknown.includes("1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; the first copy is used."));
+    assert.ok(late.unknown.includes("1 of the admin server's readings was saved again with different figures, so it is not known which copy is right; none of the copies is used, and what happened in the time they cover is not known."));
     // no time to look at: the incident's start lies 10 minutes after now
     assert.deepEqual(diagnose(slowDb, { admin: series(), kiosk }, O - 10 * 60 * 1000), { used: false });
 });
@@ -750,8 +756,9 @@ test('the PC\'s clock and the timer differing by a few ms each reading, back and
     // over 6 s if the steps were added up without their signs, while the clock is never more than 300 ms off
     const odd = (s) => ((s + 600) / 30) % 2 === 1;
     const jitter = (s) => (s > -600 && s < 120 ? (odd(s) ? 150 : -150) : 0);
-    const admin = series({ change: (s) => ({ at: new Date(O + s * 1000 + jitter(s)).toISOString(), ...(s === -300 ? { loopMaxMs: 3000 } : {}) }) });
-    const r = diagnose(slowDb, { admin, kiosk: series({ pid: 20 }) }, NOW);
+    // both servers have the reading after the window's end too, as a real file does
+    const admin = series({ to: 150, change: (s) => ({ at: new Date(O + s * 1000 + jitter(s)).toISOString(), ...(s === -300 ? { loopMaxMs: 3000 } : {}) }) });
+    const r = diagnose(slowDb, { admin, kiosk: series({ pid: 20, to: 150 }) }, NOW);
     assert.equal(causeOf(r, 'blocked').verdict, 'seen');
     assert.equal(r.complete, true);
     // the same steps with the readings 3 s later: a block in the reading whose span starts 3 s inside the window is still
@@ -911,5 +918,337 @@ test('a reading whose span cannot be true gives no figures, and a span even 40 m
         kiosk: series({ pid: 20, started: new Date(startedAt).toISOString(), from: -570, change: (s) => (s === -570 ? { spanMs: 29960 } : {}) })
     }, NOW);
     assert.equal(edge.complete, false);
+});
+
+// the reading at s seconds saved as several copies, each with its own figures
+const copies = (lines, s, ...figs) => lines.flatMap((l) => (Date.parse(l.at) === O + s * 1000 ? figs.map((f) => ({ ...l, ...f })) : [l]));
+const savedAgain = (result) => result.unknown.filter((u) => u.includes('saved again with different figures'));
+const BLOCK = { loopMaxMs: 1800, cpu: 0, cpuMs: 0 };
+
+test('a reading saved again with other figures proves no cause and rules none out, whichever copy comes first', () => {
+    const kiosk = series({ pid: 20 });
+    const cpu = { cpu: 400, cpuMs: 120000 };
+    const cases = [
+        [slowDb, 'blocked', BLOCK],
+        [slowDb, 'pool', { queued: { main: 3 } }],
+        [cpuSpike, 'cpuShare', cpu],
+        [cpuSpike, 'busy', cpu],
+        [memorySpike, 'memoryShare', { rssMb: 9000 }],
+        [memorySpike, 'heap', { heapMb: 3900 }]
+    ];
+    for (const [incident, key, fault] of cases) {
+        // saved once, these figures do show the cause
+        assert.equal(verdicts(diagnose(incident, { admin: copies(series(), 0, fault), kiosk }, NOW))[key], 'seen', key);
+        for (const figs of [[fault, {}], [{}, fault]]) {
+            // the other 24 readings are calm: they show nothing, and the time of the disputed one stays open
+            const result = diagnose(incident, { admin: copies(series(), 0, ...figs), kiosk }, NOW);
+            assert.deepEqual([causeOf(result, key).for, verdicts(result)[key], result.complete], [[], 'not seen in the readings kept', false], key);
+            assert.equal(savedAgain(result).length, 1, key);
+            // the disputed reading is the only one kept: then nothing is known, whichever copy was saved first
+            const only = diagnose(incident, { admin: copies(series({ from: 0, to: 0 }), 0, ...figs), kiosk: [] }, NOW);
+            assert.deepEqual([causeOf(only, key).for, verdicts(only)[key], only.complete], [[], 'not known', false], key);
+            assert.equal(savedAgain(only).length, 1, key);
+        }
+    }
+});
+
+test('three copies where two agree, and a copy saved outside the window, still leave one disputed reading', () => {
+    const kiosk = series({ pid: 20 });
+    const disputed = (result) => [causeOf(result, 'blocked').for, verdicts(result).blocked, savedAgain(result).length, /^1 of the admin server's readings was saved again/.test(savedAgain(result)[0])];
+    for (const figs of [[BLOCK, {}, BLOCK], [BLOCK, BLOCK, {}], [{}, BLOCK, BLOCK]]) {
+        assert.deepEqual(disputed(diagnose(slowDb, { admin: copies(series(), 0, ...figs), kiosk }, NOW)), [[], 'not seen in the readings kept', 1, true]);
+    }
+    // the window's last reading shows the block, and a calm copy of it was saved 40 s after the window
+    const calm = series();
+    const late = { ...calm[calm.length - 1], at: new Date(O + 160000).toISOString() };
+    assert.deepEqual(disputed(diagnose(slowDb, { admin: [...copies(calm, 120, BLOCK), late], kiosk }, NOW)), [[], 'not seen in the readings kept', 1, true]);
+    // a copy saved before the window, with the other copy inside it: the block is in neither copy's place, first or second
+    const early = { ...calm[1], at: new Date(O - 700000).toISOString() };
+    for (const [first, second] of [[early, { ...calm[1], ...BLOCK }], [{ ...early, ...BLOCK }, calm[1]]]) {
+        assert.deepEqual(disputed(diagnose(slowDb, { admin: [first, calm[0], second, ...calm.slice(2)], kiosk }, NOW)), [[], 'not seen in the readings kept', 1, true]);
+    }
+});
+
+test('a restart shown only by a reading saved again with other figures is not seen, and later readings still show it', () => {
+    const kiosk = series({ pid: 20 });
+    const fresh = (to) => series({ pid: 11, started: new Date(O - 290000).toISOString(), from: -270, to });
+    const twice = (lines) => copies(lines, -270, {}, { queued: { main: 2 } });
+    // saved once, the new process's only reading shows the restart
+    const once = diagnose(slowDb, { admin: [...series({ to: -300 }), ...fresh(-270)], kiosk }, NOW);
+    assert.deepEqual(causeOf(once, 'restart').for, ['The admin server started again at 11:55 am.']);
+    const only = diagnose(slowDb, { admin: [...series({ to: -300 }), ...twice(fresh(-270))], kiosk }, NOW);
+    assert.deepEqual([causeOf(only, 'restart').for, verdicts(only).restart, only.complete], [[], 'not seen in the readings kept', false]);
+    assert.equal(savedAgain(only).length, 1);
+    // the new process's later readings were saved once: they show the restart on their own
+    const later = diagnose(slowDb, { admin: [...series({ to: -300 }), ...twice(fresh(120))], kiosk }, NOW);
+    assert.deepEqual([causeOf(later, 'restart').for, later.complete], [['The admin server started again at 11:55 am.'], false]);
+    assert.equal(savedAgain(later).length, 1);
+});
+
+test('a reading saved again with other figures just outside the window counts once the clock had moved', () => {
+    // each reading is 150 ms early or late against the timer, in turn, so the clock was up to 300 ms off: a reading
+    // written 200 ms before the window may have been taken inside it
+    const odd = (s) => ((s + 600) / 30) % 2 === 1;
+    const jitter = (s) => (s > -600 && s < 150 ? (odd(s) ? 150 : -150) : 0);
+    const admin = series({ to: 150, change: (s) => ({ at: new Date(O + s * 1000 + jitter(s)).toISOString() }) });
+    const kiosk = series({ pid: 20, to: 150 });
+    const incident = { ...slowDb, opened_at: new Date(O + 200).toISOString() };
+    const once = diagnose(incident, { admin, kiosk }, NOW);
+    assert.deepEqual([once.complete, verdicts(once).blocked, once.readings.admin], [true, 'not seen', 26]);
+    for (const figs of [[{}, BLOCK], [BLOCK, {}]]) {
+        const result = diagnose(incident, { admin: copies(admin, -600, ...figs), kiosk }, NOW);
+        assert.deepEqual([result.complete, causeOf(result, 'blocked').for, verdicts(result).blocked], [false, [], 'not seen in the readings kept']);
+        assert.equal(savedAgain(result).length, 1);
+    }
+});
+
+test('the other server\'s own reading, saved once, still shows the cause while this one\'s reading is disputed', () => {
+    // the admin server's reading at 12:00 pm was saved again with other figures. The kiosk server's reading of that time
+    // was saved once and shows a block, so the block is seen, and from the kiosk server alone
+    const kiosk = series({ pid: 20, change: (s) => (s === 0 ? BLOCK : {}) });
+    for (const figs of [[BLOCK, {}], [{}, BLOCK]]) {
+        const result = diagnose(slowDb, { admin: copies(series(), 0, ...figs), kiosk }, NOW);
+        const proof = causeOf(result, 'blocked').for;
+        assert.deepEqual([proof[0], verdicts(result).blocked, result.complete], ['The kiosk server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).', 'seen', false]);
+        assert.equal(proof.some((line) => line.includes('admin server')), false);
+        assert.equal(savedAgain(result).length, 1);
+    }
+});
+
+test('copies of a reading that differ in one figure only still leave the whole reading unused', () => {
+    // both copies show the same 1.8 s block and differ only in the memory figure: no figure of that reading is used
+    const result = diagnose(slowDb, { admin: copies(series(), 0, BLOCK, { ...BLOCK, rssMb: 250 }), kiosk: series({ pid: 20 }) }, NOW);
+    assert.deepEqual([causeOf(result, 'blocked').for, verdicts(result).blocked, result.readings.admin, savedAgain(result).length], [[], 'not seen in the readings kept', 24, 1]);
+});
+
+// every admin reading watches two pools, and the one at 12:00 pm shows a block
+const twoPools = () => series({ change: (s) => ({ queued: { main: 0, kiosk: 0 }, limits: { main: 10, kiosk: 5 }, watched: ['main', 'kiosk'], ...(s === 0 ? BLOCK : {}) }) });
+// what the diagnosis says when the 12:00 pm reading has these copies, in this order and the other way round
+const withCopies = (...figs) => [figs, [...figs].reverse()].map((order) => {
+    const admin = twoPools().flatMap((l) => (l.at === OPENED ? order.map((remake) => remake(l)) : [l]));
+    const result = diagnose(slowDb, { admin, kiosk: series({ pid: 20 }) }, NOW);
+    return [verdicts(result).blocked, result.complete, result.readings.admin, savedAgain(result).length];
+});
+const asSaved = (l) => l;
+const ONE_READING = [['seen', true, 25, 0], ['seen', true, 25, 0]];
+const DISPUTED = [['not seen in the readings kept', false, 24, 1], ['not seen in the readings kept', false, 24, 1]];
+
+for (const [how, remake] of [
+    ['its figures in another order', (l) => Object.fromEntries(Object.entries(l).reverse())],
+    ['its pools in another order', (l) => ({ ...l, queued: { kiosk: 0, main: 0 }, limits: { kiosk: 5, main: 10 } })],
+    ['an empty figure that the other copy leaves out', (l) => ({ ...l, note: null })],
+    // only which pools were watched is ever read, never their order, so the two orders are one reading
+    ['the pools it watched in another order', (l) => ({ ...l, watched: ['kiosk', 'main'] })]
+]) {
+    test(`a copy of a reading with ${how} is the same reading, not a disputed one`, () => {
+        assert.deepEqual(withCopies(asSaved, remake), ONE_READING);
+    });
+}
+
+test('a copy with one more figure, a number as text, or an empty count for a pool is still disputed, on purpose', () => {
+    // a figure this code does not know may matter, and calling a reading disputed can only take a claim away
+    assert.deepEqual(withCopies(asSaved, (l) => ({ ...l, note: 'copied' })), DISPUTED);
+    assert.deepEqual(withCopies(asSaved, (l) => ({ ...l, loopMaxMs: '1800' })), DISPUTED);
+    // a pool left out of the counts had no waits to count, and an empty count for it is a count that could not be read:
+    // saved once, the first rules waiting out and the second cannot, so the two are not the same reading
+    const [without, empty] = [(l) => ({ ...l, queued: { main: 0 } }), (l) => ({ ...l, queued: { main: 0, kiosk: null } })];
+    const pool = (remake) => verdicts(diagnose(slowDb, { admin: twoPools().map((l) => (l.at === OPENED ? remake(l) : l)), kiosk: series({ pid: 20 }) }, NOW)).pool;
+    assert.deepEqual([pool(without), pool(empty)], ['not seen', 'not known']);
+    assert.deepEqual(withCopies(without, empty), DISPUTED);
+});
+
+// what forIncident says when a folder holds these lines as the day's files
+async function fromFiles(incident, files, now = NOW) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-diagnosis-'));
+    try {
+        for (const [server, lines] of Object.entries(files)) {
+            fs.writeFileSync(path.join(dir, `${server}-2026-12-17.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+        }
+        return await forIncident(incident, now, dir);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+// admin readings saved by ms late and by ms early in turn against the server's own timer, so the PC's clock moved by up
+// to twice that between them
+const swung = (by, extra = () => ({}), to = 150) => series({
+    to,
+    change: (s) => ({ at: new Date(O + s * 1000 + (s > -600 && s <= 120 ? (((s + 600) / 30) % 2 ? by : -by) : 0)).toISOString(), ...extra(s) })
+});
+const openedAt = (ms) => ({ ...slowDb, opened_at: new Date(O + ms).toISOString() });
+const UNREAD = 'The PC\'s clock moved by as much as 40 s against the servers\' own timers, so a reading saved up to 40 s before or after this time ' +
+    'may belong to it. The readings were not read that far out, so what such a reading shows is not known.';
+
+test('forIncident reads the reading saved just before the window that a small clock change brings into it', async () => {
+    // the admin server's reading at 11:50 am shows a block and lies before the window by less than the clock moved (200 ms
+    // against 300 ms), then by exactly as much as it moved (5 s, the most a window with no hole can have)
+    for (const [by, late] of [[150, 200], [2500, 5000]]) {
+        const files = { admin: swung(by, (s) => (s === -600 ? BLOCK : {})), kiosk: series({ pid: 20, to: 150 }) };
+        const all = diagnose(openedAt(late), files, NOW);
+        assert.deepEqual([verdicts(all).blocked, all.complete, all.readings.admin], ['not known', true, 26], `${late} ms`);
+        assert.deepEqual(await fromFiles(openedAt(late), files), all, `${late} ms`);
+    }
+});
+
+test('forIncident reads the long reading saved after the window that a small clock change brings into it', async () => {
+    // the clock moved by up to 5 s, so the window may end up to 5 s later than the readings' times say. The admin server's
+    // next reading was saved 75.5 s after the window's end and covers 75 s, so it starts inside those 5 s
+    const base = swung(2500, undefined, 120);
+    const last = base[base.length - 1];
+    const long = { ...last, ...BLOCK, at: new Date(O + 192500).toISOString(), mono: last.mono + 75000, spanMs: 75000, loopMaxMs: 60000 };
+    const files = { admin: [...base, long], kiosk: series({ pid: 20, to: 150 }) };
+    const all = diagnose(openedAt(-3000), files, NOW);
+    assert.deepEqual([verdicts(all).blocked, all.complete, all.readings.admin], ['not known', true, 26]);
+    assert.deepEqual(await fromFiles(openedAt(-3000), files), all);
+});
+
+test('a clock change that reaches past the readings read is said once, and what was read is not taken as all there is', async () => {
+    // the PC's clock was put 40 s forward at 11:55 am, so a reading saved up to 40 s outside the window may belong to it.
+    // The admin server's block at 11:49:30 am is such a reading, and forIncident reads only 5 s before the window
+    const forward = (s) => (s > -300 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {});
+    const files = {
+        admin: series({ from: -660, to: 150, change: (s) => ({ ...forward(s), ...(s === -630 ? BLOCK : {}) }) }),
+        kiosk: series({ pid: 20, from: -660, to: 150, change: forward })
+    };
+    const moved = (name) => `The PC's clock and the ${name} server's own timer disagree between its readings at 11:55 am and 11:56 am (the clock was changed or the PC slept), so that time is not covered.`;
+    const all = diagnose(slowDb, files, NOW);
+    assert.deepEqual([verdicts(all).blocked, all.complete, all.unknown], ['not known', false, [moved('admin'), moved('kiosk')]]);
+    const read = await fromFiles(slowDb, files);
+    assert.deepEqual([verdicts(read).blocked, read.complete, read.unknown], ['not seen in the readings kept', false, [moved('admin'), UNREAD, moved('kiosk')]]);
+    // given by hand with the range that was read: too short before the window, too short after it, just far enough, and
+    // no range at all (the readings given are all there are)
+    const [from, to] = [O - 600000, O + 120000];
+    const told = (range) => diagnose(slowDb, files, NOW, null, range).unknown.filter((line) => line === UNREAD).length;
+    assert.deepEqual([told([from - 5000, to + 60000]), told([from - 60000, to + 5000]), told([from - 40000, to + 40000]), told(null)], [1, 1, 0, 0]);
+    // a server whose file could not be read keeps its own line
+    assert.deepEqual(diagnose(slowDb, { ...files, kiosk: null }, NOW, null, [from - 5000, to + 5000]).unknown,
+        [moved('admin'), UNREAD, 'The kiosk server\'s readings could not be read.']);
+});
+
+test('readings whose times wobble by a millisecond add no line and stay complete through forIncident', async () => {
+    const files = { admin: swung(1), kiosk: series({ pid: 20, to: 150 }) };
+    const read = await fromFiles(openedAt(10000), files);
+    assert.deepEqual([read.complete, read.unknown, verdicts(read).blocked], [true, [], 'not seen']);
+    assert.deepEqual(read, diagnose(openedAt(10000), files, NOW));
+    // the clock did move here (2 ms): read over the window alone, the same readings would not be complete
+    assert.equal(diagnose(openedAt(10000), files, NOW, null, windowOf(openedAt(10000), NOW)).complete, false);
+});
+
+// the PC's clock was put 3 s forward just before the readings of 12:01 pm: from then on each timer is 3 s behind the clock.
+// A change this small leaves no hole by itself, but every reading's time may be 3 s off
+const stepped = (s) => (s >= 60 ? { mono: O + s * 1000 - Date.parse(STARTED) - 3000 } : {});
+const none = (name, span) => `No readings from the ${name} server ${span}: it was stopped, blocked, the PC was asleep, or a reading could not be saved.`;
+const noneAt = (name, time) => none(name, `for under a minute at ${time}`);
+
+test('with the clock moved, readings that stop before the latest moment the window may end leave that end not known', async () => {
+    // the window ends at 12:01:59 pm on the clock, so as late as 12:02:02 pm. The admin server's last reading that
+    // forIncident reads was saved at 12:02:00 pm. Its next one was saved 81 s after the window's end, 1 s past what is
+    // read, and covers 80 s with a block in them: it starts inside those 3 s
+    const kiosk = series({ pid: 20, from: -660, to: 150, change: stepped });
+    const files = (change) => {
+        const base = series({ from: -660, change });
+        const last = base[base.length - 1];
+        return { admin: [...base, { ...last, ...BLOCK, at: new Date(O + 200000).toISOString(), mono: last.mono + 80000, spanMs: 80000, loopMaxMs: 50000 }], kiosk };
+    };
+    const read = await fromFiles(openedAt(-1000), files(stepped));
+    assert.deepEqual([verdicts(read).blocked, read.complete, read.unknown], ['not seen in the readings kept', false, [noneAt('admin', '12:01 pm')]]);
+    // given whole, the long reading is there and is used
+    const all = diagnose(openedAt(-1000), files(stepped), NOW);
+    assert.deepEqual([verdicts(all).blocked, all.complete, all.unknown], ['not known', true, []]);
+    // with no change of the clock the window ends before that reading starts, so the block is not in it
+    const steady = await fromFiles(openedAt(-1000), { ...files(), kiosk: series({ pid: 20, from: -660, to: 150 }) });
+    assert.deepEqual([verdicts(steady).blocked, steady.complete, steady.unknown], ['not seen', true, []]);
+    // a last reading saved at the latest moment the window may end covers it, and one saved 1 ms before does not
+    const short = { admin: series({ from: -660, change: stepped }), kiosk };
+    assert.deepEqual([-3000, -2999].map((ms) => diagnose(openedAt(ms), short, NOW).complete), [true, false]);
+    // while the next reading can still come, the end is waiting for it, not missing
+    const soon = diagnose(openedAt(-1000), { admin: short.admin, kiosk: series({ pid: 20, from: -660, change: stepped }) }, O + 125000);
+    assert.deepEqual(soon.unknown, ['admin', 'kiosk'].map((name) => `The ${name} server's next reading, for the time after 12:01 pm, had not come yet.`));
+});
+
+test('with the clock moved, readings that start after the earliest moment the window may start leave that start not known', async () => {
+    // the window starts at 11:50:02 am on the clock, so as early as 11:49:59 am. The admin server's reading of 11:50:00 am
+    // was never saved, so its first reading kept covers the time from 11:50:00 am only
+    const files = (change) => ({
+        admin: series({ from: -660, to: 150, skip: [[-600, -600]], change }),
+        kiosk: series({ pid: 20, from: -660, to: 150, change })
+    });
+    const read = await fromFiles(openedAt(2000), files(stepped));
+    assert.deepEqual([read.complete, read.unknown], [false, [noneAt('admin', '11:50 am')]]);
+    assert.deepEqual(Object.values(verdicts(read)), Array(4).fill('not seen in the readings kept'));
+    assert.deepEqual(read, diagnose(openedAt(2000), files(stepped), NOW));
+    // with no change of the clock the reading that was never saved is not part of the window
+    const steady = await fromFiles(openedAt(2000), files());
+    assert.deepEqual([steady.complete, steady.unknown], [true, []]);
+    // the first reading may start up to 50 ms after that earliest moment, as it may after the window's start on the clock
+    const from0 = { admin: series({ to: 150, change: stepped }), kiosk: series({ pid: 20, from: -660, to: 150, change: stepped }) };
+    assert.deepEqual([-27050, -27051].map((ms) => diagnose(openedAt(ms), from0, NOW).complete), [true, false]);
+});
+
+test('an edge of the window that is already told as open, or that was not read past, gets no second line', async () => {
+    // the clock went 40 s forward at 12:00 pm and the admin server's first reading covers the time from 11:51:20 am
+    const forward = (s) => (s >= 0 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {});
+    const late = { admin: series({ from: -490, to: 170, change: forward }), kiosk: series({ pid: 20, from: -660, to: 180, change: forward }) };
+    const gaps = (files, name = 'admin') => diagnose(slowDb, files, NOW).unknown.filter((line) => line.startsWith(`No readings from the ${name} server`));
+    assert.deepEqual(gaps(late), [none('admin', 'from 11:50 am to 11:51 am')]);
+    // the admin server's last reading was saved at 12:01:10 pm, 50 s before the window's end
+    assert.deepEqual(gaps({ admin: series({ from: -660, to: 30, change: forward }), kiosk: late.kiosk }), [none('admin', 'from 12:01 pm to 12:02 pm')]);
+    // the files were read to 15 s after the window's end and the last reading in them was saved 10 s after it: the 40 s
+    // after the end are told as not read, once
+    const [from, to] = [O - 600000, O + 120000];
+    const cut = (lines) => lines.filter((l) => Date.parse(l.at) <= to + 15000);
+    const both = { admin: cut(series({ from: -660, to: 180, change: forward })), kiosk: cut(late.kiosk) };
+    const lines = diagnose(slowDb, both, NOW, null, [from - 60000, to + 15000]).unknown;
+    assert.deepEqual([lines.filter((line) => line === UNREAD).length, lines.filter((line) => line.startsWith('No readings')).length], [1, 0]);
+    // the kiosk server's readings come from two processes saved side by side, which is told in its own line: the admin
+    // server's clock change adds no line about the kiosk server's edges
+    const other = series({ pid: 21, started: '2026-12-17T02:00:00.000Z', change: (s) => ({ at: new Date(O + s * 1000 + 15000).toISOString() }) });
+    const sideBySide = [...series({ pid: 20 }), ...other].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const mixed = diagnose(slowDb, { admin: series({ from: -660, to: 180, change: forward }), kiosk: sideBySide }, NOW);
+    assert.deepEqual(mixed.unknown.filter((line) => line.includes('kiosk server')),
+        ["The kiosk server's readings come from more than one of its processes saved side by side, so they cannot show what happened in order."]);
+});
+
+test('older readings at an edge of the window keep their wider allowance when the clock moved', () => {
+    // the kiosk server's readings are from before readings kept their span and timer: each covers the 30 s before it, may
+    // start up to 5 s late and its next one may be up to 35 s away. The admin server shows the clock 3 s off
+    const files = (to = 120) => ({ admin: series({ from: -660, to: 150, change: stepped }), kiosk: series({ pid: 20, old: true, to }) });
+    const gaps = (ms, to) => diagnose(openedAt(ms), files(to), NOW).unknown.filter((line) => line.startsWith('No readings from the kiosk server'));
+    // the window may start as early as 11:49:28 am, and the kiosk server's first reading covers the time from 11:49:30 am
+    assert.deepEqual(gaps(-29000), []);
+    // it may start as early as 11:49:24 am, 6 s before the time that first reading covers
+    assert.deepEqual(gaps(-33000), [noneAt('kiosk', '11:49 am')]);
+    // the window may end as late as 12:02:03 pm, and the kiosk server's last reading was saved at 12:02:00 pm
+    assert.deepEqual(gaps(0), []);
+    // it may end as late as 12:02:06 pm, 36 s after the kiosk server's last reading of 12:01:30 pm
+    assert.deepEqual(gaps(3000, 90), [none('kiosk', 'from 12:01 pm to 12:02 pm')]);
+});
+
+test('with the clock set back by more than 12 minutes, the time told as without readings stays inside the window', () => {
+    const kiosk = series({ pid: 20, from: -660, to: 240 });
+    const gaps = (incident, admin) => diagnose(incident, { admin, kiosk }, NOW).unknown.filter((line) => line.startsWith('No readings from the admin server')).sort();
+    // the window runs from 11:50:50 am to 12:02:50 pm. The clock was set back 12 min 20 s before the admin server's last
+    // reading: the readings end early (from 11:51 am), and the window's start may lie up to 12 min 20 s before 11:50:50 am
+    const back = (s) => (s === 200 ? { at: new Date(O + (s - 740) * 1000).toISOString() } : {});
+    assert.deepEqual(gaps(openedAt(50000), series({ from: -520, to: 200, change: back })), [none('admin', 'from 11:50 am to 12:02 pm'), none('admin', 'from 11:51 am to 12:02 pm')]);
+    // the window runs from 11:50 am to 12:02 pm. The admin server's first reading was saved at 12:02:29 pm and the clock was
+    // then set back 12 min 29 s: the readings start late (until 12:01 pm), and the window's end may lie that much later
+    const first = (s) => (s === -600 ? { at: new Date(O + 149000).toISOString() } : {});
+    assert.deepEqual(gaps(slowDb, series({ change: first })), [none('admin', 'from 11:50 am to 12:01 pm'), none('admin', 'from 11:50 am to 12:02 pm')]);
+});
+
+test('forIncident reads the files over exactly the range readRangeOf gives', async () => {
+    const readings = require('../../backend/features/aiops/serverReadings');
+    const real = readings.readWindow;
+    const asked = [];
+    readings.readWindow = (fromMs, toMs, dir) => { asked.push([fromMs, toMs]); return real(fromMs, toMs, dir); };
+    try {
+        await fromFiles(slowDb, quiet());
+    } finally {
+        readings.readWindow = real;
+    }
+    assert.deepEqual(asked, [readRangeOf(windowOf(slowDb, NOW))]);
+    // 5 s before the window, and 75 s and 5 s more after it
+    assert.deepEqual(readRangeOf([O - 600000, O + 120000]), [O - 605000, O + 200000]);
 });
 // <Jun Kai end>

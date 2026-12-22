@@ -47,6 +47,7 @@ async function applyFormUIConfig() {
     console.error('Error applying form UI configuration:', error);
   } finally {
     // <Jun Kai/> a start page shows only once the settings picked it, or failed to (feedback.css, "While the page loads")
+    await kioskParametersLoadPromise;
     document.documentElement.classList.add('kiosk-settings-applied');
     if (!activeFlowPageId && !isKioskPreview()) updateRpBearCompanion('landing-page');
     startScreenReadDone(); // <Jun Kai/> the admin page's preview may hand over its values now (showKioskPreviewDraft)
