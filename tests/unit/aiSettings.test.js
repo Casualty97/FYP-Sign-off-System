@@ -575,10 +575,11 @@ test('a save that does not change the advisor never writes the incident settings
 function pageSetup({ put, get, hold = null }) {
     const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/aiSettings.js'), 'utf8');
     const status = { textContent: '', error: false, classList: { toggle: (name, on) => { if (name === 'is-error') status.error = Boolean(on); } } };
+    const rows = { innerHTML: '' };
     const calls = [];
     const page = vm.createContext({
         console,
-        document: { getElementById: (id) => (id === 'ai-settings-status' ? status : null), addEventListener: () => {} },
+        document: { getElementById: (id) => ({ 'ai-settings-status': status, 'ai-settings-rows': rows }[id] || null), addEventListener: () => {} },
         sessionStorage: { getItem: () => 'system_admin' },
         uiPill: () => '',
         escapeHtmlSafe: (text) => String(text),
@@ -591,8 +592,8 @@ function pageSetup({ put, get, hold = null }) {
             return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
         }
     });
-    vm.runInContext(`${source}\nthis.saveAiSetting = saveAiSetting;\nthis.state = () => ({ data: aiSettingsData, ai: adminAiState });\nthis.refresh = refreshAdminAiState;\nthis.load = loadAiSettingsPage;\nthis.setData = (data) => { aiSettingsData = data; };`, page, { filename: 'aiSettings.js' });
-    return { page, status, calls };
+    vm.runInContext(`${source}\nthis.saveAiSetting = saveAiSetting;\nthis.state = () => ({ data: aiSettingsData, ai: adminAiState, busy: aiSettingsBusy });\nthis.refresh = refreshAdminAiState;\nthis.load = loadAiSettingsPage;\nthis.setData = (data) => { aiSettingsData = data; };`, page, { filename: 'aiSettings.js' });
+    return { page, status, rows, calls };
 }
 const EFFECTIVE_OFF = { reportModels: false, pledgeCheck: false, translate: false, incidentAdvisor: false };
 const pageAnswer = (settings, effective = EFFECTIVE_OFF) => ({ success: true, settings, effective, pledge: {} });
@@ -643,6 +644,24 @@ test('a save that worked is shown straight from its answer, without a second rea
     assert.equal(t.status.textContent, 'Saved: All AI features is on.');
 });
 
+test('the reason of the server is a full sentence, and the switches can be used again after every kind of answer', async () => {
+    const off = pageAnswer(ALL_OFF);
+    for (const [put, get, words] of [
+        [{ status: 200, body: pageAnswer({ ...ALL_OFF, all: true }) }, new Error('not asked'), 'Saved: All AI features is on.'],
+        [{ status: 401, body: { success: false, error: 'Not signed in' } }, { status: 200, body: off }, 'Not saved. Not signed in. The switches show what is saved now.'],
+        [{ status: 503, body: {} }, { status: 200, body: off }, 'Not saved. The server answered 503. The switches show what is saved now.'],
+        [new TypeError('Failed to fetch'), new TypeError('Failed to fetch'), 'Could not check whether this was saved. No usable answer came back from the server. Open this page again before changing a switch.']
+    ]) {
+        const t = pageSetup({ put, get });
+        t.page.setData(off);
+        const saving = t.page.saveAiSetting('all', true);
+        assert.equal(t.page.state().busy, true, words);
+        await saving;
+        assert.equal(t.status.textContent, words);
+        assert.equal(t.page.state().busy, false, words);
+    }
+});
+
 test('a save the server answered, with a switch that is not what was asked, is not called saved and on', async () => {
     const answer = { ...pageAnswer(ALL_OFF), changed: [] };
     const t = pageSetup({ put: { status: 200, body: answer }, get: new Error('not asked') });
@@ -668,6 +687,7 @@ test('a read asked before a save was answered never puts the old switches back, 
             assert.equal(t.page.state().data, saved, read);
             assert.deepEqual(t.page.state().ai, EFFECTIVE_OFF, read);
             assert.equal(t.status.textContent, 'Saved: All AI features is on.', read);
+            assert.equal(t.rows.innerHTML, '', `${read}: nothing is drawn from the old answer`);
         }
     }
 });
