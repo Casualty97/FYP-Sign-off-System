@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
+const vm = require('vm');
 const aiSettings = require('../../backend/features/aiSettings/store');
 
 // a store on a temp file, with incident settings kept in memory
@@ -239,7 +240,7 @@ function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops
         }
     };
     const store = aiSettings.createStore({ file: () => file, aiops: fake, writeJson });
-    return { store, ownText, aiops: () => aiops, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+    return { store, file, ownText, aiops: () => aiops, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 // the console.error lines written while fn runs
@@ -359,6 +360,14 @@ test('a fresh PC that cannot make its file: every feature answers off, nothing t
             assert.deepEqual(t.store.saved(), ALL_OFF, failing);
             assert.deepEqual(JSON.parse(t.ownText()), OWN_OFF, failing);
             assert.equal(t.aiops().advisor.enabled, false, failing);
+            // the file goes missing again later and cannot be made: warned again, once
+            broken = true;
+            fs.unlinkSync(t.file);
+            const again = quietErrors(() => {
+                assert.equal(t.store.on('pledgeCheck'), false, failing);
+                assert.equal(t.store.on('translate'), false, failing);
+            });
+            assert.equal(again.filter((line) => line.includes('ai-settings.json')).length, 1, `${failing}: warned again after the file was made once`);
         } finally { t.done(); }
     }
 });
@@ -390,6 +399,78 @@ test('a fresh PC whose first set up fails once and works a moment later never br
         assert.equal(t.store.on('incidentAdvisor'), false);
         assert.equal(t.store.on('reportModels'), false);
     } finally { t.done(); }
+});
+
+// The AI Settings page script in a sandbox. The fake fetch answers the save (PUT) with put and the read again (GET)
+// with get; an Error is thrown like a lost connection.
+function pageSetup({ put, get }) {
+    const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/aiSettings.js'), 'utf8');
+    const status = { textContent: '', error: false, classList: { toggle: (name, on) => { if (name === 'is-error') status.error = Boolean(on); } } };
+    const calls = [];
+    const page = vm.createContext({
+        console,
+        document: { getElementById: (id) => (id === 'ai-settings-status' ? status : null), addEventListener: () => {} },
+        sessionStorage: { getItem: () => 'system_admin' },
+        uiPill: () => '',
+        escapeHtmlSafe: (text) => String(text),
+        fetch: async (url, options = {}) => {
+            const method = options.method || 'GET';
+            calls.push(method);
+            const answer = method === 'PUT' ? put : get;
+            if (answer instanceof Error) throw answer;
+            return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
+        }
+    });
+    vm.runInContext(`${source}\nthis.saveAiSetting = saveAiSetting;\nthis.state = () => ({ data: aiSettingsData, ai: adminAiState });\nthis.setData = (data) => { aiSettingsData = data; };`, page, { filename: 'aiSettings.js' });
+    return { page, status, calls };
+}
+const EFFECTIVE_OFF = { reportModels: false, pledgeCheck: false, translate: false, incidentAdvisor: false };
+const pageAnswer = (settings, effective = EFFECTIVE_OFF) => ({ success: true, settings, effective, pledge: {} });
+
+test('the AI Settings page reads the settings again when the answer of a save that worked was lost', async () => {
+    const now = pageAnswer({ ...ALL_OFF, all: true });
+    const t = pageSetup({ put: new TypeError('Failed to fetch'), get: { status: 200, body: now } });
+    t.page.setData(pageAnswer(ALL_OFF));
+    await t.page.saveAiSetting('all', true);
+    assert.deepEqual(t.calls, ['PUT', 'GET']);
+    assert.equal(t.page.state().data, now, 'the switches show what the server has saved');
+    assert.deepEqual(t.page.state().ai, EFFECTIVE_OFF);
+    assert.equal(t.status.textContent, 'Saved: All AI features is on. The page checked the server again because its first answer failed.');
+    assert.equal(t.status.error, false);
+});
+
+test('after a save that failed half way the page shows what is saved now and says it was not saved', async () => {
+    const now = pageAnswer({ ...ALL_OFF, incidentAdvisor: false });
+    const t = pageSetup({ put: { status: 500, body: { success: false, error: 'Only part of the change was saved.' } }, get: { status: 200, body: now } });
+    t.page.setData(pageAnswer({ ...ALL_OFF, all: true }));
+    await t.page.saveAiSetting('incidentAdvisor', true);
+    assert.deepEqual(t.calls, ['PUT', 'GET']);
+    assert.equal(t.page.state().data, now);
+    assert.equal(t.status.textContent, 'Not saved: Only part of the change was saved. The switches show what is saved now.');
+    assert.equal(t.status.error, true);
+});
+
+test('when the page cannot read the settings again after a failed save, it keeps the old switches and says to open the page again', async () => {
+    for (const get of [new TypeError('Failed to fetch'), { status: 401, body: { success: false, error: 'Not signed in' } }, { status: 500, body: { success: false } }]) {
+        const old = pageAnswer(ALL_OFF);
+        const t = pageSetup({ put: new TypeError('Failed to fetch'), get });
+        t.page.setData(old);
+        await t.page.saveAiSetting('all', true);
+        assert.deepEqual(t.calls, ['PUT', 'GET']);
+        assert.equal(t.page.state().data, old, JSON.stringify(get));
+        assert.equal(t.status.textContent, 'Not saved: Failed to fetch. The page could not check what is saved now, so open this page again before changing a switch.');
+        assert.equal(t.status.error, true);
+    }
+});
+
+test('a save that worked is shown straight from its answer, without a second read', async () => {
+    const answer = { ...pageAnswer({ ...ALL_OFF, all: true }), changed: ['all'] };
+    const t = pageSetup({ put: { status: 200, body: answer }, get: new Error('not asked') });
+    t.page.setData(pageAnswer(ALL_OFF));
+    await t.page.saveAiSetting('all', true);
+    assert.deepEqual(t.calls, ['PUT']);
+    assert.equal(t.page.state().data, answer);
+    assert.equal(t.status.textContent, 'Saved: All AI features is on.');
 });
 
 test('the save route writes what a half failed save changed to the audit log and answers with what is saved now', () => {

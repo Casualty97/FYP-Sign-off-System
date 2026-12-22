@@ -62,7 +62,9 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         const found = load(target);
         if (found.missing) {
             try {
-                return takeOver(target);
+                const made = takeOver(target);
+                setupWarned = false;
+                return made;
             } catch (error) {
                 // every feature answers off (the pledge check of a visitor never fails on this); tried again next read
                 if (!setupWarned) console.error(`⚠️ Could not make ${FILE_NAME} (${error.message}), so every AI feature counts as off`);
