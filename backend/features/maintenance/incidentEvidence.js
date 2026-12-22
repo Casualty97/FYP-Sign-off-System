@@ -237,7 +237,10 @@ async function readEvicted(dir) {
 // never written over one that could not be read.
 async function noteEvicted(dir, files, now, limits, slot) {
     const old = await evictedOf(dir);
-    if (old.err) return false;
+    if (old.err) {
+        quiet('the list of removed copies could not be read', old.err, slot);
+        return false;
+    }
     const going = new Set(files.map((f) => keyOf(f.id, f.start)));
     let entries = old.entries.filter((e) => !going.has(keyOf(e.incidentId, Date.parse(e.episodeStart))))
         .concat(files.map((f) => ({ incidentId: f.id, episodeStart: iso(f.start), at: iso(now), why: f.why })));
@@ -253,6 +256,27 @@ async function noteEvicted(dir, files, now, limits, slot) {
         quiet('the list of removed copies could not be saved', err, slot);
         return false;
     }
+}
+
+// Every sweep ends with prune(), so a folder that is over its limits when a sweep starts is one the last sweep could not
+// bring back within them: the list of removed copies could not be read or written, or a copy could not be deleted. No
+// new copy is saved then, so the folder cannot keep growing while nothing can be removed. A folder that cannot be listed
+// counts as over, because prune() cannot work on it either.
+async function overLimits(dir, limits) {
+    let names;
+    try { names = await fs.promises.readdir(dir); } catch (err) { return err.code !== 'ENOENT'; }
+    let count = 0;
+    let bytes = 0;
+    for (const name of names) {
+        if (!FILE_NAME.test(name)) continue;
+        let stat;
+        try { stat = await fs.promises.stat(path.join(dir, name)); } catch { continue; }
+        // a file too large to be a copy is removed by prune() without a note, so it does not count here either
+        if (stat.size > MAX_RECORD_BYTES) continue;
+        count += 1;
+        bytes += stat.size;
+    }
+    return count > limits.maxFiles || bytes > limits.maxBytes;
 }
 
 // Keeps the folder within the limits: copies older than the oldest age go first, then the oldest ones while there are
@@ -340,6 +364,8 @@ async function capture(ctx, incident, id, episode) {
     }
     // the PC clock was set back since the partial copy was made: a copy made now would say less than the saved one
     if (old.record && now < Date.parse(old.record.capturedAt)) return 'later';
+    // the folder is over its limits and nothing could be removed: a partial copy may still be closed, but no file is added
+    if (ctx.hold && !old.record) return 'later';
     if (ctx.reads >= limits.maxReads) return 'later';
     ctx.reads += 1;
     // the same range serverDiagnosis.forIncident() reads: the minutes judged and a little more on both sides
@@ -427,11 +453,15 @@ async function sweepOnce({ store, dir, readingsDir, now, limits, slot }) {
         quiet('the incidents could not be listed', err, slot);
         return { ...out, ok: false };
     }
-    const evicted = await readEvicted(dir);
+    const evicted = await evictedOf(dir);
     own(slot);
+    if (evicted.err) quiet('the list of removed copies could not be read', evicted.err, slot);
+    const hold = await overLimits(dir, limits);
+    own(slot);
+    if (hold) quiet('the saved copies are over their storage limits and none could be removed', new Error('no new copy is saved until old ones can be removed'), slot);
     // a file removed for its size was never a copy, so the copy of that time may still be made
-    const gone = (evicted ? evicted.entries : []).filter((e) => e.why !== 'size').map((e) => keyOf(e.incidentId, Date.parse(e.episodeStart)));
-    const ctx = { dir, readingsDir, now, limits, slot, reads: 0, gone: new Set(gone) };
+    const gone = (evicted.entries || []).filter((e) => e.why !== 'size').map((e) => keyOf(e.incidentId, Date.parse(e.episodeStart)));
+    const ctx = { dir, readingsDir, now, limits, slot, reads: 0, gone: new Set(gone), hold };
     const listed = new Set();
     for (const incident of Array.isArray(incidents) ? incidents : []) {
         const id = idOf(incident && incident.id);

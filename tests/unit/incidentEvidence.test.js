@@ -1111,6 +1111,70 @@ test('nothing is removed when its removal cannot be noted', async (t) => {
     assert.deepEqual(w2.names(), names);
 });
 
+// the ways nothing can be removed: the list of removed copies is a folder, cannot be opened right now or cannot be
+// written, or the copies themselves cannot be deleted
+const STUCK = {
+    'the list is a folder': async (w, fn) => {
+        fs.mkdirSync(path.join(w.dir, 'evicted.json'));
+        try { return await fn(); } finally { fs.rmdirSync(path.join(w.dir, 'evicted.json')); }
+    },
+    'the list cannot be opened': (w, fn) => withRead((real, file, ...rest) => { if (path.basename(String(file)) === 'evicted.json') throw failWith('EPERM'); return real(file, ...rest); }, fn),
+    'the list cannot be written': (w, fn) => withFs('rename', (real, from, to) => { if (path.basename(to) === 'evicted.json') throw failWith('ENOSPC'); return real(from, to); }, fn),
+    'a copy cannot be deleted': (w, fn) => withFs('unlink', (real, file) => { if (/^\d+-\d+\.json$/.test(path.basename(file))) throw failWith('EPERM'); return real(file); }, fn)
+};
+
+test('while nothing can be removed, a folder over its limits gets no new copy, and that is said once', async (t) => {
+    for (const [how, stuck] of Object.entries(STUCK)) {
+        const w = world(t);
+        await three(w);
+        const limits = { maxFiles: 2 };
+        let at = O + 3 * HOUR;
+        await stuck(w, async () => {
+            for (let k = 0; k < 3; k++) {
+                at += 10 * MIN;
+                await open(w.store, at, { fingerprint: `path:slow:${k}`, detector: 'path', subject: `/route${k}` });
+                const out = await w.sweep(at + 5 * MIN, limits);
+                assert.deepEqual([out.ok, out.finals, out.partials, out.later >= 1, out.removed], [true, 0, 0, true, 0], how);
+                assert.equal(w.names().filter((name) => name !== 'evicted.json').length, 3, how);
+            }
+        });
+        assert.equal(said.filter((line) => line.includes('over their storage limits')).length, 1, `${how}: ${said}`);
+        const read = how === 'the list is a folder' || how === 'the list cannot be opened' ? 1 : 0;
+        assert.equal(said.filter((line) => line.includes('the list of removed copies could not be read')).length, read, `${how}: ${said}`);
+
+        // once copies can be removed again, the folder is brought back within its limits, and the next sweep saves the
+        // copies that waited (the oldest of them are then removed again to stay within the limits)
+        assert.deepEqual(await w.sweep(at + 6 * MIN, limits), { ok: true, finals: 0, partials: 0, later: 3, removed: 1 }, how);
+        assert.deepEqual(await w.sweep(at + 7 * MIN, limits), { ok: true, finals: 3, partials: 0, later: 0, removed: 3 }, how);
+        assert.equal(w.names().filter((name) => name !== 'evicted.json').length, 2, how);
+    }
+});
+
+test('a folder over its limits by a lower limit waits one sweep, and a folder within them gets its copies at once', async (t) => {
+    const w = world(t);
+    await three(w);
+    await open(w.store, O + 3 * HOUR, { fingerprint: 'path:slow:new', detector: 'path', subject: '/new' });
+    assert.deepEqual(await w.sweep(O + 4 * HOUR, { maxFiles: 3 }), { ok: true, finals: 1, partials: 0, later: 0, removed: 1 });
+    assert.deepEqual(said, []);
+    const w2 = world(t);
+    await three(w2);
+    await open(w2.store, O + 3 * HOUR, { fingerprint: 'path:slow:new', detector: 'path', subject: '/new' });
+    assert.deepEqual(await w2.sweep(O + 4 * HOUR, { maxFiles: 2 }), { ok: true, finals: 0, partials: 0, later: 1, removed: 1 });
+    assert.deepEqual(await w2.sweep(O + 4 * HOUR + 2 * MIN, { maxFiles: 2 }), { ok: true, finals: 1, partials: 0, later: 0, removed: 1 });
+});
+
+test('a folder of the copies that cannot be listed gets no new copy', async (t) => {
+    const w = world(t);
+    await three(w);
+    await open(w.store, O + 3 * HOUR, { fingerprint: 'path:slow:new', detector: 'path', subject: '/new' });
+    const names = w.names();
+    await withFs('readdir', (real, dir, ...rest) => { if (path.resolve(String(dir)) === path.resolve(w.dir)) throw failWith('EPERM'); return real(dir, ...rest); }, async () => {
+        assert.deepEqual(await w.sweep(O + 4 * HOUR), { ok: true, finals: 0, partials: 0, later: 1, removed: 0 });
+    });
+    assert.deepEqual(w.names(), names);
+    assert.equal((await w.sweep(O + 4 * HOUR + 2 * MIN)).finals, 1);
+});
+
 test('a copy that could not be deleted is still shown, and is removed on a later sweep', async (t) => {
     const w = world(t);
     const [a, b, c] = await three(w);
@@ -1658,8 +1722,8 @@ test('a sweep from before the module was told to forget frees nothing, says noth
     let held = 0;
     await withFs('readdir', async (real, ...args) => {
         const names = await real(...args);
-        held += 1;
-        if (held === 1) {
+        // the folder is listed twice in a sweep: first to see whether it is over its limits, then by prune() at the end
+        if (path.resolve(String(args[0])) === path.resolve(w.dir) && ++held === 2) {
             there.open();
             await d.promise;
         }
