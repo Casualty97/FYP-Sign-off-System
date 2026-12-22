@@ -65,6 +65,41 @@ test('the answer is checked: three causes at most, a known step, texts cut to si
     assert.equal(advisor.parseAdvice(JSON.stringify({ action: 'none' })), null, 'no summary and no cause is no advice');
 });
 
+test('the model is told never to have a program closed, and a sentence that still says so is left out', () => {
+    const prompt = advisor.buildPrompt({ detector: 'spike', kind: 'high', subject: 'cpu' }).system;
+    assert.match(prompt, /Never tell anyone to close, end or stop a program or a service/);
+    assert.doesNotMatch(prompt, /Close programs/i);
+    const summaryOf = (summary) => advisor.parseAdvice({ summary, causes: ['a cause'], action: 'none', why: '' }).summary;
+    assert.equal(summaryOf('The PC is busy. Close programs that use a lot of CPU or memory on the server PC. Wait a bit.'), 'The PC is busy. Wait a bit.');
+    for (const text of ['Close the heavy apps to free CPU.', 'You should end the Chrome process', 'Ending the busiest program frees the CPU.', 'Unneeded programs should be closed.', 'Stop the MySQL service!',
+        'Shut down other software.', 'Consider closing any unused browser tabs, then wait.', 'Terminate Node.js.', 'Kill the task.', 'Quit Teams.']) {
+        assert.equal(summaryOf(text), '', text);
+    }
+    for (const text of ['CPU is close to its limit because many apps run.', 'Do not close any program.', "Don't end the MySQL process.", 'Never stop a service without asking IT.', 'The kiosk server process stopped.',
+        'By the end of the day the process used 90%.', 'Look at which programs use the most CPU.', 'Two sentences.  With   spaces kept.']) {
+        assert.equal(summaryOf(text), text);
+    }
+    const advice = advisor.parseAdvice({ summary: 'Busy.', causes: ['Close the other programs', { cause: 'Many apps are open. End those apps.', likelihood: 'low' }], action: 'close-heavy-apps', why: 'Closing programs frees the CPU. It is busy.' });
+    assert.deepEqual([advice.causes, advice.why], [[{ cause: 'Many apps are open.', likelihood: 'low' }], 'It is busy.']);
+    assert.equal(advisor.parseAdvice({ summary: 'Close all programs.', causes: [], action: 'none' }), null, 'nothing left: the rules answer instead');
+    // the built in advice never needs the filter
+    for (const [detector, kind, subject] of [['spike', 'high', 'cpu'], ['drift', 'rising', 'memory'], ['services', 'down', 'database'], ['services', 'slow', 'database'], ['disk', 'full'], ['tablets', 'offline'], ['logs', 'burst']]) {
+        const rule = { source: 'llm', ...advisor.ruleAdvice({ detector, kind, subject }) };
+        assert.equal(advisor.shownAdvice(rule), rule, detector);
+    }
+});
+
+test('advice saved before is shown without "close the programs" too, and the saved event is not changed', () => {
+    const saved = { source: 'llm', summary: 'The PC is busy. Close programs that use a lot of CPU.', causes: [{ cause: 'End the other apps', likelihood: 'medium' }, { cause: 'A scan', likelihood: 'low' }], action: 'close-heavy-apps', why: 'Ending programs helps.', actionText: 'Close programs that use a lot of CPU or memory on the server PC' };
+    const copy = structuredClone(saved);
+    const shown = advisor.shownAdvice(saved);
+    assert.deepEqual(shown, { ...saved, summary: 'The PC is busy.', causes: [{ cause: 'A scan', likelihood: 'low' }], why: '', actionText: advisor.ACTIONS['close-heavy-apps'] });
+    assert.deepEqual(saved, copy);
+    const rules = advisor.shownAdvice({ source: 'rules', summary: 's', causes: [{ cause: 'a', likelihood: 'high' }], action: 'close-heavy-apps', actionText: saved.actionText });
+    assert.deepEqual([rules.causes[0].likelihood, rules.actionText], ['medium', advisor.ACTIONS['close-heavy-apps']]);
+    assert.equal(advisor.shownAdvice({ source: 'llm', summary: 's', action: 'gone-step', actionText: 'An old step' }).actionText, 'An old step');
+});
+
 test('rule-based advice fits each detector, and every step it names is on the list', () => {
     const step = (detector, kind, subject = null) => advisor.ruleAdvice({ detector, kind, subject }).action;
     assert.equal(step('disk', 'full'), 'free-disk-space');

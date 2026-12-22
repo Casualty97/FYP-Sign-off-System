@@ -12,7 +12,8 @@
 // <Jun Kai start>
 const ACTIONS = {
     none: 'Nothing to do yet: keep an eye on it',
-    'close-heavy-apps': 'Close programs that use a lot of CPU or memory on the server PC',
+    // the key is kept because saved incidents use it; the busy program may be the kiosk, its database or a backup
+    'close-heavy-apps': 'Look at which programs use the most CPU or memory on the server PC, and ask IT about any you do not know',
     'restart-kiosk-server': 'Restart the kiosk server (Operating Hours page)',
     'check-mysql': 'Check that the MySQL service is running (Windows Services)',
     'free-disk-space': 'Free disk space on the server PC (old files, the recycle bin, other programs)',
@@ -127,6 +128,7 @@ function buildPrompt(incident, events = [], examples = [], history = null) {
         'action: exactly one key from this list:',
         steps,
         'why: one sentence on why that step comes first. Use only the facts given. Do not invent numbers, names or events.',
+        'Never tell anyone to close, end or stop a program or a service: the busy one may be the kiosk, its database or a backup.',
         'Plain English for a non-technical admin, no markdown.',
         ...(history ? HISTORY_RULES : [])
     ].join('\n');
@@ -179,6 +181,19 @@ function capLikelihood(advice, history) {
     return { ...advice, causes: ordered.map((c) => ({ ...c.cause, likelihood: c.likelihood })) };
 }
 
+// A model can still write "close the heavy programs" whatever it was told, and the page draws its words as they are, so a
+// sentence that tells someone to close, end or stop a program or a service is left out. "Do not close ..." may stay
+const THING = '\\b(?:program(?:me)?s?|apps?|applications?|process(?:es)?|tasks?|services?|software|browsers?|tabs?|games?|chrome|edge|firefox|teams|mysql|ollama|node)\\b';
+const CLOSES = [
+    new RegExp('(?<!\\b(?:not|never|without|the)\\s|n.t\\s)\\b(?:clos(?:e(?! to\\b)|ing)|end(?:ing)?|kill(?:ing)?|quit(?:ting)?|terminat(?:e|ing)|stop(?:ping)?|shut(?:ting)? down)\\b[^.!?]{0,80}?' + THING, 'i'),
+    new RegExp(THING + '[^.!?]{0,60}?\\b(?:should|must|can|could|need to|needs to|have to|has to) be (?:closed|ended|killed|quit|terminated|stopped|shut down)\\b', 'i')
+];
+function withoutClosing(text) {
+    const sentences = String(text).split(/(?<=[.!?])\s+/);
+    const kept = sentences.filter((s) => !CLOSES.some((rule) => rule.test(s)));
+    return kept.length === sentences.length ? String(text) : kept.join(' ');
+}
+
 // The model's answer, checked: at most 3 causes, an action from the list (anything else becomes "none"), texts cut
 // to size, and no "high" for a cause the history did not find (capLikelihood). null when it is not usable advice.
 function parseAdvice(raw, history = null) {
@@ -187,16 +202,16 @@ function parseAdvice(raw, history = null) {
         try { data = JSON.parse(raw); } catch { return null; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-    const summary = typeof data.summary === 'string' ? data.summary.trim().slice(0, MAX.summary) : '';
+    const summary = typeof data.summary === 'string' ? withoutClosing(data.summary.trim()).slice(0, MAX.summary) : '';
     const causes = (Array.isArray(data.causes) ? data.causes : []).map((c) => {
-        const text = typeof c === 'string' ? c : c && typeof c.cause === 'string' ? c.cause : '';
+        const text = withoutClosing(typeof c === 'string' ? c : c && typeof c.cause === 'string' ? c.cause : '');
         const level = c && typeof c.likelihood === 'string' ? c.likelihood.trim().toLowerCase() : '';
         return text.trim() ? { cause: text.trim().slice(0, MAX.cause), likelihood: LIKELIHOOD.includes(level) ? level : 'medium' } : null;
     }).filter(Boolean).filter((c) => !isStep(c.cause)).slice(0, MAX.causes);
     if (!summary && !causes.length) return null;
     const key = typeof data.action === 'string' ? data.action.trim() : '';
     const action = Object.hasOwn(ACTIONS, key) ? key : 'none';
-    return capLikelihood({ summary, causes, action, why: typeof data.why === 'string' ? data.why.trim().slice(0, MAX.why) : '' }, history);
+    return capLikelihood({ summary, causes, action, why: typeof data.why === 'string' ? withoutClosing(data.why.trim()).slice(0, MAX.why) : '' }, history);
 }
 
 // The rule-based advice with the history's possible causes put first, with both counts (historyOf keeps only the
@@ -212,9 +227,19 @@ function withHistory(advice, history) {
     return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
 }
 
-// <Jun Kai/> Rule advice saved before the rules stopped saying "high" is shown with the same bar: "medium" at most
-function shownAdvice(detail) {
-    if (!detail || detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
+// <Jun Kai/> Rule advice saved before the rules stopped saying "high" is shown with the same bar: "medium" at most.
+// A model answer saved before withoutClosing was there is shown without its "close the programs" sentences too, and the
+// step of any saved advice with today's words
+function shownAdvice(saved) {
+    if (!saved || typeof saved !== 'object') return saved;
+    const changed = {};
+    if (typeof saved.actionText === 'string' && Object.hasOwn(ACTIONS, saved.action)) changed.actionText = ACTIONS[saved.action];
+    for (const key of ['summary', 'why']) if (typeof saved[key] === 'string') changed[key] = withoutClosing(saved[key]);
+    if (Array.isArray(saved.causes) && saved.causes.some((c) => c && typeof c.cause === 'string' && withoutClosing(c.cause) !== c.cause)) {
+        changed.causes = saved.causes.map((c) => (c && typeof c.cause === 'string' ? { ...c, cause: withoutClosing(c.cause) } : c)).filter((c) => !c || c.cause !== '');
+    }
+    const detail = Object.keys(changed).some((key) => changed[key] !== saved[key]) ? { ...saved, ...changed } : saved;
+    if (detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
     return { ...detail, causes: detail.causes.map((c) => (c && c.likelihood === 'high' ? { ...c, likelihood: 'medium' } : c)) };
 }
 
