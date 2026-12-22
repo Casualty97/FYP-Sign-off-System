@@ -92,8 +92,10 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
 ## Part 2: the advisor (local AI), 12 Nov 2026
 - `backend/features/aiops/advisor.js`. For an open incident it asks the local model (Ollama `/api/chat`, JSON mode,
   default `qwen2.5:3b`, `OLLAMA_URL`) for a short summary, at most three likely causes and ONE next step from a fixed
-  list (`ACTIONS`: nothing yet, close heavy programs, restart the kiosk server, check MySQL, free disk space, run an
-  archive, check the mail account, check the tablet, read the server log).
+  list (`ACTIONS`: nothing yet, look at what uses the CPU or memory, restart the kiosk server, check MySQL, free disk
+  space, run an archive, check the mail account, check the tablet, read the server log). The model is told never to have
+  a program or a service closed, ended or stopped, and a sentence of its answer that still says so is left out
+  (`withoutClosing`), also when advice saved earlier is shown.
 - Evidence only: the incident's numbers (the last 12 values of its line, not the whole list), its timeline, and up to
   three earlier resolved incidents of the same detector that no admin marked False alarm or Not useful, with their
   resolve notes (since 8 Dec 2026; before that only incidents marked Correct counted, and the Maintenance and
@@ -183,23 +185,34 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   the help but never writes the steps. No step tells staff to end a programme: one they do not recognise stays, one
   they know is not needed (a game, a video) is closed the normal way, and anything else goes to IT. Restarting MySQL
   stays a step done by hand at a quiet time.
-- `health/mysqlService.js`: the MySQL Windows service name, read only (the services whose program path has mysqld in
-  it). It prefers `RPXKioskMySQL` (an installed kiosk), names one service when exactly one is found, and asks staff to
-  check with IT when none or several are found. Off Windows, or before the first lookup has answered, the text says
-  `RPXKioskMySQL` (installed kiosk) or `MySQL84` (development PC). Only the two kiosk servers run the lookup, in the
-  background, so the help and the System Health check never wait for it.
+- `health/mysqlService.js`: which Windows service runs the kiosk's database, read only. A service is called the kiosk's
+  only when its `mysqld.exe`, or the second `mysqld.exe` it started, is the one program that listens on the port and
+  host the kiosk connects to (`DB_PORT` and `DB_HOST`, read the way `core/db.js` reads them). Its name does not count.
+  The steps show the display name, because that is what the Services window lists, with the service name behind it. A
+  proven answer is looked up again after an hour and any other after 5 minutes. It stays when a later lookup proves
+  nothing, because with the database down nothing listens on the port; the System Health check also asks for the lookup
+  while the database answers, so it is normally proven before it is needed. Without proof the services found are named
+  as not confirmed and staff check with IT before they start or restart one. MySQL that runs without a service (an
+  install without administrator rights), no MySQL service at all and a database on another PC each have their own steps.
+  Before the first answer, or off Windows, the text gives the usual names: `RP Xperience Centre Kiosk database`
+  (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the two kiosk servers run the lookup, in
+  the background, so the help and the System Health check never wait for it.
 - `processes.js` (`GET /processes?by=cpu|memory`): the busiest programmes, one PowerShell read kept 15 s (ps on Linux);
   MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own PowerShell are
   never listed. A Node.js process is listed as `Node.js (the kiosk)` (keep, `kiosk: true`) only when its process id
-  and start time (within 3 s) match a kiosk server in the server readings of the last 90 s, or when it is the Node.js
-  process that started one of them. Another Node.js process is `Node.js (not identified as the kiosk)`, and when no
-  recent readings can be read it is plain `Node.js`, with no claim either way.
+  and start time match a kiosk server in the server readings of the last 90 s, or when it is the Node.js process that
+  started that server. The start time may be 3 s off, on top of the time the process list took. Another Node.js process
+  is `Node.js (not identified as the kiosk)`, but only while both kiosk servers were found in the list. When one was
+  not (it is stuck, it started a moment ago, or its readings cannot be read), that process may be the missing server, so
+  it is plain `Node.js`, with no claim either way.
   Asked only when an incident is chosen or on Check again, never on the refresh.
   When a CPU or memory incident of the spike, unusual for the hour or creeping detector opens or reopens, the engine
   also reads this list once (`keepOnOpen`, passed to the incident engine as `onOpen`) and saves the top three as a
   `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep?, kiosk? }] }`. A
-  list saved before the process id check has `keep: 'the kiosk'` on plain `Node.js` and no `kiosk` field, so the
-  page shows that entry as one that may include the kiosk, without "leave it running". The busy
+  list saved before the process id check has `keep: 'the kiosk'` on plain `Node.js` and no `kiosk` field. The incident
+  file (`miFileProgrammes`) shows only the names and amounts of a saved list, so an old one shows `Node.js` with no
+  claim. `incidentBusiestList` draws the list of right now; it says "leave it running" for a Node.js entry only with
+  `kiosk: true`, and "may include the kiosk" for one without it. The busy
   programme may be closed by the time an admin opens the incident, so the list from the moment it was found is kept.
   Only names and amounts are saved, never command lines. The check does not wait for the reading, and a failed reading
   or save is only logged. Disk, GPU and every other incident save nothing. Tests: tests/unit/aiopsProcesses.test.js
