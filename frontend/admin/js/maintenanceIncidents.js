@@ -1102,7 +1102,7 @@ function miEpisodeMs(data) {
 // history once for each, so an opening written in between gives two starts, and the file is then for the earlier one
 function miFileEp(file) {
     const s = file && file.servers, imp = file && file.impact;
-    const starts = [s && typeof s === 'object' && s.used && !s.test ? miMs(s.started) : null, imp && typeof imp === 'object' ? miMs(imp.from) : null].filter((t) => t !== null);
+    const starts = [s ? miMs(s.started) : null, imp ? miMs(imp.from) : null].filter((t) => t !== null);
     return starts.length ? Math.min(...starts) : null;
 }
 
@@ -1151,7 +1151,8 @@ async function miLoadFile(id) {
             }
         }
     } catch (error) {
-        if (n > entry.settled && entry.flight === n) {
+        // only the newest read says that the newest file could not be read
+        if (entry.flight === n) {
             entry.settled = n;
             entry.failed = true;
         }
@@ -1161,21 +1162,22 @@ async function miLoadFile(id) {
     if (mi.fileId === key) miPaintFile();
 }
 
-// A file is read again on every open unless nothing in it can change any more: the incident is closed, the file was
-// read for its newest opening after it closed, and the saved copy of that opening is final. A read just sent is not sent
-// twice, but one that has not answered for longer than that does not stop a new one.
+// A file is read again on every open unless the parts about its opening cannot change any more: the incident is closed,
+// the file was read for its newest opening after it closed, and the saved copy of that opening is final. A read just sent
+// is not sent twice, but one that has not answered for longer than that does not stop a new one.
 function miFileKept(key) {
     const entry = mi.files.get(key), inc = miIncident(key);
     if (entry && entry.flight && miFileFresh(entry)) return true;
     if (!entry || !entry.file || entry.failed || entry.retry) return false;
     if (!inc || !miDone(inc) || entry.mark !== miRowMark(inc)) return false;
-    // a visitor count that could not be read, or that was made while the incident was open
-    if (!entry.file.impact || entry.file.impact.open) return false;
+    // a visitor count that could not be read, was made while the incident was open, or did not cover the hour after it yet
+    const imp = entry.file.impact;
+    if (!imp || imp.open || (imp.after && imp.after.lookedMs < 3600000)) return false;
     const cur = miEpisodeMs(miData(key));
     if (cur === null || entry.ep !== cur) return false;
     const ev = miSrvChecked(entry.file.evidence);
     const copy = ev ? miSrvList(ev.episodes).find((e) => miMs(e.episodeStart) === cur) : null;
-    return Boolean(copy && !copy.unreadable && copy.state === 'final');
+    return Boolean(copy) && copy.state === 'final';
 }
 
 // a file that can still change by itself: the readings window after the start is not over yet, or the saved copy of
@@ -1218,8 +1220,8 @@ function miFileFollow(key, inc, data, entry, st) {
         mi.fileOnce.add(k);
         return true;
     };
-    if (data && data.incident && st.behind && !mi.loading.has(key) && !mi.gone.has(key) && once('story ' + miRowMark(data.incident))) miLoadDetail(key);
-    if (!entry || (!entry.file && !entry.flight)) return;
+    if (data && data.incident && st.behind && !mi.loading.has(key) && once('story ' + miRowMark(data.incident))) miLoadDetail(key);
+    if (!entry) return;
     const fresh = miFileFresh(entry);
     // the newest read sent, on its way or answered, is for an earlier opening or an older list row
     const ep = entry.flight ? entry.flightEp : entry.ep, mark = entry.flight ? entry.flightMark : entry.mark;
@@ -1229,7 +1231,7 @@ function miFileFollow(key, inc, data, entry, st) {
         if (!fresh && !(st.behind && mi.loading.has(key)) && once('new')) miLoadFile(key);
         return;
     }
-    if (entry.flight || entry.failed || st.earlier) return;
+    if (entry.flight || entry.failed) return;
     // the visitor count was made while the incident was open: read it once more for the proof after the end
     if (entry.file.impact && entry.file.impact.open && miDone(inc)) {
         if (once('again')) miLoadFile(key);
@@ -1252,16 +1254,16 @@ function miFileView(key, entry, st) {
             : 'The newest copy of this file could not be read.' + old + ' Close this file and open it again to try again.';
         return { extra, part: extra, note };
     }
-    const when = st.later ? 'It opened again at ' + clock(st.cur) + '.' : 'It opened again after this file was read.';
+    const when = st.later ? 'This incident opened again at ' + clock(st.cur) + '.' : 'This incident may have opened again since this file was read.';
     const asked = mi.fileOnce.has('new ' + key + ' ' + st.want);
     const s = entry.file.servers, used = Boolean(s && typeof s === 'object' && s.used && !s.test);
     if (entry.flight || !asked) {
-        return { extra, part: { file: null, error: false, srv: used ? 'The readings from inside the servers around that latest opening are being read.' : '' },
-            note: when + ' The parts of this file about that latest opening are being read.' };
+        return { extra, part: { file: null, error: false, srv: used ? 'The readings from inside the servers around the latest opening are being read.' : '' },
+            note: when + ' The parts of this file about the latest opening are being read.' };
     }
     if (entry.failed) {
-        return { extra, part: { file: null, error: true, srv: used ? 'The readings from inside the servers around that latest opening could not be read.' : '' },
-            note: when + ' The parts of this file about that latest opening could not be read. Close this file and open it again to try again.' };
+        return { extra, part: { file: null, error: true, srv: used ? 'The readings from inside the servers around the latest opening could not be read.' : '' },
+            note: when + ' The parts of this file about the latest opening could not be read. Close this file and open it again to try again.' };
     }
     // the read for the newest opening came back still for the earlier one: shown, with that opening named
     return { extra, part: extra, note: 'Some parts of this file are from ' + (entry.ep !== null ? 'the opening at ' + clock(entry.ep) : 'an earlier opening') + '. ' + when };
