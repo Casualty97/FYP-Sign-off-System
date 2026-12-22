@@ -281,6 +281,27 @@ test('an open incident inside its growing readings window is read again every 20
     assert.deepEqual(sent, [10, 30, 50, 70, 90, 110, 130].map((s) => s * SEC));
 });
 
+test('a clock set back while a growing file is open does not stop its reads, and they are still not sent in a loop', async () => {
+    const opened = T0;
+    const row = openRow({ opened_at: iso(opened) });
+    const page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', opened)]);
+    page.clock.now = opened + 10 * SEC;
+    const f = fileOf(OPENED);
+    Object.assign(f.file.servers, { started: iso(opened), reopened: false, to: iso(opened + 10 * SEC) });
+    f.file.impact.from = iso(opened);
+    f.file.evidence.episodes[0].episodeStart = iso(opened);
+    f.file.evidence.episodes[0].state = 'partial';
+    await page.open();
+    await page.answer(page.lastFile(), f);
+    page.clock.now -= 60 * MIN;
+    await page.paint();
+    assert.equal(page.files().length, 2, 'read again at once after the clock went back');
+    await page.answer(page.lastFile(), f);
+    for (let i = 0; i < 20; i++) await page.paint();
+    assert.equal(page.files().length, 2, 'and not again until the next 20 seconds have passed');
+});
+
 test('an answer from an older read that comes back after a newer one never replaces it on screen or in the cache', async () => {
     const row = closedRow();
     const page = filePage(row);
@@ -365,7 +386,10 @@ test('a failed read of the newest opening says so, never loops, and never shows 
     assert.equal(page.files().length, 3, 'opening the file again tries again');
     await page.answer(page.lastFile(), fileOf(EP2, { advice: TWO }));
     assert.ok(page.html().includes(TWO));
-    assert.ok(!page.html().includes('could not be read'));
+    // the history part of these test files is left out, so only the lines about the newest opening are checked
+    assert.ok(!page.html().includes('latest opening could not be read'));
+    assert.ok(!page.html().includes('What visitors met could not be read.'));
+    assert.ok(!page.html().includes('mt-file-ep'));
 });
 
 test('a failed read again of the same opening keeps the file with the time it was read', async () => {
@@ -429,7 +453,7 @@ test('the lines about the newest opening are these plain short sentences', async
     await page.stories_();
     const at = page.clockOf(EP2);
     assert.deepEqual(notesOf(page.html()), ['It opened again at ' + at + '. The parts of this file about that latest opening are being read.']);
-    assert.deepEqual(serversOf(page.html()), ['Reading the readings from inside the servers around that latest opening.']);
+    assert.deepEqual(serversOf(page.html()), ['The readings from inside the servers around that latest opening are being read.']);
     keep(page.html());
     await page.fail(page.lastFile());
     assert.deepEqual(notesOf(page.html()), ['It opened again at ' + at + '. The parts of this file about that latest opening could not be read. Close this file and open it again to try again.']);
@@ -455,7 +479,7 @@ test('the lines about the newest opening are these plain short sentences', async
     assert.deepEqual(notesOf(page.html()), ['The newest copy of this file could not be read. This is the file as it was read at ' + page.clockOf(readAt) + '. Close this file and open it again to try again.']);
     keep(page.html());
 
-    assert.equal(seen.length, 7);
+    assert.equal(seen.length, 8);
     for (const line of seen) {
         assert.doesNotMatch(line, /[–—;]/, line);
         for (const sentence of line.split('. ')) assert.ok(sentence.split(' ').length <= 14, sentence);
