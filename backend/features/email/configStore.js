@@ -17,7 +17,7 @@ const emailConfigProblem = () => settingsFile.trouble();
 function getEmailConfig() {
   const saved = settingsFile.read();
   if (saved) return saved;
-  return emailConfigProblem() ? { ...noAccount(), provider: '' } : noAccount();
+  return settingsFile.state() === 'missing' ? noAccount() : { ...noAccount(), provider: '' };
 }
 
 function saveEmailConfig(cfg) {

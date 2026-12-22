@@ -82,7 +82,7 @@ function read(entry) {
     return found.state === 'ok' ? found.data : null;
 }
 
-// The copies of one file, oldest first: { name, at }. The time is the PC's own, taken from the name.
+// The copies of one file, oldest first: { name, at, nr }. The time is the PC's own, taken from the name.
 function copiesOf(entry) {
     const stem = path.basename(entry.name, '.json');
     const copies = [];
@@ -158,12 +158,13 @@ function lately(entry, now) {
     return `The ${entry.what} (${entry.name}) was damaged. A copy of it was kept on ${when}, before new settings were saved: ${copy.name} in backend/data. ${entry.check} This line goes away ${TELL_DAYS} days after the copy was made.`;
 }
 
-// One settings file. read() gives what is saved, or null when there is nothing that can be used; save(data) throws when
-// nothing was saved; trouble() says why the file cannot be used right now, or null.
+// One settings file. read() gives what is saved, or null when there is nothing that can be used, and state() how that
+// read went (ok, missing, damaged or unreadable); save(data) throws when nothing was saved; trouble() looks at the file
+// again and says why it cannot be used right now, or null.
 function open(name) {
     if (!opened.has(name)) {
         const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null };
-        opened.set(name, { entry, read: () => read(entry), save: (data) => save(entry, data), trouble: () => trouble(entry) });
+        opened.set(name, { entry, read: () => read(entry), state: () => entry.last, save: (data) => save(entry, data), trouble: () => trouble(entry) });
     }
     return opened.get(name);
 }

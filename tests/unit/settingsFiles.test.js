@@ -535,11 +535,112 @@ test('a settings save is on the disk before it takes the place of the old file',
     const steps = [];
     const realWrite = fs.writeFileSync;
     const realRename = fs.renameSync;
-    t.mock.method(fs, 'writeFileSync', (file, data, options) => { steps.push([path.basename(String(file)).replace(/\d+/g, 'N'), Boolean(options && options.flush)]); realWrite(file, data, options); });
+    t.mock.method(fs, 'writeFileSync', (file, data, options) => { steps.push([path.basename(String(file)).replace(/\d+/g, 'N'), options.flush, options.mode]); realWrite(file, data, options); });
     t.mock.method(fs, 'renameSync', (from, to) => { steps.push(['rename', path.basename(to)]); realRename(from, to); });
     realWrite(at(PARAMS.name), '{"cut');
     await quiet(() => PARAMS.save('New'));
-    assert.deepEqual(steps, [['parametersConfig.damaged-N-N.json', true], ['parametersConfig.json.N.tmp', true], ['rename', 'parametersConfig.json']]);
+    // the copy is for this account only: it can hold a login (Windows ignores the mode, the folder's own rights count there)
+    assert.deepEqual(steps, [['parametersConfig.damaged-N-N.json', true, 0o600], ['parametersConfig.json.N.tmp', true, undefined], ['rename', 'parametersConfig.json']]);
+});
+
+test('two saves right after a damaged file both work, and the second makes no copy', async () => {
+    clear();
+    fs.writeFileSync(at(MAIL.name), '{"cut');
+    assert.equal(await quiet(MAIL.read), MAIL.builtIn);
+    assert.equal(await quiet(() => MAIL.save('one@example.com')), true);
+    assert.equal(await quiet(() => MAIL.save('two@example.com')), true);
+    assert.equal(MAIL.read(), 'two@example.com');
+    assert.equal(copiesOf(MAIL.name).length, 1);
+});
+
+test('a refused save does not block the save after it', async (t) => {
+    clear();
+    await quiet(() => MAIL.save('ours@example.com'));
+    const good = fs.readFileSync(at(MAIL.name));
+    fs.writeFileSync(at(MAIL.name), '{"cut');
+    await quiet(MAIL.read);
+    fs.writeFileSync(at(MAIL.name), good); // put back by hand, after the page was opened
+    await quiet(async () => {
+        assert.throws(() => email.saveEmailConfig({ provider: 'gmail' }), /emailConfig\.json can be read again only now, so nothing was saved over it\./);
+        assert.deepEqual(fs.readFileSync(at(MAIL.name)), good);
+        assert.equal(await MAIL.save('new@example.com'), true);
+    });
+});
+
+test('a mail account file that is free again right after the read is still not told as "no account"', async (t) => {
+    clear();
+    await quiet(() => MAIL.save('ours@example.com'));
+    MAIL.read();
+    const real = fs.readFileSync;
+    let tries = 0;
+    t.mock.method(fs, 'readFileSync', (file, options) => {
+        if (String(file) === at(MAIL.name) && ++tries <= 5) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return real(file, options);
+    });
+    const { result } = await logOf(() => email.getEmailConfig());
+    assert.equal(tries, 5, 'the read gave up');
+    assert.equal(result.provider, '');
+    assert.equal(email.getEmailConfig().senderEmail, 'ours@example.com');
+});
+
+test('a file that stays held costs every later read one try, not a wait', async (t) => {
+    clear();
+    await quiet(() => PARAMS.save('Ours'));
+    PARAMS.read();
+    const real = fs.readFileSync;
+    let tries = 0;
+    t.mock.method(fs, 'readFileSync', (file, options) => {
+        if (String(file) === at(PARAMS.name)) { tries++; throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); }
+        return real(file, options);
+    });
+    const { lines } = await logOf(() => { PARAMS.read(); tries = 0; PARAMS.read(); PARAMS.read(); });
+    assert.equal(tries, 2);
+    assert.deepEqual(lines, ['⚠️ parametersConfig.json could not be opened (EBUSY). The built in kiosk settings are in use until it opens again.']);
+});
+
+test('an old copy that another program holds does not stop a save', async (t) => {
+    clear();
+    for (const n of ['20261201-000000', '20261202-000000', '20261203-000000']) fs.writeFileSync(at(`parametersConfig.damaged-${n}.json`), n);
+    fs.writeFileSync(at(PARAMS.name), '{"cut');
+    const hold = (real) => (file, ...rest) => {
+        if (String(file).includes('20261201')) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return real(file, ...rest);
+    };
+    t.mock.method(fs, 'readFileSync', hold(fs.readFileSync));
+    const unlink = t.mock.method(fs, 'unlinkSync', hold(fs.unlinkSync));
+    assert.equal(await quiet(() => PARAMS.save('New')), true);
+    assert.equal(unlink.mock.callCount(), 1, 'it tried to remove the oldest copy');
+    assert.equal(PARAMS.read(), 'New');
+});
+
+test('a copy the other server made under the same name is never written over', async (t) => {
+    clear();
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 23, 4, 20, 15) });
+    fs.writeFileSync(at(PARAMS.name), '{"ours');
+    // it appears after this server listed the copies and before it writes its own
+    const real = fs.readdirSync;
+    const list = t.mock.method(fs, 'readdirSync', (dir, ...rest) => {
+        const names = real(dir, ...rest);
+        fs.writeFileSync(at('parametersConfig.damaged-20261223-042015.json'), '{"theirs');
+        return names;
+    });
+    assert.equal(await quiet(() => PARAMS.save('New')), true);
+    list.mock.restore();
+    assert.deepEqual(copiesOf(PARAMS.name).map((f) => [f, fs.readFileSync(at(f), 'utf8')]).sort(), [
+        ['parametersConfig.damaged-20261223-042015-2.json', '{"ours'], ['parametersConfig.damaged-20261223-042015.json', '{"theirs']
+    ]);
+});
+
+test('the Email page says that the saved account cannot be read before it says that no account is set up', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/email.js'), 'utf8');
+    const shown = async (status) => {
+        const page = vm.createContext({ document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHealth: (...args) => { page.said = args; },
+            fetch: async () => ({ ok: true, json: async () => ({ success: true, status }) }), console });
+        await vm.runInContext(`${/async function loadEmailHealth[\s\S]*?\n\}/.exec(source)[0]}\nloadEmailHealth();`, page);
+        return page.said.slice(0, 3);
+    };
+    assert.deepEqual(await shown({ configured: false, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
+    assert.equal((await shown({ configured: false, problem: null }))[1], 'No mail account set up');
 });
 
 test('the data export skips every copy of a damaged file and every temp file, by the names they really get', async () => {
