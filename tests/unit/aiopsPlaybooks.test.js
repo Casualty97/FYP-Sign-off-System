@@ -29,15 +29,15 @@ test('a CPU spike says how to open Task Manager and leaves room for the busiest 
     const live = help.steps.find((s) => s.live);
     assert.equal(live.live, 'cpu');
     assert.match(live.text, /\{busiest\}/);
-    const endTask = help.steps.find((s) => /End task/.test(s.text));
-    assert.match(endTask.text, /Leave \*\*Node\.js\*\*, \*\*MySQL\*\* and \*\*Ollama\*\* running/, 'the warning sits in the End task step, so it stays when the live step is left out');
-    assert.equal(endTask.live, undefined);
+    const careful = help.steps.find((s) => /Do not end a programme you do not recognise/.test(s.text));
+    assert.match(careful.text, /Leave \*\*Node\.js\*\*, \*\*MySQL\*\* and \*\*Ollama\*\* running/, 'the warning sits in its own step, so it stays when the live step is left out');
+    assert.equal(careful.live, undefined);
 });
 
 test('with the Local AI models switch off the steps no longer say to keep Ollama running', () => {
-    const endTask = (help) => help.steps.find((s) => /End task/.test(s.text)).text;
+    const endTask = (help) => help.steps.find((s) => /Do not end a programme you do not recognise/.test(s.text)).text;
     const off = playbooks.helpFor(incident('spike', 'high', 'cpu'), null, { localAi: false });
-    assert.match(endTask(off), /Leave \*\*Node\.js\*\* and \*\*MySQL\*\* running: they are the kiosk and its database\./);
+    assert.match(endTask(off), /Leave \*\*Node\.js\*\* and \*\*MySQL\*\* running: the kiosk runs on Node\.js, with MySQL as its database\./);
     assert.doesNotMatch(endTask(off), /Ollama/);
     const creep = playbooks.helpFor(incident('drift', 'rising', 'memory'), { action: 'restart-kiosk-server' }, { localAi: false });
     assert.doesNotMatch(texts(creep.steps), /Ollama/);
@@ -79,6 +79,38 @@ test('the steps name the real things: the tablet, the log file, MySQL', () => {
     assert.match(texts(playbooks.helpFor(incident('logs', 'burst', null, { process: 'server' }), null).steps), /app-events-server\.jsonl/);
     assert.match(texts(playbooks.helpFor(incident('services', 'down', 'database'), null).steps), /MySQL84/);
     assert.match(texts(playbooks.helpFor(incident('services', 'slow', 'database'), null).steps), /mysqld/);
+});
+
+// every incident kind the help knows, for the checks that go through all of them
+const ALL_CASES = [
+    incident('spike', 'high', 'cpu'), incident('spike', 'high', 'memory'), incident('spike', 'high', 'gpu'), incident('timeOfDay', 'high', 'cpu'),
+    incident('drift', 'rising', 'memory'), incident('drift', 'rising', 'disk'), incident('disk', 'filling'), incident('disk', 'full'),
+    incident('services', 'down', 'kiosk'), incident('services', 'down', 'database'), incident('services', 'slow', 'database'),
+    incident('services', 'down', 'email'), incident('services', 'down', 'other'), incident('tablets', 'offline', 't1'),
+    incident('tablets', 'all-offline'), incident('logs', 'burst'), incident('logs', 'new'), incident('test', 'sample')
+];
+const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localAi) => playbooks.allowedFor(one).flatMap((action) => {
+    const help = playbooks.helpFor(one, { action }, { localAi });
+    return help.steps.concat(help.fallback ? help.fallback.steps : []).map((s) => s.text);
+})));
+
+test('no step tells staff to end a programme in Task Manager: the busy one may be a backup, an export or the kiosk itself', () => {
+    for (const text of everyStep()) {
+        assert.doesNotMatch(text, /End task|End process|\bkill\b/i, text);
+        assert.doesNotMatch(text, /programme you do not need and choose/i, text);
+    }
+    const careful = texts(playbooks.helpFor(incident('spike', 'high', 'cpu'), null).steps);
+    assert.match(careful, /Do not end a programme you do not recognise\. A programme you know is not needed, for example a game or a video left open, can be closed the normal way\. For anything else, ask IT\./);
+    const creep = texts(playbooks.helpFor(incident('drift', 'rising', 'memory'), { action: 'restart-kiosk-server' }).steps);
+    assert.match(creep, /If another programme keeps growing, do not end it unless you know it is not needed/);
+    assert.match(creep, /ask IT/);
+    // Task Manager cannot tell which Node.js is the kiosk, so the restart step needs the list's own check by process id
+    assert.doesNotMatch(creep, /If \*\*Node\.js\*\* is at the top/);
+    assert.match(creep, /If the busiest list names \*\*Node\.js \(the kiosk\)\*\* at the top/);
+    const slow = texts(playbooks.helpFor(incident('services', 'slow', 'database'), null).steps);
+    assert.match(slow, /A programme using the disk heavily may be a backup, an export or an archive run, so do not end it\./);
+    assert.match(slow, /\*\*Visitor Data Archive\*\*/);
+    assert.match(slow, /ask IT for the backup times/);
 });
 
 test('every step of every help is well formed: text, even bold marks, closed keys, no unknown placeholders', () => {
