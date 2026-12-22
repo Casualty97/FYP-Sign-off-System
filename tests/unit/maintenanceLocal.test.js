@@ -550,6 +550,7 @@ test('the list of saved copies is handed on as its reader gives it, and a reader
     // every answer gets its own copy, so changing one answer cannot change the next
     const changed = await view(folder('saved-copy-1'), { saved: () => null }).build();
     changed.preserved.readable = true;
+    assert.equal(changed.preserved.readable, true, 'an answer is a plain object of its own, not the shared frozen one');
     assert.deepEqual((await view(folder('saved-copy-2'), { saved: () => null }).build()).preserved, UNREAD);
 });
 
