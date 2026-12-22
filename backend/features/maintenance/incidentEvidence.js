@@ -154,7 +154,18 @@ async function writeAtomic(file, text, slot) {
     }
 }
 
-// a whole copy of this format whose own id and start are the ones in its file name
+// the verdicts a cause can have (serverDiagnosis.js verdictOf)
+const VERDICTS = ['seen', 'not seen', 'not seen in the readings kept', 'not known'];
+const textsOk = (list) => Array.isArray(list) && list.every((t) => typeof t === 'string');
+const timeOk = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
+// every item of a cause is checked, so a page that draws a copy never meets one it cannot draw
+const causeOk = (c) => !!c && typeof c === 'object' && typeof c.key === 'string' && typeof c.title === 'string' && VERDICTS.includes(c.verdict)
+    && textsOk(c.for) && textsOk(c.against) && textsOk(c.unknown);
+// one server's lines: null when they could not be read, else lines with a time, the only ones readWindow gives
+const linesOk = (lines) => lines === null || (Array.isArray(lines) && lines.every((l) => !!l && typeof l === 'object' && Number.isFinite(Date.parse(l.at))));
+
+// a whole copy of this format whose own id and start are the ones in its file name, with every item of every list of
+// the type the diagnosis makes
 function valid(record, id, startMs) {
     const d = record && record.diagnosis;
     return !!record && typeof record === 'object' && record.format === FORMAT && record.incidentId === id
@@ -164,7 +175,12 @@ function valid(record, id, startMs) {
         && !!record.readingsState && SERVERS.every((server) => READING_STATES.includes(record.readingsState[server]))
         && !!record.readingsEnd && SERVERS.every((server) => record.readingsEnd[server] === null
             || (typeof record.readingsEnd[server] === 'string' && Number.isFinite(Date.parse(record.readingsEnd[server]))))
-        && !!d && d.used === true && Array.isArray(d.causes) && Date.parse(d.started) === startMs;
+        && !!d && d.used === true && Array.isArray(d.causes) && Date.parse(d.started) === startMs
+        && typeof d.group === 'string' && typeof d.reopened === 'boolean' && typeof d.complete === 'boolean' && timeOk(d.from) && timeOk(d.to)
+        && !!d.readings && SERVERS.every((server) => Number.isFinite(d.readings[server])) && textsOk(d.unknown) && d.causes.every(causeOk)
+        // the lines are left out only of a copy that was too large with them
+        && (record.linesLeftOut === true ? record.readings === null
+            : !!record.readings && typeof record.readings === 'object' && SERVERS.every((server) => linesOk(record.readings[server])));
 }
 
 // The text of one file of this folder: { text }, { missing: true } when there is no file, { large: true } when it

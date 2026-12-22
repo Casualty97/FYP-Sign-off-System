@@ -1166,6 +1166,17 @@ const miSrvSoft = (text) => (text ? '<p class="mt-soft">' + miEsc(text) + '</p>'
 const miSrvN = (d, k) => (d && d.readings && Number.isFinite(Number(d.readings[k])) ? Number(d.readings[k]) : 0);
 const miSrvCount = (d) => miSrvN(d, 'admin') + miSrvN(d, 'kiosk');
 const miSrvList = (list) => (Array.isArray(list) ? list : []);
+// a saved copy's result the page can draw: every cause an object with a known verdict, and every list a list of text.
+// The server checks this too; a copy that fails it here is still said as one that could not be read, never drawn
+const miSrvTexts = (list) => Array.isArray(list) && list.every((t) => typeof t === 'string');
+const miSrvWhole = (d) => !!d && typeof d === 'object' && miSrvTexts(d.unknown) && Array.isArray(d.causes) && d.causes.every((c) => !!c && typeof c === 'object'
+    && typeof c.title === 'string' && Object.keys(MI_SRV_TAG).includes(c.verdict) && miSrvTexts(c.for) && miSrvTexts(c.against) && miSrvTexts(c.unknown));
+// the saved copies with every copy the page cannot draw marked as one that could not be read
+const miSrvChecked = (ev) => (ev && typeof ev === 'object' ? {
+    ...ev,
+    episodes: miSrvList(ev.episodes).filter((e) => !!e && typeof e === 'object').map((e) => (e.unreadable || miSrvWhole(e.diagnosis) ? e : { episodeStart: e.episodeStart, unreadable: true })),
+    removed: miSrvList(ev.removed).filter((r) => !!r && typeof r === 'object')
+} : ev);
 
 // one diagnosis as the page shows it: the one from the readings still kept, or a copy saved while they were kept
 // (incidentEvidence.js on the server). above and below are the lines before and after the lead
@@ -1267,7 +1278,7 @@ function miSrvOthers(mainMs, ev, reopened, said) {
 function miFileServers(extra) {
     const s = extra.file ? extra.file.servers : undefined;
     if (extra.error || s === undefined) return '';
-    const ev = extra.file.evidence;
+    const ev = miSrvChecked(extra.file.evidence);
     const wrap = (inner) => '<div class="mt-srv"><h5>Inside the admin and kiosk servers</h5>' + inner + '</div>';
     if (s === null) return wrap('<p class="mt-soft">The readings from inside the servers could not be read.</p>' + miSrvOthers(null, ev, false, false));
     if (s.test) return wrap('<p class="mt-soft">This is a test incident, so the real readings from inside the servers are not shown for it.</p>');

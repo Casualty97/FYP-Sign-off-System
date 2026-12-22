@@ -175,4 +175,30 @@ test('a copy whose readings of a server end before its minutes end says plainly 
     const other = words(fileOf(evidenceOf({ episodes: [earlier] }), diagnosisOf(0, { reopened: true })));
     assert.equal(other.includes(`The last reading of the admin server in this copy is from ${page.miClock(iso(START - DAY + MIN))}`), true, other);
 });
+
+test('a saved copy whose result the page cannot draw is said as one that could not be read, and the file still draws', () => {
+    const cause = (more) => ({ causes: [{ ...CAUSE, ...more }] });
+    const bad = [
+        { causes: [null] }, { causes: [5] }, { causes: ['restart'] }, { causes: [{}] }, { causes: 'restart' }, cause({ verdict: 'maybe' }),
+        cause({ verdict: 'toString' }), cause({ title: 7 }), cause({ for: 'a sentence' }), cause({ against: [null] }), cause({ unknown: [{}] }),
+        { unknown: 'a sentence' }, { unknown: [5] }
+    ];
+    const unread = 'A copy of these readings was saved, but the saved copy could not be read.';
+    for (const more of bad) {
+        const copy = copyOf(27, { diagnosis: diagnosisOf(27, more) });
+        const main = words(fileOf(evidenceOf({ episodes: [copy] })));
+        assert.equal(main.includes(unread), true, `${JSON.stringify(more)}: ${main}`);
+        assert.equal(main.includes('Saved on'), false, main);
+        // under "Other times it opened"
+        const other = words(fileOf(evidenceOf({ episodes: [{ ...copy, episodeStart: iso(START - DAY) }] }), diagnosisOf(0, { reopened: true })));
+        assert.equal(other.includes(`${page.miClock(iso(START - DAY))} The saved copy could not be read.`), true, `${JSON.stringify(more)}: ${other}`);
+    }
+    // a copy without a result, and lists that hold something that is not a copy or a note
+    assert.equal(words(fileOf(evidenceOf({ episodes: [copyOf(27, { diagnosis: null })] }))).includes(unread), true);
+    const odd = words(fileOf(evidenceOf({ episodes: [null, 5, copyOf(27)], removed: [null, 'limit'] })));
+    assert.equal(odd.includes(`Saved on ${page.miStamp(iso(START + 4 * MIN))} from the readings of that time.`), true, odd);
+    // a whole copy is drawn as it is
+    const whole = words(fileOf(evidenceOf({ episodes: [copyOf(27)] })));
+    assert.equal(whole.includes('Not seen A server restarted No restart in the readings.'), true, whole);
+});
 // <Jun Kai end>

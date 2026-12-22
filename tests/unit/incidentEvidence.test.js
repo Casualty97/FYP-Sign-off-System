@@ -440,6 +440,62 @@ test('broken JSON, another format and a copy under the wrong name read as could 
     assert.deepEqual(await evidence.readRecord(w.dir, '../x', O), { unreadable: true });
 });
 
+test('a copy whose lists hold an item the diagnosis never makes cannot be read, so no page meets an item it cannot draw', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await w.sweep(O + HOUR)).finals, 1);
+    const text = w.text(id);
+    const cause = (change) => (r) => ({ ...r, diagnosis: { ...r.diagnosis, causes: [{ ...r.diagnosis.causes[0], ...change }, ...r.diagnosis.causes.slice(1)] } });
+    const diag = (change) => (r) => ({ ...r, diagnosis: { ...r.diagnosis, ...change } });
+    const lines = (change) => (r) => ({ ...r, readings: { ...r.readings, ...change } });
+    const bad = [
+        diag({ causes: [null] }), diag({ causes: [5] }), diag({ causes: ['restart'] }), diag({ causes: [{}] }),
+        cause({ verdict: 'maybe' }), cause({ verdict: null }), cause({ title: 7 }), cause({ key: null }),
+        cause({ for: 'a sentence' }), cause({ for: [null] }), cause({ against: [5] }), cause({ unknown: [{}] }), cause({ against: undefined }),
+        diag({ unknown: 'a sentence' }), diag({ unknown: [null] }), diag({ readings: null }), diag({ readings: { admin: '27', kiosk: 27 } }),
+        diag({ readings: { admin: 27 } }), diag({ from: 'some day' }), diag({ to: undefined }), diag({ complete: 'yes' }), diag({ reopened: 'no' }),
+        diag({ group: 5 }),
+        (r) => ({ ...r, readings: 'lines' }), (r) => ({ ...r, readings: null }), lines({ admin: 'lines' }), lines({ admin: [null] }),
+        lines({ admin: [5] }), lines({ kiosk: [{ at: 'some day' }] }), lines({ kiosk: undefined }), (r) => ({ ...r, linesLeftOut: true })
+    ];
+    fs.rmSync(w.file(id));
+    bad.forEach((change, i) => fs.writeFileSync(w.file(id, O + (i + 1) * 1000), copyFor(text, id, O + (i + 1) * 1000, change)));
+    // the same copy under another start reads, also with one server's lines not read or with every line left out, so
+    // each change above fails for its own reason
+    const good = [(r) => r, lines({ admin: null }), lines({ admin: null, kiosk: null }), (r) => ({ ...r, readings: null, linesLeftOut: true })];
+    good.forEach((change, i) => fs.writeFileSync(w.file(id, O + (100 + i) * 1000), copyFor(text, id, O + (100 + i) * 1000, change)));
+
+    const read = await evidence.forIncident(await w.store.get(id), w.dir);
+    assert.deepEqual(read.episodes.map((e) => [e.episodeStart, e.unreadable === true]), [
+        ...bad.map((change, i) => [iso(O + (i + 1) * 1000), true]), ...good.map((change, i) => [iso(O + (100 + i) * 1000), false])
+    ]);
+    const list = await evidence.listSaved({ dir: w.dir, limit: 40 });
+    assert.deepEqual([list.total, list.shown.length, list.unreadable], [bad.length + good.length, good.length, bad.length]);
+});
+
+test('a copy of every kind of incident reads back whole', async (t) => {
+    const w = world(t);
+    // the figures make each cause hold sentences for and against, so every list of the diagnosis has items
+    w.both(series({ change: (s) => (s === 0 ? { cpu: 99, cpuMs: 29700, rssMb: 15000, heapMb: 4000, loopMaxMs: 1800 } : {}) }));
+    const ids = [
+        await open(w.store, O),
+        await open(w.store, O, { fingerprint: 'spike:high:memory', detector: 'spike', kind: 'high', subject: 'memory' }),
+        await open(w.store, O, { fingerprint: 'drift:high:cpu', detector: 'drift', kind: 'high', subject: 'cpu' })
+    ];
+    assert.equal((await w.sweep(O + HOUR)).finals, 3);
+    const groups = [];
+    for (const id of ids) {
+        const got = await evidence.readRecord(w.dir, id, O);
+        assert.ok(got.record, `copy of incident ${id}`);
+        groups.push(got.record.diagnosis.group);
+        const sentences = got.record.diagnosis.causes.reduce((n, c) => n + c.for.length + c.against.length + c.unknown.length, 0);
+        assert.ok(sentences > 0, `sentences of incident ${id}`);
+    }
+    assert.deepEqual(groups, ['requests', 'memory', 'cpu']);
+    assert.equal((await evidence.listSaved({ dir: w.dir })).unreadable, 0);
+});
+
 test('a copy that cannot be read is left alone, not written over', async (t) => {
     const w = world(t);
     w.both(series());
@@ -1474,17 +1530,19 @@ test('the list gives a copy saved without its lines, and passes on nothing but s
     assert.equal((await evidence.listSaved({ dir: w.dir })).shown[0].linesLeftOut, false);
 
     // a copy that was changed by hand: text is cut short, anything that is not text or not a time is left out as null,
-    // and what a cause carries besides its key and its verdict stays in the file
+    // and what a cause carries besides its key and its verdict stays in the file. (A cause that is not whole makes the
+    // whole copy one that cannot be read: see the test of the items of every list)
     const long = 'x'.repeat(500);
+    const causes = w.record(id).diagnosis.causes;
     fs.writeFileSync(w.file(id), copyFor(w.text(id), id, O, (r) => ({
         ...r, detector: 7, kind: { a: 1 }, subject: long, openedAt: 'never', capturedAt: '2026-12-17T05:00:00+08:00', linesLeftOut: 'yes',
-        diagnosis: { ...r.diagnosis, complete: 'yes', causes: [{ key: 'restart', verdict: long, text: 'a sentence', error: 'EACCES: a path' }, null, { key: 5 }, 'restart'] }
+        diagnosis: { ...r.diagnosis, causes: [{ ...causes[0], key: long, text: 'a sentence', error: 'EACCES: a path' }, ...causes.slice(1)] }
     })));
     const [odd] = (await evidence.listSaved({ dir: w.dir })).shown;
     assert.deepEqual(odd, {
         incidentId: id, detector: null, kind: null, subject: 'x'.repeat(120), openedAt: null, episodeStart: OPENED, state: 'final',
         capturedAt: '2026-12-16T21:00:00.000Z', finalisedAt: iso(O + HOUR), rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, readingsState: READ_BOTH, linesLeftOut: false,
-        complete: false, causes: [{ key: 'restart', verdict: 'x'.repeat(120) }, { key: null, verdict: null }, { key: null, verdict: null }, { key: null, verdict: null }]
+        complete: true, causes: [{ key: 'x'.repeat(120), verdict: causes[0].verdict }, ...causes.slice(1).map((c) => ({ key: c.key, verdict: c.verdict }))]
     });
     // a partial copy never carries a time it was closed, whatever its file says
     fs.writeFileSync(w.file(id), copyFor(w.text(id), id, O, (r) => ({ ...r, state: 'partial', finalisedAt: iso(O + HOUR) })));
