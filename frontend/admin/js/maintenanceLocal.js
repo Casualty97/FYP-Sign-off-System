@@ -194,9 +194,9 @@ const maintenanceLocal = (() => {
     }
 
     const CHANGES = [
-        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident answer with an error.',
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
-        'Detection settings and an Operating Hours change (System Admin only) are kept in files, so they still save, but without their line in the audit log.',
+        'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save, but without their line in the audit log.',
         'Starting the kiosk server on the Operating Hours page (System Admin only) does not need the database.',
         'Restarting the app signs every admin out, and signing in again needs the database.'
     ];

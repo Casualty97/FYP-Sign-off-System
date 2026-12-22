@@ -162,9 +162,9 @@ test('the panel has three separate parts with plain names, and says what cannot 
     assert.deepEqual(part(down(), 'unread').list, NAMES);
     assert.equal(panel.old, '');
     assert.deepEqual(panel.changes, [
-        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident answer with an error.',
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
-        'Detection settings and an Operating Hours change (System Admin only) are kept in files, so they still save, but without their line in the audit log.',
+        'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save, but without their line in the audit log.',
         'Starting the kiosk server on the Operating Hours page (System Admin only) does not need the database.',
         'Restarting the app signs every admin out, and signing in again needs the database.'
     ]);
@@ -667,5 +667,202 @@ test('the panel of a map box says that its past faults could not be read, not th
     assert.ok(body.innerHTML.includes('<b>Flagged:</b> not answering, the database did not answer the last time the admin server asked it'));
     assert.equal(tag.innerHTML, '<i></i>Flagged');
     assert.equal(fault.dataset.tone, 'amber');
+});
+
+// ---- the page around the panel ----
+
+const PAGE = read('maintenance.js');
+// one top level function of maintenance.js, as it is written there
+const cut = (name) => new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}').exec(PAGE)[0];
+// an overview whose last path check ran 2 minutes before the real clock, so the page's own clock words fit
+const freshRun = (state = 'ok', steps = okSteps()) => overview({ state, nextRunAt: new Date(Date.now() + 3 * MIN).toISOString(),
+    lastRun: { at: new Date(Date.now() - 2 * MIN).toISOString(), trigger: 'timer', state, steps } });
+
+// mtPaint() of maintenance.js with stand-ins for the page parts it writes to and for the painters it calls
+function pageThatPaints() {
+    const el = () => { const e = { dataset: {}, textContent: '', innerHTML: '', title: '', said: {}, classList: { toggle() {} }, setAttribute(key, value) { e.said[key] = value; } }; return e; };
+    const pair = () => Object.assign(el(), { firstChild: el(), lastChild: el() });
+    const each = () => new Proxy({}, { get: (all, key) => all[key] || (all[key] = pair()) });
+    const page = { ids: each(), icon: el(), dots: [], syncs: 0, panelPaints: 0 };
+    page.el = { band: pair(), chip: each(), node: each(), line: each(), edge: each(), total: pair(), when: el() };
+    const ctx = vm.createContext({
+        maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml,
+        document: { getElementById: (id) => page.ids[id] },
+        mt: { built: true, loaded: true, failed: false, overview: freshRun(), health: [], checking: false, local: null, el: page.el, subHtml: null },
+        MT_NODES: { database: { name: 'Database', steps: ['db', 'questions', 'save'] } }, MT_EDGE_STEPS: {},
+        mtQ: () => page.icon, uiIcon: (name) => 'icon ' + name,
+        mtPaintSteps() {}, mtPlaceChips() {}, mtPaintCaption() {}, mtPaintLive() {}, mtTwinRepaint() {},
+        mtPaintDot: (v) => { page.dots.push(v); }, mtLocalPaint: () => { page.panelPaints += 1; }, mtLocalSync: () => { page.syncs += 1; }
+    });
+    vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
+    vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
+    vm.runInContext(`${cut('mtVerdict')}\n${cut('mtPaint')}`, ctx, { filename: 'maintenance.js' });
+    page.mt = ctx.mt;
+    page.paint = () => vm.runInContext('mtPaint()', ctx);
+    return page;
+}
+
+test('while the panel shows, the band, the header dot, the Database box and the live map say that the database is not answering', () => {
+    const page = pageThatPaints();
+    const box = () => [page.el.node.database.dataset.s, page.el.line.database.textContent];
+    page.paint();
+    assert.equal(page.el.band.dataset.s, 'ok');
+    assert.equal(page.ids['mt-verdict'].textContent, 'Everything a visitor needs is working.');
+    const fine = box();
+    assert.equal(fine[0], 'ok');
+    assert.equal(page.dots[0].s, 'ok');
+    page.mt.local = down();
+    page.paint();
+    assert.equal(page.el.band.dataset.s, 'warn');
+    assert.equal(page.icon.innerHTML, 'icon alert');
+    assert.deepEqual([page.ids['mt-pill'].dataset.s, page.ids['mt-pill-word'].textContent], ['warn', 'Needs a look']);
+    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not answering.');
+    assert.match(page.ids['mt-verdict-sub'].innerHTML, /^The last visitor path check passed\./);
+    assert.deepEqual(box(), ['warn', 'Not answering']);
+    assert.equal(page.el.node.database.said['aria-label'], 'Database: Not answering');
+    assert.equal(page.mt.twinIn.nodes.database.s, 'warn', 'the live map gets the same box');
+    const dot = page.dots[1];
+    assert.deepEqual([dot.s, dot.base, dot.dot, dot.pill, dot.text], ['warn', 'warn', 'Database not answering', 'Needs a look', 'The database is not answering.']);
+    // every paint brings the panel up to date and lets the page ask the route again when that is due
+    assert.deepEqual([page.panelPaints, page.syncs], [2, 2]);
+    // the database answers again: the page says what the path check says, as before
+    page.mt.local = up();
+    page.paint();
+    assert.equal(page.el.band.dataset.s, 'ok');
+    assert.equal(page.ids['mt-verdict'].textContent, 'Everything a visitor needs is working.');
+    assert.deepEqual(box(), fine);
+    assert.deepEqual([page.dots[2].s, page.dots[2].text], ['ok', 'Everything a visitor needs is working.']);
+});
+
+test('a fault that the path check found keeps its own sentence, colour and box while the panel shows', () => {
+    const steps = okSteps().map((step) => (step.key === 'db' ? Object.assign(step, { state: 'down', ms: null, summary: 'The database did not answer: ECONNREFUSED' }) : step));
+    const said = (local) => {
+        const page = pageThatPaints();
+        page.mt.overview = freshRun('down', steps);
+        page.mt.local = local;
+        page.paint();
+        return [page.el.band.dataset.s, page.ids['mt-verdict'].textContent, page.ids['mt-pill-word'].textContent, page.el.node.database.dataset.s, page.el.line.database.textContent, page.dots[0].s, page.dots[0].text];
+    };
+    const alone = said(null);
+    assert.deepEqual([alone[0], alone[3], alone[5]], ['fault', 'fail', 'fault']);
+    assert.deepEqual(said(down()), alone);
+});
+
+// mtLocalPaint() of maintenance.js with the real panel module and a stand-in for the panel's place on the page
+function pageWithPanel() {
+    const page = { t: 2000000, writes: 0, html: '' };
+    class Clock extends Date { static now() { return page.t; } }
+    page.box = { hidden: true, get innerHTML() { return page.html; }, set innerHTML(html) { page.html = html; page.writes += 1; } };
+    const ctx = vm.createContext({
+        Date: Clock, escapeHtml,
+        document: { getElementById: (id) => (id === 'mt-local' ? page.box : null) },
+        mt: { local: null, localAt: 0, localHtml: '' },
+        miAt: (iso) => 'at T ' + iso.slice(11, 16)
+    });
+    vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
+    vm.runInContext(cut('mtLocalPaint'), ctx, { filename: 'maintenance.js' });
+    page.mt = ctx.mt;
+    page.paint = () => vm.runInContext('mtLocalPaint()', ctx);
+    return page;
+}
+
+test('the panel is on the page only while the route says not answering, with its ages counted on and the page\'s clock words', () => {
+    const page = pageWithPanel();
+    page.paint();
+    assert.deepEqual([page.box.hidden, page.html, page.writes], [true, '', 0]);
+    page.mt.local = down({ preserved: folder({ total: 1, shown: [copy({ finalisedAt: null, episodeStart: null })] }) });
+    page.mt.localAt = page.t - MIN;
+    page.paint();
+    assert.equal(page.box.hidden, false);
+    assert.ok(page.html.startsWith('<div class="mt-local-top"><h3>Database not reachable</h3><p>The database refused the connection. Checked 1 min ago.</p>'));
+    assert.ok(page.html.includes('<span>Opened at T 05:40. Saved at T 05:45.</span>'));
+    // the same words are not written to the page twice, and a later minute is
+    page.paint();
+    assert.equal(page.writes, 1);
+    page.t += MIN;
+    page.paint();
+    assert.equal(page.writes, 2);
+    assert.ok(page.html.includes('Checked 2 min ago.'));
+    assert.ok(page.html.includes('<p class="mt-soft">This panel could not be updated for 2 min. The page keeps trying.</p>'));
+    for (const local of [up(), null]) {
+        page.mt.local = down();
+        page.paint();
+        assert.equal(page.box.hidden, false);
+        page.mt.local = local;
+        page.paint();
+        assert.deepEqual([page.box.hidden, page.html], [true, '']);
+    }
+});
+
+// mtLoad(), mtLocalSync() and the 5 s round of maintenance.js together, with a clock and requests that the test holds
+function pageThatPolls() {
+    const page = { t: 5000000, asked: [], waiting: {}, rounds: [], open: true, user: 'admin', paints: 0, panelPaints: 0 };
+    class Clock extends Date { static now() { return page.t; } }
+    const ctx = vm.createContext({
+        Date: Clock, mtTimer: null, mtTick: 0,
+        mt: { built: true, loaded: false, busy: {}, local: null, localAt: 0, localAsked: 0, localBusy: false, overview: null, failed: false, failText: '', overviewSince: 0 },
+        setInterval: (run, ms) => { page.rounds.push({ run, ms }); return 1; },
+        document: { getElementById: (id) => (id === 'maintenance-page' ? { classList: { contains: (name) => name === 'active' && page.open } } : null) },
+        sessionStorage: { getItem: (key) => (key === 'loggedUser' ? page.user : null) },
+        incidentsError: null,
+        incidentsFetch: (url) => { page.asked.push(url); return new Promise((resolve, reject) => { page.waiting[url] = { resolve, reject }; }); },
+        loadIncidents() {}, mtPaintLive() {},
+        mtPaint: () => { page.paints += 1; }, mtLocalPaint: () => { page.panelPaints += 1; }
+    });
+    vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
+    vm.runInContext(['mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    page.mt = ctx.mt;
+    page.run = (code) => vm.runInContext(code, ctx);
+    page.asks = (url) => page.asked.filter((asked) => asked === url).length;
+    return page;
+}
+const OVERVIEW = '/api/admin/maintenance/overview', LOCAL = '/api/admin/maintenance/local';
+
+test('an overview request that hangs is noticed by the 5 s round, and a second call does not start its waiting time again', async () => {
+    const page = pageThatPolls();
+    page.run('startMaintenancePolling()');
+    assert.deepEqual(page.rounds.map((round) => round.ms), [5000]);
+    const round = page.rounds[0].run;
+    const load = page.run('mtLoad("overview")');
+    assert.equal(page.mt.overviewSince, page.t);
+    const since = page.t;
+    // 4 s of waiting is not yet a sign
+    page.t += 4000;
+    round();
+    assert.equal(page.asks(LOCAL), 0);
+    assert.equal(page.panelPaints, 1, 'the round moves the ages in the panel on');
+    // the second round asks the overview again, which joins the request that is still out
+    page.t += 1000;
+    round();
+    assert.equal(page.asks(OVERVIEW), 1);
+    assert.equal(page.mt.overviewSince, since);
+    assert.equal(page.asks(LOCAL), 1, 'the hanging request is a sign, with no repaint in between');
+    assert.equal(page.paints, 0);
+    // the request ends: it no longer counts as waiting
+    page.waiting[OVERVIEW].resolve({ success: true, overview: { week: {}, line: [] } });
+    await load;
+    assert.deepEqual([page.mt.overviewSince, page.mt.loaded, page.mt.failed], [0, true, false]);
+});
+
+test('an overview request that fails stops counting as waiting and becomes a sign of its own', async () => {
+    const page = pageThatPolls();
+    const load = page.run('mtLoad("overview")');
+    page.waiting[OVERVIEW].reject(Object.assign(new Error('Could not load the overview'), { status: 500 }));
+    await load;
+    assert.deepEqual([page.mt.overviewSince, page.mt.loaded, page.mt.failed], [0, true, true]);
+    page.run('startMaintenancePolling()');
+    page.rounds[0].run();
+    assert.equal(page.asks(LOCAL), 1);
+});
+
+test('the 5 s round asks nothing while another page is open or nobody is signed in', () => {
+    for (const change of [(p) => { p.open = false; }, (p) => { p.user = null; }]) {
+        const page = pageThatPolls();
+        page.mt.failed = true;
+        change(page);
+        page.run('startMaintenancePolling()');
+        page.rounds[0].run();
+        assert.deepEqual([page.asked, page.panelPaints], [[], 0]);
+    }
 });
 // <Jun Kai end>
