@@ -457,13 +457,15 @@ test('a copy whose lists hold an item the diagnosis never makes cannot be read, 
         diag({ readings: { admin: 27 } }), diag({ from: 'some day' }), diag({ to: undefined }), diag({ complete: 'yes' }), diag({ reopened: 'no' }),
         diag({ group: 5 }),
         (r) => ({ ...r, readings: 'lines' }), (r) => ({ ...r, readings: null }), lines({ admin: 'lines' }), lines({ admin: [null] }),
-        lines({ admin: [5] }), lines({ kiosk: [{ at: 'some day' }] }), lines({ kiosk: undefined }), (r) => ({ ...r, linesLeftOut: true })
+        lines({ admin: [5] }), lines({ kiosk: [{ at: 'some day' }] }), lines({ kiosk: undefined }), (r) => ({ ...r, linesLeftOut: true }),
+        (r) => ({ ...r, readingsEnd: { ...r.readingsEnd, admin: 'some day' } }), (r) => ({ ...r, readingsEnd: { ...r.readingsEnd, kiosk: 5 } })
     ];
     fs.rmSync(w.file(id));
     bad.forEach((change, i) => fs.writeFileSync(w.file(id, O + (i + 1) * 1000), copyFor(text, id, O + (i + 1) * 1000, change)));
     // the same copy under another start reads, also with one server's lines not read or with every line left out, so
     // each change above fails for its own reason
-    const good = [(r) => r, lines({ admin: null }), lines({ admin: null, kiosk: null }), (r) => ({ ...r, readings: null, linesLeftOut: true })];
+    const good = [(r) => r, lines({ admin: null }), lines({ admin: null, kiosk: null }), (r) => ({ ...r, readings: null, linesLeftOut: true }),
+        (r) => ({ ...r, readingsEnd: { ...r.readingsEnd, admin: null } })];
     good.forEach((change, i) => fs.writeFileSync(w.file(id, O + (100 + i) * 1000), copyFor(text, id, O + (100 + i) * 1000, change)));
 
     const read = await evidence.forIncident(await w.store.get(id), w.dir);
@@ -1648,10 +1650,37 @@ function short(t, w, now, more = {}) {
     return evidence.sweep({ store: w.store, dir: w.dir, readingsDir: w.readingsDir, now, limitMs: 15, ...more });
 }
 
+// each test below takes well under a second. A sweep that no longer gives up in time would make it wait for ever, so
+// it fails after this long instead of holding up the whole run
+const HANG = { timeout: 30000 };
+
+test('the time limit of a sweep never keeps the admin server running', async (t) => {
+    const w = world(t);
+    w.both(series());
+    await open(w.store);
+    // the sweep starts its timer before its first wait, so the timer can be caught here
+    const real = global.setTimeout;
+    const timers = [];
+    global.setTimeout = (...args) => {
+        const timer = real(...args);
+        if (args[1] === 98765) timers.push(timer);
+        return timer;
+    };
+    let running;
+    try {
+        running = evidence.sweep({ store: w.store, dir: w.dir, readingsDir: w.readingsDir, now: OVER, limitMs: 98765 });
+    } finally {
+        global.setTimeout = real;
+    }
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].hasRef(), false);
+    assert.equal((await running).finals, 1);
+});
+
 // everything a sweep can change: the folder, what the module remembers and what it said
 const everything = (w) => JSON.stringify([fs.existsSync(w.dir) ? holds(w.dir) : null, remembered(), said, told]);
 
-test('a sweep that waits on a call that never answers is given up, said once, and the next sweep runs', async (t) => {
+test('a sweep that waits on a call that never answers is given up, said once, and the next sweep runs', HANG, async (t) => {
     const w = world(t);
     w.both(series());
     const id = await open(w.store);
@@ -1669,7 +1698,7 @@ test('a sweep that waits on a call that never answers is given up, said once, an
     assert.equal(w.record(id).state, 'final');
 });
 
-test('the list of incidents that comes after its sweep was given up changes nothing, also after a newer sweep', async (t) => {
+test('the list of incidents that comes after its sweep was given up changes nothing, also after a newer sweep', HANG, async (t) => {
     const w = world(t);
     w.both(series({ to: 60 }));
     const id = await open(w.store);
@@ -1769,7 +1798,7 @@ const LATE = [
 ];
 
 for (const late of LATE) {
-    test(`given up while it waits for ${late.name}: what comes back later changes nothing (${late.mark})`, async (t) => {
+    test(`given up while it waits for ${late.name}: what comes back later changes nothing (${late.mark})`, HANG, async (t) => {
         // a slow PC can reach the time limit before the sweep is at the wait. That run proves nothing, so the case is
         // run again with a longer limit until the sweep really waited in the place the case is about
         for (let limitMs = 15; ; limitMs *= 4) {
@@ -1805,7 +1834,7 @@ for (const late of LATE) {
     });
 }
 
-test('a sweep from before the module was told to forget frees nothing, says nothing and remembers nothing', async (t) => {
+test('a sweep from before the module was told to forget frees nothing, says nothing and remembers nothing', HANG, async (t) => {
     const w = world(t);
     w.both(series({ to: 60 }));
     await open(w.store);
@@ -1957,6 +1986,19 @@ test('ten copies and one 26 MB file: the file goes, the ten copies stay, also wh
         assert.deepEqual(w.names(), copies.concat('evicted.json').sort(), String(noted));
         if (noted) assert.deepEqual((await evidence.readEvicted(w.dir)).entries.map((e) => [e.incidentId, e.why]), [[999, 'size']]);
     }
+});
+
+test('a file too large to be a copy does not count towards the limits of the folder, so a new copy is still saved', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    fs.mkdirSync(w.dir);
+    const large = `999-${O - DAY}.json`;
+    hollow(path.join(w.dir, large), 300 * 1024);
+    // the large file alone is over this byte limit, the new copy is not
+    assert.deepEqual(await w.sweep(O + HOUR, { maxBytes: 200 * 1024 }), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
+    assert.equal(w.record(id).state, 'final');
+    assert.equal(w.names().includes(large), false);
 });
 
 test('a copy is read up to the size a copy may have and not one byte past it', async (t) => {

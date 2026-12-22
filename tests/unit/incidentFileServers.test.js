@@ -171,6 +171,10 @@ test('the other times it opened are listed in time order, each with its verdicts
     assert.equal(text.includes(`${times[1]} no readings of that time were on disk when the copy was made`), true, text);
     assert.equal(text.includes(`${times[2]} The saved copy could not be read.`), true, text);
     assert.equal(text.includes(`${times[3]} 1 seen, 1 not seen`), true, text);
+    // a copy marked as not readable is never drawn, even when it still holds a result
+    const marked = words(fileOf(evidenceOf({ episodes: [at(START - 2 * DAY, 27, { unreadable: true }), at(START, 27)] }), diagnosisOf(0, { reopened: true })));
+    assert.equal(marked.includes(`${times[2]} The saved copy could not be read.`), true, marked);
+    assert.equal(marked.includes(`${times[2]} 1 seen`), false, marked);
     // a click opens the copy's own result, and the start shown above is not listed again
     assert.equal(html.includes(`<details class="mt-srv-ep" data-k="${START - DAY}">`), true, html);
     assert.equal(text.includes('A server was busy.'), true, text);
