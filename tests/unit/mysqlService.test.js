@@ -113,7 +113,7 @@ test('the PowerShell call only reads, asks for the kiosk\'s port, and is stopped
 });
 
 test('the kiosk\'s host and port are read the way the database connection reads them', () => {
-    const pc = { interfaces: { WiFi: [{ address: 'fe80::1' }, { address: '192.168.1.20' }] }, hostname: 'KIOSK-PC' };
+    const pc = { networkInterfaces: () => ({ WiFi: [{ address: 'fe80::1' }, { address: '192.168.1.20' }] }), hostname: () => 'KIOSK-PC' };
     const at = (env) => mysqlService.target(env, pc);
     const local = ['0.0.0.0', '::', '127.0.0.1', '::1'];
     assert.deepEqual(at({}), { port: 3306, addresses: local });
@@ -123,6 +123,10 @@ test('the kiosk\'s host and port are read the way the database connection reads 
     assert.deepEqual(at({ DB_HOST: 'kiosk-pc' }).addresses, ['0.0.0.0', '::'], 'this PC by its name');
     for (const host of ['192.168.1.9', 'db.school.example']) assert.deepEqual(at({ DB_HOST: host, DB_PORT: '3307' }), { port: 3307, addresses: null });
     for (const port of ['70000', '-1', '3306.5']) assert.equal(at({ DB_PORT: port }), null, port);
+    // the health check calls this while the database answers, so it may never throw
+    const broken = { networkInterfaces: () => { throw new Error('no access'); } };
+    assert.equal(mysqlService.target({ DB_HOST: 'db.school.example' }, broken), null);
+    assert.deepEqual(mysqlService.target({}, broken), { port: 3306, addresses: local });
 });
 
 test('current() answers at once, looks up in the background only in a kiosk server, and asks again when it is due', async () => {

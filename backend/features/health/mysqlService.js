@@ -34,16 +34,20 @@ const scriptFor = (port) => "$ErrorActionPreference = 'Stop'; try { [Console]::O
 
 // The database the kiosk connects to, with the host and port read the way core/db.js reads them: the port, and the
 // addresses on this PC that answer for the host. addresses is null when the host is another PC; the whole answer is
-// null when the port is not a real one
-function target(env = process.env, { interfaces = os.networkInterfaces(), hostname = os.hostname() } = {}) {
+// null when the port is not a real one, or this PC's own addresses cannot be read. pc is for tests
+function target(env = process.env, pc = os) {
     const host = String(env.DB_HOST || 'localhost').trim().toLowerCase();
     const port = Number(env.DB_PORT) || 3306;
     if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
     const every = ['0.0.0.0', '::'];
     if (isLocalDbHost(host)) return { port, addresses: [...every, ...(host === 'localhost' ? ['127.0.0.1', '::1'] : [host])] };
-    // this PC's own network address or name is still this PC
-    if (Object.values(interfaces).flat().some((i) => i && String(i.address).toLowerCase() === host)) return { port, addresses: [...every, host] };
-    return { port, addresses: host === String(hostname).toLowerCase() ? every : null };
+    try {
+        // this PC's own network address or name is still this PC
+        if (Object.values(pc.networkInterfaces()).flat().some((i) => i.address.toLowerCase() === host)) return { port, addresses: [...every, host] };
+        return { port, addresses: host === pc.hostname().toLowerCase() ? every : null };
+    } catch {
+        return null;
+    }
 }
 
 // a service's path is "C:\...\mysqld.exe" --defaults-file=...; true only when the program itself is mysqld.exe
