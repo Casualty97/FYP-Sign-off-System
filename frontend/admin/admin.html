@@ -4123,6 +4123,8 @@
                     <div class="mt-grid">
                         <div class="mt-left">
                             <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
+                            <!-- shown only while the database does not answer: what can still be read without it (maintenanceLocal.js) -->
+                            <section class="mt-card mt-local" id="mt-local" aria-label="Database not reachable" tabindex="0" hidden></section>
                             <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
                             <section class="mt-card mt-time" id="mt-time" aria-label="Timeline of the past 7 days"></section>
                             <section class="mt-card mt-rel is-shut" id="mt-rel" aria-labelledby="mt-rel-title"></section>
@@ -5620,6 +5622,7 @@
     <script src="/admin/js/maintenanceTwinPlan.js"></script>
     <script src="/admin/js/maintenancePlayback.js"></script>
     <script src="/admin/js/maintenanceLanes.js"></script>
+    <script src="/admin/js/maintenanceLocal.js"></script>
     <script src="/admin/js/maintenance.js"></script>
     <script src="/admin/js/maintenanceInvestigation.js"></script>
     <script src="/admin/js/maintenanceImpact.js"></script>

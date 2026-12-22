@@ -1091,6 +1091,14 @@ async function tryRememberedSignIn() {
     try {
         const response = await fetch('/api/admin/remember', { cache: 'no-store' });
         const data = await response.json();
+        // the token did not end, the database could not check its account: this browser keeps its note, so loading the
+        // page again signs in once the database is back. Nothing is asked again from here
+        if (response.status === 503 && data.unchecked === true) {
+            const username = document.getElementById('username');
+            if (username && !username.value) username.value = hint.username;
+            showLoginNote('Your 1 day sign in could not be checked in the database. It is kept. Reload this page once the database works again.');
+            return;
+        }
         if (!response.ok || !data.success) throw new Error(data.error || 'Not signed in');
         await finishAdminSignIn(data.user, data.rememberUntil || hint.until);
         showLoginNote('');
@@ -1100,7 +1108,7 @@ async function tryRememberedSignIn() {
         clearAdminRememberHint();
         const username = document.getElementById('username');
         if (username && !username.value) username.value = hint.username;
-        showLoginNote('Your 1-day sign-in has ended. Enter your password to sign in again.');
+        showLoginNote('Your 1 day sign in has ended. Enter your password to sign in again.');
         const password = document.getElementById('password');
         if (password) password.focus();
     }

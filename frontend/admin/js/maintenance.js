@@ -27,8 +27,19 @@ const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Di
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
 const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
-    twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '' };
+    twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '',
+    // the answer of GET /maintenance/local while the database is in doubt, when it came and when it was last asked (on
+    // mtNow's clock), the answers that decide the panel, its state and the timer of a question asked at once
+    local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localHtml: '', localVotes: [], localMode: null, localSoon: 0,
+    // when the overview request that is out started, when the last one that ended started, and the status of a failed one
+    overviewSince: 0, overviewFrom: null, failStatus: null };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
+
+// a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
+// Date.now(), but not this one
+function mtNow() {
+    return typeof performance === 'object' && performance && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
 const mtClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const mtQ = (sel, root) => (root || document).querySelector(sel);
 
@@ -199,16 +210,22 @@ function mtVerdict() {
     if (!mt.loaded) return { s: 'off', base: 'off', pill: 'Loading', icon: 'clock', text: 'Reading the last check.', sub: '' };
     // once the incidents are read, the page knows where the fix of a kiosk server that is down stands
     const kiosk = typeof mtKioskDown === 'function' ? mtKioskDown() : undefined;
-    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk });
+    const kioskUnread = typeof miListStale === 'function' && miListStale();
+    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread });
 }
 
 function mtPaint() {
     if (!mt.built) return;
     const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
-    E.band.dataset.s = v.s;
-    mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(v.icon, 16);
     // the band is read out when it changes, so it is only written when the words changed
-    const said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
+    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
+    // a new overview can end the panel or change its state
+    mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
+    // while the database does not work, a path check that passed before it stopped must not read as all working
+    const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
+    if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
+    E.band.dataset.s = down ? down.s : v.s;
+    mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(down ? down.icon : v.icon, 16);
     // an open incident that the sentence does not name puts its own word in the pill, in amber
     const pill = document.getElementById('mt-pill');
     pill.dataset.s = said.tone || (said.pill ? 'warn' : v.s);
@@ -240,6 +257,8 @@ function mtPaint() {
     const nodes = maintenanceVerdict.nodes(o, mt.health);
     // an open incident colours its part too
     if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
+    // and a database that does not work now is not left green by a check from before
+    maintenanceLocal.tone(nodes, mt.local, mt.localMode);
     Object.keys(MT_NODES).forEach((id) => {
         const n = nodes[id], el = E.node[id];
         if (el.dataset.s !== n.s) el.dataset.s = n.s;
@@ -272,7 +291,69 @@ function mtPaint() {
     mtPaintLive();
     mt.twinIn = { o, nodes, chips };
     mtTwinRepaint();
-    if (mt.loaded) mtPaintDot(v);
+    mtLocalPaint();
+    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
+    mtLocalSync();
+}
+
+// what the page knows about the database, for the panel's state (maintenanceLocal.judge) and for whether to ask the route
+function mtLocalSigns() {
+    return { local: mt.local, mode: mt.localMode, now: mtNow(), overview: mt.overview, overviewFailed: mt.failed, failStatus: mt.failStatus,
+        overviewFrom: mt.overviewFrom, overviewWaitMs: mt.overviewSince ? mtNow() - mt.overviewSince : 0,
+        incidentsStatus: typeof incidentsErrorStatus === 'undefined' ? null : incidentsErrorStatus };
+}
+
+// The database panel under the band. GET /maintenance/local needs no database, and it is asked only while a sign of a
+// database fault is on the page: one request at a time and no more often than maintenanceLocal.due allows
+function mtLocalPaint() {
+    const box = document.getElementById('mt-local');
+    if (!box) return;
+    const when = typeof miAt === 'function' ? (ms) => miAt(new Date(ms).toISOString()) : null;
+    const panel = maintenanceLocal.view(mt.local, { mode: mt.localMode, unread: maintenanceLocal.unread(mtLocalSigns()), passedMs: mtNow() - mt.localAt, when });
+    const html = maintenanceLocal.html(panel, escapeHtml);
+    if (mt.localHtml !== html) { mt.localHtml = html; box.innerHTML = html; }
+    if (panel && typeof box.setAttribute === 'function') box.setAttribute('aria-label', panel.title);
+    box.hidden = !html;
+}
+
+// quick: asked by the timer that follows two answers that disagree, so no other sign is needed
+async function mtLocalSync(quick) {
+    const page = document.getElementById('maintenance-page');
+    if (!mt.built || mt.localBusy || !page || !page.classList.contains('active') || !sessionStorage.getItem('loggedUser')) return;
+    const soon = quick === true;
+    if (!(soon || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(mt.local, mtNow() - mt.localAsked, soon)) return;
+    mt.localBusy = true;
+    mt.localAsked = mtNow();
+    const last = mt.localVotes[mt.localVotes.length - 1];
+    try {
+        const data = await incidentsFetch('/api/admin/maintenance/local');
+        mt.local = data.local || null;
+        mt.localAt = mtNow();
+        mt.localVotes = maintenanceLocal.vote(mt.localVotes, mt.local, mt.localAt);
+    } catch (err) {
+        // signed out: the sign in page takes over. Any other failure keeps the last answer, and the panel says how old it is
+        if (err.status === 401) {
+            mt.local = null; mt.localVotes = []; mt.localMode = null;
+            clearTimeout(mt.localSoon); mt.localSoon = 0;
+            mtLocalPaint();
+            return;
+        }
+    } finally {
+        mt.localBusy = false;
+    }
+    const was = mt.localMode;
+    mt.localMode = maintenanceLocal.judge(was, mt.localVotes, mtLocalSigns());
+    // the database answers again: what the page could not read is asked once more, without waiting for the next round
+    if (mt.localMode === 'back' && was !== 'back') {
+        mtLoad('overview');
+        if (typeof loadIncidents === 'function') loadIncidents(true);
+    }
+    // a new answer that disagrees: the next question goes out at once, so one short blip neither shows nor ends the
+    // panel. A request that failed brings no new answer, so it sets no quick question
+    clearTimeout(mt.localSoon);
+    const fresh = mt.localVotes[mt.localVotes.length - 1] !== last;
+    mt.localSoon = fresh && maintenanceLocal.soon(mt.localMode, mt.localVotes) ? setTimeout(() => { mt.localSoon = 0; mtLocalSync(true); }, maintenanceLocal.againMs(mt.local)) : 0;
+    mtPaint();
 }
 
 function mtPaintCaption() {
@@ -306,10 +387,14 @@ function mtPaintLive() {
 async function mtLoad(source) {
     if (mt.busy[source]) return;
     mt.busy[source] = true;
+    const from = mtNow();
     try {
         if (source === 'overview') {
+            // how long this request has been waiting is one of the signs of a database fault (mtLocalSync)
+            mt.overviewSince = from;
             const data = await incidentsFetch('/api/admin/maintenance/overview');
-            mt.overview = data.overview; mt.failed = false;
+            // overviewFrom: the database panel ends only on an overview asked after the database answered again
+            mt.overview = data.overview; mt.failed = false; mt.failStatus = null; mt.overviewFrom = from;
         } else if (source === 'health') {
             const data = await incidentsFetch('/api/admin/health?all=1');
             mt.health = data.health && data.health.checks;
@@ -320,12 +405,12 @@ async function mtLoad(source) {
         }
     } catch (err) {
         if (err.status === 401) return;
-        if (source === 'overview') { mt.failed = true; mt.failText = err.status ? err.message : 'Cannot reach the server. The page tries again every 10 seconds.'; }
+        if (source === 'overview') { mt.failed = true; mt.failStatus = err.status || null; mt.overviewFrom = from; mt.failText = err.status ? err.message : 'Cannot reach the server. The page tries again every 10 seconds.'; }
         else if (source === 'health') mt.health = null;
         else mt.live = null;
     } finally {
         mt.busy[source] = false;
-        if (source === 'overview') mt.loaded = true;
+        if (source === 'overview') { mt.loaded = true; mt.overviewSince = 0; }
     }
     if (source === 'live') mtPaintLive(); else mtPaint();
 }
@@ -347,6 +432,9 @@ function startMaintenancePolling() {
         mtLoad('live');
         if (mtTick % 2 === 0) mtLoad('overview');
         if (mtTick % 12 === 0) mtLoad('health');
+        // the ages in the panel move on, and a request that hangs on the database is noticed without a repaint
+        mtLocalPaint();
+        mtLocalSync();
     }, 5000);
 }
 

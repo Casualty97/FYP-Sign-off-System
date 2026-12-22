@@ -113,7 +113,9 @@ const maintenanceVerdict = (() => {
                 v.sub = v.note + ' ' + v.sub;
             } else {
                 const marked = o.kioskQuiet;
-                const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.' : 'No incident is open for it.';
+                const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.'
+                    // opts.kioskUnread: the page could not read the list of incidents again, so it cannot say that none is open
+                    : opts && opts.kioskUnread ? 'Whether an incident is open for it could not be read just now.' : 'No incident is open for it.';
                 v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: (v.s === 'ok' ? 'The tablets still work. ' : '') + why + ksChecked, dot: 'Needs a look: kiosk server' };
             }
         }

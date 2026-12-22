@@ -416,6 +416,7 @@ async function archiveStep(cookie) {
     await expect('POST /api/admin/maintenance/check-now without a session is refused', `${BASE}/api/admin/maintenance/check-now`, (r) => r.status === 401, { method: 'POST' });
     await expect('GET /api/admin/maintenance/incident-file/1 without a session is refused', `${BASE}/api/admin/maintenance/incident-file/1`, (r) => r.status === 401);
     await expect('GET /api/admin/maintenance/playback without a session is refused', `${BASE}/api/admin/maintenance/playback?from=0&to=1`, (r) => r.status === 401);
+    await expect('GET /api/admin/maintenance/local without a session is refused', `${BASE}/api/admin/maintenance/local`, (r) => r.status === 401);
     await expect('GET /api/admin/twin/traces without a session is refused', `${BASE}/api/admin/twin/traces`, (r) => r.status === 401);
     await expect('GET /api/admin/twin/events without a session is refused', `${BASE}/api/admin/twin/events`, (r) => r.status === 401);
     // <Jun Kai end>
@@ -586,6 +587,11 @@ async function archiveStep(cookie) {
       await expect('GET /api/admin/maintenance/playback with the session gives the saved hour', `${BASE}/api/admin/maintenance/playback?from=${pbFrom}&to=${pbTo}`, (r) => r.body && r.body.success === true && !!r.body.playback && Array.isArray(r.body.playback.health) && Array.isArray(r.body.playback.walks) && Array.isArray(r.body.playback.incidents) && r.body.playback.from === pbFrom || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/maintenance/playback refuses a stretch longer than 24 hours', `${BASE}/api/admin/maintenance/playback?from=${pbTo - 25 * 3600000}&to=${pbTo}`, (r) => r.status === 400 && r.body && r.body.success === false || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/maintenance/incident-file/0 with the session answers 404', `${BASE}/api/admin/maintenance/incident-file/0`, (r) => r.status === 404 && r.body && r.body.success === false || r.text.slice(0, 160), { headers: { cookie } });
+      // the read only view for a database outage: here the database answers, and the saved copies are read from disk
+      await expect('GET /api/admin/maintenance/local with the session says the database answers', `${BASE}/api/admin/maintenance/local`, (r) => {
+        const local = r.body && r.body.local;
+        return (r.body && r.body.success === true && local && local.database && local.database.answers === true && local.database.kind === null && Array.isArray(local.live.servers) && local.live.servers.length === 2 && Array.isArray(local.unavailable) && local.unavailable.length === 6 && local.preserved && local.preserved.readable === true && Array.isArray(local.preserved.shown)) || r.text.slice(0, 200);
+      }, { headers: { cookie } });
       // the recent feedback of the live twin: the list query and the wall screens' state run on this database
       await expect('GET /api/admin/twin/traces?limit=5 with the session', `${BASE}/api/admin/twin/traces?limit=5`, (r) => r.body && r.body.success === true && Array.isArray(r.body.traces) && r.body.traces.length <= 5 && !!r.body.walls && '2d' in r.body.walls && '3d' in r.body.walls && [null, '2d', '3d'].includes(r.body.display) && !Number.isNaN(Date.parse(r.body.at)) || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai end>

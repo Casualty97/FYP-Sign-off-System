@@ -11091,6 +11091,18 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     html.mt-print-file #mt-file .mt-fsec.mt-inv { break-inside: auto; }
     html.mt-print-file #mt-file .mt-inv-find { break-inside: avoid; }
 }
+/* the "Database not reachable" panel under the band (maintenanceLocal.js), shown only while the database does not answer.
+   It takes a bounded part of the window and scrolls inside, so the map under it stays in reach */
+.mt-local { flex: 0 0 auto; max-height: min(44vh, 330px); padding: 9px 14px 10px; overflow-y: auto; overflow-wrap: anywhere; border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
+.mt-local:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.mt-local-top p { margin: 2px 0 0; font-size: 12px; line-height: 1.38; text-wrap: pretty; }
+.mt-local-top .mt-soft { font-size: 11px; color: var(--wg-soft); }
+.mt-local .mt-sec { animation: none; }
+.mt-local-list, .mt-local-items { display: grid; gap: 3px; margin: 2px 0 0; padding: 0 0 0 16px; font-size: 12px; line-height: 1.38; }
+.mt-local-items { padding: 0; list-style: none; }
+.mt-local-items li { padding-top: 3px; }
+.mt-local-items strong, .mt-local-items span { display: block; }
+.mt-local-items strong { font-weight: 650; }
 /* the Reliability card (maintenanceReliability.js): a closed bar with the week's totals, opening to a table of the 7 days */
 .mt-rel { display: flex; flex-direction: column; flex: 0 0 auto; padding: 9px 14px 8px; }
 .mt-rel.is-shut { padding-top: 10px; padding-bottom: 10px; cursor: pointer; }

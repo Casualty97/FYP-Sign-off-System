@@ -66,6 +66,33 @@ test('a MySQL that answers with an error still ends the server after 6 tries', (
     assert.match(run.text, /attempt 6\/6/);
 });
 
+test('a side pool keeps the shared settings and takes the options of its own pool on top', () => {
+    // only the settings named here leave the child process, never the whole options with the login
+    const script = `
+        const Module = require('module');
+        const made = [];
+        const pool = { on() {}, getConnection(callback) { callback(null, { release() {} }); }, promise() { return {}; } };
+        const load = Module._load;
+        Module._load = function (request, ...rest) {
+            return request === 'mysql2' ? { createPool: (options) => { made.push(options); return pool; } } : load.call(this, request, ...rest);
+        };
+        const db = require(${JSON.stringify(path.join(ROOT, 'backend', 'core', 'db.js'))});
+        db.sidePool('quick', 1, { connectTimeout: 1000, waitForConnections: false });
+        db.sidePool('plain', 2);
+        db.sidePool('quick', 3, { connectTimeout: 9 });
+        const pick = (o) => [o.connectionLimit, o.connectTimeout, o.waitForConnections, o.host === made[0].host, o.database === made[0].database, o.user === made[0].user];
+        console.log('POOLS ' + JSON.stringify(made.map(pick)));
+    `;
+    const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 30000 });
+    const match = /POOLS (.*)/.exec(result.stdout || '');
+    assert.ok(match, 'the child process printed its pools');
+    const [main, quick, plain, ...more] = JSON.parse(match[1]);
+    assert.deepEqual(main, [10, 30000, true, true, true, true]);
+    assert.deepEqual(quick, [1, 1000, false, true, true, true], 'the quick pool gets its own connect wait and does not queue');
+    assert.deepEqual(plain, [2, 30000, true, true, true, true], 'a pool without options of its own keeps the shared ones');
+    assert.equal(more.length, 0, 'a pool name asked for again gets the pool made the first time');
+});
+
 // ---------------------------------------------------------------- the scheduler, with a stand-in for control.js
 function loadScheduler(control) {
     const controlPath = require.resolve('../../backend/features/serverControl/control');

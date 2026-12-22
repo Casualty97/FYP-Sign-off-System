@@ -9,6 +9,7 @@
 let incidentsStatus = null;          // the last answer of GET /status
 let incidentsList = [];              // the last answer of GET /incidents?status=all
 let incidentsError = null;           // message of the last failed load, cleared by the next good one
+let incidentsErrorStatus = null;     // its HTTP status, or null with no answer at all (the database panel reads it)
 let incidentsLoading = false;
 let incidentsReloadQueued = false;
 let incidentsLoadedAt = 0;
@@ -467,6 +468,7 @@ async function loadIncidents(force) {
         if (incidentsStatus.advisor) incidentsAdvisorOn = incidentsStatus.advisor.on === true && incidentsStatus.advisor.mayAsk === true;
         incidentsList = Array.isArray(list.incidents) ? list.incidents : [];
         incidentsError = null;
+        incidentsErrorStatus = null;
         incidentsForgetGone();
         // a changed list entry means its story changed too (new events, a fix result)
         for (const incident of incidentsList) {
@@ -478,6 +480,7 @@ async function loadIncidents(force) {
     } catch (error) {
         console.warn('[aiops] Could not load the incidents:', error.message);
         incidentsError = error.message;
+        incidentsErrorStatus = error.status || null;
     } finally {
         incidentsLoadedAt = Date.now();
         incidentsLoading = false;

@@ -128,6 +128,12 @@ function miOpen() {
     return incidentsList.filter(incidentIsOpen).sort((a, b) => rank(a) - rank(b) || (miMs(b.opened_at) || 0) - (miMs(a.opened_at) || 0));
 }
 
+// A load that failed keeps the list of the load before it, so "none" worked out from that list is not a finding. The
+// places that would say "nothing" say that it could not be read instead
+const miListStale = () => !!incidentsError;
+const miNoPastFault = () => (miListStale() ? 'Its faults of the past 7 days could not be read just now.' : 'No faults in the past 7 days.');
+const miNoFeedRows = () => (miListStale() ? 'Could not be read just now.' : 'Nothing yet. What the kiosk finds and fixes by itself shows here.');
+
 // the step of the visitor path an incident is about, or null
 function miStepOf(inc) {
     if (inc.detector === 'path') return maintenanceVerdict.STEP[inc.subject] ? inc.subject : null;
@@ -557,7 +563,10 @@ function miFaultView(fault) {
 function miPartView(fault) {
     const id = mi.part, N = MT_NODES[id], P = miPanelParts();
     const o = mt.failed ? null : mt.overview;
-    const node = maintenanceVerdict.nodes(o, mt.health)[id] || { s: 'idle', line: '', title: '' };
+    const nodes = maintenanceVerdict.nodes(o, mt.health);
+    // the Database box is not called working while the database is not answering, the same as on the map
+    if (typeof maintenanceLocal !== 'undefined') maintenanceLocal.tone(nodes, mt.local, mt.localMode);
+    const node = nodes[id] || { s: 'idle', line: '', title: '' };
     const flagged = node.s === 'fail' || node.s === 'warn';
     const about = N.about || (N.steps || []).map((k) => maintenanceVerdict.ABOUT[k]).filter(Boolean).join(' ');
     // expected or unknown: no check watches this box, so the panel never says it works (k from maintenanceVerdict.nodes)
@@ -579,7 +588,7 @@ function miPartView(fault) {
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
     const past = !incidentsLoadedAt ? '' : last
         ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
-        : '<p class="mt-soft">No faults in the past 7 days.</p>';
+        : '<p class="mt-soft">' + miEsc(miNoPastFault()) + '</p>';
     miSet(P.body, '<section class="mt-sec"><h4>What it means</h4><p>' + miEsc(about) + '</p></section><section class="mt-sec"><div class="mt-flag">' + flag + again + '</div>' + past + '</section>');
     miSet(P.foot, id === 'pc' ? '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hardware">Open Hardware</button></div>' : '');
 }
@@ -799,11 +808,12 @@ function miCheckStage(fix, pill) {
 
 // The open "Kiosk server down" incident (never a test one), for the verdict of the band and the header button. The
 // visitor path check cannot see it: the tablets use the main server. undefined until the incidents are read (the mark
-// in the status counts until then), null when there is none.
+// in the status counts until then), null when there is none. A list that could not be read again cannot say "none"
+// either, so the mark in the status counts then too.
 function mtKioskDown() {
     if (!incidentsLoadedAt) return undefined;
     const inc = miOpen().find((i) => miIsKiosk(i) && !i.test);
-    if (!inc) return null;
+    if (!inc) return miListStale() ? undefined : null;
     const stage = miFixStage(inc);
     const sub = stage ? stage[0] : 'Found ' + miAt(inc.opened_at) + '. This one needs a person.';
     return { id: inc.id, sub, pill: stage ? stage[1] : '', fixing: !!(stage && stage[2]), head: (stage && stage[3]) || '' };
@@ -1009,7 +1019,7 @@ function mtPaintFeed() {
         const inc = r.id ? ' data-inc="' + miEsc(r.id) + '"' : '';
         return '<div class="mt-row' + (i === 0 && isNew ? ' is-new' : '') + '" data-kind="' + r.kind + '"' + inc + '><i></i><div><time>' + miEsc(miClock(r.at)) + '</time>' + miEsc(r.text) +
             (r.id ? ' <button type="button" class="ui-link" data-act="file"' + inc + '>Open the file</button>' : '') + '</div></div>';
-    }).join('') : '<p class="mt-soft">Nothing yet. What the kiosk finds and fixes by itself shows here.</p>';
+    }).join('') : '<p class="mt-soft">' + miEsc(miNoFeedRows()) + '</p>';
     if (miSet(list, html)) mtFitFeed();
 }
 

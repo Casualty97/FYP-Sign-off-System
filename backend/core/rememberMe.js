@@ -3,7 +3,7 @@
 // server keeps only its SHA-256 hash (backend/data/remember-tokens.json), never the password. While the token is valid
 // the server signs the admin back in by itself, also after the 30-minute session ran out or the server restarted.
 // The token ends after 24 hours, on Logout, or when the admin's password changes or the account is removed.
-// The pure parts are unit-tested in tests/unit/rememberMe.test.js.
+// The pure parts are unit-tested in tests/unit/rememberMe.test.js, the restored sign-in in rememberMeRestore.test.js.
 // <Jun Kai start>
 const crypto = require('crypto');
 const express = require('express');
@@ -16,6 +16,10 @@ const MAX_PER_USER = 10;
 const FILE_NAME = 'remember-tokens.json';
 const db = () => require('./db');
 const adminSessions = require('./adminSessions');
+// how long the account check may take: a database that hangs never answers, so after this the token counts as not
+// checked, as on a database error. restoreWait.ms is the limit in use (the unit tests make it shorter)
+const RESTORE_WAIT_MS = 3000;
+const restoreWait = { ms: RESTORE_WAIT_MS };
 
 const sha256 = (text) => crypto.createHash('sha256').update(String(text)).digest('hex');
 // a short fingerprint of the stored password hash: a new password ends every token made with the old one
@@ -99,7 +103,8 @@ function revoke(req, res) {
 }
 
 // Middleware on /api/admin: no session but a valid token -> a fresh session for that admin, if the account is still
-// active and its password unchanged; a bad or expired token is cleared
+// active and its password unchanged; a bad or expired token is cleared. While the database does not answer, or does not
+// answer within restoreWait.ms, the token signs nobody in and is kept
 function restore(req, res, next) {
     if (!req.session || req.session.user) return next();
     const token = readCookie(req.headers.cookie);
@@ -110,8 +115,26 @@ function restore(req, res, next) {
         res.clearCookie(COOKIE, cookieOptions(req, undefined));
         return next();
     }
-    db().all('SELECT id, username, role, password_hash FROM admin_users WHERE id = ? AND is_active = 1 AND is_deleted = 0', [record.userId], (err, rows) => {
-        const user = !err && rows && rows[0];
+    // the account could not be checked: nobody is signed in, and the token and its cookie stay for a later request.
+    // Only an answer that shows no such account ends the token. The mark lets the route below tell the login page that
+    // the token did not end
+    let done = false;
+    const unchecked = () => {
+        done = true;
+        req.rememberUnchecked = true;
+        next();
+    };
+    const timer = setTimeout(() => { if (!done) unchecked(); }, restoreWait.ms);
+    const answered = (err, rows) => {
+        // an answer after the limit changes nothing: the request went on without it and its answer may be sent already
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (err) {
+            req.rememberUnchecked = true;
+            return next();
+        }
+        const user = rows && rows[0];
         if (!user || passwordMark(user.password_hash) !== record.passwordMark) {
             save(records.filter((r) => r.hash !== record.hash));
             res.clearCookie(COOKIE, cookieOptions(req, undefined));
@@ -125,15 +148,26 @@ function restore(req, res, next) {
             req.session.rememberUntil = record.expiresAt;
             next();
         });
-    });
+    };
+    try {
+        db().all('SELECT id, username, role, password_hash FROM admin_users WHERE id = ? AND is_active = 1 AND is_deleted = 0', [record.userId], answered);
+    } catch {
+        if (!done) {
+            clearTimeout(timer);
+            unchecked();
+        }
+    }
 }
 
-// GET /api/admin/remember: the page asks on load whether this browser is still signed in
+// GET /api/admin/remember: the page asks on load whether this browser is still signed in. A token that is still good
+// while its account could not be checked answers 503: nobody is signed in, and the page keeps its note for a later load
 const router = express.Router();
 router.get('/', (req, res) => {
-    if (!req.session || !req.session.user) return res.status(401).json({ success: false, error: 'Not signed in on this browser' });
+    const signedIn = Boolean(req.session && req.session.user);
+    if (!signedIn && req.rememberUnchecked === true) return res.status(503).json({ success: false, unchecked: true, error: 'The sign in could not be checked' });
+    if (!signedIn) return res.status(401).json({ success: false, error: 'Not signed in on this browser' });
     res.json({ success: true, user: req.session.user, rememberUntil: req.session.rememberUntil || null });
 });
 
-module.exports = { issue, revoke, restore, router, readCookie, prune, findRecord, passwordMark, sha256, COOKIE, LIFETIME_MS, MAX_PER_USER };
+module.exports = { issue, revoke, restore, router, readCookie, prune, findRecord, passwordMark, sha256, COOKIE, LIFETIME_MS, MAX_PER_USER, RESTORE_WAIT_MS, restoreWait };
 // <Jun Kai end>
