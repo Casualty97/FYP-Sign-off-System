@@ -15,6 +15,7 @@ const investigation = require('./investigation');
 const impact = require('./impact');
 const serverDiagnosis = require('./serverDiagnosis');
 const incidentEvidence = require('./incidentEvidence');
+const staffGuidance = require('./staffGuidance');
 const playback = require('./playback');
 const resources = require('./resources');
 // the newest kiosk server check and the opening hours: the page names a kiosk server that does not answer even when no
@@ -160,6 +161,8 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
             investigation.forIncident(incident), impact.forIncident(incident), serverDiagnosis.forIncident(incident),
             incidentEvidence.forIncident(incident)
         ]);
+        // advice in plain words that follows those findings: fixed rules, no AI, and nothing in it can be run (staffGuidance.js)
+        file.guidance = staffGuidance.guidanceFor(file.servers, incident);
         res.json({ success: true, file });
     } catch (error) {
         console.error('[maintenance] incident file failed:', error.message);

@@ -1145,7 +1145,7 @@ function miFileReads(extra, data) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + '</section>';
+    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
 }
 
 // the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not now
@@ -1293,6 +1293,45 @@ function miFileServers(extra) {
     return wrap(miSrvBody(d, first, copy ? miSrvSaved(copy, ev) : [], why ? [why] : []) +
         '<p class="mt-soft mt-inv-note">Seen means the readings show it in these minutes. It does not prove it caused the incident.</p>' +
         miSrvOthers(startMs, ev, Boolean(s.reopened), ev === null && Boolean(why)));
+}
+
+// under those findings: advice in plain words that follows them (staffGuidance.js on the server). It is only text to read:
+// nothing here can be pressed, and it is the same whether AI advice is on or off.
+const MI_GUIDE_NOTE = 'This advice follows fixed rules on the findings above. It does not use AI and it starts nothing by itself.';
+const MI_GUIDE_SEEN = ' Confirmed is what the findings above mark as Seen: the readings show it, which is not proof that it caused the incident.';
+function miFileGuidance(extra) {
+    const g = extra.file ? extra.file.guidance : undefined;
+    if (extra.error || !g) return '';
+    const list = (k) => (Array.isArray(g[k]) ? g[k].filter((x) => x && typeof x === 'object') : []);
+    const item = (v, tag, text, small) => '<li' + (v ? ' data-v="' + v + '"' : '') + '><span class="mt-inv-here">' + tag + '</span>' + miEsc(text) +
+        small.map((t) => '<small>' + miEsc(t) + '</small>').join('') + '</li>';
+    const steps = list('steps').filter((s) => miStr(s.text));
+    const seen = list('seen'), against = list('against');
+    // a cause the readings show while some of them point away is one line here, not two
+    const same = (a, c) => typeof a.key === 'string' && a.key !== '' && a.key === c.key;
+    const away = (c) => against.some((a) => a.mixed && same(a, c));
+    const told = (a) => a.mixed && seen.some((c) => same(a, c));
+    // what cannot be told and has the same check is one line, so the check is given once.
+    // A check that is also given as a step is not printed at all.
+    const unknown = [];
+    list('unknown').forEach((u) => {
+        const check = miStr(u.check) && !steps.some((s) => s.text === u.check) ? miStr(u.check) : '';
+        const group = check ? unknown.find((x) => x.check === check) : null;
+        if (group) group.texts.push(miStr(u.text));
+        else unknown.push({ texts: [miStr(u.text)], check: check });
+    });
+    // the sentences behind a cause are in the findings above, so only its name is repeated here
+    const items = [].concat(
+        seen.map((c) => item('seen', away(c) ? 'Confirmed, but some readings point away' : 'Confirmed by the readings', c.title, [])),
+        list('possible').map((p) => item('', 'Possible, not confirmed', p.text, [])),
+        // only findings that say they are firm get the firm tag
+        against.filter((a) => !told(a)).map((a) => (a.mixed ? item('not-seen-in-the-readings-kept', 'Some readings point away', a.title, [])
+            : a.limited === false ? item('not-seen', 'The readings point away', a.title, []) : item('not-seen-in-the-readings-kept', 'Not seen in the readings kept', a.title, []))),
+        unknown.map((u) => item('not-known', 'Cannot be told', u.texts.filter(Boolean).join(' '), u.check ? ['To find out: ' + u.check] : [])));
+    if (!items.length && !steps.length) return '';
+    return '<div class="mt-srv mt-guide"><h5>What the readings point to</h5>' + (items.length ? '<ul class="mt-inv-list mt-srv-list">' + items.join('') + '</ul>' : '') +
+        (steps.length ? '<h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list">' + steps.map((s) => '<li>' + miEsc(s.text) + '</li>').join('') + '</ol>' : '') +
+        '<p class="mt-soft mt-inv-note">' + MI_GUIDE_NOTE + (list('seen').length ? MI_GUIDE_SEEN : '') + '</p></div>';
 }
 
 // section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)
