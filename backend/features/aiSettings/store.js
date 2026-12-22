@@ -23,136 +23,165 @@ const FILE_NAME = 'ai-settings.json';
 const OWN = ['all', 'reportModels', 'pledgeCheck', 'translate'];
 const KEYS = [...OWN, 'incidentAdvisor'];
 const DEFAULTS = { all: false, reportModels: false, pledgeCheck: false, translate: false };
+const SETUP_RETRY_MS = 60 * 1000;
 
-function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSettings, writeJson = writeJsonAtomic } = {}) {
-    // { stored } from the file, { missing } when there is none, { unreadable } when it cannot be read or parsed
+function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSettings, writeJson = writeJsonAtomic, now = Date.now } = {}) {
+    // { stored } from the file, { missing } when there is none, { damaged } when it holds something else than settings,
+    // { unreadable } when it, or its folder, cannot be opened
     let warned = false;
     let setupWarned = false;
-    function load(target) {
+    let setupTriedAt = 0;
+    function load() {
+        let target = null;
         let text;
         try {
+            target = file();
             text = fs.readFileSync(target, 'utf8');
         } catch (error) {
-            if (error.code === 'ENOENT') return { missing: true };
-            return { unreadable: true };
+            if (target && error.code === 'ENOENT') return { target, missing: true };
+            if (!warned) console.error(`⚠️ Could not open ${FILE_NAME} (${error.message}), so every AI feature counts as off`);
+            warned = true;
+            return { target, unreadable: true };
         }
         try {
             const stored = JSON.parse(text);
-            if (stored && typeof stored === 'object' && !Array.isArray(stored)) { warned = false; return { stored }; }
+            if (stored && typeof stored === 'object' && !Array.isArray(stored)) { warned = false; return { target, stored }; }
         } catch { /* reported below */ }
         if (!warned) console.error(`⚠️ Could not read ${FILE_NAME}, so every AI feature counts as off until a switch is saved`);
         warned = true;
-        return { unreadable: true };
+        return { target, damaged: true };
     }
+
+    // the switches of this file: only a saved true is on
+    const ownOf = (stored) => Object.fromEntries(OWN.map((key) => [key, Boolean(stored) && stored[key] === true]));
+    const advisorOf = (current) => Boolean(current && current.advisor && current.advisor.enabled === true);
 
     // A PC with no file yet starts with every AI feature off. The incident advisor's switch lives in the incident
     // settings, so it is written off there too, and the old "Local AI models" switch is cleared (it is no longer read).
     // The incident settings are written first, so the file only exists once the advisor has been switched off.
     // Throws when a write fails.
     function takeOver(target) {
-        const settings = { ...DEFAULTS };
         const current = aiops.read() || {};
         aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } });
-        writeJson(target, settings);
-        return settings;
+        writeJson(target, { ...DEFAULTS });
+        setupWarned = false;
     }
 
+    // Never throws: whatever cannot be read or made counts as off, so the pledge check of a visitor never fails on it.
     function read() {
-        const target = file();
-        const found = load(target);
-        if (found.missing) {
-            try {
-                const made = takeOver(target);
-                setupWarned = false;
-                return made;
-            } catch (error) {
-                // every feature answers off (the pledge check of a visitor never fails on this); tried again next read
-                if (!setupWarned) console.error(`⚠️ Could not make ${FILE_NAME} (${error.message}), so every AI feature counts as off`);
-                setupWarned = true;
-                return { ...DEFAULTS };
-            }
+        const found = load();
+        if (!found.missing) {
+            setupWarned = false;
+            return ownOf(found.stored);
         }
-        setupWarned = false;
-        const stored = found.stored || {};
-        const settings = {};
-        // only a saved true is on
-        for (const key of OWN) settings[key] = stored[key] === true;
-        return settings;
+        // a failed try can hold the server up for a second, so it is tried again once a minute, not on every pledge
+        const since = now() - setupTriedAt;
+        if (setupWarned && since >= 0 && since < SETUP_RETRY_MS) return { ...DEFAULTS };
+        try {
+            takeOver(found.target);
+        } catch (error) {
+            if (!setupWarned) console.error(`⚠️ Could not make ${FILE_NAME} (${error.message}), so every AI feature counts as off`);
+            setupWarned = true;
+            setupTriedAt = now();
+        }
+        return { ...DEFAULTS };
+    }
+
+    // the advisor's switch, or null when the incident settings cannot be read
+    function advisorSaved() {
+        try { return advisorOf(aiops.read()); } catch { return null; }
     }
 
     // whether the file exists but could not be read (the page says so)
-    const unreadable = () => Boolean(load(file()).unreadable);
+    const unreadable = () => {
+        const found = load();
+        return Boolean(found.damaged || found.unreadable);
+    };
 
     // every switch as saved, the advisor's included
-    function saved() {
-        const settings = read();
-        const current = aiops.read() || {};
-        return { ...settings, incidentAdvisor: Boolean(current.advisor && current.advisor.enabled === true) };
-    }
+    const saved = () => ({ ...read(), incidentAdvisor: advisorSaved() === true });
 
     // whether a feature may use AI right now: its own switch and the switch for all of them
     function on(feature) {
         if (!KEYS.includes(feature)) return false;
-        const settings = saved();
+        const settings = read();
         if (!settings.all) return false;
-        return settings[feature] === true;
+        return feature === 'incidentAdvisor' ? advisorSaved() === true : settings[feature] === true;
     }
 
     // the switch for all AI features, read without the takeover (never writes): a missing or unreadable file is off
-    function allOn() {
-        const found = load(file());
-        return Boolean(found.stored && found.stored.all === true);
-    }
+    const allOn = () => ownOf(load().stored).all;
 
     // Ollama is needed by the advisor and by three of the Feedback Reports modes
     const ollamaInUse = () => on('incidentAdvisor') || on('reportModels');
 
-    // { settings } or { error, field }; only true or false, only known switches
-    function validate(changes) {
+    // { error, field } for a request that is not only true or false for known switches, or null
+    function refusal(changes) {
         if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return { error: 'Send the switches to change.', field: null };
         const unknown = Object.keys(changes).find((key) => !KEYS.includes(key));
         if (unknown) return { error: `Unknown switch: ${unknown}`, field: unknown };
         const wrong = Object.keys(changes).find((key) => typeof changes[key] !== 'boolean');
         if (wrong) return { error: `${wrong} must be true or false.`, field: wrong };
-        return { settings: { ...saved(), ...changes } };
+        return null;
     }
 
-    // Saves what changed; returns { settings, changed } (the switches that changed, for the audit log).
+    // Saves what changed; returns { settings, changed } (what is saved now, and which of the asked switches changed, for
+    // the audit log), or { error, field } for a request it refuses.
     // Two files are written one after the other, in the order that never lets a feature work that the request does not
     // switch on: when the switch for all AI goes on, the advisor's switch first and this file (with all on) last;
-    // otherwise this file first. A failed write throws, with error.changed (what was saved before it failed) and
-    // error.settings (what is saved now). A PC's first file is made before anything is saved, and a save is refused
-    // while it cannot be, so an advisor left on from before can never start working with the switch for all AI.
+    // otherwise this file first. A PC's first file is made before anything is saved, so an advisor left on from before
+    // can never start working with the switch for all AI. A save throws when that file cannot be made, when a file
+    // cannot be opened (nothing is written over a value nobody has seen) or when a write fails. After a failed write
+    // error.changed says which of the asked switches did change.
     function save(changes) {
-        const target = file();
-        if (load(target).missing) takeOver(target);
-        const result = validate(changes);
-        if (result.error) return result;
-        const before = saved();
-        const next = result.settings;
-        const own = {};
-        for (const key of OWN) own[key] = next[key];
-        const writeOwn = () => writeJson(target, own);
+        const refused = refusal(changes);
+        if (refused) return refused;
+        const found = load();
+        if (found.unreadable) throw new Error(`${FILE_NAME} could not be opened`);
+        const target = found.target;
+        if (found.missing) takeOver(target);
+        const before = { ...ownOf(found.stored), incidentAdvisor: advisorOf(aiops.read()) };
+        const next = { ...before, ...changes };
+        let known = before; // what the finished writes have saved
+        // the switches as the two files hold them now: the kiosk server can make the first file in the same moment
+        const result = () => {
+            const own = load();
+            const advisor = advisorSaved();
+            const settings = {
+                ...(own.unreadable ? known : ownOf(own.stored)),
+                incidentAdvisor: advisor === null ? known.incidentAdvisor : advisor
+            };
+            const changed = Object.keys(changes).filter((key) => settings[key] !== before[key]);
+            return { settings, changed: KEYS.filter((key) => changed.includes(key)).map((key) => [key, settings[key]]) };
+        };
+        const writeOwn = () => {
+            writeJson(target, ownOf(next));
+            known = { ...known, ...ownOf(next) };
+        };
         const writeAdvisor = () => {
             if (next.incidentAdvisor === before.incidentAdvisor) return;
             const current = aiops.read() || {};
             aiops.write({ ...current, advisor: { ...current.advisor, enabled: next.incidentAdvisor } });
+            known = { ...known, incidentAdvisor: next.incidentAdvisor };
         };
-        const steps = next.all && !before.all ? [writeAdvisor, writeOwn] : [writeOwn, writeAdvisor];
-        const changedFrom = (now) => KEYS.filter((key) => now[key] !== before[key]).map((key) => [key, now[key]]);
         try {
-            for (const step of steps) step();
+            for (const step of next.all && !before.all ? [writeAdvisor, writeOwn] : [writeOwn, writeAdvisor]) step();
         } catch (error) {
-            const now = saved();
-            error.changed = changedFrom(now);
-            error.settings = now;
+            error.changed = result().changed;
             throw error;
         }
-        const now = saved();
-        return { settings: now, changed: changedFrom(now) };
+        return result();
     }
 
-    return { read, saved, on, allOn, ollamaInUse, validate, save, unreadable };
+    // what the page and the other admin pages read
+    function status() {
+        const settings = saved();
+        const effective = {};
+        for (const key of KEYS.filter((k) => k !== 'all')) effective[key] = on(key);
+        return { settings, effective, pledge: pledgeEngine(), ...(unreadable() ? { unreadable: true } : {}) };
+    }
+
+    return { read, saved, on, allOn, ollamaInUse, save, unreadable, status };
 }
 
 // what the pledge check really does with the switch on: the mode from backend/.env and whether an online key is set
@@ -166,13 +195,5 @@ function pledgeEngine(env = process.env) {
 
 const store = createStore();
 
-// what the page and the other admin pages read
-function status() {
-    const settings = store.saved();
-    const effective = {};
-    for (const key of KEYS.filter((k) => k !== 'all')) effective[key] = store.on(key);
-    return { settings, effective, pledge: pledgeEngine(), ...(store.unreadable() ? { unreadable: true } : {}) };
-}
-
-module.exports = { ...store, status, pledgeEngine, createStore, FILE_NAME, KEYS, DEFAULTS };
+module.exports = { ...store, pledgeEngine, createStore, FILE_NAME, KEYS, DEFAULTS };
 // <Jun Kai end>

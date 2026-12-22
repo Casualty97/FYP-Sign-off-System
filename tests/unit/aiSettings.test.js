@@ -11,6 +11,7 @@ const path = require('path');
 const https = require('https');
 const vm = require('vm');
 const aiSettings = require('../../backend/features/aiSettings/store');
+const { saveRoute } = require('../../backend/features/aiSettings/saveRoute');
 
 // a store on a temp file, with incident settings kept in memory
 function setup(aiopsStart = { localAi: true, advisor: { enabled: true, model: 'qwen2.5:3b' } }) {
@@ -215,13 +216,21 @@ test('an incident settings file without a saved true keeps the adviser off, even
 });
 
 // A store whose two writes can be made to fail: failOwn() for ai-settings.json, failAiops() for the incident settings.
-function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops = () => false }) {
+// failRead() makes every read of the incident settings fail, afterOwn(file) runs after each write of ai-settings.json,
+// and clock.now is the time the store sees.
+function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops = () => false, failRead = () => false, afterOwn = () => {}, file: other = null }) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-settings-fail-'));
-    const file = path.join(dir, 'ai-settings.json');
+    const file = other ? other(dir) : path.join(dir, 'ai-settings.json');
     if (own) fs.writeFileSync(file, JSON.stringify(own));
     let aiops = JSON.parse(JSON.stringify(aiopsStart));
+    const clock = { now: 1e12 };
+    const count = { reads: 0 };
     const fake = {
-        read: () => JSON.parse(JSON.stringify(aiops)),
+        read: () => {
+            count.reads += 1;
+            if (failRead()) throw new Error('the incident settings could not be read (test)');
+            return JSON.parse(JSON.stringify(aiops));
+        },
         write: (next) => {
             if (failAiops()) throw new Error('the incident settings could not be written (test)');
             aiops = JSON.parse(JSON.stringify(next));
@@ -230,6 +239,7 @@ function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops
     const writeJson = (target, value) => {
         if (failOwn()) throw new Error('ai-settings.json could not be written (test)');
         fs.writeFileSync(target, JSON.stringify(value));
+        afterOwn(target);
     };
     const ownText = () => {
         try {
@@ -239,8 +249,8 @@ function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops
             throw error;
         }
     };
-    const store = aiSettings.createStore({ file: () => file, aiops: fake, writeJson });
-    return { store, file, ownText, aiops: () => aiops, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+    const store = aiSettings.createStore({ file: () => file, aiops: fake, writeJson, now: () => clock.now });
+    return { store, file, ownText, clock, count, aiops: () => aiops, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 // the console.error lines written while fn runs
@@ -261,7 +271,6 @@ test('a save that switches all AI on and the advisor off never leaves the adviso
         const before = t.ownText();
         assert.throws(() => t.store.save({ all: true, incidentAdvisor: false }), (error) => {
             assert.deepEqual(error.changed, [], 'nothing was saved');
-            assert.equal(error.settings.all, false);
             return true;
         });
         assert.equal(t.ownText(), before, 'the switch for all AI was never written');
@@ -275,9 +284,9 @@ test('the switch for all AI going on is written last: when that write fails, all
     try {
         assert.throws(() => t.store.save({ all: true, incidentAdvisor: true }), (error) => {
             assert.deepEqual(error.changed, [['incidentAdvisor', true]]);
-            assert.deepEqual(error.settings, { ...ALL_OFF, incidentAdvisor: true });
             return true;
         });
+        assert.deepEqual(t.store.saved(), { ...ALL_OFF, incidentAdvisor: true });
         assert.equal(t.store.allOn(), false);
         assert.equal(t.store.on('incidentAdvisor'), false, 'saved on, but it only works with all AI on');
     } finally { t.done(); }
@@ -343,20 +352,33 @@ test('every save that fails half way only leaves features working that worked be
     assert.equal(runs, 8 * 26 * 2);
 });
 
-test('a fresh PC that cannot make its file: every feature answers off, nothing throws, one warning, and the file is made once it can be', () => {
+test('a fresh PC that cannot make its file: every feature answers off, nothing throws, one warning, one try a minute, and the file is made once it can be', () => {
     for (const failing of ['own', 'aiops']) {
         let broken = true;
-        const t = failingSetup({ aiopsStart: { localAi: false, advisor: { enabled: true, model: MODEL } }, failOwn: () => broken && failing === 'own', failAiops: () => broken && failing === 'aiops' });
+        let tries = 0;
+        const fails = (which) => () => { if (which === 'aiops') tries += 1; return broken && failing === which; };
+        const t = failingSetup({ aiopsStart: { localAi: false, advisor: { enabled: true, model: MODEL } }, failOwn: fails('own'), failAiops: fails('aiops') });
         try {
             const lines = quietErrors(() => {
                 for (const feature of aiSettings.KEYS) assert.equal(t.store.on(feature), false, `${failing}: ${feature}`);
                 assert.equal(t.store.ollamaInUse(), false, failing);
                 assert.equal(t.store.allOn(), false, failing);
                 assert.deepEqual(t.store.read(), OWN_OFF, failing);
+                assert.equal(tries, 1, `${failing}: one try, not one per question (each try can hold the server up)`);
+                t.clock.now += 59999;
+                t.store.read();
+                assert.equal(tries, 1, `${failing}: not yet a minute`);
+                t.clock.now += 1;
+                t.store.read();
+                assert.equal(tries, 2, `${failing}: tried again after a minute`);
+                t.clock.now -= 3600000;
+                t.store.read();
+                assert.equal(tries, 3, `${failing}: a clock set back an hour does not stop the tries`);
             });
             assert.equal(lines.filter((line) => line.includes('ai-settings.json')).length, 1, `${failing}: one warning, not one per pledge`);
             assert.equal(t.ownText(), null, `${failing}: no file yet`);
             broken = false;
+            t.clock.now += 60000;
             assert.deepEqual(t.store.saved(), ALL_OFF, failing);
             assert.deepEqual(JSON.parse(t.ownText()), OWN_OFF, failing);
             assert.equal(t.aiops().advisor.enabled, false, failing);
@@ -370,6 +392,57 @@ test('a fresh PC that cannot make its file: every feature answers off, nothing t
             assert.equal(again.filter((line) => line.includes('ai-settings.json')).length, 1, `${failing}: warned again after the file was made once`);
         } finally { t.done(); }
     }
+});
+
+test('a new PC with neither file and a folder that cannot be written: nothing throws, every feature is off, the page gets an answer and a save is refused', () => {
+    const t = failingSetup({ aiopsStart: { advisor: { enabled: true, model: MODEL } }, failRead: () => true, failOwn: () => true, failAiops: () => true });
+    try {
+        const lines = quietErrors(() => {
+            for (const feature of aiSettings.KEYS) assert.equal(t.store.on(feature), false, feature);
+            const status = t.store.status();
+            assert.deepEqual(status.settings, ALL_OFF);
+            assert.deepEqual(status.effective, { reportModels: false, pledgeCheck: false, translate: false, incidentAdvisor: false });
+            assert.throws(() => t.store.save({ all: true }), (error) => { assert.deepEqual(error.changed || [], []); return true; });
+        });
+        assert.equal(lines.filter((line) => line.includes('ai-settings.json')).length, 1);
+        assert.equal(t.ownText(), null);
+    } finally { t.done(); }
+});
+
+test('the incident settings that cannot be read count as an advisor that is off, and the other features keep working', () => {
+    const t = failingSetup({ own: { ...OWN_OFF, all: true, reportModels: true }, aiopsStart: { advisor: { enabled: true, model: MODEL } }, failRead: () => true });
+    try {
+        assert.equal(t.store.on('incidentAdvisor'), false);
+        assert.equal(t.store.on('reportModels'), true);
+        assert.equal(t.store.saved().incidentAdvisor, false);
+        const before = t.ownText();
+        assert.throws(() => t.store.save({ reportModels: false }), /could not be read/, 'nothing is saved over a switch nobody can see');
+        assert.equal(t.ownText(), before);
+    } finally { t.done(); }
+});
+
+test('a feature that is off, or switched off with all AI, is answered without reading the incident settings', () => {
+    const t = failingSetup({ own: { ...OWN_OFF, reportModels: true }, aiopsStart: { advisor: { enabled: true, model: MODEL } } });
+    try {
+        for (const feature of aiSettings.KEYS) assert.equal(t.store.on(feature), false, feature);
+        assert.equal(t.count.reads, 0);
+    } finally { t.done(); }
+});
+
+test('an AI settings file that cannot be opened counts as all off, says so once, and a save never writes over it', () => {
+    // a folder with the file's name: opening it fails, but not because it is missing
+    const t = failingSetup({ file: (dir) => { const at = path.join(dir, 'ai-settings.json'); fs.mkdirSync(at); return at; }, aiopsStart: { advisor: { enabled: true, model: MODEL } } });
+    try {
+        const lines = quietErrors(() => {
+            for (const feature of aiSettings.KEYS) assert.equal(t.store.on(feature), false, feature);
+            assert.equal(t.store.allOn(), false);
+            assert.equal(t.store.status().unreadable, true);
+            assert.throws(() => t.store.save({ all: true }), /could not be opened/);
+        });
+        assert.equal(lines.length, 1);
+        assert.match(lines[0], /Could not open ai-settings\.json/);
+        assert.equal(t.aiops().advisor.enabled, true, 'the incident settings are not touched');
+    } finally { t.done(); }
 });
 
 test('a save is refused while a fresh PC cannot make its file, so an advisor left on from before never starts working with all AI', () => {
@@ -398,6 +471,73 @@ test('a fresh PC whose first set up fails once and works a moment later never br
         assert.deepEqual(result.changed, [['all', true]]);
         assert.equal(t.store.on('incidentAdvisor'), false);
         assert.equal(t.store.on('reportModels'), false);
+    } finally { t.done(); }
+});
+
+test('a request that is wrong is refused before a fresh PC gets its files', () => {
+    for (const body of [{ nope: true }, { all: 'yes' }, null, [true], 'all']) {
+        const t = failingSetup({ aiopsStart: { localAi: false, advisor: { enabled: true, model: MODEL } }, failOwn: () => true, failAiops: () => true });
+        try {
+            assert.ok(t.store.save(body).error, JSON.stringify(body));
+            assert.equal(t.ownText(), null, JSON.stringify(body));
+            assert.deepEqual(t.aiops(), { localAi: false, advisor: { enabled: true, model: MODEL } }, JSON.stringify(body));
+        } finally { t.done(); }
+    }
+});
+
+test('the first set up of a PC switches an old advisor off, and that is never reported as a change the admin asked for', () => {
+    const start = { localAi: true, advisor: { enabled: true, model: MODEL } };
+    const works = failingSetup({ aiopsStart: start });
+    try {
+        assert.deepEqual(works.store.save({ all: true }).changed, [['all', true]]);
+        assert.equal(works.store.on('incidentAdvisor'), false);
+    } finally { works.done(); }
+    const fails = failingSetup({ aiopsStart: start, failOwn: () => true });
+    try {
+        assert.throws(() => fails.store.save({ all: true }), (error) => {
+            assert.equal(error.changed, undefined);
+            return true;
+        });
+        assert.equal(fails.aiops().advisor.enabled, false);
+    } finally { fails.done(); }
+});
+
+test('a save that another server replaced in the same moment is not reported as changed', () => {
+    // the kiosk server makes the missing file (everything off) right after the admin's first save
+    let armed = false;
+    const t = failingSetup({ own: OWN_OFF, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, afterOwn: (file) => { if (armed) fs.writeFileSync(file, JSON.stringify(OWN_OFF)); } });
+    try {
+        armed = true;
+        const result = t.store.save({ all: true, translate: true });
+        assert.deepEqual(result.changed, []);
+        assert.deepEqual(result.settings, ALL_OFF);
+    } finally { t.done(); }
+});
+
+test('a switch the request did not name is never reported, even when it changed in the same moment', () => {
+    let aiopsNow = null;
+    const t = failingSetup({ own: OWN_OFF, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, afterOwn: () => { aiopsNow().advisor.enabled = true; } });
+    aiopsNow = t.aiops;
+    try {
+        const result = t.store.save({ translate: true });
+        assert.deepEqual(result.changed, [['translate', true]]);
+        assert.equal(result.settings.incidentAdvisor, true, 'the answer still shows what is saved');
+    } finally { t.done(); }
+});
+
+test('a save whose files cannot be read back reports what it wrote', () => {
+    let gone = false;
+    const t = failingSetup({
+        own: OWN_OFF,
+        aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } },
+        failRead: () => gone,
+        afterOwn: (file) => { fs.unlinkSync(file); fs.mkdirSync(file); gone = true; }
+    });
+    try {
+        quietErrors(() => {
+            const result = t.store.save({ all: true, incidentAdvisor: true });
+            assert.deepEqual(result.changed, [['all', true], ['incidentAdvisor', true]]);
+        });
     } finally { t.done(); }
 });
 
@@ -432,7 +572,7 @@ test('a save that does not change the advisor never writes the incident settings
 
 // The AI Settings page script in a sandbox. The fake fetch answers the save (PUT) with put and the read again (GET)
 // with get; an Error is thrown like a lost connection.
-function pageSetup({ put, get }) {
+function pageSetup({ put, get, hold = null }) {
     const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/aiSettings.js'), 'utf8');
     const status = { textContent: '', error: false, classList: { toggle: (name, on) => { if (name === 'is-error') status.error = Boolean(on); } } };
     const calls = [];
@@ -446,11 +586,12 @@ function pageSetup({ put, get }) {
             const method = options.method || 'GET';
             calls.push(method);
             const answer = method === 'PUT' ? put : get;
+            if (method === 'GET' && hold) await hold;
             if (answer instanceof Error) throw answer;
             return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
         }
     });
-    vm.runInContext(`${source}\nthis.saveAiSetting = saveAiSetting;\nthis.state = () => ({ data: aiSettingsData, ai: adminAiState });\nthis.setData = (data) => { aiSettingsData = data; };`, page, { filename: 'aiSettings.js' });
+    vm.runInContext(`${source}\nthis.saveAiSetting = saveAiSetting;\nthis.state = () => ({ data: aiSettingsData, ai: adminAiState });\nthis.refresh = refreshAdminAiState;\nthis.load = loadAiSettingsPage;\nthis.setData = (data) => { aiSettingsData = data; };`, page, { filename: 'aiSettings.js' });
     return { page, status, calls };
 }
 const EFFECTIVE_OFF = { reportModels: false, pledgeCheck: false, translate: false, incidentAdvisor: false };
@@ -464,18 +605,18 @@ test('the AI Settings page reads the settings again when the answer of a save th
     assert.deepEqual(t.calls, ['PUT', 'GET']);
     assert.equal(t.page.state().data, now, 'the switches show what the server has saved');
     assert.deepEqual(t.page.state().ai, EFFECTIVE_OFF);
-    assert.equal(t.status.textContent, 'Saved: All AI features is on. The page checked the server again because its first answer failed.');
+    assert.equal(t.status.textContent, 'All AI features is on now. The first answer of the server failed, so the page checked again.');
     assert.equal(t.status.error, false);
 });
 
 test('after a save that failed half way the page shows what is saved now and says it was not saved', async () => {
     const now = pageAnswer({ ...ALL_OFF, incidentAdvisor: false });
-    const t = pageSetup({ put: { status: 500, body: { success: false, error: 'Only part of the change was saved.' } }, get: { status: 200, body: now } });
+    const t = pageSetup({ put: { status: 500, body: { success: false, error: 'Could not save the AI settings.' } }, get: { status: 200, body: now } });
     t.page.setData(pageAnswer({ ...ALL_OFF, all: true }));
     await t.page.saveAiSetting('incidentAdvisor', true);
     assert.deepEqual(t.calls, ['PUT', 'GET']);
     assert.equal(t.page.state().data, now);
-    assert.equal(t.status.textContent, 'Not saved: Only part of the change was saved. The switches show what is saved now.');
+    assert.equal(t.status.textContent, 'Not saved. Could not save the AI settings. The switches show what is saved now.');
     assert.equal(t.status.error, true);
 });
 
@@ -487,7 +628,7 @@ test('when the page cannot read the settings again after a failed save, it keeps
         await t.page.saveAiSetting('all', true);
         assert.deepEqual(t.calls, ['PUT', 'GET']);
         assert.equal(t.page.state().data, old, JSON.stringify(get));
-        assert.equal(t.status.textContent, 'Not saved: Failed to fetch. The page could not check what is saved now, so open this page again before changing a switch.');
+        assert.equal(t.status.textContent, 'Could not check whether this was saved. No usable answer came back from the server. Open this page again before changing a switch.');
         assert.equal(t.status.error, true);
     }
 });
@@ -502,16 +643,110 @@ test('a save that worked is shown straight from its answer, without a second rea
     assert.equal(t.status.textContent, 'Saved: All AI features is on.');
 });
 
-test('the save route writes what a half failed save changed to the audit log and answers with what is saved now', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../../backend/features/admin/routes.js'), 'utf8');
-    const start = src.indexOf("router.put('/ai-settings'");
-    assert.ok(start > 0, 'route found');
-    const route = src.slice(start, src.indexOf('\n});', start));
-    const failure = route.slice(route.indexOf('} catch (error) {'));
-    assert.match(failure, /error\.changed/);
-    assert.match(failure, /logAudit\(value \? 'AI_SETTING_ON' : 'AI_SETTING_OFF'/);
-    assert.match(failure, /status\(500\)/);
-    assert.match(failure, /aiSettings\.status\(\)/);
+test('a save the server answered, with a switch that is not what was asked, is not called saved and on', async () => {
+    const answer = { ...pageAnswer(ALL_OFF), changed: [] };
+    const t = pageSetup({ put: { status: 200, body: answer }, get: new Error('not asked') });
+    t.page.setData(pageAnswer(ALL_OFF));
+    await t.page.saveAiSetting('all', true);
+    assert.equal(t.page.state().data, answer);
+    assert.equal(t.status.textContent, 'The server saved All AI features as on, but it is off now. It may have been changed again.');
+    assert.equal(t.status.error, true);
+});
+
+test('a read asked before a save was answered never puts the old switches back, whether it answers or fails', async () => {
+    for (const late of [{ status: 200, body: pageAnswer(ALL_OFF, { ...EFFECTIVE_OFF, translate: true }) }, new TypeError('Failed to fetch')]) {
+        for (const read of ['refresh', 'load']) {
+            let release;
+            const hold = new Promise((resolve) => { release = resolve; });
+            const saved = pageAnswer({ ...ALL_OFF, all: true });
+            const t = pageSetup({ put: { status: 200, body: saved }, get: late, hold });
+            t.page.setData(pageAnswer(ALL_OFF));
+            const reading = t.page[read]();
+            await t.page.saveAiSetting('all', true);
+            release();
+            await reading;
+            assert.equal(t.page.state().data, saved, read);
+            assert.deepEqual(t.page.state().ai, EFFECTIVE_OFF, read);
+            assert.equal(t.status.textContent, 'Saved: All AI features is on.', read);
+        }
+    }
+});
+
+// the save route with a store on temp files: what it answers, and the Audit Logs rows it writes
+function putAiSettings(t, body, aiSettingsHere = t.store) {
+    const rows = [];
+    const out = { status: 200, rows };
+    const res = { status: (code) => { out.status = code; return res; }, json: (answer) => { out.body = answer; return res; } };
+    const logAudit = (action, who, type, id) => rows.push([action, who, type, id]);
+    const lines = quietErrors(() => saveRoute({ aiSettings: aiSettingsHere, logAudit })({ body, session: { user: { username: 'tester' } } }, res));
+    return { ...out, lines };
+}
+
+test('the save route answers a full save with the switches and writes one audit row per switch that changed', () => {
+    const t = failingSetup({ own: OWN_OFF, aiopsStart: { localAi: true, advisor: { enabled: true, model: MODEL } } });
+    try {
+        const out = putAiSettings(t, { all: true, translate: true, reportModels: false, incidentAdvisor: false });
+        assert.equal(out.status, 200);
+        assert.equal(out.body.success, true);
+        assert.deepEqual(out.body.changed, ['all', 'translate', 'incidentAdvisor']);
+        assert.deepEqual(out.body.settings, { ...ALL_OFF, all: true, translate: true });
+        assert.deepEqual(out.body.effective, { ...EFFECTIVE_OFF, translate: true });
+        assert.deepEqual(out.rows, [
+            ['AI_SETTING_ON', 'tester', 'ai_settings:all', null],
+            ['AI_SETTING_ON', 'tester', 'ai_settings:translate', null],
+            ['AI_SETTING_OFF', 'tester', 'ai_settings:incidentAdvisor', null]
+        ]);
+    } finally { t.done(); }
+});
+
+test('the save route answers a half save with an error and the saved switches, and writes a row for what did change', () => {
+    const t = failingSetup({ own: { ...OWN_OFF, all: true, reportModels: true }, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, failAiops: () => true });
+    try {
+        const out = putAiSettings(t, { all: false, incidentAdvisor: true });
+        assert.equal(out.status, 500);
+        assert.equal(out.body.success, false);
+        assert.equal(out.body.error, 'Only part of the change was saved.');
+        assert.deepEqual(out.body.changed, ['all']);
+        assert.deepEqual(out.body.settings, { ...ALL_OFF, reportModels: true });
+        assert.deepEqual(out.rows, [['AI_SETTING_OFF', 'tester', 'ai_settings:all', null]]);
+        assert.equal(out.lines.length, 1, 'the server log says why');
+    } finally { t.done(); }
+});
+
+test('the save route writes no audit row when nothing was saved, and no row for a request it refuses', () => {
+    const t = failingSetup({ own: OWN_OFF, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, failOwn: () => true });
+    try {
+        const failed = putAiSettings(t, { translate: true });
+        assert.equal(failed.status, 500);
+        assert.equal(failed.body.error, 'Could not save the AI settings.');
+        assert.deepEqual(failed.body.changed, []);
+        assert.deepEqual(failed.body.settings, ALL_OFF);
+        assert.deepEqual(failed.rows, []);
+        const refused = putAiSettings(t, { faceCheck: false });
+        assert.equal(refused.status, 400);
+        assert.equal(refused.body.field, 'faceCheck');
+        assert.deepEqual(refused.rows, []);
+    } finally { t.done(); }
+});
+
+test('a first save that fails after the old advisor went off is not called a part of the change', () => {
+    const t = failingSetup({ aiopsStart: { localAi: true, advisor: { enabled: true, model: MODEL } }, failOwn: () => true });
+    try {
+        const out = putAiSettings(t, { all: true });
+        assert.equal(out.status, 500);
+        assert.equal(out.body.error, 'Could not save the AI settings.');
+        assert.deepEqual(out.body.changed, []);
+        assert.deepEqual(out.rows, []);
+        assert.deepEqual(out.body.settings, ALL_OFF);
+    } finally { t.done(); }
+});
+
+test('an error after the save worked is never answered as a save that failed', () => {
+    const t = failingSetup({ own: OWN_OFF, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } } });
+    try {
+        assert.throws(() => putAiSettings(t, { all: true }, { ...t.store, status: () => { throw new Error('status broke (test)'); } }), /status broke/);
+        assert.equal(t.store.allOn(), true, 'the switch is saved, so the page has to read it again');
+    } finally { t.done(); }
 });
 
 // <Jun Kai end>
