@@ -619,7 +619,7 @@ test('the database answering again is only mailed while the database really answ
     assert.equal(k.w.sent.length, 1, 'mailed once, at the first check the database answers');
     assert.match(k.w.sent[0].subject, /^Fixed: Database answering again/);
 
-    // a newer outage that ended is mailed instead of the one that waited, and switching the emails off drops it
+    // one that waited goes out before a newer one, and switching the emails off drops what waits
     const conf = {};
     const n = kiosk({ conf });
     await n.run(1);
@@ -628,7 +628,7 @@ test('the database answering again is only mailed while the database really answ
     n.w.dbError = null;
     assert.equal(await n.mail.outageBack({ since: START + 20 * MINUTE, until: START + 25 * MINUTE, endKnown: true }), true);
     await n.mail.sweep();
-    assert.equal(n.w.sent.length, 1);
+    assert.deepEqual(n.w.sent.map((m) => m.text.match(/not answering from .*? to .*?,.*?(?= \(Sing)/)[0]), ['not answering from 23 Dec 2026, 9:00 am to 23 Dec 2026, 9:05 am', 'not answering from 23 Dec 2026, 9:20 am to 23 Dec 2026, 9:25 am']);
     n.w.dbError = refused;
     await n.mail.outageBack({ since: START + 40 * MINUTE, until: START + 45 * MINUTE, endKnown: true });
     n.w.dbError = null;
@@ -636,7 +636,7 @@ test('the database answering again is only mailed while the database really answ
     await n.mail.sweep();
     conf.faultEmails = true;
     await n.mail.sweep();
-    assert.equal(n.w.sent.length, 1);
+    assert.equal(n.w.sent.length, 2);
 
     // an answer that is an error is still an answer: the saved address list is used
     const e = kiosk();

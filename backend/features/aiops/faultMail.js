@@ -9,7 +9,8 @@
 // it starts off.
 //
 // An email that cannot go out (the mail account is not set up or the send fails) waits and is tried again at the next
-// check, marked "sent late". What was sent is kept in data/fault-mail.json, so a restart never sends the same email twice.
+// check, marked "sent late"; one about a fault or an outage that is over is dropped after a day. What was sent and what
+// waits is kept in data/fault-mail.json, so a restart never sends the same email twice and never forgets one.
 // The admin addresses are kept in data/fault-mail-recipients.json, so the "database not answering" email can still go out
 // while the database is down.
 //
@@ -31,6 +32,7 @@ const FOUND_GAP_MS = 60 * MINUTE; // one "found" email per fault per hour: a fau
 const LATE_MS = 5 * MINUTE; // an email sent this long after it was due says "sent late"
 const DROP_AFTER_MS = 24 * 60 * MINUTE; // a held email older than a day is dropped instead of sent
 const MAX_EPISODES = 200;
+const MAX_BACKS = 5; // the outages whose "answering again" email waits (outage.js keeps as many)
 
 const escapeHtml = (value) => String(value === undefined || value === null ? '' : value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -57,6 +59,13 @@ function spanText(from, to) {
     const minutes = Math.floor(ms(to) / MINUTE) - Math.floor(ms(from) / MINUTE);
     if (!(minutes >= 0)) return '';
     return minutes === 0 ? 'less than a minute' : minutesText(minutes * MINUTE);
+}
+
+// the outages in the state file whose "answering again" email has not gone out yet, oldest first
+function cleanBacks(saved) {
+    const time = (value) => typeof value === 'number' && Number.isFinite(value);
+    return (Array.isArray(saved) ? saved : []).filter((back) => back && time(back.since) && time(back.until) && time(back.dueAt))
+        .map((back) => ({ since: back.since, until: back.until, endKnown: back.endKnown === true, down: back.down === true, dueAt: back.dueAt })).slice(-MAX_BACKS);
 }
 
 // a real fault: the kiosk server down, or a visitor path step failing at Very high. The database outage has its own
@@ -238,7 +247,6 @@ function createFaultMail(overrides = {}) {
     };
     let state = null;
     let running = null;
-    let backWaiting = null; // an outage whose "answering again" email waits, because the database did not answer when it was due
     const on = () => (d.settings() || {}).faultEmails === true;
 
     function load() {
@@ -246,8 +254,8 @@ function createFaultMail(overrides = {}) {
         const saved = readJson(d.stateFile(), null);
         // no file or an unreadable one: the faults open now are only recorded, never mailed (no burst of old faults)
         state = saved && typeof saved === 'object' && saved.version === 1
-            ? { version: 1, primed: saved.primed === true, episodes: saved.episodes || {}, lastFound: saved.lastFound || {}, outage: saved.outage || null }
-            : { version: 1, primed: false, episodes: {}, lastFound: {}, outage: null };
+            ? { version: 1, primed: saved.primed === true, episodes: saved.episodes || {}, lastFound: saved.lastFound || {}, outage: saved.outage || null, backs: cleanBacks(saved.backs) }
+            : { version: 1, primed: false, episodes: {}, lastFound: {}, outage: null, backs: [] };
         return state;
     }
 
@@ -324,14 +332,14 @@ function createFaultMail(overrides = {}) {
         const nowMs = d.now().getTime();
         if (!on()) {
             // switched off: nothing waits, and switching on again starts by recording what is open
-            backWaiting = null;
-            if (state.primed || Object.keys(state.episodes).length) {
-                state = { version: 1, primed: false, episodes: {}, lastFound: {}, outage: null };
+            if (state.primed || Object.keys(state.episodes).length || state.backs.length) {
+                state = { version: 1, primed: false, episodes: {}, lastFound: {}, outage: null, backs: [] };
                 save();
             }
             return { sent: 0 };
         }
-        if (backWaiting) await outageBack(backWaiting);
+        // it can wait for a day, so a failure here never holds the other fault emails
+        await sendBacks().catch((error) => console.warn(`[fault emails] ${error.message}`));
         const store = d.store;
         const openRows = await store.listOpen();
         const open = openRows.filter(isFault);
@@ -457,29 +465,65 @@ function createFaultMail(overrides = {}) {
         return ok;
     }
 
-    // the database answered again and its outage incident was written: "back", once per outage (also when the down
-    // email could not go out, so nobody is left thinking it is still down)
+    // The database answered again (engine.js asks for this only after a query got an answer): one "answering again" email
+    // for each outage, also when the first email could not go out, so nobody is left thinking it is still down. It waits
+    // like the other fault emails, in the state file. True when this outage's email went out now.
     async function outageBack(record) {
         if (!on() || !record || !record.since) return false;
         load();
-        if (state.outage && state.outage.since === record.since && state.outage.back) return false;
+        const known = state.outage && state.outage.since === record.since ? state.outage : null;
+        if (known && known.back) return false;
+        if (!state.backs.some((back) => back.since === record.since)) {
+            state.backs.push({ since: record.since, until: record.until, endKnown: record.endKnown !== false, down: !!(known && known.down), dueAt: d.now().getTime() });
+            state.backs = state.backs.slice(-MAX_BACKS);
+            save();
+        }
+        return (await sendBacks()).includes(record.since);
+    }
+
+    // one run at a time, so the check that asks for an email and the sweep after it never send the same one twice
+    let sending = Promise.resolve();
+    function sendBacks() {
+        const run = sending.then(sendBacksOnce);
+        sending = run.catch(() => []);
+        return run;
+    }
+
+    async function sendBacksOnce() {
+        const sent = [];
+        if (!state.backs.length) return sent;
         // the address list is read from the database, so this query shows whether it really answers now
         const list = await addresses(true);
-        backWaiting = list ? null : record;
-        if (!list) return false;
-        // the end is not known when the PC slept or the server was off: until is then the last check that failed
-        const when = record.endKnown === false
-            ? `The first check that failed was at ${sgtTime(record.since)} and the last one at ${sgtTime(record.until)} (Singapore time). When it came back after that is not known.`
-            : `It was not answering from ${sgtTime(record.since)} to ${sgtTime(record.until)} (Singapore time), ${minutesText(record.until - record.since)}.`;
-        const lines = [
+        if (!list) return sent;
+        for (const back of state.backs.slice()) {
+            if (!on()) return sent;
+            const nowMs = d.now().getTime();
+            const dropped = nowMs - back.dueAt > DROP_AFTER_MS;
+            const late = lateWord(back.dueAt, nowMs);
+            if (!dropped && !await deliver('database-back', `Fixed: Database answering again${back.down ? '' : ` (it was down from ${sgtTime(back.since)})`}${late}`, backLines(back), list)) continue;
+            state.backs = state.backs.filter((other) => other.since !== back.since);
+            // a newer outage keeps its own record, or its first email would go out again
+            if (!state.outage || state.outage.since === back.since || state.outage.back) state.outage = { since: back.since, down: back.down, back: true };
+            save();
+            if (!dropped) sent.push(back.since);
+        }
+        return sent;
+    }
+
+    function backLines(back) {
+        const from = sgtTime(back.since);
+        // not known when the PC slept or the server was off (until is then the last check that failed)
+        const when = !(back.until >= back.since)
+            ? `The first check that failed was at ${from} (Singapore time). The PC's clock went back after that, so how long it was not answering is not known.`
+            : !back.endKnown
+                ? `The first check that failed was at ${from} and the last one at ${sgtTime(back.until)} (Singapore time). When it came back after that is not known.`
+                : `It was not answering from ${from} to ${sgtTime(back.until)} (Singapore time), ${minutesText(back.until - back.since)}.`;
+        return [
             'The database is answering again.',
             when,
             'The app has no fix that starts the database, so it cannot say what brought it back. It does not know whether somebody did something on the PC.',
             'If the app could save the outage, it is on the Maintenance page as an incident.'
         ];
-        const ok = !!await deliver('database-back', `Fixed: Database answering again${state.outage && state.outage.since === record.since && state.outage.down ? '' : ' (it was down from ' + sgtTime(record.since) + ')'}`, lines, list);
-        if (ok) { state.outage = { since: record.since, down: !!(state.outage && state.outage.down), back: true }; save(); }
-        return ok;
     }
 
     return { sweep, outageDown, outageBack };
