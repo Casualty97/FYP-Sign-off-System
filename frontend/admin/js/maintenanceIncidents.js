@@ -1197,6 +1197,16 @@ function miSrvSaved(e, ev) {
     const unread = miSrvUnread(e), empty = miSrvEmpty(e);
     if (e.readingsAvailable === false) notes.push(empty.charAt(0).toUpperCase() + empty.slice(1) + ', so it shows nothing about these minutes.');
     else if (unread) notes.push('The readings of ' + unread + ' could not be read when the copy was made, so readings that this copy does not hold may still have been on disk.');
+    // a server's lines that end before the minutes judged end: the copy does not cover that end. The missing readings
+    // there may also come from a PC clock that was wrong when the copy was made, so nothing more is said about them
+    const to = miMs(e.diagnosis && e.diagnosis.to);
+    for (const s of Object.keys(MI_SRV_NAME)) {
+        const end = e.readingsEnd && e.readingsState && e.readingsState[s] === 'read' ? miMs(e.readingsEnd[s]) : null;
+        if (end !== null && to !== null && end < to) {
+            notes.push('The last reading of ' + MI_SRV_NAME[s] + ' in this copy is from ' + miClock(e.readingsEnd[s]) + ', before these minutes end at ' + miClock(e.diagnosis.to) +
+                ', so this copy does not show what ' + MI_SRV_NAME[s] + ' did after that.');
+        }
+    }
     if (Number.isFinite(Number(ev.rulesNow)) && Number.isFinite(Number(e.rulesVersion)) && Number(e.rulesVersion) !== Number(ev.rulesNow)) notes.push('The rules it was judged by have changed since then.');
     return notes;
 }

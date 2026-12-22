@@ -18,6 +18,7 @@
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
+const { performance } = require('perf_hooks');
 const { isTest } = require('../aiops/fixes');
 const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const readingFiles = require('../aiops/serverReadings');
@@ -30,6 +31,8 @@ const FIRST_SWEEP_MS = 20 * 1000;
 // a sweep that takes longer than this is given up, so one call that never answers (the database has no time limit of
 // its own) cannot stop every later sweep
 const SWEEP_LIMIT_MS = 60 * 1000;
+// the PC's clock moved this much more or less than the steady clock between two sweeps: the clock was changed
+const CLOCK_JUMP_MS = 5 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // one copy is about 15 to 30 KB (27 reading lines from each server), so 1000 copies stay under 25 MB in normal use.
 // The limits are chosen sizes: enough for about a year of incidents, small next to the PC's disk
@@ -68,10 +71,11 @@ const LIMITS = { maxFiles: MAX_FILES, maxBytes: MAX_BYTES, maxAgeDays: MAX_AGE_D
 // finals: the episodes known to have a final copy, so a sweep does not read their files again. settled: incident id ->
 // { mark, times }, the row as it was when every episode of it was done and in how many sweeps, so an unchanged closed
 // incident costs no database read. running: the number of the sweep that holds the slot, 0 when none does. slot: the
-// last number given out, never set back. work: the sweep that was started last, for the tests
+// last number given out, never set back. work: the sweep that was started last, for the tests. clock: { wall, steady }
+// when the last sweep started, to see a change of the PC's clock between two sweeps
 const state = {
     timer: null, first: null, running: 0, slot: 0, work: null, finals: new Set(), settled: new Map(), told: new Set(), lastError: null, lastSweep: null,
-    tempSeq: 0
+    tempSeq: 0, clock: null
 };
 
 // thrown inside a sweep that was given up: it stops there, so an answer that comes late changes nothing
@@ -88,6 +92,11 @@ const idOf = (value) => (typeof value === 'string' && /^[1-9]\d{0,14}$/.test(val
 const subjectOf = (incident) => (incident.subject === null || incident.subject === undefined ? null : String(incident.subject));
 // readings that could not be read count as no lines: they never replace saved lines, and saved "no lines" never hide them
 const countOf = (lines) => (Array.isArray(lines) ? lines.length : 0);
+// the time of the newest line, or null when there is none
+const lastAtOf = (lines) => {
+    const last = (Array.isArray(lines) ? lines : []).reduce((most, line) => Math.max(most, Date.parse(line && line.at) || -Infinity), -Infinity);
+    return Number.isFinite(last) ? iso(last) : null;
+};
 const keyOf = (id, startMs) => `${id}-${startMs}`;
 
 // the path of a file of this folder, or null when the name would lead out of the folder
@@ -153,6 +162,8 @@ function valid(record, id, startMs) {
         && Number.isFinite(Date.parse(record.capturedAt)) && (record.state !== 'final' || Number.isFinite(Date.parse(record.finalisedAt)))
         && typeof record.rulesVersion === 'number' && typeof record.readingsAvailable === 'boolean'
         && !!record.readingsState && SERVERS.every((server) => READING_STATES.includes(record.readingsState[server]))
+        && !!record.readingsEnd && SERVERS.every((server) => record.readingsEnd[server] === null
+            || (typeof record.readingsEnd[server] === 'string' && Number.isFinite(Date.parse(record.readingsEnd[server]))))
         && !!d && d.used === true && Array.isArray(d.causes) && Date.parse(d.started) === startMs;
 }
 
@@ -396,6 +407,10 @@ async function capture(ctx, incident, id, episode) {
         else readingsState[server] = same && old.record.readingsState[server] === 'unreadable' ? 'unreadable' : 'none';
     }
     const unreadable = SERVERS.some((server) => readingsState[server] === 'unreadable');
+    // when a server's lines end before the minutes judged end, the page says that the copy does not cover that end: a
+    // hole there may come from a PC clock that was wrong when the copy was made. Kept apart from the lines, which a
+    // copy that is too large leaves out
+    const readingsEnd = Object.fromEntries(SERVERS.map((server) => [server, lastAtOf(lines[server])]));
     // the range goes along: when the PC's clock moved further than the files were read, the diagnosis says so and
     // takes nothing as complete
     const result = diagnosis.diagnose(incident, lines, now, episode.at, read);
@@ -411,7 +426,7 @@ async function capture(ctx, incident, id, episode) {
         openedAt: iso(timeOf(incident.opened_at)), episodeStart: result.started, window: range,
         state: final ? 'final' : 'partial', capturedAt: iso(now), finalisedAt: final ? iso(now) : null,
         // false: the copy holds no line from either server. readingsState says for each server why
-        readingsAvailable: SERVERS.some((server) => countOf(lines[server]) > 0), readingsState,
+        readingsAvailable: SERVERS.some((server) => countOf(lines[server]) > 0), readingsState, readingsEnd,
         readings: lines, diagnosis: result
     };
     let written = record;
@@ -512,8 +527,24 @@ async function sweepOnce({ store, dir, readingsDir, now, limits, slot }) {
 // A sweep that is not done after limitMs is given up ({ ok: false, givenUp: true }) and the next one may run. What the
 // old sweep still gets back after that changes nothing: it checks own() before each thing it would write, close,
 // remove, remember or say. Only a file call that was already handed to the disk still finishes.
-async function sweep({ store, dir = DIR, readingsDir, now = Date.now(), limits, limitMs = SWEEP_LIMIT_MS } = {}) {
+// now and steady are read here when the caller gives no now. steady is a clock that a change of the PC's clock does
+// not move (performance.now()). A caller that gives now without steady skips the clock check.
+async function sweep({ store, dir = DIR, readingsDir, now, steady, limits, limitMs = SWEEP_LIMIT_MS } = {}) {
     if (state.running) return null;
+    const fromClock = now === undefined;
+    const wall = fromClock ? Date.now() : now;
+    const mono = fromClock ? performance.now() : steady;
+    const last = state.clock;
+    state.clock = Number.isFinite(mono) ? { wall, steady: mono } : null;
+    // The PC's clock was changed since the last sweep, so the time this sweep would work with may be far from the time
+    // of the copies: it could remove copies by age, close a copy too early or save a hole in the readings that is not
+    // there. It changes nothing, and the next sweep works from the new time. A clock that stays wrong is taken as the
+    // time from then on, and a change while the admin server was off cannot be seen this way.
+    const moved = last && state.clock ? (wall - last.wall) - (mono - last.steady) : 0;
+    if (Math.abs(moved) > CLOCK_JUMP_MS) {
+        quiet('the PC clock was changed since the last sweep', new Error(`by ${Math.round(moved / 1000)} s, so this sweep changed nothing`));
+        return { ok: false, clockJumped: true };
+    }
     state.slot += 1;
     const slot = state.slot;
     state.running = slot;
@@ -523,7 +554,7 @@ async function sweep({ store, dir = DIR, readingsDir, now = Date.now(), limits, 
         timer.unref();
     });
     // a failure is kept as a value, so a sweep that fails after it was given up leaves no error nobody handles
-    state.work = sweepOnce({ store, dir, readingsDir, now, limits: { ...LIMITS, ...limits }, slot }).then((out) => ({ out }), (err) => ({ err }));
+    state.work = sweepOnce({ store, dir, readingsDir, now: wall, limits: { ...LIMITS, ...limits }, slot }).then((out) => ({ out }), (err) => ({ err }));
     const first = await Promise.race([state.work, late]);
     clearTimeout(timer);
     // the slot is only freed by the sweep that still holds it (reset() may have freed it already)
@@ -570,7 +601,8 @@ async function forIncident(incident, dir = DIR) {
             const r = got.record;
             episodes.push({
                 episodeStart: iso(startMs), state: r.state, capturedAt: r.capturedAt, finalisedAt: r.finalisedAt, rulesVersion: r.rulesVersion,
-                readingsAvailable: r.readingsAvailable, readingsState: statesOf(r), linesLeftOut: r.linesLeftOut === true, diagnosis: r.diagnosis
+                readingsAvailable: r.readingsAvailable, readingsState: statesOf(r), readingsEnd: Object.fromEntries(SERVERS.map((server) => [server, r.readingsEnd[server]])),
+                linesLeftOut: r.linesLeftOut === true, diagnosis: r.diagnosis
             });
         }
         episodes.sort((a, b) => Date.parse(a.episodeStart) - Date.parse(b.episodeStart));
@@ -684,6 +716,7 @@ function reset() {
     state.told.clear();
     state.lastError = null;
     state.lastSweep = null;
+    state.clock = null;
 }
 
 module.exports = {

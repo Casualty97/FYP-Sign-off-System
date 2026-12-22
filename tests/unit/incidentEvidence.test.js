@@ -137,6 +137,8 @@ test('a copy is partial while the range it reads is not over, and final one read
         // the range that was read, which is wider than the minutes the diagnosis judges
         openedAt: OPENED, episodeStart: OPENED, window: { from: iso(READ[0]), to: iso(READ[1]) },
         state: 'final', capturedAt: iso(OVER), finalisedAt: iso(OVER), readingsAvailable: true, readingsState: READ_BOTH,
+        // the time of each server's newest line in the copy
+        readingsEnd: { admin: iso(O + 180 * SEC), kiosk: iso(O + 180 * SEC) },
         // the lines exactly as they were read, and the diagnosis exactly as diagnose() gave it for that range
         readings: lines, diagnosis: JSON.parse(JSON.stringify(diagnosis.diagnose(row, lines, OVER, OPENED, READ)))
     });
@@ -1231,10 +1233,11 @@ test('the incident file gets every saved episode oldest first, without the readi
     assert.deepEqual(Object.keys(read), ['episodes', 'removed', 'removedListComplete', 'maxAgeDays', 'readingsKeptDays', 'rulesNow']);
     assert.deepEqual([read.removed, read.removedListComplete, read.maxAgeDays, read.readingsKeptDays, read.rulesNow], [[], true, 365, 3, diagnosis.RULES_VERSION]);
     assert.deepEqual(read.episodes.map((e) => [e.episodeStart, e.state]), [[OPENED, 'final'], [iso(again), 'partial']]);
-    assert.deepEqual(Object.keys(read.episodes[0]), ['episodeStart', 'state', 'capturedAt', 'finalisedAt', 'rulesVersion', 'readingsAvailable', 'readingsState', 'linesLeftOut', 'diagnosis']);
+    assert.deepEqual(Object.keys(read.episodes[0]), ['episodeStart', 'state', 'capturedAt', 'finalisedAt', 'rulesVersion', 'readingsAvailable', 'readingsState', 'readingsEnd', 'linesLeftOut', 'diagnosis']);
     assert.deepEqual(read.episodes[0], {
         episodeStart: OPENED, state: 'final', capturedAt: iso(again + 60 * SEC), finalisedAt: iso(again + 60 * SEC), rulesVersion: diagnosis.RULES_VERSION,
-        readingsAvailable: true, readingsState: READ_BOTH, linesLeftOut: false, diagnosis: w.record(id).diagnosis
+        readingsAvailable: true, readingsState: READ_BOTH, readingsEnd: { admin: iso(O + 180 * SEC), kiosk: iso(O + 180 * SEC) }, linesLeftOut: false,
+        diagnosis: w.record(id).diagnosis
     });
     assert.equal(read.episodes[1].finalisedAt, null);
     assert.equal(read.episodes[1].diagnosis.started, iso(again));
@@ -1863,5 +1866,83 @@ test('a list of removed copies far larger than a full list is not read, and read
     assert.equal((await w.sweep(O + 4 * HOUR + 2 * MIN, { maxFiles: 1 })).removed, 1);
     assert.equal(fs.statSync(path.join(w.dir, 'evicted.json')).size < 1000, true);
     assert.equal((await evidence.readEvicted(w.dir)).complete, false);
+});
+
+// a sweep at a PC clock time and a steady clock time, as start() runs it
+const at = (w, now, steady, limits) => evidence.sweep({ store: w.store, dir: w.dir, readingsDir: w.readingsDir, now, steady, limits });
+const JUMPED = { ok: false, clockJumped: true };
+
+test('a sweep after the PC clock was changed changes nothing, says so once, and the next sweep works from the new time', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await at(w, O + 60 * SEC, 0)).partials, 1);
+    const files = JSON.stringify(holds(w.dir));
+    const last = evidence._state.lastSweep;
+
+    // a year ahead: the copy is not removed by age and not noted as removed
+    assert.deepEqual(await at(w, O + 366 * DAY, 2 * MIN), JUMPED);
+    // and back to the right time: also a change, so also nothing
+    assert.deepEqual(await at(w, O + 4 * MIN, 4 * MIN), JUMPED);
+    assert.deepEqual(said, ['[incident evidence] the PC clock was changed since the last sweep: by 31622220 s, so this sweep changed nothing. The next sweep tries again.']);
+    assert.equal(JSON.stringify(holds(w.dir)), files);
+    assert.equal(evidence._state.lastSweep, last);
+    assert.equal(w.record(id).state, 'partial');
+
+    // two sweeps that agree with the steady clock: the copy is closed as usual
+    assert.deepEqual(await at(w, O + 6 * MIN, 6 * MIN), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
+    assert.deepEqual(w.names(), [`${id}-${O}.json`]);
+});
+
+test('a clock set 2 hours ahead before the copy could be closed does not close it with a hole that is not there', async (t) => {
+    const w = world(t);
+    w.both(series({ to: 60 }));
+    const id = await open(w.store);
+    assert.equal((await at(w, O + 60 * SEC, 0)).partials, 1);
+    const text = w.text(id);
+    assert.deepEqual(await at(w, O + 2 * HOUR + 3 * MIN, 2 * MIN), JUMPED);
+    assert.equal(w.text(id), text);
+    // the readings that were still on their way arrive, and the clock is put right
+    w.both(series({ from: 90, to: 180 }));
+    assert.deepEqual(await at(w, O + 4 * MIN, 4 * MIN), JUMPED);
+    assert.equal((await at(w, O + 6 * MIN, 6 * MIN)).finals, 1);
+    assert.deepEqual(w.record(id).diagnosis.readings, { admin: 25, kiosk: 25 });
+    assert.equal(JSON.stringify(w.record(id).diagnosis).includes('No readings'), false);
+});
+
+test('a change of 5 s between two sweeps is no change of the clock, and more than that is', async (t) => {
+    for (const [moved, jumped] of [[5 * SEC, false], [-5 * SEC, false], [5 * SEC + 1, true], [-5 * SEC - 1, true]]) {
+        const w = world(t);
+        await open(w.store);
+        await at(w, O + 60 * SEC, 1000);
+        const out = await at(w, O + 3 * MIN + moved, 1000 + 2 * MIN);
+        assert.equal(out.clockJumped === true, jumped, String(moved));
+    }
+});
+
+test('the clock check needs both clocks: a caller that gives no steady time, or a module that was told to forget, skips it', async (t) => {
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    assert.equal((await at(w, O + 60 * SEC, 0)).partials, 1);
+    // the time given without a steady time: nothing to compare with, before or after
+    assert.equal((await w.sweep(O + 2 * MIN)).partials, 1);
+    assert.equal((await at(w, O + 3 * MIN, 0)).partials, 1);
+    evidence.reset();
+    assert.equal((await at(w, O + 6 * MIN, 0)).finals, 1);
+    assert.equal(w.record(id).state, 'final');
+});
+
+test('without a time given, the sweep reads the PC clock and the steady clock itself', async (t) => {
+    const w = world(t);
+    await open(w.store);
+    const realNow = Date.now;
+    t.after(() => { Date.now = realNow; });
+    Date.now = () => O + 60 * SEC;
+    assert.equal((await evidence.sweep({ store: w.store, dir: w.dir, readingsDir: w.readingsDir })).partials, 1);
+    Date.now = () => O + 2 * HOUR;
+    assert.deepEqual(await evidence.sweep({ store: w.store, dir: w.dir, readingsDir: w.readingsDir }), JUMPED);
+    Date.now = realNow;
+    assert.equal(said.filter((line) => line.includes('the PC clock was changed')).length, 1);
 });
 // <Jun Kai end>

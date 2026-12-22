@@ -129,4 +129,27 @@ test('a copy that is not closed says so with the time it was last updated, and n
     assert.equal(empty.includes(`A copy that has not been closed yet was last updated on ${page.miStamp(updated)}, but no readings of that time were on disk when the copy was made, so nothing is known about these minutes.`), true, empty);
     assert.equal(empty.includes('A copy was saved'), false, empty);
 });
+
+test('a copy whose readings of a server end before its minutes end says plainly that it does not cover that end', () => {
+    const end = iso(START + MIN);
+    const line = (server) => `The last reading of ${server} in this copy is from ${page.miClock(end)}, before these minutes end at ${page.miClock(iso(START + 2 * MIN))}, so this copy does not show what ${server} did after that.`;
+    const shown = (readingsEnd, more = {}) => words(fileOf(evidenceOf({ episodes: [copyOf(23, { readingsEnd, ...more })] })));
+    const after = iso(START + 3 * MIN);
+    assert.equal(shown({ admin: end, kiosk: after }).includes(line('the admin server')), true);
+    assert.equal(shown({ admin: end, kiosk: after }).includes('the kiosk server in this copy'), false);
+    assert.equal(shown({ admin: after, kiosk: end }).includes(line('the kiosk server')), true);
+    const both = shown({ admin: end, kiosk: end });
+    assert.equal(both.includes(line('the admin server')) && both.includes(line('the kiosk server')), true, both);
+    // a last reading at or after the end, none at all, or a copy saved before the field was kept: nothing is said
+    for (const readingsEnd of [{ admin: iso(START + 2 * MIN), kiosk: after }, { admin: null, kiosk: null }, undefined]) {
+        assert.equal(shown(readingsEnd).includes('The last reading'), false, JSON.stringify(readingsEnd));
+    }
+    // a server whose readings could not be read is said that way, not by its last reading
+    assert.equal(shown({ admin: end, kiosk: after }, { readingsState: { admin: UNREAD, kiosk: 'read' } }).includes('The last reading'), false);
+
+    // the same under "Other times it opened"
+    const earlier = copyOf(23, { episodeStart: iso(START - DAY), readingsEnd: { admin: iso(START - DAY + MIN), kiosk: iso(START - DAY + 3 * MIN) }, diagnosis: diagnosisOf(23, { started: iso(START - DAY), to: iso(START - DAY + 2 * MIN) }) });
+    const other = words(fileOf(evidenceOf({ episodes: [earlier] }), diagnosisOf(0, { reopened: true })));
+    assert.equal(other.includes(`The last reading of the admin server in this copy is from ${page.miClock(iso(START - DAY + MIN))}`), true, other);
+});
 // <Jun Kai end>
