@@ -90,6 +90,7 @@ Whose photo a sign off may name (backend/features/feedback/photoOwner.js):
 - School-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal (409).
 - GET /api/feedback/test-db never answers (db.get without params, 1510).
 - Fixed 23 Dec 2026: two open routes that no page used are removed. /email-status made the kiosk log in at the mail provider on every call, and /languages/languages.json served a file that does not exist. /save-photo and /save-processed-photo no longer answer with the folder of the saved file on the server.
+- Fixed 23 Dec 2026: both servers read at most 1 MB of JSON for a request, and 50 MB only for the routes that get pictures as text (save-photo, save-processed-photo, lost-found and the tree pictures of the admin page). A page that starts sending pictures inside its JSON needs its route in the list of backend/core/bodyLimit.js. A body that cannot be read is answered with a short JSON text; before, the answer was a page that showed folders of the server.
 - Fixed 26 Nov 2026: POST /send-email, /test-email and /feedback/:id/retry-email need an admin sign-in, a photo name with a folder part is ignored, and an empty photo name no longer marks every row as sent. Still no caller in the pages.
 - Visitors are told the email is on its way before the transporter is known to work; failures leave no trace and retry-email has no UI (706-712).
 - Retention is hard-coded to long-term on both ends (634; LONG_TERM_RETENTION) so temporaryRetentionDays never applies; stale privacy texts.
