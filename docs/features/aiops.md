@@ -491,3 +491,22 @@ Limits and known gaps:
 - Old "neutral" answers that were cached from failed calls before this change are still in the analysis cache. They cannot be told apart from real neutral answers, so they were left as they are.
 - The separate Xenova sentiment page (/feedback-sentiment-analysis) already stopped with an error when the model failed, so it was not changed, and it still has no time limit.
 - Translate to English (the previous team's code, not changed here) still has no time limit on its call to Google.
+
+## A failed AI settings save never leaves a feature on that was not switched on, 23 Dec 2026
+
+Saving the AI settings can write two files: backend/data/ai-settings.json (the switch for all AI features and the three features kept there) and the advisor switch in aiops-settings.json. Before this change the AI settings file was always written first. A request that switched "All AI features" on and the incident advisor off together, and whose second write failed, left the advisor working. The answer said "Could not save the AI settings.", and Audit Logs had no row for the switch that did change. The AI Settings page sends one switch per save, so the page itself never sent such a request, but the API accepted it. A PC whose AI settings file was missing and could not be made also threw an error each time the server checked whether a feature may use AI, instead of answering off. And when the answer of a save was lost on the way back, the page said "Not saved" while the server had saved the switch.
+
+How it works now (backend/features/aiSettings/store.js, the PUT /api/admin/ai-settings route in backend/features/admin/routes.js, frontend/admin/js/aiSettings.js):
+
+- When a save switches "All AI features" on, the advisor switch is written first and the AI settings file last. Every other save writes the AI settings file first. So after a failed write, and in the moment between the two writes, a feature only works if it worked before the save or the save switches it on.
+- A save that does not change the advisor switch still never writes aiops-settings.json, as before.
+- When a write fails, the server answers with an error and the switches as they are saved now: "Could not save the AI settings." when nothing was saved, or "Only part of the change was saved." when one of the two files was written. Each change that did land gets its Audit Logs row, the same as in a full save.
+- After an error, the page reads the settings from the server again and shows what is saved. When the switch did save after all (for example the answer was lost on the way back), it says "Saved: ... The page checked the server again because its first answer failed." When that read fails too, the page says it could not check what is saved, and asks to open the page again before changing a switch.
+- A missing AI settings file that cannot be made counts as every feature off. The server logs it once, the store tries again on the next read, and no switch is saved until the file can be made. The warning comes back if the file goes missing again later.
+
+tests/unit/aiSettings.test.js runs every save of one, two or three switches from every starting state, with each of the two writes failing in turn (416 saves). Each run checks that no feature works afterwards unless it worked before or the save switched it on, and that the error names exactly what was saved. Other tests cover the write order, the route's code for a half save (the test reads the code, it does not run the route), a new PC whose file cannot be made, the warning, a save that leaves the advisor alone while the incident settings file cannot be written, and the page's read again after an error (run in a small fake page).
+
+Limits and known gaps:
+
+- On a new PC the kiosk server (through the pledge check) and the admin server can both make the missing AI settings file in the same first seconds. The kiosk server's copy, with everything off, can then replace an admin's first save. The result is off, never on, and the code before this change had the same race.
+- The page was checked in a real browser only on a test copy with the test database: a lost answer, a save that never reached the server, and a save and a read that both failed. Failed disk writes were only made in the unit tests, with a write that fails on purpose.
