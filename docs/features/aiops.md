@@ -178,14 +178,28 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   verified or not-verified, only for the latest run), which the Maintenance page shows on the fix card, the band and
   the timeline. The tablets are not part of it: they use the admin server, which the visitor path check watches.
 - `playbooks.js`: the steps for each kind of incident, written once (Task Manager with Ctrl + Shift + Esc, Services and
-  MySQL84, Disk Cleanup, the Visitor Data Archive page, `logs\app-events-kiosk.jsonl`); `allowedFor` lets each detector
-  show only help that fits it, so the advisor picks the help but never writes the steps.
+  the MySQL service that `health/mysqlService.js` found on this PC, Disk Cleanup, the Visitor Data Archive page,
+  `logs\app-events-kiosk.jsonl`); `allowedFor` lets each detector show only help that fits it, so the advisor picks
+  the help but never writes the steps. No step tells staff to end a programme: one they do not recognise stays, one
+  they know is not needed (a game, a video) is closed the normal way, and anything else goes to IT. Restarting MySQL
+  stays a step done by hand at a quiet time.
+- `health/mysqlService.js`: the MySQL Windows service name, read only (the services whose program path has mysqld in
+  it). It prefers `RPXKioskMySQL` (an installed kiosk), names one service when exactly one is found, and asks staff to
+  check with IT when none or several are found. Off Windows, or before the first lookup has answered, the text says
+  `RPXKioskMySQL` (installed kiosk) or `MySQL84` (development PC). Only the two kiosk servers run the lookup, in the
+  background, so the help and the System Health check never wait for it.
 - `processes.js` (`GET /processes?by=cpu|memory`): the busiest programmes, one PowerShell read kept 15 s (ps on Linux);
-  Node.js, MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own
-  PowerShell are never listed. Asked only when an incident is chosen or on Check again, never on the refresh.
+  MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own PowerShell are
+  never listed. A Node.js process is listed as `Node.js (the kiosk)` (keep, `kiosk: true`) only when its process id
+  and start time (within 3 s) match a kiosk server in the server readings of the last 90 s, or when it is the Node.js
+  process that started one of them. Another Node.js process is `Node.js (not identified as the kiosk)`, and when no
+  recent readings can be read it is plain `Node.js`, with no claim either way.
+  Asked only when an incident is chosen or on Check again, never on the refresh.
   When a CPU or memory incident of the spike, unusual for the hour or creeping detector opens or reopens, the engine
   also reads this list once (`keepOnOpen`, passed to the incident engine as `onOpen`) and saves the top three as a
-  `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep? }] }`. The busy
+  `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep?, kiosk? }] }`. A
+  list saved before the process id check has `keep: 'the kiosk'` on plain `Node.js` and no `kiosk` field, so the
+  page shows that entry as one that may include the kiosk, without "leave it running". The busy
   programme may be closed by the time an admin opens the incident, so the list from the moment it was found is kept.
   Only names and amounts are saved, never command lines. The check does not wait for the reading, and a failed reading
   or save is only logged. Disk, GPU and every other incident save nothing. Tests: tests/unit/aiopsProcesses.test.js

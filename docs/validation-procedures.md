@@ -1796,9 +1796,11 @@ Installer:
 - The offline package has its own Node.js but no npm. Every instruction that starts with `npm run` cannot be
   followed on an installed kiosk. That includes the message the kiosk prints when a key rotation did not finish
   (step C of check 1 gives the command that works there).
-- "System Health" tells the admin to check that the service `MySQL84` is running when the database does not answer
-  (`backend/features/health/checks.js`). An installed kiosk has no service of that name. Its service is
-  `RPXKioskMySQL`.
+- When the database does not answer, "System Health" names the MySQL service that a read only lookup found on this PC
+  (`backend/features/health/mysqlService.js`, used by `backend/features/health/checks.js`). It prefers
+  `RPXKioskMySQL`, the service of an installed kiosk. Until the first lookup has answered, or when the lookup fails,
+  the hint names both `RPXKioskMySQL` (installed kiosk) and `MySQL84` (development PC). The lookup has only been run
+  on a development PC, where it found `MySQL84`. It has not been run on an installed kiosk yet.
 - `install.cmd -Check` of the package does not show the value of `KIOSK_AUTOMATION`. Only
   `scripts\install\setup.js check` does.
 - `database/migrate.js` and `tests/ci-db-setup.js` fall back to the kiosk's own database name when `DB_NAME` is not
