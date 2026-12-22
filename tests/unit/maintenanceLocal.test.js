@@ -146,6 +146,14 @@ test('a figure the reading does not hold stays null and never turns into 0', asy
     writeDay(bare, 'kiosk', T, [line(T - 10 * SEC, { queued: null })]);
     for (const server of (await view(bare).build()).live.servers) assert.deepEqual([server.state, server.cpu, server.poolWaits], ['read', 12, null], server.key);
     assert.equal(localView.serverView('admin', [JSON.parse(line(T - 10 * SEC, { queued: 'none' }))], T).poolWaits, null);
+    // pools that are not a list, counts that are not a set of counts and a count below 0 give no count, never 0
+    const read = (more) => localView.serverView('admin', [JSON.parse(line(T - 10 * SEC, more))], T);
+    assert.equal(read({ watched: 'main', queued: { main: 2 } }).poolWaits, null, 'the watched pools are not a list');
+    const unnamed = read({ watched: undefined, queued: { main: 2 } });
+    assert.deepEqual([unnamed.state, unnamed.cpu, unnamed.poolWaits], ['read', 12, null], 'the reading names no pools');
+    for (const queued of [5, true]) assert.equal(read({ queued }).poolWaits, null, `${queued} is not a set of counts`);
+    for (const queued of [{ main: -1 }, { main: -1, maintenance: 1 }]) assert.equal(read({ queued, watched: ['main', 'maintenance'] }).poolWaits, null, 'a count below 0 is not a count');
+    assert.equal(read({ queued: { main: 2, maintenance: 1 }, watched: ['main', 'maintenance'] }).poolWaits, 3);
 });
 
 test('a reading with a time after the server clock has the age 0, never a negative age', () => {
@@ -188,6 +196,22 @@ test('a part of memory that throws or is not there yet becomes null, and the ans
     assert.equal(local.database.lastAnsweredAt, new Date(T).toISOString(), 'this question was answered just now');
     assert.equal(localView.pathView(null), null);
     assert.deepEqual(localView.pathView({ state: 'ok', lastRun: { at: 'never' } }).checkedAt, null);
+    for (const odd of ['starting', 42, true]) assert.equal(localView.pathView(odd), null, `${odd} is not the status of a path check`);
+    // a kiosk server check with no result is null, so the answer always holds the key
+    for (const none of [undefined, 0, '', false]) {
+        const { live } = await view(null, { readWindow: () => ({}), kiosk: () => none }).build();
+        assert.equal(live.kiosk, null);
+        assert.ok('kiosk' in JSON.parse(JSON.stringify(live)));
+    }
+});
+
+test('a path check that has not run yet keeps its state and its note, with no time and no steps', async () => {
+    const { live } = await view(folder('first-check')).build();
+    assert.deepEqual(live.path, { state: 'unknown', note: 'The first check has not run yet', checking: false, checkedAt: null, steps: [] });
+    // a status that names no state is not known, and a run with no list of steps shows none
+    assert.deepEqual(localView.pathView({ lastRun: null }), { state: 'unknown', note: null, checking: false, checkedAt: null, steps: [] });
+    assert.deepEqual(localView.pathView({ state: 'ok', checking: 1, lastRun: { at: new Date(T).toISOString() } }),
+        { state: 'ok', note: null, checking: true, checkedAt: new Date(T).toISOString(), steps: [] });
 });
 
 // ---------------------------------------------------------------- does the database answer now
@@ -227,14 +251,25 @@ test('a database that refuses, throws or answers with an error reads as not answ
 });
 
 test('an error with no usable code gives the fixed word, not the error text', async () => {
-    const weird = [new Error('secret host 10.1.2.3'), Object.assign(new Error('x'), { code: 42 }), Object.assign(new Error('x'), { code: 'lower case words 10.1.2.3' }), null, 'a string'];
+    const weird = [new Error('secret host 10.1.2.3'), Object.assign(new Error('x'), { code: 42 }), Object.assign(new Error('x'), { code: 'lower case words 10.1.2.3' }), null, 'a string',
+        // a code that only looks like one when it is turned into text
+        Object.assign(new Error('x'), { code: ['ECONNREFUSED'] }), Object.assign(new Error('x'), { code: { toString: () => 'EHOSTDOWN', text: 'at 10.1.2.3 as kioskuser' } })];
     for (const error of weird) {
         const pool = () => ({ getConnection: (cb) => setImmediate(() => cb(error || new Error('x'))) });
         const local = await view(null, { pool, readWindow: () => ({}) }).build();
         assert.equal(local.database.reason, 'error');
+        assert.equal(JSON.stringify(local).includes('10.1.2.3'), false);
     }
     const local = await view(null, { pool: () => { throw new Error('no module at C:/secret'); }, readWindow: () => ({}) }).build();
     assert.deepEqual([local.database.answers, local.database.reason], [false, 'error']);
+    // something that is thrown and is no error at all still gives the answer
+    for (const thrown of [null, undefined]) {
+        const none = await view(null, { pool: () => { throw thrown; }, readWindow: () => ({}) }).build();
+        assert.deepEqual([none.database.answers, none.database.reason], [false, 'error']);
+        const connection = { query() { throw thrown; }, destroy() {} };
+        const late = await view(null, { pool: () => ({ getConnection: (cb) => setImmediate(() => cb(null, connection)) }), readWindow: () => ({}), waitMs: 300 }).build();
+        assert.deepEqual([late.database.answers, late.database.reason], [false, 'error']);
+    }
 });
 
 test('a database that never answers cannot hold the answer past the wait, and its connection is closed', async () => {
@@ -334,6 +369,12 @@ test('the last time the database answered comes from memory: the newest passed c
     assert.deepEqual(await seen([run(3 * MIN, 'ok')], [round(12 * MIN, 'ok')]), [new Date(T - 3 * MIN).toISOString(), 'path']);
     assert.deepEqual(await seen([run(3 * MIN, 'warn'), { at: 'never', steps: [{ key: 'db', state: 'ok' }] }, { at: new Date(T).toISOString() }], [{ at: new Date(T).toISOString() }]), [null, null],
         'a warning, a run with no readable time and a round with no results prove nothing');
+    // a run or a round that holds no database result, or no results at all, does not hide the passed check after it
+    const at4 = new Date(T - 4 * MIN).toISOString(), at6 = new Date(T - 6 * MIN).toISOString();
+    assert.deepEqual(await seen([{ at: at4, steps: [{ key: 'start', state: 'ok' }] }, run(6 * MIN, 'ok')], []), [at6, 'path']);
+    assert.deepEqual(await seen([{ at: at4 }, run(6 * MIN, 'ok')], []), [at6, 'path']);
+    assert.deepEqual(await seen([], [{ at: at4, results: [{ key: 'kiosk', status: 'ok' }] }, round(6 * MIN, 'ok')]), [at6, 'health']);
+    assert.deepEqual(await seen([], [{ at: at4 }, round(6 * MIN, 'ok')]), [at6, 'health']);
 });
 
 // ---------------------------------------------------------------- what cannot be read, and the empty slot

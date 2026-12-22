@@ -69,11 +69,13 @@ test('the route is asked only while a sign of a database fault is on the page', 
     assert.equal(ml.hint({ overview: Object.assign(fine(), { lastRun: { steps: [{ key: 'db', state: 'down' }] } }) }), true);
     assert.equal(ml.hint({ overview: Object.assign(fine(), { lastRun: { steps: [{ key: 'db', state: 'warn' }, { key: 'questions', state: 'down' }, null] } }) }), false);
     assert.equal(ml.hint({ overview: Object.assign(fine(), { lastRun: null }) }), false);
+    // a last run with no list of steps is no sign
+    for (const lastRun of [{}, { steps: 'db' }, { steps: null }]) assert.equal(ml.hint({ overview: Object.assign(fine(), { lastRun }) }), false, JSON.stringify(lastRun));
 });
 
 test('how often the route is asked: every 9 s while the database is not answering or was not asked yet, every 30 s once it answers', () => {
     assert.deepEqual([ml.ASK_EVERY_MS, ml.ASK_CALM_MS], [9000, 30000]);
-    for (const local of [null, down(), { database: { answers: null } }]) {
+    for (const local of [null, down(), { database: { answers: null } }, {}, { database: null }, { database: 'up' }]) {
         assert.equal(ml.due(local, 8999), false);
         assert.equal(ml.due(local, 9000), true);
     }
@@ -214,6 +216,10 @@ test('the path check line and the kiosk server check line say how old they are, 
     assert.equal(lines({ kiosk: { answers: null, checkedAt: null, stale: true } })[1], 'Kiosk server check: the last one has no time that can be read, which is too old to show how the kiosk server is now.');
     assert.equal(lines({ kiosk: { answers: null, checkedAt: null, stale: false } })[1], 'Kiosk server check: no result to show.');
     assert.equal(lines({ kiosk: null })[1], 'Kiosk server check: could not be read.');
+    // a result with no time that can be read is not given an age
+    for (const checkedAt of [null, undefined, 'x']) {
+        assert.equal(lines({ kiosk: { answers: true, open: true, checkedAt, stale: false } })[1], 'Kiosk server check: it answered at a time that is not known.');
+    }
 });
 
 test('every age is counted from the server clock plus the time since the answer reached the page', () => {
@@ -270,6 +276,8 @@ test('the one reader of the saved evidence tells an empty slot, a folder that co
     const full = ml.saved(folder({ total: 12, shown: [copy(), 'x', null], more: 7, unreadable: 3, evicted: { removed: 2, complete: false } }));
     assert.deepEqual([full.state, full.total, full.more, full.unreadable, full.rulesNow, full.shown.length], ['list', 12, 7, 3, '4', 1]);
     assert.deepEqual(full.evicted, { removed: 2, complete: false });
+    // an entry that is itself a list is not a copy
+    assert.equal(ml.saved(folder({ total: 2, shown: [[], copy()] })).shown.length, 1);
     assert.deepEqual(full.shown[0], { id: '41', detector: 'services', kind: 'down', subject: 'kiosk', openedAt: Date.parse(before(20 * MIN)), episodeStart: Date.parse(before(25 * MIN)), state: 'final',
         capturedAt: Date.parse(before(15 * MIN)), finalisedAt: Date.parse(before(10 * MIN)), rulesVersion: '4', readings: true, leftOut: 0, complete: true,
         causes: [{ key: 'database', verdict: 'seen' }, { key: 'disk', verdict: 'not seen' }] });
@@ -322,6 +330,10 @@ test('the count line names the copies that could not be read and the older ones 
     assert.deepEqual(line({ total: 1, shown: [copy()] }), ['The evidence folder holds 1 saved copy.']);
     assert.deepEqual(line({ total: 4, shown: [copy()], more: 1, unreadable: 1 }), ['The evidence folder holds 4 saved copies. 1 is shown here. 1 of the newest copies could not be read. 1 older copy was not read for this list.']);
     assert.deepEqual(line({ total: 3, shown: [], unreadable: 3 }), ['The evidence folder holds 3 saved copies. None of them can be shown here. 3 of the newest copies could not be read.']);
+    // copies are counted but none came with the list, and nothing else says why: that is never an empty folder
+    assert.deepEqual(line({ total: 3 }), ['The evidence folder holds 3 saved copies. None of them can be shown here.']);
+    assert.equal(ml.saved(folder({ total: 3 })).state, 'list');
+    assert.doesNotMatch(JSON.stringify(savedPart(folder({ total: 3 }))), /No copy is saved|None were removed|An empty folder/);
     // a total that does not fit what came with it is not repeated
     assert.deepEqual(line({ total: 0, shown: [copy()] }), ['The number of saved copies could not be worked out.']);
     assert.deepEqual(line({ total: 1, shown: [copy(), copy()] }), ['The number of saved copies could not be worked out.']);
@@ -390,6 +402,12 @@ test('every text of the panel goes through the escape helper it is given, and wi
     const panel = ml.view(down());
     for (const none of [undefined, null, 'escapeHtml', {}]) assert.equal(ml.html(panel, none), '');
     assert.equal(ml.html(null, escapeHtml), '');
+    // a panel that is up to date writes no empty line in the place of the "could not be updated" line
+    const handed = [];
+    const written = ml.html(panel, (text) => { handed.push(String(text)); return escapeHtml(text); });
+    assert.equal(panel.old, '');
+    assert.ok(handed.every(Boolean), 'no empty text is handed over');
+    assert.doesNotMatch(written, /<(p|li|span|h3|h4|strong)( class="[a-z -]+")?><\/\1>/);
 });
 
 test('a value that holds HTML reaches the page as text', () => {
@@ -432,7 +450,8 @@ function pageThatAsks(answers) {
     const ctx = vm.createContext({
         Date: Clock,
         mt: { built: true, local: null, localAt: 0, localAsked: 0, localBusy: false, overview: null, failed: false, overviewSince: 0 },
-        document: { getElementById: (id) => (id === 'maintenance-page' ? { classList: { contains: (name) => name === 'active' && page.open } } : null) },
+        // page.gone: the Maintenance page is not in the document at all
+        document: { getElementById: (id) => (id === 'maintenance-page' && !page.gone ? { classList: { contains: (name) => name === 'active' && page.open } } : null) },
         sessionStorage: { getItem: (key) => (key === 'loggedUser' ? page.user : null) },
         incidentsError: null,
         incidentsFetch: (url) => { page.asked.push(url); return new Promise((resolve, reject) => { page.waiting.push({ resolve, reject }); }); },
@@ -492,7 +511,7 @@ test('with a sign the page asks the one route, one request at a time, and not ag
 });
 
 test('the page does not ask while another page is open, while signed out or before the Maintenance page is built', async () => {
-    for (const change of [(p) => { p.open = false; }, (p) => { p.user = null; }, (p) => { p.mt.built = false; }, (p) => { p.mt.localBusy = true; }]) {
+    for (const change of [(p) => { p.open = false; }, (p) => { p.user = null; }, (p) => { p.mt.built = false; }, (p) => { p.mt.localBusy = true; }, (p) => { p.gone = true; }]) {
         const page = pageThatAsks();
         page.ctx.incidentsError = 'Could not list the incidents';
         change(page);
@@ -577,7 +596,7 @@ const overview = (more) => Object.assign({ state: 'ok', note: null, checking: fa
 const kioskSilent = { kioskServer: { answers: false, open: true, checkedAt: new Date(NOW - 4 * MIN).toISOString(), stale: false } };
 
 // the incident part of the page (maintenanceIncidents.js) with stand-ins for the page parts it writes to
-function incidentsPage() {
+function incidentsPage(panel = true) {
     const el = () => ({ innerHTML: '', textContent: '', hidden: false, dataset: {}, classList: { remove() {}, add() {}, toggle() {} }, contains: () => false, querySelector: () => null, querySelectorAll: () => [] });
     const parts = { 'mt-feed-list': el(), 'mt-f-tag': el(), 'mt-f-title': el(), 'mt-f-sub': el(), 'mt-f-body': el(), 'mt-f-foot': el() };
     const page = { parts, on: false };
@@ -590,7 +609,7 @@ function incidentsPage() {
         mt: { failed: false, overview: null, health: [], checking: false, local: null }
     });
     vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
-    vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
+    if (panel) vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
     // the script binds itself to the page only when the page parts are there, so it loads with none
     vm.runInContext(read('maintenanceIncidents.js'), ctx, { filename: 'maintenanceIncidents.js' });
     page.on = true;
@@ -671,6 +690,17 @@ test('the panel of a map box says that its past faults could not be read, not th
     assert.equal(fault.dataset.tone, 'amber');
 });
 
+test('the panel of a map box still opens on a page that did not load the panel script', () => {
+    const page = incidentsPage(false);
+    assert.equal(page.run('typeof maintenanceLocal'), 'undefined');
+    page.ctx.fault = { dataset: {}, classList: { remove() {} } };
+    page.ctx.mt.overview = overview();
+    page.ctx.incidentsLoadedAt = Date.now();
+    page.run('mi.part = "database"; miPartView(fault)');
+    assert.ok(page.parts['mt-f-body'].innerHTML.includes('<b>Nothing flagged.</b> It works as usual.'));
+    assert.equal(page.parts['mt-f-tag'].innerHTML, '<i></i>Nothing flagged');
+});
+
 // ---- the page around the panel ----
 
 const PAGE = read('maintenance.js');
@@ -679,6 +709,13 @@ const cut = (name) => new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\
 // an overview whose last path check ran 2 minutes before the real clock, so the page's own clock words fit
 const freshRun = (state = 'ok', steps = okSteps()) => overview({ state, nextRunAt: new Date(Date.now() + 3 * MIN).toISOString(),
     lastRun: { at: new Date(Date.now() - 2 * MIN).toISOString(), trigger: 'timer', state, steps } });
+
+test('the band of a silent kiosk server can be worked out when the page hands over no options', () => {
+    const silent = { kioskServer: { answers: false, open: true, checkedAt: new Date(Date.now() - 4 * MIN).toISOString(), stale: false } };
+    const said = mv.verdict(Object.assign(freshRun(), silent));
+    assert.deepEqual([said.s, said.text], ['warn', 'The kiosk server is not answering.']);
+    assert.match(said.sub, /^The tablets still work\. No incident is open for it\. Checked 4 min ago\.$/);
+});
 
 // mtPaint() of maintenance.js with stand-ins for the page parts it writes to and for the painters it calls
 function pageThatPaints() {
@@ -769,7 +806,8 @@ function pageWithPanel() {
     page.box = { hidden: true, get innerHTML() { return page.html; }, set innerHTML(html) { page.html = html; page.writes += 1; } };
     const ctx = vm.createContext({
         Date: Clock, escapeHtml,
-        document: { getElementById: (id) => (id === 'mt-local' ? page.box : null) },
+        // page.gone: the document has no place for the panel
+        document: { getElementById: (id) => (id === 'mt-local' && !page.gone ? page.box : null) },
         mt: { local: null, localAt: 0, localHtml: '' },
         miAt: (iso) => 'at T ' + iso.slice(11, 16)
     });
@@ -806,6 +844,12 @@ test('the panel is on the page only while the route says not answering, with its
         page.paint();
         assert.deepEqual([page.box.hidden, page.html], [true, '']);
     }
+    // a document with no place for the panel is left alone
+    const bare = pageWithPanel();
+    bare.gone = true;
+    bare.mt.local = down();
+    bare.paint();
+    assert.deepEqual([bare.writes, bare.box.hidden], [0, true]);
 });
 
 // mtLoad(), mtLocalSync() and the 5 s round of maintenance.js together, with a clock and requests that the test holds
