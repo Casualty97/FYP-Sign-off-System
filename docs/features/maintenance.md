@@ -288,7 +288,7 @@ The limits of the saved copies:
 
 A list of the copies that needs no database (listSaved() in incidentEvidence.js):
 
-- It is meant for a Maintenance view that still has to open while the database does not answer. That view is not built yet, so nothing calls listSaved() for now. It reads the folder of the copies only, writes nothing and never throws.
+- The "Saved evidence" part of the database panel uses it (see "When the database does not answer (the read only view)" below), so it has to work while the database does not answer. It reads the folder of the copies only, writes nothing and never throws.
 - It gives the newest copies by their start time, 20 unless the caller asks for another number and 50 at most. Each one says which incident and which start it is about, whether it is partial or final, when it was saved, and the verdict of each cause. It carries no reading lines and no sentences.
 - It also gives how many copies the folder holds, how many of the newest could not be read, how many older ones it did not read, and how many copies were removed to stay within the limits.
 - When the folder cannot be listed it says that the folder could not be read. That is not the same as a folder with no copies, and neither one means that no incident happened.
