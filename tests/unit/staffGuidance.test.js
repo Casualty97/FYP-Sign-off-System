@@ -294,6 +294,10 @@ test('the saved line of the busiest programmes is named the way the incident fil
     for (const part of ["node: 'the kiosk'", "node: 'Node.js'", "mysqld: 'MySQL'", "ollama: 'Ollama'", "ollama: 'the local AI'"]) assert.equal(names.includes(part), true, part);
     const firm = stepFor(guidanceFor(found('cpu')), 'cpuShare');
     assert.match(firm, /so other programs on the server PC used the rest\. That can be the kiosk's own database \(MySQL\) or the local AI \(Ollama\), or a program that is not part of the kiosk, such as Windows Update, a virus scan or a browser left open\. Look first at the line "Busiest programmes by CPU when it opened" above the findings, when this incident file has it: it names the programs that were busiest at that moment, and Node\.js in it is the kiosk\. Then open Task Manager/);
+    // the possible "another program" line of a CPU or a memory incident names them too
+    for (const out of [guidanceFor(found('memory')), guidanceFor(found('cpu', { cpuShare: 'not seen in the readings kept' }))]) {
+        assert.match(out.possible[0].text, /, the database program \(MySQL\) or the local AI \(Ollama\)\. /, out.possible[0].text);
+    }
     // the line is pointed at before Task Manager, which only shows the present
     for (const out of everyAnswer()) for (const text of ownText(out)) {
         if (!text.includes('Task Manager')) continue;
