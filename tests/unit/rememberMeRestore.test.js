@@ -184,6 +184,9 @@ test('a signed-in browser is answered with its account, and a mark from the brow
     const { req } = await visit('token-a');
     assert.deepEqual(answerTo(req), { status: 200, body: { success: true, user: { id: 7, username: 'staff', role: 'admin' }, rememberUntil: record.expiresAt } });
     assert.deepEqual(answerTo({ headers: {}, session: {}, query: { rememberUnchecked: 'true' }, body: { rememberUnchecked: true } }), ENDED);
+    // the mark counts only for a browser that is not signed in, and only as the value true that restore sets
+    assert.equal(answerTo(Object.assign(req, { rememberUnchecked: true })).status, 200, 'a signed-in browser is never told that its sign-in could not be checked');
+    assert.deepEqual(answerTo({ headers: {}, session: {}, rememberUnchecked: 'true' }), ENDED, 'a mark that is not the value true');
 });
 
 const CORE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/core.js'), 'utf8');
