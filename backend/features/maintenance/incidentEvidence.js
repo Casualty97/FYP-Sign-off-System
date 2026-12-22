@@ -4,9 +4,11 @@
 // time an incident opened. Without a copy the incident file says "not known" for every older incident and shows nothing
 // about the earlier times of an incident that opened again.
 // One JSON file per time an incident opened (an episode), backend/data/incident-evidence/<incident id>-<start in ms>.json:
-// the reading lines of those minutes exactly as serverReadings.readWindow() gave them, and what serverDiagnosis.diagnose()
-// said about them. No visitor data. A copy is "partial" until the minutes it covers are over, then it is written once
-// more as "final" and never changed again. The folder stays within MAX_FILES, MAX_BYTES and MAX_AGE_DAYS; every copy
+// the reading lines of those minutes exactly as serverReadings.readWindow() gave them, what serverDiagnosis.diagnose()
+// said about them, and the range the lines were read over (serverDiagnosis.readRangeOf(): 5 seconds before the minutes
+// judged to 80 seconds after them), so the copy says what its verdicts are based on. No visitor data. A copy is
+// "partial" until that range is over and the next reading after it is due, then it is written once more as "final"
+// and never changed again. The folder stays within MAX_FILES, MAX_BYTES and MAX_AGE_DAYS; every copy
 // removed for that is noted in evicted.json, so the incident file says that a copy was removed instead of showing nothing.
 // Only the admin server runs the sweep (backend/server.js). The sweep asks the database which incidents there are: while
 // the database is down it changes nothing and the next sweep tries again, so an incident whose readings are deleted
@@ -266,30 +268,37 @@ async function capture(ctx, incident, id, episode) {
     if (old.record && now < Date.parse(old.record.capturedAt)) return 'later';
     if (ctx.reads >= limits.maxReads) return 'later';
     ctx.reads += 1;
-    // the same span serverDiagnosis.forIncident() reads
-    const readTo = span[1] + diagnosis.GAP_MS;
+    // the same range serverDiagnosis.forIncident() reads: the minutes judged and a little more on both sides
+    const read = diagnosis.readRangeOf(span);
+    const range = { from: iso(read[0]), to: iso(read[1]) };
     let lines;
     try {
-        lines = await readingFiles.readWindow(span[0], readTo, readingsDir);
+        lines = await readingFiles.readWindow(read[0], read[1], readingsDir);
     } catch (err) {
         quiet('the readings could not be read', err);
         return 'later';
     }
     // what this read could not get. Lines put back from the saved copy below do not change that: the file may be
     // readable a little later, and a copy closed now would keep fewer lines for good
-    const unread = SERVERS.some((server) => !Array.isArray(lines[server]));
-    // a later read never takes lines away from a copy: a readings file can be deleted or damaged between two sweeps
-    const saved = old.record && old.record.readings;
+    const unreadable = SERVERS.some((server) => !Array.isArray(lines[server]));
+    // a later read never takes lines away from a copy: a readings file can be deleted or damaged between two sweeps.
+    // Only lines read over this same range are put back, because the diagnosis is told that the lines reach that far
+    const before = old.record && old.record.window;
+    const saved = before && before.from === range.from && before.to === range.to ? old.record.readings : null;
     if (saved) for (const server of SERVERS) if (countOf(lines[server]) < countOf(saved[server])) lines[server] = saved[server];
-    const result = diagnosis.diagnose(incident, lines, now, episode.at);
+    // the range goes along: when the PC's clock moved further than the files were read, the diagnosis says so and
+    // takes nothing as complete
+    const result = diagnosis.diagnose(incident, lines, now, episode.at, read);
     if (!result || result.used !== true || Date.parse(result.started) !== startMs) return 'kept';
-    // every line of the span is on disk once the span ended one reading step ago
-    const overAt = readTo + diagnosis.EVERY_MS;
-    const final = now >= overAt && (!unread || now >= overAt + UNREADABLE_WAIT_MS);
+    // every line of the range is on disk by its end. One reading step and the slack later the diagnosis no longer says
+    // of a last reading that it "had not come yet", so a copy closed from then on never holds that line
+    const overAt = read[1] + diagnosis.EVERY_MS + diagnosis.SLACK_MS;
+    const final = now >= overAt && (!unreadable || now >= overAt + UNREADABLE_WAIT_MS);
     const record = {
         format: FORMAT, rulesVersion: diagnosis.RULES_VERSION, incidentId: id, detector: String(incident.detector),
         kind: incident.kind === null || incident.kind === undefined ? null : String(incident.kind), subject: subjectOf(incident),
-        openedAt: iso(timeOf(incident.opened_at)), episodeStart: result.started, window: { from: iso(span[0]), to: iso(readTo) },
+        // window: the range the lines were read over. The minutes judged are diagnosis.from and diagnosis.to
+        openedAt: iso(timeOf(incident.opened_at)), episodeStart: result.started, window: range,
         state: final ? 'final' : 'partial', capturedAt: iso(now), finalisedAt: final ? iso(now) : null,
         // false: no line from either server was on disk for those minutes when this copy was made
         readingsAvailable: SERVERS.some((server) => countOf(lines[server]) > 0),

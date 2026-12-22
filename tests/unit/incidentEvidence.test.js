@@ -21,8 +21,11 @@ const DAY = 24 * HOUR;
 const OPENED = '2026-12-17T04:00:00.000Z';
 const O = Date.parse(OPENED);
 const STARTED = '2026-12-17T01:00:00.000Z';
-// the first moment a copy is final: the minutes read are over and one more reading step has passed
-const OVER = O + diagnosis.AFTER_MS + diagnosis.GAP_MS + diagnosis.EVERY_MS;
+// the range the readings are read over for a start at O: 5 s before the 10 minutes before it to 80 s after the 2 minutes after it
+const READ = [O - 10 * MIN - 5 * SEC, O + 2 * MIN + 80 * SEC];
+// the first moment a copy is final, 3 min 55 s after the start: the range read is over and the next reading after it
+// is due (one step of 30 s and 5 s more)
+const OVER = O + 235 * SEC;
 const SLOW_DB = { fingerprint: 'services:slow:database', detector: 'services', kind: 'slow', subject: 'database', severity: 'warn', status: 'open', title: 'The database answers slowly' };
 const iso = (ms) => new Date(ms).toISOString();
 
@@ -123,15 +126,18 @@ test('a copy is partial while its minutes are not over, and final from one readi
     evidence.reset();
     assert.deepEqual(await w.sweep(OVER), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
     const row = await w.store.get(id);
-    const lines = await readingFiles.readWindow(O - diagnosis.BEFORE_MS, O + diagnosis.AFTER_MS + diagnosis.GAP_MS, w.readingsDir);
+    assert.deepEqual(diagnosis.readRangeOf(diagnosis.windowOf(row, OVER, OPENED)), READ);
+    const lines = await readingFiles.readWindow(READ[0], READ[1], w.readingsDir);
     const final = w.record(id);
     assert.deepEqual(final, {
         format: 1, rulesVersion: diagnosis.RULES_VERSION, incidentId: id, detector: 'services', kind: 'slow', subject: 'database',
-        openedAt: OPENED, episodeStart: OPENED, window: { from: iso(O - 10 * MIN), to: iso(O + 2 * MIN + 75 * SEC) },
+        // the range that was read, which is wider than the minutes the diagnosis judges
+        openedAt: OPENED, episodeStart: OPENED, window: { from: iso(READ[0]), to: iso(READ[1]) },
         state: 'final', capturedAt: iso(OVER), finalisedAt: iso(OVER), readingsAvailable: true,
-        // the lines exactly as they were read, and the diagnosis exactly as diagnose() gave it
-        readings: lines, diagnosis: JSON.parse(JSON.stringify(diagnosis.diagnose(row, lines, OVER, OPENED)))
+        // the lines exactly as they were read, and the diagnosis exactly as diagnose() gave it for that range
+        readings: lines, diagnosis: JSON.parse(JSON.stringify(diagnosis.diagnose(row, lines, OVER, OPENED, READ)))
     });
+    assert.deepEqual([final.diagnosis.from, final.diagnosis.to], [iso(O - 10 * MIN), iso(O + 2 * MIN)]);
     assert.equal(final.diagnosis.used, true);
     assert.deepEqual(final.diagnosis.readings, { admin: 25, kiosk: 25 });
 });
