@@ -50,11 +50,11 @@ const weekFrom = (now = Date.now()) => now - WEEK_MS;
 
 const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
 
-// the overview reads wait at most READ_WAIT_MS (the same wait as the other parts of the overview, routes.js). Each one
-// has its own connection, closed when the time is up, and calls while a read is out share it, so a database that never
-// answers keeps at most one week query and one line query waiting
+// the overview reads wait at most READ_WAIT_MS, the same wait as the other parts of the overview (routes.js)
 const READ_WAIT_MS = 1500;
-const READ_CONNECT_MS = 1000;
+// a pool of its own with one place for week and one for line. A connection that cannot be made is given up before the
+// page asks again (every 10 s), and Windows checks a silent connection after 10 s, so a dead one ends as an error
+const READ_POOL = ['maintenance-overview', 2, { connectTimeout: 5000, keepAliveInitialDelay: 10000 }];
 
 // the first block starts on a 3 hour mark, so a block keeps its place between two polls; the last one holds now
 const lineFrom = (now = Date.now()) => Math.ceil((now + 1) / BLOCK_MS) * BLOCK_MS - BLOCKS * BLOCK_MS;
@@ -100,54 +100,50 @@ async function save(entry) {
 
 // week and line; given can replace the pool and the wait (the unit tests)
 function createReads(given) {
-    const d = { waitMs: READ_WAIT_MS, pool: () => db().sidePool('maintenance-overview', 2, { connectTimeout: READ_CONNECT_MS, waitForConnections: false }), ...given };
-    const out = {};
-    // the rows, or null when the database failed or did not answer in time; never rejects
+    const d = { waitMs: READ_WAIT_MS, pool: () => db().sidePool(...READ_POOL), ...given };
+    const out = {}, reading = {};
+    // the rows, or null when the database failed; it ends only when the query itself has ended
     const ask = (sql, params) => new Promise((resolve) => {
-        let done = false, held = null;
-        const finish = (rows) => {
-            if (done) return;
-            done = true;
-            clearTimeout(timer);
-            // a connection whose query failed or is still running is closed, so it never goes back to the pool
-            try { if (held && rows) held.release(); else if (held) held.destroy(); } catch { /* closed already */ }
-            resolve(rows);
-        };
-        const timer = setTimeout(() => finish(null), d.waitMs);
-        try {
-            d.pool().getConnection((err, connection) => {
-                if (err || !connection) return finish(null);
-                if (done) { try { connection.destroy(); } catch { /* closed already */ } return; }
-                held = connection;
-                try { connection.query(sql, params, (error, rows) => finish(error || !Array.isArray(rows) ? null : rows)); } catch { finish(null); }
-            });
-        } catch { finish(null); }
+        try { d.pool().query(sql, params, (error, rows) => resolve(error || !Array.isArray(rows) ? null : rows)); } catch { resolve(null); }
     });
-    const reading = {};
-    const once = (kind, read) => reading[kind] || (reading[kind] = read().finally(() => { reading[kind] = null; }));
+    // One query of each kind at a time, shared by the calls that come while it is out. After waitMs they get null, but
+    // the query keeps its place until it ends: closing its connection would not stop it in MySQL, so a new query every
+    // round would pile up there. Calls that come in that time get null at once, and never its late rows
+    const once = (kind, sql, params, made) => {
+        if (!reading[kind]) {
+            reading[kind] = new Promise((resolve) => {
+                const timer = setTimeout(resolve, d.waitMs, null);
+                ask(sql, params).then((rows) => {
+                    clearTimeout(timer);
+                    reading[kind] = null;
+                    resolve(rows);
+                });
+            }).then((rows) => (rows ? made(rows) : null));
+        }
+        return reading[kind];
+    };
 
     // { from, passed, checks }: the checks of the past 7 days, and how many of them passed every step; null when they
     // could not be read, never a week with no checks
-    out.week = (now = Date.now()) => once('week', async () => {
+    out.week = (now = Date.now()) => {
         const from = weekFrom(now);
-        const rows = await ask('SELECT COUNT(*) AS checks, COALESCE(SUM(state = \'ok\'), 0) AS passed FROM maintenance_checks WHERE checked_at >= ?', [new Date(from)]);
-        if (!rows || !rows[0]) return null;
-        return { from: new Date(from).toISOString(), passed: Number(rows[0].passed) || 0, checks: Number(rows[0].checks) || 0 };
-    });
+        return once('week', 'SELECT COUNT(*) AS checks, COALESCE(SUM(state = \'ok\'), 0) AS passed FROM maintenance_checks WHERE checked_at >= ?', [new Date(from)],
+            ([row]) => (row ? { from: new Date(from).toISOString(), passed: Number(row.passed) || 0, checks: Number(row.checks) || 0 } : null));
+    };
 
     // { from, blockMs, blocks, since }: the Health checks lane, and when the oldest saved check ran (the lane is empty
     // before it); null when it could not be read
-    out.line = (now = Date.now()) => once('line', async () => {
+    out.line = (now = Date.now()) => {
         const from = lineFrom(now);
-        const rows = await ask('SELECT FLOOR(TIMESTAMPDIFF(SECOND, ?, checked_at) / ?) AS b, MAX(CASE state WHEN \'down\' THEN 2 WHEN \'warn\' THEN 1 ELSE 0 END) AS w, MIN(checked_at) AS first FROM maintenance_checks WHERE checked_at >= ? GROUP BY b', [new Date(from), BLOCK_MS / 1000, new Date(from)]);
-        if (!rows) return null;
-        const first = rows.reduce((m, row) => Math.min(m, new Date(row.first).getTime() || Infinity), Infinity);
-        return { from: new Date(from).toISOString(), blockMs: BLOCK_MS, blocks: blocksOf(rows, from), since: Number.isFinite(first) ? new Date(first).toISOString() : null };
-    });
+        return once('line', 'SELECT FLOOR(TIMESTAMPDIFF(SECOND, ?, checked_at) / ?) AS b, MAX(CASE state WHEN \'down\' THEN 2 WHEN \'warn\' THEN 1 ELSE 0 END) AS w, MIN(checked_at) AS first FROM maintenance_checks WHERE checked_at >= ? GROUP BY b', [new Date(from), BLOCK_MS / 1000, new Date(from)], (rows) => {
+            const first = rows.reduce((m, row) => Math.min(m, new Date(row.first).getTime() || Infinity), Infinity);
+            return { from: new Date(from).toISOString(), blockMs: BLOCK_MS, blocks: blocksOf(rows, from), since: Number.isFinite(first) ? new Date(first).toISOString() : null };
+        });
+    };
     return out;
 }
 
 const { week, line } = createReads();
 
-module.exports = { save, insert, detailOf, week, line, createReads, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS, READ_WAIT_MS, READ_CONNECT_MS };
+module.exports = { save, insert, detailOf, week, line, createReads, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS, READ_WAIT_MS };
 // <Jun Kai end>

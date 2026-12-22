@@ -7,7 +7,7 @@ const maintenanceLocal = (() => {
     // the page asks the route only while a sign of a database fault is on the page: this often while the database is not
     // answering or was not asked yet, and this often once it answers again and the sign is still there
     const ASK_EVERY_MS = 9000, ASK_CALM_MS = 30000;
-    // the server gives up the overview's database reads after 1.5 s, so a request that still waits this long is a sign by itself
+    // the server waits at most 1.5 s for the overview's database reads, so a request that still waits this long is a sign by itself
     const SLOW_OVERVIEW_MS = 4000;
     // an answer older than this says so in the panel
     const OLD_AFTER_MS = 30000;

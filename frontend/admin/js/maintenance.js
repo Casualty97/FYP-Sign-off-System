@@ -396,7 +396,7 @@ async function mtLoad(source) {
     const ask = (asks[source] || 0) + 1;
     asks[source] = ask;
     const mine = () => asks[source] === ask;
-    // the server gives up its overview reads after 1.5 s and its slowest health check (mail) after 15 s, so a request
+    // the server waits at most 1.5 s for its overview reads and 15 s for its slowest health check (mail), so a request
     // still out after this gets no useful answer; giving it up frees the next round (overview 10 s, health 60 s)
     const waitMs = source === 'health' ? 20000 : 8000;
     const stop = typeof AbortController === 'function' ? new AbortController() : null;

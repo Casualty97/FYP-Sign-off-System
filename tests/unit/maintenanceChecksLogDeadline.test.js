@@ -8,53 +8,34 @@ const assert = require('node:assert/strict');
 
 const DB = require.resolve('../../backend/core/db');
 const LOG = require.resolve('../../backend/features/maintenance/checksLog');
+const NOW = Date.parse('2026-12-23T02:00:00.000Z');
 const kindOf = (sql) => (/GROUP BY/.test(sql) ? 'line' : 'week');
 const ROWS = { week: [{ checks: 6, passed: '5' }], line: [{ b: 55, w: 1, first: new Date('2026-12-23T01:10:00.000Z') }] };
+const lost = () => Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// a database stand in: every query waits until the test answers it. open counts the queries that are started and not
-// yet answered or stopped, of each kind; a query on a closed connection is no longer open
+// a database stand in. A query waits in it until the test ends it (end), whatever its caller does: closing a
+// connection does not stop a query that MySQL is running. While answering is set, a new query is answered at once
 function database() {
-    const f = { open: { week: 0, line: 0 }, started: { week: 0, line: 0 }, connections: [], pools: [], answering: false, late: false, connectWait: 0, connectError: null };
-    const answer = (kind, cb) => (f.answering ? setImmediate(() => cb(null, ROWS[kind])) : null);
-    function connection() {
-        const c = { released: false, destroyed: false, waiting: null };
-        c.query = (sql, params, cb) => {
-            const kind = kindOf(sql);
-            f.started[kind] += 1;
-            f.open[kind] += 1;
-            c.waiting = { kind, cb };
-            if (f.answering) {
-                setImmediate(() => {
-                    if (!c.waiting || c.destroyed) return;
-                    c.waiting = null;
-                    f.open[kind] -= 1;
-                    cb(null, ROWS[kind]);
-                });
-            }
-        };
-        c.release = () => { c.released = true; };
-        c.destroy = () => {
-            c.destroyed = true;
-            if (c.waiting) { f.open[c.waiting.kind] -= 1; if (f.late) setImmediate(c.waiting.cb, Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' })); c.waiting = null; }
-        };
-        f.connections.push(c);
-        return c;
-    }
-    const pool = {
-        getConnection(cb) {
-            if (f.connectError) return setImmediate(cb, f.connectError);
-            setTimeout(() => cb(null, connection()), f.connectWait);
-        }
-    };
-    // the main pool's helpers, which the reads used before they had a pool of their own: the same database
-    const main = (sql, params, cb) => {
+    const f = { waiting: [], started: { week: 0, line: 0 }, most: { week: 0, line: 0 }, pools: [], answering: false };
+    const open = (kind) => f.waiting.filter((query) => query.kind === kind).length;
+    f.open = () => ({ week: open('week'), line: open('line') });
+    const query = (sql, params, cb) => {
         const kind = kindOf(sql);
         f.started[kind] += 1;
-        f.open[kind] += 1;
-        answer(kind, (err, rows) => { f.open[kind] -= 1; cb(err, kind === 'week' ? rows[0] : rows); });
+        if (f.answering) return void setImmediate(cb, null, ROWS[kind]);
+        f.waiting.push({ kind, cb });
+        f.most[kind] = Math.max(f.most[kind], open(kind));
     };
-    f.module = { get: main, all: main, run: (sql, params, cb) => cb(null), sidePool: (name, limit, more) => { f.pools.push({ name, limit, more }); return pool; } };
-    f.pool = pool;
+    // every query that waits ends now, with its rows or with an error
+    f.end = async (error) => {
+        for (const waiting of f.waiting.splice(0)) waiting.cb(error || null, error ? undefined : ROWS[waiting.kind]);
+        await pause(5);
+    };
+    f.pool = { query };
+    // get and all are the helpers of the main pool: the same database
+    const first = (sql, params, cb) => query(sql, params, (error, rows) => cb(error, rows && rows[0]));
+    f.module = { get: first, all: query, run: (sql, params, cb) => cb(null), sidePool: (name, limit, more) => { f.pools.push({ name, limit, more }); return f.pool; } };
     return f;
 }
 // checksLog.js loaded fresh, with the stand in as its database
@@ -68,111 +49,97 @@ test.afterEach(() => { delete require.cache[DB]; delete require.cache[LOG]; });
 // every call answered, or 'no answer' for each one that has not answered after ms
 const within = (calls, ms) => Promise.all(calls.map((call) => Promise.race([call, new Promise((resolve) => setTimeout(resolve, ms, 'no answer'))])));
 
-test('many overview reads against a database that never answers leave at most one waiting query of each kind, and each one answers null in time', { timeout: 10000 }, async () => {
+test('many overview reads against a database that never answers leave at most one waiting query of each kind, and each one answers null in time', { timeout: 20000 }, async () => {
     const f = database();
     const log = load(f);
-    const calls = [];
-    for (let i = 0; i < 8; i++) calls.push(log.week(), log.line());
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.ok(f.open.week <= 1 && f.open.line <= 1, 'waiting queries: ' + JSON.stringify(f.open));
-    const started = Date.now();
-    const got = await within(calls, 2500);
-    assert.deepEqual(got, calls.map(() => null), 'a part that could not be read in time is null, never an empty week');
-    assert.ok(Date.now() - started < 2000);
-    assert.deepEqual(f.open, { week: 0, line: 0 }, 'the query that ran out of time is stopped');
-    // more calls while the database still hangs: still at most one of each kind
-    const more = [log.week(), log.line(), log.week(), log.line()];
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.ok(f.open.week <= 1 && f.open.line <= 1, 'waiting queries: ' + JSON.stringify(f.open));
-    assert.deepEqual(await within(more, 2500), [null, null, null, null]);
-    // the database answers again: the next call reads the real rows
+    // the page asks again and again while the database hangs
+    for (let round = 1; round <= 4; round++) {
+        const calls = [];
+        for (let i = 0; i < 8; i++) calls.push(log.week(), log.line());
+        const started = Date.now();
+        const got = await within(calls, 2500);
+        assert.deepEqual(f.most, { week: 1, line: 1 }, 'queries that wait in the database at the same time, round ' + round);
+        assert.deepEqual(got, calls.map(() => null), 'a part that could not be read in time is null, never an empty week');
+        const ms = Date.now() - started;
+        assert.ok(round === 1 ? ms >= 1400 && ms < 2300 : ms < 500, 'round ' + round + ' took ' + ms + ' ms');
+    }
+    assert.deepEqual([f.started, f.open()], [{ week: 1, line: 1 }, { week: 1, line: 1 }]);
+    // the database answers again: the two old queries end, and the next call reads the real rows
     f.answering = true;
-    const [week, line] = await within([log.week(Date.parse('2026-12-23T02:00:00.000Z')), log.line(Date.parse('2026-12-23T02:00:00.000Z'))], 2500);
+    await f.end();
+    const [week, line] = await within([log.week(NOW), log.line(NOW)], 1000);
     assert.deepEqual(week, { from: '2026-12-16T02:00:00.000Z', passed: 5, checks: 6 });
     assert.equal(line.blocks.length, log.BLOCKS);
     assert.equal(line.blocks[55], 'w');
     assert.equal([...line.blocks].filter((b) => b === '-').length, log.BLOCKS - 1, 'no check ran in the other blocks');
-    assert.deepEqual(f.open, { week: 0, line: 0 });
-    assert.equal(f.pools.length > 0 && f.pools.every((p) => p.name === 'maintenance-overview' && p.limit === 2 && p.more.waitForConnections === false), true, JSON.stringify(f.pools));
-    // a connection that cannot be made gives its place back before the next read needs it
-    assert.ok(f.pools.every((p) => p.more.connectTimeout > 0 && p.more.connectTimeout < log.READ_WAIT_MS), JSON.stringify(f.pools));
+    assert.equal(line.since, '2026-12-23T01:10:00.000Z');
+    assert.deepEqual([f.started, f.open()], [{ week: 2, line: 2 }, { week: 0, line: 0 }]);
+    // a pool of its own, with a place for each kind. A connection that cannot be made gives its place back before the
+    // next round of the page (10 s), and one that died is noticed by the PC itself
+    assert.ok(f.pools.length > 0);
+    for (const pool of f.pools) assert.deepEqual(pool, { name: 'maintenance-overview', limit: 2, more: { connectTimeout: 5000, keepAliveInitialDelay: 10000 } });
 });
 
 test('calls that come while a read of the same kind is out share it, and the next call after it starts a new one', { timeout: 5000 }, async () => {
     const f = database();
-    const reads = load(f).createReads({ pool: () => f.pool, waitMs: 40 });
+    const reads = load(f).createReads({ pool: () => f.pool, waitMs: 1000 });
     const a = reads.week(), b = reads.week(), c = reads.line();
-    assert.equal(a, b, 'the same read');
-    await new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepEqual(f.started, { week: 1, line: 1 });
-    assert.deepEqual(await within([a, b, c], 500), [null, null, null]);
+    await f.end();
+    const [first, second, line] = await within([a, b, c], 500);
+    assert.deepEqual([first.checks, second.checks, line.blocks[55]], [6, 6, 'w']);
     f.answering = true;
-    const week = await within([reads.week()], 500);
-    assert.equal(week[0].checks, 6);
+    assert.equal((await within([reads.week()], 500))[0].checks, 6);
+    assert.deepEqual(f.started, { week: 2, line: 1 }, 'an answer is not kept for a later call');
+});
+
+test('the late rows of a read that ran out of time are given to nobody, and a call after them reads again', { timeout: 5000 }, async () => {
+    const f = database();
+    const reads = load(f).createReads({ pool: () => f.pool, waitMs: 40 });
+    assert.deepEqual(await within([reads.week(NOW), reads.line(NOW)], 500), [null, null]);
+    // this call comes after the time limit, and the old rows arrive while it is made
+    const late = reads.week(NOW + 60000);
+    f.answering = true;
+    await f.end();
+    assert.equal(await late, null, 'the old rows are not the answer of a newer call');
+    assert.deepEqual(await reads.week(NOW + 120000), { from: '2026-12-16T02:02:00.000Z', passed: 5, checks: 6 }, 'counted from the time of its own call');
     assert.deepEqual(f.started, { week: 2, line: 1 });
 });
 
-test('a connection that answers goes back to the pool, and one that failed or ran out of time is closed', { timeout: 5000 }, async () => {
+test('a query that fails answers null at once, and a query whose connection is lost no longer holds its place', { timeout: 5000 }, async () => {
     const f = database();
-    const reads = load(f).createReads({ pool: () => f.pool, waitMs: 40 });
-    assert.equal(await reads.week(), null);
-    assert.deepEqual([f.connections[0].destroyed, f.connections[0].released], [true, false]);
-    f.answering = true;
-    assert.equal((await reads.week()).passed, 5);
-    assert.deepEqual([f.connections[1].destroyed, f.connections[1].released], [false, true]);
-    // a query that fails: null, and the connection is closed instead of going back
-    const broken = { query: (sql, params, cb) => setImmediate(cb, Object.assign(new Error('Table missing'), { code: 'ER_NO_SUCH_TABLE' })), release() { broken.released = true; }, destroy() { broken.destroyed = true; } };
-    const failing = load(f).createReads({ pool: () => ({ getConnection: (cb) => setImmediate(cb, null, broken) }), waitMs: 40 });
-    assert.equal(await failing.line(), null);
-    assert.deepEqual([broken.destroyed, broken.released], [true, undefined]);
-    // rows that are not a list are not read as a week with no checks
-    const odd = { query: (sql, params, cb) => setImmediate(cb, null, { affectedRows: 0 }), release() {}, destroy() {} };
-    const strange = load(f).createReads({ pool: () => ({ getConnection: (cb) => setImmediate(cb, null, odd) }), waitMs: 40 });
-    assert.deepEqual([await strange.week(), await strange.line()], [null, null]);
-    const none = { query: (sql, params, cb) => setImmediate(cb, null, []), release() {}, destroy() {} };
-    assert.equal(await load(f).createReads({ pool: () => ({ getConnection: (cb) => setImmediate(cb, null, none) }), waitMs: 40 }).week(), null);
-});
-
-test('a connection that comes after the time limit is closed at once, and a late failure changes nothing', { timeout: 5000 }, async () => {
-    const f = database();
-    f.connectWait = 80;
-    const reads = load(f).createReads({ pool: () => f.pool, waitMs: 40 });
-    assert.equal(await reads.week(), null);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(f.connections.length, 1);
-    assert.deepEqual([f.connections[0].destroyed, f.started.week], [true, 0], 'no query is sent on it');
-    // a query that answers with an error after it was stopped
-    f.connectWait = 0;
-    f.late = true;
-    assert.equal(await reads.line(), null);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual([f.connections[1].destroyed, f.connections[1].released], [true, false]);
-});
-
-test('a pool that has no connection free, or that cannot be asked at all, answers null at once', { timeout: 5000 }, async () => {
-    const f = database();
-    f.connectError = Object.assign(new Error('No connections available.'), { code: 'POOL_CONNLIMIT' });
     const reads = load(f).createReads({ pool: () => f.pool, waitMs: 1000 });
-    const started = Date.now();
-    assert.equal(await reads.week(), null);
-    assert.ok(Date.now() - started < 500);
-    const broken = load(f).createReads({ pool: () => { throw new Error('Pool is closed.'); }, waitMs: 1000 });
-    assert.deepEqual(await within([broken.week(), broken.line()], 500), [null, null]);
+    const calls = [reads.week(), reads.line()];
+    await f.end(Object.assign(new Error('Table missing'), { code: 'ER_NO_SUCH_TABLE' }));
+    assert.deepEqual(await within(calls, 500), [null, null]);
+    // the wait is over first, and the connection is lost afterwards
+    const quick = load(f).createReads({ pool: () => f.pool, waitMs: 40 });
+    assert.deepEqual(await within([quick.week(), quick.line()], 500), [null, null]);
+    await f.end(lost());
+    f.answering = true;
+    const [week, line] = await within([quick.week(), quick.line()], 500);
+    assert.deepEqual([week.checks, line.blocks[55]], [6, 'w']);
 });
 
-test('a query that throws answers null at once, and rows that come after the time limit never put a closed connection back', { timeout: 5000 }, async () => {
+test('no check at all is an empty week, and an answer that holds no rows is a week that could not be read', { timeout: 5000 }, async () => {
+    const reads = (rows) => load(database()).createReads({ pool: () => ({ query: (sql, params, cb) => setImmediate(cb, null, rows[kindOf(sql)]) }), waitMs: 1000 });
+    const empty = reads({ week: [{ checks: 0, passed: '0' }], line: [] });
+    assert.deepEqual(await empty.week(NOW), { from: '2026-12-16T02:00:00.000Z', passed: 0, checks: 0 });
+    const line = await empty.line(NOW);
+    assert.deepEqual([/^-+$/.test(line.blocks), line.since], [true, null]);
+    const odd = reads({ week: { affectedRows: 0 }, line: { affectedRows: 0 } });
+    assert.deepEqual([await odd.week(), await odd.line()], [null, null]);
+    assert.equal(await reads({ week: [], line: [] }).week(), null, 'a count always has a row');
+});
+
+test('a pool that cannot be asked answers null at once, and the next call asks it again', { timeout: 5000 }, async () => {
     const f = database();
-    const seen = [];
-    const given = (query) => ({ getConnection: (cb) => setImmediate(cb, null, { query, release: () => seen.push('released'), destroy: () => seen.push('closed') }) });
-    const throwing = load(f).createReads({ pool: () => given(() => { throw new Error('Cannot send'); }), waitMs: 1000 });
-    assert.deepEqual(await within([throwing.week()], 500), [null]);
-    assert.deepEqual(seen, ['closed']);
-    // the rows arrive 40 ms after the read was given up
-    seen.length = 0;
-    const slow = load(f).createReads({ pool: () => given((sql, params, cb) => setTimeout(cb, 80, null, ROWS.week)), waitMs: 40 });
-    assert.equal(await slow.week(), null);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.deepEqual(seen, ['closed'], 'closed once, and not handed back');
+    let broken = true;
+    const reads = load(f).createReads({ pool: () => { if (broken) throw new Error('Pool is closed.'); return f.pool; }, waitMs: 1000 });
+    assert.deepEqual(await within([reads.week(), reads.line()], 500), [null, null]);
+    broken = false;
+    f.answering = true;
+    assert.equal((await within([reads.week()], 500))[0].checks, 6);
 });
 
 test('a read that was answered leaves no timer behind', { timeout: 5000 }, async (t) => {
