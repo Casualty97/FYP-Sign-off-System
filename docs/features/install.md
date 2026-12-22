@@ -103,8 +103,10 @@ read it as "the database answers".
 
 - On a fresh copy (`npm ci` not run yet) `-Check` says the packages are missing and leaves the database for later, and a
   dry run lists the settings and database steps without reading the database. A real install runs `npm ci` first.
-- `backend/.env` is still tracked in git (from the previous team). After the installer fills it, never commit it; the
-  installer reminds you at the end.
+- `backend/.env` is not tracked in git since 15 Dec 2026 (PR #214), and `.gitignore` keeps it out, so the settings
+  that the installer writes into it stay on this PC. The installer does not print a reminder about this. Older
+  versions of the file are still in the git history, so treat the values they held as known to others: see
+  [Credential rotation](../validation-procedures.md#1-credential-rotation).
 - `setup.js` exit codes: 0 done, 1 failed, 2 the root password is needed but there was no way to ask (set
   `ESG_MYSQL_ROOT_PASSWORD`, or `--root-password-empty` for a root without a password).
 - 18 Nov 2026 review: the rule used to open TCP 3000 and 3003 whatever `PORT` was, and every run of the Wall PC
