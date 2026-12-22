@@ -84,7 +84,8 @@ test('a failed, odd or non Windows lookup says unknown, and the lookup never thr
     assert.deepEqual(await answerOf(good, new Error('timed out')), { kind: 'unknown' });
     const one = JSON.parse(good);
     for (const odd of ['', 'not json', 'null', '[]', '5', JSON.stringify({ ...one, listeners: undefined }), JSON.stringify({ ...one, programs: null }), JSON.stringify({ ...one, services: 'x' }),
-        JSON.stringify({ ...one, services: [null] }), JSON.stringify({ ...one, services: [{ ...KIOSK, Name: '' }] })]) {
+        JSON.stringify({ ...one, services: [null] }), JSON.stringify({ ...one, listeners: [null] }), JSON.stringify({ ...one, programs: [5] }), JSON.stringify({ ...one, services: [{ ...KIOSK, Name: '' }] })]) {
+        assert.equal(mysqlService.parse(odd), null, odd.slice(0, 60));
         assert.deepEqual(await answerOf(odd), { kind: 'unknown' }, odd.slice(0, 60));
     }
     let ran = 0;
