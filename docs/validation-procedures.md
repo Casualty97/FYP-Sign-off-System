@@ -11,9 +11,11 @@ Read these four points before you use the page:
   Change a status only after the check was done and its record was written.
 - Whether check 1 was done is not written on this page, because this repository is public. The owner keeps that
   record outside the repository.
-- The commands were written from the code. No command on this page was tried before it was written down, so try
-  every command on the team's test VM before you rely on it. Where a behaviour could not be read from the code, the
-  text says "to confirm on the VM".
+- The commands were written from the code. No command on this page was run on a kiosk or on the test VM before it
+  was written down, so try every command on the team's test VM before you rely on it. Only the blocks that rewrite
+  or copy the settings file (step D of check 1, part C of check 2 with its undo, and the removal of the client
+  files in the cleanup of check 2) were tried, with made up values on scratch files. Where a behaviour could not be
+  read from the code, the text says "to confirm on the VM".
 - Every fact about the kiosk names the file it was read from, so you can open that file and check it.
 
 ## The five checks
@@ -354,8 +356,9 @@ The commands below are for a development copy. On an installed kiosk, replace `n
 From the code (`backend/core/sessionSecret.js`): both servers sign their session cookies with `SESSION_SECRET`. If
 `backend/.env` has a value, that value is used, and the start warns when it is shorter than 32 characters. If it has
 none, the servers use the file `backend/data/session-secret`, which is made with a random value at the first start
-and is shared by both servers. Changing the secret signs every admin out. The password reset links use the same
-value, so a reset link that was sent before the change stops working.
+and is shared by both servers. Changing the secret signs every admin out. The password reset emails use the same
+value for their 6 digit code and their link (`backend/features/passwordReset/tokens.js`), so a code or a link that
+was sent before the change stops working.
 
 1. Stop the kiosk.
 2. Find out where the secret comes from. This prints `1` when the settings file has a value and `0` when it has
@@ -365,15 +368,33 @@ value, so a reset link that was sent before the change stops working.
    (Select-String -Path backend\.env -Pattern '^SESSION_SECRET=.').Count
    ```
 
-3. If it printed `1`, put a new random value into the settings file. This makes 64 random characters, the same form
-   the installer uses (`scripts/install/setup.js`), and prints nothing:
+3. If it printed `1`, put a new random value into the settings file. A copy of the settings file is kept for this
+   step only, in case the write goes wrong. The copy is never opened. First check that no copy is there. This must
+   print `False`:
 
    ```powershell
-   $new = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
-   (Get-Content backend\.env) -replace '^SESSION_SECRET=.*$', "SESSION_SECRET=$new" | Set-Content backend\.env
-   Remove-Variable new
+   Test-Path -LiteralPath backend\.env.before-secret
    ```
 
+   If it prints `True`, an earlier try of this step left its copy behind. If no other step of this check was done
+   since that try, do the undo of this step. If another step was done since then, the copy holds the old values of
+   that step: remove it with the commands of step 8 and never put it back.
+
+   Then make the copy and write the new value. The new value is 64 random characters, the same form the installer
+   uses (`scripts/install/setup.js`). The settings file is only written when exactly one `SESSION_SECRET` line was
+   read from it. The block prints `written` and then `True`, and it shows no value. `True` means that the settings
+   file still has as many lines as the copy:
+
+   ```powershell
+   Copy-Item -LiteralPath backend\.env -Destination backend\.env.before-secret
+   $new = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
+   $lines = @(Get-Content backend\.env)
+   if (@($lines -match '^SESSION_SECRET=').Count -eq 1) { $lines -replace '^SESSION_SECRET=.*$', "SESSION_SECRET=$new" | Set-Content backend\.env; 'written' } else { 'NOT written: the settings file was not read as expected' }
+   Remove-Variable new, lines
+   @(Get-Content backend\.env).Count -eq @(Get-Content backend\.env.before-secret).Count
+   ```
+
+   If it prints `NOT written` or `False`, do the undo of this step and stop.
 4. In both cases remove the saved file, so an old value cannot come back:
 
    ```powershell
@@ -397,10 +418,23 @@ value, so a reset link that was sent before the change stops working.
 
 7. Open an admin page that was signed in before step 1 and reload it. It must ask for a sign in again. That is the
    proof that cookies signed with the old secret are refused.
+8. Remove the copy of step 3. The second line must print `False`:
 
-- Pass: step 6 and step 7 show what they say.
+   ```powershell
+   Remove-Item -LiteralPath backend\.env.before-secret -ErrorAction SilentlyContinue
+   Test-Path -LiteralPath backend\.env.before-secret
+   ```
+
+   The copy holds the old secret and every other setting, so it must not stay on the PC. It is only good inside
+   this step. Never put it back after another step of this check was done, because that would bring the old value
+   of that step back too.
+
+- Pass: step 6 and step 7 show what they say, and step 8 printed `False`.
 - Fail: an admin page from before the change still works without a new sign in.
-- Undo: none is needed. A new secret only ends sign ins. If the kiosk does not start, run step 3 again.
+- Undo, only before step 8: stop the kiosk and put the copy of step 3 back with
+  `Move-Item -LiteralPath backend\.env.before-secret -Destination backend\.env -Force`. The settings file is then
+  the one from before step 3, with the old secret. Start this step again at step 1. If step 2 printed `0`, there
+  is no copy and no undo is needed, because a new secret only ends sign ins.
 - Stop when the start prints "Could not save a session secret".
 
 ### Step E: every other key of the old file
@@ -457,8 +491,10 @@ second database with another name, counts, and removes that second database agai
 
 ### Who, where and before you start
 
-- Who: the owner, or a teammate the owner has signed in. The Windows account must be an administrator, because
-  only administrators can read the MySQL root password file (`mysql-data\kiosk-root-password.txt`).
+- Who: the owner, or a teammate the owner has signed in. Use a Windows account that is an administrator. When MySQL
+  was installed as a Windows service, only administrators can read the MySQL root password file
+  (`mysql-data\kiosk-root-password.txt`). Without the service, the account that ran the install can read it too
+  (`Set-ServiceRootAcl` and `Set-PrivateAcl` in `KioskCommon.ps1`).
 - Where: the team's test VM only. Never a centre PC and never a PC that runs the real kiosk.
 - The kiosk on the VM was installed with `install.cmd` and is about to be updated (part A is done just before the
   update of check 3).
@@ -524,7 +560,8 @@ without anything being wrong.
 
 ### Part B: load the backup into the drill database and compare
 
-1. Open PowerShell 7 with "Run as administrator" and set the names:
+1. Open PowerShell 7 with "Run as administrator" and set the names. Keep this window open until the cleanup at the
+   end of check 2 is done, because part C, its undo and the cleanup use these names:
 
    ```powershell
    $root   = 'C:\RPXperienceKiosk'
@@ -599,12 +636,33 @@ record and go to the cleanup.
 
 All of part C is to confirm on the VM.
 
-1. Stop the kiosk.
-2. Let the kiosk's own database user use the drill database. The name of the user is read from the settings file
-   into a variable and is not shown:
+1. Stop the kiosk. Then check that this is still the window of part B, with its names and its client file. This
+   must print `True`:
+
+   ```powershell
+   [bool]($mysql -and $cnf -and $drill -and (Test-Path -LiteralPath $cnf))
+   ```
+
+   If it prints `False`, the window was closed in between. Run step 1 of part B and steps 2 and 3 of part A again
+   in the new window before you go on. With an empty name the commands below would not do what this page says.
+2. Check the starting state of the settings file, then let the kiosk's own database user use the drill database.
+   First the check. It changes nothing. It must print `1`, then `0`, then `False`:
 
    ```powershell
    $envFile = Join-Path $root 'app\backend\.env'
+   (Select-String -Path $envFile -Pattern '^DB_NAME=dp_kiosk_db$').Count
+   (Select-String -Path $envFile -Pattern '^DB_NAME=dp_kiosk_db_restoredrill$').Count
+   Test-Path -LiteralPath "$envFile.before-drill"
+   ```
+
+   If the second number is `1` or the last line prints `True`, an earlier try left the drill database's name in the
+   settings file or left its copy of the settings file behind: do the undo below first, then start part C again.
+   If it prints `0`, `0` and `False`, this kiosk does not use the installer's database name and part C does not
+   fit it: write "page check not done" into the record and go to the cleanup. Nothing was changed so far.
+
+   Then give the right. The name of the user is read from the settings file into a variable and is not shown:
+
+   ```powershell
    $dbUser  = ((Get-Content $envFile) -match '^DB_USER=')[0] -replace '^DB_USER=', ''
    if (-not $dbUser) { throw 'DB_USER was not found. Stop here and do the cleanup.' }
    $hosts   = & $mysql "--defaults-extra-file=$cnf" -N -B -e "SELECT host FROM mysql.user WHERE user = '$dbUser'"
@@ -612,12 +670,13 @@ All of part C is to confirm on the VM.
    ```
 
 3. Keep a copy of the settings file and change only the database name. The last line must print `1`. If it prints
-   `0`, do the undo below and stop:
+   `0`, do the undo below and stop. The first line refuses to write over a copy that is already there, so the copy
+   always stays the file from before the drill:
 
    ```powershell
-   Copy-Item -LiteralPath $envFile -Destination "$envFile.before-drill"
-   (Get-Content $envFile) -replace '^DB_NAME=.*$', "DB_NAME=$drill" | Set-Content $envFile
-   (Select-String -Path $envFile -Pattern "^DB_NAME=$drill$").Count
+   [IO.File]::Copy($envFile, "$envFile.before-drill")
+   (Get-Content $envFile) -replace '^DB_NAME=.*$', 'DB_NAME=dp_kiosk_db_restoredrill' | Set-Content $envFile
+   (Select-String -Path $envFile -Pattern '^DB_NAME=dp_kiosk_db_restoredrill$').Count
    ```
 
 4. Ask the kiosk's own check which database it reads. Run it in `C:\RPXperienceKiosk\app`:
@@ -636,16 +695,33 @@ All of part C is to confirm on the VM.
 7. Keep this part under 10 minutes. The kiosk still writes its settings files in `backend\data` while it reads the
    drill database.
 
-Undo of part C, always, also after a stop:
+Undo of part C, always, also after a stop. Stop the kiosk first, with Ctrl+C in its window. Then check the names.
+This must print `True`:
 
 ```powershell
-# stop the kiosk first: Ctrl+C in its window
-Move-Item -LiteralPath "$envFile.before-drill" -Destination $envFile -Force
+[bool]($mysql -and $cnf -and $drill -and $envFile -and $dbUser -and $hosts)
+```
+
+If it prints `False`, the window was closed in between, or part C stopped before its step 2 was finished. Run
+step 1 of part B, steps 2 and 3 of part A and the two blocks of step 2 of part C again, whatever the check in that
+step prints this time. They set the same names again. The second block gives the same right a second time, which
+changes nothing, and the undo takes it away.
+
+```powershell
+if (Test-Path -LiteralPath "$envFile.before-drill") { Move-Item -LiteralPath "$envFile.before-drill" -Destination $envFile -Force }
 (Select-String -Path $envFile -Pattern '^DB_NAME=dp_kiosk_db$').Count
 foreach ($h in $hosts) { & $mysql "--defaults-extra-file=$cnf" -e "REVOKE ALL PRIVILEGES ON $drill.* FROM '$dbUser'@'$h'" }
 ```
 
-The count must print `1`.
+The count must print `1`. If it prints `0`, no copy was there and the settings file still names the drill
+database. Set the name back and count again. This changes the line only when it names the drill database:
+
+```powershell
+(Get-Content $envFile) -replace '^DB_NAME=dp_kiosk_db_restoredrill$', 'DB_NAME=dp_kiosk_db' | Set-Content $envFile
+(Select-String -Path $envFile -Pattern '^DB_NAME=dp_kiosk_db$').Count
+```
+
+If it still prints `0`, stop and tell the owner. Do not start the kiosk.
 
 - Pass: step 4 names the drill database with the right number of tables, the two pages load, and no key warning
   appears.
@@ -653,18 +729,28 @@ The count must print `1`.
 
 ### Cleanup, always
 
-Do this after part B, after part C and after every stop.
+Do this after part B, after part C and after every stop. First check that the names, the client file and the count
+are there. This must print `True`:
+
+```powershell
+[bool]($mysql -and $cnf -and (Test-Path -LiteralPath $cnf) -and (Get-Command Show-Counts -ErrorAction SilentlyContinue))
+```
+
+If it prints `False`, the window was closed in between. Run step 1 of part B and steps 2 and 3 of part A again in
+the new window, then go on here.
 
 ```powershell
 & $mysql "--defaults-extra-file=$cnf" -e "DROP DATABASE dp_kiosk_db_restoredrill"
 & $mysql "--defaults-extra-file=$cnf" -N -B -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'dp_kiosk_db_restoredrill'"
 Show-Counts 'dp_kiosk_db'
 Remove-Item -LiteralPath $cnf -Force
-Test-Path $cnf
+Get-ChildItem $env:TEMP -Filter 'drill-*.cnf' | Remove-Item -Force
+@(Get-ChildItem $env:TEMP -Filter 'drill-*.cnf').Count
 ```
 
 You should see `0` for the drill database, the same eight numbers for the kiosk's database as in step 5 of part B,
-and `False` for the client file. Then start the kiosk and run `kiosk-status.cmd`. It must say that the kiosk
+and `0` for the client files. The last two lines also remove a client file that a closed window left behind,
+because each client file holds the root login. Then start the kiosk and run `kiosk-status.cmd`. It must say that the kiosk
 servers run.
 
 ### Stop conditions and record for check 2
@@ -706,7 +792,10 @@ a fresh install, and what a real power cut leaves behind.
 Every run of `install.cmd`, `update.cmd` and `uninstall.cmd` ends with an exit code. Print it right after the run
 with `$LASTEXITCODE`. The installer document lists them under
 [Safety features](features/command-line-install.md#safety-features): 0 done, 1 failed and undone, 2 an
-administrator step is missing, 3 refused.
+administrator step is missing, 3 refused. "Failed and undone" holds for `install.cmd` and `update.cmd`. For
+`uninstall.cmd`, exit code 1 means that the uninstall failed or that something of the kiosk is still there, and
+nothing is put back. It prints the error, or one line "still there: ..." for each thing that is left
+(`scripts/install/package/Uninstall-Kiosk.ps1`).
 
 ### Part A: fresh install
 
@@ -883,6 +972,10 @@ The folders are only switched in the later step "Switch to the new version", whi
 and is over in a moment, so it is hard to hit by hand. If the folder list of step 4 shows `app.old` and no `app`,
 the cut landed inside it. Write that down as a third case.
 
+A cut can also land after the switch, while the step "Check the new version" runs or while the folder `app.old` is
+removed. The folder list of step 4 then shows `app` and `app.old` and no `app.new`. Write that down as a fourth
+case. In this case `app` is already the newer build and the database changes were already made.
+
 1. Do part A of check 2 (the baseline counts).
 2. Start the update with `.\install.cmd` in the folder of the newer package and watch the step lines.
 3. The moment the chosen step line appears, power the VM off in the program that hosts the VM. Do not use Shut down
@@ -912,6 +1005,13 @@ update goes on:
   way: the previous version is put back first". The line above follows it when the folder `app.new` is still there.
 - Then, in every case: "the leftovers of the unfinished run are cleared". This line can also show alone, when only
   the record of the stopped run was left.
+- In the fourth case (`app` and `app.old`, no `app.new`) that line shows alone too. The code removes `app.old`
+  without a line of its own and puts nothing back, so the kiosk stays on the newer build although the check of the
+  new version never finished. The run then goes on with "build Y is already installed: it is repaired (files put
+  back, settings and data kept)", where Y is the newer build. To confirm on the VM: whether that repair checks the
+  start screen, the database and the feedback questions before it says it is done. In this case do step 6 with
+  extra care, because no check of the new version has passed yet, and the `schema_migrations` count should be the
+  one of the newer build.
 
 To confirm on the VM, and the main reason for this part: the code that clears up after a stopped run moves folders
 and data back, but no line in it loads the database backup. A normal failed update does load it back
@@ -995,7 +1095,9 @@ installer's own words, the time each run took, and for part D the exact step at 
 
 In these drills a person breaks one real thing by hand, watches what the kiosk shows, and writes down what it
 showed and after how long. There is no fault button and no fault script in the kiosk, and none is to be made for
-this.
+this. The "Send test incident" button on the admin page is not a drill. It opens a test incident that closes by
+itself in 10 minutes and breaks nothing (`frontend/admin/js/incidents.js`), so it shows nothing about how the kiosk
+recovers.
 
 ### Rules for these drills
 
@@ -1098,6 +1200,9 @@ What should show, by the state you wrote down:
   before step 2, it takes up to about 6 minutes. An incident "Kiosk server down" will most likely not open, because
   that needs 2 failed health checks in a row and the checks are 5 minutes apart.
 - Manual mode, or `KIOSK_AUTOMATION` set to `off` or `dry-run`. Nothing starts the kiosk server on a schedule.
+  With `dry-run` in Automatic mode and a policy in force, the schedule still writes down a start and the server
+  terminal prints "Automation [dry run] start: ...", but it starts nothing
+  (`backend/features/serverControl/scheduler.js`). Do not read that line as a start.
   "System Health" shows the kiosk server card as "Not reachable" the next time it checks. After 2 failed health
   checks the incident "Kiosk server down" opens, marked critical. With the default 300 seconds, that is between
   about 5 and 11 minutes after step 2. The incident says "The wall screen on the server PC cannot load its pages."
@@ -1257,8 +1362,8 @@ What should show:
   appears yet, because an incident is saved in the database. The failed checks are counted in memory and in a small
   file instead (`backend/features/aiops/outage.js`).
 - After it is back: at the next check that reaches the database, one incident is written that is already over. Its
-  title has the form "Database down for N minutes" and it is marked critical and resolved
-  (`backend/features/aiops/incidents.js`). It is only written when at least 2 checks failed.
+  title has the form "Database down for N minutes", or "Database down (last failed check <time>)" when the end of
+  the outage is not known, and it is marked critical and resolved (`backend/features/aiops/incidents.js`). It is only written when at least 2 checks failed.
 - With "Email every admin about faults" on: one email with the subject "Fault: Database not answering" once the
   outage counts. That is after 2 failed checks, about 1 to 2 minutes after step 1 with the default "Check every" of
   60 seconds. It goes to the list of admin addresses that the kiosk saved while the database still answered. A
@@ -1326,6 +1431,8 @@ part slows down first.
 Before it starts (`refusals` in `scripts/load-lab/lab.js`), it refuses to run when:
 
 - the port is 3000 or 3003 (the real kiosk), or outside 1024 to 65532;
+- the port plus 3 is 3000 or 3003, because the lab's own kiosk server runs on the lab port plus 3. Port 2997 is
+  refused for this reason;
 - `DB_NAME` is missing, is `dp_kiosk_db`, or does not end in `_citest` or `_loadlab`;
 - `DB_USER` is missing or the database password is empty;
 - `DB_HOST` is not this PC;
