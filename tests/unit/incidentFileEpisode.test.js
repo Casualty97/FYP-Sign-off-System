@@ -744,6 +744,19 @@ test('a read that never answers does not stop a new one when the file is opened 
     assert.ok(page.html().includes(ONE));
 });
 
+test('an open file waits for a slow read and does not send another one next to it', async () => {
+    const row = closedRow();
+    const page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+    await page.open();
+    await page.wait(MIN, 5 * SEC);
+    assert.equal(page.files().length, 1, 'the first read');
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE, state: 'partial' }));
+    await page.wait(MIN, 5 * SEC);
+    assert.equal(page.files().length, 2, 'a read of a file that can still change');
+    assert.ok(page.html().includes(ONE));
+});
+
 test('a saved copy that is still to be made is waited for, and one that will not come is not', async () => {
     // an outage of an hour ago that was only written now, in a history the server has made no copy for yet
     const run = async (edit, minutes) => {
