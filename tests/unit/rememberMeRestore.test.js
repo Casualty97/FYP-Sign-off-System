@@ -1,7 +1,8 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the sign-in that a "keep me signed in" token brings back (restore in backend/core/rememberMe.js) and
-// for the sign-in while the database does not answer (loginUser in backend/core/auth.js). The database is a stand-in
-// and the tokens file sits in a temp folder, so no database is opened and backend/data is never touched.
+// Unit tests for the sign-in that a "keep me signed in" token brings back (restore in backend/core/rememberMe.js), for
+// what the login page is told and does with it (tryRememberedSignIn in frontend/admin/js/core.js) and for the sign-in
+// while the database does not answer (loginUser in backend/core/auth.js). The database is a stand-in and the tokens
+// file sits in a temp folder, so no database is opened and backend/data is never touched.
 // Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -9,8 +10,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-restore-'));
+const DIR =fs.mkdtempSync(path.join(os.tmpdir(), 'remember-restore-'));
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
 const stub = (relative, exports) => {
@@ -52,7 +54,7 @@ function visit(token) {
         session: { regenerate(done) { this.fresh = true; done(null); } }
     };
     const res = { clearCookie: (name, options) => cleared.push({ name, options }) };
-    return new Promise((resolve) => rememberMe.restore(req, res, () => resolve({ session: req.session, cleared })));
+    return new Promise((resolve) => rememberMe.restore(req, res, () => resolve({ session: req.session, cleared, req })));
 }
 
 test('a database error signs nobody in and keeps the token record and the cookie', async () => {
@@ -140,6 +142,111 @@ test('an unknown or expired token never reaches the database and signs nobody in
     assert.equal(expired.session.user, undefined);
     assert.equal(expired.cleared.length, 1);
     assert.equal(database.asked.length, 0);
+});
+
+// ---------------------------------------------------------------- what the login page is told, and what it does
+// GET /api/admin/remember, asked with the request that restore has just seen
+const pageAsks = rememberMe.router.stack[0].route.stack[0].handle;
+function answerTo(req) {
+    const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+    pageAsks(req, res);
+    return { status: res.code, body: res.body };
+}
+const ENDED = { status: 401, body: { success: false, error: 'Not signed in on this browser' } };
+
+test('while the account cannot be checked the page is told so, and is not told that the sign-in ended', async () => {
+    seed('token-a');
+    database.answer = (done) => done(failure('ECONNREFUSED'));
+    const { req } = await visit('token-a');
+    assert.deepEqual(answerTo(req), { status: 503, body: { success: false, unchecked: true, error: 'The sign-in could not be checked' } });
+    assert.equal(req.session.user, undefined, 'the answer signs nobody in');
+});
+
+test('an ended token, an unknown token and a browser with no token are still told that nobody is signed in', async () => {
+    // the database does not answer for any of these: only a token that is still good may hear about it
+    database.answer = (done) => done(failure('ECONNREFUSED'));
+    seed('token-a');
+    assert.deepEqual(answerTo((await visit('some-other-token')).req), ENDED, 'an unknown token');
+    seed('token-a', { expiresAt: new Date(Date.now() - 1000).toISOString() });
+    assert.deepEqual(answerTo((await visit('token-a')).req), ENDED, 'an expired token');
+    assert.equal(database.asked.length, 0);
+    assert.deepEqual(answerTo({ headers: {}, session: {} }), ENDED, 'no token');
+    assert.deepEqual(answerTo({ headers: {} }), ENDED, 'no session at all');
+    // the database answers that the account is gone: that is an end, not a check that could not be made
+    seed('token-a');
+    database.answer = (done) => done(null, []);
+    assert.deepEqual(answerTo((await visit('token-a')).req), ENDED, 'an account that is gone');
+});
+
+test('a signed-in browser is answered with its account, and a mark from the browser itself counts for nothing', async () => {
+    const record = seed('token-a');
+    database.answer = (done) => done(null, [ACCOUNT]);
+    const { req } = await visit('token-a');
+    assert.deepEqual(answerTo(req), { status: 200, body: { success: true, user: { id: 7, username: 'staff', role: 'admin' }, rememberUntil: record.expiresAt } });
+    assert.deepEqual(answerTo({ headers: {}, session: {}, query: { rememberUnchecked: 'true' }, body: { rememberUnchecked: true } }), ENDED);
+});
+
+const CORE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/core.js'), 'utf8');
+const cutPage = (name) => new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}').exec(CORE)[0];
+const answered = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+
+// the login page of a browser that chose "keep me signed in", with the real functions of core.js
+function loginPage(answer) {
+    const store = { adminRememberHint: JSON.stringify({ username: 'staff', until: new Date(Date.now() + 60 * 60 * 1000).toISOString() }) };
+    const fields = { username: { value: '' }, password: { focused: 0, focus() { this.focused++; } } };
+    const page = { notes: [], asked: [], signedIn: [], started: [] };
+    const ctx = vm.createContext({
+        localStorage: { getItem: (key) => (key in store ? store[key] : null), removeItem: (key) => { delete store[key]; } },
+        document: { getElementById: (id) => fields[id] || null },
+        fetch: async (url) => { page.asked.push(url); return answer(); },
+        showLoginNote: (text) => page.notes.push(text),
+        finishAdminSignIn: async (user, until) => { page.signedIn.push({ user, until }); },
+        initActivityTracking: () => page.started.push('activity'),
+        startSessionMonitoring: () => page.started.push('monitoring')
+    });
+    vm.runInContext([cutPage('adminRememberHint'), cutPage('clearAdminRememberHint'), cutPage('tryRememberedSignIn')].join('\n'), ctx);
+    return { ...page, fields, hint: () => store.adminRememberHint || null, load: () => vm.runInContext('tryRememberedSignIn()', ctx) };
+}
+
+test('the login page keeps its note of the 1 day sign-in when the check could not be made, and asks once', async () => {
+    const page = loginPage(() => answered(503, { success: false, unchecked: true, error: 'The sign-in could not be checked' }));
+    const before = page.hint();
+    await page.load();
+    assert.equal(page.hint(), before, 'the note of this browser stays, so a reload can sign in once the database is back');
+    assert.deepEqual(page.notes, [
+        'Signing you in as staff',
+        'Your 1-day sign-in could not be checked, because the database is not answering. It is kept. Reload this page once the database is back.'
+    ]);
+    assert.equal(page.fields.username.value, 'staff');
+    assert.equal(page.fields.password.focused, 0, 'a password cannot sign in now either, so the page does not ask for one');
+    assert.deepEqual(page.asked, ['/api/admin/remember'], 'one question, no loop');
+    assert.deepEqual(page.signedIn, [], 'nobody is signed in');
+    assert.deepEqual(page.started, []);
+    // a second load of the page asks again and, with the database back, signs in
+    const later = loginPage(() => answered(200, { success: true, user: { id: 7, username: 'staff', role: 'admin' }, rememberUntil: 'until' }));
+    await later.load();
+    assert.deepEqual(later.signedIn, [{ user: { id: 7, username: 'staff', role: 'admin' }, until: 'until' }]);
+    assert.deepEqual(later.notes, ['Signing you in as staff', '']);
+    assert.deepEqual(later.started, ['activity', 'monitoring']);
+});
+
+test('the login page still forgets the 1 day sign-in when the server says it ended, or answers anything else', async () => {
+    const answers = [
+        answered(401, { success: false, error: 'Not signed in on this browser' }),
+        answered(503, { success: false, error: 'Service unavailable' }),
+        answered(503, { success: false, unchecked: 'yes' }),
+        answered(500, { success: false, unchecked: true }),
+        answered(200, { success: false, unchecked: true })
+    ];
+    for (const answer of answers) {
+        const page = loginPage(() => answer);
+        await page.load();
+        const said = `${answer.status} ${JSON.stringify(await answer.json())}`;
+        assert.equal(page.hint(), null, `${said}: the note of this browser is gone`);
+        assert.equal(page.notes[1], 'Your 1-day sign-in has ended. Enter your password to sign in again.', said);
+        assert.equal(page.fields.password.focused, 1, said);
+        assert.deepEqual(page.signedIn, [], said);
+    }
 });
 
 // ---------------------------------------------------------------- the sign-in itself

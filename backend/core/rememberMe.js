@@ -113,8 +113,12 @@ function restore(req, res, next) {
     }
     db().all('SELECT id, username, role, password_hash FROM admin_users WHERE id = ? AND is_active = 1 AND is_deleted = 0', [record.userId], (err, rows) => {
         // the account could not be checked (the database did not answer): nobody is signed in, and the token and its
-        // cookie stay for a later request. Only an answer that shows no such account ends the token
-        if (err) return next();
+        // cookie stay for a later request. Only an answer that shows no such account ends the token. The mark lets
+        // the route below tell the login page that the token did not end
+        if (err) {
+            req.rememberUnchecked = true;
+            return next();
+        }
         const user = rows && rows[0];
         if (!user || passwordMark(user.password_hash) !== record.passwordMark) {
             save(records.filter((r) => r.hash !== record.hash));
@@ -132,10 +136,13 @@ function restore(req, res, next) {
     });
 }
 
-// GET /api/admin/remember: the page asks on load whether this browser is still signed in
+// GET /api/admin/remember: the page asks on load whether this browser is still signed in. A token that is still good
+// while its account could not be checked answers 503: nobody is signed in, and the page keeps its note for a later load
 const router = express.Router();
 router.get('/', (req, res) => {
-    if (!req.session || !req.session.user) return res.status(401).json({ success: false, error: 'Not signed in on this browser' });
+    const signedIn = Boolean(req.session && req.session.user);
+    if (!signedIn && req.rememberUnchecked === true) return res.status(503).json({ success: false, unchecked: true, error: 'The sign-in could not be checked' });
+    if (!signedIn) return res.status(401).json({ success: false, error: 'Not signed in on this browser' });
     res.json({ success: true, user: req.session.user, rememberUntil: req.session.rememberUntil || null });
 });
 
