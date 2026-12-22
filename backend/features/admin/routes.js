@@ -1016,26 +1016,24 @@ const uploadTree3dMusic = multer({
 // ==================== 4. AUTHENTICATION ROUTES ====================
 
 // In /login endpoint, replace or modify:
-router.post('/login', (req, res) => {
-    const { username, password } = req.body;
+router.post('/login', (req, res, next) => {
+    const { username, password } = req.body || {};
     
-    // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js), asked before the password is looked at
-    const loginLimited = loginLimit.check(username, req.ip);
-    if (loginLimited.blocked) return res.status(429).json({ error: loginLimit.message(loginLimited.retryAfterMs) });
+    // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js). It counts the try before the password is
+    // looked at, so it also holds for tries that arrive together, and it settles each try once
+    loginLimit.signIn(username, req.ip, (answer) => auth.loginUser(username, password, answer)).then(({ blocked, retryAfterMs, late, err, user, locked }) => {
+        if (blocked) return res.status(429).json({ error: loginLimit.message(retryAfterMs) });
+        if (late) return res.status(503).json({ success: false, error: loginLimit.LATE_TEXT });
     // <Jun Kai end>
-    auth.loginUser(username, password, (err, user) => {
         if (err) {
             logAudit('LOGIN_FAILED', username, null, null, req);
-            // <Jun Kai start> a wrong password counts; a database error (it carries a code) does not
-            if (!err.code && loginLimit.fail(username, req.ip)) logAudit('LOGIN_LOCKED', username, null, null, req);
-            // <Jun Kai end>
+            if (locked) logAudit('LOGIN_LOCKED', username, null, null, req); // <Jun Kai/>
             // <Jun Kai start> the text of a database error names the database's address and port, so it stays in the
             // server's log (auth.loginUser prints it) and the login page gets a plain sentence instead
             if (err.code) return res.status(503).json({ success: false, error: 'The sign in could not be checked because the database is not answering. Please try again in a few minutes.' });
             // <Jun Kai end>
             return res.status(401).json({ error: err.message });
         }
-        loginLimit.success(username, req.ip); // <Jun Kai/>
         
         // <Jun Kai start> a new session id at sign-in: an id that was handed out before the sign-in (for example one an
         // attacker planted in the browser) never becomes a signed-in session (session fixation)
@@ -1059,7 +1057,7 @@ router.post('/login', (req, res) => {
         });
         // <Jun Kai end>
         }); // <Jun Kai/> end of session.regenerate
-    });
+    }).catch(next); // <Jun Kai/>
 });
 
 // Endpoint for logout logging
@@ -4459,8 +4457,11 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
         // Verify the user's password and role
         const verifyUser = await new Promise((resolve, reject) => {
             auth.loginUser(username, password, (err, user) => {
-                if (err) reject(err);
+                // <Jun Kai start> a wrong password gets the 401 below, so requestLimit.passwordChecks counts it. It was
+                // answered as a failed ZIP, which is not counted, so this route had no limit on wrong passwords
+                if (err && err.code) reject(err);
                 else resolve(user);
+                // <Jun Kai end>
             });
         });
         

@@ -1,0 +1,316 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the limit on wrong passwords when tries arrive together. The real sign-in route and the real
+// auth.loginUser run in a small express app. MySQL is a stand in, and so is the slow password check: it takes a few
+// milliseconds and counts how often it was asked. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('http');
+const { Writable } = require('stream');
+const express = require('express');
+const bcrypt = require('bcrypt');
+
+// ---------------------------------------------------------------- the stand ins
+const SHAPE = '$2b$12$'; // what auth.js takes for a stored password hash
+const world = {};
+function fresh() {
+    Object.assign(world, {
+        lookups: 0, // how many tries asked for an account
+        checks: 0, // how many passwords were really looked at
+        fault: null, // an error the database answers with
+        silent: false, // a database that never answers
+        plain: null, // a username whose password is still stored as typed (a new install)
+        saveFault: null, // an error when that password is saved as a hash
+        audit: [],
+        waitMs: 15 // how long a check takes; 0 is at once
+    });
+    loginLimit.reset();
+}
+const later = (work) => (world.waitMs ? setTimeout(work, world.waitMs) : setImmediate(work));
+bcrypt.compare = (typed, stored) => new Promise((resolve) => {
+    world.checks++;
+    later(() => resolve(stored === `${SHAPE}right-${typed}`));
+});
+// every account "name" has the password "pw-name"; a name that starts with "nobody" has no account
+const accountOf = (name) => (/^nobody/.test(name) ? null : {
+    id: 1, username: name, role: 'system_admin', is_active: 1,
+    password_hash: world.plain === name ? `pw-${name}` : `${SHAPE}right-pw-${name}`
+});
+const ask = (sql, params, callback) => {
+    if (/FROM admin_users/.test(sql)) {
+        world.lookups++;
+        if (world.silent) return;
+        return later(() => (world.fault ? callback(world.fault, null) : callback(null, accountOf(String(params[0])))));
+    }
+    if (/INSERT INTO audit_logs/.test(sql)) world.audit.push(params[0]);
+    if (/SET password_hash/.test(sql) && world.saveFault) return setImmediate(() => callback(world.saveFault));
+    setImmediate(() => callback && callback.call({ lastID: 1, changes: 1 }, null, null));
+};
+const pool = { on() {}, query: (sql, params, callback) => ask(sql, params, callback || (() => {})), promise: () => ({ query: async () => [[]] }), getConnection() {} };
+const standIn = {
+    pool, get: ask, all: (sql, params, callback) => ask(sql, params, (err, row) => callback(err, row ? [row] : [])), run: ask, query: ask,
+    withTransaction(work, done) { done(new Error('not used here')); }, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {}
+};
+const dbFile = require.resolve('../../backend/core/db');
+require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: standIn };
+
+const loginLimit = require('../../backend/core/loginLimit');
+const adminRoutes = require('../../backend/features/admin/routes');
+
+// ---------------------------------------------------------------- the app
+// The requests are handed to the app without a network connection, so 300 of them really arrive in the same moment
+// (Windows refuses the last ones of 300 new connections).
+let throwing = 0; // how many of the next answers throw instead of being sent
+const app = express();
+app.use((req, res, next) => {
+    req.body = req.typed;
+    req.session = { user: req.signedIn, regenerate(done) { done(); }, touch() {} };
+    const json = res.json.bind(res);
+    res.json = (body) => { if (throwing > 0) { throwing--; throw new Error('the answer could not be written'); } return json(body); };
+    next();
+});
+app.use('/api/admin', adminRoutes);
+app.use('/api/admin/data-export', require('../../backend/features/archive/exportRoutes'));
+app.use((err, req, res, next) => (res.headersSent ? next(err) : res.status(500).send('failed')));
+
+function post(url, typed, address = '10.0.0.9', signedIn = undefined) {
+    return new Promise((resolve) => {
+        const req = new http.IncomingMessage({ remoteAddress: address, readable: true });
+        Object.assign(req, { method: 'POST', url, headers: { host: 'kiosk' }, typed, signedIn });
+        const res = new http.ServerResponse(req);
+        const parts = [];
+        res.assignSocket(new Writable({ write(chunk, encoding, done) { parts.push(chunk); done(); } }));
+        res.on('finish', () => {
+            const text = Buffer.concat(parts).toString('utf8').split('\r\n\r\n').slice(1).join('');
+            let body = {};
+            try { body = JSON.parse(text); } catch { /* the error page */ }
+            resolve({ status: res.statusCode, ...body });
+        });
+        app(req, res);
+    });
+}
+const signIn = (username, password, address) => post('/api/admin/login', { username, password }, address);
+const turns = async (count) => { for (let i = 0; i < count; i++) await new Promise((resolve) => setImmediate(resolve)); };
+const many = (count, one) => Promise.all(Array.from({ length: count }, (_, i) => one(i)));
+const tally = (answers) => answers.reduce((all, a) => ({ ...all, [a.status]: (all[a.status] || 0) + 1 }), {});
+
+// ---------------------------------------------------------------- tries sent together
+test('300 wrong passwords sent together for one username: only 5 are looked at', async () => {
+    fresh();
+    const answers = await many(300, (i) => signIn('someone', `wrong${i}`));
+    assert.equal(world.checks, 5, 'passwords looked at');
+    assert.deepEqual(tally(answers), { 401: 5, 429: 295 });
+    assert.equal(world.audit.filter((a) => a === 'LOGIN_LOCKED').length, 1, 'one line in the audit log for the lock');
+    assert.equal((await signIn('someone', 'pw-someone')).status, 429, 'the lock holds for the next try');
+    assert.equal(world.checks, 5);
+});
+
+test('300 wrong passwords sent together on 300 usernames from one address: only 20 are looked at', async () => {
+    fresh();
+    const answers = await many(300, (i) => signIn(`person${i}`, 'one-password'));
+    assert.equal(world.checks, 20, 'passwords looked at');
+    assert.deepEqual(tally(answers), { 401: 20, 429: 280 });
+});
+
+test('names without an account count the same way when they are sent together', async () => {
+    fresh();
+    const answers = await many(100, (i) => signIn(`nobody${i}`, 'x'));
+    assert.equal(world.lookups, 20);
+    assert.deepEqual(tally(answers), { 401: 20, 429: 80 });
+});
+
+// ---------------------------------------------------------------- right passwords sent together
+test('20 right sign-ins at once from one address all work: 20 usernames, or one username that 20 people share', async () => {
+    fresh();
+    assert.deepEqual(tally(await many(20, (i) => signIn(`staff${i}`, `pw-staff${i}`))), { 200: 20 }, '20 usernames');
+    fresh();
+    assert.deepEqual(tally(await many(20, () => signIn('shared', 'pw-shared'))), { 200: 20 }, 'one username');
+    fresh();
+    for (const name of ['a', 'b', 'c']) assert.equal((await signIn(name, 'typo')).status, 401);
+    assert.deepEqual(tally(await many(40, (i) => signIn(`staff${i}`, `pw-staff${i}`))), { 200: 40 }, '40 usernames after three typing mistakes');
+    assert.equal(loginLimit.check('anyone', '10.0.0.9').blocked, false, 'and nothing is locked after them');
+});
+
+test('a right sign-in goes through while someone else at that address tries wrong ones on another username', async () => {
+    fresh();
+    const [others, mine] = await Promise.all([many(300, (i) => signIn('someone', `wrong${i}`)), signIn('staff', 'pw-staff')]);
+    assert.equal(mine.status, 200);
+    assert.deepEqual(tally(others), { 401: 5, 429: 295 });
+    fresh();
+    const [nineteen, later] = await Promise.all([many(19, (i) => signIn(`person${i}`, 'wrong')), many(3, (i) => signIn(`staff${i}`, `pw-staff${i}`))]);
+    assert.deepEqual(tally(nineteen), { 401: 19 });
+    assert.deepEqual(tally(later), { 200: 3 }, 'with 19 wrong ones on 19 other usernames too');
+});
+
+test('a lock starts only with passwords that were really wrong, and then it refuses the tries that still wait', async () => {
+    fresh();
+    const [first, , last] = await Promise.all([signIn('staff', 'pw-staff'), many(30, (i) => signIn(`person${i}`, 'wrong')), signIn('other', 'pw-other')]);
+    assert.equal(first.status, 200);
+    assert.equal(last.status, 429, '20 wrong ones before it locked the address, as they do one after another');
+});
+
+test('a right password after wrong ones clears the count, also when they are sent together', async () => {
+    fresh();
+    for (let i = 0; i < 4; i++) assert.equal((await signIn('staff', `typo${i}`)).status, 401);
+    assert.equal((await signIn('staff', 'pw-staff')).status, 200);
+    assert.deepEqual(tally(await many(4, (i) => signIn('staff', `typo${i}`))), { 401: 4 }, 'counted from zero again');
+    assert.equal((await signIn('staff', 'pw-staff')).status, 200, 'four wrong ones do not lock');
+});
+
+// ---------------------------------------------------------------- answers that are not about the password
+test('an error of the database is not a wrong password, and it does not take a wrong one back', async () => {
+    fresh();
+    world.fault = Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' });
+    assert.deepEqual(tally(await many(30, () => signIn('staff', 'pw-staff'))), { 503: 30 });
+    world.fault = null;
+    assert.equal((await signIn('staff', 'pw-staff')).status, 200, '30 errors did not lock anyone out');
+
+    for (let i = 0; i < 4; i++) assert.equal((await signIn('staff', `typo${i}`)).status, 401);
+    world.fault = Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' });
+    await many(3, () => signIn('staff', 'pw-staff'));
+    world.fault = null;
+    assert.equal((await signIn('staff', 'typo5')).status, 401);
+    assert.equal((await signIn('staff', 'pw-staff')).status, 429, 'the four wrong ones before the errors still count, so the fifth locked');
+});
+
+test('a right password that a new install could not save as a hash is not counted as a wrong one', async () => {
+    fresh();
+    world.plain = 'staff';
+    world.saveFault = Object.assign(new Error('lock wait'), { code: 'ER_LOCK_WAIT_TIMEOUT' });
+    for (let i = 0; i < 6; i++) assert.equal((await signIn('staff', 'pw-staff')).error, 'Authentication failed', `try ${i + 1}`);
+    world.saveFault = null;
+    assert.equal((await signIn('staff', 'pw-staff')).status, 200);
+});
+
+test('an answer that cannot be written counts the try once, and a right one not at all', async () => {
+    fresh();
+    for (let i = 0; i < 4; i++) {
+        throwing = 1;
+        await signIn('staff', `typo${i}`);
+    }
+    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, false, 'four wrong ones are four, not eight');
+    assert.equal((await signIn('staff', 'typo5')).status, 401);
+    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, true, 'and the fifth locks');
+    fresh();
+    for (let i = 0; i < 8; i++) {
+        throwing = 1;
+        await signIn('staff', 'pw-staff');
+    }
+    assert.equal((await signIn('staff', 'pw-staff')).status, 200, 'right passwords whose answer failed never lock');
+    fresh();
+    throwing = 2; // the error answer fails too: the process must live and the place of the try must come back
+    await signIn('staff', 'typo');
+    throwing = 0;
+    assert.deepEqual(tally(await many(20, () => signIn('staff', 'pw-staff'))), { 200: 20 });
+});
+
+// ---------------------------------------------------------------- the routes that ask for the password again
+const ADMIN = { id: 1, username: 'staff', role: 'system_admin' };
+test('300 wrong passwords sent together to a route that asks for the password again: only 20 are looked at', async () => {
+    fresh();
+    const answers = await many(300, (i) => post('/api/admin/verify-password', { password: `wrong${i}` }, '10.0.1.1', ADMIN));
+    assert.equal(world.checks, 20);
+    assert.deepEqual(tally(answers), { 403: 20, 429: 280 });
+});
+
+test('every route that asks for the password again counts a wrong one', async () => {
+    fresh();
+    world.waitMs = 0;
+    const routes = [
+        ['lost-found-reports/1/contact'], ['lost-found-reports/export.csv'], ['archive/delete-selected', { feedbackIds: [1] }],
+        ['archive/delete-by-date', { beforeDate: '2026-01-01' }], ['verify-photo-access'], ['decrypt-email', { feedbackId: 1 }], ['verify-password'],
+        ['download-excel'], ['download-archive-excel'], ['download-photos'], ['data-export/unlock']
+    ];
+    for (const [i, [route, more]] of routes.entries()) {
+        const one = () => post(`/api/admin/${route}`, { ...more, password: 'wrong' }, `10.0.2.${i}`, ADMIN);
+        for (let n = 0; n < 20; n++) assert.ok([401, 403].includes((await one()).status), `${route}: a wrong password is refused as one`);
+        assert.equal((await one()).status, 429, `${route}: the 21st waits`);
+    }
+});
+
+// ---------------------------------------------------------------- a database that never answers
+test('tries without an answer give their place back after a while, and the ones that wait are told so', async (t) => {
+    fresh();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    world.silent = true;
+    const stuck = many(8, () => signIn('staff', 'pw-staff'));
+    await turns(5);
+    assert.equal(world.lookups, 5, 'five are being looked at, three wait');
+    t.mock.timers.tick(loginLimit.ANSWER_MS - 1);
+    await turns(5);
+    assert.equal(world.lookups, 5, 'nothing is given up before the time is over');
+    t.mock.timers.tick(1);
+    const answers = await stuck;
+    assert.deepEqual(tally(answers), { 503: 8 });
+    assert.ok(answers.every((a) => a.error === loginLimit.LATE_TEXT));
+    await turns(5);
+    assert.deepEqual(loginLimit.sizes(), { tries: 0, running: 0, lines: 0 }, 'nothing is left of them');
+    world.silent = false;
+    t.mock.timers.reset();
+    assert.equal((await signIn('staff', 'pw-staff')).status, 200, 'the database is back: the right password works at once');
+});
+
+test('an answer that comes too late signs nobody in, but a wrong password still counts', async (t) => {
+    fresh();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const answers = [];
+    const look = (answer) => answers.push(answer);
+    const slow = Promise.all(Array.from({ length: 5 }, () => loginLimit.signIn('staff', '10.0.0.9', look)));
+    t.mock.timers.tick(loginLimit.ANSWER_MS);
+    assert.deepEqual(await slow, Array(5).fill({ late: true }));
+    for (const answer of answers.slice(0, 4)) answer(new Error('Invalid username or password'), null);
+    answers[4](null, { id: 1, username: 'staff' });
+    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, false);
+    const next = loginLimit.signIn('staff', '10.0.0.9', look);
+    answers[5](new Error('Invalid username or password'), null);
+    assert.equal((await next).locked, true, 'the four late wrong ones count, and the late right one did not clear them');
+    await turns(3);
+    assert.deepEqual(loginLimit.sizes(), { tries: 2, running: 0, lines: 0 }, 'a place is given back once, not twice');
+});
+
+test('the text for a try that took too long says what happened and what to do, and not that the password was wrong', () => {
+    assert.match(loginLimit.LATE_TEXT, /nobody was signed in/);
+    assert.match(loginLimit.LATE_TEXT, /try again/);
+    assert.doesNotMatch(loginLimit.LATE_TEXT, /password|database/i);
+});
+
+// ---------------------------------------------------------------- one try, whatever look does
+test('a check that throws gives its place back, and one that answers twice counts once', async () => {
+    fresh();
+    for (let i = 0; i < 30; i++) await assert.rejects(loginLimit.signIn('staff', '10.0.0.9', () => { throw new Error('broken'); }), /broken/);
+    const wrong = new Error('Invalid username or password');
+    for (let i = 0; i < 4; i++) await loginLimit.signIn('staff', '10.0.0.9', (answer) => { answer(wrong, null); answer(wrong, null); answer(null, {}); });
+    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, false, 'four tries, each answered three times');
+    await turns(3);
+    assert.deepEqual(loginLimit.sizes(), { tries: 2, running: 0, lines: 0 });
+    assert.equal((await loginLimit.signIn('staff', '10.0.0.9', (answer) => answer(wrong, null))).locked, true, 'the fifth locks');
+});
+
+test('an empty sign-in and one without a body are refused, and leave no place taken', async () => {
+    fresh();
+    assert.equal((await signIn('', '')).status, 401);
+    assert.equal((await post('/api/admin/login', undefined)).error, 'Username and password are required');
+    await turns(3);
+    assert.equal(loginLimit.sizes().running, 0);
+});
+
+// ---------------------------------------------------------------- the size of the counters
+test('the counters stay small: long usernames are cut, and the oldest entries go when there are too many', () => {
+    fresh();
+    const long = 'x'.repeat(1000 * 1000);
+    for (let i = 0; i < 5; i++) loginLimit.fail(`${long}${i}`, '10.0.0.9');
+    assert.equal(loginLimit.sizes().tries, 2, 'one entry for the long names, one for the address');
+    assert.equal(loginLimit.check(long, '10.0.0.9').blocked, true);
+
+    loginLimit.reset();
+    for (let i = 0; i < 5; i++) loginLimit.fail('early', '10.0.0.1');
+    for (let i = 0; i < 5; i++) loginLimit.fail('staff', '10.0.0.2');
+    for (let i = 0; i < loginLimit.MAX_KEYS; i++) {
+        loginLimit.fail('nobody', `10.1.${Math.floor(i / 250)}.${i % 250}`);
+        if (i % 500 === 0) loginLimit.fail('staff', '10.0.0.2'); // still being tried
+    }
+    assert.equal(loginLimit.sizes().tries, loginLimit.MAX_KEYS);
+    assert.equal(loginLimit.check('early', '10.0.0.1').blocked, false, 'the oldest one was dropped');
+    assert.equal(loginLimit.check('staff', '10.0.0.2').blocked, true, 'one that is still being tried stays');
+});
+// <Jun Kai end>
