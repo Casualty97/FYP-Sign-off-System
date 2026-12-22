@@ -137,11 +137,77 @@ test('an unknown or expired token never reaches the database and signs nobody in
     const unknown = await visit('some-other-token');
     assert.equal(unknown.session.user, undefined);
     assert.equal(unknown.cleared.length, 1);
+    // seed() empties the list of questions, so each count is read right after its own visit
+    assert.equal(database.asked.length, 0, 'an unknown token asks the database nothing');
     seed('token-a', { expiresAt: new Date(Date.now() - 1000).toISOString() });
     const expired = await visit('token-a');
     assert.equal(expired.session.user, undefined);
     assert.equal(expired.cleared.length, 1);
-    assert.equal(database.asked.length, 0);
+    assert.equal(database.asked.length, 0, 'an expired token asks the database nothing');
+});
+
+// a visit that counts every next() and holds the database answer until the test gives it
+function heldVisit(token, { regenError = null } = {}) {
+    const cleared = [];
+    let calls = 0, reply = null, wentOn;
+    const on = new Promise((resolve) => { wentOn = resolve; });
+    database.answer = (done) => { reply = done; };
+    const req = {
+        headers: { cookie: `${rememberMe.COOKIE}=${token}` }, secure: false,
+        session: { regenerate(done) { this.fresh = true; done(regenError); } }
+    };
+    const res = { clearCookie: (name, options) => cleared.push({ name, options }) };
+    rememberMe.restore(req, res, () => { calls++; wentOn(); });
+    return { req, cleared, on, calls: () => calls, answer: (...args) => reply(...args) };
+}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('a database that hangs past the limit signs nobody in, keeps the token and goes on once', { timeout: 3000 }, async (t) => {
+    t.after(() => { rememberMe.restoreWait.ms = rememberMe.RESTORE_WAIT_MS; });
+    assert.equal(rememberMe.RESTORE_WAIT_MS, 3000);
+    rememberMe.restoreWait.ms = 30;
+    const late = [['a good account', [null, [ACCOUNT]]], ['no account', [null, []]], ['an error', [failure('ECONNREFUSED')]]];
+    for (const [what, args] of late) {
+        const record = seed('token-a');
+        const v = heldVisit('token-a');
+        await v.on;
+        assert.equal(v.calls(), 1, `${what}: the request goes on after the limit`);
+        assert.equal(v.req.rememberUnchecked, true, `${what}: the login page will hear that the check could not be made`);
+        // the late answer must change nothing at all
+        v.answer(...args);
+        await pause(20);
+        assert.equal(v.calls(), 1, `${what}: no second next()`);
+        assert.equal(v.req.session.user, undefined, `${what}: nobody is signed in`);
+        assert.equal(v.req.session.fresh, undefined, `${what}: no new session is made`);
+        assert.deepEqual(saved(), [record], `${what}: the token record stays`);
+        assert.deepEqual(v.cleared, [], `${what}: the cookie is not touched`);
+    }
+});
+
+test('an answer in time stops the limit, so the request goes on only once', { timeout: 3000 }, async (t) => {
+    t.after(() => { rememberMe.restoreWait.ms = rememberMe.RESTORE_WAIT_MS; });
+    rememberMe.restoreWait.ms = 40;
+    for (const [what, args, user] of [['a good account', [null, [ACCOUNT]], 'staff'], ['no account', [null, []], undefined], ['an error', [failure('ETIMEDOUT')], undefined]]) {
+        seed('token-a');
+        const v = heldVisit('token-a');
+        v.answer(...args);
+        await v.on;
+        await pause(80);
+        assert.equal(v.calls(), 1, `${what}: the limit does not call next() again`);
+        assert.equal(v.req.session.user ? v.req.session.user.username : undefined, user, what);
+        assert.equal(v.req.rememberUnchecked, what === 'an error' ? true : undefined, `${what}: only an error is a check that could not be made`);
+    }
+});
+
+test('a new session that cannot be made signs nobody in and keeps the token', { timeout: 3000 }, async () => {
+    const record = seed('token-a');
+    const v = heldVisit('token-a', { regenError: new Error('the session store failed') });
+    v.answer(null, [ACCOUNT]);
+    await v.on;
+    assert.equal(v.calls(), 1);
+    assert.equal(v.req.session.user, undefined, 'nobody is signed in');
+    assert.deepEqual(saved(), [record], 'the token record stays');
+    assert.deepEqual(v.cleared, [], 'the cookie stays');
 });
 
 // ---------------------------------------------------------------- what the login page is told, and what it does
@@ -158,7 +224,7 @@ test('while the account cannot be checked the page is told so, and is not told t
     seed('token-a');
     database.answer = (done) => done(failure('ECONNREFUSED'));
     const { req } = await visit('token-a');
-    assert.deepEqual(answerTo(req), { status: 503, body: { success: false, unchecked: true, error: 'The sign-in could not be checked' } });
+    assert.deepEqual(answerTo(req), { status: 503, body: { success: false, unchecked: true, error: 'The sign in could not be checked' } });
     assert.equal(req.session.user, undefined, 'the answer signs nobody in');
 });
 
@@ -167,9 +233,10 @@ test('an ended token, an unknown token and a browser with no token are still tol
     database.answer = (done) => done(failure('ECONNREFUSED'));
     seed('token-a');
     assert.deepEqual(answerTo((await visit('some-other-token')).req), ENDED, 'an unknown token');
+    assert.equal(database.asked.length, 0, 'an unknown token asks the database nothing');
     seed('token-a', { expiresAt: new Date(Date.now() - 1000).toISOString() });
     assert.deepEqual(answerTo((await visit('token-a')).req), ENDED, 'an expired token');
-    assert.equal(database.asked.length, 0);
+    assert.equal(database.asked.length, 0, 'an expired token asks the database nothing');
     assert.deepEqual(answerTo({ headers: {}, session: {} }), ENDED, 'no token');
     assert.deepEqual(answerTo({ headers: {} }), ENDED, 'no session at all');
     // the database answers that the account is gone: that is an end, not a check that could not be made
@@ -212,13 +279,13 @@ function loginPage(answer) {
 }
 
 test('the login page keeps its note of the 1 day sign-in when the check could not be made, and asks once', async () => {
-    const page = loginPage(() => answered(503, { success: false, unchecked: true, error: 'The sign-in could not be checked' }));
+    const page = loginPage(() => answered(503, { success: false, unchecked: true, error: 'The sign in could not be checked' }));
     const before = page.hint();
     await page.load();
     assert.equal(page.hint(), before, 'the note of this browser stays, so a reload can sign in once the database is back');
     assert.deepEqual(page.notes, [
         'Signing you in as staff',
-        'Your 1-day sign-in could not be checked, because the database is not answering. It is kept. Reload this page once the database is back.'
+        'Your 1 day sign in could not be checked in the database. It is kept. Reload this page once the database works again.'
     ]);
     assert.equal(page.fields.username.value, 'staff');
     assert.equal(page.fields.password.focused, 0, 'a password cannot sign in now either, so the page does not ask for one');
@@ -246,7 +313,7 @@ test('the login page still forgets the 1 day sign-in when the server says it end
         await page.load();
         const said = `${answer.status} ${JSON.stringify(await answer.json())}`;
         assert.equal(page.hint(), null, `${said}: the note of this browser is gone`);
-        assert.equal(page.notes[1], 'Your 1-day sign-in has ended. Enter your password to sign in again.', said);
+        assert.equal(page.notes[1], 'Your 1 day sign in has ended. Enter your password to sign in again.', said);
         assert.equal(page.fields.password.focused, 1, said);
         assert.deepEqual(page.signedIn, [], said);
     }

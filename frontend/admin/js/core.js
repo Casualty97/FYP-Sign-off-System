@@ -1096,7 +1096,7 @@ async function tryRememberedSignIn() {
         if (response.status === 503 && data.unchecked === true) {
             const username = document.getElementById('username');
             if (username && !username.value) username.value = hint.username;
-            showLoginNote('Your 1-day sign-in could not be checked, because the database is not answering. It is kept. Reload this page once the database is back.');
+            showLoginNote('Your 1 day sign in could not be checked in the database. It is kept. Reload this page once the database works again.');
             return;
         }
         if (!response.ok || !data.success) throw new Error(data.error || 'Not signed in');
@@ -1108,7 +1108,7 @@ async function tryRememberedSignIn() {
         clearAdminRememberHint();
         const username = document.getElementById('username');
         if (username && !username.value) username.value = hint.username;
-        showLoginNote('Your 1-day sign-in has ended. Enter your password to sign in again.');
+        showLoginNote('Your 1 day sign in has ended. Enter your password to sign in again.');
         const password = document.getElementById('password');
         if (password) password.focus();
     }

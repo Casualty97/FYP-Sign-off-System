@@ -296,7 +296,7 @@ Signing in still needs the database:
 
 - The login reads the account from the table admin_users, so it fails while the database does not answer. Nothing in the read only view signs anybody in, and the route needs a signed in admin like the other routes of the page.
 - The read only view is therefore only for admins who were signed in before the outage. After a restart of the admin server during an outage nobody can sign in until the database is back, because the sessions in memory are gone.
-- "Keep me signed in" (backend/core/rememberMe.js) cannot check the account either. It signs nobody in, and it keeps the token instead of ending it. A login page that is loaded during the outage says "Your 1-day sign-in could not be checked, because the database is not answering. It is kept. Reload this page once the database is back.", and loading the page again after the outage signs in.
+- "Keep me signed in" (backend/core/rememberMe.js) cannot check the account either. When the database answers with an error, or gives no answer within 3 seconds (RESTORE_WAIT_MS), it signs nobody in and keeps the token instead of ending it. An answer that comes after the 3 seconds changes nothing: it signs nobody in, saves nothing and leaves the cookie alone. A login page that is loaded during the outage says "Your 1 day sign in could not be checked in the database. It is kept. Reload this page once the database works again.", and loading the page again after the outage signs in.
 - An admin page that was open when its session was lost signs out by itself, and signing out always ends the token of that browser. That admin signs in with the password once the database is back.
 
 **Tests**
