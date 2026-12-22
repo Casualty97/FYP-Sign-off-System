@@ -1228,7 +1228,10 @@ function miSrvWhy(startMs, ev) {
         return (saved.state === 'final' ? 'A copy was saved on ' + miStamp(saved.finalisedAt || saved.capturedAt) : 'A copy that has not been closed yet was last updated on ' + miStamp(saved.capturedAt)) +
             ', but ' + miSrvEmpty(saved) + ', so nothing is known about these minutes.';
     }
-    if (removed) return removed.why === 'size' ? miSrvTooLarge(removed) : 'A copy of these readings was saved. It was ' + miSrvRemoved(removed, ev);
+    if (removed && removed.why === 'size') return miSrvTooLarge(removed);
+    // a note that cannot say whose copy it was (the copy could not be read when it was removed) is never said as this one's
+    if (removed && removed.matched !== true) return 'A file saved for this time could not be read when it was ' + miSrvRemoved(removed, ev) + ' So it is not known whether it was a copy of these readings.';
+    if (removed) return 'A copy of these readings was saved. It was ' + miSrvRemoved(removed, ev);
     const days = Number(ev.readingsKeptDays);
     if (!Number.isFinite(days) || startMs === null || Date.now() - startMs <= days * MI_DAY) return '';
     return 'The readings of that time are no longer kept (they are deleted after ' + days + ' days) and no copy of them was saved.' + miSrvLost(ev);
@@ -1239,13 +1242,18 @@ function miSrvWhy(startMs, ev) {
 function miSrvOthers(mainMs, ev, reopened, said) {
     if (ev === undefined) return '';
     if (ev === null) return reopened && !said ? miSrvSoft('The saved copies of the readings for the earlier times it opened could not be read.') : '';
-    const others = [...miSrvList(ev.episodes), ...miSrvList(ev.removed).map((r) => ({ ...r, removed: true }))]
-        .filter((e) => miMs(e.episodeStart) !== null && miMs(e.episodeStart) !== mainMs)
+    const elsewhere = (e) => miMs(e.episodeStart) !== null && miMs(e.episodeStart) !== mainMs;
+    // a removed file that cannot say whose it was may be of another incident that had this id, so its time is not listed
+    // as a time this incident opened
+    const unsure = miSrvList(ev.removed).some((r) => r.matched !== true && elsewhere(r))
+        ? ' A file removed for another time that could not show which incident it belonged to is not listed.' : '';
+    const others = [...miSrvList(ev.episodes), ...miSrvList(ev.removed).filter((r) => r.matched === true).map((r) => ({ ...r, removed: true }))]
+        .filter(elsewhere)
         .sort((a, b) => miMs(a.episodeStart) - miMs(b.episodeStart));
-    if (!others.length) return reopened ? miSrvSoft('No copy of the readings was saved for the earlier times it opened.' + miSrvLost(ev)) : '';
+    if (!others.length) return reopened ? miSrvSoft('No copy of the readings was saved for the earlier times it opened.' + unsure + miSrvLost(ev)) : '';
     const rows = others.map((e) => {
         const when = '<b>' + miEsc(miClock(e.episodeStart)) + '</b> ';
-        if (e.removed) return '<p class="mt-srv-ep">' + when + miEsc(e.why === 'size' ? miSrvTooLarge(e) : 'The saved copy was ' + miSrvRemoved(e, ev)) + '</p>';
+        if (e.removed) return '<p class="mt-srv-ep">' + when + miEsc('The saved copy was ' + miSrvRemoved(e, ev)) + '</p>';
         if (e.unreadable || !e.diagnosis) return '<p class="mt-srv-ep">' + when + 'The saved copy could not be read.</p>';
         const counts = Object.keys(MI_SRV_TAG).map((v) => [miSrvList(e.diagnosis.causes).filter((c) => c.verdict === v).length, MI_SRV_TAG[v].toLowerCase()])
             .filter(([n]) => n > 0).map(([n, tag]) => n + ' ' + tag);
@@ -1253,7 +1261,7 @@ function miSrvOthers(mainMs, ev, reopened, said) {
         return '<details class="mt-srv-ep" data-k="' + miMs(e.episodeStart) + '"><summary>' + when + miEsc(short) + '</summary>' + miSrvBody(e.diagnosis, '', miSrvSaved(e, ev), []) + '</details>';
     }).join('');
     return '<h5 class="mt-srv-more">' + (mainMs === null ? 'Saved copies of the readings' : 'Other times it opened') + '</h5>' +
-        miSrvSoft('A copy of the readings is saved each time the incident opens, while those readings are still kept. A time that is not listed here has no saved copy.' + miSrvLost(ev)) + rows;
+        miSrvSoft('A copy of the readings is saved each time the incident opens, while those readings are still kept. A time that is not listed here has no saved copy.' + unsure + miSrvLost(ev)) + rows;
 }
 
 function miFileServers(extra) {

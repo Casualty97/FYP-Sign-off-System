@@ -217,9 +217,12 @@ function sameIncident(record, incident) {
         && Date.parse(record.openedAt) === timeOf(incident.opened_at);
 }
 
-// why: 'limit' and 'age' are copies removed to stay within the limits, 'size' is a file that was too large to be a copy
+// why: 'limit' and 'age' are copies removed to stay within the limits, 'size' is a file that was too large to be a copy.
+// openedAt: when the incident of the removed copy first opened, null when that is not known (a file too large or
+// damaged to be read), so a note is never shown under another incident that got the same id
 const entryOk = (e) => !!e && whole(e.incidentId) !== null && Number.isFinite(Date.parse(e.episodeStart))
-    && Number.isFinite(Date.parse(e.at)) && (e.why === 'limit' || e.why === 'age' || e.why === 'size');
+    && Number.isFinite(Date.parse(e.at)) && (e.why === 'limit' || e.why === 'age' || e.why === 'size')
+    && (e.openedAt === undefined || e.openedAt === null || (typeof e.openedAt === 'string' && Number.isFinite(Date.parse(e.openedAt))));
 
 // The list of removed copies: { entries, complete }, or { err } when the file is there but cannot be opened right now.
 // complete is false when entries fell off the full list or the list was damaged (or far too large to be this list),
@@ -254,7 +257,7 @@ async function noteEvicted(dir, files, now, limits, slot) {
     }
     const going = new Set(files.map((f) => keyOf(f.id, f.start)));
     let entries = old.entries.filter((e) => !going.has(keyOf(e.incidentId, Date.parse(e.episodeStart))))
-        .concat(files.map((f) => ({ incidentId: f.id, episodeStart: iso(f.start), at: iso(now), why: f.why })));
+        .concat(files.map((f) => ({ incidentId: f.id, episodeStart: iso(f.start), openedAt: f.openedAt || null, at: iso(now), why: f.why })));
     let complete = old.complete;
     if (entries.length > limits.evictedMax) {
         entries = entries.slice(entries.length - limits.evictedMax);
@@ -332,7 +335,14 @@ async function prune(dir, now, limits = LIMITS, slot) {
         count -= 1;
         bytes -= f.size;
     }
-    if (!going.length || !(await noteEvicted(dir, going, now, limits, slot))) return 0;
+    if (!going.length) return 0;
+    // the note keeps whose copy it was; a copy that cannot be read is noted with that not known
+    for (const f of going) {
+        const got = await readRecord(dir, f.id, f.start);
+        f.openedAt = got.record ? iso(Date.parse(got.record.openedAt)) : null;
+    }
+    own(slot);
+    if (!(await noteEvicted(dir, going, now, limits, slot))) return 0;
     let removed = 0;
     for (const f of going) {
         own(slot);
@@ -576,7 +586,8 @@ async function sweep({ store, dir = DIR, readingsDir, now, steady, limits, limit
 // incident: the row; its id, detector, subject and opened_at decide which copies are its own.
 // Returns null when the folder cannot be read, else { episodes, removed, removedListComplete, maxAgeDays, readingsKeptDays,
 // rulesNow }: episodes oldest first, each { episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable, readingsState,
-// linesLeftOut, diagnosis } or { episodeStart, unreadable: true }; removed: the copies taken out to stay within the limits;
+// linesLeftOut, diagnosis } or { episodeStart, unreadable: true }; removed: the copies taken out to stay within the limits
+// and the files too large to be a copy, each { episodeStart, at, why, matched };
 // rulesNow: the rules version of today, so the page can say when a copy was judged by other rules.
 async function forIncident(incident, dir = DIR) {
     try {
@@ -608,9 +619,12 @@ async function forIncident(incident, dir = DIR) {
         episodes.sort((a, b) => Date.parse(a.episodeStart) - Date.parse(b.episodeStart));
         const have = new Set(episodes.map((e) => Date.parse(e.episodeStart)));
         const evicted = await readEvicted(dir);
+        // a note that names another first opening is of another incident that had this id. matched is false when the
+        // note cannot say whose copy it was
         const removed = (evicted ? evicted.entries : [])
             .filter((e) => e.incidentId === id && Date.parse(e.episodeStart) >= opened && !have.has(Date.parse(e.episodeStart)))
-            .map((e) => ({ episodeStart: iso(Date.parse(e.episodeStart)), at: e.at, why: e.why }))
+            .filter((e) => typeof e.openedAt !== 'string' || Date.parse(e.openedAt) === opened)
+            .map((e) => ({ episodeStart: iso(Date.parse(e.episodeStart)), at: e.at, why: e.why, matched: typeof e.openedAt === 'string' }))
             .sort((a, b) => Date.parse(a.episodeStart) - Date.parse(b.episodeStart));
         return {
             episodes, removed, removedListComplete: !!evicted && evicted.complete, maxAgeDays: MAX_AGE_DAYS, readingsKeptDays: readingFiles.KEEP_DAYS,

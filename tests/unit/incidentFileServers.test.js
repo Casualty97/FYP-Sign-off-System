@@ -51,17 +51,40 @@ test('a file that was too large to be a copy is said as that, never as a copy re
     assert.equal(main.includes('storage limit'), false, main);
     assert.equal(main.includes('A copy of these readings was saved'), false, main);
 
-    // the same for another time it opened
-    const earlier = [{ episodeStart: iso(START - DAY), at, why: 'size' }];
+    // for another time: a file that was never read cannot show that this incident opened then, so that time is not listed
+    const earlier = [{ episodeStart: iso(START - DAY), at, why: 'size', matched: false }];
     const other = words(fileOf(evidenceOf({ removed: earlier, episodes: [copyOf(27)] }), diagnosisOf(0, { reopened: true })));
-    assert.equal(other.includes(`The file saved for this time was larger than a saved copy can be, so it was removed on ${page.miStamp(at)} without being read.`), true, other);
+    assert.equal(other.includes('larger than a saved copy can be'), false, other);
+    assert.equal(other.includes('A file removed for another time that could not show which incident it belonged to is not listed.'), true, other);
     assert.equal(other.includes('The saved copy was removed'), false, other);
 
     // a copy that really was removed keeps its own reason
-    const limit = words(fileOf(evidenceOf({ removed: [{ episodeStart: iso(START), at, why: 'limit' }] })));
+    const limit = words(fileOf(evidenceOf({ removed: [{ episodeStart: iso(START), at, why: 'limit', matched: true }] })));
     assert.equal(limit.includes(`A copy of these readings was saved. It was removed on ${page.miStamp(at)} to stay within the storage limit.`), true, limit);
-    const age = words(fileOf(evidenceOf({ removed: [{ episodeStart: iso(START), at, why: 'age' }] })));
+    const age = words(fileOf(evidenceOf({ removed: [{ episodeStart: iso(START), at, why: 'age', matched: true }] })));
     assert.equal(age.includes(`A copy of these readings was saved. It was removed on ${page.miStamp(at)} because saved copies are kept for 365 days.`), true, age);
+});
+
+test('a removal note is said as a copy of this incident only when it names this incident', () => {
+    const at = iso(START + DAY);
+    const note = (start, matched) => ({ episodeStart: iso(start), at, why: 'limit', matched });
+    // the time shown: a note that cannot say whose copy it was is not said as this one's
+    const main = words(fileOf(evidenceOf({ removed: [note(START, false)] })));
+    assert.equal(main.includes(`A file saved for this time could not be read when it was removed on ${page.miStamp(at)} to stay within the storage limit. So it is not known whether it was a copy of these readings.`), true, main);
+    assert.equal(main.includes('A copy of these readings was saved'), false, main);
+    // a note without the field is not taken as a match either
+    assert.equal(words(fileOf(evidenceOf({ removed: [{ ...note(START), matched: undefined }] }))).includes('A copy of these readings was saved'), false);
+
+    // other times: only the notes of this incident are listed as times it opened
+    const reopened = diagnosisOf(0, { reopened: true });
+    const both = words(fileOf(evidenceOf({ removed: [note(START - 2 * DAY, true), note(START - DAY, false)] }), reopened));
+    assert.equal(both.includes(`${page.miClock(iso(START - 2 * DAY))} The saved copy was removed on ${page.miStamp(at)} to stay within the storage limit.`), true, both);
+    assert.equal(both.includes(page.miClock(iso(START - DAY))), false, both);
+    assert.equal(both.includes('A file removed for another time that could not show which incident it belonged to is not listed.'), true, both);
+    const only = words(fileOf(evidenceOf({ removed: [note(START - DAY, false)] }), reopened));
+    assert.equal(only.includes('No copy of the readings was saved for the earlier times it opened. A file removed for another time that could not show which incident it belonged to is not listed.'), true, only);
+    // an incident that opened once says nothing about other times
+    assert.equal(words(fileOf(evidenceOf({ removed: [note(START - DAY, false)] }))).includes('another time'), false);
 });
 
 const UNREAD = 'unreadable';

@@ -1033,13 +1033,13 @@ test('too many copies: the oldest are removed first and every removal is noted',
     assert.deepEqual(w.names(), [`${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(w.dir, 'evicted.json'), 'utf8')), {
         format: 1, complete: true, entries: [
-            { incidentId: a, episodeStart: OPENED, at: iso(now), why: 'limit' },
-            { incidentId: b, episodeStart: iso(O + HOUR), at: iso(now), why: 'limit' }
+            { incidentId: a, episodeStart: OPENED, openedAt: OPENED, at: iso(now), why: 'limit' },
+            { incidentId: b, episodeStart: iso(O + HOUR), openedAt: iso(O + HOUR), at: iso(now), why: 'limit' }
         ]
     });
     const read = await evidence.forIncident(await w.store.get(a), w.dir);
     assert.deepEqual(read.episodes, []);
-    assert.deepEqual(read.removed, [{ episodeStart: OPENED, at: iso(now), why: 'limit' }]);
+    assert.deepEqual(read.removed, [{ episodeStart: OPENED, at: iso(now), why: 'limit', matched: true }]);
     assert.equal(read.removedListComplete, true);
     assert.deepEqual((await evidence.forIncident(await w.store.get(c), w.dir)).removed, []);
 
@@ -1055,6 +1055,25 @@ test('too many copies: the oldest are removed first and every removal is noted',
     const mixed = await evidence.forIncident(await w.store.get(a), w.dir);
     assert.deepEqual(mixed.removed.map((r) => r.episodeStart), [iso(O + HOUR), iso(O + 2 * HOUR)]);
     assert.equal(mixed.removedListComplete, true);
+});
+
+test('a removal note keeps whose copy it was, so a note of another incident with the same id never shows under this one', async (t) => {
+    const w = world(t);
+    const [a, b] = await three(w);
+    // the copy of a is damaged, so whose copy it was is not known when it is removed
+    fs.writeFileSync(w.file(a, O), '{"format":1');
+    assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1 })).removed, 2);
+    assert.deepEqual((await evidence.readEvicted(w.dir)).entries.map((e) => [e.incidentId, e.openedAt]), [[a, null], [b, iso(O + HOUR)]]);
+    assert.deepEqual((await evidence.forIncident(await w.store.get(a), w.dir)).removed, [{ episodeStart: OPENED, at: iso(O + 4 * HOUR), why: 'limit', matched: false }]);
+    assert.deepEqual((await evidence.forIncident(await w.store.get(b), w.dir)).removed, [{ episodeStart: iso(O + HOUR), at: iso(O + 4 * HOUR), why: 'limit', matched: true }]);
+
+    // a database set up again: incident a is a new incident, and the list still holds a note of the old incident a,
+    // which opened a day earlier and opened again after the new one opened
+    const note = (openedAt) => ({ incidentId: a, episodeStart: iso(O + 5 * HOUR), openedAt, at: iso(O + 6 * HOUR), why: 'limit' });
+    fs.writeFileSync(path.join(w.dir, 'evicted.json'), JSON.stringify({ format: 1, complete: true, entries: [note(iso(O - DAY))] }));
+    assert.deepEqual((await evidence.forIncident(await w.store.get(a), w.dir)).removed, []);
+    fs.writeFileSync(path.join(w.dir, 'evicted.json'), JSON.stringify({ format: 1, complete: true, entries: [note(OPENED), note(undefined)] }));
+    assert.deepEqual((await evidence.forIncident(await w.store.get(a), w.dir)).removed.map((r) => r.matched), [true, false]);
 });
 
 test('too many bytes: the oldest copy goes, the others stay', async (t) => {
@@ -1076,8 +1095,8 @@ test('copies older than the oldest age are removed by the time in their name, an
     assert.equal(await evidence.prune(w.dir, now), 2);
     assert.deepEqual(w.names(), [`${c}-${O + 2 * HOUR}.json`, 'evicted.json']);
     assert.deepEqual((await evidence.readEvicted(w.dir)).entries, [
-        { incidentId: a, episodeStart: OPENED, at: iso(now), why: 'age' },
-        { incidentId: b, episodeStart: iso(O + HOUR), at: iso(now), why: 'age' }
+        { incidentId: a, episodeStart: OPENED, openedAt: OPENED, at: iso(now), why: 'age' },
+        { incidentId: b, episodeStart: iso(O + HOUR), openedAt: iso(O + HOUR), at: iso(now), why: 'age' }
     ]);
 });
 
@@ -1199,7 +1218,7 @@ test('a list of removed copies that lost entries or is damaged reads as not comp
     const w = world(t);
     const [a, b] = await three(w);
     assert.equal((await w.sweep(O + 4 * HOUR, { maxFiles: 1, evictedMax: 1 })).removed, 2);
-    assert.deepEqual(await evidence.readEvicted(w.dir), { complete: false, entries: [{ incidentId: b, episodeStart: iso(O + HOUR), at: iso(O + 4 * HOUR), why: 'limit' }] });
+    assert.deepEqual(await evidence.readEvicted(w.dir), { complete: false, entries: [{ incidentId: b, episodeStart: iso(O + HOUR), openedAt: iso(O + HOUR), at: iso(O + 4 * HOUR), why: 'limit' }] });
     const read = await evidence.forIncident(await w.store.get(a), w.dir);
     assert.deepEqual(read.removed, []);
     assert.equal(read.removedListComplete, false);
@@ -1212,7 +1231,7 @@ test('a list of removed copies that lost entries or is damaged reads as not comp
 
     // one note that lacks a part is dropped, and the list then reads as not complete
     const good = { incidentId: a, episodeStart: OPENED, at: iso(O + 4 * HOUR), why: 'age' };
-    for (const bad of [{ ...good, incidentId: String(a) }, { ...good, episodeStart: 'never' }, { ...good, at: 'never' }, { ...good, why: 'other' }, null]) {
+    for (const bad of [{ ...good, incidentId: String(a) }, { ...good, episodeStart: 'never' }, { ...good, at: 'never' }, { ...good, why: 'other' }, { ...good, openedAt: 'never' }, { ...good, openedAt: Date.parse(OPENED) }, null]) {
         fs.writeFileSync(path.join(w.dir, 'evicted.json'), JSON.stringify({ format: 1, complete: true, entries: [good, bad] }));
         assert.deepEqual(await evidence.readEvicted(w.dir), { entries: [good], complete: false }, JSON.stringify(bad));
     }
@@ -1809,6 +1828,9 @@ test('a file larger than a copy can be is never read, also under the name of the
     // the list does not count it as a removed copy, and the incident file says why the file is gone
     assert.deepEqual((await evidence.listSaved({ dir: w.dir })).evicted, { removed: 0, complete: true });
     assert.deepEqual((await evidence.forIncident(row, w.dir)).removed.map((r) => [r.episodeStart, r.why]), [[iso(O + 2 * HOUR), 'size']]);
+    // it was never read, so whose file it was is not known
+    assert.deepEqual(noted.map((e) => e.openedAt), [null]);
+    assert.deepEqual((await evidence.forIncident(row, w.dir)).removed.map((r) => r.matched), [false]);
     // it never was a copy, so the copy of that time is made again while its readings are still kept
     assert.deepEqual(await w.sweep(now + 2 * MIN), { ok: true, finals: 1, partials: 0, later: 0, removed: 0 });
     assert.equal(w.record(c, O + 2 * HOUR).state, 'final');
