@@ -1137,7 +1137,8 @@ test('readings whose times wobble by a millisecond add no line and stay complete
 // the PC's clock was put 3 s forward just before the readings of 12:01 pm: from then on each timer is 3 s behind the clock.
 // A change this small leaves no hole by itself, but every reading's time may be 3 s off
 const stepped = (s) => (s >= 60 ? { mono: O + s * 1000 - Date.parse(STARTED) - 3000 } : {});
-const noneAt = (name, time) => `No readings from the ${name} server for under a minute at ${time}: it was stopped, blocked, the PC was asleep, or a reading could not be saved.`;
+const none = (name, span) => `No readings from the ${name} server ${span}: it was stopped, blocked, the PC was asleep, or a reading could not be saved.`;
+const noneAt = (name, time) => none(name, `for under a minute at ${time}`);
 
 test('with the clock moved, readings that stop before the latest moment the window may end leave that end not known', async () => {
     // the window ends at 12:01:59 pm on the clock, so as late as 12:02:02 pm. The admin server's last reading that
@@ -1188,8 +1189,10 @@ test('an edge of the window that is already told as open, or that was not read p
     // the clock went 40 s forward at 12:00 pm and the admin server's first reading covers the time from 11:51:20 am
     const forward = (s) => (s >= 0 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {});
     const late = { admin: series({ from: -490, to: 170, change: forward }), kiosk: series({ pid: 20, from: -660, to: 180, change: forward }) };
-    const starts = diagnose(slowDb, late, NOW).unknown.filter((line) => line.startsWith('No readings from the admin server'));
-    assert.deepEqual(starts, ['No readings from the admin server from 11:50 am to 11:51 am: it was stopped, blocked, the PC was asleep, or a reading could not be saved.']);
+    const gaps = (files, name = 'admin') => diagnose(slowDb, files, NOW).unknown.filter((line) => line.startsWith(`No readings from the ${name} server`));
+    assert.deepEqual(gaps(late), [none('admin', 'from 11:50 am to 11:51 am')]);
+    // the admin server's last reading was saved at 12:01:10 pm, 50 s before the window's end
+    assert.deepEqual(gaps({ admin: series({ from: -660, to: 30, change: forward }), kiosk: late.kiosk }), [none('admin', 'from 12:01 pm to 12:02 pm')]);
     // the files were read to 15 s after the window's end and the last reading in them was saved 10 s after it: the 40 s
     // after the end are told as not read, once
     const [from, to] = [O - 600000, O + 120000];
@@ -1204,6 +1207,34 @@ test('an edge of the window that is already told as open, or that was not read p
     const mixed = diagnose(slowDb, { admin: series({ from: -660, to: 180, change: forward }), kiosk: sideBySide }, NOW);
     assert.deepEqual(mixed.unknown.filter((line) => line.includes('kiosk server')),
         ["The kiosk server's readings come from more than one of its processes saved side by side, so they cannot show what happened in order."]);
+});
+
+test('older readings at an edge of the window keep their wider allowance when the clock moved', () => {
+    // the kiosk server's readings are from before readings kept their span and timer: each covers the 30 s before it, may
+    // start up to 5 s late and its next one may be up to 35 s away. The admin server shows the clock 3 s off
+    const files = (to = 120) => ({ admin: series({ from: -660, to: 150, change: stepped }), kiosk: series({ pid: 20, old: true, to }) });
+    const gaps = (ms, to) => diagnose(openedAt(ms), files(to), NOW).unknown.filter((line) => line.startsWith('No readings from the kiosk server'));
+    // the window may start as early as 11:49:28 am, and the kiosk server's first reading covers the time from 11:49:30 am
+    assert.deepEqual(gaps(-29000), []);
+    // it may start as early as 11:49:24 am, 6 s before the time that first reading covers
+    assert.deepEqual(gaps(-33000), [noneAt('kiosk', '11:49 am')]);
+    // the window may end as late as 12:02:03 pm, and the kiosk server's last reading was saved at 12:02:00 pm
+    assert.deepEqual(gaps(0), []);
+    // it may end as late as 12:02:06 pm, 36 s after the kiosk server's last reading of 12:01:30 pm
+    assert.deepEqual(gaps(3000, 90), [none('kiosk', 'from 12:01 pm to 12:02 pm')]);
+});
+
+test('with the clock set back by more than 12 minutes, the time told as without readings stays inside the window', () => {
+    const kiosk = series({ pid: 20, from: -660, to: 240 });
+    const gaps = (incident, admin) => diagnose(incident, { admin, kiosk }, NOW).unknown.filter((line) => line.startsWith('No readings from the admin server')).sort();
+    // the window runs from 11:50:50 am to 12:02:50 pm. The clock was set back 12 min 20 s before the admin server's last
+    // reading: the readings end early (from 11:51 am), and the window's start may lie up to 12 min 20 s before 11:50:50 am
+    const back = (s) => (s === 200 ? { at: new Date(O + (s - 740) * 1000).toISOString() } : {});
+    assert.deepEqual(gaps(openedAt(50000), series({ from: -520, to: 200, change: back })), [none('admin', 'from 11:50 am to 12:02 pm'), none('admin', 'from 11:51 am to 12:02 pm')]);
+    // the window runs from 11:50 am to 12:02 pm. The admin server's first reading was saved at 12:02:29 pm and the clock was
+    // then set back 12 min 29 s: the readings start late (until 12:01 pm), and the window's end may lie that much later
+    const first = (s) => (s === -600 ? { at: new Date(O + 149000).toISOString() } : {});
+    assert.deepEqual(gaps(slowDb, series({ change: first })), [none('admin', 'from 11:50 am to 12:01 pm'), none('admin', 'from 11:50 am to 12:02 pm')]);
 });
 
 test('forIncident reads the files over exactly the range readRangeOf gives', async () => {
