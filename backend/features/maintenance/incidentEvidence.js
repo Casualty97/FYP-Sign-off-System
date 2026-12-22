@@ -4,7 +4,7 @@
 // time an incident opened. Without a copy the incident file says "not known" for every older incident and shows nothing
 // about the earlier times of an incident that opened again.
 // One JSON file per time an incident opened (an episode), backend/data/incident-evidence/<incident id>-<start in ms>.json:
-// the reading lines of those minutes exactly as serverReadings.readWindow() gave them, what serverDiagnosis.diagnose()
+// the reading lines around that time exactly as serverReadings.readWindow() gave them, what serverDiagnosis.diagnose()
 // said about them, and the range the lines were read over (serverDiagnosis.readRangeOf(): 5 seconds before the minutes
 // judged to 80 seconds after them), so the copy says what its verdicts are based on. No visitor data. A copy is
 // "partial" until that range is over and the next reading after it is due, then it is written once more as "final"
@@ -39,7 +39,7 @@ const MAX_RECORD_BYTES = 256 * 1024;
 const EVICTED_FILE = 'evicted.json';
 const EVICTED_MAX = 1000;
 // a readings file that is there but cannot be read may be readable a little later (another program holds it), so a
-// copy stays partial this long after its minutes are over before it is closed as it is
+// copy stays partial this long past the time it would be closed, then it is closed as it is
 const UNREADABLE_WAIT_MS = 30 * 60 * 1000;
 // each copy made reads up to two day files of each server, so a restart with many missed episodes is spread over sweeps
 const MAX_READS = 40;
@@ -300,7 +300,7 @@ async function capture(ctx, incident, id, episode) {
         // window: the range the lines were read over. The minutes judged are diagnosis.from and diagnosis.to
         openedAt: iso(timeOf(incident.opened_at)), episodeStart: result.started, window: range,
         state: final ? 'final' : 'partial', capturedAt: iso(now), finalisedAt: final ? iso(now) : null,
-        // false: no line from either server was on disk for those minutes when this copy was made
+        // false: no line from either server was on disk in the range read when this copy was made
         readingsAvailable: SERVERS.some((server) => countOf(lines[server]) > 0),
         readings: lines, diagnosis: result
     };

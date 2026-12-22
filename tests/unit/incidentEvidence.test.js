@@ -104,7 +104,7 @@ async function withFs(name, fake, fn) {
 
 const failWith = (code) => Object.assign(new Error(`${code}: made up for the test`), { code });
 
-test('a copy is partial while its minutes are not over, and final from one reading step after them', async (t) => {
+test('a copy is partial while the range it reads is not over, and final one reading step and 5 s after it', async (t) => {
     const w = world(t);
     w.both(series({ to: 60 }));
     const id = await open(w.store);
