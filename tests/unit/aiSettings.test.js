@@ -401,6 +401,35 @@ test('a fresh PC whose first set up fails once and works a moment later never br
     } finally { t.done(); }
 });
 
+test('the setup warning comes back after another server made the file and it went missing again', () => {
+    const t = failingSetup({ aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, failOwn: () => true });
+    try {
+        const lines = quietErrors(() => {
+            assert.equal(t.store.on('translate'), false);
+            // the kiosk server made the file (same folder, its own store)
+            fs.writeFileSync(t.file, JSON.stringify(OWN_OFF));
+            assert.equal(t.store.on('translate'), false);
+            fs.unlinkSync(t.file);
+            assert.equal(t.store.on('translate'), false);
+            assert.equal(t.store.on('translate'), false);
+        });
+        assert.equal(lines.filter((line) => line.includes('ai-settings.json')).length, 2, 'once before the file was made, once after it went missing again');
+    } finally { t.done(); }
+});
+
+test('a save that does not change the advisor never writes the incident settings, so a broken incident settings file cannot block it', () => {
+    for (const changes of [{ translate: true }, { all: true }, { all: false }, { reportModels: false }]) {
+        let aiopsWrites = 0;
+        const t = failingSetup({ own: { ...OWN_OFF, all: true }, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, failAiops: () => { aiopsWrites += 1; return true; } });
+        try {
+            const result = t.store.save(changes);
+            const [[name, value]] = Object.entries(changes);
+            assert.equal(result.settings[name], value, JSON.stringify(changes));
+            assert.equal(aiopsWrites, 0, JSON.stringify(changes));
+        } finally { t.done(); }
+    }
+});
+
 // The AI Settings page script in a sandbox. The fake fetch answers the save (PUT) with put and the read again (GET)
 // with get; an Error is thrown like a lost connection.
 function pageSetup({ put, get }) {
