@@ -25,6 +25,13 @@ What the public forms accept (backend/features/feedback/formInput.js, checked be
 - A feedback answer keeps its first 4,000 characters. A list or an object is no answer.
 - The two photo routes leave out what is not text and cut the name, device and theme they put into the file name. A lost and found report with a field that is not text is refused.
 - Why: an error inside a database callback ends the whole server, and before this check one request with a list as the pledge caused such an error. tests/unit/publicForms.test.js sends every field with every wrong kind of value through the real routes.
+
+Whose photo a sign off may name (backend/features/feedback/photoOwner.js):
+
+- The name of a photo comes from the request. It is accepted when this browser's session made the file, or when the file was written in the last hour and no sign off uses it yet (archived sign offs count too). The second rule is needed because the page saves the raw and the framed photo at the same moment: a new browser then gets two sessions and keeps only one of them.
+- Any other name counts as no photo. The sign off is saved and the email is sent without a picture, and the log says only that a photo name was not accepted.
+- When the check itself fails (the database or the folder cannot be read), the photo is left out too: the visitor keeps the sign off, and another visitor's photo can never be sent to a stranger.
+- The name of a new photo ends with 16 random characters, so nobody can work it out from a visitor's name and the time. No code reads anything out of a file name except its extension.
 <!-- <Jun Kai end> -->
 
 **Routes** (from tests/contracts/routes.snapshot.txt)

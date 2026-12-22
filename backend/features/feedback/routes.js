@@ -88,6 +88,9 @@ const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 const emailLookup = require('./emailLookup'); // only the rows whose email hash matches are decrypted (migration 019)
 const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
+const photoOwner = require('./photoOwner'); // a sign off may only name this visitor's own photos
+const crypto = require('crypto');
+const photoCode = () => crypto.randomBytes(8).toString('hex'); // so nobody can work out the name of a visitor's photo
 // <Jun Kai end>
 
 function normalizeRetentionSelection(retention) {
@@ -488,7 +491,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const safeUserName = userName ? userName.replace(/[^a-zA-Z0-9]/g, '_') : 'anonymous';
         // <Jun Kai start> only letters, digits, - and _ from the request reach the file name, so it cannot leave the folder
         const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const filename = `${safeUserName}_${safeDevice}_${timestamp}.${parsedPhoto.extension}`;
+        const filename = `${safeUserName}_${safeDevice}_${timestamp}_${photoCode()}.${parsedPhoto.extension}`;
         // <Jun Kai end>
         const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
@@ -578,7 +581,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         // <Jun Kai start> only letters, digits, - and _ from the request reach the file name, so it cannot leave the folder
         const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
         const safeTheme = String(theme || 'theme').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const filename = `${safeUserName}_${safeDevice}_${safeTheme}_processed_${timestamp}.${extension}`;
+        const filename = `${safeUserName}_${safeDevice}_${safeTheme}_processed_${timestamp}_${photoCode()}.${extension}`;
         // <Jun Kai end>
         const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
@@ -686,6 +689,10 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                 errors: validation.errors
             });
         }
+
+        // <Jun Kai start> after the rules above, so a photo name that is not accepted never costs the visitor the sign off
+        await photoOwner.keepOwnPhotos(req, userData, db);
+        // <Jun Kai end>
 
         // The pledge is always required, so topics are always read from the submission (zihan)
         const normalizedPledgeTopics = normalizePledgeTopics(userData);
