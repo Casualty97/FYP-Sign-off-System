@@ -172,6 +172,10 @@ test('the answer of an overview request that ran out of time is ignored, also wh
     newer.resolve({ success: true, overview: fresh });
     await ended(load);
     assert.deepEqual([page.mt.busy.overview, page.mt.overview, page.mt.failed, page.mt.overviewFrom], [false, fresh, false, newer.from]);
+    // a request that answered is not given up later
+    const paints = page.paints;
+    await page.pass(8000);
+    assert.deepEqual([page.mt.failed, page.mt.overview, page.paints, page.timers.size], [false, fresh, paints, 0]);
 });
 
 test('a request that was stopped and fails afterwards changes nothing, and never frees the newer request', QUICK, async () => {
@@ -205,24 +209,29 @@ test('the page still has its time limit in a browser that cannot stop a request'
 });
 
 test('a server reading or a health request that never answers is given up too, and asked again', QUICK, async () => {
-    const page = pageAt();
+    const page = pageAt({ aborts: false });
     page.mt.live = { cpu: 10 };
     page.mt.health = [{ key: 'database', status: 'ok' }];
-    const live = page.run('mtLoad("live")');
-    const health = page.run('mtLoad("health")');
+    page.run('mtLoad("live")');
+    page.run('mtLoad("health")');
+    const [oldLive, oldHealth] = [page.last(LIVE), page.last(HEALTH)];
     await page.pass(8000);
-    await ended(live);
     assert.deepEqual([page.mt.busy.live, page.mt.live, page.livePaints], [false, null, 1]);
-    assert.equal(page.last(LIVE).signal.aborted, true);
+    assert.equal(oldLive.signal.aborted, true);
     assert.equal(page.mt.busy.health, true, 'the health checks can take up to 15 s, so they wait longer');
     await page.pass(12000);
-    await ended(health);
     assert.deepEqual([page.mt.busy.health, page.mt.health], [false, null]);
-    assert.equal(page.last(HEALTH).signal.aborted, true);
-    // the next round asks both again, and a late answer of the old ones is not taken
+    assert.equal(oldHealth.signal.aborted, true);
+    // a late answer of the old ones is not taken, before or after the next round asks again
+    oldLive.resolve({ success: true, live: { cpu: 99 } });
+    await flush();
+    assert.equal(page.mt.live, null);
     page.run('mtLoad("live")');
     page.run('mtLoad("health")');
     assert.deepEqual([page.asks(LIVE).length, page.asks(HEALTH).length], [2, 2]);
+    oldHealth.resolve({ success: true, health: { checks: [{ key: 'database', status: 'ok' }], checkedAt: 'before' } });
+    await flush();
+    assert.deepEqual([page.mt.health, page.mt.busy.health], [null, true]);
     page.last(LIVE).resolve({ success: true, live: { cpu: 55 } });
     page.last(HEALTH).resolve({ success: true, health: { checks: [{ key: 'database', status: 'down' }], checkedAt: 'now' } });
     await flush();
@@ -269,6 +278,7 @@ test('Check now after an overview that was not read does not end the database pa
         await check;
         // Check now hands back the state of the path check only, never the 7 day record or the timeline
         assert.equal(page.mt.failed, false);
+        assert.equal(page.run('mtLocalSigns().overviewFailed'), true, end + ': the overview still counts as not read');
         assert.equal(page.judge(), 'back', end + ': the old week and timeline are not a fresh read');
         // the overview that Check now asks for comes back whole: now the panel ends
         page.last(OVERVIEW).resolve({ success: true, overview: CLEAN });

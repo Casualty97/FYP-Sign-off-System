@@ -368,7 +368,7 @@ const maintenanceLocal = (() => {
             const list = (Array.isArray(o.unread) ? o.unread : []).map(word).filter(Boolean);
             return { title: w.title, lead: ['The database answered a short check, but the page could not read ' + (list.length ? and(list) : 'some of its parts') + '.'], old, parts: [], changes: [] };
         }
-        const db =isObj(local) && isObj(local.database) ? local.database : {}, live = isObj(local) && isObj(local.live) ? local.live : {};
+        const db = isObj(local) && isObj(local.database) ? local.database : {}, live = isObj(local) && isObj(local.live) ? local.live : {};
         const when = typeof o.when === 'function' ? o.when : (ms) => 'on ' + new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
         const at = isObj(local) ? toMs(local.at) : null;
         const since = (iso) => { const t = toMs(iso); return t === null || at === null || at < t ? null : at - t + passed; };

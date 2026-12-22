@@ -402,7 +402,6 @@ async function mtLoad(source) {
     const stop = typeof AbortController === 'function' ? new AbortController() : null;
     const options = stop ? { cache: 'no-store', signal: stop.signal } : undefined;
     const timer = setTimeout(() => {
-        if (!mine()) return;
         asks[source] += 1;
         mt.busy[source] = false;
         if (stop) stop.abort();
