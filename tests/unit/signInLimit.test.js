@@ -10,6 +10,8 @@ const { Writable } = require('stream');
 const express = require('express');
 const bcrypt = require('bcrypt');
 
+for (const say of ['log', 'debug', 'warn', 'error']) console[say] = () => {}; // hundreds of refused sign-ins print a line each
+
 // ---------------------------------------------------------------- the stand ins
 const SHAPE = '$2b$12$'; // what auth.js takes for a stored password hash
 const world = {};
@@ -94,6 +96,8 @@ const turns = async (count) => { for (let i = 0; i < count; i++) await new Promi
 const many = (count, one) => Promise.all(Array.from({ length: count }, (_, i) => one(i)));
 const tally = (answers) => answers.reduce((all, a) => ({ ...all, [a.status]: (all[a.status] || 0) + 1 }), {});
 
+const ADMIN = { id: 1, username: 'staff', role: 'system_admin' };
+
 // ---------------------------------------------------------------- tries sent together
 test('300 wrong passwords sent together for one username: only 5 are looked at', async () => {
     fresh();
@@ -173,6 +177,23 @@ test('an error of the database is not a wrong password, and it does not take a w
     assert.equal((await signIn('staff', 'pw-staff')).status, 429, 'the four wrong ones before the errors still count, so the fifth locked');
 });
 
+test('a connection that broke gives an error without a code: not a wrong password either', async () => {
+    fresh();
+    const broken = Object.assign(new Error('the connection is closed'), { fatal: true });
+    for (let i = 0; i < 6; i++) assert.equal((await loginLimit.signIn('staff', '10.0.0.9', (answer) => answer(broken, null))).err, broken, `try ${i + 1}`);
+    assert.deepEqual(loginLimit.check('staff', '10.0.0.9').blocked, false);
+});
+
+test('wrong passwords older than 15 minutes take no place away', async () => {
+    fresh();
+    for (let i = 0; i < 4; i++) loginLimit.fail('staff', '10.0.0.9', Date.now() - loginLimit.WINDOW_MS - 1000 + i);
+    const answers = [];
+    const five = Promise.all(Array.from({ length: 5 }, () => loginLimit.signIn('staff', '10.0.0.9', (answer) => answers.push(answer))));
+    assert.equal(answers.length, 5, 'five places again');
+    for (const answer of answers) answer(null, ADMIN);
+    assert.equal((await five).length, 5);
+});
+
 test('a right password that a new install could not save as a hash is not counted as a wrong one', async () => {
     fresh();
     world.plain = 'staff';
@@ -205,7 +226,6 @@ test('an answer that cannot be written counts the try once, and a right one not 
 });
 
 // ---------------------------------------------------------------- the routes that ask for the password again
-const ADMIN = { id: 1, username: 'staff', role: 'system_admin' };
 test('300 wrong passwords sent together to a route that asks for the password again: only 20 are looked at', async () => {
     fresh();
     const answers = await many(300, (i) => post('/api/admin/verify-password', { password: `wrong${i}` }, '10.0.1.1', ADMIN));
@@ -307,7 +327,7 @@ test('the counters stay small: long usernames are cut, and the oldest entries go
     for (let i = 0; i < 5; i++) loginLimit.fail('staff', '10.0.0.2');
     for (let i = 0; i < loginLimit.MAX_KEYS; i++) {
         loginLimit.fail('nobody', `10.1.${Math.floor(i / 250)}.${i % 250}`);
-        if (i % 500 === 0) loginLimit.fail('staff', '10.0.0.2'); // still being tried
+        if (i % 1000 === 0) loginLimit.fail('staff', '10.0.0.2'); // still being tried
     }
     assert.equal(loginLimit.sizes().tries, loginLimit.MAX_KEYS);
     assert.equal(loginLimit.check('early', '10.0.0.1').blocked, false, 'the oldest one was dropped');
