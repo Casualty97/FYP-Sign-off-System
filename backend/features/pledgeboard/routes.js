@@ -77,6 +77,10 @@ function formatPledgeRow(row) {
 }
 
 // <Jun Kai start>
+// Anybody can read the public list, so a row holds only what the pledge board and the thank you page use. The rest of the
+// row (photo names, the answers, who moderated it) stays with the admin's own list
+const publicPledge = ({ id, name, pledge, created_at, like_count }) => ({ id, name, pledge, created_at, like_count });
+
 // Who likes: a text the browser made up itself. A list would be written into the statement as more than one value, and a
 // text longer than the column (255) cannot be saved, so both count as not given
 function likedBy(values) {
@@ -163,7 +167,7 @@ router.get('/pledges', (req, res) => {
 
         res.json({
             success: true,
-            pledges: approvedPledges
+            pledges: approvedPledges.map(publicPledge) // <Jun Kai/>
         });
     });
 });
