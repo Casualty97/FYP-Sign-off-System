@@ -36,7 +36,7 @@ function diagnosisOf(n, more = {}) {
 function copyOf(n, more = {}) {
     return {
         episodeStart: iso(START), state: 'final', capturedAt: iso(START + 4 * MIN), finalisedAt: iso(START + 4 * MIN), rulesVersion: 1,
-        readingsAvailable: n > 0, linesLeftOut: false, diagnosis: diagnosisOf(n), ...more
+        readingsAvailable: n > 0, readingsState: { admin: n > 0 ? 'read' : 'none', kiosk: n > 0 ? 'read' : 'none' }, linesLeftOut: false, diagnosis: diagnosisOf(n), ...more
     };
 }
 const evidenceOf = (more = {}) => ({ episodes: [], removed: [], removedListComplete: true, maxAgeDays: 365, readingsKeptDays: 3, rulesNow: 1, ...more });
@@ -62,5 +62,41 @@ test('a file that was too large to be a copy is said as that, never as a copy re
     assert.equal(limit.includes(`A copy of these readings was saved. It was removed on ${page.miStamp(at)} to stay within the storage limit.`), true, limit);
     const age = words(fileOf(evidenceOf({ removed: [{ episodeStart: iso(START), at, why: 'age' }] })));
     assert.equal(age.includes(`A copy of these readings was saved. It was removed on ${page.miStamp(at)} because saved copies are kept for 365 days.`), true, age);
+});
+
+const UNREAD = 'unreadable';
+test('readings that could not be read when the copy was made are never said as readings that were not on disk', () => {
+    const stamp = page.miStamp(iso(START + 4 * MIN));
+    const cases = [
+        [{ admin: UNREAD, kiosk: UNREAD }, 'the readings of the admin server and the kiosk server could not be read when the copy was made'],
+        [{ admin: UNREAD, kiosk: 'none' }, 'the readings of the admin server could not be read when the copy was made and no readings of the other server were on disk then'],
+        [{ admin: 'none', kiosk: UNREAD }, 'the readings of the kiosk server could not be read when the copy was made and no readings of the other server were on disk then'],
+        [{ admin: 'none', kiosk: 'none' }, 'no readings of that time were on disk when the copy was made']
+    ];
+    for (const [readingsState, why] of cases) {
+        // the copy of the time shown holds no readings, and the readings of that time are no longer kept
+        const main = words(fileOf(evidenceOf({ episodes: [copyOf(0, { readingsState })] })));
+        assert.equal(main.includes(`A copy was saved on ${stamp}, but ${why}, so nothing is known about these minutes.`), true, main);
+        const unread = Object.values(readingsState).includes(UNREAD);
+        assert.equal(main.includes('could not be read when the copy was made'), unread, main);
+        assert.equal(main.includes('no readings of that time were on disk'), !unread, main);
+
+        // the same copy under "Other times it opened": in its one line and in its notes
+        const earlier = copyOf(0, { episodeStart: iso(START - DAY), readingsState, diagnosis: diagnosisOf(0, { started: iso(START - DAY) }) });
+        const other = words(fileOf(evidenceOf({ episodes: [earlier] }), diagnosisOf(0, { reopened: true })));
+        assert.equal(other.includes(`${why.charAt(0).toUpperCase()}${why.slice(1)}, so it shows nothing about these minutes.`), true, other);
+        assert.equal(other.split(why).length - 1, 1, other);
+        assert.equal(other.includes('no readings of that time were on disk'), !unread, other);
+    }
+});
+
+test('a copy that holds readings says which server could not be read when it was made', () => {
+    const note = (server) => `The readings of ${server} could not be read when the copy was made, so readings that this copy does not hold may still have been on disk.`;
+    const shown = (readingsState) => words(fileOf(evidenceOf({ episodes: [copyOf(23, { readingsState })] })));
+    assert.equal(shown({ admin: UNREAD, kiosk: 'read' }).includes(note('the admin server')), true);
+    assert.equal(shown({ admin: 'read', kiosk: UNREAD }).includes(note('the kiosk server')), true);
+    assert.equal(shown({ admin: UNREAD, kiosk: UNREAD }).includes(note('the admin server and the kiosk server')), true);
+    assert.equal(shown({ admin: 'read', kiosk: 'read' }).includes('could not be read'), false);
+    assert.equal(shown({ admin: 'read', kiosk: 'none' }).includes('could not be read'), false);
 });
 // <Jun Kai end>

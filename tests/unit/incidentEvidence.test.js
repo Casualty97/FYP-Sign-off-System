@@ -136,7 +136,7 @@ test('a copy is partial while the range it reads is not over, and final one read
         format: 1, rulesVersion: diagnosis.RULES_VERSION, incidentId: id, detector: 'services', kind: 'slow', subject: 'database',
         // the range that was read, which is wider than the minutes the diagnosis judges
         openedAt: OPENED, episodeStart: OPENED, window: { from: iso(READ[0]), to: iso(READ[1]) },
-        state: 'final', capturedAt: iso(OVER), finalisedAt: iso(OVER), readingsAvailable: true,
+        state: 'final', capturedAt: iso(OVER), finalisedAt: iso(OVER), readingsAvailable: true, readingsState: READ_BOTH,
         // the lines exactly as they were read, and the diagnosis exactly as diagnose() gave it for that range
         readings: lines, diagnosis: JSON.parse(JSON.stringify(diagnosis.diagnose(row, lines, OVER, OPENED, READ)))
     });
@@ -410,6 +410,9 @@ test('broken JSON, another format and a copy under the wrong name read as could 
         (ms) => copyAt(ms, (r) => ({ ...r, finalisedAt: null })),
         (ms) => copyAt(ms, (r) => ({ ...r, rulesVersion: '1' })),
         (ms) => copyAt(ms, (r) => { delete r.readingsAvailable; return r; }),
+        (ms) => copyAt(ms, (r) => { delete r.readingsState; return r; }),
+        (ms) => copyAt(ms, (r) => ({ ...r, readingsState: { admin: 'read' } })),
+        (ms) => copyAt(ms, (r) => ({ ...r, readingsState: { admin: 'read', kiosk: 'gone' } })),
         (ms) => copyAt(ms, (r) => ({ ...r, diagnosis: { used: false } })),
         (ms) => copyAt(ms, (r) => ({ ...r, diagnosis: { ...r.diagnosis, causes: null } })),
         (ms) => copyAt(ms, (r) => ({ ...r, diagnosis: { ...r.diagnosis, started: OPENED } })),
@@ -779,23 +782,102 @@ test('lines of an older copy are put back only when they were read over the same
     }
 });
 
-test('readings that cannot be read keep the copy partial for a while, then it closes as could not be read', async (t) => {
+const WAIT = evidence.UNREADABLE_WAIT_MS;
+const HELD = { ok: true, finals: 0, partials: 0, later: 1, removed: 0 };
+// runs fn and gives the names of the files a write was renamed to
+async function writesIn(fn) {
+    const written = [];
+    await withFs('rename', (real, from, to) => { written.push(path.basename(String(to))); return real(from, to); }, fn);
+    return written;
+}
+
+test('readings that cannot be read keep the copy partial for a day, then it closes as could not be read', async (t) => {
     const w = world(t);
     put(w.readingsDir, 'kiosk', series());
     // a folder where the admin server's day file should be: it is there but reading it fails
     fs.mkdirSync(path.join(w.readingsDir, 'admin-2026-12-17.jsonl'));
     const id = await open(w.store);
+    assert.equal(WAIT, 24 * HOUR);
 
     assert.equal((await w.sweep(OVER)).partials, 1);
     assert.equal(w.record(id).readings.admin, null);
-    assert.equal((await w.sweep(OVER + evidence.UNREADABLE_WAIT_MS - 1)).partials, 1);
-    assert.equal(w.record(id).state, 'partial');
-    assert.equal((await w.sweep(OVER + evidence.UNREADABLE_WAIT_MS)).finals, 1);
+    assert.deepEqual(w.record(id).readingsState, { admin: 'unreadable', kiosk: 'read' });
+    // every sweep of the day tries the read again, and writes nothing while nothing changed
+    const written = await writesIn(async () => {
+        for (const at of [OVER + 2 * MIN, OVER + HOUR, OVER + WAIT - 1]) assert.deepEqual(await w.sweep(at), HELD, String(at - OVER));
+    });
+    assert.deepEqual(written, []);
+    assert.deepEqual([w.record(id).state, w.record(id).capturedAt], ['partial', iso(OVER)]);
+    assert.equal((await w.sweep(OVER + WAIT)).finals, 1);
     const final = w.record(id);
     assert.equal(final.state, 'final');
     assert.equal(final.readings.admin, null);
     assert.equal(final.readingsAvailable, true);
+    // closed, and it still says the admin server's readings could not be read: not that there were none
+    assert.deepEqual(final.readingsState, { admin: 'unreadable', kiosk: 'read' });
     assert.ok(final.diagnosis.unknown.some((line) => /could not be read/.test(line)));
+    const row = await w.store.get(id);
+    assert.deepEqual((await evidence.forIncident(row, w.dir)).episodes[0].readingsState, { admin: 'unreadable', kiosk: 'read' });
+    assert.deepEqual((await evidence.listSaved({ dir: w.dir })).shown[0].readingsState, { admin: 'unreadable', kiosk: 'read' });
+});
+
+test('readings files that are held when the minutes are over are read on a later sweep, and the copy closes with them', async (t) => {
+    const busy = (real, file, ...rest) => { if (String(file).endsWith('.jsonl')) throw failWith('EBUSY'); return real(file, ...rest); };
+    const w = world(t);
+    w.both(series());
+    const id = await open(w.store);
+    // both files are there with every line, and no read of them works from the first sweep to half an hour after the end
+    await withFs('readFile', busy, async () => {
+        assert.equal((await w.sweep(O + 60 * SEC)).partials, 1);
+        await w.sweep(OVER);
+        assert.deepEqual(await w.sweep(OVER + 30 * MIN), HELD);
+    });
+    const held = w.record(id);
+    assert.deepEqual([held.state, held.readingsAvailable, held.readings, held.readingsState],
+        ['partial', false, { admin: null, kiosk: null }, { admin: 'unreadable', kiosk: 'unreadable' }]);
+    // two minutes later they can be read: the copy is made from them and closed
+    assert.equal((await w.sweep(OVER + 32 * MIN)).finals, 1);
+    const final = w.record(id);
+    assert.deepEqual([final.state, final.readingsAvailable, final.readingsState], ['final', true, READ_BOTH]);
+    assert.deepEqual(final.diagnosis.readings, { admin: 25, kiosk: 25 });
+    assert.equal(final.diagnosis.complete, true);
+
+    // they never can be read: the copy closes a day later, and says for both servers that the readings could not be read
+    const w2 = world(t);
+    w2.both(series());
+    const second = await open(w2.store);
+    await withFs('readFile', busy, async () => {
+        assert.equal((await w2.sweep(OVER)).partials, 1);
+        assert.deepEqual(await w2.sweep(OVER + WAIT - 1), HELD);
+        assert.equal((await w2.sweep(OVER + WAIT)).finals, 1);
+    });
+    const closed = w2.record(second);
+    assert.deepEqual([closed.state, closed.readingsAvailable, closed.readings, closed.readingsState],
+        ['final', false, { admin: null, kiosk: null }, { admin: 'unreadable', kiosk: 'unreadable' }]);
+    for (const cause of closed.diagnosis.causes) assert.equal(cause.verdict, 'not known', cause.key);
+});
+
+test('a readings file that could not be read and is gone on the next sweep is not saved as "no readings on disk"', async (t) => {
+    const w = world(t);
+    put(w.readingsDir, 'kiosk', series());
+    const file = path.join(w.readingsDir, 'admin-2026-12-17.jsonl');
+    fs.mkdirSync(file);
+    const id = await open(w.store);
+    assert.equal((await w.sweep(OVER)).partials, 1);
+    assert.equal(w.record(id).readingsState.admin, 'unreadable');
+    // the file is gone: this read works and finds nothing, but something was there that this copy never got
+    fs.rmdirSync(file);
+    await w.sweep(OVER + 2 * MIN);
+    assert.deepEqual([w.record(id).state, w.record(id).readings.admin, w.record(id).readingsState.admin], ['partial', [], 'unreadable']);
+    assert.equal((await w.sweep(OVER + WAIT)).finals, 1);
+    assert.deepEqual(w.record(id).readingsState, { admin: 'unreadable', kiosk: 'read' });
+
+    // a server with no readings file at all is "none" from the start, and that copy closes at once
+    const w2 = world(t);
+    put(w2.readingsDir, 'kiosk', series());
+    const second = await open(w2.store);
+    assert.equal((await w2.sweep(OVER)).finals, 1);
+    assert.deepEqual(w2.record(second).readingsState, { admin: 'none', kiosk: 'read' });
 });
 
 test('readings that can no longer be read keep the saved lines, and the copy stays open for a while', async (t) => {
@@ -825,6 +907,7 @@ test('readings that can no longer be read keep the saved lines, and the copy sta
     assert.equal((await w.sweep(OVER + 2 * MIN)).finals, 1);
     assert.equal(w.record(id).readings.admin.length, 27);
     assert.equal(w.record(id).diagnosis.complete, true);
+    assert.deepEqual(w.record(id).readingsState, READ_BOTH);
 
     // it stays unreadable: after the wait the copy closes with the lines it has and says which minutes are missing
     const w2 = world(t);
@@ -836,6 +919,8 @@ test('readings that can no longer be read keep the saved lines, and the copy sta
     assert.equal((await w2.sweep(OVER + evidence.UNREADABLE_WAIT_MS)).finals, 1);
     const final = w2.record(second);
     assert.equal(final.readings.admin.length, 23);
+    // it keeps the lines of the earlier read, and says the last read of the admin server's readings did not work
+    assert.deepEqual(final.readingsState, { admin: 'unreadable', kiosk: 'read' });
     assert.equal(final.diagnosis.complete, false);
     assert.ok(final.diagnosis.unknown.some((line) => /^No readings from the admin server from /.test(line)));
     for (const cause of final.diagnosis.causes) assert.notEqual(cause.verdict, 'not seen', cause.key);
@@ -1082,10 +1167,10 @@ test('the incident file gets every saved episode oldest first, without the readi
     assert.deepEqual(Object.keys(read), ['episodes', 'removed', 'removedListComplete', 'maxAgeDays', 'readingsKeptDays', 'rulesNow']);
     assert.deepEqual([read.removed, read.removedListComplete, read.maxAgeDays, read.readingsKeptDays, read.rulesNow], [[], true, 365, 3, diagnosis.RULES_VERSION]);
     assert.deepEqual(read.episodes.map((e) => [e.episodeStart, e.state]), [[OPENED, 'final'], [iso(again), 'partial']]);
-    assert.deepEqual(Object.keys(read.episodes[0]), ['episodeStart', 'state', 'capturedAt', 'finalisedAt', 'rulesVersion', 'readingsAvailable', 'linesLeftOut', 'diagnosis']);
+    assert.deepEqual(Object.keys(read.episodes[0]), ['episodeStart', 'state', 'capturedAt', 'finalisedAt', 'rulesVersion', 'readingsAvailable', 'readingsState', 'linesLeftOut', 'diagnosis']);
     assert.deepEqual(read.episodes[0], {
         episodeStart: OPENED, state: 'final', capturedAt: iso(again + 60 * SEC), finalisedAt: iso(again + 60 * SEC), rulesVersion: diagnosis.RULES_VERSION,
-        readingsAvailable: true, linesLeftOut: false, diagnosis: w.record(id).diagnosis
+        readingsAvailable: true, readingsState: READ_BOTH, linesLeftOut: false, diagnosis: w.record(id).diagnosis
     });
     assert.equal(read.episodes[1].finalisedAt, null);
     assert.equal(read.episodes[1].diagnosis.started, iso(again));
@@ -1122,6 +1207,8 @@ function copyFor(text, id, ms, change = (r) => r) {
     return JSON.stringify(change(r));
 }
 
+// both servers' readings were read when the copy was made
+const READ_BOTH = { admin: 'read', kiosk: 'read' };
 const NO_COPIES = { readable: true, total: 0, shown: [], more: 0, unreadable: 0, evicted: { removed: 0, complete: true }, rulesNow: diagnosis.RULES_VERSION };
 const NOT_LISTED = { readable: false, total: null, shown: null, more: null, unreadable: null, evicted: null, rulesNow: diagnosis.RULES_VERSION };
 
@@ -1146,11 +1233,11 @@ test('the list of saved copies reads the folder only: newest first, in short, an
     assert.equal(short(O).length, 4);
     assert.deepEqual(list.shown, [{
         incidentId: id, detector: 'services', kind: 'slow', subject: 'database', openedAt: OPENED, episodeStart: iso(again), state: 'partial',
-        capturedAt: iso(now), finalisedAt: null, rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, linesLeftOut: false,
+        capturedAt: iso(now), finalisedAt: null, rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, readingsState: READ_BOTH, linesLeftOut: false,
         complete: w.record(id, again).diagnosis.complete === true, causes: short(again)
     }, {
         incidentId: id, detector: 'services', kind: 'slow', subject: 'database', openedAt: OPENED, episodeStart: OPENED, state: 'final',
-        capturedAt: iso(now), finalisedAt: iso(now), rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, linesLeftOut: false,
+        capturedAt: iso(now), finalisedAt: iso(now), rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, readingsState: READ_BOTH, linesLeftOut: false,
         complete: true, causes: short(O)
     }]);
     assert.equal(w.record(id).diagnosis.complete, true);
@@ -1310,7 +1397,7 @@ test('the list gives a copy saved without its lines, and passes on nothing but s
     const [odd] = (await evidence.listSaved({ dir: w.dir })).shown;
     assert.deepEqual(odd, {
         incidentId: id, detector: null, kind: null, subject: 'x'.repeat(120), openedAt: null, episodeStart: OPENED, state: 'final',
-        capturedAt: '2026-12-16T21:00:00.000Z', finalisedAt: iso(O + HOUR), rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, linesLeftOut: false,
+        capturedAt: '2026-12-16T21:00:00.000Z', finalisedAt: iso(O + HOUR), rulesVersion: diagnosis.RULES_VERSION, readingsAvailable: true, readingsState: READ_BOTH, linesLeftOut: false,
         complete: false, causes: [{ key: 'restart', verdict: 'x'.repeat(120) }, { key: null, verdict: null }, { key: null, verdict: null }, { key: null, verdict: null }]
     });
     // a partial copy never carries a time it was closed, whatever its file says

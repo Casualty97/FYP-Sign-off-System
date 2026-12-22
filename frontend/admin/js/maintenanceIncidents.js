@@ -1182,6 +1182,15 @@ function miSrvBody(d, first, above, below) {
 
 // what is said above a saved copy: when it was saved, and what it lacks. A copy without readings says so in words,
 // so its "not known" results are not taken for a quiet server
+const MI_SRV_NAME = { admin: 'the admin server', kiosk: 'the kiosk server' };
+// the servers whose readings could not be read when a saved copy was made, in words. '' when every read worked
+const miSrvUnread = (e) => Object.keys(MI_SRV_NAME).filter((s) => e.readingsState && e.readingsState[s] === 'unreadable').map((s) => MI_SRV_NAME[s]).join(' and ');
+// why a saved copy holds no readings. Readings that could not be read are never said as "were not on disk"
+function miSrvEmpty(e) {
+    const unread = miSrvUnread(e);
+    if (!unread) return 'no readings of that time were on disk when the copy was made';
+    return 'the readings of ' + unread + ' could not be read when the copy was made' + (unread.includes(' and ') ? '' : ' and no readings of the other server were on disk then');
+}
 function miSrvSaved(e, ev) {
     const notes = ['Saved on ' + miStamp(e.finalisedAt || e.capturedAt) + ' from the readings of that time.'];
     const start = miMs(e.episodeStart);
@@ -1189,7 +1198,9 @@ function miSrvSaved(e, ev) {
         notes.push(start !== null && Date.now() - start < MI_SRV_PARTIAL_MS ? 'This copy is partial: it is still being saved.'
             : 'This copy is partial: the server stopped saving before the window ended.');
     }
-    if (e.readingsAvailable === false) notes.push('No readings of that time were on disk when this copy was saved, so it shows nothing about these minutes.');
+    const unread = miSrvUnread(e), empty = miSrvEmpty(e);
+    if (e.readingsAvailable === false) notes.push(empty.charAt(0).toUpperCase() + empty.slice(1) + ', so it shows nothing about these minutes.');
+    else if (unread) notes.push('The readings of ' + unread + ' could not be read when the copy was made, so readings that this copy does not hold may still have been on disk.');
     if (Number.isFinite(Number(ev.rulesNow)) && Number.isFinite(Number(e.rulesVersion)) && Number(e.rulesVersion) !== Number(ev.rulesNow)) notes.push('The rules it was judged by have changed since then.');
     return notes;
 }
@@ -1207,7 +1218,7 @@ function miSrvWhy(startMs, ev) {
     const at = (e) => miMs(e.episodeStart) === startMs;
     const saved = miSrvList(ev.episodes).find(at), removed = miSrvList(ev.removed).find(at);
     if (saved && saved.unreadable) return 'A copy of these readings was saved, but the saved copy could not be read.';
-    if (saved) return 'A copy was saved on ' + miStamp(saved.finalisedAt || saved.capturedAt) + ', but no readings of that time were on disk then, so nothing is known about these minutes.';
+    if (saved) return 'A copy was saved on ' + miStamp(saved.finalisedAt || saved.capturedAt) + ', but ' + miSrvEmpty(saved) + ', so nothing is known about these minutes.';
     if (removed) return removed.why === 'size' ? miSrvTooLarge(removed) : 'A copy of these readings was saved. It was ' + miSrvRemoved(removed, ev);
     const days = Number(ev.readingsKeptDays);
     if (!Number.isFinite(days) || startMs === null || Date.now() - startMs <= days * MI_DAY) return '';
@@ -1229,7 +1240,7 @@ function miSrvOthers(mainMs, ev, reopened, said) {
         if (e.unreadable || !e.diagnosis) return '<p class="mt-srv-ep">' + when + 'The saved copy could not be read.</p>';
         const counts = Object.keys(MI_SRV_TAG).map((v) => [miSrvList(e.diagnosis.causes).filter((c) => c.verdict === v).length, MI_SRV_TAG[v].toLowerCase()])
             .filter(([n]) => n > 0).map(([n, tag]) => n + ' ' + tag);
-        const short = (e.readingsAvailable === false ? ['no readings were on disk when it was saved'] : counts).concat(e.state === 'final' ? [] : ['partial copy']).join(', ');
+        const short = (e.readingsAvailable === false ? [miSrvEmpty(e)] : counts).concat(e.state === 'final' ? [] : ['partial copy']).join(', ');
         return '<details class="mt-srv-ep" data-k="' + miMs(e.episodeStart) + '"><summary>' + when + miEsc(short) + '</summary>' + miSrvBody(e.diagnosis, '', miSrvSaved(e, ev), []) + '</details>';
     }).join('');
     return '<h5 class="mt-srv-more">' + (mainMs === null ? 'Saved copies of the readings' : 'Other times it opened') + '</h5>' +

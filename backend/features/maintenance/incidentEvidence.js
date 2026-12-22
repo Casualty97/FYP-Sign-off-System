@@ -43,9 +43,14 @@ const EVICTED_FILE = 'evicted.json';
 const EVICTED_MAX = 1000;
 // a full list is about 150 KB. A file far larger than that is not this list and is not read
 const EVICTED_MAX_BYTES = 1024 * 1024;
-// a readings file that is there but cannot be read may be readable a little later (another program holds it), so a
-// copy stays partial this long past the time it would be closed, then it is closed as it is
-const UNREADABLE_WAIT_MS = 30 * 60 * 1000;
+// a readings file that is there but cannot be read may be readable later (another program holds it), so a copy stays
+// partial this long past the time it would be closed and every sweep tries the read again. Then it is closed and
+// keeps saying that the readings could not be read. One day is long enough for a held file to be let go, and it
+// ends while the readings files are still kept, so the copy is closed before "not read" could turn into "not there"
+const UNREADABLE_WAIT_MS = 24 * 60 * 60 * 1000;
+// how a server's readings were when a copy was made: lines were read, the read worked and found none, or a file
+// was there and could not be read
+const READING_STATES = ['read', 'none', 'unreadable'];
 // each copy made reads up to two day files of each server, so a restart with many missed episodes is spread over sweeps
 const MAX_READS = 40;
 const TEMP_OLD_MS = 10 * 60 * 1000;
@@ -147,6 +152,7 @@ function valid(record, id, startMs) {
         && Date.parse(record.episodeStart) === startMs && (record.state === 'partial' || record.state === 'final')
         && Number.isFinite(Date.parse(record.capturedAt)) && (record.state !== 'final' || Number.isFinite(Date.parse(record.finalisedAt)))
         && typeof record.rulesVersion === 'number' && typeof record.readingsAvailable === 'boolean'
+        && !!record.readingsState && SERVERS.every((server) => READING_STATES.includes(record.readingsState[server]))
         && !!d && d.used === true && Array.isArray(d.causes) && Date.parse(d.started) === startMs;
 }
 
@@ -348,13 +354,22 @@ async function capture(ctx, incident, id, episode) {
     }
     own(ctx.slot);
     // what this read could not get. Lines put back from the saved copy below do not change that: the file may be
-    // readable a little later, and a copy closed now would keep fewer lines for good
-    const unreadable = SERVERS.some((server) => !Array.isArray(lines[server]));
+    // readable later, and a copy closed now would keep fewer lines for good
+    const failed = SERVERS.filter((server) => !Array.isArray(lines[server]));
     // a later read never takes lines away from a copy: a readings file can be deleted or damaged between two sweeps.
     // Only lines read over this same range are put back, because the diagnosis is told that the lines reach that far
     const before = old.record && old.record.window;
-    const saved = before && before.from === range.from && before.to === range.to ? old.record.readings : null;
+    const same = Boolean(before) && before.from === range.from && before.to === range.to;
+    const saved = same ? old.record.readings : null;
     if (saved) for (const server of SERVERS) if (countOf(lines[server]) < countOf(saved[server])) lines[server] = saved[server];
+    const readingsState = {};
+    for (const server of SERVERS) {
+        if (failed.includes(server)) readingsState[server] = 'unreadable';
+        else if (countOf(lines[server]) > 0) readingsState[server] = 'read';
+        // a file that could not be read and is gone now did hold something: "none" would say more than is known
+        else readingsState[server] = same && old.record.readingsState[server] === 'unreadable' ? 'unreadable' : 'none';
+    }
+    const unreadable = SERVERS.some((server) => readingsState[server] === 'unreadable');
     // the range goes along: when the PC's clock moved further than the files were read, the diagnosis says so and
     // takes nothing as complete
     const result = diagnosis.diagnose(incident, lines, now, episode.at, read);
@@ -369,12 +384,19 @@ async function capture(ctx, incident, id, episode) {
         // window: the range the lines were read over. The minutes judged are diagnosis.from and diagnosis.to
         openedAt: iso(timeOf(incident.opened_at)), episodeStart: result.started, window: range,
         state: final ? 'final' : 'partial', capturedAt: iso(now), finalisedAt: final ? iso(now) : null,
-        // false: no line from either server was on disk in the range read when this copy was made
-        readingsAvailable: SERVERS.some((server) => countOf(lines[server]) > 0),
+        // false: the copy holds no line from either server. readingsState says for each server why
+        readingsAvailable: SERVERS.some((server) => countOf(lines[server]) > 0), readingsState,
         readings: lines, diagnosis: result
     };
-    let text = JSON.stringify(record);
-    if (Buffer.byteLength(text) > limits.maxRecordBytes) text = JSON.stringify({ ...record, readings: null, linesLeftOut: true });
+    let written = record;
+    let text = JSON.stringify(written);
+    if (Buffer.byteLength(text) > limits.maxRecordBytes) {
+        written = { ...record, readings: null, linesLeftOut: true };
+        text = JSON.stringify(written);
+    }
+    // a copy that waits for readings that cannot be read is looked at on every sweep, but it is only written again
+    // when something in it changed. So capturedAt is the time its content last changed
+    if (!final && now >= overAt && old.record && JSON.stringify({ ...written, capturedAt: old.record.capturedAt }) === JSON.stringify(old.record)) return 'later';
     try {
         if (Buffer.byteLength(text) > limits.maxRecordBytes) throw new Error(`${path.basename(file)} is too large to keep`);
         await fs.promises.mkdir(dir, { recursive: true });
@@ -387,6 +409,9 @@ async function capture(ctx, incident, id, episode) {
     if (final) state.finals.add(key);
     return record.state;
 }
+
+// the reading states of a copy for a caller: the known servers only, each one of READING_STATES (valid() checked that)
+const statesOf = (record) => Object.fromEntries(SERVERS.map((server) => [server, record.readingsState[server]]));
 
 // the parts of an incident row that change when it opens again or closes
 const markOf = (incident) => [timeOf(incident.opened_at), timeOf(incident.resolved_at), incident.status, incident.occurrences, timeOf(incident.last_seen_at)].join('|');
@@ -489,7 +514,7 @@ async function sweep({ store, dir = DIR, readingsDir, now = Date.now(), limits, 
 // Everything saved for one incident, for the incident file. Reads this folder only, never the database.
 // incident: the row; its id, detector, subject and opened_at decide which copies are its own.
 // Returns null when the folder cannot be read, else { episodes, removed, removedListComplete, maxAgeDays, readingsKeptDays,
-// rulesNow }: episodes oldest first, each { episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable,
+// rulesNow }: episodes oldest first, each { episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable, readingsState,
 // linesLeftOut, diagnosis } or { episodeStart, unreadable: true }; removed: the copies taken out to stay within the limits;
 // rulesNow: the rules version of today, so the page can say when a copy was judged by other rules.
 async function forIncident(incident, dir = DIR) {
@@ -515,7 +540,7 @@ async function forIncident(incident, dir = DIR) {
             const r = got.record;
             episodes.push({
                 episodeStart: iso(startMs), state: r.state, capturedAt: r.capturedAt, finalisedAt: r.finalisedAt, rulesVersion: r.rulesVersion,
-                readingsAvailable: r.readingsAvailable, linesLeftOut: r.linesLeftOut === true, diagnosis: r.diagnosis
+                readingsAvailable: r.readingsAvailable, readingsState: statesOf(r), linesLeftOut: r.linesLeftOut === true, diagnosis: r.diagnosis
             });
         }
         episodes.sort((a, b) => Date.parse(a.episodeStart) - Date.parse(b.episodeStart));
@@ -542,7 +567,7 @@ function itemOf(r, startMs) {
     return {
         incidentId: r.incidentId, detector: textOf(r.detector), kind: textOf(r.kind), subject: textOf(r.subject), openedAt: timeTextOf(r.openedAt),
         episodeStart: iso(startMs), state: r.state, capturedAt: timeTextOf(r.capturedAt), finalisedAt: r.state === 'final' ? timeTextOf(r.finalisedAt) : null,
-        rulesVersion: r.rulesVersion, readingsAvailable: r.readingsAvailable, linesLeftOut: r.linesLeftOut === true,
+        rulesVersion: r.rulesVersion, readingsAvailable: r.readingsAvailable, readingsState: statesOf(r), linesLeftOut: r.linesLeftOut === true,
         complete: r.diagnosis.complete === true, causes: r.diagnosis.causes.map((c) => ({ key: textOf(c && c.key), verdict: textOf(c && c.verdict) }))
     };
 }
@@ -553,7 +578,7 @@ function itemOf(r, startMs) {
 // Returns { readable, total, shown, more, unreadable, evicted, rulesNow }. readable is false when the folder could not
 // be listed, and everything but rulesNow is then null: that is not the same as a folder with no copies. Else total = the
 // copies in the folder; shown = the newest of them by the start in the file name, each { incidentId, detector, kind,
-// subject, openedAt, episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable, linesLeftOut, complete,
+// subject, openedAt, episodeStart, state, capturedAt, finalisedAt, rulesVersion, readingsAvailable, readingsState, linesLeftOut, complete,
 // causes: [{ key, verdict }] }; unreadable = how many of the newest could not be read or are not whole copies; more =
 // the older copies that were not read; evicted = { removed, complete } from the list of removed copies, or null when
 // that list could not be read. There is no incident row to compare a copy with here, so every whole copy is listed.
