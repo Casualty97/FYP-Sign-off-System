@@ -109,7 +109,7 @@ function fakeWorld({ mailReady = true, mailWorks = true } = {}) {
         log: { error: () => {} },
     });
     const flush = async () => { while (deferred.length) await deferred.shift()(); };
-    return { service, accounts, resets, requests, wrongCodes, mails, audits, ended, forgotten, flush };
+    return { service, store, accounts, resets, requests, wrongCodes, mails, audits, ended, forgotten, flush };
 }
 
 test('a request answers the same for an account, an unknown name and an account without email', async () => {
@@ -210,6 +210,47 @@ test('10 wrong codes in a day switch the code off for the account, also across n
     assert.equal((await w.service.verifyCode({ identifier: 'itadmin', code: mail.code })).error, TEXT.codeWrongOrOld);
     assert.equal(w.resets.get(1).code_attempts, 0, 'no try was even counted');
     assert.equal((await w.service.checkLink({ token: mail.link.split('#reset=')[1] })).ok, true, 'the link still works');
+});
+
+test('the 10 wrong codes a day also hold for codes sent together, and a right code sent twice at once works', async () => {
+    const w = fakeWorld();
+    for (let i = 0; i < 8; i++) w.wrongCodes.push(1);
+    const mail = await opened(w);
+    const wrong = mail.code === '000000' ? '000001' : '000000';
+    const answers = await Promise.all(Array.from({ length: 5 }, () => w.service.verifyCode({ identifier: 'itadmin', code: wrong })));
+    assert.ok(answers.every((a) => a.error === TEXT.codeWrongOrOld), 'the same answer for all');
+    assert.equal(w.wrongCodes.length, 10, '8 before and 2 more, not 5 more');
+
+    const other = fakeWorld();
+    const sent = await opened(other);
+    const twice = await Promise.all([1, 2].map(() => other.service.verifyCode({ identifier: 'itadmin', code: sent.code })));
+    assert.deepEqual(twice.map((a) => a.ok), [true, true]);
+    // one that fails on the way is not left behind as a try that still runs
+    for (let i = 0; i < 9; i++) other.wrongCodes.push(1);
+    const useCodeTry = other.store.useCodeTry;
+    other.store.useCodeTry = async () => { throw new Error('the database is away'); };
+    for (let i = 0; i < 3; i++) await assert.rejects(other.service.verifyCode({ identifier: 'itadmin', code: sent.code }), /away/);
+    other.store.useCodeTry = useCodeTry;
+    assert.equal((await other.service.verifyCode({ identifier: 'itadmin', code: sent.code })).ok, true, 'the tenth try of the day is still looked at');
+});
+
+test('a code that arrives while others are still being looked at counts all of them, also after one of them ended', async () => {
+    const w = fakeWorld();
+    for (let i = 0; i < 8; i++) w.wrongCodes.push(1);
+    const mail = await opened(w);
+    const code = mail.code === '000000' ? '000001' : '000000';
+    const useCodeTry = w.store.useCodeTry;
+    let open;
+    const gate = new Promise((resolve) => { open = resolve; });
+    w.store.useCodeTry = async (id) => { await gate; return useCodeTry(id); };
+    const running = [1, 2].map(() => w.service.verifyCode({ identifier: 'itadmin', code })); // these two fill the ten
+    assert.equal((await w.service.verifyCode({ identifier: 'itadmin', code })).ok, false);
+    const late = w.service.verifyCode({ identifier: 'itadmin', code });
+    await new Promise((resolve) => setImmediate(resolve));
+    open();
+    await Promise.all([...running, late]);
+    assert.equal(w.wrongCodes.length, 10);
+    assert.equal(w.resets.get(1).code_attempts, 2, 'only the two were looked at');
 });
 
 test('the code path: check, then save; the code and the link stop working at once', async () => {

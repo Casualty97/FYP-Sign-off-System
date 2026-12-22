@@ -74,13 +74,25 @@ function createService({ store, mailer, sessions, loginLimit, audit, hashPasswor
 
     // One counted try of a code; { reset, account } when it matches. Every failure gets the same answer, whether the
     // name is unknown, there is no open reset, the code is wrong or old, or the tries are used up.
+    const trying = new Map(); // account id -> how many tries of its code run now
     async function tryCode(identifier, code, ip) {
         const clean = tokens.cleanCode(code);
         if (!clean) return fail(400, TEXT.codeFormat);
         await store.ensureTables();
         const account = await store.findAccount(identifier);
         if (!account) return fail(400, TEXT.codeWrongOrOld);
-        if ((await store.wrongCodesToday(account.id)) >= MAX_WRONG_CODES_PER_DAY) return fail(400, TEXT.codeWrongOrOld);
+        // a wrong code is only noted after it was looked at, so tries sent together count the ones that run before them
+        const before = trying.get(account.id) || 0;
+        trying.set(account.id, before + 1);
+        try {
+            return await tryCodeOf(account, clean, before, ip);
+        } finally {
+            const left = trying.get(account.id) - 1;
+            if (left) trying.set(account.id, left); else trying.delete(account.id);
+        }
+    }
+    async function tryCodeOf(account, clean, before, ip) {
+        if ((await store.wrongCodesToday(account.id)) + before >= MAX_WRONG_CODES_PER_DAY) return fail(400, TEXT.codeWrongOrOld);
         const reset = await store.useCodeTry(account.id); // counts the try first; null when none are left
         if (!reset) return fail(400, TEXT.codeWrongOrOld);
         if (!tokens.sameHash(tokens.hashSecret('code', clean), reset.code_hash)) {
