@@ -122,6 +122,13 @@ test('a reused pid is not the kiosk: the pid matches but the start time does not
     // only a node process can be the starter
     const shell = processes.summarise([node(72032, 177348, ADMIN.startMs, 200), { name: 'cmd', pid: 177348, ppid: 1, startMs: T0, cpu: 300, memoryBytes: 0 }], 'cpu', 4, 5, [ADMIN]);
     assert.deepEqual(shell.map((p) => p.name), ['cmd', 'Node.js (the kiosk)']);
+    // a parent with no start time, or a pid that is not a real one, is never the kiosk
+    const noStartParent = processes.summarise([node(72032, 177348, ADMIN.startMs, 200), node(177348, 9000, null, 300)], 'cpu', 4, 5, [ADMIN]);
+    assert.deepEqual(noStartParent.map((p) => p.name), ['Node.js (not identified as the kiosk)', 'Node.js (the kiosk)']);
+    for (const pid of [0, -1, 1.5, '72032']) {
+        const odd = processes.summarise([node(pid, 1, ADMIN.startMs, 200)], 'cpu', 4, 5, [{ pid, startMs: ADMIN.startMs }]);
+        assert.deepEqual(odd, [{ name: 'Node.js', cpu: 50, memoryMb: 100 }], String(pid));
+    }
 });
 
 test('the kiosk pids come only from recent, readable server readings', async () => {
@@ -142,6 +149,9 @@ test('the kiosk pids come only from recent, readable server readings', async () 
     assert.equal(await processes.kioskFromReadings({ now, read: read({ admin: [{ at: new Date(now).toISOString(), pid: '72032', started: 'x' }, null], kiosk: [] }) }), null);
     assert.equal(await processes.kioskFromReadings({ now, read: async () => { throw new Error('EACCES'); } }), null);
     assert.equal(await processes.kioskFromReadings({ now, read: async () => ({}) }), null);
+    for (const pid of [0, -1, 1.5, '72032']) {
+        assert.equal(await processes.kioskFromReadings({ now, read: read({ admin: [line(now - 5000, pid, ADMIN.startMs)], kiosk: [] }) }), null, String(pid));
+    }
 });
 
 test('the Windows and Linux readings give each process its pid, parent and start time', () => {

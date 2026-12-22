@@ -30,7 +30,10 @@ test('a failed, odd or non Windows lookup gives no name at all, and the lookup n
     assert.deepEqual(await answerOf('not json'), { kind: 'unknown' });
     assert.deepEqual(await answerOf('["My<b>SQL"]'), { kind: 'unknown' }, 'only plain service names are trusted');
     assert.deepEqual(await answerOf(JSON.stringify(Array.from({ length: 11 }, (_, i) => `S${i}`))), { kind: 'unknown' });
-    assert.deepEqual(await mysqlService.lookup({ platform: 'linux', exec: () => assert.fail('no PowerShell off Windows') }), { kind: 'unknown' });
+    let ran = 0;
+    const found = (done) => { ran++; done(null, '["MySQL84"]'); };
+    assert.deepEqual(await mysqlService.lookup({ platform: 'linux', exec: found }), { kind: 'unknown' });
+    assert.equal(ran, 0, 'no PowerShell off Windows');
     assert.deepEqual(await mysqlService.lookup({ platform: 'win32', exec: () => { throw new Error('spawn EPERM'); } }), { kind: 'unknown' });
 });
 
