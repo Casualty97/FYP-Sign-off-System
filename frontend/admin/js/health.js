@@ -281,7 +281,7 @@ function renderHealthSummary() {
     const checks = healthLast.checks.filter((check) => visible.includes(check.key));
     const counts = { ok: 0, warn: 0, down: 0, unknown: 0 };
     for (const check of checks) counts[check.status] = (counts[check.status] || 0) + 1;
-    // settings files that need a look (backend/core/settingsFile.js) are told here, because every card can be hidden
+    // settings files that need a look (backend/core/settingsFile.js) are told here, because a card can be hidden
     const files = Array.isArray(healthLast.settingsFiles) ? healthLast.settingsFiles : [];
     const state = counts.down ? 'down' : counts.warn || files.length ? 'warn' : 'ok';
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
