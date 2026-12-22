@@ -1812,7 +1812,9 @@ for (const late of LATE) {
                 const work = evidence._state.work;
                 assert.deepEqual(await stale, { ok: false, givenUp: true });
                 const reached = waiting === 1;
-                const before = everything(w);
+                // a sweep that did not get to the wait may still be writing a file, so the folder is only looked at
+                // while the sweep is held at the wait
+                const before = reached ? everything(w) : null;
                 g.open();
                 await work;
                 if (reached) assert.equal(everything(w), before);
