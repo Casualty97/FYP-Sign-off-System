@@ -24,10 +24,11 @@ function createBrowser(kiosk, { ip, cookies = true } = {}) {
         async fetch(url, { method = 'GET', body } = {}) {
             const cookie = browser.cookie;
             const known = cookie && sessions.has(cookie);
-            const session = known ? sessions.get(cookie) : {};
+            const session = known ? structuredClone(sessions.get(cookie)) : {}; // two requests at once each work on their own copy
             browser.sent.push({ url, body: body === undefined ? undefined : JSON.parse(body) });
             const answer = await request(kiosk, method, url, { text: body, session, ip });
             if (answer.hung) throw new Error('no answer');
+            if (known) sessions.set(cookie, session);
             if (cookies && !known && Object.keys(session).length > 0) {
                 const id = `s${sessions.size + 1}`;
                 sessions.set(id, session);
