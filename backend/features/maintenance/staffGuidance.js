@@ -9,6 +9,7 @@ const { isTest } = require('../aiops/fixes');
 
 const MAX_LINES = 8;
 const MAX_CHARS = 600;
+const MAX_TITLE = 120;
 
 // the causes this file knows, in the order their steps are listed
 const KEYS = ['restart', 'blocked', 'pool', 'heap', 'cpuShare', 'memoryShare', 'busy'];
@@ -35,31 +36,48 @@ const ASK = {
     heap: 'whether a server was close to its own memory limit'
 };
 
-const PART_1 = 'part 1 of this incident file, "What changed in the 30 minutes before"';
-const HISTORY = 'The History on the Operating Hours page says when the kiosk stopped and started, and why.';
-const TASK_MANAGER = 'Task Manager shows what is running now, which may differ from the time of the incident.';
-const ADVICE_BOX = 'follow the advice shown with this incident';
+// Where to look is written once and shared, so the incident file never gives the same check twice.
+// Part 1 of the incident file lists admin actions and server log errors, but leaves out exports and some downloads
+// (NOISE in incidentFile.js), so those are sent to the Audit Logs page.
+const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) ' +
+    'or an error from the server logs. Part 1 is a short list of the 30 minutes before this incident first opened, and it leaves out data exports and some downloads: ' +
+    'the Audit Logs page, which a System Admin can open, lists those.';
+// part 1 always ends at the first opening, while the readings of an incident that opened again are from around its latest start
+const CHANGES_REOPENED = 'This incident opened again later. Part 1 stops at the first opening, so it does not show what happened between then and the latest start: ' +
+    'use the Audit Logs page and the server log for that time.';
+const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. ' +
+    'The History on the Operating Hours page says when the kiosk stopped and started, and why.';
+// the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js gives them
+const SAVED = (by) => `Look first at the line "Busiest programmes ${by} when it opened" above the findings, when this incident file has it: ` +
+    'it names the programs that were busiest at that moment, and Node.js in it is the kiosk.';
+const TASK_CPU = 'Then open Task Manager on the server PC and sort by CPU, which shows what uses the CPU now and may differ from the time of the incident.';
+const TASK_MEMORY = 'Then open Task Manager on the server PC and sort by Memory, which shows what holds the memory now and may differ from the time of the incident.';
+// the adviser box in the incident's panel on the Maintenance page: its two names and its two buttons, with AI off and with AI on
+const ADVICE = 'For what to do next, read the box "Advice from rules" or "AI adviser" in the panel of this incident on the Maintenance & Diagnostics page. ' +
+    'If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.';
 
 // the check that would help when the readings cannot answer
 const CHECKS = {
-    pool: `Look in ${PART_1}, for a database error or a large job just before it (a data export, an archive run).`,
-    blocked: `Look in ${PART_1}, for an admin action or an error just before it (a data export, an archive run, a large upload).`,
-    busy: `Look in ${PART_1}, for a large job just before it (a data export, an archive run).`,
-    restart: `Check the server log (logs folder) for a start or a restart at that time. ${HISTORY}`,
-    memoryShare: `Open Task Manager on the server PC and sort by Memory to see which program uses the most. ${TASK_MANAGER}`,
-    cpuShare: `Open Task Manager on the server PC and sort by CPU to see which program uses the most. ${TASK_MANAGER}`,
+    pool: CHANGES,
+    blocked: CHANGES,
+    busy: CHANGES,
+    restart: LOG,
+    memoryShare: `${SAVED('by memory')} ${TASK_MEMORY}`,
+    cpuShare: `${SAVED('by CPU')} ${TASK_CPU}`,
     heap: 'No other record holds this. If the incident opens again, its new readings may show it.',
-    other: `Check the server log (logs folder) around that time for a restart, a stop or an error. ${HISTORY}`
+    other: LOG
 };
+// when one of these is seen, its step asks what the kiosk was doing, and the list of changes is where to look
+const FROM_CHANGES = ['blocked', 'pool', 'cpuShare', 'memoryShare', 'busy'];
 
 // explanations the readings from inside the two servers do not measure, so they can neither show them nor rule them out
 const POSSIBLE = {
     memory: [
-        'Another program on the server PC used memory at the same time, for example a browser with many tabs, Windows Update, a virus scan or the database program (MySQL). ' +
+        'Another program on the server PC used memory at the same time, for example a browser with many tabs, Windows Update, a virus scan, the database program (MySQL) or the local AI (Ollama). ' +
         'The readings from inside the two kiosk servers do not measure other programs.'
     ],
     cpu: [
-        'Another program on the server PC used the CPU at the same time, for example Windows Update, a virus scan, a browser left open or the database program (MySQL). ' +
+        'Another program on the server PC used the CPU at the same time, for example Windows Update, a virus scan, a browser left open, the database program (MySQL) or the local AI (Ollama). ' +
         'The readings from inside the two kiosk servers do not measure other programs.'
     ],
     requests: [
@@ -70,53 +88,66 @@ const POSSIBLE = {
 };
 
 // what the staff can do when the readings show a cause. "That finding" is the line with the same name in the list.
+// Where to look for it (the server log, the list of changes) is a step of its own, given once after these.
 const STEPS = {
-    restart: 'A server started or restarted at the time that finding gives. Check the server log (logs folder) around that time for the reason: ' +
-        `a crash, an update, or a person restarting it. ${HISTORY}`,
-    blocked: 'A server stopped answering for a moment. Find out what the server named in that finding was doing at the time it gives: ' +
-        `look in ${PART_1}, for an admin action or an error around then (a data export, an archive run, a large upload).`,
-    pool: 'Requests had to queue for the database. Find out what used the database at that time: a large data export, an archive run, or many visitors saving at once. ' +
-        `Part 1 of this incident file lists the admin actions before it. If a database incident opened at about the same time, ${ADVICE_BOX} too.`,
+    restart: 'A server started again at the time that finding gives. Find out why: a crash, an update, or a person restarting it.',
+    blocked: 'A server stopped answering for a moment. Find out what the server named in that finding was doing at the time it gives, ' +
+        'for example an archive run, a data export or a large upload.',
+    pool: 'Requests had to queue for the database. Find out what used the database at that time: an archive run, a large data export, or many visitors saving at once. ' +
+        'If a database incident opened at about the same time, read the advice in the panel of the database incident too.',
+    // the same way as RESTART_APP in aiops/playbooks.js, back to Automatic included
     heap: 'The server named in that finding was close to its own memory limit. This advice restarts nothing by itself. ' +
-        'If it keeps happening, restarting the kiosk application frees that memory: a System Admin can do it by hand with the Restart application button on the Operating Hours page, ' +
-        'which only works in Manual mode. It restarts the whole kiosk application, so choose a time when no visitor is using the kiosk.',
+        'If it keeps happening, restarting the kiosk application frees that memory. A System Admin can do it by hand: ' +
+        'Operating Hours in the sidebar, switch to Manual, press Restart application, then switch back to Automatic. ' +
+        'It restarts the whole kiosk application, so choose a time when no visitor is using the kiosk.',
     cpuShare: "The two kiosk servers used a large part of the PC's CPU, so the kiosk's own work added to the load. " +
-        `Find out what the kiosk was doing at that time: many sign offs at once, a data export or an archive run. Part 1 of this incident file lists the admin actions before it.`,
+        'Find out what the kiosk was doing at that time: many sign offs at once, a data export or an archive run.',
     memoryShare: "The two kiosk servers held a large part of the PC's memory, so the kiosk's own work added to the load. " +
-        `Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once. Part 1 of this incident file lists the admin actions before it.`,
-    busy: 'A server was kept fully busy. Find out what the kiosk was doing at that time: many sign offs at once, or a data export. ' +
-        'Part 1 of this incident file lists the admin actions before it.'
+        'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once.',
+    busy: 'A server was kept fully busy. Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
 };
 
-const PROGRAMS = 'for example Windows Update, a virus scan or a browser left open';
+// the other programs can be the kiosk's own database or local AI, which are not the two kiosk servers
+const PROGRAMS = "That can be the kiosk's own database (MySQL) or the local AI (Ollama), or a program that is not part of the kiosk, " +
+    'such as Windows Update, a virus scan or a browser left open.';
 const OTHER_CPU = "The readings show the two kiosk servers used only a small part of the PC's CPU, so other programs on the server PC used the rest. " +
-    `Open Task Manager on the server PC and sort by CPU to find the program (${PROGRAMS}). ${TASK_MANAGER}`;
+    `${PROGRAMS} ${SAVED('by CPU')} ${TASK_CPU}`;
 const OTHER_CPU_CHECK = "In the readings that were kept, the two kiosk servers used only a small part of the PC's CPU. Some readings are missing or unsure, so this is not certain. " +
-    `Check Task Manager on the server PC, sorted by CPU, for another program that uses a lot (${PROGRAMS}). ${TASK_MANAGER}`;
+    `Check whether another program used the CPU. ${SAVED('by CPU')} ${TASK_CPU}`;
 const OTHER_MEMORY_CHECK = "In the readings that were kept, the two kiosk servers held only a small part of the PC's memory. Memory is read once per reading, so a rise between two readings would not show. " +
-    `Check Task Manager on the server PC, sorted by Memory, for another program that holds a lot (${PROGRAMS}). ${TASK_MANAGER}`;
+    `Check whether another program held the memory. ${SAVED('by memory')} ${TASK_MEMORY}`;
 
 const NONE_SEEN = 'The readings show none of the causes they check inside the two kiosk servers. That does not mean nothing was wrong, only that the cause was not found there.';
 const NOT_RULED_OUT = 'The readings that were kept show none of the causes they check inside the two kiosk servers, but they may not cover every moment, so a cause inside them is not ruled out.';
 const CANNOT_TELL = 'The readings cannot say for certain what happened inside the two kiosk servers in these minutes, so a cause inside them is not ruled out. ' +
-    `Do the checks listed here for what cannot be told, and ${ADVICE_BOX}.`;
-// how the last step ends when nothing was seen: it only points at the possible explanations when some are listed
-const LOOK_AT_POSSIBLE = `Look at the possible explanations listed here and ${ADVICE_BOX}.`;
-const SEE_ADVICE = `For what to do next, ${ADVICE_BOX}.`;
+    'Do the checks listed here for what cannot be told.';
+// the last step only points at the possible explanations when some are listed
+const LOOK_AT_POSSIBLE = 'Look at the possible explanations listed here.';
 
 const NO_RULE = 'These findings hold something this advice has no rule for, so it is left out of this advice.';
 const NO_RULE_CHECK = 'Read it in the list "Inside the admin and kiosk servers" in this incident file.';
 const NO_KIND = 'These findings do not name a kind of incident this advice knows, so it cannot say whether every cause was checked.';
 
-const UNREAD = 'The readings from inside the servers could not be read, so they say nothing about what caused this incident. That is not a sign that nothing was wrong.';
-const UNREAD_CHECK = 'Open this incident file again in a few minutes. If the readings still cannot be read, check the server log (logs folder) for an error about them.';
+// said for every kind of findings that cannot be used. The incident file itself says when the readings could not be read.
+const UNREAD = 'This advice had no findings it could use, so it says nothing about what caused this incident. That is not a sign that nothing was wrong.';
+const UNREAD_CHECK = 'Open this incident file again in a few minutes. If the advice still has no findings to use, check the server log (logs folder) for an error about the readings.';
 const NOTES = {
     test: 'This is a test incident, so no advice is drawn from the real readings for it.',
-    unused: `The readings from inside the servers are not used for this kind of incident, so no advice is drawn from them. For what to do, ${ADVICE_BOX}.`
+    unused: `The readings from inside the servers are not used for this kind of incident, so no advice is drawn from them. ${ADVICE}`
 };
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const sentence = (v) => (typeof v === 'string' ? v.trim().slice(0, MAX_CHARS) : '');
+// a real list of sentences: anything else in its place cannot be trusted to be empty
+const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+// a long text is cut at the end of a word, with three dots to show that it goes on
+function cut(v, max) {
+    const text = typeof v === 'string' ? v.trim() : '';
+    if (text.length <= max) return text;
+    const head = text.slice(0, max - 3);
+    const space = text[max - 3] === ' ' ? head.length : head.lastIndexOf(' ');
+    return `${(space > 0 ? head.slice(0, space) : head).trimEnd()}...`;
+}
+const sentence = (v) => cut(v, MAX_CHARS);
 // only real sentences, each once, and never a long wall of them
 const linesOf = (v) => [...new Set((Array.isArray(v) ? v : []).map(sentence).filter(Boolean))].slice(0, MAX_LINES);
 
@@ -142,6 +173,8 @@ function sortOf(cause, whole) {
     const [forLines, againstLines, unknownLines] = [linesOf(cause.for), linesOf(cause.against), linesOf(cause.unknown)];
     if (cause.verdict === 'seen' && forLines.length) return 'seen';
     if (forLines.length || !againstLines.length) return 'unknown';
+    // a list that is missing or holds something that is not a sentence cannot be read as "nothing for it" or "nothing unsure"
+    if (!strings(cause.for) || !strings(cause.unknown)) return 'unknown';
     // "not seen" is only firm when no reading was missing and nothing about this cause was unsure
     if (cause.verdict === 'not seen') return whole && !unknownLines.length ? 'against' : 'limited';
     return cause.verdict === 'not seen in the readings kept' ? 'limited' : 'unknown';
@@ -149,7 +182,8 @@ function sortOf(cause, whole) {
 
 function read(diagnosis) {
     const out = empty('read');
-    const group = Object.prototype.hasOwnProperty.call(EXPECTED, diagnosis.group) ? diagnosis.group : null;
+    // the kind of incident must be the plain word itself: a list holding the word is not one
+    const group = typeof diagnosis.group === 'string' && Object.prototype.hasOwnProperty.call(EXPECTED, diagnosis.group) ? diagnosis.group : null;
     const given = Array.isArray(diagnosis.causes) ? diagnosis.causes : [];
     const causes = given.filter((c) => isObject(c) && KEYS.includes(c.key));
     // the list of what is missing in the readings: without it nobody can say the readings were whole
@@ -157,8 +191,12 @@ function read(diagnosis) {
     // whole only when the findings say so themselves and list nothing as missing
     const whole = diagnosis.complete === true && holes !== null && holes.length === 0;
     const sorts = new Map();
-    const titleOf = (cause) => sentence(cause.title) || TITLES[cause.key];
-    const notKnown = (key, text, why = []) => out.unknown.push({ key, text, why, check: CHECKS[key] });
+    // the name the findings give, tidied and kept short, or the name this file knows when they give none
+    const titleOf = (cause) => cut(cause.title, MAX_TITLE) || TITLES[cause.key];
+    // only an incident that is known to have opened again gets the extra sentence about part 1
+    const changes = diagnosis.reopened === true ? `${CHANGES} ${CHANGES_REOPENED}` : CHANGES;
+    const checkOf = (key) => (CHECKS[key] === CHANGES ? changes : CHECKS[key]);
+    const notKnown = (key, text, why = []) => out.unknown.push({ key, text, why, check: checkOf(key) });
 
     for (const key of KEYS) {
         const found = causes.filter((c) => c.key === key);
@@ -206,6 +244,9 @@ function read(diagnosis) {
         if (key === 'busy' && is('cpuShare', 'seen')) continue;
         out.steps.push({ key, text: STEPS[key] });
     }
+    // where to look for what those steps ask is given once, however many causes share it
+    if (is('restart', 'seen')) out.steps.push({ key: 'log', text: LOG });
+    if (FROM_CHANGES.some((key) => is(key, 'seen'))) out.steps.push({ key: 'changes', text: changes });
     // little of it was the two servers': look at the other programs. This is only said for an incident about the PC's CPU
     // or memory, where something did use it, and only a firm CPU finding may say the other programs used the rest.
     if (shown) out.steps.push({ key: 'cpuShare', text: OTHER_CPU });
@@ -215,8 +256,8 @@ function read(diagnosis) {
         // with anything not known the step says so. Otherwise every cause here was not seen, and that is only called
         // firm when none of them was only "not seen in the readings kept" (which also needs the readings to be whole).
         const firm = [...sorts.values()].every((sort) => sort === 'against');
-        const end = out.possible.length ? LOOK_AT_POSSIBLE : SEE_ADVICE;
-        out.steps.push({ key: null, text: out.unknown.length ? CANNOT_TELL : `${firm ? NONE_SEEN : NOT_RULED_OUT} ${end}` });
+        const none = `${firm ? NONE_SEEN : NOT_RULED_OUT}${out.possible.length ? ` ${LOOK_AT_POSSIBLE}` : ''}`;
+        out.steps.push({ key: null, text: `${out.unknown.length ? CANNOT_TELL : none} ${ADVICE}` });
     }
     return out;
 }
