@@ -106,6 +106,89 @@ test('an incident with no copy says that no copy was saved, and every cause stay
     assert.equal(aged.includes(`A copy of these readings was saved. It was removed on ${page.miStamp(at)} because saved copies are kept for 365 days.`), true, aged);
 });
 
+test('the file shows the saved copy only when it holds more readings than are still kept, and says which one it shows', () => {
+    const copy = copyOf(27);
+    const saved = `Saved on ${page.miStamp(iso(START + 4 * MIN))} from the readings of that time.`;
+    const lead = (n) => `From ${page.miClock(iso(START - 10 * MIN))} to ${page.miClock(iso(START + 2 * MIN))} the admin server kept ${n} reading${n === 1 ? '' : 's'} and the kiosk server ${n} (one every 30 s).`;
+    // fewer readings kept than the copy holds: the copy, with the line that says when it was saved
+    const old = words(fileOf(evidenceOf({ episodes: [copy] }), diagnosisOf(5)));
+    assert.equal(old.includes(saved) && old.includes(lead(27)), true, old);
+    // as many or more readings kept: the live result, and nothing about the copy
+    for (const n of [27, 30]) {
+        const live = words(fileOf(evidenceOf({ episodes: [copy] }), diagnosisOf(n)));
+        assert.equal(live.includes(lead(n)) && !live.includes('Saved on'), true, live);
+    }
+    assert.equal(words(fileOf(evidenceOf(), diagnosisOf(1))).includes(lead(1)), true);
+    // a copy of another start is not shown in place of this one
+    const other = words(fileOf(evidenceOf({ episodes: [{ ...copy, episodeStart: iso(START - DAY) }] }), diagnosisOf(5)));
+    const shown = other.split('Other times it opened')[0];
+    assert.equal(shown.includes(lead(5)) && !shown.includes('Saved on') && other.includes('Other times it opened'), true, other);
+    // the rules a copy was judged by, and the start of an incident that opened again
+    const rules = (rulesVersion) => words(fileOf(evidenceOf({ episodes: [copyOf(27, { rulesVersion })] }), diagnosisOf(5)));
+    assert.equal(rules(0).includes('The rules it was judged by have changed since then.'), true);
+    assert.equal(rules(1).includes('The rules it was judged by'), false);
+    const again = words(fileOf(evidenceOf(), diagnosisOf(27, { reopened: true })));
+    assert.equal(again.includes(`It opened again at ${page.miClock(iso(START))}, so these are the minutes around that latest start.`), true, again);
+    assert.equal(again.includes('Seen means the readings show it in these minutes. It does not prove it caused the incident.'), true, again);
+});
+
+test('the file says plainly when the readings or the saved copies cannot be read, or are not used', () => {
+    assert.equal(page.miFileServers({ error: true, file: { servers: diagnosisOf(27) } }), '');
+    assert.equal(page.miFileServers({}), '');
+    assert.equal(page.miFileServers({ file: {} }), '');
+    assert.equal(words(page.miFileServers({ file: { servers: { used: false, test: true } } })), 'Inside the admin and kiosk servers This is a test incident, so the real readings from inside the servers are not shown for it.');
+    assert.equal(words(page.miFileServers({ file: { servers: { used: false } } })), 'Inside the admin and kiosk servers The readings from inside the servers are not used for this kind of incident.');
+    // the readings cannot be read: the saved copies are still listed, under their own heading
+    const unread = words(page.miFileServers({ file: { servers: null, evidence: evidenceOf({ episodes: [copyOf(27)] }) } }));
+    assert.equal(unread.includes('The readings from inside the servers could not be read. Saved copies of the readings'), true, unread);
+    assert.equal(unread.includes(`${page.miClock(iso(START))} 1 not seen`), true, unread);
+    // the saved copies cannot be read: said once, also for an incident that opened again
+    const gone = words(fileOf(null, diagnosisOf(0, { reopened: true })));
+    assert.equal(gone.split('could not be read').length - 1, 1, gone);
+    assert.equal(gone.includes('The saved copies of the readings could not be read.'), true, gone);
+    const kept = words(fileOf(null, diagnosisOf(27, { reopened: true })));
+    assert.equal(kept.includes('The saved copies of the readings for the earlier times it opened could not be read.'), true, kept);
+    assert.equal(words(fileOf(null, diagnosisOf(27))).includes('could not be read'), false);
+    // no copies sent at all (an older server): nothing is said about copies
+    const none = words(fileOf(undefined, diagnosisOf(0, { reopened: true })));
+    assert.equal(/cop(y|ies)/.test(none), false, none);
+});
+
+test('the other times it opened are listed in time order, each with its verdicts in short', () => {
+    const at = (ms, n, more = {}) => copyOf(n, { episodeStart: iso(ms), diagnosis: diagnosisOf(n, { started: iso(ms), causes: [CAUSE, { ...CAUSE, key: 'busy', verdict: 'seen', for: ['A server was busy.'] }] }), ...more });
+    const removedAt = iso(START + DAY);
+    const ev = evidenceOf({
+        episodes: [at(START - DAY, 27), at(START - 3 * DAY, 0, { readingsAvailable: false }), { episodeStart: iso(START - 2 * DAY), unreadable: true }, at(START, 27)],
+        removed: [{ episodeStart: iso(START - 4 * DAY), at: removedAt, why: 'limit', matched: true }]
+    });
+    const html = fileOf(ev, diagnosisOf(0, { reopened: true }));
+    const text = words(html);
+    const times = [4, 3, 2, 1].map((d) => page.miClock(iso(START - d * DAY)));
+    const where = times.map((time) => text.indexOf(time));
+    assert.equal(where.every((n, i) => n > 0 && (i === 0 || n > where[i - 1])), true, text);
+    assert.equal(text.includes('Other times it opened A copy of the readings is saved each time the incident opens, while those readings are still kept. A time that is not listed here has no saved copy.'), true, text);
+    assert.equal(text.includes(`${times[0]} The saved copy was removed on ${page.miStamp(removedAt)} to stay within the storage limit.`), true, text);
+    assert.equal(text.includes(`${times[1]} no readings of that time were on disk when the copy was made`), true, text);
+    assert.equal(text.includes(`${times[2]} The saved copy could not be read.`), true, text);
+    assert.equal(text.includes(`${times[3]} 1 seen, 1 not seen`), true, text);
+    // a click opens the copy's own result, and the start shown above is not listed again
+    assert.equal(html.includes(`<details class="mt-srv-ep" data-k="${START - DAY}">`), true, html);
+    assert.equal(text.includes('A server was busy.'), true, text);
+    assert.equal(html.includes(`data-k="${START}"`), false, html);
+    // the same incident without the earlier times
+    assert.equal(words(fileOf(evidenceOf(), diagnosisOf(0, { reopened: true }))).includes('No copy of the readings was saved for the earlier times it opened.'), true);
+});
+
+test('text from a saved copy is shown as text, never as markup', () => {
+    const mark = '<img src=x onerror=alert(1)>';
+    const cause = { ...CAUSE, title: mark, for: [mark], against: [mark], unknown: [mark], verdict: 'seen' };
+    const copy = copyOf(27, { diagnosis: diagnosisOf(27, { causes: [cause], unknown: [mark], from: mark }) });
+    const earlier = { ...copy, episodeStart: iso(START - DAY) };
+    const html = fileOf(evidenceOf({ episodes: [copy, earlier] }), diagnosisOf(5, { reopened: true }));
+    assert.equal(html.includes('<img'), false, html);
+    assert.equal(html.includes('&lt;img src=x onerror=alert(1)&gt;'), true, html);
+});
+
 const UNREAD = 'unreadable';
 test('readings that could not be read when the copy was made are never said as readings that were not on disk', () => {
     const stamp = page.miStamp(iso(START + 4 * MIN));
