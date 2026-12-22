@@ -196,6 +196,13 @@ test('the panel hides slow: 2 passed answers in a row and then an overview asked
     assert.equal(ml.judge('down', row([false, false]), Object.assign({ now: 100000 + 9000 + 300001 }, CLEAN)), 'down');
 });
 
+test('a failed answer older than 5 minutes is no vote, so a new sign alone does not show the panel', () => {
+    const broke = { overviewFailed: true, failStatus: 500 };
+    assert.equal(ml.judge(null, row([false]), Object.assign({ now: 100000 + 300000 }, broke)), 'down', 'a failed answer of exactly 5 minutes ago still counts');
+    assert.equal(ml.judge(null, row([false]), Object.assign({ now: 100000 + 300001 }, broke)), null);
+    assert.equal(ml.judge(null, row([false, false]), Object.assign({ now: 100000 + 9000 + 300001 }, CLEAN)), null, 'two failed answers that are both too old');
+});
+
 test('a database that answers a short check while the page could not read its parts keeps a panel that names those parts', () => {
     const week = { overview: { week: null, line: [] }, overviewFailed: false };
     assert.deepEqual(walk([true], week), ['partial']);
@@ -947,6 +954,31 @@ test('the waits of the page can be set for a test, and the page reads them on ev
     page.mono += 10;
     page.sync();
     assert.equal(page.asked.length, 2);
+});
+
+// loadIncidents() of incidents.js, with stand-ins for the requests and the page parts it draws
+function incidentList() {
+    // the Maintenance page is open, and no other page part is there
+    const open = { classList: { contains: (name) => name === 'active' } };
+    const ctx = vm.createContext({ document: { addEventListener() {}, getElementById: (id) => (id === 'maintenance-page' ? open : null) }, window: {}, console: { warn() {}, log() {}, debug() {} }, setTimeout, clearTimeout });
+    vm.runInContext(read('incidents.js'), ctx, { filename: 'incidents.js' });
+    const list = { next: null };
+    ctx.incidentsFetchStandIn = (url) => list.next(url);
+    vm.runInContext('incidentsFetch = incidentsFetchStandIn; renderIncidents = () => {}; renderIncidentsBadge = () => {};', ctx);
+    list.load = async (next) => { list.next = next; await vm.runInContext('loadIncidents(true)', ctx); return vm.runInContext('incidentsErrorStatus', ctx); };
+    return list;
+}
+
+test('the incident list keeps the status of its last failed load for the database panel, and a good load clears it', QUICK, async () => {
+    const list = incidentList();
+    const fail = (status) => () => Promise.reject(Object.assign(new Error('failed'), { status }));
+    const good = (url) => Promise.resolve(url.includes('/status') ? { success: true, status: {} } : { success: true, incidents: [] });
+    assert.equal(await list.load(fail(500)), 500);
+    assert.equal(await list.load(good), null);
+    assert.equal(await list.load(fail(429)), 429);
+    assert.equal(await list.load(fail(undefined)), null, 'a request with no answer at all has no status');
+    assert.equal(await list.load(fail(503)), 503);
+    assert.equal(await list.load(good), null);
 });
 
 // ---- "none" about a list that could not be read ----

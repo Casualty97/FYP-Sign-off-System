@@ -210,6 +210,51 @@ test('a new session that cannot be made signs nobody in and keeps the token', { 
     assert.deepEqual(v.cleared, [], 'the cookie stays');
 });
 
+// sets a limit of ms for restore and counts its timers of that length that were set and not stopped yet
+function watchLimit(t, ms) {
+    const realSet = global.setTimeout, realClear = global.clearTimeout, open = new Set(), answer = database.answer;
+    global.setTimeout = (run, wait, ...rest) => { const id = realSet(run, wait, ...rest); if (wait === ms) open.add(id); return id; };
+    global.clearTimeout = (id) => { open.delete(id); return realClear(id); };
+    t.after(() => {
+        global.setTimeout = realSet;
+        global.clearTimeout = realClear;
+        for (const id of open) realClear(id);
+        rememberMe.restoreWait.ms = rememberMe.RESTORE_WAIT_MS;
+        database.answer = answer;
+    });
+    rememberMe.restoreWait.ms = ms;
+    return () => open.size;
+}
+
+test('an answer in time stops the timer of the limit', { timeout: 3000 }, async (t) => {
+    const open = watchLimit(t, 43210);
+    for (const [what, args] of [['a good account', [null, [ACCOUNT]]], ['no account', [null, []]], ['an error', [failure('ETIMEDOUT')]]]) {
+        seed('token-a');
+        const v = heldVisit('token-a');
+        assert.equal(open(), 1, `${what}: the limit is set while the check waits`);
+        v.answer(...args);
+        await v.on;
+        assert.equal(open(), 0, `${what}: the limit is stopped`);
+    }
+});
+
+test('a database call that throws signs nobody in at once, keeps the token and stops the limit', { timeout: 3000 }, (t) => {
+    const open = watchLimit(t, 43210);
+    const record = seed('token-a');
+    database.answer = () => { throw failure('ECONNREFUSED'); };
+    const cleared = [];
+    let calls = 0;
+    const req = { headers: { cookie: `${rememberMe.COOKIE}=token-a` }, secure: false, session: { regenerate(done) { this.fresh = true; done(null); } } };
+    rememberMe.restore(req, { clearCookie: (name) => cleared.push(name) }, () => { calls++; });
+    assert.equal(calls, 1, 'the request goes on at once, without waiting for the limit');
+    assert.equal(req.rememberUnchecked, true, 'the login page will hear that the check could not be made');
+    assert.equal(req.session.user, undefined);
+    assert.equal(req.session.fresh, undefined);
+    assert.deepEqual(saved(), [record], 'the token record stays');
+    assert.deepEqual(cleared, [], 'the cookie stays');
+    assert.equal(open(), 0, 'the limit is stopped');
+});
+
 // ---------------------------------------------------------------- what the login page is told, and what it does
 // GET /api/admin/remember, asked with the request that restore has just seen
 const pageAsks = rememberMe.router.stack[0].route.stack[0].handle;
