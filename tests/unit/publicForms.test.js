@@ -156,17 +156,17 @@ test('a photo name, a photo detail, the device and the theme that are no short t
     assert.deepEqual([userData.photoId, userData.processedPhotoId, userData.captureMode, userData.selectedFaceAccessory, body.device, body.theme], ['a.png', undefined, 'photo', 'rp-tie', 'desktop', 'nature']);
 });
 
-test('an answer is kept as text, a very long one keeps its first 5,000 characters, and anything else is no answer', () => {
+test('an answer is kept as text, a very long one keeps its first 4,000 characters, and anything else is no answer', () => {
     assert.equal(formInput.answerText('Nice'), 'Nice');
     assert.equal(formInput.answerText(''), '');
     assert.equal(formInput.answerText(4), '4');
     assert.equal(formInput.answerText(false), 'false');
     for (const value of [undefined, null, ['Nice'], { a: 1 }, { toString: 1 }]) assert.equal(formInput.answerText(value), undefined);
-    assert.equal(formInput.answerText('a'.repeat(5000)).length, 5000);
-    assert.equal(formInput.answerText('a'.repeat(5001)).length, 5000);
+    assert.equal(formInput.answerText('a'.repeat(4000)).length, 4000);
+    assert.equal(formInput.answerText('a'.repeat(4001)).length, 4000);
     // an emoji is two halves: the cut never leaves one half behind
-    assert.equal(formInput.answerText(`${'a'.repeat(4999)}\u{1F600}b`), 'a'.repeat(4999));
-    assert.equal(formInput.answerText(`${'a'.repeat(4998)}\u{1F600}b`), `${'a'.repeat(4998)}\u{1F600}`);
+    assert.equal(formInput.answerText(`${'a'.repeat(3999)}\u{1F600}b`), 'a'.repeat(3999));
+    assert.equal(formInput.answerText(`${'a'.repeat(3998)}\u{1F600}b`), `${'a'.repeat(3998)}\u{1F600}`);
 });
 
 test('form data that is no record is an empty form', () => {
@@ -365,9 +365,27 @@ test('no name, no email and no photo feature, when the settings allow it', async
 test('a very long answer is cut, and the visitor still gets the thank you page', async () => {
     const answer = 'word '.repeat(20000);
     const { metadata, answers, row } = await visit({ answers: [{ id: 2, type: 'text', answer }, { id: 3, type: 'text', answer }] });
-    assert.deepEqual(answers.map(([id, text]) => [id, text.length]), [[2, 5000], [3, 5000]]);
-    assert.equal(metadata.likedFeedback, answer.slice(0, 5000));
+    assert.deepEqual(answers.map(([id, text]) => [id, text.length]), [[2, 4000], [3, 4000]]);
+    assert.equal(metadata.likedFeedback, answer.slice(0, 4000));
     assert.ok(row.metadataBytes < 65535);
+});
+
+test('the largest values a form may hold still fit the row, with characters that take the most room', async () => {
+    const kiosk = kioskWith({ settings: (config) => { config.contentSettings.allowMultiplePledges = true; } });
+    const presets = kiosk.config.contentSettings.pledgePresets;
+    for (const character of ['\u0001', '\ude00', '\u9648']) { // JSON writes the first two with 6 bytes each
+        const short = character.repeat(100);
+        const long = character.repeat(10000);
+        const userData = {
+            name: 'Ann', email: 'ann@example.com', pledge: presets.map((p) => p.text).join('\n'), pledgePresetIds: presets.map((p) => p.id), pledgeTopics: [...new Set(presets.map((p) => p.topic))],
+            photoSkipped: true, answers: { 2: long, 3: long }, q2: long, q3: long, captureMode: short, selectedFaceAccessory: short, beautyFilterStrength: short, boomerangQuality: short, classGroup: short
+        };
+        assert.equal((await request(kiosk, 'POST', SUBMIT, { body: { userData, device: short, theme: short } })).status, 200);
+        const { metadata, metadataBytes } = savedFeedback(kiosk).at(-1);
+        assert.deepEqual([metadata.likedFeedback.length, metadata.classGroup.length], [4000, 100]);
+        assert.ok(metadataBytes <= 65535, `${metadataBytes} bytes`);
+        assert.ok(Buffer.byteLength(savedAnswers(kiosk).at(-1)[1]) <= 65535);
+    }
 });
 
 test('a page that sends only the pledge text and its topic still signs off', async () => {

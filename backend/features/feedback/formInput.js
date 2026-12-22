@@ -9,7 +9,7 @@
 const NAME_MAX = 255;        // users.name
 const EMAIL_MAX = 254;       // the longest real address; the email pattern gets slow on a very long one
 const PLEDGE_MAX = 20000;    // feedback.comment holds 65,535 bytes and one character takes up to 3
-const ANSWER_MAX = 5000;     // two answers are also kept in feedback.metadata, which holds 65,535 bytes
+const ANSWER_MAX = 4000;     // two answers are also kept in feedback.metadata: 65,535 bytes, and one character takes up to 6
 const SHORT_MAX = 100;
 const LIST_MAX = 200;
 
