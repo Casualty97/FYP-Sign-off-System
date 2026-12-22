@@ -562,7 +562,7 @@ function miPartView(fault) {
     const o = mt.failed ? null : mt.overview;
     const nodes = maintenanceVerdict.nodes(o, mt.health);
     // the Database box is not called working while the database is not answering, the same as on the map
-    if (typeof maintenanceLocal !== 'undefined') maintenanceLocal.tone(nodes, mt.local);
+    if (typeof maintenanceLocal !== 'undefined') maintenanceLocal.tone(nodes, mt.local, mt.localMode);
     const node = nodes[id] || { s: 'idle', line: '', title: '' };
     const flagged = node.s === 'fail' || node.s === 'warn';
     const about = N.about || (N.steps || []).map((k) => maintenanceVerdict.ABOUT[k]).filter(Boolean).join(' ');

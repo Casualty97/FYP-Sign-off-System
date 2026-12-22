@@ -54,11 +54,15 @@ test('the panel shows only while the route says that the database is not answeri
 
 test('the route is asked only while a sign of a database fault is on the page', () => {
     const fine = () => ({ week: { runs: 3 }, line: [], disk: {}, outlook: {}, lastRun: { steps: [{ key: 'db', state: 'ok' }, { key: 'questions', state: 'ok' }] } });
+    // an answer under 500 (a limit, a missing page) says nothing about the database, and neither does a message alone
     for (const calm of [undefined, null, {}, { overview: fine() }, { local: up(), overview: fine() }, { overview: null }, { overviewWaitMs: 4000 }, { overviewWaitMs: 0 },
-        { incidentsError: null }, { incidentsError: '' }]) assert.equal(ml.hint(calm), false, JSON.stringify(calm));
+        { incidentsStatus: null }, { incidentsStatus: 429 }, { incidentsStatus: 404 }, { incidentsStatus: 499 }, { incidentsStatus: '500' }, { incidentsError: 'Could not list the incidents' },
+        { overviewFailed: true, failStatus: 429 }, { overviewFailed: true, failStatus: 403 }, { mode: 'gone' }]) assert.equal(ml.hint(calm), false, JSON.stringify(calm));
     assert.equal(ml.hint({ local: down(), overview: fine() }), true, 'the last answer says the database is not answering');
-    assert.equal(ml.hint({ incidentsError: 'Could not list the incidents', overview: fine() }), true, 'the list of incidents could not be read');
+    for (const incidentsStatus of [500, 503]) assert.equal(ml.hint({ incidentsStatus, overview: fine() }), true, 'the list of incidents could not be read');
+    for (const mode of ['down', 'mixed', 'partial', 'back']) assert.equal(ml.hint({ mode, local: up(), overview: fine() }), true, 'the panel is up: ' + mode);
     assert.equal(ml.hint({ overviewFailed: true }), true, 'the overview request failed');
+    for (const failStatus of [null, 500, 502]) assert.equal(ml.hint({ overviewFailed: true, failStatus }), true, 'the overview request failed with ' + failStatus);
     assert.equal(ml.hint({ overviewWaitMs: 4001, overview: fine() }), true, 'the overview request has been waiting');
     assert.equal(ml.SLOW_OVERVIEW_MS, 4000);
     // the overview sends null for the parts it reads from the database when those reads failed
@@ -84,26 +88,167 @@ test('how often the route is asked: every 9 s while the database is not answerin
     assert.equal(ml.due(up(), 30000), true);
     // a time that cannot be worked out never blocks the question
     assert.equal(ml.due(down(), NaN), true);
+    assert.equal(ml.due(down(), Infinity), true, 'a page that never asked asks at once');
 });
 
-test('the panel ends only on an answer that says the database answers again', () => {
-    assert.equal(ml.cameBack(down(), up()), true);
-    for (const [was, is] of [[null, up()], [up(), up()], [down(), down()], [down(), null], [down(), {}], [down(), { database: { answers: null } }], [down(), { database: { answers: 'true' } }]]) {
-        assert.equal(ml.cameBack(was, is), false);
+test('a question asked at once waits only the time the route reuses its answer', () => {
+    assert.deepEqual(ml.waits, { every: 9000, calm: 30000, again: null });
+    assert.equal(ml.againMs(down()), 3000, 'an answer with no reuse time');
+    assert.equal(ml.againMs(down({ database: { reuseMs: 5000 } })), 5000);
+    // a reuse time that is odd is kept within 1 s and 60 s
+    assert.equal(ml.againMs(down({ database: { reuseMs: 0 } })), 1000);
+    assert.equal(ml.againMs(down({ database: { reuseMs: 3600000 } })), 60000);
+    for (const local of [null, {}, { database: null }, down({ database: { reuseMs: '3000' } })]) assert.equal(ml.againMs(local), 3000);
+    assert.equal(ml.due(down(), 2999, true), false);
+    assert.equal(ml.due(down(), 3000, true), true);
+    assert.equal(ml.due(up(), 3000, true), true, 'a quick question does not wait the calm 30 s');
+    try {
+        ml.waits.again = 20;
+        assert.equal(ml.againMs(down()), 20);
+        assert.equal(ml.due(down(), 20, true), true);
+    } finally {
+        ml.waits.again = null;
     }
+});
+
+// one answer of the route at question time n s after AT: ok says whether the database answered
+const reply = (ok, n, database) => {
+    const local = ok ? down({ database: Object.assign({ answers: true, reason: null }, database) }) : down({ database });
+    local.database.checkedAt = new Date(Date.parse(AT) + n * 1000).toISOString();
+    local.at = new Date(Date.parse(AT) + n * 1000 + 500).toISOString();
+    return local;
+};
+// the votes of a row of answers, one every 9 s on the page's steady clock, the first at 100 s
+const row = (oks) => oks.reduce((votes, ok, i) => ml.vote(votes, reply(ok, i * 9), 100000 + i * 9000), []);
+const CLEAN = { overview: { week: {}, line: [] }, overviewFailed: false };
+// the state after each answer of a row, with the signs that the page holds
+function walk(oks, signs = CLEAN) {
+    let mode = null, votes = [];
+    return oks.map((ok, i) => {
+        votes = ml.vote(votes, reply(ok, i * 9), 100000 + i * 9000);
+        mode = ml.judge(mode, votes, Object.assign({ now: 100000 + i * 9000 }, signs));
+        return mode;
+    });
+}
+
+test('an answer is one vote: an answer handed out again, or one with no result or no time, is no second vote', () => {
+    const one = ml.vote([], reply(false, 0), 1000);
+    assert.deepEqual(one, [{ at: Date.parse(AT), seen: 1000, ok: false }]);
+    // the route hands out its last answer again for about 3 s: the same question time is not a second vote
+    assert.deepEqual(ml.vote(one, reply(false, 0), 4000), one);
+    assert.equal(ml.vote(one, reply(false, 3), 4000).length, 2);
+    for (const odd of [null, {}, { database: null }, { database: { answers: null, checkedAt: AT } }, { database: { answers: 'false', checkedAt: AT } }, { database: { answers: false, checkedAt: 'x' } }, { database: { answers: false } }]) {
+        assert.deepEqual(ml.vote(one, odd, 4000), one, JSON.stringify(odd));
+    }
+    for (const seen of [undefined, null, NaN, '4000']) assert.deepEqual(ml.vote(one, reply(false, 3), seen), one);
+    // only the last 4, and only those of the past 5 minutes
+    assert.deepEqual(row([true, false, true, false, true, false]).map((v) => v.ok), [true, false, true, false]);
+    assert.deepEqual([ml.VOTES_KEPT, ml.VOTES_FOR_MS], [4, 300000]);
+    const late = ml.vote(one, reply(true, 400), 1000 + 300001);
+    assert.deepEqual(late.map((v) => v.ok), [true]);
+    // a damaged list is read again from its votes that can be read
+    assert.deepEqual(ml.vote([null, { ok: 'yes', at: 1, seen: 1 }, { ok: true, at: 5, seen: 2 }], reply(false, 0), 3).map((v) => v.ok), [true, false]);
+});
+
+test('the panel shows fast: 2 failed answers show it, and 1 does only with a second sign that the database does not work', () => {
+    assert.deepEqual(walk([false]), [null]);
+    assert.deepEqual(walk([false, false]), [null, 'down']);
+    // a failed overview request or a server error of the incident list is the second vote
+    assert.deepEqual(walk([false], { overviewFailed: true, failStatus: 500 }), ['down']);
+    assert.deepEqual(walk([false], { overviewFailed: true, failStatus: null }), ['down'], 'an overview request with no answer at all');
+    assert.deepEqual(walk([false], Object.assign({ incidentsStatus: 500 }, CLEAN)), ['down']);
+    for (const signs of [{ overviewFailed: true, failStatus: 429 }, Object.assign({ incidentsStatus: 429 }, CLEAN), Object.assign({ incidentsStatus: 404 }, CLEAN)]) {
+        assert.deepEqual(walk([false], signs), [null], JSON.stringify(signs));
+    }
+    // the same answer handed out again is no second vote
+    let votes = ml.vote([], reply(false, 0), 1000);
+    votes = ml.vote(votes, reply(false, 0), 4000);
+    assert.equal(ml.judge(null, votes, Object.assign({ now: 4000 }, CLEAN)), null);
+});
+
+test('one blip never shows the panel, and answers that disagree keep it up with words that say the database comes and goes', () => {
+    assert.deepEqual(walk([true, true, false, true, true]), [null, null, null, null, null]);
+    assert.deepEqual(walk([false, true, false]), [null, null, 'mixed']);
+    assert.deepEqual(walk([false, false, true]), [null, 'down', 'mixed']);
+    assert.deepEqual(walk([false, false, true, false]), [null, 'down', 'mixed', 'mixed']);
+    assert.deepEqual(walk([false, false, true, false, false]), [null, 'down', 'mixed', 'mixed', 'down']);
+    // a single failed answer while the panel says the database answers again
+    assert.equal(ml.judge('back', row([false, false, true, true, false]), Object.assign({ now: 136000 }, CLEAN)), 'mixed');
+});
+
+test('the panel hides slow: 2 passed answers in a row and then an overview asked after them that read every part', () => {
+    const votes = row([false, false, true, true]);
+    const after = 100000 + 3 * 9000;
+    const at = (overviewFrom, more) => ml.judge('mixed', votes, Object.assign({ now: after, overviewFrom }, CLEAN, more));
+    assert.equal(at(null), 'back', 'no overview yet');
+    assert.equal(at(after - 1), 'back', 'an overview asked before the second passed answer');
+    assert.equal(at(after), null);
+    assert.equal(at(after + 5000), null);
+    // an overview asked after the answers that still could not read a part
+    assert.equal(at(after, { overview: { week: null, line: [] } }), 'partial');
+    assert.equal(at(after, { overviewFailed: true, failStatus: 500 }), 'partial');
+    assert.equal(at(after, { overview: null }), 'back', 'an overview with nothing in it');
+    // parts that could not be read before the answers do not count yet
+    assert.equal(at(after - 1, { overview: { week: null, line: null } }), 'back');
+    // one passed answer is never enough
+    assert.equal(ml.judge('down', row([false, false, true]), Object.assign({ now: after, overviewFrom: after + 9000 }, CLEAN)), 'mixed');
+    // the panel stays while no answer counts, even when the votes are older than 5 minutes
+    assert.equal(ml.judge('down', row([false, false]), Object.assign({ now: 100000 + 9000 + 300001 }, CLEAN)), 'down');
+});
+
+test('a database that answers a short check while the page could not read its parts keeps a panel that names those parts', () => {
+    const week = { overview: { week: null, line: [] }, overviewFailed: false };
+    assert.deepEqual(walk([true], week), ['partial']);
+    assert.deepEqual(walk([true, true], { overview: { week: null, line: null }, overviewFailed: false }), ['partial', 'partial']);
+    assert.deepEqual(walk([true], Object.assign({ incidentsStatus: 500 }, CLEAN)), ['partial']);
+    assert.deepEqual(walk([true], Object.assign({ incidentsStatus: 429 }, CLEAN)), [null]);
+    assert.deepEqual(ml.unread(week), ['the 7 day record']);
+    assert.deepEqual(ml.unread({ overview: { line: null }, incidentsStatus: 502 }), ['the 7 day record', 'the timeline of the past 7 days', 'the incident list']);
+    assert.deepEqual(ml.unread({ overviewFailed: true, failStatus: 500, overview: { week: null } }), ['the Maintenance overview'], 'a failed request is not read for its parts');
+    for (const s of [undefined, null, {}, CLEAN, { overviewFailed: true, failStatus: 429 }, { overview: null }]) assert.deepEqual(ml.unread(s), [], JSON.stringify(s));
+    // the parts read again: a panel that never had a failed answer ends with them
+    let mode = ml.judge(null, row([true]), Object.assign({ now: 100000 }, week));
+    mode = ml.judge(mode, row([true]), Object.assign({ now: 100000 }, CLEAN));
+    assert.equal(mode, null);
+});
+
+test('the state of the panel is the same however often it is worked out', () => {
+    const rows = [[false], [false, false], [false, true], [false, true, false], [false, false, true], [false, false, true, true], [true], [true, true, false], [true, false, true, true]];
+    const signs = [CLEAN, { overviewFailed: true, failStatus: 500 }, { overview: { week: null, line: [] } }, Object.assign({ incidentsStatus: 500 }, CLEAN), Object.assign({ overviewFrom: 200000 }, CLEAN), {}];
+    for (const oks of rows) for (const s of signs) for (const mode of [null, 'down', 'mixed', 'partial', 'back']) {
+        const votes = row(oks), x = Object.assign({ now: 100000 + 9000 * oks.length }, s);
+        const once = ml.judge(mode, votes, x);
+        assert.equal(ml.judge(once, votes, x), once, JSON.stringify([oks, s, mode]));
+    }
+    // an odd state or odd votes are no state
+    assert.equal(ml.judge('gone', [], {}), null);
+    for (const votes of [undefined, null, 'votes', [null, {}]]) assert.equal(ml.judge('down', votes, CLEAN), 'down');
+});
+
+test('the next question goes out at once only when a new answer disagrees', () => {
+    assert.equal(ml.soon(null, row([true])), false);
+    assert.equal(ml.soon(null, row([false])), true);
+    assert.equal(ml.soon('down', row([false])), false);
+    assert.equal(ml.soon('down', row([true])), true);
+    for (const mode of ['partial', 'back']) assert.equal(ml.soon(mode, row([true])), false);
+    assert.equal(ml.soon('down', row([false, true])), true);
+    assert.equal(ml.soon('mixed', row([true, false])), true);
+    assert.equal(ml.soon('down', row([false, false])), false);
+    assert.equal(ml.soon('back', row([false, true, true])), false);
+    for (const votes of [[], null, undefined]) assert.equal(ml.soon('down', votes), false);
 });
 
 test('the band never says all working while the database is not answering, and an open fault keeps its own sentence', () => {
     const ok = { s: 'ok', base: 'ok', pill: 'All working', icon: 'check', text: 'Everything a visitor needs is working.', sub: 'Checked 2 min ago.' };
     const said = { text: 'Everything a visitor needs is working again.', sub: 'Fixed by itself.', pill: '' };
-    assert.deepEqual(ml.band(ok, said, down()), { s: 'warn', icon: 'alert', pill: 'Needs a look', dot: 'Database not answering', text: 'The database is not answering.', lead: 'The last visitor path check passed.' });
+    assert.deepEqual(ml.band(ok, said, down()), { s: 'warn', icon: 'alert', pill: 'Needs a look', dot: 'Database not reachable', text: 'The database is not reachable.', lead: 'The last visitor path check passed.' });
     // a check that is running keeps the state of the run before it
     assert.equal(ml.band({ s: 'checking', base: 'ok' }, said, down()).lead, 'The last visitor path check passed.');
     // the amber pill of an open incident of another kind stays
     assert.equal(ml.band(ok, { text: ok.text, sub: '', pill: 'Fault open' }, down()).pill, 'Fault open');
     // any other state keeps its own headline as the small line
     const closed = ml.band({ s: 'meant', base: 'meant' }, { text: 'The kiosk is closed now.', sub: '' }, down());
-    assert.deepEqual([closed.text, closed.lead], ['The database is not answering.', 'The kiosk is closed now.']);
+    assert.deepEqual([closed.text, closed.lead], ['The database is not reachable.', 'The kiosk is closed now.']);
     assert.equal(ml.band({ s: 'off' }, {}, down()).lead, '');
     for (const v of [{ s: 'fault', base: 'fault' }, { s: 'checking', base: 'fault' }, { s: 'fault' }, { s: 'fixing', base: 'fixing' }, { s: 'fault', base: 'fixing' }]) assert.equal(ml.band(v, said, down()), null);
     for (const local of [null, up(), {}]) assert.equal(ml.band(ok, said, local), null);
@@ -116,7 +261,7 @@ test('the Database box of the map is not left green while the database is not an
     for (const s of ['ok', 'idle']) {
         const nodes = box(s, 'Saving works');
         ml.tone(nodes, down());
-        assert.deepEqual(nodes.database, { s: 'warn', line: 'Not answering', title: 'The database did not answer the last time the admin server asked it' });
+        assert.deepEqual(nodes.database, { s: 'warn', line: 'Not reachable', title: 'The database did not answer the last time the admin server asked it' });
         assert.deepEqual(nodes.admin, { s: 'ok', line: 'Answering', title: '' });
     }
     // a box that already shows a fault or an open incident keeps its own words
@@ -152,6 +297,72 @@ test('why the database is not answering is said in fixed words, with a plain err
     for (const lastAnsweredAt of [null, '', 'soon', 5]) assert.equal(lead({ lastAnsweredAt })[1], 'It has not been seen answering since the admin server started.');
 });
 
+test('a database that answers with an error is not called not reachable: every heading follows the kind of fault', () => {
+    const ok = { s: 'ok', base: 'ok', pill: 'All working', text: 'Everything a visitor needs is working.' };
+    const said = (local) => {
+        const panel = ml.view(local), band = ml.band(ok, { text: '' }, local), nodes = { database: { s: 'ok', line: 'Saving works', title: '' } };
+        ml.tone(nodes, local);
+        return [panel.title, band.dot, band.text, nodes.database.line, nodes.database.title, panel.parts[2].head, panel.changes[0]];
+    };
+    const MAY = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
+    const ERROR = ['Database answers with an error', 'Database answers with an error', 'The database answers with an error.', 'Answers with an error',
+        'The database answered the last question of the admin server with an error', 'May not be readable while the database answers with an error', MAY];
+    const AWAY = ['Database not reachable', 'Database not reachable', 'The database is not reachable.', 'Not reachable',
+        'The database did not answer the last time the admin server asked it', 'Cannot be read until the database is back',
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.'];
+    // the kind the route sends comes first; an answer with no kind is read from its plain error code
+    assert.deepEqual(said(down({ database: { reason: 'ER_ACCESS_DENIED_ERROR', kind: 'error' } })), ERROR);
+    assert.deepEqual(said(down({ database: { reason: 'ER_BAD_DB_ERROR' } })), ERROR);
+    assert.deepEqual(said(down({ database: { reason: 'ECONNREFUSED', kind: 'error' } })), ERROR);
+    for (const database of [{}, { reason: 'no-answer-in-time', kind: 'unreachable' }, { reason: 'ETIMEDOUT' }, { reason: 'ER_ACCESS_DENIED_ERROR', kind: 'unreachable' }, { reason: null, kind: 'odd' }]) {
+        assert.deepEqual(said(down({ database })), AWAY, JSON.stringify(database));
+    }
+    assert.deepEqual(part(down({ database: { kind: 'error' } }), 'unread').list, NAMES);
+    assert.deepEqual(part(Object.assign(down({ database: { kind: 'error' } }), { unavailable: [] }), 'unread').list, ['What is saved in the database may not be readable.']);
+});
+
+test('the error text of the database, which can hold a login name, never reaches the panel, the band or the map', () => {
+    const login = 'kiosk_login_7781';
+    const database = { reason: 'ER_ACCESS_DENIED_ERROR', kind: 'error', message: 'Access denied for user \'' + login + '\'@\'localhost\'', sqlMessage: 'Access denied for user \'' + login + '\'@\'localhost\'', code: login };
+    for (const mode of [undefined, 'down', 'mixed']) {
+        const local = down({ database }), nodes = { database: { s: 'ok', line: '', title: '' } };
+        ml.tone(nodes, local, mode);
+        const out = [ml.html(ml.view(local, { mode }), escapeHtml), JSON.stringify(ml.band({ s: 'ok', base: 'ok' }, { text: '' }, local, mode)), JSON.stringify(nodes)].join(' ');
+        assert.ok(out.includes('Database'), 'the check looks at the real words');
+        assert.doesNotMatch(out, new RegExp(login + '|Access denied|localhost'));
+    }
+});
+
+test('a database that comes and goes, parts that could not be read and a database that answers again each have their own words', () => {
+    const mixed = ml.view(down(), { mode: 'mixed' });
+    assert.equal(mixed.title, 'Database comes and goes');
+    assert.deepEqual(mixed.lead.slice(0, 2), ['The database comes and goes: some of its last checks answered and some did not.', 'The database refused the connection. Checked just now.']);
+    assert.equal(mixed.parts[2].head, 'May not be readable while the database comes and goes');
+    assert.match(mixed.changes[0], /^Changes that are saved in the database may not work now: /);
+    assert.deepEqual(ml.view(up(), { mode: 'mixed' }).lead, ['The database comes and goes: some of its last checks answered and some did not.', 'It answered the last check. Checked just now.']);
+    const partial = ml.view(up(), { mode: 'partial', unread: ['the 7 day record', 'the timeline of the past 7 days', 'the incident list'] });
+    assert.deepEqual(partial, { title: 'Parts of the page could not be read', lead: ['The database answered a short check, but the page could not read the 7 day record, the timeline of the past 7 days and the incident list.'], old: '', parts: [], changes: [] });
+    for (const unread of [undefined, [], [null, '']]) assert.deepEqual(ml.view(up(), { mode: 'partial', unread }).lead, ['The database answered a short check, but the page could not read some of its parts.']);
+    assert.deepEqual(ml.view(up(), { mode: 'back' }).lead, ['The database answers again. This panel stays until the database has answered 2 checks in a row and the page has read the Maintenance overview again.']);
+    assert.equal(ml.view(up(), { mode: 'back' }).title, 'Database answers again');
+    // the band and the map never say all working while one of these is up
+    const ok = { s: 'ok', base: 'ok', pill: 'All working', text: 'Everything a visitor needs is working.' };
+    for (const [mode, dot, text, line] of [['mixed', 'Database comes and goes', 'The database comes and goes.', 'Comes and goes'],
+        ['partial', 'Parts of the page could not be read', 'The database answers, but parts of this page could not be read.', 'Parts not read'],
+        ['back', 'Database answers again', 'The database answers again. The page is reading the Maintenance overview again.', 'Answers again']]) {
+        const band = ml.band(ok, { text: '', pill: '' }, up(), mode);
+        assert.deepEqual([band.s, band.pill, band.dot, band.text], ['warn', 'Needs a look', dot, text]);
+        const nodes = { database: { s: 'ok', line: 'Saving works', title: '' } };
+        ml.tone(nodes, up(), mode);
+        assert.deepEqual([nodes.database.s, nodes.database.line], ['warn', line]);
+    }
+    // a state that is given as no state hides it, even while the last answer says the database does not answer
+    for (const mode of [null, 'gone']) {
+        assert.equal(ml.view(down(), { mode }), null);
+        assert.equal(ml.band(ok, { text: '' }, down(), mode), null);
+    }
+});
+
 test('the panel has three separate parts with plain names, and says what cannot be changed now', () => {
     const panel = ml.view(down());
     assert.deepEqual(panel.parts.map((p) => [p.key, p.head]), [['now', 'What the servers show now'], ['saved', 'Saved evidence'], ['unread', 'Cannot be read until the database is back']]);
@@ -167,7 +378,7 @@ test('the panel has three separate parts with plain names, and says what cannot 
         'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
         'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save, but without their line in the audit log.',
-        'Starting the kiosk server on the Operating Hours page (System Admin only) does not need the database.',
+        'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server, but while the database does not work the kiosk server stops again by itself within about 5 minutes.',
         'Restarting the app signs every admin out, and signing in again needs the database.'
     ]);
     // a list of names that did not come still says that something cannot be read
@@ -189,7 +400,8 @@ test('no reading, a reading that could not be read and a late reading never read
     const first = (change, live) => nowLines(down({ servers: [server(change)], live }))[0];
     assert.equal(first({ state: 'none', cpu: 12 }), 'Admin server: no reading in the past 30 min.');
     assert.equal(first({ state: 'none' }, { windowMs: null }), 'Admin server: no reading in the past 30 min.');
-    for (const state of ['unreadable', 'weird', undefined]) assert.equal(first({ state, cpu: 12 }), 'Admin server: its readings could not be read.');
+    assert.equal(first({ state: 'unreadable', cpu: 12 }), 'Admin server: its readings file could not be read.');
+    for (const state of ['weird', undefined]) assert.equal(first({ state, cpu: 12 }), 'Admin server: its readings could not be read.');
     assert.equal(first({ late: true, ageMs: 5 * MIN }),
         'Admin server: no reading for 5 min (one is due every 30 s), so this may not be how it is now. The last one: CPU 12% of one core, memory 180 MB, longest pause 45 ms, no request waited for a database connection.');
     assert.match(first({ late: true, ageMs: null }), /^Admin server: no reading for a time that is not known \(one is due every 30 s\)/);
@@ -228,7 +440,8 @@ test('every age is counted from the server clock plus the time since the answer 
     assert.equal(later.lead[1], 'It was last seen answering 6 min ago, by the visitor path check.');
     assert.match(later.parts[0].lines[0], /^Admin server: reading from 1 min ago: /);
     assert.match(later.parts[0].lines[2], /^Visitor path check: last ran 3 min ago\./);
-    assert.equal(later.parts[0].lines[3], 'Kiosk server check: it answered 5 min ago.');
+    // an answer that came 1 min ago is older than 30 s, so the line about now says it may have changed
+    assert.equal(later.parts[0].lines[3], 'Kiosk server check: it answered 5 min ago. This may not be how it is now.');
     // an answer that the page could not replace says so once it is older than 30 s
     assert.equal(ml.OLD_AFTER_MS, 30000);
     assert.equal(ml.view(down(), { passedMs: 30000 }).old, '');
@@ -243,6 +456,45 @@ test('every age is counted from the server clock plus the time since the answer 
     assert.equal(ml.view(Object.assign(down(), { at: 'now' })).lead[0], 'The database refused the connection. Checked at a time that is not known.');
     // a time before 1970 is a number below 0, and with no readable clock it is still not turned into an age
     assert.equal(ml.view(Object.assign(down({ database: { checkedAt: '1960-01-01T00:00:00.000Z' } }), { at: 'now' })).lead[0], 'The database refused the connection. Checked at a time that is not known.');
+});
+
+test('once the panel could not be updated for longer than 30 s, every line about now says it may not be how it is now', () => {
+    const MAYBE = ' This may not be how it is now.';
+    for (const passedMs of [0, 30000]) for (const line of nowLines(down(), { passedMs })) assert.ok(!line.endsWith(MAYBE), line);
+    for (const [passedMs, age] of [[30001, '50 s'], [10 * MIN, '10 min'], [60 * MIN, '1 h']]) {
+        const panel = ml.view(down(), { passedMs });
+        const lines = panel.parts[0].lines;
+        assert.equal(lines.length, 4);
+        for (const line of lines) assert.ok(line.endsWith(MAYBE), line);
+        assert.match(lines[0], new RegExp('^Admin server: reading from ' + age + ' ago: '));
+        assert.equal(panel.old, 'This panel could not be updated for ' + ml.span(passedMs) + '. The page keeps trying.');
+    }
+    assert.equal(ml.view(down(), { passedMs: 60 * MIN }).old, 'This panel could not be updated for 1 h. The page keeps trying.');
+    // a late reading already says so, and says it once
+    const late = nowLines(down({ servers: [server({ late: true, ageMs: 5 * MIN })] }), { passedMs: 10 * MIN })[0];
+    assert.equal(late.split('may not be how it is now').length, 2, late);
+    // the saved evidence is not about now and keeps its words
+    assert.deepEqual(part(down(), 'saved', { passedMs: 10 * MIN }).lines, ['No saved evidence can be shown yet.']);
+});
+
+test('the wait figure names the pools it watched, and a moved PC clock or a readings file that cannot be read is said', () => {
+    const first = (change) => nowLines(down({ servers: [server(change)] }))[0];
+    assert.match(first({ poolWaits: 3, poolsWatched: ['main', 'maintenance'], poolsNotWatched: ['outlook'] }), /, 3 requests waited for a database connection \(pools watched: main, maintenance; not watched: disk forecast\)\.$/);
+    assert.match(first({ poolsWatched: ['main', 'twin-feed', 'visitor-save-gate', 'submission-trace', 'local-ping'], poolsNotWatched: [] }),
+        /, no request waited for a database connection \(pools watched: main, live twin, visitor save, submission trace, database check\)\.$/);
+    assert.match(first({ poolsWatched: ['main', 'x', 'y'], poolsNotWatched: ['z'] }), /\(pools watched: main, 2 others; not watched: 1 other\)\.$/);
+    assert.match(first({ poolsWatched: [], poolsNotWatched: ['outlook'] }), /\(pools watched: none; not watched: disk forecast\)\.$/);
+    for (const pools of [{}, { poolsWatched: null, poolsNotWatched: 'main' }, { poolsWatched: [], poolsNotWatched: [] }, { poolsWatched: [7, null] }]) {
+        assert.match(first(pools), /, no request waited for a database connection\.$/, JSON.stringify(pools));
+    }
+    // with no wait figure there is nothing that the pools belong to
+    assert.match(first({ poolWaits: null, poolsWatched: ['main'] }), /, waits for a database connection not measured\.$/);
+    assert.equal(first({ state: 'unreadable' }), 'Admin server: its readings file could not be read.');
+    assert.equal(first({ state: 'ahead', aheadMs: 2 * 3600000 }), 'Admin server: its newest readings are dated 2 h after the clock of the server PC, so the PC clock seems to have moved. No reading can be shown.');
+    assert.equal(first({ state: 'ahead', aheadMs: null }), 'Admin server: its newest readings are dated some time after the clock of the server PC, so the PC clock seems to have moved. No reading can be shown.');
+    assert.match(first({ aheadMs: 5 * MIN }), /connection\. Newer readings are dated 5 min after the clock of the server PC, so the PC clock seems to have moved\.$/);
+    assert.match(first({ late: true, ageMs: 5 * MIN, aheadMs: 2 * MIN }), /\. Newer readings are dated 2 min after the clock of the server PC, so the PC clock seems to have moved\.$/);
+    for (const aheadMs of [0, null, undefined, -5, '60000']) assert.doesNotMatch(first({ aheadMs }), /clock/);
 });
 
 test('a length of time is rounded down and an unknown one stays unknown', () => {
@@ -447,24 +699,31 @@ test('the page loads the panel script before the page script, the panel starts h
     assert.match(page, /<section class="mt-card mt-local" id="mt-local" aria-label="Database not reachable" tabindex="0" hidden><\/section>/);
     assert.ok(at('id="mt-band"') < at('id="mt-local"'));
     const script = read('maintenance.js');
-    assert.ok(script.includes('maintenanceLocal.html(maintenanceLocal.view(mt.local, { passedMs: Date.now() - mt.localAt, when }), escapeHtml)'));
+    assert.ok(script.includes('maintenanceLocal.view(mt.local, { mode: mt.localMode, unread: maintenanceLocal.unread(mtLocalSigns()), passedMs: mtNow() - mt.localAt, when })'));
+    assert.ok(script.includes('const html = maintenanceLocal.html(panel, escapeHtml);'));
     assert.ok(script.includes('box.hidden = !html;'));
 });
 
 // ---- asking the route ----
 
-// mtLocalSync() of maintenance.js, cut out of its file and run with stand-ins for the page around it
-const SYNC = /async function mtLocalSync\(\) \{[\s\S]*?\n\}/.exec(read('maintenance.js'))[0];
-function pageThatAsks(answers) {
-    const page = { t: 1000000, asked: [], loads: [], paints: 0, panelPaints: 0, open: true, user: 'admin', waiting: [] };
+// mtNow(), mtLocalSigns() and mtLocalSync() of maintenance.js, cut out of its file and run with stand-ins for the page around it
+const ASKS = ['mtNow', 'mtLocalSigns', 'mtLocalSync'].map((name) => new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}').exec(read('maintenance.js'))[0]).join('\n');
+const QUICK = { timeout: 2000 };
+function pageThatAsks() {
+    // page.t: the clock of the PC, which can be moved; page.mono: the steady clock of the page
+    const page = { t: 1000000, mono: 50000, asked: [], loads: [], paints: 0, panelPaints: 0, open: true, user: 'admin', waiting: [], timers: new Map(), timerId: 0 };
     class Clock extends Date { static now() { return page.t; } }
     const ctx = vm.createContext({
         Date: Clock,
-        mt: { built: true, local: null, localAt: 0, localAsked: 0, localBusy: false, overview: null, failed: false, overviewSince: 0 },
+        performance: { now: () => page.mono },
+        setTimeout: (run, ms) => { page.timerId += 1; page.timers.set(page.timerId, { run, ms }); return page.timerId; },
+        clearTimeout: (id) => { page.timers.delete(id); },
+        mt: { built: true, local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localVotes: [], localMode: null, localSoon: 0,
+            overview: null, failed: false, failStatus: null, overviewFrom: null, overviewSince: 0 },
         // page.gone: the Maintenance page is not in the document at all
         document: { getElementById: (id) => (id === 'maintenance-page' && !page.gone ? { classList: { contains: (name) => name === 'active' && page.open } } : null) },
         sessionStorage: { getItem: (key) => (key === 'loggedUser' ? page.user : null) },
-        incidentsError: null,
+        incidentsErrorStatus: null,
         incidentsFetch: (url) => { page.asked.push(url); return new Promise((resolve, reject) => { page.waiting.push({ resolve, reject }); }); },
         mtLoad: (source) => { page.loads.push('load ' + source); },
         loadIncidents: (force) => { page.loads.push('incidents ' + force); },
@@ -472,128 +731,222 @@ function pageThatAsks(answers) {
         mtLocalPaint: () => { page.panelPaints += 1; }
     });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(SYNC, ctx, { filename: 'maintenance.js' });
+    vm.runInContext(ASKS, ctx, { filename: 'maintenance.js' });
     page.ctx = ctx;
     page.mt = ctx.mt;
     page.sync = () => vm.runInContext('mtLocalSync()', ctx);
-    // whether the panel would show for the answer the page holds now
-    page.shows = () => vm.runInContext('maintenanceLocal.shows(mt.local)', ctx);
-    // the next waiting request gets its answer
-    page.answer = async (run, local) => { page.waiting.shift().resolve({ success: true, local }); await run; };
-    page.fail = async (run, status) => { page.waiting.shift().reject(Object.assign(new Error('failed'), { status })); await run; };
+    // the state that mtPaint() works out from what the page holds now (the same line as in mtPaint)
+    page.judge = () => vm.runInContext('mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns())', ctx);
+    // the quick question that is set: its wait, or null
+    page.soon = () => { const timer = page.mt.localSoon ? page.timers.get(page.mt.localSoon) : null; return timer ? timer.ms : null; };
+    page.fire = () => { const timer = page.timers.get(page.mt.localSoon); page.timers.delete(page.mt.localSoon); return timer.run(); };
+    // the next waiting request gets its answer, and the page has dealt with it (a quick question hands back no promise)
+    const settle = () => new Promise((done) => { setImmediate(done); });
+    page.answer = async (run, local, data) => { page.waiting.shift().resolve(data || { success: true, local }); await run; await settle(); };
+    page.fail = async (run, status) => { page.waiting.shift().reject(Object.assign(new Error('failed'), { status })); await run; await settle(); };
     return page;
 }
+// lists made inside the page are copied, so a strict compare does not trip over the page's own Array
+const VOTE = (page) => Array.from(page.mt.localVotes, (v) => v.ok);
 
-test('with no sign of a database fault the page never asks the route', async () => {
+test('with no sign of a database fault the page never asks the route', QUICK, async () => {
     const page = pageThatAsks();
     page.mt.overview = { week: {}, line: [], lastRun: { steps: [{ key: 'db', state: 'ok' }] } };
+    // an answer under 500 of the incident list or of the overview is no sign either
+    page.ctx.incidentsErrorStatus = 429;
     await page.sync();
-    page.t += 60000;
+    page.mono += 60000;
+    page.mt.failed = true;
+    page.mt.failStatus = 429;
     await page.sync();
     assert.deepEqual(page.asked, []);
-    assert.equal(page.paints, 0);
+    assert.deepEqual([page.paints, page.timers.size], [0, 0]);
 });
 
-test('with a sign the page asks the one route, one request at a time, and not again before 9 s have passed', async () => {
+test('with a sign the page asks the one route, one request at a time, and not again before 9 s have passed', QUICK, async () => {
     const page = pageThatAsks();
-    page.ctx.incidentsError = 'Could not list the incidents';
+    page.ctx.incidentsErrorStatus = 500;
     const first = page.sync();
     assert.deepEqual(page.asked, ['/api/admin/maintenance/local']);
     assert.equal(page.mt.localBusy, true);
-    // a second round while the first request is still out sends nothing, however long it takes
-    page.t += 20000;
+    // a second round while the first request is still out sends nothing
+    page.mono += 2000;
     await page.sync();
     assert.equal(page.asked.length, 1);
-    await page.answer(first, down());
+    await page.answer(first, reply(false, 0));
     assert.equal(page.mt.localBusy, false);
-    assert.equal(page.shows(), true);
-    assert.equal(page.mt.localAt, page.t);
+    assert.equal(page.mt.localAt, 52000);
     assert.equal(page.paints, 1);
     assert.deepEqual(page.loads, []);
-    // the time is counted from the moment of asking
-    page.t = 1000000 + 8999;
+    // the time is counted from the moment of asking, not from the answer
+    page.mono = 50000 + 8999;
     await page.sync();
     assert.equal(page.asked.length, 1);
-    page.t = 1000000 + 9000;
+    page.mono = 50000 + 9000;
     const second = page.sync();
     assert.equal(page.asked.length, 2);
-    await page.answer(second, down());
+    await page.answer(second, reply(false, 9));
     assert.deepEqual(page.loads, []);
 });
 
-test('the page does not ask while another page is open, while signed out or before the Maintenance page is built', async () => {
+test('the wait between two questions is counted on the steady clock, so a moved PC clock neither stops nor rushes them', QUICK, async () => {
+    const page = pageThatAsks();
+    page.ctx.incidentsErrorStatus = 500;
+    await page.answer(page.sync(), reply(false, 0));
+    // the PC clock is set 1 day ahead: no question goes out before 9 s on the steady clock
+    page.t += 24 * 3600000;
+    page.mono += 8999;
+    await page.sync();
+    assert.equal(page.asked.length, 1);
+    // the PC clock is set 1 hour back: the question still goes out after 9 s
+    page.t -= 25 * 3600000;
+    page.mono += 1;
+    await page.answer(page.sync(), reply(false, 9));
+    assert.equal(page.asked.length, 2);
+    assert.equal(page.mt.localAt, page.mono);
+});
+
+test('the page does not ask while another page is open, while signed out or before the Maintenance page is built', QUICK, async () => {
     for (const change of [(p) => { p.open = false; }, (p) => { p.user = null; }, (p) => { p.mt.built = false; }, (p) => { p.mt.localBusy = true; }, (p) => { p.gone = true; }]) {
         const page = pageThatAsks();
-        page.ctx.incidentsError = 'Could not list the incidents';
+        page.ctx.incidentsErrorStatus = 500;
         change(page);
         await page.sync();
         assert.deepEqual(page.asked, []);
     }
 });
 
-test('once the database answers again the panel ends, the overview and the incidents are asked once, and the route is asked less often', async () => {
+test('the panel shows on the first failed answer only with a second sign, and an answer that disagrees is checked again at once', QUICK, async () => {
     const page = pageThatAsks();
-    page.ctx.incidentsError = 'Could not list the incidents';
-    await page.answer(page.sync(), down());
-    page.t += 9000;
-    await page.answer(page.sync(), up());
-    assert.equal(page.shows(), false);
-    assert.deepEqual(page.loads, ['load overview', 'incidents true']);
-    assert.equal(page.paints, 2);
-    // the sign is still on the page: the next question waits 30 s, and a second good answer reloads nothing
-    page.t += 29999;
-    await page.sync();
+    // an overview request that has been waiting more than 4 s is a reason to ask, but not a second vote
+    page.mt.overviewSince = page.mono - 5000;
+    await page.answer(page.sync(), reply(false, 0, { reuseMs: 5000 }));
+    assert.deepEqual([page.mt.localMode, VOTE(page)], [null, [false]]);
+    // the next question goes out once the route has a new answer, not after 9 s
+    assert.equal(page.soon(), 5000);
+    page.mono += 5000;
+    const again = page.fire();
     assert.equal(page.asked.length, 2);
-    page.t += 1;
-    await page.answer(page.sync(), up());
-    assert.equal(page.asked.length, 3);
+    await page.answer(again, reply(false, 5));
+    assert.deepEqual([page.mt.localMode, VOTE(page)], ['down', [false, false]]);
+    assert.equal(page.soon(), null, 'two answers that agree need no quick question');
+    // a failed overview request is the second vote: one failed answer shows the panel then
+    const other = pageThatAsks();
+    Object.assign(other.mt, { failed: true, failStatus: 503 });
+    await other.answer(other.sync(), reply(false, 0));
+    assert.equal(other.mt.localMode, 'down');
+});
+
+test('the same answer handed out again is no second vote and sets no new quick question', QUICK, async () => {
+    const page = pageThatAsks();
+    page.mt.overviewSince = page.mono - 5000;
+    await page.answer(page.sync(), reply(false, 0));
+    assert.equal(page.soon(), 3000);
+    page.mono += 3000;
+    const again = page.fire();
+    await page.answer(again, reply(false, 0));
+    assert.deepEqual([page.mt.localMode, VOTE(page), page.soon()], [null, [false], null]);
+});
+
+test('an answer with no result clears the answer the page holds, and an answer with one is kept as it came', QUICK, async () => {
+    const page = pageThatAsks();
+    page.ctx.incidentsErrorStatus = 500;
+    const first = reply(false, 0);
+    await page.answer(page.sync(), first);
+    assert.equal(page.mt.local, first);
+    page.mono += 9000;
+    await page.answer(page.sync(), null, { success: true });
+    assert.equal(page.mt.local, null);
+    assert.equal(page.mt.localAt, page.mono);
+});
+
+test('once the database answers again the panel waits for 2 answers and a fresh overview, asks the overview and the incidents once, and then ends', QUICK, async () => {
+    const page = pageThatAsks();
+    page.ctx.incidentsErrorStatus = 500;
+    await page.answer(page.sync(), reply(false, 0));
+    assert.equal(page.mt.localMode, 'down');
+    // one good answer: the database comes and goes, and it is asked again once the route has a new answer
+    page.mono += 9000;
+    await page.answer(page.sync(), reply(true, 9));
+    assert.equal(page.mt.localMode, 'mixed');
+    assert.deepEqual(page.loads, []);
+    assert.equal(page.soon(), 3000);
+    page.mono += 3000;
+    await page.answer(page.fire(), reply(true, 12));
+    // two good answers in a row: the page reads what it could not read before
+    assert.equal(page.mt.localMode, 'back');
     assert.deepEqual(page.loads, ['load overview', 'incidents true']);
-    // the sign is gone: no more questions
-    page.ctx.incidentsError = null;
-    page.t += 600000;
+    const second = page.mono;
+    // the reads come back whole: the next paint ends the panel
+    page.mono += 400;
+    Object.assign(page.mt, { overview: { week: {}, line: [] }, failed: false, failStatus: null, overviewFrom: second + 1 });
+    page.ctx.incidentsErrorStatus = null;
+    assert.equal(page.judge(), null);
+    // with no sign left the page stops asking
+    page.mono += 600000;
     await page.sync();
     assert.equal(page.asked.length, 3);
+    assert.deepEqual(page.loads, ['load overview', 'incidents true']);
 });
 
-test('an answer that says the database answers, with no panel before it, reloads nothing', async () => {
+test('a database that answers while the incident list fails with a server error keeps a panel that names that list', QUICK, async () => {
     const page = pageThatAsks();
-    page.mt.failed = true;
-    await page.answer(page.sync(), up());
-    assert.deepEqual(page.loads, []);
-    assert.equal(page.shows(), false);
+    page.ctx.incidentsErrorStatus = 500;
+    page.mt.overview = { week: {}, line: [] };
+    await page.answer(page.sync(), reply(true, 0));
+    assert.equal(page.mt.localMode, 'partial');
+    assert.deepEqual(page.loads, [], 'nothing is asked again for a panel that never had a failed answer');
+    assert.deepEqual(Array.from(vm.runInContext('maintenanceLocal.unread(mtLocalSigns())', page.ctx)), ['the incident list']);
+    // the list is read again: the panel ends
+    page.ctx.incidentsErrorStatus = null;
+    assert.equal(page.judge(), null);
 });
 
-test('a request to the route that fails keeps the last answer, and the page waits 9 s before it asks again', async () => {
+test('a request to the route that fails keeps the last answer and its votes, sets no quick question, and the page waits 9 s before it asks again', QUICK, async () => {
     const page = pageThatAsks();
-    page.ctx.incidentsError = 'Could not list the incidents';
-    await page.answer(page.sync(), down());
-    const answer = page.mt.local, cameAt = page.mt.localAt;
-    page.t += 9000;
+    page.ctx.incidentsErrorStatus = 500;
+    await page.answer(page.sync(), reply(false, 0));
+    const answer = page.mt.local, cameAt = page.mt.localAt, votes = page.mt.localVotes;
+    page.mono += 9000;
     await page.fail(page.sync(), 500);
     assert.equal(page.mt.local, answer);
     assert.equal(page.mt.localAt, cameAt, 'the age of the kept answer goes on counting from when it came');
+    assert.deepEqual([page.mt.localVotes, page.mt.localMode, page.soon()], [votes, 'down', null]);
     assert.equal(page.mt.localBusy, false);
     assert.deepEqual(page.loads, []);
-    page.t += 8999;
+    page.mono += 8999;
     await page.sync();
     assert.equal(page.asked.length, 2);
-    page.t += 1;
+    page.mono += 1;
     page.sync();
     assert.equal(page.asked.length, 3);
 });
 
-test('an answer that says signed out clears the panel and leaves the page to the sign in screen', async () => {
+test('an answer that says signed out clears the panel and its quick question, and leaves the page to the sign in screen', QUICK, async () => {
     const page = pageThatAsks();
-    page.ctx.incidentsError = 'Could not list the incidents';
-    await page.answer(page.sync(), down());
+    // a route that hands out its answer for 20 s: the quick question still waits when the 9 s round asks
+    page.mt.overviewSince = page.mono - 5000;
+    await page.answer(page.sync(), reply(false, 0, { reuseMs: 20000 }));
+    assert.equal(page.soon(), 20000);
     const paints = page.paints;
-    page.t += 9000;
+    page.mono += 9000;
     await page.fail(page.sync(), 401);
-    assert.equal(page.mt.local, null);
+    assert.deepEqual([page.mt.local, page.mt.localVotes.length, page.mt.localMode, page.mt.localSoon, page.timers.size], [null, 0, null, 0, 0]);
     assert.equal(page.mt.localBusy, false);
     assert.equal(page.paints, paints, 'the whole page is not painted again for an admin who is signed out');
     assert.equal(page.panelPaints, 1);
     assert.deepEqual(page.loads, []);
+});
+
+test('the waits of the page can be set for a test, and the page reads them on every question', QUICK, async () => {
+    const page = pageThatAsks();
+    const waits = vm.runInContext('maintenanceLocal.waits', page.ctx);
+    waits.every = 10;
+    page.ctx.incidentsErrorStatus = 500;
+    await page.answer(page.sync(), reply(false, 0));
+    page.mono += 10;
+    page.sync();
+    assert.equal(page.asked.length, 2);
 });
 
 // ---- "none" about a list that could not be read ----
@@ -692,11 +1045,16 @@ test('the panel of a map box says that its past faults could not be read, not th
     page.run('miPartView(fault)');
     assert.ok(body.innerHTML.includes('<p class="mt-soft">Its faults of the past 7 days could not be read just now.</p>'));
     assert.ok(!body.innerHTML.includes('No faults in the past 7 days.'));
-    // the route says that the database is not answering, while the last path check still shows it passed
+    // one failed answer with no second sign does not show the panel yet, so the box keeps its words
     page.ctx.mt.local = down();
+    page.ctx.mt.localMode = null;
+    page.run('miPartView(fault)');
+    assert.ok(body.innerHTML.includes('<b>Nothing flagged.</b> It works as usual.'));
+    // the panel shows: the database is not reachable, while the last path check still shows it passed
+    page.ctx.mt.localMode = 'down';
     page.run('miPartView(fault)');
     assert.ok(!body.innerHTML.includes('It works as usual.'));
-    assert.ok(body.innerHTML.includes('<b>Flagged:</b> not answering, the database did not answer the last time the admin server asked it'));
+    assert.ok(body.innerHTML.includes('<b>Flagged:</b> not reachable, the database did not answer the last time the admin server asked it'));
     assert.equal(tag.innerHTML, '<i></i>Flagged');
     assert.equal(fault.dataset.tone, 'amber');
 });
@@ -738,7 +1096,9 @@ function pageThatPaints() {
     const ctx = vm.createContext({
         maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml,
         document: { getElementById: (id) => page.ids[id] },
-        mt: { built: true, loaded: true, failed: false, overview: freshRun(), health: [], checking: false, local: null, el: page.el, subHtml: null },
+        mt: { built: true, loaded: true, failed: false, failStatus: null, overview: freshRun(), overviewFrom: null, overviewSince: 0, health: [], checking: false,
+            local: null, localVotes: [], localMode: null, el: page.el, subHtml: null },
+        performance: { now: () => 50000 },
         MT_NODES: { database: { name: 'Database', steps: ['db', 'questions', 'save'] } }, MT_EDGE_STEPS: {},
         mtQ: () => page.icon, uiIcon: (name) => 'icon ' + name,
         mtPaintSteps() {}, mtPlaceChips() {}, mtPaintCaption() {}, mtPaintLive() {}, mtTwinRepaint() {},
@@ -746,9 +1106,10 @@ function pageThatPaints() {
     });
     vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(`${cut('mtVerdict')}\n${cut('mtPaint')}`, ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtVerdict', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.paint = () => vm.runInContext('mtPaint()', ctx);
+    page.run = (code) => vm.runInContext(code, ctx);
     page.give = (name, value) => { ctx[name] = value; };
     return page;
 }
@@ -759,12 +1120,13 @@ test('a band sentence that moves under the database sentence is written as text,
     page.give('mtBandExtra', () => ({ text: 'Open: <img src=x onerror=alert(1)> & more', sub: '<a href="#i">See it</a>' }));
     page.mt.failed = true;
     page.mt.local = down();
+    page.mt.localMode = 'down';
     page.paint();
-    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not answering.');
+    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not reachable.');
     assert.equal(page.ids['mt-verdict-sub'].innerHTML, 'Open: &lt;img src=x onerror=alert(1)&gt; &amp; more <a href="#i">See it</a>');
 });
 
-test('while the panel shows, the band, the header dot, the Database box and the live map say that the database is not answering', () => {
+test('while the panel shows, the band, the header dot, the Database box and the live map say that the database is not reachable', () => {
     const page = pageThatPaints();
     const box = () => [page.el.node.database.dataset.s, page.el.line.database.textContent];
     page.paint();
@@ -773,27 +1135,32 @@ test('while the panel shows, the band, the header dot, the Database box and the 
     const fine = box();
     assert.equal(fine[0], 'ok');
     assert.equal(page.dots[0].s, 'ok');
+    // one failed answer with no second sign: no panel yet, so the band keeps the words of the path check
     page.mt.local = down();
+    page.paint();
+    assert.equal(page.el.band.dataset.s, 'ok');
+    page.mt.localMode = 'down';
     page.paint();
     assert.equal(page.el.band.dataset.s, 'warn');
     assert.equal(page.icon.innerHTML, 'icon alert');
     assert.deepEqual([page.ids['mt-pill'].dataset.s, page.ids['mt-pill-word'].textContent], ['warn', 'Needs a look']);
-    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not answering.');
+    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not reachable.');
     assert.match(page.ids['mt-verdict-sub'].innerHTML, /^The last visitor path check passed\./);
-    assert.deepEqual(box(), ['warn', 'Not answering']);
-    assert.equal(page.el.node.database.said['aria-label'], 'Database: Not answering');
+    assert.deepEqual(box(), ['warn', 'Not reachable']);
+    assert.equal(page.el.node.database.said['aria-label'], 'Database: Not reachable');
     assert.equal(page.mt.twinIn.nodes.database.s, 'warn', 'the live map gets the same box');
-    const dot = page.dots[1];
-    assert.deepEqual([dot.s, dot.base, dot.dot, dot.pill, dot.text], ['warn', 'warn', 'Database not answering', 'Needs a look', 'The database is not answering.']);
+    const dot = page.dots[2];
+    assert.deepEqual([dot.s, dot.base, dot.dot, dot.pill, dot.text], ['warn', 'warn', 'Database not reachable', 'Needs a look', 'The database is not reachable.']);
     // every paint brings the panel up to date and lets the page ask the route again when that is due
-    assert.deepEqual([page.panelPaints, page.syncs], [2, 2]);
-    // the database answers again: the page says what the path check says, as before
+    assert.deepEqual([page.panelPaints, page.syncs], [3, 3]);
+    // the database answers again and the panel has ended: the page says what the path check says, as before
     page.mt.local = up();
+    page.mt.localMode = null;
     page.paint();
     assert.equal(page.el.band.dataset.s, 'ok');
     assert.equal(page.ids['mt-verdict'].textContent, 'Everything a visitor needs is working.');
     assert.deepEqual(box(), fine);
-    assert.deepEqual([page.dots[2].s, page.dots[2].text], ['ok', 'Everything a visitor needs is working.']);
+    assert.deepEqual([page.dots[3].s, page.dots[3].text], ['ok', 'Everything a visitor needs is working.']);
 });
 
 test('a fault that the path check found keeps its own sentence, colour and box while the panel shows', () => {
@@ -802,6 +1169,7 @@ test('a fault that the path check found keeps its own sentence, colour and box w
         const page = pageThatPaints();
         page.mt.overview = freshRun('down', steps);
         page.mt.local = local;
+        page.mt.localMode = local ? 'down' : null;
         page.paint();
         return [page.el.band.dataset.s, page.ids['mt-verdict'].textContent, page.ids['mt-pill-word'].textContent, page.el.node.database.dataset.s, page.el.line.database.textContent, page.dots[0].s, page.dots[0].text];
     };
@@ -810,76 +1178,141 @@ test('a fault that the path check found keeps its own sentence, colour and box w
     assert.deepEqual(said(down()), alone);
 });
 
+test('a database that answers while a part of the page could not be read never reads as all working', () => {
+    const cases = [
+        [(page) => { page.mt.overview = Object.assign(freshRun(), { week: null, line: [] }); }, 'The database answered a short check, but the page could not read the 7 day record.'],
+        [(page) => { page.mt.overview = Object.assign(freshRun(), { week: {}, line: [] }); page.give('incidentsErrorStatus', 503); }, 'The database answered a short check, but the page could not read the incident list.']
+    ];
+    for (const [change, lead] of cases) {
+        const page = pageThatPaints();
+        change(page);
+        // one passed answer and no state yet: the paint works the state out from what the page holds
+        page.mt.local = up();
+        page.mt.localVotes = [{ at: Date.parse(AT), seen: 50000, ok: true }];
+        page.paint();
+        assert.equal(page.mt.localMode, 'partial');
+        assert.equal(page.el.band.dataset.s, 'warn');
+        assert.equal(page.ids['mt-verdict'].textContent, 'The database answers, but parts of this page could not be read.');
+        assert.equal(page.ids['mt-pill-word'].textContent, 'Needs a look');
+        assert.deepEqual([page.el.node.database.dataset.s, page.el.line.database.textContent], ['warn', 'Parts not read']);
+        assert.deepEqual([page.dots[0].s, page.dots[0].dot], ['warn', 'Parts of the page could not be read']);
+        for (const text of [page.ids['mt-verdict'].textContent, page.ids['mt-pill-word'].textContent, page.dots[0].text, page.dots[0].pill]) {
+            assert.ok(!/All working|Everything a visitor needs is working/.test(text), text);
+        }
+        // the panel names the part, with the same line that mtLocalPaint() uses
+        assert.equal(page.run('maintenanceLocal.view(mt.local, { mode: mt.localMode, unread: maintenanceLocal.unread(mtLocalSigns()) }).lead[0]'), lead);
+    }
+});
+
 // mtLocalPaint() of maintenance.js with the real panel module and a stand-in for the panel's place on the page
 function pageWithPanel() {
-    const page = { t: 2000000, writes: 0, html: '' };
+    // page.t: the clock of the PC, which can be moved; page.mono: the steady clock of the page
+    const page = { t: 2000000, mono: 80000, writes: 0, html: '' };
     class Clock extends Date { static now() { return page.t; } }
-    page.box = { hidden: true, get innerHTML() { return page.html; }, set innerHTML(html) { page.html = html; page.writes += 1; } };
+    page.box = { hidden: true, said: {}, setAttribute(key, value) { page.box.said[key] = value; }, get innerHTML() { return page.html; }, set innerHTML(html) { page.html = html; page.writes += 1; } };
     const ctx = vm.createContext({
         Date: Clock, escapeHtml,
+        performance: { now: () => page.mono },
         // page.gone: the document has no place for the panel
         document: { getElementById: (id) => (id === 'mt-local' && !page.gone ? page.box : null) },
-        mt: { local: null, localAt: 0, localHtml: '' },
+        mt: { local: null, localAt: 0, localHtml: '', localMode: null, localVotes: [], overview: null, failed: false, failStatus: null, overviewFrom: null, overviewSince: 0 },
+        incidentsErrorStatus: null,
         miAt: (iso) => 'at T ' + iso.slice(11, 16)
     });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(cut('mtLocalPaint'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtLocalPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.paint = () => vm.runInContext('mtLocalPaint()', ctx);
+    // the route's answer and the state the page worked out for it
+    page.show = (local, mode) => { page.mt.local = local; page.mt.localMode = mode; };
     return page;
 }
 
-test('the panel is on the page only while the route says not answering, with its ages counted on and the page\'s clock words', () => {
+test('the panel is on the page only while its state says so, with its ages counted on the steady clock and the page\'s clock words', () => {
     const page = pageWithPanel();
     page.paint();
     assert.deepEqual([page.box.hidden, page.html, page.writes], [true, '', 0]);
-    page.mt.local = down({ preserved: folder({ total: 1, shown: [copy({ finalisedAt: null, episodeStart: null })] }) });
-    page.mt.localAt = page.t - MIN;
+    // one failed answer with no state yet: no panel
+    page.show(down(), null);
+    page.paint();
+    assert.deepEqual([page.box.hidden, page.html, page.writes], [true, '', 0]);
+    page.show(down({ preserved: folder({ total: 1, shown: [copy({ finalisedAt: null, episodeStart: null })] }) }), 'down');
+    page.mt.localAt = page.mono - MIN;
     page.paint();
     assert.equal(page.box.hidden, false);
+    assert.equal(page.box.said['aria-label'], 'Database not reachable');
     assert.ok(page.html.startsWith('<div class="mt-local-top"><h3>Database not reachable</h3><p>The database refused the connection. Checked 1 min ago.</p>'));
     assert.ok(page.html.includes('<span>Opened at T 05:40. Saved at T 05:45.</span>'));
     // the same words are not written to the page twice, and a later minute is
     page.paint();
     assert.equal(page.writes, 1);
-    page.t += MIN;
+    page.mono += MIN;
     page.paint();
     assert.equal(page.writes, 2);
     assert.ok(page.html.includes('Checked 2 min ago.'));
     assert.ok(page.html.includes('<p class="mt-soft">This panel could not be updated for 2 min. The page keeps trying.</p>'));
-    for (const local of [up(), null]) {
-        page.mt.local = down();
+    assert.ok(page.html.includes('This may not be how it is now.'));
+    // the PC clock is moved 1 day ahead and then 1 hour back: the ages do not move with it
+    const html = page.html;
+    for (const jump of [24 * 3600000, -25 * 3600000]) {
+        page.t += jump;
+        page.paint();
+        assert.deepEqual([page.html, page.writes], [html, 2]);
+    }
+    // an answer that just came: no warning about its age
+    page.mt.localAt = page.mono;
+    page.paint();
+    assert.ok(!page.html.includes('could not be updated'));
+    assert.ok(!page.html.includes('This may not be how it is now.'));
+    // the state ends the panel, whatever the last answer was
+    for (const local of [up(), null, down()]) {
+        page.show(down(), 'down');
         page.paint();
         assert.equal(page.box.hidden, false);
-        page.mt.local = local;
+        page.show(local, null);
         page.paint();
         assert.deepEqual([page.box.hidden, page.html], [true, '']);
     }
     // a document with no place for the panel is left alone
     const bare = pageWithPanel();
     bare.gone = true;
-    bare.mt.local = down();
+    bare.show(down(), 'down');
     bare.paint();
     assert.deepEqual([bare.writes, bare.box.hidden], [0, true]);
 });
 
+test('the panel of a database that answers names the parts of the page that could not be read', () => {
+    const page = pageWithPanel();
+    page.show(up(), 'partial');
+    page.mt.localAt = page.mono;
+    page.mt.overview = { week: null, line: [] };
+    page.paint();
+    assert.equal(page.box.hidden, false);
+    assert.equal(page.box.said['aria-label'], 'Parts of the page could not be read');
+    assert.ok(page.html.includes('The database answered a short check, but the page could not read the 7 day record.'));
+    assert.ok(!/All working|Everything a visitor needs is working/.test(page.html));
+});
+
 // mtLoad(), mtLocalSync() and the 5 s round of maintenance.js together, with a clock and requests that the test holds
 function pageThatPolls() {
-    const page = { t: 5000000, asked: [], waiting: {}, rounds: [], open: true, user: 'admin', paints: 0, panelPaints: 0 };
+    const page = { t: 5000000, mono: 90000, asked: [], waiting: {}, rounds: [], timers: 0, open: true, user: 'admin', paints: 0, panelPaints: 0 };
     class Clock extends Date { static now() { return page.t; } }
     const ctx = vm.createContext({
         Date: Clock, mtTimer: null, mtTick: 0,
-        mt: { built: true, loaded: false, busy: {}, local: null, localAt: 0, localAsked: 0, localBusy: false, overview: null, failed: false, failText: '', overviewSince: 0 },
+        performance: { now: () => page.mono },
+        mt: { built: true, loaded: false, busy: {}, local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localVotes: [], localMode: null, localSoon: 0,
+            overview: null, failed: false, failStatus: null, failText: '', overviewFrom: null, overviewSince: 0 },
         setInterval: (run, ms) => { page.rounds.push({ run, ms }); return 1; },
+        setTimeout: () => { page.timers += 1; return page.timers; }, clearTimeout() {},
         document: { getElementById: (id) => (id === 'maintenance-page' ? { classList: { contains: (name) => name === 'active' && page.open } } : null) },
         sessionStorage: { getItem: (key) => (key === 'loggedUser' ? page.user : null) },
-        incidentsError: null,
+        incidentsErrorStatus: null,
         incidentsFetch: (url) => { page.asked.push(url); return new Promise((resolve, reject) => { page.waiting[url] = { resolve, reject }; }); },
         loadIncidents() {}, mtPaintLive() {},
         mtPaint: () => { page.paints += 1; }, mtLocalPaint: () => { page.panelPaints += 1; }
     });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.run = (code) => vm.runInContext(code, ctx);
     page.asks = (url) => page.asked.filter((asked) => asked === url).length;
@@ -887,44 +1320,60 @@ function pageThatPolls() {
 }
 const OVERVIEW = '/api/admin/maintenance/overview', LOCAL = '/api/admin/maintenance/local';
 
-test('an overview request that hangs is noticed by the 5 s round, and a second call does not start its waiting time again', async () => {
+test('an overview request that hangs is noticed by the 5 s round, and a second call does not start its waiting time again', QUICK, async () => {
     const page = pageThatPolls();
     page.run('startMaintenancePolling()');
     assert.deepEqual(page.rounds.map((round) => round.ms), [5000]);
     const round = page.rounds[0].run;
     const load = page.run('mtLoad("overview")');
-    assert.equal(page.mt.overviewSince, page.t);
-    const since = page.t;
-    // 4 s of waiting is not yet a sign
-    page.t += 4000;
+    assert.equal(page.mt.overviewSince, page.mono);
+    const since = page.mono;
+    // 4 s of waiting is not yet a sign, also when the PC clock jumps 1 hour on in between
+    page.mono += 4000;
+    page.t += 3600000;
     round();
     assert.equal(page.asks(LOCAL), 0);
     assert.equal(page.panelPaints, 1, 'the round moves the ages in the panel on');
     // the second round asks the overview again, which joins the request that is still out
-    page.t += 1000;
+    page.mono += 1000;
     round();
     assert.equal(page.asks(OVERVIEW), 1);
     assert.equal(page.mt.overviewSince, since);
     assert.equal(page.asks(LOCAL), 1, 'the hanging request is a sign, with no repaint in between');
     assert.equal(page.paints, 0);
-    // the request ends: it no longer counts as waiting
+    // the request ends: it no longer counts as waiting, and the panel knows when it was asked
     page.waiting[OVERVIEW].resolve({ success: true, overview: { week: {}, line: [] } });
     await load;
-    assert.deepEqual([page.mt.overviewSince, page.mt.loaded, page.mt.failed], [0, true, false]);
+    assert.deepEqual([page.mt.overviewSince, page.mt.loaded, page.mt.failed, page.mt.failStatus, page.mt.overviewFrom], [0, true, false, null, since]);
 });
 
-test('an overview request that fails stops counting as waiting and becomes a sign of its own', async () => {
+test('an overview request that fails with a server error stops counting as waiting and becomes a sign of its own', QUICK, async () => {
     const page = pageThatPolls();
     const load = page.run('mtLoad("overview")');
+    const from = page.mono;
+    page.mono += 700;
     page.waiting[OVERVIEW].reject(Object.assign(new Error('Could not load the overview'), { status: 500 }));
     await load;
-    assert.deepEqual([page.mt.overviewSince, page.mt.loaded, page.mt.failed], [0, true, true]);
+    assert.deepEqual([page.mt.overviewSince, page.mt.loaded, page.mt.failed, page.mt.failStatus, page.mt.overviewFrom], [0, true, true, 500, from]);
     page.run('startMaintenancePolling()');
     page.rounds[0].run();
     assert.equal(page.asks(LOCAL), 1);
 });
 
-test('the 5 s round asks nothing while another page is open or nobody is signed in', () => {
+test('an overview request that fails with too many requests or another answer under 500 is no sign', QUICK, async () => {
+    for (const status of [429, 403]) {
+        const page = pageThatPolls();
+        const load = page.run('mtLoad("overview")');
+        page.waiting[OVERVIEW].reject(Object.assign(new Error('Too many requests'), { status }));
+        await load;
+        assert.deepEqual([page.mt.failed, page.mt.failStatus], [true, status]);
+        page.run('startMaintenancePolling()');
+        page.rounds[0].run();
+        assert.equal(page.asks(LOCAL), 0, String(status));
+    }
+});
+
+test('the 5 s round asks nothing while another page is open or nobody is signed in', QUICK, () => {
     for (const change of [(p) => { p.open = false; }, (p) => { p.user = null; }]) {
         const page = pageThatPolls();
         page.mt.failed = true;
