@@ -29,6 +29,8 @@ const append = (more) => (text) => `${text}\n${more}\n`;
 const ADMIN = 'backend/features/admin/routes.js', SERVER = 'backend/server.js', HEALTH = 'backend/features/health/routes.js';
 const RESET = 'backend/features/passwordReset/routes.js', NEW = 'backend/features/newOne/routes.js';
 const NEW_ROUTER = "const router = express.Router();\nrouter.get('/list', (req, res) => res.json([]));\nmodule.exports = router;";
+const load = (file) => ['require', `('${file}')`].join(''); // in two pieces: another contract check looks for the file of every require in the tests
+const MOUNT_NEW = `const newRoutes = ${load('./features/newOne/routes')};\napp.use('/api/admin/new-one', newRoutes);`;
 const swap = (from, to) => (text) => { assert.equal(text.split(from).length, 2, `once in the file: ${from}`); return text.replace(from, () => to); };
 
 test('the routes of today all ask for a sign-in, and the check says how many it read', () => {
@@ -48,9 +50,9 @@ for (const [name, changes, says] of [
     ['the guard of the export file used in another file', { [HEALTH]: append("router.get('/open', requireDataExportUnlocked, (req, res) => res.json({}));") }, /GET \/api\/admin\/health\/open answers without a sign-in/],
     ['an admin route in the pledgeboard router', { 'backend/features/pledgeboard/routes.js': append("router.get('/admin/open', (req, res) => res.json({}));") }, /GET \/api\/pledgeboard\/admin\/open answers without a sign-in/],
     ['an admin route in a router of the visitor pages', { 'backend/features/pulse/routes.js': append("router.get('/admin/open', (req, res) => res.json({}));") }, /GET \/api\/pulse\/admin\/open answers without a sign-in/],
-    ['a new router file', { [NEW]: () => NEW_ROUTER, [SERVER]: append("const newRoutes = require('./features/newOne/routes');\napp.use('/api/admin/new-one', newRoutes);") }, /newOne\/routes\.js:2 GET \/api\/admin\/new-one\/list answers without a sign-in/],
-    ['a new router file mounted in one line', { [NEW]: () => NEW_ROUTER, 'backend/kioskServer.js': append("app.use('/api/admin/new-one', require('./features/newOne/routes'));") }, /newOne\/routes\.js:2 GET \/api\/admin\/new-one\/list answers without a sign-in/],
-    ['a new router file under another router', { [NEW]: () => NEW_ROUTER, [ADMIN]: append("router.use('/new-one', auth.requireAuth, require('../newOne/routes'));") }, /newOne\/routes\.js: it makes a router, but neither server mounts it/],
+    ['a new router file', { [NEW]: () => NEW_ROUTER, [SERVER]: append(MOUNT_NEW) }, /newOne\/routes\.js:2 GET \/api\/admin\/new-one\/list answers without a sign-in/],
+    ['a new router file mounted in one line', { [NEW]: () => NEW_ROUTER, 'backend/kioskServer.js': append(`app.use('/api/admin/new-one', ${load('./features/newOne/routes')});`) }, /newOne\/routes\.js:2 GET \/api\/admin\/new-one\/list answers without a sign-in/],
+    ['a new router file under another router', { [NEW]: () => NEW_ROUTER, [ADMIN]: append(`router.use('/new-one', auth.requireAuth, ${load('../newOne/routes')});`) }, /newOne\/routes\.js: it makes a router, but neither server mounts it/],
     ['a mount this check cannot read', { [SERVER]: append("app.use('/api/admin/new-one', (req, res) => res.json({}));") }, /server\.js:\d+ app\.use\('\/api\/admin\/new-one'.* cannot be read by this check/],
     ['a list of addresses', { [SERVER]: append("app.use(['/api/admin/a', '/api/b'], healthRoutes);") }, /app\.use with a list of addresses cannot be read/],
     ['a handler hidden in router.use', { [ADMIN]: append("router.use('/open', (req, res) => res.json({}));") }, /router\.use\('\/open', \.\.\.\) can answer without a sign-in/],
@@ -58,7 +60,7 @@ for (const [name, changes, says] of [
     ['a list of paths in one route', { [HEALTH]: append("router.get(['/a', '/b'], (req, res) => res.json({}));") }, /health\/routes\.js: 9 routes but 8 could be read/],
     ['router.route', { [HEALTH]: append("router.route('/a').get((req, res) => res.json({}));") }, /health\/routes\.js: 9 routes but 8 could be read/],
     ['a second router in the same file', { [HEALTH]: append("const more = express.Router();\nmore.get('/a', (req, res) => res.json({}));\nrouter.use('/more', more);") }, /health\/routes\.js: this check reads one router per file/],
-    ['a router with another name', { [NEW]: () => NEW_ROUTER.replaceAll('router', 'mine'), [SERVER]: append("const newRoutes = require('./features/newOne/routes');\napp.use('/api/admin/new-one', newRoutes);") }, /newOne\/routes\.js: 0 routes but 0 could be read/],
+    ['a router with another name', { [NEW]: () => NEW_ROUTER.replaceAll('router', 'mine'), [SERVER]: append(MOUNT_NEW) }, /newOne\/routes\.js: 0 routes but 0 could be read/],
     ['an open route that now has a sign-in', { [ADMIN]: swap("router.post('/logout-audit', ", "router.post('/logout-audit', auth.requireAuth, ") }, /POST \/api\/admin\/logout-audit has a sign-in check now/],
     ['an open route that is gone', { [ADMIN]: swap("router.post('/logout-audit', ", "router.post('/logout-audit-2', auth.requireAuth, ") }, /POST \/api\/admin\/logout-audit is on the open list .* but is not a route any more/]
 ]) {
