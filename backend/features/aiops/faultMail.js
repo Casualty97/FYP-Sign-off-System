@@ -322,7 +322,8 @@ function createFaultMail(overrides = {}) {
             return { sent: 0 };
         }
         const store = d.store;
-        const open = (await store.listOpen()).filter(isFault);
+        const openRows = await store.listOpen();
+        const open = openRows.filter(isFault);
         let list = null;
         const who = async () => { if (!list) list = await addresses(); return list; };
         let sent = 0;
@@ -400,8 +401,9 @@ function createFaultMail(overrides = {}) {
             const ending = endingOf(row, events, at, d.settings());
             const back = events.filter((event) => event.type === 'reopened' && ms(event.at) > ms(rec.found)).length;
             const span = spanText(at, row.resolved_at);
-            // with a short cooldown the same fault opens as a new incident instead of coming back on this one
-            const again = open.find((other) => other.fingerprint === row.fingerprint);
+            // with a short cooldown the same fault opens as a new incident instead of coming back on this one, and it
+            // can be a warning now (questions that load but are empty)
+            const again = openRows.find((other) => other.fingerprint === row.fingerprint);
             const lines = [
                 `${row.title}: the incident is closed.`,
                 back ? `It closed and came back ${back === 1 ? 'once' : `${back} times`} after the first email. This email is about the last time.` : '',
