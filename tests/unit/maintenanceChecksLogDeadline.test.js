@@ -175,13 +175,14 @@ test('a query that throws answers null at once, and rows that come after the tim
     assert.deepEqual(seen, ['closed'], 'closed once, and not handed back');
 });
 
-test('a read that was answered leaves no timer behind', { timeout: 5000 }, async () => {
+test('a read that was answered leaves no timer behind', { timeout: 5000 }, async (t) => {
     const f = database();
     f.answering = true;
-    const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+    const set = t.mock.method(globalThis, 'setTimeout'), clear = t.mock.method(globalThis, 'clearTimeout');
     const reads = load(f).createReads({ pool: () => f.pool, waitMs: 4000 });
-    const before = timers();
     assert.equal((await reads.week()).checks, 6);
-    assert.equal(timers(), before);
+    const limits = set.mock.calls.filter((call) => call.arguments[1] === 4000).map((call) => call.result);
+    assert.equal(limits.length, 1, 'the read has one time limit');
+    assert.ok(clear.mock.calls.some((call) => call.arguments[0] === limits[0]));
 });
 // <Jun Kai end>
