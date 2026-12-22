@@ -53,6 +53,7 @@ const realReadings = require('../../backend/features/aiops/serverReadings');
 const readingCalls = [];
 stub('../../backend/features/aiops/serverReadings', {
     ...realReadings,
+    DIR: ROUTE_DIR,
     readWindow: (...args) => { readingCalls.push(args); return realReadings.readWindow(args[0], args[1], ROUTE_DIR); }
 });
 stub('../../backend/core/db', {
@@ -71,6 +72,9 @@ stub('../../backend/features/maintenance/kioskStatus', { kioskServer: () => ({ a
 const localView = require('../../backend/features/maintenance/localView');
 const auth = require('../../backend/core/auth');
 const router = require('../../backend/features/maintenance/routes');
+// the route's own view keeps its last database answer for a few seconds: every test starts without one
+const forget = () => { localView._state.last = null; };
+test.beforeEach(forget);
 
 const T = Date.UTC(2026, 11, 21, 4, 0, 0);
 const SEC = 1000;
@@ -82,8 +86,12 @@ const line = (at, more = {}) => JSON.stringify({
 const writeDay = (dir, server, at, lines) => fs.writeFileSync(path.join(dir, `${server}-${new Date(at).toISOString().slice(0, 10)}.jsonl`), lines.join('\n') + '\n');
 const folder = (name) => { const dir = path.join(DIR, name); fs.mkdirSync(dir); return dir; };
 const answering = () => ({ pool: () => fakePool({ mode: 'ok', asked: 0, destroyed: 0, queries: [] }) });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// reuseMs 0: each build asks the database again, unless a test sets the reuse itself
 const view = (dir, more = {}) => localView.createLocalView({
     now: () => T,
+    reuseMs: 0,
+    dir,
     readWindow: (from, to) => realReadings.readWindow(from, to, dir),
     path: () => ({ state: 'unknown', note: 'The first check has not run yet', checking: false, lastRun: null }),
     pathRuns: () => [],
@@ -103,7 +111,7 @@ test('each server shows its newest reading from the readings folder, with its ti
     const [admin, kiosk] = live.servers;
     assert.deepEqual(admin, {
         key: 'admin', name: 'Admin server', state: 'read', at: new Date(T - 20 * SEC).toISOString(), ageMs: 20 * SEC, late: false,
-        spanMs: 30000, cpu: 12, memoryMb: 180, loopP99Ms: 4, loopMaxMs: 45, poolWaits: 3
+        spanMs: 30000, cpu: 12, memoryMb: 180, loopP99Ms: 4, loopMaxMs: 45, poolWaits: 3, poolsWatched: ['main', 'maintenance'], poolsNotWatched: [], aheadMs: null
     });
     assert.equal(kiosk.state, 'read');
     assert.equal(kiosk.ageMs, 5 * MIN);
@@ -122,12 +130,71 @@ test('the reading is late only after three missed readings', async () => {
 
 test('no reading in the past 30 minutes says none, and a file that cannot be read says unreadable: neither shows figures', async () => {
     const dir = folder('missing');
+    // the newest lines of the file cannot be used, so how the server is now cannot be read from it
     writeDay(dir, 'admin', T, [line(T - 31 * MIN), 'not json at all', JSON.stringify({ at: 'no time' })]);
     fs.mkdirSync(path.join(dir, `kiosk-${new Date(T).toISOString().slice(0, 10)}.jsonl`)); // a folder with the file's name: reading it fails
     const { live } = await view(dir).build();
-    assert.deepEqual(live.servers, [{ key: 'admin', name: 'Admin server', state: 'none' }, { key: 'kiosk', name: 'Kiosk server', state: 'unreadable' }]);
+    assert.deepEqual(live.servers, [{ key: 'admin', name: 'Admin server', state: 'unreadable' }, { key: 'kiosk', name: 'Kiosk server', state: 'unreadable' }]);
     const empty = await view(folder('empty')).build();
     assert.deepEqual(empty.live.servers.map((s) => s.state), ['none', 'none']);
+    const old = folder('only-old');
+    writeDay(old, 'admin', T, [line(T - 40 * MIN), line(T - 31 * MIN)]);
+    assert.deepEqual((await view(old).build()).live.servers.map((s) => s.state), ['none', 'none'], 'good readings that are only old say none');
+});
+
+test('a readings file with bytes but no reading that can be used says unreadable, and an empty file says none', { timeout: 5000 }, async () => {
+    const zero = folder('zero-bytes');
+    fs.writeFileSync(localView.readingsFile(zero, 'admin', T), '');
+    const cut = folder('cut-only');
+    writeDay(cut, 'admin', T, [line(T - 50 * SEC).slice(0, 60), line(T - 20 * SEC).slice(0, 35)]);
+    // a power cut can leave the end of a file filled with zero bytes
+    fs.writeFileSync(localView.readingsFile(cut, 'kiosk', T), String.fromCharCode(0).repeat(200));
+    const [zeroAdmin] = (await view(zero).build()).live.servers;
+    assert.deepEqual(zeroAdmin, { key: 'admin', name: 'Admin server', state: 'none' }, 'a file with no bytes holds no reading');
+    const [cutAdmin, cutKiosk] = (await view(cut).build()).live.servers;
+    assert.deepEqual([cutAdmin.state, cutKiosk.state], ['unreadable', 'unreadable']);
+    assert.equal('cpu' in cutAdmin, false, 'no figures');
+    // good older readings followed by newer lines that were cut off: the good reading shows, with its true age
+    const mixed = folder('good-then-cut');
+    writeDay(mixed, 'admin', T, [line(T - 80 * SEC, { cpu: 40 }), line(T - 50 * SEC, { cpu: 33 }), line(T - 20 * SEC, { cpu: 99 }).slice(0, 50)]);
+    const [admin] = (await view(mixed).build()).live.servers;
+    assert.deepEqual([admin.state, admin.cpu, admin.at, admin.ageMs, admin.late], ['read', 33, new Date(T - 50 * SEC).toISOString(), 50 * SEC, false]);
+});
+
+test('the file the page looks in is the file the readings are written to and read from', async () => {
+    const dir = folder('file-name');
+    for (const at of [T, Date.UTC(2026, 11, 31, 23, 59, 59), Date.UTC(2027, 0, 1, 0, 0, 1)]) {
+        fs.writeFileSync(localView.readingsFile(dir, 'kiosk', at), line(at) + String.fromCharCode(10));
+        const read = await realReadings.readWindow(at - SEC, at + SEC, dir);
+        assert.deepEqual(read.kiosk.map((r) => r.at), [new Date(at).toISOString()], new Date(at).toISOString());
+    }
+});
+
+test('readings dated more than a minute after this PC clock are never taken for the newest one', { timeout: 5000 }, async () => {
+    const dir = folder('clock-moved');
+    // written before the clock was set back 2 hours, then a reading written after it
+    writeDay(dir, 'admin', T, [line(T + 2 * 60 * MIN, { cpu: 99 }), line(T - 20 * SEC, { cpu: 5 })]);
+    // only readings dated after the clock, one of them in the file of the next day
+    writeDay(dir, 'kiosk', T, [line(T + 90 * MIN)]);
+    writeDay(dir, 'kiosk', T + 21 * 60 * MIN, [line(T + 21 * 60 * MIN)]);
+    const [admin, kiosk] = (await view(dir).build()).live.servers;
+    assert.deepEqual([admin.state, admin.cpu, admin.ageMs, admin.aheadMs], ['read', 5, 20 * SEC, 2 * 60 * MIN]);
+    assert.deepEqual(kiosk, { key: 'kiosk', name: 'Kiosk server', state: 'ahead', aheadMs: 21 * 60 * MIN });
+    const at = (ms) => localView.serverView('admin', [JSON.parse(line(ms))], T);
+    assert.deepEqual([at(T + localView.AHEAD_MS).state, at(T + localView.AHEAD_MS).aheadMs], ['read', null], 'a minute ahead is still the newest reading');
+    assert.deepEqual([at(T + localView.AHEAD_MS + 1).state, at(T + localView.AHEAD_MS + 1).aheadMs], ['ahead', localView.AHEAD_MS + 1]);
+});
+
+test('the wait count holds only the pools watched for the whole reading, and names them', () => {
+    const read = (more) => localView.serverView('admin', [JSON.parse(line(T - 10 * SEC, more))], T);
+    const some = read({ queued: { main: 2, 'local-ping': 4 }, limits: { main: 10, 'local-ping': 1 }, watched: ['main'] });
+    assert.deepEqual([some.poolWaits, some.poolsWatched, some.poolsNotWatched], [2, ['main'], ['local-ping']], 'a pool made during the reading is not in the count');
+    const none = read({ queued: {}, limits: { main: 10, maintenance: 2 }, watched: ['main', 'maintenance'] });
+    assert.deepEqual([none.poolWaits, none.poolsWatched, none.poolsNotWatched], [0, ['main', 'maintenance'], []]);
+    const odd = read({ queued: { main: 1 }, limits: { main: 10, '<b>x</b>': 1, 'Main Pool': 3 }, watched: ['main', 'main', 7, '<i>'] });
+    assert.deepEqual([odd.poolWaits, odd.poolsWatched, odd.poolsNotWatched], [1, ['main'], []], 'only plain pool names, each once');
+    assert.equal(read({ queued: [1, 2] }).poolWaits, null, 'a list is not a set of counts');
+    assert.equal(read({ watched: [7] }).poolWaits, null, 'no pool name that can be shown: the count is not known');
 });
 
 test('a figure the reading does not hold stays null and never turns into 0', async () => {
@@ -272,7 +339,7 @@ test('an error with no usable code gives the fixed word, not the error text', as
     }
 });
 
-test('a database that never answers cannot hold the answer past the wait, and its connection is closed', async () => {
+test('a database that never answers cannot hold the answer past the wait, and its connection is closed', { timeout: 5000 }, async () => {
     for (const mode of ['hang', 'stall']) {
         const control = { mode, asked: 0, destroyed: 0, queries: [] };
         const started = Date.now();
@@ -298,7 +365,7 @@ test('a query that throws on a connection that was handed out later reads as not
     assert.equal(JSON.stringify(local).includes('10.1.2.3'), false);
 });
 
-test('a connection that cannot be closed still gives the answer, when the database answers and when it does not', async () => {
+test('a connection that cannot be closed still gives the answer, when the database answers and when it does not', { timeout: 5000 }, async () => {
     const gone = () => { throw new Error('already closed'); };
     const answers = { query: (sql, done) => setImmediate(() => done(null, [{ 1: 1 }])), destroy: gone };
     const silent = { query() {}, destroy: gone };
@@ -314,7 +381,7 @@ test('a connection that cannot be closed still gives the answer, when the databa
     }
 });
 
-test('a connection that arrives after the wait is over is closed and never turns the answer around', async () => {
+test('a connection that arrives after the wait is over is closed and never turns the answer around', { timeout: 5000 }, async () => {
     const control = { mode: 'ok', late: 160, asked: 0, destroyed: 0, queries: [] };
     const local = await view(folder('late-connection'), { pool: () => fakePool(control), waitMs: 60 }).build();
     assert.equal(local.database.answers, false);
@@ -323,7 +390,7 @@ test('a connection that arrives after the wait is over is closed and never turns
     assert.deepEqual(control.queries, [], 'and nothing is asked on it');
 });
 
-test('after a question that got no answer, the next one asks again and sees the database back', async () => {
+test('after a question that got no answer, the next one asks again and sees the database back', { timeout: 5000 }, async () => {
     const control = { mode: 'stall', asked: 0, destroyed: 0, queries: [] };
     let now = T;
     const local = view(folder('recovers'), { pool: () => fakePool(control), waitMs: 60, now: () => now });
@@ -353,6 +420,58 @@ test('requests that arrive together share one question', async () => {
     assert.deepEqual(all.map((a) => a.database.answers), [true, true, true]);
     await local.build();
     assert.equal(control.asked, 2, 'a later request asks again');
+});
+
+test('one database answer serves the requests of the next 3 seconds, timed on a clock that never jumps', async () => {
+    const control = { mode: 'ok', asked: 0, destroyed: 0, queries: [] };
+    let mono = 5000, now = T;
+    const local = view(folder('reuse'), { pool: () => fakePool(control), reuseMs: localView.REUSE_MS, mono: () => mono, now: () => now });
+    const first = await local.build();
+    assert.deepEqual([control.asked, first.database.answers, first.database.reuseMs], [1, true, 3000]);
+    control.mode = 'refuse';
+    mono += 2999;
+    now = T - 60 * MIN; // the PC clock was set back an hour: the reuse does not follow it
+    const second = await local.build();
+    assert.equal(control.asked, 1, 'the answer from under 3 s ago is used again');
+    assert.equal(second.database.checkedAt, first.database.checkedAt, 'with the time it was asked, so the page sees it is the same answer');
+    mono += 1;
+    const third = await local.build();
+    assert.deepEqual([control.asked, third.database.answers], [2, false], 'after 3 s the database is asked again');
+    mono -= 10;
+    await local.build();
+    assert.equal(control.asked, 3, 'a clock reading before the last answer never keeps an old answer');
+});
+
+test('the kind of fault: no answer at all, or an answer that is a MySQL error', { timeout: 5000 }, async () => {
+    const kinds = [];
+    for (const mode of ['ok', 'refuse', 'throw', 'hang', 'stall', 'denied']) {
+        const control = { mode, asked: 0, destroyed: 0, queries: [] };
+        const { database } = await view(null, { pool: () => fakePool(control), readWindow: () => ({}), waitMs: 60 }).build();
+        kinds.push([mode, database.reason, database.kind]);
+    }
+    const odd = await view(null, { pool: () => ({ getConnection: (cb) => setImmediate(() => cb(new Error('x'))) }), readWindow: () => ({}) }).build();
+    kinds.push(['no code', odd.database.reason, odd.database.kind]);
+    assert.deepEqual(kinds, [
+        ['ok', null, null], ['refuse', 'ECONNREFUSED', 'unreachable'], ['throw', 'EPOOLBROKE', 'unreachable'], ['hang', 'no-answer-in-time', 'unreachable'],
+        ['stall', 'no-answer-in-time', 'unreachable'], ['denied', 'ER_ACCESS_DENIED_ERROR', 'error'], ['no code', 'error', 'unreachable']
+    ]);
+});
+
+test('an answer that comes after the wait is over changes nothing, not even the clock it reads', { timeout: 5000 }, async () => {
+    for (const late of [null, Object.assign(new Error('late at 10.1.2.3'), { code: 'ER_LOCK_WAIT_TIMEOUT' })]) {
+        let reads = 0;
+        const connection = { query: (sql, done) => setTimeout(() => done(late, late ? undefined : [{ 1: 1 }]), 150), destroy() {} };
+        const local = view(null, {
+            pool: () => ({ getConnection: (cb) => setImmediate(() => cb(null, connection)) }),
+            readWindow: () => ({}), waitMs: 60, now: () => { reads += 1; return T; }
+        });
+        const built = await local.build();
+        assert.deepEqual([built.database.answers, built.database.reason], [false, 'no-answer-in-time']);
+        const before = reads;
+        await pause(250);
+        assert.equal(reads, before, `${late ? 'a late error' : 'a late answer'} was not taken in`);
+        assert.equal(local._state.answeredAt, null);
+    }
 });
 
 test('the last time the database answered comes from memory: the newest passed check, never a failed one', async () => {
@@ -447,13 +566,14 @@ test('a signed-in admin gets the readings, the list and the empty slot while the
     const now = Date.now();
     writeDay(ROUTE_DIR, 'admin', now, [line(now - 20 * SEC)]);
     const cookie = await signIn('admin');
-    for (const [mode, reason] of [['refuse', 'ECONNREFUSED'], ['throw', 'EPOOLBROKE'], ['no-module', 'ENOTFOUND'], ['denied', 'ER_ACCESS_DENIED_ERROR']]) {
+    for (const [mode, reason, kind] of [['refuse', 'ECONNREFUSED', 'unreachable'], ['throw', 'EPOOLBROKE', 'unreachable'], ['no-module', 'ENOTFOUND', 'unreachable'], ['denied', 'ER_ACCESS_DENIED_ERROR', 'error']]) {
         fake.mode = mode;
+        forget();
         const answer = await ask('GET', LOCAL, { cookie });
         assert.equal(answer.status, 200, mode);
         assert.equal(answer.json.success, true);
         const local = answer.json.local;
-        assert.deepEqual([local.database.answers, local.database.reason], [false, reason], mode);
+        assert.deepEqual([local.database.answers, local.database.reason, local.database.kind, local.database.reuseMs], [false, reason, kind, localView.REUSE_MS], mode);
         assert.equal(local.live.servers[0].state, 'read', mode);
         assert.equal(local.live.servers[0].cpu, 12);
         assert.ok(local.live.servers[0].ageMs >= 20 * SEC && local.live.servers[0].ageMs < 80 * SEC, `age ${local.live.servers[0].ageMs}`);
@@ -466,10 +586,11 @@ test('a signed-in admin gets the readings, the list and the empty slot while the
         'the question has a pool of its own that never queues and whose connect ends before the wait');
 });
 
-test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', async () => {
+test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', { timeout: 10000 }, async () => {
     const cookie = await signIn('admin');
     for (const mode of ['hang', 'stall']) {
         fake.mode = mode;
+        forget();
         const started = Date.now();
         const answer = await ask('GET', LOCAL, { cookie });
         const took = Date.now() - started;
@@ -478,6 +599,9 @@ test('a database that hangs cannot hold the route past its short wait, and the r
         assert.ok(took >= localView.PING_WAIT_MS - 100 && took < localView.PING_WAIT_MS + 1500, `${mode}: answered after ${took} ms`);
     }
     fake.mode = 'ok';
+    const reused = await ask('GET', LOCAL, { cookie });
+    assert.equal(reused.json.local.database.answers, false, 'within 3 s the last answer is used again');
+    forget();
     const back = await ask('GET', LOCAL, { cookie });
     assert.equal(back.json.local.database.answers, true, 'the next request after the hang sees the database back');
 });
@@ -493,8 +617,9 @@ test('nothing in the request changes what is read', async () => {
     assert.equal(readingCalls.length, 2);
     for (const args of readingCalls) {
         assert.equal(args.length, 2, 'only a start and an end time are handed to the readings, never a folder or a name');
-        assert.equal(args[1] - args[0], 30 * MIN);
-        assert.ok(Math.abs(args[1] - Date.now()) < 5000, 'the window ends now');
+        // the past 30 minutes, and the next day too, so readings dated after a clock that was set back are found
+        assert.equal(args[1] - args[0], 30 * MIN + localView.AHEAD_LOOK_MS);
+        assert.ok(Math.abs(args[1] - localView.AHEAD_LOOK_MS - Date.now()) < 5000, 'the window is around now');
     }
     assert.equal((await ask('GET', `${LOCAL}/..%2F..%2Fsecret`, { cookie })).status, 404);
 });
