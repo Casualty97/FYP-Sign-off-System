@@ -258,7 +258,7 @@ From the code (`database/rotate-encryption-key.js`, npm script `db:rotate-key`):
 - Without options it is a dry run: it counts and writes nothing.
 - `--apply --database <name>` does the work. The name must be the database the tool connects to.
 - For the real database `dp_kiosk_db` it also needs `--real --backup <file or folder>`. The backup must exist, must
-  not be empty and must be less than 24 hours old. The tool accepts a file made by `export-data.cmd`, a mysqldump
+  not be empty and must not be more than 24 hours old. The tool accepts a file made by `export-data.cmd`, a mysqldump
   file, or an update backup folder from `data\backups`. The tool makes no backup itself, and it only checks that the
   backup is there and recent, not what is inside it.
 - It refuses to run while anything answers on port 3000 or 3003, or on the `PORT` and `KIOSK_PORT` of the settings
@@ -323,14 +323,15 @@ The commands below are for a development copy. On an installed kiosk, replace `n
 6. Run the dry run of step 3 again. `Key now: fingerprint` must show the new fingerprint. Every value must be
    "open with the key now" and "open with neither" must be 0.
 7. Start the kiosk. The start must not print "ENCRYPTION_KEY is not set in backend/.env" and must not print the
-   "A key rotation did not finish" message. About 15 seconds after the start, and then every 10 minutes, the kiosk
-   tries the key on the 20 newest stored emails (`backend/core/keyCheck.js`). It must not print a line that starts
-   with "None of the" or that says some of the newest stored visitor emails do not open. The database card on the
-   System Health page shows the same check.
+   "A key rotation did not finish" message. About 15 seconds after the start, each server tries the key once on the
+   20 newest stored emails (`backend/core/keyCheck.js`). It must not print a line that starts with "None of the" or
+   that says some of the newest stored visitor emails do not open. The terminal check does not run again after
+   that. The database card on the System Health page shows the same check, and it takes a new sample at most every
+   10 minutes. Open that page and check that the database card shows no line about the key or the stored emails.
 8. Run `npm run doctor`. Its settings line must say `ENCRYPTION_KEY set`.
 
 - Pass: step 6 shows the new fingerprint with 0 values that open with neither key, and step 7 shows no key warning
-  for at least 10 minutes.
+  in the terminal during the first minute after the start and none on the database card.
 - Fail: a line that starts with `Stopped:` and comes back when the same command is run again, or a key warning in
   step 7.
 - Undo while it is not finished: run the same command again. Never delete `pending.key` and never edit
@@ -481,7 +482,7 @@ that is connected to the VM first, so nobody signs off while you count.
    ```powershell
    $cnf = Join-Path $env:TEMP ('drill-' + [guid]::NewGuid().ToString('N') + '.cnf')
    $pw  = [IO.File]::ReadAllText((Join-Path $root 'mysql-data\kiosk-root-password.txt')).Trim()
-   [IO.File]::WriteAllText($cnf, "[client]`r`nuser=root`r`npassword=`"$pw`"`r`nhost=localhost`r`nport=$port`r`n", [Text.Encoding]::ASCII)
+   [IO.File]::WriteAllText($cnf, "[client]`r`nuser=root`r`npassword=`"$pw`"`r`nhost=127.0.0.1`r`nport=$port`r`n", [Text.Encoding]::ASCII)
    Remove-Variable pw
    ```
 
@@ -853,9 +854,11 @@ What you should see:
 - Fail: a put back that leaves the kiosk stopped, or counts that differ.
 - Undo: the snapshot from after part A.
 
-Every update also leaves a record that Maintenance and Diagnostics shows as a warning that is already over. See the
-end of [Update, in order](features/command-line-install.md#update-in-order). After step 3, look for that warning
-and write down what it says.
+A put back also leaves a record that Maintenance and Diagnostics shows as a warning that is already over. An update
+that is kept leaves no such record. The installer document says that the warning is only filed while Anomaly
+detection and its Services down or slow detector are on. See the end of
+[Update, in order](features/command-line-install.md#update-in-order). After step 3, look for that warning and write
+down what it says, or that it is not there and whether Anomaly detection was on.
 
 ### Part D: a power cut half way through an update
 
@@ -1165,7 +1168,8 @@ What should show: the tablet stops reporting. "System Health" shows it as Offlin
 after the quiet minutes of the sensitivity (default 10). A tablet without a name never opens an incident. If every
 named tablet is quiet and there are at least 2 of them, one critical incident "All N named tablets offline" opens
 instead. A quiet tablet sends no fault email, because only three kinds of fault do: the kiosk server down, a
-visitor path step failing at Very high, and the database not answering (`backend/features/aiops/faultMail.js`).
+visitor path step that is down, and the database not answering (`backend/features/aiops/faultMail.js`). A visitor
+path step that is down is a critical incident at every sensitivity, and the kiosk calls that severity "Very high".
 
 Undo: open the kiosk page on the tablet again. It reports within 60 seconds.
 
@@ -1365,8 +1369,9 @@ Three gaps were found while reading the code. They are listed again under
   CPU busy, so the real kiosk can open a real incident about a busy PC. That incident would be true for the PC and
   false for the centre.
 - A warning about a busy CPU sends no email (`backend/features/aiops/faultMail.js`). But if the load makes the real
-  kiosk server stop answering for 2 health checks, makes a visitor path step fail at Very high, or makes the
-  database stop answering, and "Email every admin about faults" is on, every admin gets a real fault email.
+  kiosk server stop answering for 2 health checks, makes a visitor path step go down (a critical incident at every
+  sensitivity), or makes the database stop answering, and "Email every admin about faults" is on, every admin gets
+  a real fault email.
 - Real visitors would get a slow kiosk while the test runs.
 - The lab only accepts MySQL on port 3306. On a PC where the real kiosk uses a MySQL on that port, the test
   database would sit in the same MySQL as the real one, apart only by its name.
