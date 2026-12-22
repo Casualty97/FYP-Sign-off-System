@@ -20,6 +20,12 @@ const maintenanceLocal = (() => {
     const NOT_NOTHING = 'This does not mean that nothing was saved.';
     const STEP_WORD = { ok: 'passed', down: 'failed', warn: 'needs a look', skipped: 'not checked' };
     const SEEN_BY = { path: 'the visitor path check', health: 'a System Health check', ping: 'this page\'s own check' };
+    // the servers a saved copy holds readings of, and what the evidence store writes for each (readingsState)
+    const SERVER_KEYS = ['admin', 'kiosk'];
+    const SERVER_NAME = { admin: 'the admin server', kiosk: 'the kiosk server' };
+    const READ_STATES = ['read', 'none', 'unreadable'];
+    // a time more than this after the clock of the server PC is taken as a moved clock, as the server does for its readings
+    const AHEAD_MS = 60 * 1000;
     // the database pools of the admin server, in the words of the page
     const POOL_WORDS = { main: 'main', maintenance: 'maintenance', outlook: 'disk forecast', 'twin-feed': 'live twin',
         'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check' };
@@ -257,6 +263,8 @@ const maintenanceLocal = (() => {
             state: item.state === 'final' || item.state === 'partial' ? item.state : 'unknown',
             capturedAt: toMs(item.capturedAt), finalisedAt: toMs(item.finalisedAt), rulesVersion: word(item.rulesVersion),
             readings: item.readingsAvailable === true ? true : item.readingsAvailable === false ? false : null,
+            // per server: 'read' (lines saved), 'none' (no lines) or 'unreadable' (its file could not be read then); null when not known
+            servers: Object.fromEntries(SERVER_KEYS.map((key) => [key, isObj(item.readingsState) && READ_STATES.includes(item.readingsState[key]) ? item.readingsState[key] : null])),
             // true: the copy grew too large, so its reading lines were not kept (its diagnosis was still made from them)
             leftOut: item.linesLeftOut === true ? true : item.linesLeftOut === false ? false : null,
             complete: item.complete === true ? true : item.complete === false ? false : null,
@@ -270,9 +278,17 @@ const maintenanceLocal = (() => {
         return { state: empty ? 'empty' : 'list', total, shown, more, unreadable, evicted, rulesNow: word(preserved.rulesNow) };
     }
 
+    // which servers' readings a copy holds. "server readings" alone would read as both servers
+    function readWords(servers) {
+        const named = (state) => SERVER_KEYS.filter((key) => servers[key] === state).map((key) => SERVER_NAME[key]);
+        const got = named('read'), none = named('none'), unknown = named(null);
+        if (!got.length) return 'server readings saved with it, but not known of which server';
+        return 'readings of ' + and(got) + ' saved with it' + (none.length ? ', none of ' + and(none) : '') + (unknown.length ? ', not known for ' + and(unknown) : '');
+    }
+
     // One saved copy as words. What kind of copy it is, whether its diagnosis is complete and whether readings were saved
     // stand right in front of the causes, so a partial or incomplete copy never reads as a clean result
-    function copyItem(c, when, rulesNow) {
+    function copyItem(c, when, rulesNow, now) {
         const what = [c.kind, c.subject].filter(Boolean).join(', ');
         const head = (c.id ? 'Incident ' + c.id : 'An incident') + (what ? ': ' + what : '') + (c.detector ? ' (found by ' + c.detector + ')' : '');
         const at = (ms) => (ms === null ? 'at a time that is not known' : when(ms));
@@ -281,17 +297,26 @@ const maintenanceLocal = (() => {
         const kind = [c.state === 'final' ? 'Final copy' : c.state === 'partial' ? 'Partial copy (not the final one, so parts can be missing)' : 'A copy of a kind this page does not know',
             c.complete === true ? 'diagnosis complete' : c.complete === false ? 'diagnosis incomplete' : 'not known whether the diagnosis is complete',
             c.readings === true && c.leftOut === true ? 'judged from server readings that were not kept with it, because the copy was too large'
-                : c.readings === true ? 'server readings saved with it' : c.readings === false ? 'no server readings saved with it' : 'not known whether server readings were saved with it'].join(', ') + '.';
+                : c.readings === true ? readWords(c.servers) : c.readings === false ? 'no server readings saved with it' : 'not known whether server readings were saved with it'].join(', ') + '.';
         const causes = c.causes === null ? 'Its causes could not be read.' : !c.causes.length ? 'It names no cause.'
             : 'Causes: ' + c.causes.map((x) => (x.key || 'a cause with no name') + ': ' + (x.verdict || 'no verdict')).join('; ') + '.';
-        const sound = c.state === 'final' && c.complete === true && c.readings === true;
-        const extra = [sound ? '' : 'A cause that this copy does not show as seen is not ruled out.',
+        // the same words as the incident file: a server whose readings could not be read may have held lines this copy lacks
+        const failed = SERVER_KEYS.filter((key) => c.servers[key] === 'unreadable');
+        const lost = failed.length ? 'The readings of ' + and(failed.map((key) => SERVER_NAME[key])) + ' could not be read when the copy was made, so readings that this copy does not hold may still have been on disk.' : '';
+        // a server whose state is not known is not taken as fine either
+        const sound = c.state === 'final' && c.complete === true && c.readings === true && SERVER_KEYS.every((key) => c.servers[key] === 'read' || c.servers[key] === 'none');
+        // a copy dated after the clock of the server PC stands at the top of the list, above copies that are really newer
+        const latest = Math.max(...[c.openedAt, c.capturedAt, c.finalisedAt].filter((ms) => ms !== null));
+        // with no time that can be read, latest is -Infinity and never later
+        const later = now === null || now === undefined || latest <= now + AHEAD_MS ? '' : 'This copy is ' + ahead(latest - now);
+        const extra = [lost, sound ? '' : 'A cause that this copy does not show as seen is not ruled out.', later,
             c.leftOut === null ? 'Whether its reading lines were kept is not known.' : '',
             !c.rulesVersion ? 'Its rules version is not known.' : rulesNow && c.rulesVersion !== rulesNow ? 'Judged by rules version ' + c.rulesVersion + ', not version ' + rulesNow + ' that is in use now.' : 'Rules version ' + c.rulesVersion + '.'].filter(Boolean);
         return { head, lines: [times, [kind, causes].concat(extra).join(' ')] };
     }
 
-    function savedPart(preserved, when) {
+    // now: the time of the server PC when it made the answer, null when that cannot be read
+    function savedPart(preserved, when, now) {
         const got = saved(preserved), part = { key: 'saved', head: 'Saved evidence', lines: [], items: [], soft: [] };
         if (got.state === 'slot') { part.lines.push('No saved evidence can be shown yet.'); part.soft.push(NOT_NOTHING); return part; }
         if (got.state === 'unreadable') { part.lines.push('The folder of saved evidence could not be read.'); part.soft.push(NOT_NOTHING); return part; }
@@ -313,9 +338,10 @@ const maintenanceLocal = (() => {
         else if (got.evicted.removed > 0) part.soft.push((got.evicted.complete ? '' : 'At least ') + many(got.evicted.removed, 'older copy was', 'older copies were') + ' removed to stay within the storage limits.' +
             (got.evicted.complete ? '' : ' The list of removed copies is not complete.'));
         else if (!got.evicted.complete) part.soft.push('The list of removed copies is not complete, so older copies may have been removed to stay within the storage limits.');
-        else if (got.state === 'empty') part.soft.push('None were removed to stay within the storage limits.');
+        // the store reads a missing list of removed copies as complete, so "none were removed" would say more than is known
+        else if (got.state === 'empty') part.soft.push('No copy is recorded as removed to stay within the storage limits.');
         if (got.state === 'empty') part.soft.push('An empty folder does not show that no fault happened.');
-        part.items = got.shown.map((c) => copyItem(c, when, got.rulesNow));
+        part.items = got.shown.map((c) => copyItem(c, when, got.rulesNow, now));
         return part;
     }
 
@@ -362,7 +388,7 @@ const maintenanceLocal = (() => {
             parts: [
                 { key: 'now', head: 'What the servers show now', lines: (servers.length ? servers.map((s) => serverLine(s, live, passed)) : ['The server readings could not be read.'])
                     .concat([pathLine(live.path, since), kioskLine(live.kiosk, since)]).map(mark) },
-                savedPart(isObj(local) ? local.preserved : undefined, when),
+                savedPart(isObj(local) ? local.preserved : undefined, when, at),
                 { key: 'unread', head: w.unread, list: names.length ? names : [w.none] }
             ],
             changes

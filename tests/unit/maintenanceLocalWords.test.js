@@ -514,7 +514,7 @@ test('a length of time is rounded down and an unknown one stays unknown', () => 
 // ---- saved evidence ----
 
 const copy = (more) => Object.assign({ incidentId: 41, detector: 'services', kind: 'down', subject: 'kiosk', openedAt: before(20 * MIN), episodeStart: before(25 * MIN),
-    state: 'final', capturedAt: before(15 * MIN), finalisedAt: before(10 * MIN), rulesVersion: 4, readingsAvailable: true, linesLeftOut: false, complete: true,
+    state: 'final', capturedAt: before(15 * MIN), finalisedAt: before(10 * MIN), rulesVersion: 4, readingsAvailable: true, readingsState: { admin: 'read', kiosk: 'read' }, linesLeftOut: false, complete: true,
     causes: [{ key: 'database', verdict: 'seen' }, { key: 'disk', verdict: 'not seen' }] }, more);
 const folder = (more) => Object.assign({ readable: true, total: 0, shown: [], more: 0, unreadable: 0, evicted: { removed: 0, complete: true }, rulesNow: 4 }, more);
 const savedPart = (preserved, opts) => part(down({ preserved }), 'saved', opts);
@@ -541,7 +541,7 @@ test('the one reader of the saved evidence tells an empty slot, a folder that co
     // an entry that is itself a list is not a copy
     assert.equal(ml.saved(folder({ total: 2, shown: [[], copy()] })).shown.length, 1);
     assert.deepEqual(full.shown[0], { id: '41', detector: 'services', kind: 'down', subject: 'kiosk', openedAt: Date.parse(before(20 * MIN)), episodeStart: Date.parse(before(25 * MIN)), state: 'final',
-        capturedAt: Date.parse(before(15 * MIN)), finalisedAt: Date.parse(before(10 * MIN)), rulesVersion: '4', readings: true, leftOut: false, complete: true,
+        capturedAt: Date.parse(before(15 * MIN)), finalisedAt: Date.parse(before(10 * MIN)), rulesVersion: '4', readings: true, servers: { admin: 'read', kiosk: 'read' }, leftOut: false, complete: true,
         causes: [{ key: 'database', verdict: 'seen' }, { key: 'disk', verdict: 'not seen' }] });
 });
 
@@ -567,13 +567,13 @@ test('saved evidence that cannot be shown or read never reads as nothing saved',
         { key: 'saved', head: 'Saved evidence', lines: ['The folder of saved evidence could not be read.'], items: [], soft: [NOT_NOTHING] });
     assert.deepEqual(savedPart(folder({ total: null })), { key: 'saved', head: 'Saved evidence', lines: ['The list of saved evidence could not be shown.'], items: [], soft: [NOT_NOTHING] });
     for (const preserved of [null, { readable: false }, folder({ total: null }), folder({ shown: null })]) {
-        assert.doesNotMatch(JSON.stringify(savedPart(preserved)), /No copy is saved|None were removed|holds/);
+        assert.doesNotMatch(JSON.stringify(savedPart(preserved)), /No copy is saved|No copy is recorded as removed|holds/);
     }
 });
 
 test('an empty folder says that no copy is saved now, and never that nothing was ever saved when copies were removed', () => {
     assert.deepEqual(savedPart(folder()), { key: 'saved', head: 'Saved evidence', lines: ['No copy is saved in the evidence folder now.'], items: [],
-        soft: ['None were removed to stay within the storage limits.', EMPTY_FOLDER] });
+        soft: ['No copy is recorded as removed to stay within the storage limits.', EMPTY_FOLDER] });
     assert.deepEqual(savedPart(folder({ evicted: { removed: 3, complete: true } })).soft, ['3 older copies were removed to stay within the storage limits.', EMPTY_FOLDER]);
     assert.deepEqual(savedPart(folder({ evicted: { removed: 1, complete: false } })).soft,
         ['At least 1 older copy was removed to stay within the storage limits. The list of removed copies is not complete.', EMPTY_FOLDER]);
@@ -582,10 +582,10 @@ test('an empty folder says that no copy is saved now, and never that nothing was
         ['The list of removed copies is not complete, so older copies may have been removed to stay within the storage limits.', EMPTY_FOLDER]);
     for (const evicted of [null, undefined, { count: 3, complete: true }]) assert.deepEqual(savedPart(folder({ evicted })).soft, [NOT_KNOWN, EMPTY_FOLDER]);
     for (const evicted of [{ removed: 3, complete: true }, { removed: 0, complete: false }, { removed: 0 }, null]) {
-        assert.doesNotMatch(savedPart(folder({ evicted })).soft.join(' '), /None were removed/);
+        assert.doesNotMatch(savedPart(folder({ evicted })).soft.join(' '), /No copy is recorded as removed/);
     }
     assert.deepEqual(savedPart(folder({ more: null, unreadable: undefined })).soft, ['How many of the newest copies could not be read is not known.', 'How many older copies were left out of this list is not known.',
-        'None were removed to stay within the storage limits.', EMPTY_FOLDER]);
+        'No copy is recorded as removed to stay within the storage limits.', EMPTY_FOLDER]);
 });
 
 test('the count line names the copies that could not be read and the older ones that were not read', () => {
@@ -598,7 +598,7 @@ test('the count line names the copies that could not be read and the older ones 
     // copies are counted but none came with the list, and nothing else says why: that is never an empty folder
     assert.deepEqual(line({ total: 3 }), ['The evidence folder holds 3 saved copies. None of them can be shown here.']);
     assert.equal(ml.saved(folder({ total: 3 })).state, 'list');
-    assert.doesNotMatch(JSON.stringify(savedPart(folder({ total: 3 }))), /No copy is saved|None were removed|An empty folder/);
+    assert.doesNotMatch(JSON.stringify(savedPart(folder({ total: 3 }))), /No copy is saved|No copy is recorded as removed|An empty folder/);
     // a total that does not fit what came with it is not repeated
     assert.deepEqual(line({ total: 0, shown: [copy()] }), ['The number of saved copies could not be worked out.']);
     assert.deepEqual(line({ total: 1, shown: [copy(), copy()] }), ['The number of saved copies could not be worked out.']);
@@ -613,7 +613,7 @@ test('a saved copy shows what kind of copy it is right in front of its causes, s
     const item = (more, rulesNow = 4, opts) => savedPart(folder({ total: 1, shown: [copy(more)], rulesNow }), opts).items[0];
     assert.deepEqual(item(), { head: 'Incident 41: down, kiosk (found by services)', lines: [
         'Opened on 2026-12-05 05:40 UTC. This episode started on 2026-12-05 05:35 UTC. Saved on 2026-12-05 05:45 UTC, finished on 2026-12-05 05:50 UTC.',
-        'Final copy, diagnosis complete, server readings saved with it. Causes: database: seen; disk: not seen. Rules version 4.'
+        'Final copy, diagnosis complete, readings of the admin server and the kiosk server saved with it. Causes: database: seen; disk: not seen. Rules version 4.'
     ] });
     const partial = item({ state: 'partial', complete: false, readingsAvailable: false, finalisedAt: null, linesLeftOut: true, rulesVersion: 3,
         causes: [{ key: 'database', verdict: 'not seen in the readings kept' }, { key: 'disk', verdict: 'not known' }] });
@@ -627,7 +627,7 @@ test('a saved copy shows what kind of copy it is right in front of its causes, s
     for (const less of [{ state: 'partial' }, { complete: false }, { readingsAvailable: false }, { state: 'draft' }, { state: undefined }, { complete: undefined }, { readingsAvailable: undefined }]) {
         assert.match(item(less).lines[1], WARN, JSON.stringify(less));
     }
-    assert.match(item({ state: 'draft' }).lines[1], /^A copy of a kind this page does not know, diagnosis complete, server readings saved with it\./);
+    assert.match(item({ state: 'draft' }).lines[1], /^A copy of a kind this page does not know, diagnosis complete, readings of the admin server and the kiosk server saved with it\./);
     assert.match(item({ complete: undefined, readingsAvailable: 'yes' }).lines[1], /^Final copy, not known whether the diagnosis is complete, not known whether server readings were saved with it\./);
     // linesLeftOut true: the copy was too large, so its lines were not kept, but its diagnosis was made from them
     assert.equal(item({ linesLeftOut: true }).lines[1], 'Final copy, diagnosis complete, judged from server readings that were not kept with it, because the copy was too large. ' +
@@ -658,6 +658,57 @@ test('a saved copy shows what kind of copy it is right in front of its causes, s
     assert.equal(item({ episodeStart: before(20 * MIN), finalisedAt: null }).lines[0], 'Opened on 2026-12-05 05:40 UTC. Saved on 2026-12-05 05:45 UTC.');
     // the page gives its own clock words
     assert.equal(item({ finalisedAt: null, episodeStart: null }, 4, { when: (ms) => 'at T' + (Date.parse(AT) - ms) / MIN }).lines[0], 'Opened at T20. Saved at T15.');
+});
+
+test('a saved copy names the servers whose readings it holds, and warns as the incident file does when one could not be read', () => {
+    const item = (states, more) => savedPart(folder({ total: 1, shown: [copy(Object.assign({ readingsState: states }, more))] })).items[0].lines[1];
+    const WARN = / A cause that this copy does not show as seen is not ruled out\./;
+    const LOST = (who) => 'The readings of ' + who + ' could not be read when the copy was made, so readings that this copy does not hold may still have been on disk.';
+    // a server with no lines is named as such, and that alone does not make the copy less than whole
+    const one = item({ admin: 'read', kiosk: 'none' });
+    assert.match(one, /^Final copy, diagnosis complete, readings of the admin server saved with it, none of the kiosk server\. Causes:/);
+    assert.doesNotMatch(one, WARN);
+    // a server whose file could not be read: never "server readings saved with it" as if both were there
+    const kiosk = item({ admin: 'read', kiosk: 'unreadable' });
+    assert.match(kiosk, /^Final copy, diagnosis complete, readings of the admin server saved with it\. Causes:/);
+    assert.ok(kiosk.includes(' ' + LOST('the kiosk server') + ' '), kiosk);
+    assert.match(kiosk, WARN);
+    assert.doesNotMatch(kiosk, /admin server could not be read|kiosk server saved/);
+    assert.ok(item({ admin: 'unreadable', kiosk: 'read' }).includes(LOST('the admin server')));
+    // both unreadable, with no lines saved: no readings, both named, and the warning
+    const none = item({ admin: 'unreadable', kiosk: 'unreadable' }, { readingsAvailable: false });
+    assert.match(none, /no server readings saved with it\. /);
+    assert.ok(none.includes(LOST('the admin server and the kiosk server')), none);
+    assert.match(none, WARN);
+    // a state the page does not know is not known, never "read" or "none", and it brings the warning
+    for (const odd of [undefined, null, 'yes', [], { admin: 'read' }, { admin: 'read', kiosk: 'ok' }, { admin: 'read', kiosk: true }]) {
+        const said = item(odd);
+        assert.match(said, WARN, JSON.stringify(odd));
+        assert.doesNotMatch(said, /readings of the admin server and the kiosk server saved|could not be read when the copy/, JSON.stringify(odd));
+    }
+    assert.match(item({ admin: 'read', kiosk: 'ok' }), /readings of the admin server saved with it, not known for the kiosk server\. /);
+    assert.match(item(undefined), /server readings saved with it, but not known of which server\. /);
+    assert.deepEqual(ml.saved(folder({ total: 1, shown: [copy({ readingsState: 'read' })] })).shown[0].servers, { admin: null, kiosk: null });
+    assert.deepEqual(ml.saved(folder({ total: 1, shown: [copy({ readingsState: { admin: 'none', kiosk: 'READ' } })] })).shown[0].servers, { admin: 'none', kiosk: null });
+});
+
+test('a saved copy dated after the clock of the server PC says so, because the list puts it above copies that are really newer', () => {
+    const after = (ms) => new Date(Date.parse(AT) + ms).toISOString();
+    const item = (more, at = AT) => part(Object.assign(down({ preserved: folder({ total: 1, shown: [copy(more)] }) }), { at }), 'saved').items[0].lines[1];
+    const LATER = / This copy is dated .+ after the clock of the server PC, so the PC clock seems to have moved\./;
+    assert.doesNotMatch(item(), LATER);
+    assert.match(item({ openedAt: '2099-01-01T00:00:00.000Z', capturedAt: '2099-01-01T00:05:00.000Z', finalisedAt: null }), LATER);
+    // each of its times counts: opened, saved and finished
+    for (const field of ['openedAt', 'capturedAt', 'finalisedAt']) assert.match(item({ [field]: after(2 * 60 * MIN) }), / This copy is dated 2 h after the clock of the server PC, so the PC clock seems to have moved\. /, field);
+    // up to a minute after the clock is the same rule as the server's readings: not a moved clock
+    assert.doesNotMatch(item({ capturedAt: after(MIN) }), LATER);
+    assert.match(item({ capturedAt: after(MIN + 1000) }), LATER);
+    // no clock of the server PC that can be read: nothing is compared
+    for (const at of [null, 'x', '']) assert.doesNotMatch(item({ capturedAt: after(60 * MIN) }, at), LATER, String(at));
+    // a copy whose times cannot be read is not called later
+    assert.doesNotMatch(item({ openedAt: 'x', capturedAt: null, finalisedAt: null }), LATER);
+    // the note does not take the place of the warning: a final, complete copy dated later has no warning of its own
+    assert.doesNotMatch(item({ capturedAt: after(60 * MIN) }), / A cause that this copy does not show as seen/);
 });
 
 // ---- what goes into the page ----
