@@ -1,5 +1,6 @@
-// Which files may never be in the repo (.github/scripts/never-commit.js).
-'use strict';
+// Owner: Role 3, Jun Kai.
+// Unit tests for the list of files that never go into the repo (.github/scripts/never-commit.js). Run: npm run test:unit
+// <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const NEVER = require('../../.github/scripts/never-commit');
@@ -26,3 +27,4 @@ test('placeholders, the example settings and normal code are allowed', () => {
     for (const file of ['uploads/photos/.gitkeep', 'uploads/processed/.gitkeep', 'backend/.env.example', 'backend/config/defaults/ai-settings.json',
         'backend/core/uploadsGate.js', 'docs/features/backlog.md', 'tests/unit/photoFiles.test.js']) assert.equal(kind(file), undefined, file);
 });
+// <Jun Kai end>

@@ -371,7 +371,9 @@ check('sign-in: every admin route in backend/features/admin/routes.js and pledge
 
 // ---------------------------------------------------------------- 13. files of one PC
 // The pull request check only sees the files of that pull request, so a file that is already tracked needs this one.
+// A copy without a .git folder (the GitHub zip) tracks nothing; CI always has one, so there it counts as a fault
 check('repo: git tracks no visitor photo, runtime setting, certificate, .env or log', () => {
+  if (!process.env.CI && !fs.existsSync(path.join(ROOT, '.git'))) return [];
   const r = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
   const files = r.status === 0 ? r.stdout.split('\0').filter(Boolean) : [];
   if (!files.includes('tests/contracts/run.js')) return [`git ls-files gave no usable list, so this could not be checked: ${(r.error ? r.error.message : r.stderr || 'this file is not in the list').trim()}`];
