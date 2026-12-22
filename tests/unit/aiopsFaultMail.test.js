@@ -167,7 +167,7 @@ test('fixed: sent once it stayed fixed for 10 minutes; back inside the 10 minute
     await s.mail.sweep();
     await s.mail.sweep();
     assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)', 'Fixed: Kiosk server down (2 checks in a row)']);
-    assert.match(s.world.sent[1].text, /It fixed itself/);
+    assert.match(s.world.sent[1].text, /No fix was run from this incident since it came back\. The app does not know whether somebody did something on the PC\./);
 });
 
 test('no admin with an email: one warning in the terminal, kept waiting, sent once an address is added', async () => {
@@ -236,7 +236,7 @@ test('who fixed it: an approved fix names the admin and the fix; a test or dry r
     await s.resolve(id);
     s.later(10);
     await s.mail.sweep();
-    assert.match(s.world.sent[1].text, /admin1 approved the fix "Start the kiosk server", and it worked/);
+    assert.match(s.world.sent[1].text, /admin1 approved the fix "Start the kiosk server"\. The start went through, but no clear result of the checks after it is recorded/);
 
     const t = setup({ emails: ['a@example.com'] });
     await primed(t);
@@ -260,7 +260,7 @@ test('who fixed it: an approved fix names the admin and the fix; a test or dry r
     await u.resolve(auto);
     u.later(10);
     await u.mail.sweep();
-    assert.match(u.world.sent[1].text, /The app fixed it by itself: the automatic fix "Start the kiosk server" ran and worked/);
+    assert.match(u.world.sent[1].text, /the app ran the fix "Start the kiosk server" by itself\. The start went through, but no clear result of the checks after it is recorded/);
 });
 
 test('held while mail is not set up: tried again at the next check and marked sent late; a fixed fault is not mailed late', async () => {
