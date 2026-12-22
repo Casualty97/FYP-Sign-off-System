@@ -54,6 +54,7 @@ for (const [name, changes, says] of [
     ['a new router file mounted in one line', { [NEW]: () => NEW_ROUTER, 'backend/kioskServer.js': append(`app.use('/api/admin/new-one', ${load('./features/newOne/routes')});`) }, /newOne\/routes\.js:2 GET \/api\/admin\/new-one\/list answers without a sign-in/],
     ['a new router file under another router', { [NEW]: () => NEW_ROUTER, [ADMIN]: append(`router.use('/new-one', auth.requireAuth, ${load('../newOne/routes')});`) }, /newOne\/routes\.js: it makes a router, but neither server mounts it/],
     ['a mount this check cannot read', { [SERVER]: append("app.use('/api/admin/new-one', (req, res) => res.json({}));") }, /server\.js:\d+ app\.use\('\/api\/admin\/new-one'.* cannot be read by this check/],
+    ['a mount of a file that is not a router', { [NEW]: () => 'module.exports = (req, res) => res.json({});', [SERVER]: append(MOUNT_NEW) }, /server\.js:\d+ app\.use\('\/api\/admin\/new-one', newRoutes\) cannot be read by this check/],
     ['a list of addresses', { [SERVER]: append("app.use(['/api/admin/a', '/api/b'], healthRoutes);") }, /app\.use with a list of addresses cannot be read/],
     ['a handler hidden in router.use', { [ADMIN]: append("router.use('/open', (req, res) => res.json({}));") }, /router\.use\('\/open', \.\.\.\) can answer without a sign-in/],
     ['a route on the server itself', { [SERVER]: append("app.get('/api/admin/open', (req, res) => res.json({}));") }, /server\.js:\d+ GET \/api\/admin\/open answers without a sign-in/],

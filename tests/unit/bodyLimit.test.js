@@ -96,6 +96,7 @@ test('the limit counts what arrives, not what the sender claims: no length, pack
     assert.equal((await send('/api/admin/login', zlib.gzipSync(jsonOf(1000)), { headers })).status, 200);
     const form = { 'Content-Type': 'application/x-www-form-urlencoded' };
     assert.equal((await send('/api/admin/login', `a=${'A'.repeat(1000)}`, { headers: form })).answer.body.startsWith('{"a":"AAA'), true);
+    assert.equal((await send('/api/admin/login', `a=${'A'.repeat(900 * 1024)}`, { headers: form })).status, 200, 'a form may be as large as JSON');
     for (const route of ['/api/admin/login', '/api/feedback/save-photo']) {
         const over = await send(route, `a=${'A'.repeat(MB)}`, { headers: form });
         assert.deepEqual([over.status, over.answer.error], [413, 'This is too much to send at once. The limit is 1 MB.'], `a form to ${route}`);
@@ -123,6 +124,25 @@ test('a body that cannot be read gets a short JSON answer: no folder, no stack a
             assert.equal(said.length, 1, 'one line in the terminal');
             assert.ok(said[0].includes(route) && !/bad-secret|node_modules|\n/.test(said[0]), said[0]);
         }
+    }
+});
+
+test('a fault of the server itself is not blamed on what was sent', async () => {
+    const other = express();
+    other.set('env', 'production'); // as both servers do, see securityHeaders.js
+    other.use((req, res, next) => next(new Error('something else went wrong')));
+    bodyLimit.apply(other);
+    const own = http.createServer(other);
+    await new Promise((resolve) => own.listen(0, '127.0.0.1', resolve));
+    const error = console.error;
+    console.error = () => {}; // Express prints the fault
+    try {
+        const res = await fetch(`http://127.0.0.1:${own.address().port}/api/admin/login`, { method: 'POST', headers: JSON_TYPE, body: '{}' });
+        assert.equal(res.status, 500);
+        assert.doesNotMatch(await res.text(), /could not read|went wrong/);
+    } finally {
+        console.error = error;
+        await new Promise((resolve) => own.close(resolve));
     }
 });
 
