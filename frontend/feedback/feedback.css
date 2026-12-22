@@ -5702,5 +5702,7 @@ html:not(.kiosk-status-known) :is(#land-page-no-qrcode, #land-page-qrcode) {
     font-size: .875rem;
     font-weight: 650;
 }
+.rp-bear-companion.is-student-guide .rp-bear { display: none; }
+
 #rp-bear-progress[hidden],
 html:not(.kiosk-status-known) .rp-bear-companion.is-landing-guide { display: none; }

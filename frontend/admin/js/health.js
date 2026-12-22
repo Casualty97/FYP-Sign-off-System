@@ -356,9 +356,10 @@ function healthBatteryCell(device) {
     const state = device.charging === 1 || device.charging === true
         ? 'Charging'
         : device.charging === 0 || device.charging === false ? 'On battery' : '';
+    const warning = level < 30 ? uiPill('warn', 'Low battery') : '';
     return `<div class="health-battery">
-                <div class="health-battery-label"><strong>${level}%</strong>${state ? `<span class="ui-muted">${state}</span>` : ''}</div>
-                <meter class="health-battery-meter" min="0" max="100" low="20" high="60" optimum="100" value="${level}" aria-label="Battery level"></meter>
+                <div class="health-battery-label"><strong>${level}%</strong>${state ? `<span class="ui-muted">${state}</span>` : ''}${warning}</div>
+                <meter class="health-battery-meter" min="0" max="100" low="30" high="60" optimum="100" value="${level}" aria-label="Battery level"></meter>
             </div>`;
 }
 
