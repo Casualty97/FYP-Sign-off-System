@@ -1,106 +1,156 @@
 // Owner: Role 3, Jun Kai.
-// The name of this PC's MySQL Windows service, for the database help steps and the System Health hint. An installed
-// kiosk runs it as RPXKioskMySQL and a development PC usually as MySQL84, so the name is looked up instead of guessed.
-// Read only: one PowerShell call lists the services whose program path has mysqld in it. Never throws and never makes
-// a caller wait: current() gives the last answer at once and starts a lookup in the background when it is due.
+// Which Windows service runs this kiosk's database, for the database help steps and the System Health hint. A PC can
+// have more than one MySQL and a name proves nothing, so a service is only called the kiosk's when its mysqld.exe is the
+// program that listens on the port the kiosk connects to. Read only: one PowerShell call lists the MySQL services, the
+// programs that listen on that port and the running mysqld.exe programs. Never throws and never makes a caller wait:
+// current() gives the last answer at once and starts a lookup in the background when one is due.
+// The answers: { kind: 'service', name, display } proven; { kind: 'program' } proven, MySQL runs without a service;
+// { kind: 'found', services } and { kind: 'none' } nothing proven; 'elsewhere' the database is on another PC; 'unknown'.
 // <Jun Kai start>
 const { execFile } = require('child_process');
+const os = require('os');
+const { isLocalDbHost } = require('../../core/dbHost');
 
-const INSTALLED = 'RPXKioskMySQL';
-const TIMEOUT_MS = 10 * 1000;
-// a found name is kept for an hour; a failed lookup is tried again after 5 minutes
+// what install.cmd registers (KioskCommon.ps1), and the usual service of a development PC. Services lists the display name
+const INSTALLED = { name: 'RPXKioskMySQL', display: 'RP Xperience Centre Kiosk database' };
+const DEVELOPMENT = { name: 'MySQL84', display: 'MySQL84' };
+// the lookup took 5 to 7 s on a development PC; nobody waits for it, so a slow PC gets plenty of time
+const TIMEOUT_MS = 30 * 1000;
+// a proven answer is checked again after an hour, anything else after 5 minutes
 const KEEP_MS = 60 * 60 * 1000;
 const RETRY_MS = 5 * 60 * 1000;
-const MAX_NAMES = 10;
-// Stop makes a failed service query end with an error; without it PowerShell prints [] and the failure reads as "none"
-const SCRIPT = "$ErrorActionPreference = 'Stop'; ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Service | "
-    + "Where-Object { $_.PathName -like '*mysqld*' } | ForEach-Object { $_.Name })";
 const UNKNOWN = { kind: 'unknown' };
-const state = { answer: UNKNOWN, at: 0, running: false };
+const ELSEWHERE = { kind: 'elsewhere' };
+const state = { answer: UNKNOWN, sure: false, at: 0, running: false };
+const proven = (answer) => answer.kind === 'service' || answer.kind === 'program';
 
-const plainName = (n) => typeof n === 'string' && /^[A-Za-z0-9 _.-]{1,80}$/.test(n);
+// Stop makes a failed query end with an error; without it PowerShell prints empty lists and the failure reads as "none"
+const scriptFor = (port) => "$ErrorActionPreference = 'Stop'; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }; "
+    + "$services = @(Get-CimInstance Win32_Service | Where-Object { $_.PathName -like '*mysqld*' } | Select-Object Name, DisplayName, PathName, ProcessId); "
+    + `$listeners = @(Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -eq ${port} } | Select-Object LocalAddress, OwningProcess); `
+    + "$programs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'mysqld.exe' } | Select-Object ProcessId, ParentProcessId, "
+    + "@{ n = 'Started'; e = { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }); "
+    + '[pscustomobject]@{ services = $services; listeners = $listeners; programs = $programs } | ConvertTo-Json -Compress -Depth 3';
 
-// the names found -> one, none or several; RPXKioskMySQL wins when it is there, because that is the installed kiosk's own
-function pick(names) {
-    if (!Array.isArray(names)) return UNKNOWN;
-    if (names.includes(INSTALLED)) return { kind: 'one', name: INSTALLED };
-    if (names.length === 1) return { kind: 'one', name: names[0] };
-    return names.length === 0 ? { kind: 'none' } : { kind: 'several', names };
+// The database the kiosk connects to, with the host and port read the way core/db.js reads them: the port, and the
+// addresses on this PC that answer for the host. addresses is null when the host is another PC; the whole answer is
+// null when the port is not a real one
+function target(env = process.env, { interfaces = os.networkInterfaces(), hostname = os.hostname() } = {}) {
+    const host = String(env.DB_HOST || 'localhost').trim().toLowerCase();
+    const port = Number(env.DB_PORT) || 3306;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    const every = ['0.0.0.0', '::'];
+    if (isLocalDbHost(host)) return { port, addresses: [...every, ...(host === 'localhost' ? ['127.0.0.1', '::1'] : [host])] };
+    // this PC's own network address or name is still this PC
+    if (Object.values(interfaces).flat().some((i) => i && String(i.address).toLowerCase() === host)) return { port, addresses: [...every, host] };
+    return { port, addresses: host === String(hostname).toLowerCase() ? every : null };
 }
 
-// the PowerShell answer -> a list of names, or null when it cannot be trusted. The script always prints a list, [] when
-// nothing matched, so no output at all means the lookup did not run as written
+// a service's path is "C:\...\mysqld.exe" --defaults-file=...; true only when the program itself is mysqld.exe
+function runsMysqld(pathName) {
+    const m = String(pathName || '').match(/^\s*(?:"([^"]+)"|(.+?\.exe)(?=\s|$))/i);
+    return Boolean(m) && /(^|[\\/])mysqld\.exe$/i.test((m[1] || m[2]).trim());
+}
+
+// no step mark or control character comes from a service's name
+const clean = (text) => String(text || '').replace(/[*[\]{}<>\p{C}]/gu, ' ').replace(/ +/g, ' ').trim().slice(0, 120);
+
+// the PowerShell answer -> { services, listeners, programs }, or null when any of the three lists is missing or broken
 function parse(stdout) {
-    const text = String(stdout || '').trim();
-    if (!text) return null;
     try {
-        const parsed = JSON.parse(text);
-        const list = Array.isArray(parsed) ? parsed : [parsed];
-        const names = list.map((n) => (n && typeof n === 'object' ? n.Name : n));
-        if (names.length > MAX_NAMES || !names.every(plainName)) return null;
-        return [...new Set(names)];
+        const parsed = JSON.parse(String(stdout || '').trim());
+        const [services, listeners, programs] = ['services', 'listeners', 'programs'].map((key) => {
+            const list = parsed[key];
+            return Array.isArray(list) && list.every((row) => row && typeof row === 'object') ? list : null;
+        });
+        if (!services || !listeners || !programs) return null;
+        const own = services.filter((s) => runsMysqld(s.PathName)).map((s) => ({ name: clean(s.Name), display: clean(s.DisplayName) || clean(s.Name), pid: s.ProcessId }));
+        return own.every((s) => s.name) ? { services: own, listeners, programs } : null;
     } catch {
         return null;
     }
 }
 
-const runPowerShell = (done) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', SCRIPT],
+// Does this service run that mysqld.exe? On Windows a service's mysqld.exe starts a second one that does the listening,
+// so its parent counts too, when the parent started first (a pid can be used again). null: cannot tell
+function runs(service, program, programs) {
+    if (!(service.pid > 0)) return false; // a stopped service has no program
+    if (service.pid === program.ProcessId) return true;
+    if (service.pid !== program.ParentProcessId) return false;
+    const parent = programs.find((p) => p.ProcessId === service.pid);
+    if (!parent || !Number.isFinite(parent.Started) || !Number.isFinite(program.Started)) return null;
+    return parent.Started <= program.Started;
+}
+
+// the lists -> the answer. Exactly one program must listen for the kiosk's address and port, and it must be a mysqld.exe
+function decide(facts, addresses) {
+    if (!facts) return UNKNOWN;
+    const services = facts.services.map(({ name, display }) => ({ name, display }));
+    const unproven = services.length > 0 ? { kind: 'found', services } : { kind: 'none' };
+    const pids = [...new Set(facts.listeners.filter((l) => addresses.includes(l.LocalAddress)).map((l) => l.OwningProcess))];
+    const program = pids.length === 1 ? facts.programs.find((p) => p.ProcessId === pids[0]) : null;
+    if (!program) return unproven;
+    const links = facts.services.map((s) => runs(s, program, facts.programs));
+    if (links.includes(true)) return { kind: 'service', ...services[links.indexOf(true)] };
+    return links.includes(null) ? unproven : { kind: 'program' };
+}
+
+const runPowerShell = (script, done) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
     { windowsHide: true, timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 }, done);
 
-// one lookup; exec and platform are for tests, so no test runs a real PowerShell
-function lookup({ exec = runPowerShell, platform = process.platform } = {}) {
-    if (platform !== 'win32') return Promise.resolve(UNKNOWN);
+// one lookup; exec, platform and db are for tests, so no test runs a real PowerShell
+function lookup({ exec = runPowerShell, platform = process.platform, db = target() } = {}) {
+    if (!db || platform !== 'win32') return Promise.resolve(UNKNOWN);
     return new Promise((resolve) => {
         try {
-            const child = exec((error, stdout) => resolve(error ? UNKNOWN : pick(parse(stdout))));
-            if (child && typeof child.unref === 'function') child.unref();
+            exec(scriptFor(db.port), (error, stdout) => resolve(error ? UNKNOWN : decide(parse(stdout), db.addresses)));
         } catch {
             resolve(UNKNOWN);
         }
     });
 }
 
+// With the database down nothing listens on its port, so a lookup then proves nothing and a proven answer stays. It only
+// goes when the services were read and that one is no longer on this PC
+function next(before, answer) {
+    if (proven(answer) || !proven(before)) return answer;
+    if (before.kind === 'program' || answer.kind === 'unknown') return before;
+    return (answer.services || []).some((s) => s.name === before.name) ? before : answer;
+}
+
 // only the two kiosk servers look the name up for real; tests and scripts that load this file get the fallback text
 const isServer = (main = require.main && require.main.filename) => typeof main === 'string'
     && /[\\/]backend[\\/](server|kioskServer)\.js$/.test(main);
 
-function current({ now = Date.now(), live = isServer(), exec } = {}) {
-    const due = now - state.at >= (state.answer.kind === 'unknown' ? RETRY_MS : KEEP_MS);
+function current({ now = Date.now, live = isServer(), exec, platform, db = target() } = {}) {
+    if (db && !db.addresses) return ELSEWHERE;
+    const age = now() - state.at;
+    // a clock that was set back gives a negative age, which counts as due
+    const due = age < 0 || age >= (state.sure ? KEEP_MS : RETRY_MS);
     if (live && due && !state.running) {
         state.running = true;
-        lookup({ exec }).then((answer) => Object.assign(state, { answer, at: Date.now(), running: false }));
+        lookup({ exec, platform, db }).then((answer) => Object.assign(state, { answer: next(state.answer, answer), sure: proven(answer), at: now(), running: false }));
     }
     return state.answer;
 }
 
-const bold = (n) => `**${n}**`;
-const listOf = (names) => names.map(bold).join(', ');
-const BOTH = `${bold(INSTALLED)} on an installed kiosk, or ${bold('MySQL84')} on a development PC`;
-
-// the Services step that finds the database's service
-function findStep(answer = current()) {
-    if (answer.kind === 'one') return `Find ${bold(answer.name)} in the list.`;
-    if (answer.kind === 'none') return "Look for a MySQL service in the list. None was found on this PC when it was last checked, so if there is none, ask IT how the kiosk's database is run.";
-    if (answer.kind === 'several') return `Find the kiosk's MySQL service in the list. More than one service runs MySQL on this PC (${listOf(answer.names)}), so check with IT which one is the kiosk's before you start one.`;
-    return `Find the MySQL service in the list: ${BOTH}.`;
-}
-
-// the slow database's last step: a manual restart at a quiet time, only when one service is known
-function restartStep(answer = current()) {
-    const start = 'If it stays slow for an hour, restart MySQL by hand at a quiet time';
-    if (answer.kind === 'one') return `${start}: **Services**, right-click ${bold(answer.name)}, **Restart**.`;
-    if (answer.kind === 'none') return "If it stays slow for an hour, ask IT to restart the kiosk's database at a quiet time: no MySQL service was found on this PC.";
-    if (answer.kind === 'several') return `If it stays slow for an hour, ask IT which MySQL service is the kiosk's (${listOf(answer.names)}) and restart that one by hand at a quiet time.`;
-    return `${start}: **Services**, right-click the MySQL service (${BOTH}), **Restart**.`;
-}
+// the name as Services lists it, with the service name behind it when the two differ; mark is ** in the steps
+const nameOf = ({ name, display }, mark = '') => `${mark}${display}${mark}${display === name ? '' : ` (${name})`}`;
+const namesOf = (services, mark = '') => services.map((s) => nameOf(s, mark)).join(', ');
+const usual = (mark = '') => `${nameOf(INSTALLED, mark)} on an installed kiosk, ${nameOf(DEVELOPMENT, mark)} on a development PC`;
 
 // the System Health card's hint when the database does not answer (plain text, no bold)
 function hint(answer = current()) {
-    if (answer.kind === 'one') return `Check that the ${answer.name} service is running`;
-    if (answer.kind === 'none') return "No MySQL service was found on this PC: check with IT how the kiosk's database is run";
-    if (answer.kind === 'several') return `More than one MySQL service is on this PC (${answer.names.join(', ')}): check with IT which one is the kiosk's`;
-    return `Check that the MySQL service is running: ${INSTALLED} (installed kiosk) or MySQL84 (development PC)`;
+    const ask = 'Check with IT before you start or restart one';
+    switch (answer.kind) {
+        case 'service': return `Check that the Windows service ${nameOf(answer)} is running`;
+        case 'program': return "The kiosk's database ran without a Windows service when it last answered. Ask IT to start it again";
+        case 'elsewhere': return "The kiosk is set to use a database on another PC. Check with IT that the other PC, its MySQL and the network are working";
+        case 'none': return "No MySQL service was found on this PC. Ask IT how the kiosk's database is started";
+        case 'found': return `MySQL services on this PC: ${namesOf(answer.services)}. It is not confirmed that the kiosk uses ${answer.services.length === 1 ? 'it' : 'one of them'}. ${ask}`;
+        default: return `The kiosk's MySQL service is not confirmed yet. It is usually ${usual()}. ${ask}`;
+    }
 }
 
-module.exports = { current, lookup, parse, pick, findStep, restartStep, hint, isServer, INSTALLED, SCRIPT, _state: state };
+module.exports = { current, lookup, target, parse, decide, next, runsMysqld, scriptFor, hint, nameOf, namesOf, usual, isServer, _state: state };
 // <Jun Kai end>

@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const playbooks = require('../../backend/features/aiops/playbooks');
+const advisor = require('../../backend/features/aiops/advisor');
 const processes = require('../../backend/features/aiops/processes');
 
 const incident = (detector, kind, subject = null, evidence = {}) => ({ detector, kind, subject, evidence });
@@ -78,7 +79,7 @@ test('the steps name the real things: the tablet, the log file, MySQL', () => {
     assert.match(texts(playbooks.helpFor(incident('logs', 'burst', null, { process: 'kiosk' }), null).steps), /app-events-kiosk\.jsonl/);
     assert.match(texts(playbooks.helpFor(incident('logs', 'burst', null, { process: 'server' }), null).steps), /app-events-server\.jsonl/);
     // no lookup in a test, so both service names are given, each with where it is used
-    assert.match(texts(playbooks.helpFor(incident('services', 'down', 'database'), null).steps), /\*\*RPXKioskMySQL\*\* on an installed kiosk, or \*\*MySQL84\*\* on a development PC/);
+    assert.match(texts(playbooks.helpFor(incident('services', 'down', 'database'), null).steps), /\*\*RP Xperience Centre Kiosk database\*\* \(RPXKioskMySQL\) on an installed kiosk, \*\*MySQL84\*\* on a development PC/);
     assert.match(texts(playbooks.helpFor(incident('services', 'slow', 'database'), null).steps), /mysqld/);
 });
 
@@ -96,7 +97,9 @@ const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localA
 })));
 
 test('no step tells staff to end a programme in Task Manager: the busy one may be a backup, an export or the kiosk itself', () => {
-    for (const text of everyStep()) {
+    // the adviser's steps are what the model reads and repeats in its own words, so they may not even mention closing
+    for (const text of Object.values(advisor.ACTIONS)) assert.doesNotMatch(text, /\b(?:clos|end|kill|quit|terminat|stop)(?:e|ing|ed)?\b/i, text);
+    for (const text of everyStep().concat(Object.values(advisor.ACTIONS))) {
         assert.doesNotMatch(text, /End task|End process|\bkill\b/i, text);
         assert.doesNotMatch(text, /programme you do not need and choose/i, text);
     }
@@ -104,6 +107,8 @@ test('no step tells staff to end a programme in Task Manager: the busy one may b
     assert.match(careful, /Do not end a programme you do not recognise\. A programme you know is not needed, for example a game or a video left open, can be closed the normal way\. For anything else, ask IT\./);
     const creep = texts(playbooks.helpFor(incident('drift', 'rising', 'memory'), { action: 'restart-kiosk-server' }).steps);
     assert.match(creep, /If another programme keeps growing, do not end it unless you know it is not needed/);
+    assert.match(creep, /Leave \*\*Node\.js\*\*, \*\*MySQL\*\* and \*\*Ollama\*\* running\./);
+    assert.match(texts(playbooks.helpFor(incident('drift', 'rising', 'memory'), null, { localAi: false }).steps), /Leave \*\*Node\.js\*\* and \*\*MySQL\*\* running\./);
     assert.match(creep, /ask IT/);
     // Task Manager cannot tell which Node.js is the kiosk, so the restart step needs the list's own check by process id
     assert.doesNotMatch(creep, /If \*\*Node\.js\*\* is at the top/);
