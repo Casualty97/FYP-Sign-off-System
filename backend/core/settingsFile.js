@@ -101,15 +101,17 @@ const stamp = (d) => `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate(
 function keepCopy(entry, bytes) {
     const dir = path.dirname(entry.file);
     const older = copiesOf(entry);
-    const stem = `${path.basename(entry.name, '.json')}.damaged-${stamp(new Date())}`;
+    const now = stamp(new Date());
+    const stem = `${path.basename(entry.name, '.json')}.damaged-${now}`;
     let name;
-    for (let nr = 1; ; nr++) {
+    // counts on from the copies of the same second, so their order stays the order they were made in
+    for (let nr = 1 + Math.max(0, ...older.filter((copy) => stamp(copy.at) === now).map((copy) => copy.nr)); ; nr++) {
         name = nr === 1 ? `${stem}.json` : `${stem}-${nr}.json`;
         try {
             fs.writeFileSync(path.join(dir, name), bytes, { flag: 'wx', mode: 0o600, flush: true });
             break;
         } catch (error) {
-            if (error.code === 'EEXIST' && nr < 50) continue;
+            if (error.code === 'EEXIST' && nr < 99) continue; // the other server made that one just now
             if (error.code !== 'EEXIST') try { fs.unlinkSync(path.join(dir, name)); } catch { /* it was never made */ }
             throw new Error(`The damaged ${entry.name} could not be copied (${error.code || 'unknown error'}), so nothing was saved over it.`);
         }
@@ -126,12 +128,13 @@ function keepCopy(entry, bytes) {
 
 // Throws when nothing was saved; the old file is then still there.
 function save(entry, data) {
-    const before = entry.last;
     const found = look(entry);
-    entry.last = found.state;
     if (found.state === 'unreadable') throw new Error(`${entry.name} could not be opened (${found.code}), so nothing was saved. Try again in a minute.`);
-    // What is being saved was made from the built in settings, because the file could not be read a moment ago
-    if (found.state === 'ok' && before && before !== 'ok') throw new Error(`${entry.name} can be read again only now, so nothing was saved over it. Load the page again and check the settings, then save.`);
+    // the last read gave the built in settings, so what is being saved was made from those and not from the real ones
+    if (found.state === 'ok' && entry.last && entry.last !== 'ok') {
+        entry.last = 'ok';
+        throw new Error(`${entry.name} can be read again only now, so nothing was saved over it. Load the page again and check the settings, then save.`);
+    }
     if (found.state === 'damaged') console.warn(`⚠️ The damaged ${entry.name} was copied to ${keepCopy(entry, found.bytes)} before the new settings were saved.`);
     writeJsonAtomic(entry.file, data, { flush: true });
     entry.last = 'ok';
