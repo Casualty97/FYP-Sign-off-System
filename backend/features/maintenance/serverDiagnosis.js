@@ -11,7 +11,7 @@ const { latestStart } = require('../aiops/episodes');
 const BEFORE_MS = 10 * 60 * 1000;
 const AFTER_MS = 2 * 60 * 1000;
 const EVERY_MS = 30 * 1000;   // a server adds a reading every 30 s
-const GAP_MS = 75 * 1000;     // how far past the window's end a reading whose span covers that end can be saved; readRangeOf() reads that far
+const GAP_MS = 75 * 1000;     // a reading whose span covers the window's end can be saved this long after it; readRangeOf() reads that far and SLACK_MS more
 const SLACK_MS = 5 * 1000;    // how far a reading's own span may miss the one before it before that counts as a hole
 const EDGE_MS = 50;           // rounding and the two clocks being read a moment apart: all a first reading may start late by
 const ON_TIME_MS = 500;       // a reading that ran this much later than its 30 s step was held up by something
@@ -48,6 +48,8 @@ const seconds = (ms) => (ms >= 10000 ? `${Math.round(ms / 1000)} s` : ms >= 1000
 const spanOf = (l) => { const [s, m] = [num(l && l.spanMs), num(l && l.mono)]; return s !== null && s > 0 && (m === null || s <= m) ? s : null; };
 // a line with both figures whose span still cannot be used: its other figures cannot be trusted either
 const badSpan = (l) => num(l.spanMs) !== null && num(l.mono) !== null && spanOf(l) === null;
+// a line saved before readings kept their span and timer, or one whose span cannot be used
+const isOld = (l) => spanOf(l) === null || num(l.mono) === null;
 // when a process started, on the readings' own clock: a reading's time less its timer. The saved start time was read
 // from the PC's clock when the process started, so a change of that clock since then moves the readings and not it
 const timerStart = (l) => (num(l.mono) === null ? Date.parse(l.started) : Date.parse(l.at) - num(l.mono));
@@ -101,7 +103,8 @@ function groupOf(incident) {
 // process that are not in the file), 'old' (with how many such lines), 'bad' (lines whose span is not above zero or longer
 // than their process had run, with how many), or none when the cause is not known.
 // drift: the most the PC's clock moved against the timer through the disagreements under SLACK_MS; shift: the same
-// through all of them, so the most any reading's time can be off.
+// through all of them, so the most any reading's time can be off. ends: whether the readings reach the window's start
+// and its end on the clock, for pastEdges().
 function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     const missing = [];
     const restarts = [];
@@ -113,7 +116,6 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     // from each other. Once over every disagreement, once over the small ones alone
     let [off, lo, hi, small, sLo, sHi] = [0, 0, 0, 0, 0, 0];
     const times = lines.map((l) => Date.parse(l.at));
-    const isOld = (l) => spanOf(l) === null || num(l.mono) === null;
     const firstStart = Date.parse(lines[0].started);
     // a first reading with figures that cannot be true shows nothing about when its process started, so the first usable
     // reading of that process is used instead; with none, whether it started inside the window is not known
@@ -124,9 +126,8 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
     if (startedInside) restarts.push({ at: firstStart, pid: lines[0].pid });
     const firstFrom = times[0] - (isOld(lines[0]) ? EVERY_MS : spanOf(lines[0]));
     // a restart always leaves a hole, however quick: the old process's last moments before it stopped were never read
-    if (startedInside || firstFrom - fromMs > (isOld(lines[0]) ? SLACK_MS : EDGE_MS)) {
-        missing.push([fromMs, startedInside ? times[0] : firstFrom, startedInside]);
-    }
+    const open = startedInside || firstFrom - fromMs > (isOld(lines[0]) ? SLACK_MS : EDGE_MS);
+    if (open) missing.push([fromMs, startedInside ? times[0] : firstFrom, startedInside]);
     // a process seen again after another one's readings: two processes saved readings side by side (for example two copies
     // of a server sharing one data folder), so the readings cannot be put in order and no change of process is a restart
     const processes = new Set([procOf(lines[0])]);
@@ -162,9 +163,8 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
         }
     }
     const last = times[times.length - 1];
-    if (toMs - last > (isOld(lines[lines.length - 1]) ? EVERY_MS + SLACK_MS : 0)) {
-        missing.push(nowMs < last + EVERY_MS + SLACK_MS ? [last, toMs, 'pending'] : [last, toMs]);
-    }
+    const short = toMs - last > (isOld(lines[lines.length - 1]) ? EVERY_MS + SLACK_MS : 0);
+    if (short) missing.push(nowMs < last + EVERY_MS + SLACK_MS ? [last, toMs, 'pending'] : [last, toMs]);
     // a line with both figures whose span still cannot be used holds figures that cannot be true ('bad')
     const bad = lines.filter(badSpan).length;
     const old = lines.filter(isOld).length - bad;
@@ -180,7 +180,29 @@ function coverOf(lines, fromMs, toMs, nowMs = Infinity) {
         restarts.unshift({ at: firstStart, pid: lines[0].pid, edge: true, moved: Boolean(ref) && !startAgrees(ref), bad: !ref });
     }
     // every reading's time can be off by all the changes seen, the small ones included
-    return { missing, restarts, whole: false, drift, shift };
+    // ends: whether the readings reach the window's start and its end on the clock (pastEdges() looks again at those)
+    return { missing, restarts, whole: false, drift, shift, ends: [!open, !short] };
+}
+
+// With the PC's clock off by up to `shift`, an edge of the window that the readings reach on the clock is covered for
+// certain only when the readings picked that far out reach that far past it. When they do not, a reading that belongs
+// to the window may never have been saved, or lies further out than the files were read, so that edge is a hole like
+// any other time without a reading. lines: the server's readings picked from fromMs - shift to toMs + shift.
+// read: the range the files were read over; an edge they were not read past is told by the 'unread' line instead
+function pastEdges(cover, lines, { fromMs, toMs, shift }, nowMs, read) {
+    const holes = [];
+    if (!cover.ends || !lines.length) return holes;
+    const [first, last] = [lines[0], lines[lines.length - 1]];
+    const firstFrom = Date.parse(first.at) - (isOld(first) ? EVERY_MS : spanOf(first));
+    const beyond = read ? [fromMs - shift < read[0], toMs + shift > read[1]] : [false, false];
+    if (cover.ends[0] && !beyond[0] && firstFrom - (fromMs - shift) > (isOld(first) ? SLACK_MS : EDGE_MS)) {
+        holes.push([fromMs, Math.min(toMs, firstFrom + shift)]);
+    }
+    const lastAt = Date.parse(last.at);
+    if (cover.ends[1] && !beyond[1] && toMs + shift - lastAt > (isOld(last) ? EVERY_MS + SLACK_MS : 0)) {
+        holes.push(nowMs < lastAt + EVERY_MS + SLACK_MS ? [Math.min(lastAt, toMs), toMs, 'pending'] : [Math.max(fromMs, lastAt - shift), toMs]);
+    }
+    return holes;
 }
 
 function unknownsOf(covers) {
@@ -667,6 +689,8 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null, read =
         // the wider pick finds the same disputed readings again, and those written just outside the window as well
         const wider = pick(server, fromMs - win.shift, toMs + win.shift);
         [kept[server], twice[server]] = [wider.lines || [], wider.twice];
+        // the window's two edges are only covered when these readings reach that far past them as well
+        if (covers[server]) covers[server].missing.push(...pastEdges(covers[server], kept[server], win, now, read));
     }
     for (const server of SERVERS) {
         if (!twice[server]) continue;
