@@ -98,7 +98,8 @@ async function loadAiSettingsPage() {
     if (data.unreadable) aiSettingsSay('The AI settings file on the server could not be read, so every AI feature counts as off. Switching one on saves a new file.', 'error');
 }
 
-// one switch flipped: saved at once; on a failure the switch goes back and the reason is shown
+// one switch flipped: saved at once; on a failure the page reads the settings again (the server may have saved it,
+// or part of it, before the answer failed), so every switch shows what is really saved, and the reason is shown
 async function saveAiSetting(key, value) {
     const label = key === 'all' ? 'All AI features' : (AI_FEATURES.find((f) => f.key === key) || {}).name || key;
     aiSettingsBusy = true;
@@ -116,7 +117,15 @@ async function saveAiSetting(key, value) {
         adminAiState = data.effective;
         aiSettingsSay(`Saved: ${label} is ${value ? 'on' : 'off'}.`);
     } catch (error) {
-        aiSettingsSay(`Not saved: ${error.message}`, 'error');
+        const reason = /[.!?]$/.test(error.message) ? error.message : `${error.message}.`;
+        const now = await refreshAdminAiState();
+        if (now && now.success) {
+            aiSettingsData = now;
+            if (now.settings[key] === value) aiSettingsSay(`Saved: ${label} is ${value ? 'on' : 'off'}. The page checked the server again because its first answer failed.`);
+            else aiSettingsSay(`Not saved: ${reason} The switches show what is saved now.`, 'error');
+        } else {
+            aiSettingsSay(`Not saved: ${reason} The page could not check what is saved now, so open this page again before changing a switch.`, 'error');
+        }
     } finally {
         aiSettingsBusy = false;
         renderAiSettings();

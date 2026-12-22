@@ -11,6 +11,7 @@
 // Forecasts and anomaly detection are statistics, not AI, so they are not here.
 // Fails closed (16 Dec 2026): a missing file is written with everything off, and a file that cannot be read, a value
 // that is not true or false, or a feature the store does not know counts as off. An existing file is never changed.
+// A missing file that cannot be written counts as all off too, and nothing is saved until it can be (23 Dec 2026).
 // The file is read on every call: the kiosk server (port 3003) runs the pledge check too, and it must see a change
 // made on the admin page without a restart.
 const fs = require('fs');
@@ -23,9 +24,10 @@ const OWN = ['all', 'reportModels', 'pledgeCheck', 'translate'];
 const KEYS = [...OWN, 'incidentAdvisor'];
 const DEFAULTS = { all: false, reportModels: false, pledgeCheck: false, translate: false };
 
-function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSettings } = {}) {
+function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSettings, writeJson = writeJsonAtomic } = {}) {
     // { stored } from the file, { missing } when there is none, { unreadable } when it cannot be read or parsed
     let warned = false;
+    let setupWarned = false;
     function load(target) {
         let text;
         try {
@@ -45,18 +47,30 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
 
     // A PC with no file yet starts with every AI feature off. The incident advisor's switch lives in the incident
     // settings, so it is written off there too, and the old "Local AI models" switch is cleared (it is no longer read).
+    // The incident settings are written first, so the file only exists once the advisor has been switched off.
+    // Throws when a write fails.
     function takeOver(target) {
         const settings = { ...DEFAULTS };
         const current = aiops.read() || {};
         aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } });
-        writeJsonAtomic(target, settings);
+        writeJson(target, settings);
         return settings;
     }
 
     function read() {
         const target = file();
         const found = load(target);
-        if (found.missing) return takeOver(target);
+        if (found.missing) {
+            try {
+                return takeOver(target);
+            } catch (error) {
+                // every feature answers off (the pledge check of a visitor never fails on this); tried again next read
+                if (!setupWarned) console.error(`⚠️ Could not make ${FILE_NAME} (${error.message}), so every AI feature counts as off`);
+                setupWarned = true;
+                return { ...DEFAULTS };
+            }
+        }
+        setupWarned = false;
         const stored = found.stored || {};
         const settings = {};
         // only a saved true is on
@@ -101,21 +115,39 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         return { settings: { ...saved(), ...changes } };
     }
 
-    // saves what changed; returns the switches that changed, for the audit log
+    // Saves what changed; returns { settings, changed } (the switches that changed, for the audit log).
+    // Two files are written one after the other, in the order that never lets a feature work that the request does not
+    // switch on: when the switch for all AI goes on, the advisor's switch first and this file (with all on) last;
+    // otherwise this file first. A failed write throws, with error.changed (what was saved before it failed) and
+    // error.settings (what is saved now). A PC's first file is made before anything is saved, and a save is refused
+    // while it cannot be, so an advisor left on from before can never start working with the switch for all AI.
     function save(changes) {
+        const target = file();
+        if (load(target).missing) takeOver(target);
         const result = validate(changes);
         if (result.error) return result;
         const before = saved();
         const next = result.settings;
         const own = {};
         for (const key of OWN) own[key] = next[key];
-        writeJsonAtomic(file(), own);
-        if (next.incidentAdvisor !== before.incidentAdvisor) {
+        const writeOwn = () => writeJson(target, own);
+        const writeAdvisor = () => {
+            if (next.incidentAdvisor === before.incidentAdvisor) return;
             const current = aiops.read() || {};
             aiops.write({ ...current, advisor: { ...current.advisor, enabled: next.incidentAdvisor } });
+        };
+        const steps = next.all && !before.all ? [writeAdvisor, writeOwn] : [writeOwn, writeAdvisor];
+        const changedFrom = (now) => KEYS.filter((key) => now[key] !== before[key]).map((key) => [key, now[key]]);
+        try {
+            for (const step of steps) step();
+        } catch (error) {
+            const now = saved();
+            error.changed = changedFrom(now);
+            error.settings = now;
+            throw error;
         }
-        const changed = KEYS.filter((key) => next[key] !== before[key]).map((key) => [key, next[key]]);
-        return { settings: saved(), changed };
+        const now = saved();
+        return { settings: now, changed: changedFrom(now) };
     }
 
     return { read, saved, on, allOn, ollamaInUse, validate, save, unreadable };

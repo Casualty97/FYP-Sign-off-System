@@ -6606,7 +6606,14 @@ router.put('/ai-settings', auth.requireAuth, auth.requireAdmin, (req, res) => {
     res.json({ success: true, ...aiSettings.status(), changed: result.changed.map(([key]) => key) });
   } catch (error) {
     console.error('Could not save the AI settings:', error.message);
-    res.status(500).json({ success: false, error: 'Could not save the AI settings.' });
+    // a save that failed half way: what it saved before the failure goes to the audit log, and the answer says what is saved now
+    const changed = Array.isArray(error.changed) ? error.changed : [];
+    const who = req.session.user && req.session.user.username;
+    for (const [key, value] of changed) logAudit(value ? 'AI_SETTING_ON' : 'AI_SETTING_OFF', who, `ai_settings:${key}`, null, req);
+    let now = {};
+    try { now = aiSettings.status(); } catch { /* the page reads the settings again */ }
+    const text = changed.length ? 'Only part of the change was saved.' : 'Could not save the AI settings.';
+    res.status(500).json({ success: false, error: text, ...now, changed: changed.map(([key]) => key) });
   }
 });
 // <Jun Kai end>
