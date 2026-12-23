@@ -19,6 +19,8 @@ function incidentRoutes() {
     stub('core/audit', { logAudit() {} });
     stub('core/db', {});
     stub('features/aiops/engine', engine);
+    const settings = require('../../../backend/features/aiops/settings');
+    settings.read = () => settings.DEFAULTS; // not the ones saved on this PC
     const router = require('../../../backend/features/aiops/routes');
     async function ask(url, store, req) {
         engine.store = store;
@@ -29,6 +31,7 @@ function incidentRoutes() {
         return body;
     }
     return {
+        engine,
         list: async (store) => (await ask('/incidents', store, { query: { status: 'all' } })).incidents,
         card: (store, id) => ask('/incidents/:id', store, { params: { id: String(id) } })
     };
@@ -52,7 +55,7 @@ function incidentPage(now) {
     });
     const run = (code) => vm.runInContext(code, page);
     run('Date = class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } };');
-    run(read('analysis.js').slice(read('analysis.js').indexOf('function escapeHtml')).split('\n}')[0] + '\n}');
+    run(read('analysis.js').slice(read('analysis.js').indexOf('function escapeHtml')).split('\n}')[0] + '\n} escapeHtmlSafe = escapeHtml;');
     for (const name of ['incidents', 'maintenanceVerdict', 'maintenanceImpact', 'maintenanceInvestigation', 'maintenanceIncidents', 'maintenanceTimeline']) vm.runInContext(read(name + '.js'), page, { filename: name + '.js' });
     run('incidentsFetch = () => new Promise(() => {}); incidentsStatus = {};');
     const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').replace(/ ([.,])/g, '$1').trim();
