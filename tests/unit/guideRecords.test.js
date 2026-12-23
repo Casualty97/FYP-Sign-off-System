@@ -519,6 +519,12 @@ test('two calls for one opening share each read, and never say more than that re
     const [a, b] = await Promise.all([first, k.ask()]);
     assert.deepEqual(b.checks, a.checks);
     assert.deepEqual(k.asked.sort(), ['audit_logs', 'copies', 'hardware_samples', 'health_check_results', 'health_check_results', 'lines', 'servers', 'visitor_archives']);
+    // the answer of the second press names the time that the read was made for
+    const shared = kiosk();
+    const before = shared.ask(['pc']);
+    shared.now = NOW + 700;
+    const [{ readAt, to }] = (await shared.ask(['pc'])).checks;
+    assert.deepEqual([readAt, to, (await before).checks[0].readAt], [NOW, NOW, NOW]);
     // another incident, and another opening of this one, read for themselves
     k.asked.length = 0;
     await Promise.all([k.ask(['exports']), k.ask(['exports'], incident({ id: 8 })), k.ask(['exports'], incident({ opened_at: iso(at(16)) }), [{ id: 1, type: 'opened', at: iso(at(16)) }])]);
