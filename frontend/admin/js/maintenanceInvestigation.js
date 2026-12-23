@@ -108,7 +108,7 @@ const maintenanceInvestigation = (() => {
         return '';
     }
 
-    // ctx: { test, openedAt (ms), clock(ms) -> "2:05 pm", day(ms) -> "5 Dec" }
+    // ctx: { test, openedAt and newestAt (ms, the first and the newest opening), clock(ms) -> "2:05 pm", day(ms) -> "5 Dec" }
     function report(inv, ctx) {
         if (ctx.test) return null;
         if (!inv) return { state: 'unread', lead: 'The history could not be read, so this incident cannot be compared with earlier ones.' };
@@ -121,6 +121,7 @@ const maintenanceInvestigation = (() => {
                 ', and reading the whole history would add to its load. Open this incident again once the database is quick.' };
         }
         const out = { state: inv.state, lead: '', findings: [], preliminary: [], conflicting: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
+        if (ctx.newestAt > ctx.openedAt) out.notes.push('Incidents are compared by their first opening, so this part is about ' + clock(ctx.openedAt) + '. Parts 1 and 2 are about the newest opening, at ' + clock(ctx.newestAt) + '.');
         if (inv.falseAlarm) out.notes.push('An admin marked this incident as a false alarm, so it is not one of the incidents counted.');
         else if (!inv.inHistory) out.notes.push('This incident opened before the stored history began, so it is not one of the incidents counted.');
         else if (Number.isFinite(inv.at) && inv.inRun) {

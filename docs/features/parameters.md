@@ -12,6 +12,8 @@
 
 One JSON file with the consent and pledge wording, validation rules, feature flags, photo settings, archive settings, tree parameters and email texts. The admin form edits it; the kiosk and tree read it.
 
+A settings file that is cut off or damaged (backend/core/settingsFile.js, 23 Dec 2026). A save writes a second file first and then swaps it in, so a power cut or a full disk leaves the old settings in place. When the file cannot be read, the kiosk runs on its built in settings, the log names the file once, and the next save first copies the damaged file next to it (parametersConfig.damaged-20261223-042015.json; the newest 3 are kept). System Health names the file until it is saved again, and for 7 days after a copy was made. To put old settings back, look them up in the copy and enter them again. A file that another program holds open is not damaged: the built in settings are used until it opens again, and a save is refused after at most about a third of a second. A page opened in that time shows the built in settings, so the first save after it also copies the good file (parametersConfig.good-20261223-042015.json). A file that is gone after the server had read it is told on System Health too, until the settings are saved again or the server restarts. A file that is set to read only is never saved over. The mail account (emailConfig.json), the badge emails (badgeEmailTemplates.json) and the start screen text on the admin page (form-ui.json) work the same way. The pledge topics (pledge-topics.json) are saved and copied like this too, but the pledge pages still read the file with their own code in pledgeboard/routes.js, and so does the kiosk with its start screen text in feedback/routes.js: with a damaged file both show the built in texts.
+
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
 | Method | Path | Registered in |
@@ -32,7 +34,7 @@ One JSON file with the consent and pledge wording, validation rules, feature fla
 
 - Fixed 23 Dec 2026: the uploads for the feedback background, the leaf, the VIP leaf and the tree background store the picture with the ending of its checked type (.png, .jpg or .webp). Before, they kept the ending of the file's own name, so a web page sent as a picture was served from the kiosk's own address. The fields "Feedback background CSS" and "Digital tree background path" take at most 2000 characters: a whole picture pasted there as text would make every later save larger than the 1 MB that the server reads.
 - getNumberValue turns an empty box into 0, and blank text fields are saved as "" (store.js 217; parameters.js 529): the form should keep the previous value or the default instead.
-- Settings files are written non-atomically and a corrupt parametersConfig.json is silently replaced by the defaults on the next save (store.js 248-271; same pattern in email/configStore.js, templateStore.js, assets/store.js, analysis/cacheStore.js).
+- Fixed 23 Dec 2026: the settings files were written straight over the old file, and a damaged parametersConfig.json was replaced by the defaults on the next save without a word (same in email/configStore.js, templateStore.js, the form texts and the pledge topics). Still written the old way: assets/store.js and analysis/cacheStore.js.
 
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.

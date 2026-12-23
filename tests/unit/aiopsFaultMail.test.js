@@ -123,7 +123,7 @@ test('a fault recorded at the start that closes and opens again before the next 
     assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)']);
 });
 
-test('a reminder after 30 minutes when nobody acknowledged it, once; none when it was acknowledged', async () => {
+test('a reminder after 30 minutes when it is still open, once; none when it was acknowledged', async () => {
     const s = setup();
     await primed(s);
     const id = await s.open();
@@ -136,7 +136,7 @@ test('a reminder after 30 minutes when nobody acknowledged it, once; none when i
     s.later(30);
     await s.mail.sweep();
     assert.equal(s.subjects().filter((x) => x.startsWith('Still open')).length, 2); // one email to each of the two admins
-    assert.match(s.world.sent.find((m) => m.subject.startsWith('Still')).text, /nobody has acknowledged it/);
+    assert.match(s.world.sent.find((m) => m.subject.startsWith('Still')).text, /This fault is still open 31 minutes after it was found\./);
 
     const t = setup();
     await primed(t);
@@ -167,7 +167,7 @@ test('fixed: sent once it stayed fixed for 10 minutes; back inside the 10 minute
     await s.mail.sweep();
     await s.mail.sweep();
     assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)', 'Fixed: Kiosk server down (2 checks in a row)']);
-    assert.match(s.world.sent[1].text, /It fixed itself/);
+    assert.match(s.world.sent[1].text, /No fix was run from this incident since it came back\. The app does not know whether somebody did something on the PC\./);
 });
 
 test('no admin with an email: one warning in the terminal, kept waiting, sent once an address is added', async () => {
@@ -236,7 +236,7 @@ test('who fixed it: an approved fix names the admin and the fix; a test or dry r
     await s.resolve(id);
     s.later(10);
     await s.mail.sweep();
-    assert.match(s.world.sent[1].text, /admin1 approved the fix "Start the kiosk server", and it worked/);
+    assert.match(s.world.sent[1].text, /admin1 approved the fix "Start the kiosk server"\. The start went through, but no clear result of the checks after it is recorded/);
 
     const t = setup({ emails: ['a@example.com'] });
     await primed(t);
@@ -260,7 +260,7 @@ test('who fixed it: an approved fix names the admin and the fix; a test or dry r
     await u.resolve(auto);
     u.later(10);
     await u.mail.sweep();
-    assert.match(u.world.sent[1].text, /The app fixed it by itself: the automatic fix "Start the kiosk server" ran and worked/);
+    assert.match(u.world.sent[1].text, /the app ran the fix "Start the kiosk server" by itself\. The start went through, but no clear result of the checks after it is recorded/);
 });
 
 test('held while mail is not set up: tried again at the next check and marked sent late; a fixed fault is not mailed late', async () => {
@@ -322,21 +322,25 @@ test('the test outbox: emails go into the file and never to the mail server, eve
     }
 });
 
-test('the database outage: down from the saved address list while the database is down, once; back once', async () => {
+test('the database outage: down from the saved address list while the database is down, once; back once, 10 minutes after the end', async () => {
     const s = setup({ emails: ['a@example.com'] });
     await primed(s); // writes the address file
     s.world.dbDown = true;
     const outage = { since: s.world.t, lastFailedAt: s.world.t, failures: 2, afterGrace: 1 };
-    assert.equal(await s.mail.outageDown(outage), true);
-    assert.equal(await s.mail.outageDown(outage), false);
+    await s.mail.outageDown(outage);
+    await s.mail.outageDown(outage);
     assert.deepEqual(s.world.sent.map((m) => [m.to, m.subject]), [['a@example.com', 'Fault: Database not answering']]);
     s.world.dbDown = false;
     s.later(7);
     const record = { ...outage, until: s.world.t };
-    assert.equal(await s.mail.outageBack(record), true);
-    assert.equal(await s.mail.outageBack(record), false);
-    assert.equal(s.world.sent[1].subject, 'Fixed: Database answering again');
-    assert.match(s.world.sent[1].text, /7 minutes/);
+    for (const wait of [9, 1, 10]) {
+        s.mail.outageBack(record);
+        s.later(wait);
+        await s.mail.sweep();
+        assert.equal(s.world.sent.length, wait === 9 ? 1 : 2);
+    }
+    assert.match(s.world.sent[1].subject, /^Fixed: Database answering again \(it was down from /);
+    assert.match(s.world.sent[1].text, /, 7 minutes\./);
 });
 
 test('one admin the mail server refuses: the others are not emailed again every minute, and the timeline counts who got it', async () => {

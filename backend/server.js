@@ -112,6 +112,7 @@ require('./core/log').setupLogging(); // request chatter only with LOG_LEVEL=deb
 require('./core/log').captureEvents('server'); // warnings and errors also go to logs/app-events-server.jsonl for the anomaly detection
 require('./core/sessionSecret').ensure(); // without SESSION_SECRET in .env: a random one saved in backend/data, never the public string
 require('./core/keyCheck').warnAtStart(); // the email key, an unfinished key rotation and the database login; warnings only
+require('./core/defaultPassword').checkAtStart(); // says so while the public password of database/schema.sql still opens the first admin account
 // <Jun Kai end>
 const express = require('express');
 const https = require('https');
@@ -383,6 +384,13 @@ const addressNow = () => {
     console.log = () => {};
     try { return getSelectedIP(); } finally { console.log = say; }
 };
+// no admin page waits for ever on a MySQL that hangs (core/readGuard.js). Only the addresses of the admin page, and those of
+// the tree when an admin asks: the tree inside the admin page keeps asking after the admin went on to another page. Tablets
+// get the visitor form from this server too, and it asks for its questions once, so an error there would stay on the screen.
+// It stands before everything that reads the database
+const readGuard = db.guardReads();
+app.use(['/api/admin', '/api/pledgeboard/admin'], readGuard);
+app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user ? readGuard(req, res, next) : next()));
 app.use(adminSessions.dropEnded);
 app.use('/api/admin', rememberRestore);
 app.use('/api/pledgeboard/admin', rememberRestore); // the admin page's pledge routes ask for a sign-in too

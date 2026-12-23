@@ -137,9 +137,6 @@
 //    router.get('/archive'            - Get archived feedback (older than 3 months) (DONE BY PRETI)
 //    router.post('/archive/update-status' - Manually trigger archive status update (DONE BY PRETI)
 //    router.get('/archive/stats'      - Archive Statistics (DONE BY PRETI)
-//    router.post('/bulk-decrypt-archive' - Bulk decrypt archived emails with admin verification (DONE BY PRETI)
-//    router.post('/download-archive-photos' - Download archived photos as ZIP (DONE BY PRETI)
-//    router.get('/download-file/:filename' - Serve downloaded files from temp directory (DONE BY PRETI)
 // 
 // 8. ARCHIVE DELETION ROUTES (System Admin Only)
 //    router.post('/archive/preview-deletion' - Preview deletion count before executing (System Admin only) (DONE BY PRETI)
@@ -1123,6 +1120,13 @@ router.post('/keep-alive', auth.requireAuth, (req, res) => {
 
 // ==================== 5. DASHBOARD ROUTES ====================
 
+// <Jun Kai start>
+// A count that could not be read because the database does not answer is an error, not a 0: the Dashboard then keeps the
+// numbers it has, or says that they could not be loaded
+const notRead = (err) => require('../../core/dbErrors').NOT_ANSWERING.includes(err.code);
+const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The database does not answer, so the feedback numbers could not be read' });
+// <Jun Kai end>
+
 // Dashboard data endpoint - FEEDBACK ONLY (matches Feedback Data page filters)
 router.get('/dashboard', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
     console.debug('📊 Fetching dashboard data (feedback only, SGT timezone)...');
@@ -1167,18 +1171,21 @@ router.get('/dashboard', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-
     db.get(feedbackTodayQuery, [], (err, feedbackToday) => {
         if (err) {
             console.error('❌ Error fetching today\'s feedback:', err);
+            if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
             feedbackToday = { count: 0 };
         }
         
         db.get(feedbackThisWeekQuery, [], (err, feedbackThisWeek) => {
             if (err) {
                 console.error('❌ Error fetching this week\'s feedback:', err);
+                if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
                 feedbackThisWeek = { count: 0 };
             }
             
             db.get(feedbackThisMonthQuery, [], (err, feedbackThisMonth) => {
                 if (err) {
                     console.error('❌ Error fetching this month\'s feedback:', err);
+                    if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
                     feedbackThisMonth = { count: 0 };
                 }
                 
@@ -1331,11 +1338,13 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
     const results = {};
     const queryKeys = Object.keys(queries);
     let completed = 0;
+    let unread = false; // <Jun Kai/>
     
     queryKeys.forEach(key => {
         db.get(queries[key], [], (err, result) => {
             if (err) {
                 console.error(`❌ Error fetching ${key}:`, err);
+                if (notRead(err)) unread = true; // <Jun Kai/>
                 results[key] = 0;
             } else {
                 results[key] = result.count || 0;
@@ -1344,6 +1353,7 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
             completed++;
             
             if (completed === queryKeys.length) {
+                if (unread) return sayNotRead(res); // <Jun Kai/>
                 console.debug('✅ Feedback statistics (REAL DATA):', results);
                 res.json({
                     success: true,
@@ -2787,218 +2797,6 @@ router.get('/archive/stats', auth.requireAuth, auth.requireAdmin, async (req, re
             success: false,
             error: 'Failed to fetch archive statistics'
         });
-    }
-});
-
-// Bulk Decrypt Archive Emails
-router.post('/bulk-decrypt-archive', auth.requireAuth, auth.requireAdmin, requestLimit.passwordChecks, async (req, res) => { // <Jun Kai/> system admins only
-    try {
-        const { password, emails } = req.body;
-        const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-        
-        if (!username || !password || !emails) {
-            return res.json({ success: false, message: 'Missing required fields' });
-        }
-        
-        // Verify admin password
-        const [adminUsers] = await db.query(
-            'SELECT * FROM admin_users WHERE username = ? AND is_active = 1',
-            [username]
-        );
-        
-        if (adminUsers.length === 0) {
-            // Log failed attempt
-            await db.query(
-                'INSERT INTO audit_logs (action, admin_username, target_type, ip_address, user_agent) VALUES (?, ?, ?, ?, ?)',
-                ['ARCHIVE_BULK_DECRYPT_FAILED', username, 'archive_emails', req.ip, req.get('user-agent')]
-            );
-            
-            return res.json({ success: false, message: 'User not found' });
-        }
-        
-        const user = adminUsers[0];
-        
-        // Verify password
-        const passwordMatch = await bcrypt.compare(password, user.password_hash);
-        
-        if (!passwordMatch) {
-            // Log failed attempt
-            await db.query(
-                'INSERT INTO audit_logs (action, admin_username, target_type, ip_address, user_agent) VALUES (?, ?, ?, ?, ?)',
-                ['ARCHIVE_BULK_DECRYPT_FAILED', username, 'archive_emails', req.ip, req.get('user-agent')]
-            );
-            
-            return res.json({ success: false, message: 'Invalid password' });
-        }
-        
-        // Decrypt emails
-        const decryptedEmails = Object.create(null); // <Jun Kai/> no prototype: an id can never be read as a built-in key
-        
-        for (const item of emails) {
-            if (item.email_encrypted && item.email_encrypted.includes(':')) {
-                try {
-                    const decrypted = auth.decryptEmail(item.email_encrypted);
-                    if (decrypted) {
-                        decryptedEmails[item.id] = decrypted;
-                    }
-                } catch (error) {
-                    console.error('Error decrypting email for ID %s:', forLog(item.id), error); // <Jun Kai/> the id is a value, not part of the format
-                }
-            }
-        }
-        
-        // Log successful decryption
-        await db.query(
-            'INSERT INTO audit_logs (action, admin_username, target_type, target_id, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
-            ['ARCHIVE_BULK_DECRYPT', username, 'archive_emails', Object.keys(decryptedEmails).length, req.ip, req.get('user-agent')]
-        );
-        
-        res.json({
-            success: true,
-            decryptedEmails: decryptedEmails
-        });
-        
-    } catch (error) {
-        console.error('Error in bulk decrypt archive:', error);
-        res.status(500).json({
-            success: false,
-            message: 'Server error during decryption'
-        });
-    }
-});
-
-// Download Archive Photos (ZIP)
-router.post('/download-archive-photos', auth.requireAuth, auth.requireAdmin, requestLimit.heavyWork, async (req, res) => { // <Jun Kai/> system admins only
-    try {
-        const { feedbackIds } = req.body;
-        const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-        
-        if (!username || !feedbackIds || !Array.isArray(feedbackIds)) {
-            return res.json({ success: false, message: 'Missing required fields' });
-        }
-        
-        // Get photos for archived feedback
-        const placeholders = feedbackIds.map(() => '?').join(',');
-        const [feedbackData] = await db.query(
-            `SELECT id, photo_path, processed_photo_path 
-             FROM feedback 
-             WHERE id IN (${placeholders}) AND archive_status = 'archived'`,
-            feedbackIds
-        );
-        
-        if (feedbackData.length === 0) {
-            return res.json({ success: false, message: 'No photos found in archived feedback' });
-        }
-        
-        // Collect all photo paths
-        const photoPaths = [];
-        for (const item of feedbackData) {
-            if (insideUploads(item.photo_path)) { // <Jun Kai/> null when the stored path leaves the uploads folder
-                photoPaths.push({
-                    id: item.id,
-                    type: 'raw',
-                    path: insideUploads(item.photo_path)
-                });
-            }
-            if (insideUploads(item.processed_photo_path)) { // <Jun Kai/> null when the stored path leaves the uploads folder
-                photoPaths.push({
-                    id: item.id,
-                    type: 'processed',
-                    path: insideUploads(item.processed_photo_path)
-                });
-            }
-        }
-        
-        if (photoPaths.length === 0) {
-            return res.json({ success: false, message: 'No photo files found' });
-        }
-        
-        // Create ZIP file
-        const zipFilename = `archived_photos_${Date.now()}.zip`;
-        const zipPath = path.join(paths.UPLOADS, 'temp', zipFilename);
-        
-        // Ensure temp directory exists
-        const tempDir = path.join(paths.UPLOADS, 'temp');
-        if (!fs.existsSync(tempDir)) {
-            fs.mkdirSync(tempDir, { recursive: true });
-        }
-        
-        const output = fs.createWriteStream(zipPath);
-        const archive = createZipArchive({ zlib: { level: 9 } });
-        
-        output.on('close', async () => {
-            // Log the download
-            await db.query(
-                'INSERT INTO audit_logs (action, admin_username, target_type, target_id, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
-                ['ARCHIVE_PHOTOS_DOWNLOAD', username, 'archive_photos', photoPaths.length, req.ip, req.get('user-agent')]
-            );
-            
-            res.json({
-                success: true,
-                zipPath: zipFilename,
-                photoCount: photoPaths.length
-            });
-        });
-        
-        archive.on('error', (err) => {
-            console.error('Archive error:', err);
-            res.status(500).json({
-                success: false,
-                message: 'Error creating ZIP file'
-            });
-        });
-        
-        archive.pipe(output);
-        
-        // Add photos to archive
-        for (const photo of photoPaths) {
-            if (fs.existsSync(photo.path)) {
-                const filename = `feedback_${photo.id}_${photo.type}_${path.basename(photo.path)}`;
-                archive.file(photo.path, { name: filename });
-            }
-        }
-        
-        archive.finalize();
-        
-    } catch (error) {
-        console.error('Error downloading archive photos:', error);
-        res.status(500).json({
-            success: false,
-            message: 'Server error'
-        });
-    }
-});
-
-// Download file (for ZIP downloads)
-router.get('/download-file/:filename', auth.requireAuth, requestLimit.heavyWork, async (req, res) => {
-    try {
-        const filename = path.basename(req.params.filename || '');
-        const tempDir = path.join(paths.UPLOADS, 'temp');
-        const filePath = path.join(tempDir, filename);
-        if (!filename || !filePath.startsWith(tempDir + path.sep)) {
-            return res.status(400).send('Invalid file name');
-        }
-        
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).send('File not found');
-        }
-        
-        res.download(filePath, filename, (err) => {
-            if (err) {
-                console.error('Error downloading file:', err);
-            }
-            
-            // Delete temp file after download
-            setTimeout(() => {
-                if (fs.existsSync(filePath)) {
-                    fs.unlinkSync(filePath);
-                }
-            }, 60000); // Delete after 1 minute
-        });
-        
-    } catch (error) {
-        console.error('Error in download-file:', error);
-        res.status(500).send('Server error');
     }
 });
 
@@ -5991,6 +5789,7 @@ router.post('/vips', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
         }
 
         console.debug(`✅ VIP added with ID: ${this.lastID}`);
+        logAudit('ADD_VIP', req.session.user.username, 'vip', this.lastID, req); // <Jun Kai/> the number of the VIP, never the name
 
         return res.json({
             success: true,
@@ -6028,6 +5827,7 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
         }
 
         console.debug(`✅ VIP deleted: ${forLog(name)}`); // <Jun Kai/>
+        logAudit('DELETE_VIP', req.session.user.username, 'vip', null, req); // <Jun Kai/> without the name, so it does not outlive the VIP
         return res.json({
             success: true,
             message: 'VIP deleted successfully',
@@ -6040,24 +5840,20 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
 // ==================== 20. FORM UI CONFIGURATION ====================
 // Read + write feedback form UI settings 
 
-const FORM_UI_CONFIG_PATH = paths.dataFile('form-ui.json');
+// <Jun Kai/> reads backend/data/form-ui.json, and keeps a copy of a damaged file before it is saved over
+const formUiFile = require('../../core/settingsFile').open('form-ui.json');
 
 // GET /api/admin/form-ui
 // Load current form UI configuration
 router.get('/form-ui', auth.requireAuth, (req, res) => {
   try {
-    if (!fs.existsSync(FORM_UI_CONFIG_PATH)) {
-      return res.json({
-        background: '',
-        landingTitle: '',
-        landingSubtitle: '',
-        showLandingPageQRCode: false
-      });
-    }
-
-    const raw = fs.readFileSync(FORM_UI_CONFIG_PATH, 'utf8');
-    const data = JSON.parse(raw);
-    res.json(data);
+    // <Jun Kai/> nothing that can be read: the built in start screen
+    res.json(formUiFile.read() || {
+      background: '',
+      landingTitle: '',
+      landingSubtitle: '',
+      showLandingPageQRCode: false
+    });
   } catch (error) {
     console.error('❌ Error reading form-ui.json:', error);
     res.status(500).json({ success: false, error: 'Failed to load form UI config' });
@@ -6091,11 +5887,7 @@ router.put('/form-ui', auth.requireAdmin, (req, res) => { // <Jun Kai/> System A
       showLandingPageQRCode
     };
 
-    // Ensure config folder exists
-    const dir = path.dirname(FORM_UI_CONFIG_PATH);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-    fs.writeFileSync(FORM_UI_CONFIG_PATH, JSON.stringify(payload, null, 2), 'utf8');
+    formUiFile.save(payload); // <Jun Kai/>
 
     // Optional: audit log (uses your existing audit logger)
     if (req.session?.user?.username) {
@@ -7566,16 +7358,20 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     if (!need) return res.status(400).json({ success: false, error: `Unknown provider "${merged.provider}"` });
     const missing = need.filter((f) => !merged[merged.provider] || String(merged[merged.provider][f] ?? '').trim() === '');
     if (missing.length) return res.status(400).json({ success: false, error: `Missing ${merged.provider} settings: ${missing.join(', ')}` });
-    emailConfigStore.saveEmailConfig(merged);
+    const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>
+    // <Jun Kai/> who changed the mail account and when, never the account itself
+    const logChange = () => logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req);
     if (emailService.reloadEmailService) {
       try {
         await emailService.reloadEmailService(); // no restart
       } catch (reloadErr) {
-        emailConfigStore.saveEmailConfig(existing); // keep the settings that worked
+        // <Jun Kai/> when the old file (a damaged one too) cannot be put back, the new one stays, so that is a change too
+        try { putBack(); } catch (err) { logChange(); throw err; } // keep the settings that worked
         await emailService.reloadEmailService().catch(() => {});
         return res.status(400).json({ success: false, error: `Not saved, the mail service rejected these settings: ${reloadErr.message}` });
       }
     }
+    logChange(); // <Jun Kai/>
     res.json({ success: true, message: 'Email config saved and reloaded.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

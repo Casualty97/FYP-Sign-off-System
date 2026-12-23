@@ -79,6 +79,11 @@ function sidePool(name, connectionLimit = 2, more = {}) {
 const pools = () => [['main', pool], ...sidePools.entries()];
 // fn(name, pool) runs for each pool made from now on, right after it is made, so the readings miss none of its waits
 const onNewPool = (fn) => { newPoolListeners.push(fn); };
+// The middleware that keeps the GET requests of a server from waiting for ever on a MySQL that hangs (readGuard.js).
+// The main pool stays as it is until a server asks for it, and only the admin server does
+const guardReads = (options) => require('./readGuard').createReadGuard({
+    pool, connect: () => mysql.createConnection({ ...POOL_OPTIONS, connectTimeout: 0 }), ...options
+});
 // <Jun Kai end>
 
 // =================== 2. DATABASE CONNECTION TEST =================== 
@@ -235,6 +240,7 @@ module.exports = {
     // <Jun Kai start>
     sidePool,
     pools,
-    onNewPool
+    onNewPool,
+    guardReads
     // <Jun Kai end>
 };

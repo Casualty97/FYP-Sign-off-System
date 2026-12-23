@@ -11,7 +11,7 @@
 
 **What it does**
 
-Every admin action is logged and listed with filters and CSV export (since 31 Oct logAudit records every action; text target ids go into target_type).
+Every admin action is logged and listed with filters and CSV export (since 31 Oct logAudit records every action; text target ids go into target_type). Since 23 Dec 2026 a new mail account and a VIP added or removed are logged too. The line holds no login and no VIP name: an added VIP shows its number, a removed one only that it happened.
 
 **While the database is down**
 
