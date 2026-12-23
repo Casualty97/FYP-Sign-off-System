@@ -216,6 +216,19 @@ test('a click on a button that is not green never opens an old green page first'
     }
 });
 
+test('after an overview that failed, a good status opens the page with that status and not with the old error', QUICK, async () => {
+    const p = await goodPage();
+    p.run("mtLoad('overview')");
+    await p.last(OVERVIEW).answer({ error: 'x' }, 500);
+    assert.notEqual(p.head(), FINE);
+    p.leave();
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer({ success: true, status: status(p.t) });
+    assert.equal(p.button()[0], 'ok');
+    await p.open();
+    assert.deepEqual([p.head(), p.button()[0]], [FINE, 'ok']);
+});
+
 test('a status that was asked before the newest overview changes nothing', QUICK, async () => {
     for (const end of [(p) => p.last(STATUS).answer({ success: true, status: status(p.t - 60000) }), (p) => p.last(STATUS).fail()]) {
         const p = await goodPage();
