@@ -374,6 +374,7 @@ function getCategory(category) {
  * @returns {boolean} Success status
  */
 function updateCategory(category, updates) {
+  refused = null; // <Jun Kai/>
   try {
     if (['__proto__', 'constructor', 'prototype'].includes(String(category))) return false; // <Jun Kai/> never a settings group
     const config = readParametersConfig();

@@ -919,6 +919,13 @@ test('the pages are told why a save was refused, in the words for staff, and nev
         assert.deepEqual(await put(Object.assign(new Error('EPERM: made up'), { code: 'EPERM', syscall: 'rename' })), [500, `The ${what} file could not be saved, because another program has it open. Try again in a minute. The old settings are still there.`], url);
         assert.equal((await quiet(() => send(router, 'PUT', url, body))).status, 200, `${url} works again`);
     }
+    // the reason of an older save is never given for something else that failed
+    clear();
+    fs.mkdirSync(at(PARAMS.name));
+    assert.equal(await quiet(() => PARAMS.save('New')), false);
+    assert.match(parameters.saveProblem(), /^The kiosk settings file could not be saved/);
+    assert.equal(parameters.updateCategory('constructor', {}), false);
+    assert.equal(parameters.saveProblem(), null);
     const broken = await quiet(() => send(adminRoutes, 'PUT', '/form-ui', null));
     assert.deepEqual([broken.status, broken.body.error], [500, 'Failed to save form UI config']);
 });
