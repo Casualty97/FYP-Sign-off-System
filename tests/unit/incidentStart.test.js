@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for the start of an incident's newest opening (startedAt in backend/features/maintenance/serverDiagnosis.js):
-// the history route and the incident file route both send it, and every part of the file is for that opening, so the
-// page only has to compare two times. The histories are written by the real incident engine over the memory store.
+// the history route and the incident file route both send it, and every part of the file but the comparison with earlier
+// incidents is for that opening, so the page only has to compare two times. The histories are written by the real incident engine over the memory store.
 // Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -63,7 +63,7 @@ async function said(id) {
     return { started: story.body.started, file: file.body.file };
 }
 
-test('the history and the file of an incident name the same start, and every part of the file is for that opening', async () => {
+test('the history and the file of an incident name the same start, and the parts of the file are for that opening', async () => {
     const { store, incidents } = kiosk();
     const outage = (from, to) => incidents.recordOutage({ since: T0 + from * MIN, until: T0 + to * MIN, failedChecks: 3 });
     const id = await outage(0, 5);

@@ -97,6 +97,7 @@ const ONE = 'Advice for opening one';
 const TWO = 'Advice for opening two';
 const EP2 = T0 + 2 * MIN;
 const BEING_READ = 'The newest copy of this file is being read.';
+const FAILED = 'The newest copy of this file could not be read. Close this file and open it again to try again.';
 // the line at the top of the file about which opening it shows
 const notesOf = (html) => [...html.matchAll(/<p class="mt-soft mt-file-ep">([^<]*)<\/p>/g)].map((m) => m[1]);
 
@@ -328,20 +329,24 @@ test('a visitor count made while the incident was open is read once more when it
 });
 
 test('a failed read of the newest opening says so, never loops, and never shows the earlier opening as current', async () => {
-    const page = await closedAndRead();
+    const page = await closedAndRead(), again = 'This incident opened again at ' + page.clockOf(EP2) + '. ';
     reopenLive(page);
     await page.paint();
     assert.equal(page.files().length, 2);
+    // the history named the new opening after that read was sent, so the page tries once more by itself
+    await page.fail(page.lastFile());
+    assert.equal(page.files().length, 3);
+    assert.deepEqual(page.note(), [again + BEING_READ]);
     await page.fail(page.lastFile());
     const html = page.html();
-    assert.deepEqual(notesOf(html), ['This incident opened again at ' + page.clockOf(EP2) + '. The newest copy of this file could not be read. Close this file and open it again to try again.']);
+    assert.deepEqual(notesOf(html), [again + FAILED]);
     assert.ok(!html.includes(ONE));
     for (const line of ['What changed could not be read.', 'The readings could not be read.', 'What visitors met could not be read.', 'The history could not be read.']) assert.ok(html.includes(line), line);
     await page.wait(3 * MIN, 5 * SEC);
-    assert.equal(page.files().length, 2, 'no read again by itself after a failure');
+    assert.equal(page.files().length, 3, 'not again after that');
     page.close();
     await page.open();
-    assert.equal(page.files().length, 3, 'opening the file again tries again');
+    assert.equal(page.files().length, 4, 'opening the file again tries again');
     await page.answer(page.lastFile(), fileOf(EP2, { advice: TWO }));
     assert.ok(page.html().includes(TWO));
     assert.ok(!page.html().includes('What visitors met could not be read.'));
@@ -428,7 +433,7 @@ test('an outage written later that joins the last opening from an earlier start 
     later();
     await page.paint();
     assert.equal(page.files().length, 2);
-    assert.ok(!page.html().includes(ONE));
+    assert.deepEqual(page.note(), ['This is the file as it was read at ' + page.clockOf(EP2 + 2 * MIN) + '. ' + BEING_READ]);
     await page.answer(page.lastFile(), fileOf(start, { advice: TWO }));
     assert.ok(page.html().includes(TWO));
     assert.ok(!page.html().includes('mt-file-ep'));
@@ -547,14 +552,14 @@ test('the proof from visitors of an earlier opening is not shown for the newest 
 });
 
 test('a history read between the saved row and its new opening is read again, and the old file is not shown as current', async () => {
-    const page = await closedAndRead();
+    const page = await closedAndRead(), old = ['This is the file as it was read at ' + page.clockOf(T0) + '. It may not be for the newest opening. ' + BEING_READ];
     // the row says open, the history does not hold the reopening yet
     page.setRow({ status: 'open', resolved_at: null, occurrences: 2 });
     page.story = story(page.ctx.incidentsList[0], [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
     page.run('miPaintFile()');
     assert.equal(page.stories().length, 2);
     await page.answer(page.stories()[1], page.story);
-    assert.ok(!page.html().includes(ONE), 'an open incident is not shown with the file of its closed opening');
+    assert.deepEqual(page.note(), old);
     assert.equal(page.stories().length, 3, 'the history is read once more');
     reopenLive(page);
     await page.stories_();
@@ -568,7 +573,7 @@ test('a history read between the saved row and its new opening is read again, an
     past.story = story(past.ctx.incidentsList[0], [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
     past.run('miPaintFile()');
     await past.answer(past.stories()[1], past.story);
-    assert.ok(!past.html().includes(ONE));
+    assert.deepEqual(past.note(), old);
     assert.equal(past.stories().length, 3);
     // a history that never gets it is not read in a loop
     await past.wait(2 * MIN, 5 * SEC);
@@ -581,7 +586,7 @@ test('while the history does not explain the list row, the file says that the in
     const page = filePage(row);
     page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
     await page.open();
-    const line = 'This is the file as it was read at ' + page.clockOf(T0) + '. This incident may have opened again since this file was read.';
+    const line = 'This is the file as it was read at ' + page.clockOf(T0) + '. It may not be for the newest opening.';
     await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE }));
     assert.deepEqual(page.note(), [line]);
     await page.wait(60 * MIN, 5 * SEC);
@@ -917,31 +922,44 @@ test('a new opening is read at once, also right after an answer and while the hi
     page.run('miPaintFile()');
     assert.equal(page.files().length, 2, 'two seconds after the last answer');
     assert.equal(page.stories().filter((c) => !c.done).length, 1, 'the history has not answered');
-    assert.ok(!page.html().includes(ONE));
     await page.answer(page.lastFile(), fileOf(EP2, { advice: TWO }));
     assert.ok(page.html().includes(TWO));
 });
 
-test('the file of a closed opening goes away when the list says it is open, also while an earlier read is on its way', async () => {
-    const row = closedRow();
-    const page = filePage(row);
-    page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+test('a file that is already for the new opening stays on screen when the list row catches up, also when the read for that row fails', async () => {
+    const now = openRow({ occurrences: 2, last_seen_at: iso(EP2) }), read = EP2 + 5 * SEC;
+    const page = filePage(closedRow());
+    page.clock.now = read;
+    page.story = story(now, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED), ev(3, 'reopened', EP2)]);
     await page.open();
-    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE, state: 'partial' }));
-    page.clock.now += 2 * MIN;
+    await page.answer(page.lastFile(), fileOf(EP2, { advice: TWO, open: true }));
+    page.clock.now += 14 * SEC;
+    page.setRow(now);
     await page.paint();
-    assert.equal(page.files().length, 2);
-    page.setRow({ status: 'open', resolved_at: null, occurrences: 2 });
-    page.run('miPaintFile()');
-    assert.ok(!page.html().includes(ONE));
-    assert.ok(page.html().includes('Reading what changed.'));
+    assert.equal(page.files().length, 2, 'read again for the row that changed');
+    assert.ok(page.html().includes(TWO));
     assert.deepEqual(page.note(), []);
-    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE }));
-    assert.equal(page.files().length, 3, 'that read was for the closed incident');
-    assert.ok(!page.html().includes(ONE));
     await page.fail(page.lastFile());
-    assert.ok(!page.html().includes(ONE));
-    assert.ok(page.html().includes('What changed could not be read.'));
+    assert.ok(page.html().includes(TWO));
+    assert.deepEqual(page.note(), ['This is the file as it was read at ' + page.clockOf(read) + '. ' + FAILED]);
+    await page.wait(3 * MIN, 5 * SEC);
+    assert.equal(page.files().length, 2, 'the history named that opening before the read was sent, so it is not tried again');
+});
+
+test('part 6 names the first opening it is about when the incident opened again, and only then', async () => {
+    const page = await closedAndRead(), said = 'Incidents are compared by their first opening, so this part is about ' + page.clockOf(OPENED) +
+        '. Parts 1 and 2 are about the newest opening, at ' + page.clockOf(EP2) + '.';
+    const file = (ep) => { const f = fileOf(ep); f.file.investigation = { state: 'not-enough-history', inHistory: true, episodes: 1, incidents: 1, normal: 30 }; return f; };
+    page.close();
+    page.run('mi.files.clear()');
+    await page.open();
+    await page.answer(page.lastFile(), file(OPENED));
+    assert.ok(page.html().includes('Not enough history yet'));
+    assert.ok(!page.html().includes('by their first opening'));
+    reopenLive(page);
+    await page.paint();
+    await page.answer(page.lastFile(), file(EP2));
+    assert.ok(page.html().includes(said));
 });
 
 test('painting the file again keeps the place a reader scrolled to and the button that had the focus', async () => {
@@ -1020,7 +1038,7 @@ test('a history that does not say when the newest opening began is never taken a
     page.story = { ...story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]), started: undefined };
     await page.open();
     await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE }));
-    assert.deepEqual(page.note(), ['This is the file as it was read at ' + page.clockOf(T0) + '. This incident may have opened again since this file was read.']);
+    assert.deepEqual(page.note(), ['This is the file as it was read at ' + page.clockOf(T0) + '. It may not be for the newest opening.']);
     await page.wait(60 * MIN, 5 * SEC);
     assert.equal(page.files().length, 1, 'not in a loop');
     assert.equal(page.stories().length, 2);
@@ -1045,6 +1063,7 @@ test('the lines about the newest opening are these plain short sentences', async
     reopenLive(page);
     await page.paint();
     keep(page);
+    await page.fail(page.lastFile());
     await page.fail(page.lastFile());
     keep(page);
 
@@ -1072,15 +1091,14 @@ test('the lines about the newest opening are these plain short sentences', async
     await page.stories_();
     keep(page);
 
-    const failed = 'The newest copy of this file could not be read. Close this file and open it again to try again.';
     assert.deepEqual(seen, [
         'This incident opened again at ' + at + '. ' + BEING_READ,
-        'This incident opened again at ' + at + '. ' + failed,
+        'This incident opened again at ' + at + '. ' + FAILED,
         'This is the file as it was read at ' + page.clockOf(T0 + 5 * MIN) + ', for the opening at ' + page.clockOf(OPENED) + '. This incident opened again at ' + at + '.',
         'This is the file as it was read at ' + readAt + '.',
         'This is the file as it was read at ' + readAt + '. ' + BEING_READ,
-        'This is the file as it was read at ' + readAt + '. ' + failed,
-        'This is the file as it was read at ' + readAt + '. This incident may have opened again since this file was read. ' + failed
+        'This is the file as it was read at ' + readAt + '. ' + FAILED,
+        'This is the file as it was read at ' + readAt + '. It may not be for the newest opening. ' + FAILED
     ]);
     for (const line of seen) {
         assert.doesNotMatch(line, /[\u2013\u2014;]/, line);

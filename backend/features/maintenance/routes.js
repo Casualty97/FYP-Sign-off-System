@@ -157,7 +157,8 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
         const engine = require('../aiops/engine');
         const incident = await engine.store.get(id);
         if (!incident) return res.status(404).json({ success: false, error: 'Incident not found' });
-        // one read of the history and one start for every part, so an opening written in between never splits the file
+        // one read of the history and one start for every part, so an opening written in between never splits the file.
+        // Only the investigation takes the first opening: it compares whole incidents, each by its own first opening
         const now = Date.now(), history = await engine.store.events(id), events = async () => history;
         const started = serverDiagnosis.startedAt(incident, history, now);
         const fromMs = new Date(started).getTime() - incidentFile.BEFORE_MS;

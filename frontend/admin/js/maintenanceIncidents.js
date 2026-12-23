@@ -225,7 +225,7 @@ function miReason(data) {
 
 // how an incident ended: [kind, short label, sentence]
 function miEnding(inc, data) {
-    if (!miDone(inc)) return ['open', 'Still open', 'The kiosk keeps checking. This file is updated as things happen.'];
+    if (!miDone(inc)) return ['open', 'Still open', 'The kiosk keeps checking, and what it finds is added to this file.'];
     const sec = ((miMs(inc.resolved_at) || 0) - (miMs(inc.opened_at) || 0)) / 1000;
     const dur = sec >= 1 ? incidentShort(sec) : '';
     const run = inc.fixRun, reason = miReason(data);
@@ -1066,10 +1066,9 @@ function miHistoryWhole({ incident, events }) {
 // the start of the newest opening the page knows, or null
 const miFileCur = (key) => { const data = miData(key); return data && miMs(data.started); };
 
-// One entry per incident. file is the newest answer, at the time it came, was the list row it was asked for, ep the
-// opening it is for and epAt when that opening was first read. mark and cur are the list row and the opening the newest
-// read was sent for (a failed one counts for the opening known by then), and flight its number while it has no answer.
-// Only the newest read counts, so a late answer never replaces a newer one.
+// One entry per incident. file is the newest answer, at the time it came, ep the opening it is for and epAt when that
+// opening was first read. mark and cur are the list row and the opening the newest read was sent for, and flight its
+// number while it has no answer. Only the newest read counts, so a late answer never replaces a newer one.
 async function miLoadFile(id) {
     const key = String(id), inc = miIncident(key), flight = ++mi.fileReq;
     if (!mi.files.has(key)) mi.files.set(key, { file: null, ep: null });
@@ -1078,11 +1077,11 @@ async function miLoadFile(id) {
     try {
         const file = (await incidentsFetch(`/api/admin/maintenance/incident-file/${encodeURIComponent(key)}`)).file || {}, ep = miMs(file.to);
         if (entry.flight === flight) {
-            Object.assign(entry, { flight: 0, file, was: mark, ep, epAt: ep === entry.ep ? entry.epAt : Date.now(), at: Date.now(), failed: false,
+            Object.assign(entry, { flight: 0, file, ep, epAt: ep === entry.ep ? entry.epAt : Date.now(), at: Date.now(), failed: false,
                 retry: Boolean(file.investigation && file.investigation.state === 'skipped') });
         }
     } catch (error) {
-        if (entry.flight === flight) Object.assign(entry, { flight: 0, failed: true, cur: miFileCur(key) });
+        if (entry.flight === flight) Object.assign(entry, { flight: 0, failed: true });
     }
     if (mi.fileId === key) miPaintFile();
 }
@@ -1121,17 +1120,17 @@ function miFilePause(entry) {
 }
 
 // What the list row and the history say about the file on screen. behind: the history does not explain the row (it is
-// older, or misses the last opening or closing). later: the history names a newer opening than the file is for. past: the
-// file is for an earlier opening, also when the list row says so first (it was closed, and is open or has a new end now).
+// older, or misses the last opening or closing). later: the history names a newer opening than the file is for. The row
+// alone does not say that: it is read less often than the file, so it can still be older than a file that is right.
 function miFileStand(key, inc, data, entry) {
     const mark = miRowMark(inc), cur = miFileCur(key), later = entry.ep !== null && cur > entry.ep;
-    return { mark, cur, later, past: later || Boolean(entry.was && entry.was !== 'open' && entry.was !== mark),
+    return { mark, cur, later,
         behind: Boolean(data) && (cur === null || miRowMark(data.incident) !== mark || !miHistoryWhole(data)) };
 }
 
 // Reads started from painting. An answer paints again, so each is sent once for the same change: the history once more
 // for a row it does not explain, and the file when the row changed or a newer opening came. A read that failed is not
-// tried again by itself: closing the file and opening it again does that.
+// tried again by itself, only for an opening that came after it was sent: closing the file and opening it again does that.
 function miFileFollow(key, data, entry, st) {
     const ask = [key, st.mark, st.cur, data && miRowMark(data.incident)].join(' ');
     if (st.behind && !mi.loading.has(key) && !mi.fileOnce.has(ask)) {
@@ -1148,13 +1147,13 @@ function miFileView(key, inc, data, entry, st) {
     const again = st.later ? ' This incident opened again at ' + clock(st.cur) + '.' : '';
     const read = entry.flight ? ' The newest copy of this file is being read.'
         : entry.failed ? ' The newest copy of this file could not be read. Close this file and open it again to try again.' : '';
-    if (!entry.file || (st.past && read)) return { file: null, error: !entry.flight, note: again && again + read };
+    if (!entry.file || (st.later && read)) return { file: null, error: !entry.flight, note: again && again + read };
     const after = entry.file.impact && entry.file.impact.after;
     const lost = st.behind && !(mi.loading.has(key) && miRowMark(data.incident) !== st.mark);
     const old = miSince(entry.at) > 60000 && (entry.flight || !miDone(inc) || (after && after.lookedMs < 3600000));
     if (!st.later && !lost && !old && !entry.failed) return { file: entry.file, note: '' };
     return { file: entry.file, note: 'This is the file as it was read at ' + clock(entry.at) + (st.later ? ', for the opening at ' + clock(entry.ep) : '') + '.' +
-        again + (lost && !again ? ' This incident may have opened again since this file was read.' : '') + read };
+        again + (lost && !again ? ' It may not be for the newest opening.' : '') + read };
 }
 
 // the story for the file is read here, because incidents.js only keeps the chosen incident fresh
@@ -1490,7 +1489,7 @@ function miFileHistory(extra, inc) {
     if (inc.test || inc.detector === 'test') return '';
     if (extra.error) return wrap('<p class="mt-soft">The history could not be read.</p>');
     if (!extra.file) return wrap('<p class="mt-soft">Reading the history.</p>');
-    const r = maintenanceInvestigation.report(extra.file.investigation || null, { test: false, openedAt: miMs(inc.opened_at), clock, day });
+    const r = maintenanceInvestigation.report(extra.file.investigation || null, { test: false, openedAt: miMs(inc.opened_at), newestAt: miMs(extra.file.to), clock, day });
     if (!r) return '';
     const line = (m) => (typeof m === 'string' ? miEsc(m) : miEsc(m.pre) + miT(m.text));
     let html = '<p class="mt-inv-lead">' + miEsc(r.lead) + '</p>';
