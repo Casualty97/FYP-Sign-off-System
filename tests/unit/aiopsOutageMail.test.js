@@ -58,8 +58,8 @@ function kiosk({ conf: changes = {}, services = true } = {}) {
                 store: theStore, settings: current, now: () => new Date(w.now),
                 stateFile: () => file('mail.json'), recipientsFile: () => file('recipients.json'),
                 recipients: async () => { w.queries++; if (w.dbError) throw w.dbError; return ['admin@example.com']; },
-                ready: async () => w.mailReady,
-                send: async (message) => { w.sent.push({ at: w.now, subject: message.subject, text: message.text }); if (w.onSend) w.onSend(); return { success: true }; }
+                ready: async () => { if (w.readyError) { w.readyError = false; throw new Error('the mail account could not be read'); } return w.mailReady; },
+                send: async (message) => { if (w.hold && message.subject.startsWith('Fixed')) await w.hold; w.sent.push({ at: w.now, subject: message.subject, text: message.text }); if (w.onSend) w.onSend(); return { success: true }; }
             });
             return mail;
         }
@@ -120,11 +120,13 @@ test('the detection switched off in the middle of an outage: still one outage, a
         assert.deepEqual(k.w.sent.map((m) => m.subject), ['Fault: Database not answering']);
         // the PC sleeps for an hour and the database is still not answering: no new fault email while the detection is off
         k.w.now += HOUR;
-        await k.run(5);
+        await k.run(15);
+        assert.equal(k.outage().current.failures, 15, 'the hour of sleep split the outage');
         assert.deepEqual(k.w.sent.map((m) => m.subject), ['Fault: Database not answering']);
         k.w.dbError = null;
         await k.run(3);
         assert.equal(k.subjects('Fault').length, 1);
+        assert.equal(k.subjects('Fixed').length, 2);
         assert.match(k.subjects('Fixed')[0].text, /The first check that failed was at 23 Dec 2026, 9:09 am and the last one at 23 Dec 2026, 9:48 am \(Singapore time\)\. When it came back after that is not known\./);
         assert.deepEqual(await k.store.list({ status: 'all' }), [], 'nothing is saved while the detection is off');
     });
@@ -244,6 +246,44 @@ test('an email that waits from an earlier outage never makes the next outage sen
     });
 });
 
+test('an email that takes minutes to go out does not make the next outage send its first email twice', async () => {
+    await quietly(kiosk(), async (k) => {
+        await k.run(8);
+        k.w.dbError = refused();
+        await k.run(3);
+        let release;
+        k.w.hold = new Promise((resolve) => { release = resolve; });
+        k.w.dbError = null;
+        await k.run(1);
+        k.w.dbError = refused();
+        await k.run(3);
+        assert.equal(k.subjects('Fault').length, 2);
+        release();
+        await k.run(3);
+        assert.deepEqual(k.w.sent.map((m) => m.subject), ['Fault: Database not answering', 'Fault: Database not answering', 'Fixed: Database answering again']);
+    });
+});
+
+test('an outage email that cannot be tried never holds the email of another fault, and is tried again', async () => {
+    await quietly(kiosk(), async (k) => {
+        await k.run(8);
+        k.w.dbError = refused();
+        await k.run(3);
+        k.w.mailReady = false;
+        k.w.dbError = null;
+        await k.run(1);
+        const at = new Date(k.w.now + MINUTE).toISOString();
+        const id = await k.store.insert({ fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, status: 'open', opened_at: at, last_seen_at: at, occurrences: 1 });
+        await k.store.addEvent(id, 'opened', {}, at);
+        k.w.mailReady = true;
+        k.w.readyError = true; // the first question about the mail account fails
+        await k.run(1);
+        assert.deepEqual(k.w.sent.map((m) => m.subject), ['Fault: Database not answering', 'Fault: Kiosk server down']);
+        await k.run(1);
+        assert.equal(k.subjects('Fixed: Database answering again').length, 1);
+    });
+});
+
 test('waiting outage emails in a damaged state file are left out, and switching the emails off forgets them', async () => {
     await quietly(kiosk(), async (k) => {
         await k.run(2);
@@ -264,13 +304,15 @@ test('waiting outage emails in a damaged state file are left out, and switching 
         await k.run(1);
         assert.match(k.w.sent[1].text, /When it came back after that is not known\./);
 
-        write([good]);
-        k.conf.faultEmails = false;
-        k.restart();
-        await k.run(1);
-        k.conf.faultEmails = true;
-        await k.run(1);
-        assert.equal(k.w.sent.length, 2);
+        for (const primed of [true, false]) {
+            fs.writeFileSync(k.file('mail.json'), JSON.stringify({ ...saved, primed, episodes: {}, backs: [good] }));
+            k.conf.faultEmails = false;
+            k.restart();
+            await k.run(1);
+            k.conf.faultEmails = true;
+            await k.run(1);
+            assert.equal(k.w.sent.length, 2, `primed: ${primed}`);
+        }
     });
 });
 
@@ -287,6 +329,30 @@ test('the check and the sweep after it never send the same email twice, and a sw
         k.w.onSend = () => { k.conf.faultEmails = false; };
         assert.equal(await k.mail().outageBack(outage(-20)), false);
         assert.equal(k.w.sent.length, 2, 'the older one went out, then the emails were switched off');
+    });
+});
+
+test('with the detection off from the start nothing is checked, so nothing is mailed about the database', async () => {
+    await quietly(kiosk({ conf: { enabled: false } }), async (k) => {
+        await k.run(8);
+        k.w.dbError = refused();
+        await k.run(90); // the hourly clean up fails in it, which is one failed check and no outage
+        k.w.dbError = null;
+        await k.run(5);
+        assert.deepEqual(k.w.sent, []);
+        assert.deepEqual(k.outage(), { current: null, finished: [] });
+    });
+});
+
+test('the 5 newest outages wait at most', async () => {
+    await quietly(kiosk(), async (k) => {
+        await k.run(2);
+        k.w.mailReady = false;
+        for (let hour = 8; hour > 0; hour--) await k.mail().outageBack({ since: START - hour * HOUR, until: START - hour * HOUR + MINUTE, endKnown: true });
+        assert.deepEqual(JSON.parse(fs.readFileSync(k.file('mail.json'), 'utf8')).backs.map((back) => (START - back.since) / HOUR), [5, 4, 3, 2, 1]);
+        k.w.mailReady = true;
+        await k.run(2);
+        assert.equal(k.w.sent.length, 5);
     });
 });
 
