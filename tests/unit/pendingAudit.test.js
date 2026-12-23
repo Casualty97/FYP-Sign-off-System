@@ -59,26 +59,27 @@ function fakeMysql() {
     }
 
     function connection(giveBack) {
-        const c = { tx: null, closed: false, late: false };
+        const c = { tx: null, closed: false, busy: false };
+        const undo = () => { open.delete(c.tx); c.tx = null; };
         c.query = (sql, values, done) => {
             my.asked.push({ sql, values });
             const fault = my.fault(sql, values) || {};
             const step = () => {
-                if (fault.hang || (c.closed && !c.late)) return;
+                if (fault.hang || (c.closed && !c.busy)) return;
                 let result;
-                try {
-                    if (fault.error) throw fault.error;
-                    result = execute(c, sql, values);
-                } catch (error) { return void done(error); }
-                if (result === WAIT) return void setTimeout(step, 2);
-                if (!fault.lost && !c.late) done(null, result);
+                let error = fault.error;
+                try { if (!error) result = execute(c, sql, values); } catch (e) { error = e; }
+                if (result === WAIT && !c.closed) return void setTimeout(step, 2);
+                // a statement that was still at work when its connection closed: what is not committed is undone now
+                c.busy = false;
+                if (c.closed) return undo();
+                if (!fault.lost && !fault.late) done(error || null, result);
             };
             if (!fault.late) return void setImmediate(step);
-            c.late = true;
+            c.busy = true;
             setTimeout(step, fault.late);
         };
-        const undo = () => { if (c.tx && !c.late) { open.delete(c.tx); c.tx = null; } };
-        c.destroy = () => { if (c.closed) return; c.closed = true; undo(); giveBack(); };
+        c.destroy = () => { if (c.closed) return; c.closed = true; if (!c.busy) undo(); giveBack(); };
         c.release = () => { if (c.tx || c.closed) my.badRelease += 1; giveBack(); };
         return c;
     }
@@ -325,6 +326,25 @@ test('two servers that send the same entries at the same moment write each of th
     assert.deepEqual(s.said, [], 'nothing of it is a fault');
 });
 
+test('a server that waits for the id the other one is still writing gives up in time, and one row comes out', async (t) => {
+    for (const end of ['undone', 'landed']) {
+        const s = setup(t);
+        s.put(nameOf(1), fileOf(1));
+        let commits = 0;
+        // the first server hangs in its commit, with the id locked, until its connection is closed or the commit lands
+        s.my.fault = (sql) => (sql === 'COMMIT' && commits++ === 0 ? (end === 'landed' ? { late: 150 } : { hang: true }) : null);
+        const [admin, kiosk] = [s.make({ answerMs: 120 }), s.make({ answerMs: 40 })];
+        const first = admin.run();
+        await until(() => commits === 1);
+        await kiosk.run();
+        assert.deepEqual([s.my.rows.length, s.files().length, kiosk.counts().stopped], [0, 1, 'NO_ANSWER_IN_TIME'], end);
+        await first;
+        await pause(60);
+        await kiosk.run();
+        assert.deepEqual([s.my.rows, s.files(), s.my.inUse], [[row()], [], 0], end);
+    }
+});
+
 test('entries written while a run is going all arrive, and the oldest goes first', async (t) => {
     const s = setup(t);
     const box = s.make();
@@ -403,7 +423,7 @@ test('an entry the database refuses is set aside, its id is not remembered, and 
         assert.deepEqual(s.files(), [`${nameOf(1)}.damaged`], code);
         assert.deepEqual([s.my.rows, [...s.my.receipts.keys()], s.my.inUse], [[row({ created: Math.floor(T / 1000) + 1 })], [id(2)], 0], code);
         assert.deepEqual([box.counts().damaged, box.counts().waiting, box.counts().stopped], [1, 0, null]);
-        assert.deepEqual(s.said, [`warn: ⚠️ An audit entry was set aside in backend/data/pending-audit and will not be sent: the database refused REFUSED (${code})`]);
+        assert.deepEqual(s.said, [`warn: ⚠️ A file in backend/data/pending-audit was set aside and is not sent: the database refused REFUSED (${code})`]);
     }
 });
 

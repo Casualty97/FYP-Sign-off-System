@@ -116,7 +116,8 @@ function createPendingAudit(given = {}) {
         } catch (error) {
             why = codeOf(error);
             // another program that holds the new file stops its rename, and its removal too. The text is complete then
-            // and gets its name a minute later, so sending the entry now as well would give two rows
+            // and gets its name a minute later, so sending the entry now as well would give two rows. When the folder
+            // cannot be read either, it is sent now: a second row is better than none
             if (error.syscall === 'rename') attempt(() => { if (list().waiting.includes(name)) why = null; });
         }
         if (why) {
@@ -132,7 +133,7 @@ function createPendingAudit(given = {}) {
 
     function setAside(file, why) {
         fs.renameSync(fileOf(file), fileOf(`${nameOf(file)}.damaged`));
-        d.log.warn(`⚠️ An audit entry was set aside in backend/data/pending-audit and will not be sent: ${why}`);
+        d.log.warn(`⚠️ A file in backend/data/pending-audit was set aside and is not sent: ${why}`);
     }
 
     // Unfinished and set aside files. Each on its own, so a file that is held never stops the rest
@@ -142,14 +143,14 @@ function createPendingAudit(given = {}) {
             if (Math.abs(d.now() - timeOf(file)) < d.unfinishedMs) continue; // it is being written right now
             attempt(() => {
                 if (read(file)) fs.renameSync(fileOf(file), fileOf(nameOf(file)));
-                else setAside(file, 'its file is cut off');
+                else setAside(file, 'its text is cut off');
             });
         }
         damaged.forEach((file, i) => {
             if (damaged.length - i <= d.damaged && d.now() - timeOf(file) <= d.damagedMs) return;
             attempt(() => {
                 fs.unlinkSync(fileOf(file));
-                d.log.warn('⚠️ An old audit entry that had been set aside was deleted from backend/data/pending-audit');
+                d.log.warn('⚠️ An old file that had been set aside was deleted from backend/data/pending-audit');
             });
         });
     }
@@ -208,7 +209,7 @@ function createPendingAudit(given = {}) {
             for (const file of list().entries) {
                 let entry;
                 try { entry = read(file); } catch { continue; } // held by another program, or already sent by the other server
-                if (!entry) { attempt(() => setAside(file, 'its file cannot be read')); continue; }
+                if (!entry) { attempt(() => setAside(file, 'its text is not an audit entry')); continue; }
                 if (!landed.has(entry.id)) {
                     if (!connection) connection = await connect();
                     try {
