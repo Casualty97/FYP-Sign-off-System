@@ -1019,22 +1019,30 @@ const uploadTree3dMusic = multer({
 router.post('/login', (req, res, next) => {
     // <Jun Kai start> only text is a username or a password. MySQL compares a number with the number a name starts with,
     // 0 for a name that starts with a letter, so the list [0] found the first account without naming it, and was counted
-    // under another name than that account
-    const [username, password] = [req.body?.username, req.body?.password].map((value) => (typeof value === 'string' ? value : ''));
+    // under another name than that account. A longer text than any username is not looked for either: MySQL skips
+    // characters that print nothing, so it could still find an account with it, and the audit log has no room for it
+    const typed = (value, longest = Infinity) => (typeof value === 'string' && value.length <= longest ? value : '');
+    const username = typed(req.body?.username, loginLimit.MAX_NAME_LENGTH);
+    const password = typed(req.body?.password);
     // <Jun Kai end>
     
     // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js). It counts the try before the password is
-    // looked at, so it also holds for tries that arrive together, and it settles each try once
-    loginLimit.signIn(username, req.ip, (answer) => auth.loginUser(username, password, answer)).then(({ blocked, retryAfterMs, late, err, user, locked }) => {
-        if (blocked) return res.status(429).json({ error: loginLimit.message(retryAfterMs) });
+    // looked at, so it also holds for tries that arrive together, and it settles each try once. The lines of the audit
+    // log are written when the password was looked at, so a try that took too long for the page has its lines too
+    const look = (answer) => auth.loginUser(username, password, (err, user) => {
+        const locked = answer(err, user);
+        if (err) logAudit('LOGIN_FAILED', username, null, null, req);
+        if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
+    });
+    loginLimit.signIn(username, req.ip, look).then(({ blocked, retryAfterMs, byAddress, late, err, user }) => {
+        if (blocked) return res.status(429).json({ error: loginLimit.message(retryAfterMs, byAddress) });
         if (late) return res.status(503).json({ success: false, error: loginLimit.LATE_TEXT });
     // <Jun Kai end>
         if (err) {
-            logAudit('LOGIN_FAILED', username, null, null, req);
-            if (locked) logAudit('LOGIN_LOCKED', username, null, null, req); // <Jun Kai/>
             // <Jun Kai start> the text of a database error names the database's address and port, so it stays in the
-            // server's log (auth.loginUser prints it) and the login page gets a plain sentence instead
-            if (err.code) return res.status(503).json({ success: false, error: 'The sign in could not be checked because the database is not answering. Please try again in a few minutes.' });
+            // server's log (auth.loginUser prints it) and the login page gets a plain sentence instead. The error of a
+            // connection that was closed has no code, only the mark "fatal"
+            if (err.code || err.fatal) return res.status(503).json({ success: false, error: 'The sign in could not be checked because the database is not answering. Please try again in a few minutes.' });
             // <Jun Kai end>
             return res.status(401).json({ error: err.message });
         }
@@ -4462,8 +4470,9 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
         const verifyUser = await new Promise((resolve, reject) => {
             auth.loginUser(username, password, (err, user) => {
                 // <Jun Kai start> a wrong password gets the 401 below, so requestLimit.passwordChecks counts it. It was
-                // answered as a failed ZIP, which is not counted, so this route had no limit on wrong passwords
-                if (err && err.code) reject(err);
+                // answered as a failed ZIP, which is not counted, so only the limit on downloads held for wrong ones. An
+                // error of the database is not a wrong password
+                if (err && (err.code || err.fatal)) reject(err);
                 else resolve(user);
                 // <Jun Kai end>
             });

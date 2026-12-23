@@ -22,9 +22,11 @@ function fresh() {
         checks: 0, // how many passwords were really looked at
         fault: null, // an error the database answers with
         silent: false, // a database that never answers
+        held: null, // [] keeps the answers of the database until the test gives them
         plain: null, // a username whose password is still stored as typed (a new install)
         saveFault: null, // an error when that password is saved as a hash
-        audit: [],
+        audit: [], // the actions in the audit log
+        rows: [], // and the whole rows
         waitMs: 15 // how long a check takes; 0 is at once
     });
     loginLimit.reset();
@@ -46,9 +48,10 @@ const ask = (sql, params, callback) => {
     if (/FROM admin_users/.test(sql)) {
         world.lookups++;
         if (world.silent) return;
-        return later(() => (world.fault ? callback(world.fault, null) : callback(null, accountOf(nameAsked(params[0])))));
+        const answer = () => (world.fault ? callback(world.fault, null) : callback(null, accountOf(nameAsked(params[0]))));
+        return world.held ? world.held.push(answer) : later(answer);
     }
-    if (/INSERT INTO audit_logs/.test(sql)) world.audit.push(params[0]);
+    if (/INSERT INTO audit_logs/.test(sql)) { world.audit.push(params[0]); world.rows.push(params); }
     if (/SET password_hash/.test(sql) && world.saveFault) return setImmediate(() => callback(world.saveFault));
     setImmediate(() => callback && callback.call({ lastID: 1, changes: 1 }, null, null));
 };
@@ -181,6 +184,14 @@ test('an error of the database is not a wrong password, and it does not take a w
     assert.equal((await signIn('staff', 'pw-staff')).status, 429, 'the four wrong ones before the errors still count, so the fifth locked');
 });
 
+test('a connection that was closed gives the plain sentence, not the text of the database', async () => {
+    fresh();
+    world.fault = Object.assign(new Error("Can't add new command when connection is in closed state"), { fatal: true });
+    const answer = await signIn('staff', 'pw-staff');
+    assert.equal(answer.status, 503);
+    assert.match(answer.error, /^The sign in could not be checked because the database is not answering/);
+});
+
 test('a connection that broke gives an error without a code: not a wrong password either', async () => {
     fresh();
     const broken = Object.assign(new Error('the connection is closed'), { fatal: true });
@@ -252,6 +263,19 @@ test('every route that asks for the password again counts a wrong one', async ()
     }
 });
 
+test('a photo download while the database is down is not counted as a wrong password', async () => {
+    for (const mark of [{ code: 'ECONNREFUSED' }, { fatal: true }]) {
+        fresh();
+        world.waitMs = 0;
+        const address = `10.0.3.${mark.code ? 1 : 2}`;
+        const one = (password) => post('/api/admin/download-photos', { password }, address, ADMIN);
+        world.fault = Object.assign(new Error('the database is down'), mark);
+        for (let n = 0; n < 25; n++) assert.equal((await one('pw-staff')).status, 500, `try ${n + 1}`);
+        world.fault = null;
+        assert.equal((await one('wrong')).status, 401, 'the first wrong password after them is looked at');
+    }
+});
+
 // ---------------------------------------------------------------- a database that never answers
 test('tries without an answer give their place back after a while, and the ones that wait are told so', async (t) => {
     fresh();
@@ -292,6 +316,32 @@ test('an answer that comes too late signs nobody in, but a wrong password still 
     assert.deepEqual(loginLimit.sizes(), { tries: 2, running: 0, lines: 0 }, 'a place is given back once, not twice');
 });
 
+test('a wrong password that is found out after the time is over is in the audit log, and so is its lock', async (t) => {
+    fresh();
+    Object.assign(world, { waitMs: 0, held: [] });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const slow = many(5, (i) => signIn('staff', `typo${i}`));
+    await turns(5);
+    t.mock.timers.tick(loginLimit.ANSWER_MS);
+    assert.deepEqual(tally(await slow), { 503: 5 });
+    assert.equal(world.held.length, 5, 'five questions that the database still has to answer');
+    for (const answer of world.held.splice(0)) answer();
+    world.held = null;
+    await turns(5);
+    assert.deepEqual(world.audit, [...Array(5).fill('LOGIN_FAILED'), 'LOGIN_LOCKED']);
+    assert.ok(world.rows.every((row) => row[1] === 'staff' && row[4] === '10.0.0.9'), 'with the username and the address');
+    assert.equal((await signIn('staff', 'pw-staff')).status, 429);
+});
+
+test('each wrong password is in the audit log once, each lock too, and a refused try is not', async () => {
+    fresh();
+    await many(8, (i) => signIn('staff', `typo${i}`));
+    assert.deepEqual(world.audit, [...Array(5).fill('LOGIN_FAILED'), 'LOGIN_LOCKED']);
+    fresh();
+    await signIn('staff', 'pw-staff');
+    assert.deepEqual(world.audit, ['LOGIN']);
+});
+
 test('the text for a try that took too long says what happened and what to do, and not that the password was wrong', () => {
     assert.match(loginLimit.LATE_TEXT, /nobody was signed in/);
     assert.match(loginLimit.LATE_TEXT, /try again/);
@@ -308,6 +358,16 @@ test('a check that throws gives its place back, and one that answers twice count
     await turns(3);
     assert.deepEqual(loginLimit.sizes(), { tries: 2, running: 0, lines: 0 });
     assert.equal((await loginLimit.signIn('staff', '10.0.0.9', (answer) => answer(wrong, null))).locked, true, 'the fifth locks');
+});
+
+test('a long line of tries that are answered at once ends well: each one starts from a fresh stack', async () => {
+    fresh();
+    const answers = [];
+    const first = many(20, (i) => loginLimit.signIn(`staff${i}`, '10.0.0.9', (answer) => answers.push(answer)));
+    const line = many(6000, (i) => loginLimit.signIn(`next${i}`, '10.0.0.9', (answer) => answer(null, ADMIN)));
+    assert.equal(loginLimit.sizes().lines, 1, 'they wait');
+    for (const answer of answers) answer(null, ADMIN);
+    assert.ok([...(await first), ...(await line)].every((a) => a.user === ADMIN && !a.err));
 });
 
 test('an empty sign-in and one without a body are refused, and leave no place taken', async () => {
@@ -335,6 +395,64 @@ test('a username or a password that is not text never reaches the database, and 
     const answers = await many(60, (i) => signIn([[0], [[0]], [false], 0, true][i % 5], `wrong${i}`));
     assert.deepEqual(tally(answers), { 401: 5, 429: 55 });
     assert.equal(world.lookups, 0);
+});
+
+// ---------------------------------------------------------------- the same name in another spelling
+// MySQL finds systemadmin with each of these: capitals, accents, spaces around it, characters that print nothing,
+// full width letters and a letter in a circle
+const SPELLINGS = [
+    'SystemAdmin', ' systemadmin ', 'syst\u00e9madmin', 'systema\u0301dmin', 'system\u0000admin', 's\u00adystemadmin',
+    '\u200bsystemadmin', 'systemadmin\ufeff', '\uff53ystemadmin', '\uff33\uff39\uff33temadmin', 'syste\u24dcadmin'
+];
+test('another spelling that MySQL takes for the same username does not give five more tries', async () => {
+    fresh();
+    assert.equal(new Set(SPELLINGS).size, SPELLINGS.length);
+    const same = new Intl.Collator('en', { sensitivity: 'base' }); // compares close to the way the column does
+    for (const name of SPELLINGS) assert.equal(same.compare(name.trim(), 'systemadmin'), 0, `the same name: ${JSON.stringify(name)}`);
+    const answers = await many(120, (i) => signIn(SPELLINGS[i % SPELLINGS.length], `wrong${i}`));
+    assert.equal(world.lookups, 5, 'tries that were looked at');
+    assert.deepEqual(tally(answers), { 401: 5, 429: 115 });
+});
+
+test('characters that print nothing cannot push a username over the length where it is cut', async () => {
+    for (const [cut, lookups] of [[100, 5], [1000, 0]]) { // of the first ones, those with 100 characters still are looked for
+        fresh();
+        const answers = await many(60, (i) => signIn(`${'\u00ad'.repeat(cut - i % 12)}systemadmin`, `wrong${i}`));
+        assert.equal(world.lookups, lookups, `the database was asked, cut at ${cut}`);
+        assert.ok(tally(answers)[401] <= 10, 'the longer ones count together, as one other name');
+    }
+    fresh();
+    assert.equal((await signIn('a'.repeat(100), `pw-${'a'.repeat(100)}`)).status, 200, '100 characters still are a username');
+    assert.equal((await signIn('a'.repeat(101), `pw-${'a'.repeat(101)}`)).status, 401);
+});
+
+test('after a password reset the lock ends for a username that is saved with capitals', async () => {
+    fresh();
+    await many(5, (i) => signIn('systemadmin', `wrong${i}`));
+    assert.equal((await signIn('systemadmin', 'pw-systemadmin')).status, 429);
+    loginLimit.forgetName('SystemAdmin');
+    assert.equal((await signIn('systemadmin', 'pw-systemadmin')).status, 200);
+});
+
+// ---------------------------------------------------------------- which limit it was
+test('the answer says "from this network" when the wrong passwords of others at that address are the reason', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23, 4, 0) });
+    fresh();
+    world.waitMs = 0;
+    await many(5, (i) => signIn('staff', `typo${i}`));
+    assert.equal((await signIn('staff', 'pw-staff')).error, 'Too many wrong passwords. Try again in 15 minutes.');
+    t.mock.timers.tick(5 * 60 * 1000);
+    await many(15, (i) => signIn(`person${i}`, 'wrong'));
+    assert.equal((await signIn('other', 'pw-other')).error, 'Too many wrong passwords from this network. Try again in 15 minutes.');
+    assert.equal((await signIn('staff', 'pw-staff')).error, 'Too many wrong passwords from this network. Try again in 15 minutes.', 'both are locked: the one that lasts longer is the reason');
+    // the tries that waited while the lock started get the same text
+    fresh();
+    const waited = await many(40, (i) => signIn(`person${i}`, 'wrong'));
+    assert.deepEqual([...new Set(waited.filter((a) => a.status === 429).map((a) => a.error))], ['Too many wrong passwords from this network. Try again in 15 minutes.']);
+    // one username alone: 20 wrong ones on it are never reached, its own limit comes first
+    fresh();
+    const alone = await many(40, (i) => signIn('staff', `typo${i}`));
+    assert.deepEqual([...new Set(alone.filter((a) => a.status === 429).map((a) => a.error))], ['Too many wrong passwords. Try again in 15 minutes.']);
 });
 
 // ---------------------------------------------------------------- the size of the counters

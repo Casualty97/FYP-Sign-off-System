@@ -23,21 +23,22 @@ const tries = new Map(); // key -> { fails: [times of wrong passwords], lockedUn
 const running = new Map(); // key -> how many tries are being looked at now
 const lines = new Map(); // address -> the tries that wait for a place, oldest first
 
-// MySQL finds SystemAdmin and systemadmin as the same account, so the name is counted in lower case
-const cleanName = (username) => String(username || '').trim().slice(0, MAX_NAME_LENGTH).toLowerCase();
+// MySQL finds systemadmin also when it is written with capitals, accents, full width letters or characters that print
+// nothing, so the name is counted without them. A few letters that NFKD does not take apart, for example đ, still count
+// as another name; the limit of the address holds for those. The first cut keeps a very long text cheap
+const cleanName = (username) => String(username || '').slice(0, 1000).normalize('NFKD').replace(/[\p{M}\p{C}]/gu, '')
+    .trim().slice(0, MAX_NAME_LENGTH).toLowerCase();
 const nameKey = (username, address) => `name:${cleanName(username)}|${address || ''}`;
 const addressKey = (address) => `address:${address || ''}`;
 const limitsOf = (username, address) => [[nameKey(username, address), MAX_PER_NAME], [addressKey(address), MAX_PER_ADDRESS]];
 
-// { blocked, retryAfterMs }: asked before the password is looked at
+// { blocked, retryAfterMs, byAddress }: asked before the password is looked at. byAddress: the limit of the address is the
+// one that lasts longer, so others at that address may have typed the wrong passwords
 const check = (username, address, now = Date.now()) => lockOf(limitsOf(username, address), now);
 function lockOf(limits, now) {
-    let until = 0;
-    for (const [key] of limits) {
-        const entry = tries.get(key);
-        if (entry && entry.lockedUntil > now) until = Math.max(until, entry.lockedUntil);
-    }
-    return { blocked: until > now, retryAfterMs: Math.max(0, until - now) };
+    const [name, address] = limits.map(([key]) => tries.get(key)?.lockedUntil || 0);
+    const until = Math.max(name, address, now);
+    return { blocked: until > now, retryAfterMs: until - now, byAddress: address > name };
 }
 
 // a wrong password. True when this one started a lock
@@ -73,9 +74,10 @@ function hasPlace(limits, now) {
 // password. Any other error counts as one.
 const isWrongPassword = (err) => !err.code && !err.fatal && err.message !== 'Authentication failed';
 
-// One try to sign in. look(answer) looks at the password and calls answer(err, user), as auth.loginUser does.
+// One try to sign in. look(answer) looks at the password and calls answer(err, user), as auth.loginUser does. answer
+// returns true when this wrong password started a lock, also when that is found out after ANSWER_MS.
 // Resolves with one of:
-//   { blocked: true, retryAfterMs }   too many wrong passwords, this one was not looked at
+//   { blocked: true, retryAfterMs, byAddress }   too many wrong passwords, this one was not looked at
 //   { late: true }                    no answer within ANSWER_MS. A wrong one that is found out later still counts
 //   { err, user, locked }             what look answered; locked is true when this wrong password started a lock
 function signIn(username, address, look) {
@@ -97,18 +99,19 @@ function signIn(username, address, look) {
         };
         const timer = setTimeout(() => { leave(); resolve({ late: true }); }, ANSWER_MS);
         timer.unref();
-        turn.refuse = (retryAfterMs) => { leave(); resolve({ blocked: true, retryAfterMs }); };
+        turn.refuse = (lock) => { leave(); resolve(lock); };
         turn.look = () => {
             turn.waiting = false;
             holdsPlace = true;
             for (const [key] of turn.limits) running.set(key, (running.get(key) || 0) + 1);
             const answer = (err, user) => {
-                if (answered) return; // one try counts once, however often it is answered
+                if (answered) return false; // one try counts once, however often it is answered
                 answered = true;
                 const locked = !!err && isWrongPassword(err) && fail(username, address);
                 if (!err && holdsPlace) success(username, address);
                 leave();
                 resolve({ err, user, locked });
+                return locked;
             };
             try {
                 look(answer);
@@ -124,8 +127,8 @@ function signIn(username, address, look) {
 
 // Refuses a try whose username or address is locked, looks at one that has a place, else false: it has to wait
 function start(turn, now = Date.now()) {
-    const { blocked, retryAfterMs } = lockOf(turn.limits, now);
-    if (blocked) turn.refuse(retryAfterMs);
+    const lock = lockOf(turn.limits, now);
+    if (lock.blocked) turn.refuse(lock);
     else if (hasPlace(turn.limits, now)) turn.look();
     else return false;
     return true;
@@ -159,9 +162,9 @@ function prune(now) {
     }
 }
 
-function message(retryAfterMs) {
+function message(retryAfterMs, byAddress = false) {
     const minutes = Math.max(1, Math.ceil(retryAfterMs / 60000));
-    return `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+    return `Too many wrong passwords${byAddress ? ' from this network' : ''}. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`;
 }
 
 const LATE_TEXT = 'The sign in took too long to check, so nobody was signed in. Please try again in a minute.';
@@ -174,5 +177,5 @@ function reset() {
 }
 const sizes = () => ({ tries: tries.size, running: running.size, lines: lines.size });
 
-module.exports = { signIn, check, fail, success, message, reset, sizes, forgetName, LATE_TEXT, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
+module.exports = { signIn, check, fail, success, message, reset, sizes, forgetName, LATE_TEXT, MAX_NAME_LENGTH, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
 // <Jun Kai end>
