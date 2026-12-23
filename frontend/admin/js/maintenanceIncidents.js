@@ -210,9 +210,11 @@ function miFix(inc, data) {
         };
     }
     if (!run) return null;
+    const events = data && Array.isArray(data.events) ? data.events : [];
+    const done = events.find((e) => e && e.type === 'fix-done' && e.at === run.at); // the answer of this run, not of an older one
     return {
-        label: run.label || 'The fix', state: 'started', found, by: run.by, automatic: !!run.automatic, at: run.at,
-        message: '', test: !!run.test, dryRun: !!run.dryRun,
+        label: run.label || 'The fix', state: went(run.ok ? 'started' : 'failed'), found, by: run.by, automatic: !!run.automatic, at: run.at,
+        message: done && done.detail && done.detail.message ? done.detail.message : '', test: !!run.test, dryRun: !!run.dryRun,
         last: null, check: run.check || null, mode: 'ask', delay: 5, automation: 'off', minutes: 15
     };
 }

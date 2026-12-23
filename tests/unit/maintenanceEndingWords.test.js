@@ -18,8 +18,9 @@ const routes = incidentRoutes();
 
 // One incident on the page at the minute now, opened at 9:00 am and closed at the minute closed (null: still open).
 // events: [minute, type, detail]
-async function shown(events, { now = 30, closed = 20, ...more } = {}) {
+async function shown(events, { now = 30, closed = 20, conf = {}, ...more } = {}) {
     const store = memoryStore();
+    routes.engine.conf = conf; // settings that differ from the defaults
     const id = await store.insert({
         fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, occurrences: 1,
         status: closed === null ? 'open' : 'resolved', opened_at: at(0), last_seen_at: at(10), resolved_at: closed === null ? null : at(closed), resolved_by: closed === null ? null : 'auto', verdict: null, ...more
@@ -91,7 +92,7 @@ const WAITS = ['Start the kiosk server waits for a System Admin to approve it.',
 for (const [name, events, more, fix, band, inFile, dot] of [
     ['is being started', [AUTO], { now: 2 }, 'Fix ran by itself Start the kiosk server is running. This takes about 30 seconds.', ['Start the kiosk server is running by itself, about 30 seconds.', 'Fixing by itself'], 'Start the kiosk server is running', ''],
     ['is still being checked', [JANE, STARTED], { now: 3, checking: true }, 'Approved by jane Start the kiosk server started. Checking that the kiosk server answers', [/^Start the kiosk server started\. Checking that/, 'Fixing'], 'Fix ran: Start the kiosk server, approved by jane 1 What changed', 'green'],
-    ['never answered', [AUTO], {}, 'Fix ran by itself Fix ran, but no clear result is recorded. Start the kiosk server ran at 9:01 am. No answer was recorded: the server may have restarted during the start.', [`Start the kiosk server: no clear result is recorded.${NEEDS}`, ''], '(no clear result is recorded)', 'green'],
+    ['never answered, after an older run that failed', [JANE, [2, 'fix-done', { ok: false, message: 'Failed to start server' }], [13, ...AUTO.slice(1)]], { now: 16 }, 'Fix ran by itself Fix ran, but no clear result is recorded. Start the kiosk server ran at 9:13 am.', [`Start the kiosk server: no clear result is recorded.${NEEDS}`, ''], '(no clear result is recorded)', 'green'],
     ['failed to start', [JANE, [2, 'fix-done', { ok: false, message: 'Failed to start server' }]], {}, 'Approved by jane The start is recorded as failed. Start the kiosk server ran at 9:02 am. Failed to start server.', [`Start the kiosk server: the start is recorded as failed.${NEEDS}`, ''],
         'Fix recorded as failed: Start the kiosk server, approved by jane', 'red'],
     ['started, but its checks failed', [JANE, STARTED, FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.', [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], ['(its checks failed)', '9:02 am The fix answered: Server started successfully 9:03 am The checks after the fix failed: the kiosk server did not answer every time 4 How it ended'], 'red'],
@@ -124,22 +125,23 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         for (const words of [].concat(inFile)) assert.ok(said.file.includes(words), said.file);
         assert.equal(said.dot, dot);
         assert.equal(said.title, 'Still open');
+        if (!/is running|Checking that|is ready|Dry run/.test(fix)) { // a fix that ran reads the same when Offer fixes is switched off after it
+            const off = await shown(events, { now: 5, closed: null, conf: { offerFixes: false }, ...more });
+            assert.deepEqual([off.fix.slice(0, fix.length), /Failed to start/.test(off.fix), off.band, off.box, off.dot], [fix, /Failed to start/.test(fix), said.band, said.box, dot]);
+        }
         assert.doesNotMatch(Object.values(said).join(' '), /did not help|did not work|did not bring|still does not answer/);
     });
 }
 
 test('a fix that ran and may run by itself: the incident is still open, and what ran is not called useless', async () => {
-    const settings = require('../../backend/features/aiops/settings'), { read } = settings, before = process.env.KIOSK_AUTOMATION, fixes = { 'start-kiosk': 'auto' };
-    settings.read = () => ({ ...read(), fixes, fixDelayMinutes: 30 });
+    const before = process.env.KIOSK_AUTOMATION, conf = (mode) => ({ fixes: { 'start-kiosk': mode }, fixDelayMinutes: 30 });
     process.env.KIOSK_AUTOMATION = 'on';
     try {
         const again = [AUTO, STARTED, PASSED].map(([minute, ...event]) => [minute + 15, ...event]);
-        const { fix } = await shown([AUTO, STARTED, PASSED, ...again], { now: 40, closed: null });
+        const { fix } = await shown([AUTO, STARTED, PASSED, ...again], { now: 40, closed: null, conf: conf('auto') });
         assert.match(fix, /^Start the kiosk server is ready\. It ran by itself 2 times and the incident is still open, so it waits for a System Admin now\. Approve and start/);
-        fixes['start-kiosk'] = 'delayed';
-        assert.match((await shown([JANE, STARTED, FAILED], { now: 20, closed: null })).fix, /^Start the kiosk server is ready\. If nobody approves it, it runs by itself not before 9:30 am\. The incident is still open after the run at 9:02 am\. At most 2 runs/);
+        assert.match((await shown([JANE, STARTED, FAILED], { now: 20, closed: null, conf: conf('delayed') })).fix, /^Start the kiosk server is ready\. If nobody approves it, it runs by itself not before 9:30 am\. The incident is still open after the run at 9:02 am\. At most 2 runs/);
     } finally {
-        settings.read = read;
         if (before === undefined) delete process.env.KIOSK_AUTOMATION;
         else process.env.KIOSK_AUTOMATION = before;
     }

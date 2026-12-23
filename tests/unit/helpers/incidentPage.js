@@ -20,7 +20,7 @@ function incidentRoutes() {
     stub('core/db', {});
     stub('features/aiops/engine', engine);
     const settings = require('../../../backend/features/aiops/settings');
-    settings.read = () => settings.DEFAULTS; // not the ones saved on this PC
+    settings.read = () => ({ ...settings.DEFAULTS, ...engine.conf }); // not the ones saved on this PC
     const router = require('../../../backend/features/aiops/routes');
     async function ask(url, store, req) {
         engine.store = store;
