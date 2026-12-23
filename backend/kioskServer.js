@@ -59,8 +59,7 @@
 //    const sslOptions                 - SSL configuration options (DONE BY PRETI), read by core/httpsCert.js (Jun Kai)
 //
 // 4. MIDDLEWARE CONFIGURATION
-//    app.use(express.json())          - JSON body parser middleware (DONE BY PRETI)
-//    app.use(express.urlencoded())    - URL-encoded body parser middleware (DONE BY PRETI)
+//    bodyLimit.apply(app)             - JSON and form bodies with their size limit (backend/core/bodyLimit.js)
 //    app.use(session())               - Session middleware configuration (DONE BY PRETI)
 //    app.use(express.static())        - Static file serving for frontend (DONE BY PRETI)
 //    app.use('/uploads'               - Static file serving for uploads (DONE BY PRETI)
@@ -231,8 +230,7 @@ const sslOptions = require('./core/httpsCert').loadOnly(certsDir);
 
 // ==================== MIDDLEWARE CONFIGURATION ====================
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+require('./core/bodyLimit').apply(app); // <Jun Kai/> JSON and form bodies: 1 MB, and 50 MB for the picture routes only
 
 app.use(
   session({
