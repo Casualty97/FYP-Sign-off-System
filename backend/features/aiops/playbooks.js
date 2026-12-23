@@ -2,17 +2,22 @@
 // "What to do" on the Incidents panel: step-by-step help for each kind of incident, written here once so the wording is
 // always right. The advisor only picks which help fits, from the ones allowed for that detector; it never writes steps.
 // Markup for the page: **bold**, [[Key]] for a keyboard key, and {busiest}, which the page replaces with the busiest
-// programmes right now (that step is left out when the list cannot be read). Pure functions.
+// programmes right now (that step is left out when the list cannot be read). Pure functions, apart from the MySQL
+// service name, which comes from the last lookup in health/mysqlService.js unless one is given.
 // <Jun Kai start>
+const mysqlService = require('../health/mysqlService');
 const key = (name) => `[[${name}]]`;
 const step = (text, live = null) => (live ? { text, live } : { text });
 const OPEN_TASK_MANAGER = `Press ${key('Ctrl')} + ${key('Shift')} + ${key('Esc')} to open Task Manager.`;
 const RESTART_APP = 'restart the app at a quiet time: **Operating Hours** in the sidebar, switch to **Manual**, press **Restart application**, then switch back to **Automatic**';
-// in the End task step itself, so the warning stays when the busiest list cannot be read and its step is left out.
-// Ollama only while the Local AI models switch is on: off, nothing in the app uses it
-const endTask = (localAi = true) => (localAi
-    ? 'Right-click the programme you do not need and choose **End task**. Leave **Node.js**, **MySQL** and **Ollama** running: they are the kiosk, its database and the local AI.'
-    : 'Right-click the programme you do not need and choose **End task**. Leave **Node.js** and **MySQL** running: they are the kiosk and its database.');
+// A busy programme may be a backup, an export or the kiosk itself, so no step ever says to end one. The warning sits
+// in this step, so it stays when the busiest list cannot be read and its step is left out. Ollama only while the Local
+// AI models switch is on: off, nothing in the app uses it
+const CAREFUL = 'Do not end a programme you do not recognise. A programme you know is not needed, for example a game or a video left open, ' +
+    'can be closed the normal way. For anything else, ask IT.';
+const careful = (localAi = true) => (localAi
+    ? `${CAREFUL} Leave **Node.js**, **MySQL** and **Ollama** running: the kiosk runs on Node.js, with MySQL as its database and Ollama as the local AI.`
+    : `${CAREFUL} Leave **Node.js** and **MySQL** running: the kiosk runs on Node.js, with MySQL as its database.`);
 
 // the help each detector may show, its default first: an advisor answer outside this list falls back to the default
 function allowedFor(incident) {
@@ -40,7 +45,7 @@ function chooseAction(incident, advice) {
     return allowed.includes(wanted) ? wanted : allowed[0];
 }
 
-// CPU, memory or GPU: find the programme in Task Manager and end it
+// CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed
 function busySteps(part, localAi = true) {
     const column = part === 'memory' ? 'Memory' : part === 'gpu' ? 'GPU' : 'CPU';
     const third = part === 'gpu'
@@ -50,10 +55,27 @@ function busySteps(part, localAi = true) {
         step(OPEN_TASK_MANAGER),
         step(`On the **Processes** tab, click the **${column}** column so the busiest programme is at the top.`),
         third,
-        step(endTask(localAi)),
+        step(careful(localAi)),
         step(`Nothing else to do: this incident closes by itself once ${part === 'memory' ? 'memory use' : column} is back to normal.`)
     ];
 }
+
+// The database does not answer. Only a service proven to be the kiosk's own is named as the one to start: starting
+// another MySQL could take the kiosk's port or disturb somebody else's program
+const MYSQL_CLOSES = 'Wait a minute: this incident closes once the database answers.';
+const MYSQL_EVENTS = 'If it will not start, open **Event Viewer**, **Windows Logs**, **Application**, look for MySQL errors and tell the team.';
+const OPEN_SERVICES = `Press the ${key('Windows')} key, type **Services** and open it.`;
+function mysqlDownSteps(mysql) {
+    if (mysql.kind !== 'service') return [`${mysqlService.hint(mysql)}.`, MYSQL_CLOSES];
+    return [OPEN_SERVICES, `Find ${mysqlService.nameOf(mysql, '**')} in the list: it runs the kiosk's database.`,
+        'If its status is not **Running**, right-click it and choose **Start**.', MYSQL_CLOSES,
+        'If it is **Running** and this incident stays open, ask IT to restart it.', MYSQL_EVENTS];
+}
+
+// the last step for a slow database: a restart by hand at a quiet time, and only of a service proven to be the kiosk's
+const mysqlSlowStep = (mysql) => (mysql.kind === 'service'
+    ? `If it stays slow for an hour, restart MySQL by hand at a quiet time: **Services**, right-click ${mysqlService.nameOf(mysql, '**')}, **Restart**.`
+    : "If it stays slow for an hour, ask IT to restart the kiosk's database at a quiet time. Do not restart a MySQL service yourself.");
 
 const KIOSK_LOG = [
     step('Open the **logs** folder in the project folder and open **app-events-kiosk.jsonl** with Notepad.'),
@@ -69,8 +91,10 @@ const STEPS = {
             return [
                 step(`${OPEN_TASK_MANAGER} Click the **Memory** column.`),
                 step('Right now the most memory is used by {busiest}.', 'memory'),
-                step(`If **Node.js** is at the top and keeps growing, ${RESTART_APP}.`),
-                step(`If another programme keeps growing, right-click it and choose **End task** (leave **MySQL**${localAi ? ' and **Ollama**' : ''} running).`),
+                // Task Manager cannot tell which Node.js is the kiosk; the busiest list checks it by process id
+                step(`If the busiest list names **Node.js (the kiosk)** at the top and it keeps growing, ${RESTART_APP}.`),
+                step('If another programme keeps growing, do not end it unless you know it is not needed, for example a game or a video left open: ' +
+                    `close that the normal way. For anything else, ask IT. Leave **Node.js**${localAi ? ', **MySQL** and **Ollama**' : ' and **MySQL**'} running.`),
                 step('If memory climbs again day after day, tell the team: the app may be holding on to memory.')
             ];
         }
@@ -80,20 +104,19 @@ const STEPS = {
             step('Wait half a minute: this incident closes once the kiosk answers again.')
         ];
     },
-    'check-mysql': (incident) => (incident.kind === 'slow'
+    'check-mysql': (incident, { mysql = mysqlService.current() } = {}) => (incident.kind === 'slow'
         ? [
-            step(`${OPEN_TASK_MANAGER} Click the **CPU** column, then the **Disk** column.`),
-            step('If **mysqld** is at the top, give it a few minutes: a backup or a large archive slows it for a while.'),
-            step('If another programme is using the disk heavily, right-click it and choose **End task**.'),
-            step('If it stays slow for an hour, restart MySQL at a quiet time: **Services**, right-click **MySQL84**, **Restart**.')
+            ...(mysql.kind === 'elsewhere'
+                ? [step(`The kiosk's database is at ${mysql.host}, not on this PC. Ask IT what is using the CPU and the disk on the PC with this address.`)]
+                : [
+                    step(`${OPEN_TASK_MANAGER} Click the **CPU** column, then the **Disk** column.`),
+                    step('If **mysqld** is at the top, give it a few minutes: a backup or a large archive slows it for a while.')
+                ]),
+            step('A programme using the disk heavily may be a backup, an export or an archive run, so do not end it. ' +
+                'Check first whether one is planned or running: the **Visitor Data Archive** page shows the archive runs, and you can ask IT for the backup times.'),
+            step(mysqlSlowStep(mysql))
         ]
-        : [
-            step(`Press the ${key('Windows')} key, type **Services** and open it.`),
-            step('Find **MySQL84** (or **MySQL**) in the list.'),
-            step('If its status is not **Running**, right-click it and choose **Start**.'),
-            step('Wait a minute: this incident closes once the database answers.'),
-            step('If it will not start, open **Event Viewer**, **Windows Logs**, **Application**, look for MySQL errors and tell the team.')
-        ]),
+        : mysqlDownSteps(mysql).map((text) => step(text))),
     'free-disk-space': () => [
         step('Open **This PC** and look at how much space is free on drive **C:**.'),
         step('Empty the Recycle Bin: right-click it on the desktop and choose **Empty Recycle Bin**.'),
@@ -149,11 +172,12 @@ const STEPS = {
 
 // The help for one incident: the steps, and the fix the app can do itself when one applies (fixKey from fixes.js).
 // With a fix on offer, its card leads and the steps become what to try if it does not come back. localAi: the Local
-// AI models switch (the steps say to keep Ollama running only while it is on).
-function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true } = {}) {
+// AI models switch (the steps say to keep Ollama running only while it is on). mysql: the service lookup's answer, for
+// tests; left out, the last answer is used.
+function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true, mysql } = {}) {
     if (!incident) return null;
     const action = chooseAction(incident, advice);
-    const steps = (STEPS[action] || STEPS.none)(incident, { localAi });
+    const steps = (STEPS[action] || STEPS.none)(incident, { localAi, ...(mysql ? { mysql } : {}) });
     if (fixKey && fixesOn) {
         const fallback = action === 'restart-kiosk-server' && incident.detector === 'services' ? KIOSK_LOG : steps;
         return { action, fix: fixKey, steps: [], fallback: { title: 'If it does not come back', steps: fallback } };

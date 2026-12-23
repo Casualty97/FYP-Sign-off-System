@@ -44,9 +44,11 @@ const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 m
     'the Audit Logs page, which a System Admin can open, lists those.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. ' +
     'The History on the Operating Hours page says when the kiosk stopped and started, and why.';
-// the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js gives them
+// the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js
+// gives them. Only "Node.js (the kiosk)" was matched by process id; a list saved before that check says plain "Node.js"
 const SAVED = (by) => `Look first at the line "Busiest programmes ${by} when it opened" above the findings, when this incident file has it: ` +
-    'it names the programs that were busiest at that moment, and Node.js in it is the kiosk.';
+    'it names the programs that were busiest at that moment, where "Node.js (the kiosk)" means the kiosk\'s own servers and the program that started them, matched by process id and start time, ' +
+    'and any other Node.js entry may or may not be the kiosk, because other programs can run on Node.js too.';
 const TASK_CPU = 'Then open Task Manager on the server PC and sort by CPU, which shows what uses the CPU now and may differ from the time of the incident.';
 const TASK_MEMORY = 'Then open Task Manager on the server PC and sort by Memory, which shows what holds the memory now and may differ from the time of the incident.';
 // the adviser box in the incident's panel on the Maintenance page: its two names and its two buttons, with AI off and with AI on
@@ -101,7 +103,11 @@ const STEPS = {
         'Find out what the kiosk was doing at that time: many sign offs at once, a data export or an archive run.',
     memoryShare: "The two kiosk servers held a large part of the PC's memory, so the kiosk's own work added to the load. " +
         'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once.',
-    busy: 'A server was kept fully busy. Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
+    // the finding is CPU time of one server process over one reading, so the step says no more than that
+    busy: "A server named in that finding used about a full core's worth of CPU over a reading, all its threads together. " +
+        "Node.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores. " +
+        'The reading alone does not show how busy the whole PC was, or that this caused the incident. ' +
+        'Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
 };
 
 // the other programs can be the kiosk's own database or local AI, which are not the two kiosk servers

@@ -12,7 +12,8 @@
 // <Jun Kai start>
 const ACTIONS = {
     none: 'Nothing to do yet: keep an eye on it',
-    'close-heavy-apps': 'Close programs that use a lot of CPU or memory on the server PC',
+    // the key is kept because saved incidents use it; the busy program may be the kiosk, its database or a backup
+    'close-heavy-apps': 'Look at which programs use the most CPU or memory on the server PC, and ask IT about any you do not know',
     'restart-kiosk-server': 'Restart the kiosk server (Operating Hours page)',
     'check-mysql': 'Check that the MySQL service is running (Windows Services)',
     'free-disk-space': 'Free disk space on the server PC (old files, the recycle bin, other programs)',
@@ -127,6 +128,7 @@ function buildPrompt(incident, events = [], examples = [], history = null) {
         'action: exactly one key from this list:',
         steps,
         'why: one sentence on why that step comes first. Use only the facts given. Do not invent numbers, names or events.',
+        'Never tell anyone to close, end or stop a program or a service: the busy one may be the kiosk, its database or a backup.',
         'Plain English for a non-technical admin, no markdown.',
         ...(history ? HISTORY_RULES : [])
     ].join('\n');

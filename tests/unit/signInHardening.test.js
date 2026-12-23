@@ -21,37 +21,49 @@ const T = Date.UTC(2026, 10, 19, 4, 0);
 const MIN = 60 * 1000;
 
 // ---------------------------------------------------------------- wrong passwords
-test('five wrong passwords lock that username for that address, and only for 15 minutes', () => {
+// Each of these is one try at a given time, the way the sign-in route makes it: a wrong password (true when it started a
+// lock), the right one, and one that the database did not answer, which counts nothing and only shows whether it is locked
+let clock;
+const startClock = (t) => { clock = t.mock.timers; clock.enable({ apis: ['Date'], now: T }); };
+const signInAt = (time, name, address, ...answered) => { clock.setTime(time); return loginLimit.signIn(name, address, (answer) => answer(...answered)); };
+const wrong = async (name, address, time) => (await signInAt(time, name, address, new Error('Invalid username or password'), null)).locked;
+const right = (name, address, time) => signInAt(time, name, address, null, { id: 1 });
+const lockOf = async (name, address, time) => ({ blocked: false, ...(await signInAt(time, name, address, Object.assign(new Error('away'), { code: 'ECONNREFUSED' }), null)) });
+
+test('five wrong passwords lock that username for that address, and only for 15 minutes', async (t) => {
+    startClock(t);
     loginLimit.reset();
-    for (let i = 0; i < 4; i++) assert.equal(loginLimit.fail('systemadmin', '10.0.0.5', T + i), false);
-    assert.equal(loginLimit.check('systemadmin', '10.0.0.5', T + 10).blocked, false, 'four are allowed');
-    assert.equal(loginLimit.fail('systemadmin', '10.0.0.5', T + 20), true, 'the fifth starts the lock');
-    const locked = loginLimit.check('systemadmin', '10.0.0.5', T + 30);
+    for (let i = 0; i < 4; i++) assert.equal(await wrong('systemadmin', '10.0.0.5', T + i), false);
+    assert.equal((await lockOf('systemadmin', '10.0.0.5', T + 10)).blocked, false, 'four are allowed');
+    assert.equal(await wrong('systemadmin', '10.0.0.5', T + 20), true, 'the fifth starts the lock');
+    const locked = await lockOf('systemadmin', '10.0.0.5', T + 30);
     assert.equal(locked.blocked, true);
     assert.equal(loginLimit.message(locked.retryAfterMs), 'Too many wrong passwords. Try again in 15 minutes.');
-    assert.equal(loginLimit.check('SystemAdmin ', '10.0.0.5', T + 30).blocked, true, 'the same account in another spelling');
-    assert.equal(loginLimit.check('systemadmin', '10.0.0.9', T + 30).blocked, false, 'another address still signs in');
-    assert.equal(loginLimit.check('other', '10.0.0.5', T + 30).blocked, false, 'another username from that address too');
-    assert.equal(loginLimit.check('systemadmin', '10.0.0.5', T + 20 + 15 * MIN).blocked, false, 'the lock ends');
+    assert.equal((await lockOf('SystemAdmin ', '10.0.0.5', T + 30)).blocked, true, 'the same account in another spelling');
+    assert.equal((await lockOf('systemadmin', '10.0.0.9', T + 30)).blocked, false, 'another address still signs in');
+    assert.equal((await lockOf('other', '10.0.0.5', T + 30)).blocked, false, 'another username from that address too');
+    assert.equal((await lockOf('systemadmin', '10.0.0.5', T + 20 + 15 * MIN)).blocked, false, 'the lock ends');
 });
 
-test('wrong passwords spread over more than 15 minutes do not lock, and the right password clears the count', () => {
+test('wrong passwords spread over more than 15 minutes do not lock, and the right password clears the count', async (t) => {
+    startClock(t);
     loginLimit.reset();
-    for (let i = 0; i < 4; i++) loginLimit.fail('admin2', '10.0.0.5', T + i * MIN);
-    assert.equal(loginLimit.fail('admin2', '10.0.0.5', T + 16 * MIN), false, 'the first ones are too old to count');
+    for (let i = 0; i < 4; i++) await wrong('admin2', '10.0.0.5', T + i * MIN);
+    assert.equal(await wrong('admin2', '10.0.0.5', T + 16 * MIN), false, 'the first ones are too old to count');
     loginLimit.reset();
-    for (let i = 0; i < 4; i++) loginLimit.fail('admin2', '10.0.0.5', T + i);
-    loginLimit.success('admin2', '10.0.0.5');
-    for (let i = 0; i < 4; i++) assert.equal(loginLimit.fail('admin2', '10.0.0.5', T + 100 + i), false, 'counted from zero again');
+    for (let i = 0; i < 4; i++) await wrong('admin2', '10.0.0.5', T + i);
+    await right('admin2', '10.0.0.5', T + 50);
+    for (let i = 0; i < 4; i++) assert.equal(await wrong('admin2', '10.0.0.5', T + 100 + i), false, 'counted from zero again');
 });
 
-test('twenty wrong passwords from one address lock the address, whatever the usernames', () => {
+test('twenty wrong passwords from one address lock the address, whatever the usernames', async (t) => {
+    startClock(t);
     loginLimit.reset();
     let locked = false;
-    for (let i = 0; i < 20; i++) locked = loginLimit.fail(`name${i}`, '10.0.0.7', T + i);
+    for (let i = 0; i < 20; i++) locked = await wrong(`name${i}`, '10.0.0.7', T + i);
     assert.equal(locked, true);
-    assert.equal(loginLimit.check('never-tried', '10.0.0.7', T + 100).blocked, true);
-    assert.equal(loginLimit.check('never-tried', '10.0.0.8', T + 100).blocked, false);
+    assert.equal((await lockOf('never-tried', '10.0.0.7', T + 100)).blocked, true);
+    assert.equal((await lockOf('never-tried', '10.0.0.8', T + 100)).blocked, false);
     assert.equal(loginLimit.message(30 * 1000), 'Too many wrong passwords. Try again in 1 minute.');
 });
 
