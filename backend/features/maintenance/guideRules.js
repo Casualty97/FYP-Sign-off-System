@@ -106,16 +106,21 @@ function answersOf(runs, everySeconds, started) {
 // is passed over. since (evidence.since) is used only when no round shows them and it is not later than the opening: an
 // open incident takes over the evidence of its worst answer, which can come from a later slow stretch.
 // runs: rounds in the form of healthRecorder.runs(), in the order they ran. unread: older ones could not be read.
-// Gives { firstSlow, lastNormal, exact, over, from, exportsFrom, to, reason }. firstSlow is null when nothing shows it.
+// Gives { firstSlow, lastNormal, exact, over, from, exportsFrom, to, archiveTo, reason }. firstSlow is null when nothing
+// shows it.
 //   lastNormal: the last check before firstSlow that was not slow. While it is null no check can be 'clear', and reason
 //               says why it is missing: 'unreadable' or 'not-recorded'
 //   exact:      false when rounds are missing between the two, so the start is only known to be before firstSlow
 //   over:       the first check after the slow answers that was not slow, or null while there is none
 //   to:         last_seen_at, or now while the incident is open
+//   archiveTo:  up to when the row of an archive or a delete counts, because both write it only after they have worked
+//               with the database. Once the incident has closed, that is the first check after the slow answers that was
+//               not slow, or the last check known while there is none
 function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs, now }) {
     const [opened, began, to] = [timeOf(openedAt), timeOf(since), timeOf(closed === false ? now : lastSeenAt)];
     const slow = (c) => c.ms >= LATENCY_FLOOR_MS;
-    const answers = (answersOf(runs) || []).filter((c) => c.ms !== null);
+    const all = answersOf(runs) || [];
+    const answers = all.filter((c) => c.ms !== null);
     // a missing opening or end is null, and no time is earlier than null: then nothing is found
     const before = answers.filter((c) => c.at <= opened);
     let firstSlow = null;
@@ -125,21 +130,22 @@ function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs
     // an opening later than now was dated by a clock that has been set back since
     const known = firstSlow !== null && to >= opened;
     const reason = known && lastNormal !== null ? null : unread || !Array.isArray(runs) ? 'unreadable' : 'not-recorded';
-    if (!known) return { firstSlow: null, lastNormal: null, exact: false, over: null, from: null, exportsFrom: null, to: null, reason };
+    if (!known) return { firstSlow: null, lastNormal: null, exact: false, over: null, from: null, exportsFrom: null, to: null, archiveTo: null, reason };
     const during = answers.filter((c) => c.at >= firstSlow && c.at <= to);
     const lastSlow = during.filter(slow).pop();
     const over = lastSlow && during.find((c) => c.at > lastSlow.at);
+    const next = lastSlow && (answers.find((c) => c.at > lastSlow.at && !slow(c)) || all[all.length - 1]);
     const from = lastNormal === null ? firstSlow : lastNormal;
     return {
         firstSlow, lastNormal, exact: within(firstSlow - lastNormal, maxAgeMs), over: over ? over.at : null,
-        from, exportsFrom: from - BEFORE_MS, to, reason
+        from, exportsFrom: from - BEFORE_MS, to, archiveTo: next && next.at > to ? next.at : to, reason
     };
 }
 
 // A check without a lead is 'clear' only when nothing is left that could be the reason for 'unknown'
 const outcomeOf = (key, lead, reason, facts) => ({ key, outcome: lead ? 'lead' : reason ? 'unknown' : 'clear', reason: lead ? null : reason, ...facts });
 // such a reason for every check: without the last normal one nothing shows how far back to look
-const noStart = (asked) => (number(asked.firstSlow) === null || number(asked.lastNormal) === null ? asked.reason || 'not-recorded' : null);
+const noStart = (asked) => ([asked.firstSlow, asked.lastNormal, asked.archiveTo].some((time) => number(time) === null) ? asked.reason || 'not-recorded' : null);
 const slowUntil = (asked) => (asked.over === null ? asked.to : asked.over);
 // whether rows of that time may already be deleted. keptFrom: the oldest time still kept, and none given counts as deleted
 const gone = (keptFrom, from) => timeOf(keptFrom) === null || timeOf(keptFrom) > from;
@@ -167,22 +173,23 @@ function archiveRun(row, asked, busy, now) {
     const [start, finished] = [timeOf(row && row.startedAt), timeOf(row && row.finishedAt)];
     if (start === null) return { start, end: null, ended: 'not-known', order: null };
     // a recorded end is never earlier than the real one, so a run recorded as ended before that time did not touch it
-    if (start > asked.to || (finished >= start && finished < asked.from)) return null;
-    // after a restart the recovery writes its own time as the end, and only the recovery writes 'interrupted'
-    const usable = finished >= start && finished <= now && row.restarted !== true && row.status !== 'interrupted';
+    if (start > asked.archiveTo + ROUND_MS || (finished >= start && finished < asked.from)) return null;
+    // after a restart the recovery writes its own time as the end, and only the recovery writes 'interrupted'. The row can
+    // be a little newer than now, because it is read after that and MySQL rounds to whole seconds
+    const usable = finished >= start && finished <= now + ROUND_MS && row.restarted !== true && row.status !== 'interrupted';
     const ended = usable ? (row.restarted === false ? 'known' : 'record') : finished !== null ? 'not-known' : busy && row.live === true ? 'running' : 'not-saved';
     const end = usable ? finished : null;
     return { start, end, ended, order: usable || ended === 'running' ? orderOf(start, end, asked) : null };
 }
 
-// 1. Was a visitor data archive running? rows: the archive runs that started up to asked.to and did not end before
+// 1. Was a visitor data archive running? rows: the archive runs that started up to asked.archiveTo and did not end before
 // asked.from, and every run that is still active: { startedAt, finishedAt, status, live, restarted }.
 //   live: this server is working on it (progressFor()). busy: isBusy()
 //   restarted: whether the server readings show a start of the admin server while it ran, null when they cannot tell
 // Gives runs: [{ start, end, ended, order }] and count. ended: 'running', 'known', 'record' (only its record says so),
-// 'not-known' (the server restarted while it ran) or 'not-saved' (no end yet, and this server is not working on it).
-// An archive reads the database for a while before its start is written, so a start after the slow answers does not rule
-// it out.
+// 'not-known' (the server restarted while it ran, or its times cannot be right) or 'not-saved' (no end yet, and this
+// server is not working on it). An archive reads all its records before its start is written, so a start after the slow
+// answers does not rule it out.
 function archiveOutcome({ asked, rows, busy, now }) {
     const readable = Array.isArray(rows) && typeof busy === 'boolean';
     const runs = readable ? rows.map((row) => archiveRun(row, asked, busy, timeOf(now))).filter(Boolean) : [];
@@ -190,7 +197,7 @@ function archiveOutcome({ asked, rows, busy, now }) {
     // while its archive ended, or its recovery is still to come
     const waiting = readable && ((busy && !rows.some((row) => row && row.live === true)) || runs.some((run) => run.ended === 'not-saved'));
     const reason = !readable ? 'unreadable' : waiting ? 'too-early' : runs.length ? 'not-recorded' : noStart(asked);
-    return outcomeOf('archive', runs.some((run) => run.order), reason, { from: asked.from, to: asked.to, runs: nearest(runs, asked, 'start'), count: runs.length });
+    return outcomeOf('archive', runs.some((run) => run.order), reason, { from: asked.from, to: asked.archiveTo, runs: nearest(runs, asked, 'start'), count: runs.length });
 }
 
 // What an audit row stands for, because each action is written at another moment: a download before the password is
@@ -205,7 +212,7 @@ function kindOf(action) {
     return Object.hasOwn(JOBS, action) ? JOBS[action] : null;
 }
 
-// 2. Did an export or a clean up start near it? rows: the audit rows from asked.exportsFrom to asked.to, { at, action }.
+// 2. Did an export or a clean up start near it? rows: the audit rows from asked.exportsFrom to asked.archiveTo, { at, action }.
 // Gives jobs: [{ at, action, kind, order }], never who did it, and count. order is null for a delete, whose start is not
 // recorded. mayRun: one of them has no recorded end.
 function exportsOutcome({ asked, rows, keptFrom }) {
@@ -213,7 +220,7 @@ function exportsOutcome({ asked, rows, keptFrom }) {
     const all = (Array.isArray(rows) ? rows : []).map((row) => ({ at: timeOf(row && row.at), action: row && row.action, kind: kindOf(row && row.action) }))
         .filter((job) => job.kind);
     // a row written when the work was done can come after the slow answers it belongs to
-    const jobs = all.filter((job) => job.at !== null && job.at >= asked.exportsFrom && job.at <= (job.kind === 'delete-done' ? asked.to : to))
+    const jobs = all.filter((job) => job.at !== null && job.at >= asked.exportsFrom && job.at <= (job.kind === 'delete-done' ? asked.archiveTo : to))
         .map((job) => ({ ...job, order: job.kind === 'delete-done' ? null : orderOf(job.at, null, asked) }));
     // a row that names no action may be an export
     const unreadable = !Array.isArray(rows) || rows.some((row) => !row || !row.action || typeof row.action !== 'string') || all.some((job) => job.at === null);
