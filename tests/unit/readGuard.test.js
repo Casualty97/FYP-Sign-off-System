@@ -10,6 +10,7 @@ const fs = require('fs');
 const http = require('http');
 const net = require('net');
 const path = require('path');
+const vm = require('vm');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const express = require('express');
@@ -1032,16 +1033,30 @@ test('db.js: guardReads() covers get, all, query and the promises of the main po
     for (const [what, back] of Object.entries(others)) assert.equal(rowsOf(await back.wait()).length, 1, what);
 });
 
-test('the admin server switches the guard on before any route, the kiosk server never does', () => {
+test('the admin server switches the guard on before any route and only for the admin page, the kiosk server never does', async (t) => {
     const code = (file) => fs.readFileSync(path.join(ROOT, 'backend', file), 'utf8').replace(/^\s*\/\/.*$/gm, '');
     const server = code('server.js');
-    const at = server.search(/^app\.use\(db\.guardReads\(\)\);/m);
-    assert.ok(at > 0, 'server.js has app.use(db.guardReads()) as a line of its own');
+    const [line] = server.match(/^app\.use\(\[.*\], db\.guardReads\(\)\);$/m) || [];
+    assert.ok(line, 'server.js switches it on in a line of its own');
+    const at = server.indexOf(line);
     assert.equal(server.split('guardReads').length, 2, 'once');
     assert.ok(at > server.indexOf('app.use(session('), 'after the session');
-    const first = server.search(/^app\.(get|post|put|delete|all)\(|^app\.use\((adminSessions|'\/|\[)/m);
-    assert.ok(first > at, 'and before the first route and everything that reads an account');
+    const routes = /^app\.(get|post|put|delete|all)\(|^app\.use\((adminSessions|'\/|\[)/m;
+    assert.equal(server.slice(0, at).search(routes), -1, 'and before the first route and everything that reads an account');
+    assert.ok(server.slice(at + line.length).search(routes) > 0, 'and the search finds the routes after it');
     assert.ok(!code('kioskServer.js').includes('guardReads'));
+    // the same line on a small server that says whether the guard ran
+    const app = express();
+    vm.runInNewContext(line, { app, db: { guardReads: () => (req, res, next) => { req.guarded = true; next(); } } });
+    app.use((req, res) => { res.json(Boolean(req.guarded)); });
+    const web = http.createServer(app);
+    await new Promise((resolve) => web.listen(0, '127.0.0.1', resolve));
+    t.after(() => web.close());
+    const guarded = async (address) => (await fetch(`http://127.0.0.1:${web.address().port}${address}`)).json();
+    for (const address of ['/api/admin/dashboard', '/API/Admin/aiops/status', '/api/pledgeboard/admin/pledges?page=1']) assert.equal(await guarded(address), true, address);
+    for (const address of ['/api/feedback/questions', '/api/feedback/visitor-count', '/api/pledgeboard/pledges', '/api/tree/years', '/api/parameters', '/api/administrator', '/admin']) {
+        assert.equal(await guarded(address), false, address);
+    }
 });
 
 // runs a short program of its own and returns what it printed

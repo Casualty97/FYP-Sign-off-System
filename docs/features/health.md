@@ -63,8 +63,9 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - MySQL can hang: Windows still takes connections for it, but no answer ever comes, for example while its process is
   frozen. A page that read the database then waited for ever. A browser opens at most 6 connections to one address, so
   six waiting requests held back all others, also `GET /api/admin/maintenance/local`, which needs no database.
-- `backend/core/readGuard.js` ends that wait for the GET requests of the admin server. A read of the main pool that has
-  no answer after 5 seconds asks one question, `SELECT 1` on a connection of its own.
+- `backend/core/readGuard.js` ends that wait for the GET requests of the admin page (`/api/admin` and
+  `/api/pledgeboard/admin`). A read of the main pool that has no answer after 5 seconds asks one question, `SELECT 1` on
+  a connection of its own.
   - MySQL answers it: the read waits on and asks again after another 5 seconds, so a slow report is never cut off.
   - No answer within 3 seconds: the read ends with the error "The database does not answer" (code ETIMEDOUT). So the
     page shows its usual error after about 8 seconds.
@@ -79,7 +80,8 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   (`/api/admin/aiops/status`). So these pages keep the numbers they had, also when MySQL is stopped.
 - The terminal of the admin server gets one line when this starts and one when it ends.
 - `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
-  - POST, PUT and DELETE requests, background jobs, and the page of the visitors on the kiosk server.
+  - POST, PUT and DELETE requests, background jobs, and everything the pages of the visitors ask for, also on a tablet
+    that gets them from the admin server. The visitor form asks for its questions once, so an error would stay on screen.
   - Writes and transactions, also the ones inside a GET request. `GET /api/admin/lost-found-reports` creates or changes
     its table before it reads, and `GET /api/admin/feedback-analysis-cache-storage` creates its table at its first use
     after a server start.
