@@ -14,24 +14,27 @@ const DRAWING = ['showFlowPage', 'clearValidationMessages', 'resetInactivityTime
     'stopFaceAccessoryPreview', 'updateConfirmationDetails', 'setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'];
 
 // A browser with one cookie jar and the server's sessions the way express-session keeps them: a request without a cookie
-// gets a new session, a session is only kept once something was put in it, and the browser keeps the last cookie it was given
-function createBrowser(kiosk, { ip } = {}) {
+// gets a new session, a session is only kept once something was put in it, and the browser keeps the last cookie it was given.
+// cookies: false is a browser that takes none; loseAnswerOf is an address whose next answer never reaches the page
+function createBrowser(kiosk, { ip, cookies = true } = {}) {
     const sessions = new Map();
     const browser = {
-        cookie: null, sessions, sent: [],
+        cookie: null, sessions, sent: [], loseAnswerOf: null,
         session: () => sessions.get(browser.cookie) || {},
         async fetch(url, { method = 'GET', body } = {}) {
             const cookie = browser.cookie;
             const known = cookie && sessions.has(cookie);
-            const session = known ? sessions.get(cookie) : {};
+            const session = known ? structuredClone(sessions.get(cookie)) : {}; // two requests at once each work on their own copy
             browser.sent.push({ url, body: body === undefined ? undefined : JSON.parse(body) });
             const answer = await request(kiosk, method, url, { text: body, session, ip });
             if (answer.hung) throw new Error('no answer');
-            if (!known && Object.keys(session).length > 0) {
+            if (known) sessions.set(cookie, session);
+            if (cookies && !known && Object.keys(session).length > 0) {
                 const id = `s${sessions.size + 1}`;
                 sessions.set(id, session);
                 browser.cookie = id;
             }
+            if (browser.loseAnswerOf === url) { browser.loseAnswerOf = null; throw new Error('the connection broke'); }
             return { ok: answer.status < 400, status: answer.status, json: async () => JSON.parse(answer.text), text: async () => answer.text };
         }
     };
