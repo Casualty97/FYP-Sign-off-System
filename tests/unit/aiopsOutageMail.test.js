@@ -64,7 +64,7 @@ function kiosk({ conf: changes = {}, services = true } = {}) {
             mail = createFaultMail({
                 store: theStore, settings: current, now: () => new Date(w.now),
                 stateFile: () => file('mail.json'), recipientsFile: () => file('recipients.json'),
-                recipients: async () => { w.asked++; if (w.dbError || w.addressError) throw w.dbError || w.addressError; return ['admin@example.com']; },
+                recipients: async () => { w.asked++; if (w.onAsk) w.onAsk(); if (w.dbError || w.addressError) throw w.dbError || w.addressError; return ['admin@example.com']; },
                 ready: async () => { if (w.readyError) { w.readyError = false; throw new Error('the mail account could not be read'); } return w.mailReady; },
                 send: async ({ subject, text }) => {
                     if (w.held && subject.startsWith(w.held.word)) await w.held.released;
@@ -113,9 +113,10 @@ test('90 minutes without the database: one email when it stops and one when it h
         await play({ services }, async (k) => {
             const { asked } = k.w;
             await k.down(90); // 9:09 to 10:38
-            assert.equal(k.w.asked, asked, 'the emails ask a database that is down for nothing');
             assert.deepEqual([k.outage().current.since, k.outage().current.failures], [START + 9 * MINUTE, 90], 'still the same outage');
-            await k.run(30);
+            await k.run(10);
+            assert.equal(k.w.asked, asked, 'nothing is asked before the last email is due');
+            await k.run(20);
             assert.deepEqual(k.log(), [`9:10 am ${FAULT}`, `10:49 am ${back('9:09 am')}`], `Services detector on: ${services}`);
             assert.match(k.w.sent[0].lines[1], /has not reached the MySQL database since 23 Dec 2026, 9:09 am \(Singapore time\)\./);
             assert.deepEqual(k.w.sent[1].lines, [
@@ -255,7 +256,9 @@ test('an outage that ends while an older last email is on its way gets its own, 
     await play({}, async (k) => {
         await k.down(60); // 9:09 to 10:08
         await k.run(3);
-        await k.down(8); // 10:12 to 10:19, mailed at 10:13
+        const { asked } = k.w;
+        await k.down(10); // 10:12 to 10:21, mailed at 10:13
+        assert.equal(k.w.asked, asked, 'a database that is down is not asked');
         k.w.storeError = failed('something odd'); // proves nothing, but the address list can be read
         await k.run(5);
         assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am')]);
@@ -326,7 +329,8 @@ test('only an answer of the database ends an outage: an error MySQL sends is one
                 k.w.storeError = error;
                 await k.run(20);
                 // an outage that cannot be saved is dropped, so the checks go on
-                assert.deepEqual([k.backs().length, k.outage().current === null], [ends ? 1 : 0, ends], error.message);
+                const { current } = k.outage();
+                assert.deepEqual([k.backs().length, current && current.since], ends ? [1, null] : [0, START + 9 * MINUTE], error.message);
             });
         }
     }
@@ -383,7 +387,11 @@ test('damaged emails in the state file are left out, and switching the fault ema
         };
         const counted = `${BACK} (it was down 3 times since ${day('7:00 am')}) (sent late)`;
         assert.deepEqual(await load([null, 'x', {}, ...Object.keys(good).filter((key) => key !== 'endKnown').map((key) => ({ ...good, [key]: 'x' })), good]), [counted]);
-        assert.deepEqual(await load('none'), []);
+        assert.deepEqual(k.saved().backs, [], 'the damaged ones do not stay in the list');
+        await load('none');
+        await k.down(8); // 5 minutes after a start do not count
+        assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT], 'a damaged list does not stop the emails');
+        await k.run(1);
         await load([{ ...good, endKnown: undefined }]);
         assert.match(k.w.sent[0].lines[1], /When it came back after that is not known\./, 'an end that is not marked as known is not known');
 
@@ -397,16 +405,15 @@ test('damaged emails in the state file are left out, and switching the fault ema
     });
 });
 
-test('the same outage is never told twice, and one failed check is no outage', async () => {
+test('one failed check is no outage, and an outage that ends while the address list is read joins the email', async () => {
     await play({}, async (k) => {
-        await k.down(3);
-        const record = k.outage().current;
-        await k.run(5);
-        k.mail().outageBack({ ...record, until: k.w.now, endKnown: true }); // handed over again while its email waits
+        await k.down(3); // 9:09 to 9:11
         await k.run(10);
-        k.mail().outageBack({ ...record, until: k.w.now, endKnown: true }); // and after it went out
-        await k.run(15);
-        assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am')]);
+        k.w.onAsk = () => { k.w.onAsk = null; k.mail().outageBack({ since: k.w.now, lastFailedAt: k.w.now, until: k.w.now }); }; // at 9:22
+        await k.run(10);
+        assert.equal(k.backs().length, 0);
+        await k.run(1);
+        assert.deepEqual(k.backs().map((m) => m.subject), [`${BACK} (it was down 2 times since ${day('9:09 am')})`]);
     });
     await play({}, async (k) => {
         await k.down(1);
