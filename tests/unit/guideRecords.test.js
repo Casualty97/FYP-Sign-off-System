@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { format } = require('mysql2');
 const { createRecords, refusalOf, MOST } = require('../../backend/features/maintenance/guideRecords');
-const { archiveThen, readingOf, waitsSince } = require('../../backend/features/maintenance/guideRules');
+const { archiveThen, exportsOutcome, readingOf, waitsSince } = require('../../backend/features/maintenance/guideRules');
 const serverDiagnosis = require('../../backend/features/maintenance/serverDiagnosis');
 const incidentEvidence = require('../../backend/features/maintenance/incidentEvidence');
 const { readWindow } = require('../../backend/features/aiops/serverReadings');
@@ -231,6 +231,9 @@ test('the end of an archive is only known when the readings show no start of the
     // the server started again shortly before the archive, not while it ran
     assert.deepEqual(await ended({ admin: [...series(9, at(-60, 10), at(3, 40)), ...series(ADMIN, at(4, 40), NOW, at(4, 10))] }), [at(18), 'known']);
     assert.deepEqual(await ended({ admin: [...series(9, at(-60, 10), at(4, 40)), ...series(ADMIN, at(5, 30), NOW, at(5))] }), [at(18), 'record'], 'in the second in which it began');
+    // the first process they show may have started while it ran, but that time does not fit its timer
+    const first = series(ADMIN, at(13, 40), NOW, at(13, 10));
+    assert.deepEqual([await ended({ admin: first }), await ended({ admin: first.map((l) => ({ ...l, mono: l.mono + 60000 })) })], [[null, 'not-known'], [at(18), 'record']]);
     // the readings are read from 3 hours before the last normal check
     const began = (start) => ended({ admin: series(ADMIN, at(-290)), archives: [{ started_at: start, finished_at: at(18), status: 'done' }] });
     assert.deepEqual([await began(at(9 - 170)), await began(at(9 - 190))], [[at(18), 'known'], [at(18), 'record']]);
@@ -281,6 +284,21 @@ test('an export, a download or a clean up is a lead with what its audit row stan
         [[at(-21), 'cleanup-started', 'before'], [NOW, 'download-asked', 'after']]);
     const old = (now) => kiosk({ now }).say('exports', incident({ status: 'resolved', resolved_at: iso(at(31)) }));
     assert.deepEqual([await old(at(-21) + 365 * DAY), await old(at(-21) + 365 * DAY + 1)], [['clear', null], ['unknown', 'too-old']]);
+});
+
+test('no export or clean up has an audit entry that can still wait on this PC while the table is read', () => {
+    const source = (name) => fs.readFileSync(path.join(__dirname, '../../backend/features', name), 'utf8');
+    const asked = { firstSlow: at(14), lastNormal: at(9), over: null, from: at(9), exportsFrom: at(-21), to: NOW, archiveTo: NOW, reason: null };
+    const counted = (text) => [...text.matchAll(/logAudit\('(\w+)'/g)].map((m) => m[1]).filter((action) => exportsOutcome({ asked, rows: [{ at: at(12), action }], keptFrom: 0 }).count);
+    // the actions of admin/routes.js that go through core/audit.js, and exportRoutes.js with a logAudit of its own. When one
+    // of these starts to wait, the check may not say "clear" while core/pendingAudit.js still holds an entry from that time
+    const [admin, exported] = [source('admin/routes.js'), source('archive/exportRoutes.js')];
+    const waits = new RegExp(/const WITHOUT_DATABASE = \/(.+)\/;/.exec(admin)[1]);
+    assert.equal(waits.test('LOGOUT'), true);
+    assert.deepEqual([new Set(counted(admin)).size, counted(admin).filter((action) => waits.test(action))], [7, []]);
+    assert.equal(counted(exported).length, 9);
+    assert.match(exported, /^function logAudit\(/m);
+    assert.doesNotMatch(exported, /core\/audit'|pendingAudit/);
 });
 
 test('an archive or a delete that wrote its row after the alarm counts up to the first normal check, and nothing from days later', async () => {
@@ -412,8 +430,16 @@ test('the start is only as exact as the rounds show it', async (t) => {
     // a closed incident ends when it was last seen, also when the clock was set back after it. An open one goes on up to now
     const shut = incident({ status: 'resolved', resolved_at: iso(at(31)) });
     assert.equal((await asked({ now: at(60) }, shut)).to, at(21));
-    const moved = [...NORMAL, ...SLOW, round(at(80), 12), round(at(40), 12)];
-    for (const more of [{ rounds: moved }, { rounds: [], table: moved }]) assert.equal((await asked({ now: at(60), ...more }, shut)).lastNormal, at(9));
+    for (const back of [at(40), at(25)]) {
+        const moved = [...NORMAL, ...SLOW, round(at(80), 12), round(back, 12)];
+        for (const more of [{ rounds: moved }, { rounds: [], table: moved }]) {
+            const { asked: { lastNormal }, serverOnly: { runs } } = await kiosk({ now: at(60), ...more }).ask([], shut);
+            assert.deepEqual([lastNormal, runs[0].at, runs.at(-1).at], [at(9), at(-56), at(80)]);
+        }
+    }
+    // the first round after the closing counts for a day at most, because the table is read no further
+    const later = async (ms, table) => (await kiosk({ rounds: [round(at(31) + DAY + ms, 12)], table, now: at(31) + 2 * DAY }).ask([], shut)).serverOnly.runs.length;
+    assert.deepEqual([await later(0, [...NORMAL, ...SLOW]), await later(1, [...NORMAL, ...SLOW]), await later(1, [])], [21, 20, 0]);
     // set back before the closing: then the opening may be from before that too, and nothing is in order
     const before = [...NORMAL, ...SLOW, round(at(19, 30), 12), round(at(24, 30), 12), round(at(29, 30), 12)];
     for (const more of [{ rounds: before }, { rounds: [], table: before }]) assert.equal((await asked({ now: at(60), ...more }, shut)).lastNormal, null);

@@ -39,6 +39,8 @@ const ROUNDS_SQL = `SELECT id, checked_at, check_key, status, latency_ms FROM he
 const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_archives
     WHERE (started_at <= ? AND (finished_at >= ? OR (started_at >= ? AND finished_at < started_at)))
     OR status IN (?) ORDER BY started_at DESC LIMIT ?`;
+// The exports, downloads, clean ups and deletes that the second check counts all write their row straight into the table.
+// None of them goes through core/audit.js, whose entries wait in files on this PC while the database does not answer
 const AUDIT_SQL = 'SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ? ORDER BY created_at LIMIT ?';
 const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';
 
