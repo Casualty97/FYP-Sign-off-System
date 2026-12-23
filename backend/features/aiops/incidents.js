@@ -414,95 +414,72 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return store.get(id);
     }
 
-    // the database answers again after an outage outage.js counted: one database incident that is already over. One
-    // still open for the database takes the times and closes; one closed within the cooldown opens and closes again,
-    // unless it was marked a false alarm (the same episode rule as a tick); otherwise a new one is written with the
-    // times of the outage
+    // An incident that is already over when it is saved (an outage, a restart, an update put back). The row is saved before
+    // its events. When the database goes away in between, the same record comes again, for an outage with a later end: the
+    // row is found by its start and takes that end, and the history gets only what it does not have yet. cooldownMs: one
+    // closed within that time opens and closes again (0: never), unless it was marked a false alarm: its verdict would
+    // sit on a new problem. open: the incident of the same fault that is still open; it takes the times and closes
+    async function savePast(anomaly, { since, until, lastSeen = until, reason, cooldownMs = 0, open = null }) {
+        const facts = {
+            severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: iso(lastSeen),
+            status: 'resolved', resolved_at: iso(until), resolved_by: 'auto', resolve_note: null
+        };
+        let row = open || await store.findResolvedSince(anomaly.fingerprint, since - cooldownMs);
+        if (!open && row && row.evidence && row.evidence.since === iso(since)) {
+            if (ms(row.resolved_at) < until) await store.update(row.id, facts);
+        } else if (open || (row && cooldownMs > 0 && row.verdict !== 'false-alarm')) {
+            const fresh = open ? {} : { acknowledged_at: null, acknowledged_by: null };
+            await store.update(row.id, { ...facts, ...fresh, occurrences: (Number(row.occurrences) || 1) + 1 });
+        } else {
+            row = { ...EMPTY_ROW, ...anomaly, ...facts, opened_at: iso(since), occurrences: 1 };
+            row.id = await store.insert(row);
+        }
+        seenAt.delete(row.id);
+        await addPastEvents(row, anomaly, since, until, reason);
+        return row.id;
+    }
+
+    // What the history of that incident still owes, in the order it is saved: how it opened, then that it closed
+    async function addPastEvents(row, anomaly, since, until, reason) {
+        const last = (await store.events(row.id)).filter((event) => ['opened', 'reopened', 'resolved'].includes(event.type)).sort((a, b) => a.id - b.id).pop();
+        const ended = last && last.type === 'resolved' ? ms(last.at) : null;
+        if (ended === until) return;
+        const detail = { severity: anomaly.severity, title: anomaly.title, past: true };
+        if (!last) await store.addEvent(row.id, 'opened', detail, iso(row.opened_at));
+        // an end inside the outage was saved when the database answered for a moment: it goes on from there
+        else if (ended !== null) await store.addEvent(row.id, 'reopened', detail, iso(ended > since && ended < until ? ended : since));
+        await store.addEvent(row.id, 'resolved', { auto: true, reason }, iso(until));
+    }
+
+    // { since, until } of a record in ms; null when it is not one
+    const spanOf = (record) => {
+        const since = Number(record && record.since);
+        const until = Number(record && record.until);
+        return since && until && Number.isFinite(since) && Number.isFinite(until) && until >= since ? { since, until } : null;
+    };
+    const cooldownNow = () => minutesToMs((readSettings() || {}).cooldownMinutes, 30);
+
+    // the database answers again after an outage outage.js counted: one database incident with the times of the outage
     async function recordOutage(record) {
-        if (!record || typeof record !== 'object') return null;
-        const since = Number(record.since);
-        const until = Number(record.until);
-        if (!record.since || !record.until || !Number.isFinite(since) || !Number.isFinite(until) || until < since) return null;
-        const lastFailedAt = Math.min(until, Number(record.lastFailedAt) || until);
-        const anomaly = outageAnomaly({ ...record, since, until, lastFailedAt });
-        const sinceAt = iso(since);
-        const untilAt = iso(until);
-        const facts = { severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: iso(lastFailedAt) };
-        const closed = { status: 'resolved', resolved_at: untilAt, resolved_by: 'auto', resolve_note: null };
-        const back = { auto: true, reason: 'database-back' };
+        const span = spanOf(record);
+        if (!span) return null;
+        const lastSeen = Math.min(span.until, Number(record.lastFailedAt) || span.until);
         const open = (await store.listOpen()).find((row) => row.fingerprint === OUTAGE_FINGERPRINT);
-        if (open) {
-            await store.update(open.id, { ...facts, ...closed, occurrences: (Number(open.occurrences) || 1) + 1 });
-            await store.addEvent(open.id, 'resolved', back, untilAt);
-            seenAt.delete(open.id);
-            return open.id;
-        }
-        const cooldownMs = minutesToMs((readSettings() || {}).cooldownMinutes, 30);
-        const earlier = cooldownMs > 0 ? await store.findResolvedSince(OUTAGE_FINGERPRINT, since - cooldownMs) : null;
-        // written already: the server stopped after the incident was saved but before outage.js heard about it
-        if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
-        // a false alarm is never reopened: its verdict would sit on a real outage
-        if (earlier && earlier.verdict !== 'false-alarm') {
-            await store.update(earlier.id, { ...facts, ...closed, occurrences: (Number(earlier.occurrences) || 1) + 1, acknowledged_at: null, acknowledged_by: null });
-            await store.addEvent(earlier.id, 'reopened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
-            await store.addEvent(earlier.id, 'resolved', back, untilAt);
-            return earlier.id;
-        }
-        const id = await store.insert({ ...EMPTY_ROW, ...anomaly, ...facts, ...closed, opened_at: sinceAt, occurrences: 1 });
-        await store.addEvent(id, 'opened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
-        await store.addEvent(id, 'resolved', back, untilAt);
-        return id;
+        return savePast(outageAnomaly({ ...record, ...span, lastFailedAt: lastSeen }), { ...span, lastSeen, reason: 'database-back', cooldownMs: cooldownNow(), open });
     }
 
-    // startAll.js started the admin server again (starterRestarts.js): one incident that is already over, opened when the
-    // server ended and resolved when the new run was up. The same restart is never written twice. One closed within the
-    // cooldown opens and closes again, unless it was marked a false alarm (the same episode rule as a tick)
+    // startAll.js started the admin server again (starterRestarts.js): one incident, opened when the server ended and
+    // resolved when the new run was up
     async function recordRestart(record) {
-        if (!record || typeof record !== 'object') return null;
-        const since = Number(record.since);
-        const until = Number(record.until);
-        if (!record.since || !record.until || !Number.isFinite(since) || !Number.isFinite(until) || until < since) return null;
-        const anomaly = restartAnomaly({ ...record, since, until });
-        const sinceAt = iso(since);
-        const untilAt = iso(until);
-        const facts = { severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: untilAt };
-        const closed = { status: 'resolved', resolved_at: untilAt, resolved_by: 'auto', resolve_note: null };
-        const back = { auto: true, reason: 'starter-restart' };
-        const cooldownMs = minutesToMs((readSettings() || {}).cooldownMinutes, 30);
-        const earlier = await store.findResolvedSince(RESTART_FINGERPRINT, since - cooldownMs);
-        // written already: the server stopped after the incident was saved but before starterRestarts.js heard about it
-        if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
-        if (earlier && cooldownMs > 0 && earlier.verdict !== 'false-alarm') {
-            await store.update(earlier.id, { ...facts, ...closed, occurrences: (Number(earlier.occurrences) || 1) + 1, acknowledged_at: null, acknowledged_by: null });
-            await store.addEvent(earlier.id, 'reopened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
-            await store.addEvent(earlier.id, 'resolved', back, untilAt);
-            return earlier.id;
-        }
-        const id = await store.insert({ ...EMPTY_ROW, ...anomaly, ...facts, ...closed, opened_at: sinceAt, occurrences: 1 });
-        await store.addEvent(id, 'opened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
-        await store.addEvent(id, 'resolved', back, untilAt);
-        return id;
+        const span = spanOf(record);
+        return span && savePast(restartAnomaly({ ...record, ...span }), { ...span, reason: 'starter-restart', cooldownMs: cooldownNow() });
     }
 
-    // the installer put an update back (updatePutBacks.js): one incident that is already over, opened when the update
-    // started and resolved when the previous version was back. Every put back is its own incident, because each one is
-    // a separate try of an update, and the same put back is never written twice
+    // the installer put an update back (updatePutBacks.js): one incident, opened when the update started and resolved
+    // when the previous version was back. Each put back is its own incident, because it is a separate try of an update
     async function recordPutBack(record) {
-        if (!record || typeof record !== 'object') return null;
-        const since = Number(record.since);
-        const until = Number(record.until);
-        if (!record.since || !record.until || !Number.isFinite(since) || !Number.isFinite(until) || until < since) return null;
-        const anomaly = putBackAnomaly({ ...record, since, until });
-        const sinceAt = iso(since);
-        const untilAt = iso(until);
-        // written already: the server stopped after the incident was saved but before updatePutBacks.js heard about it
-        const earlier = await store.findResolvedSince(PUTBACK_FINGERPRINT, since);
-        if (earlier && earlier.evidence && earlier.evidence.since === sinceAt) return earlier.id;
-        const closed = { status: 'resolved', resolved_at: untilAt, resolved_by: 'auto', resolve_note: null };
-        const id = await store.insert({ ...EMPTY_ROW, ...anomaly, ...closed, last_seen_at: untilAt, opened_at: sinceAt, occurrences: 1 });
-        await store.addEvent(id, 'opened', { severity: anomaly.severity, title: anomaly.title, past: true }, sinceAt);
-        await store.addEvent(id, 'resolved', { auto: true, reason: 'update-put-back' }, untilAt);
-        return id;
+        const span = spanOf(record);
+        return span && savePast(putBackAnomaly({ ...record, ...span }), { ...span, reason: 'update-put-back' });
     }
 
     return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, recordRestart, recordPutBack, quiet: quietList };
