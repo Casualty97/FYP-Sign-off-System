@@ -153,7 +153,7 @@ function sortFilteredLogs() {
         // Compare
         if (aVal < bVal) return currentSortDirection === 'asc' ? -1 : 1;
         if (aVal > bVal) return currentSortDirection === 'asc' ? 1 : -1;
-        return 0;
+        return currentSortDirection === 'asc' ? a.id - b.id : b.id - a.id; // <Jun Kai/> in the same second the later one has the higher id
     });
 }
 
