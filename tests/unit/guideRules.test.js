@@ -917,14 +917,14 @@ test('how it closed: quiet, switched off, by a person, or not known', () => {
 test('steps from before the incident opened again are only counted, under their own opening', () => {
     const first = [timeline(OPENED, 'opened'), started(), answered(33, 'backup', 'yes'), timeline(at(56), 'resolved', { auto: true })];
     const facts = (out) => [out.used, out.opening, out.closing, out.closedAt, out.leads, out.others];
-    for (const before of [first, first.slice(0, 3)]) assert.deepEqual(facts(summary([...before, timeline(at(70), 'reopened')])), [false, at(70), 'open', null, [], { [OPENED]: 2 }], 'also when the closing was not saved');
+    for (const before of [first, first.slice(0, 3)]) assert.deepEqual(facts(summary([null, ...before, timeline(at(70), 'reopened')])), [false, at(70), 'open', null, [], { [OPENED]: 2 }], 'also when the closing was not saved');
     // the row says open, but the event of the reopening could not be saved: which opening this is, is not known
     assert.deepEqual(facts(summary(first)), [false, null, 'open', null, [], { [OPENED]: 2 }]);
     // the row was read just before the incident opened again
     assert.deepEqual(facts(summary([...first, timeline(at(70), 'reopened')], CLOSED)), [false, at(70), 'not-known', null, [], { [OPENED]: 2 }]);
     assert.deepEqual(facts(summary(first, CLOSED)).slice(0, 4), [true, OPENED, 'quiet', at(56)]);
     // the events could not be read, or only the closing was saved: the opening in the row may be the one before
-    const [closing, none] = [first.slice(-1), { start: null, end: null, endEvent: null }];
+    const [closing, none] = [[null, ...first.slice(-1)], { start: null, end: null, endEvent: null }];
     for (const [row, events] of [[INCIDENT, null], [INCIDENT, 'none'], [null, []], [INCIDENT, closing]]) assert.deepEqual(rules.openingOf(row, events), none);
     assert.deepEqual([rules.openingOf(INCIDENT, []).start, rules.openingOf({ ...INCIDENT, ...CLOSED }, closing).start], [OPENED, OPENED], 'never opened again');
 });
