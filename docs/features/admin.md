@@ -20,7 +20,6 @@ Login, session timeout, navigation between the admin pages, the dashboard with i
 | GET | `/admin` | backend/server.js |
 | GET | `/admin/` | backend/server.js |
 | GET | `/api/admin/dashboard` | backend/features/admin/routes.js |
-| GET | `/api/admin/download-file/:filename` | backend/features/admin/routes.js |
 | GET | `/api/admin/feedback` | backend/features/admin/routes.js |
 | GET | `/api/admin/feedback-stats` | backend/features/admin/routes.js |
 | DELETE | `/api/admin/feedback/:id` | backend/features/admin/routes.js |

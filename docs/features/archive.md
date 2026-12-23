@@ -24,7 +24,6 @@ Marks feedback as archived, previews and deletes by selection or date, exports E
 | POST | `/api/admin/archive/preview-deletion` | backend/features/admin/routes.js |
 | GET | `/api/admin/archive/stats` | backend/features/admin/routes.js |
 | POST | `/api/admin/archive/update-status` | backend/features/admin/routes.js |
-| POST | `/api/admin/bulk-decrypt-archive` | backend/features/admin/routes.js |
 | GET | `/api/admin/data-export/audit-log` | backend/features/archive/exportRoutes.js |
 | GET | `/api/admin/data-export/feedback/archived` | backend/features/archive/exportRoutes.js |
 | GET | `/api/admin/data-export/feedback/full` | backend/features/archive/exportRoutes.js |
@@ -38,10 +37,8 @@ Marks feedback as archived, previews and deletes by selection or date, exports E
 | POST | `/api/admin/decrypt-email` | backend/features/admin/routes.js |
 | POST | `/api/admin/decrypt-emails` | backend/features/admin/routes.js |
 | POST | `/api/admin/download-archive-excel` | backend/features/admin/routes.js |
-| POST | `/api/admin/download-archive-photos` | backend/features/admin/routes.js |
 | GET | `/api/admin/download-audit-excel` | backend/features/admin/routes.js |
 | POST | `/api/admin/download-excel` | backend/features/admin/routes.js |
-| GET | `/api/admin/download-file/:filename` | backend/features/admin/routes.js |
 | POST | `/api/admin/download-photos` | backend/features/admin/routes.js |
 | POST | `/api/admin/retention-cleanup/run` | backend/features/admin/routes.js |
 | POST | `/api/admin/verify-photo-access` | backend/features/admin/routes.js |
@@ -111,7 +108,8 @@ A kiosk save always goes before a delete. The kiosk thanks the visitor first and
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
-- Two dead routes (/archive/stats, /bulk-decrypt-archive) were fixed to use the promise pool, bcrypt and auth.decryptEmail; nothing calls them yet.
+- /archive/stats was fixed to use the promise pool; nothing calls it yet.
+- Removed in December 2026, because no page used them and they never worked: /bulk-decrypt-archive, /download-archive-photos and /download-file/:filename, which only handed out the zip of the second one. The first two waited for the callback database helper (db.query) as if it were a promise, so a complete request always answered 500, and while MySQL did not answer it ended the whole server. A new route that waits for the database uses db.pool.promise().
 - Manual retention clean-up route (/retention-cleanup/run) has no button.
 - Fixed in November 2026: archive hard-delete (the old Permanent Data Deletion) unlinked the photos before the SQL DELETE, with no transaction (old 3053, 3203). The DELETE now runs in one transaction with its deleted counts and takes turns with kiosk saves; the photos go after it, only for the rows it deleted. When a kiosk save is running it answers "try again in a minute" (409) after about 20 seconds instead of holding the page.
 - Temporary retention is dead end-to-end: feedback/routes.js forces long-term (old 634) and the clean-up re-processes the same legacy rows forever, from both server processes (retention.js 149-252, 307-343).
