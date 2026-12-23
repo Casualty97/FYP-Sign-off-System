@@ -24,14 +24,23 @@ What the public forms accept (backend/features/feedback/formInput.js, checked be
 - A smaller field with a wrong value (photo name, capture mode, filter, device, theme) counts as not given, so it never costs a visitor the sign off.
 - A feedback answer keeps its first 20,000 characters, and the copy of two answers that is kept next to the pledge its first 4,000. A list or an object is no answer.
 - The two photo routes leave out what is not text and cut the name, device and theme they put into the file name. A lost and found report with a field that is not text is refused.
+- They store only a real PNG or JPEG, whatever the sender calls it: `isPngOrJpeg` in backend/core/photoFiles.js looks at the first bytes. The page always sends PNG, also for a photo that was uploaded on a phone. Anything else is refused with status 400 before it is written, and the visitor reads a sentence that asks for a new photo. A boomerang comes as its frames, so a finished GIF is refused too.
 - Why: an error inside a database callback ends the whole server, and before this check one request with a list as the pledge caused such an error. tests/unit/publicForms.test.js sends every field with every wrong kind of value through the real routes.
 
 Whose photo a sign off may name (backend/features/feedback/photoOwner.js):
 
 - The name of a photo comes from the request. It is accepted when this browser's session made the file, or when the file was written in the last hour and no sign off uses it yet (archived sign offs count too). The second rule is needed because the page saves the raw and the framed photo at the same moment: a new browser then gets two sessions and keeps only one of them.
 - Any other name counts as no photo. The sign off is saved and the email is sent without a picture, and the log says only that a photo name was not accepted.
-- When the check itself fails (the database or the folder cannot be read), the photo is left out too: the visitor keeps the sign off, and another visitor's photo can never be sent to a stranger.
+- A question to the database that fails is asked a second time, so one broken connection costs the visitor no photo. When the check fails again (the database or the folder cannot be read), the photo is left out too, and the log says that it could not be checked: the visitor keeps the sign off, and another visitor's photo can never be sent to a stranger.
+- Both photo columns of `feedback` have an index (migration 026), so the question does not have to read the whole table.
 - The name of a new photo ends with 16 random characters, so nobody can work it out from a visitor's name and the time. No code reads anything out of a file name except its extension.
+
+What a boomerang may cost the server (backend/features/feedback/boomerangLimits.js, 23 Dec 2026):
+
+- A frame may have 500,000 pixels. The page sends frames of 480 x 270 or 360 x 450. A larger one is refused before it is read.
+- A frame has to be a PNG or JPEG by its first bytes, whatever it is called. A JPEG may have 200 passes, far more than a real photo has (`tooManyParts` in backend/core/photoFiles.js, the small pictures of the Feedback list use it too).
+- Two boomerangs are made at a time, and the next one waits for its turn. Each one uses one of the four threads the server also needs to read files.
+- The GIF is made with effort 4 of 10. With 7, as before, it took five times as long and looked the same.
 <!-- <Jun Kai end> -->
 
 **Routes** (from tests/contracts/routes.snapshot.txt)

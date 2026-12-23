@@ -805,7 +805,8 @@ async function archiveStep(cookie) {
   // <Jun Kai end>
   if (!ARGS.has('--external') && fs.existsSync(LOG)) {
     const log = fs.readFileSync(LOG, 'utf8');
-    const markers = ['ERR_HTTP_HEADERS_SENT', 'UnhandledPromiseRejection', 'ReferenceError', 'TypeError', 'Error connecting to MySQL database', 'Failed to start'];
+    // <Jun Kai/> 'Sign off without': a photo was refused or could not be checked (photoOwner.js), and every sign off here names photos of its own
+    const markers = ['ERR_HTTP_HEADERS_SENT', 'UnhandledPromiseRejection', 'ReferenceError', 'TypeError', 'Error connecting to MySQL database', 'Failed to start', 'Sign off without'];
     const hits = markers.filter((m) => log.includes(m));
     (hits.length ? fail : pass)(hits.length ? `server log contains ${hits.join(', ')} (see ${path.relative(ROOT, LOG)})` : 'server log has no crash markers');
   }

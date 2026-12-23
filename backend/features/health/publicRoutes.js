@@ -11,12 +11,14 @@ const router = express.Router();
 // POST /api/health/heartbeat  { deviceId, page, label, batteryLevel, charging }
 router.post('/heartbeat', (req, res) => {
     const body = req.body || {};
-    const deviceId = String(body.deviceId || '').trim();
+    // Only text counts. A request can hold any value here, and some cannot be turned into text, such as { "toString": 1 }
+    const text = (value) => (typeof value === 'string' ? value : '');
+    const deviceId = text(body.deviceId).trim();
     if (!/^[A-Za-z0-9_-]{6,64}$/.test(deviceId)) {
         return res.status(400).json({ success: false, error: 'deviceId must be 6 to 64 letters, digits, - or _' });
     }
-    const page = String(body.page || '').slice(0, 40) || null;
-    const label = String(body.label || '').slice(0, 80) || null;
+    const page = text(body.page).slice(0, 40) || null;
+    const label = text(body.label).slice(0, 80) || null;
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 255) || null;
     const ip = String(req.ip || '').slice(0, 64) || null;
 

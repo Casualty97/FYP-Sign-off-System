@@ -50,6 +50,9 @@ const POOL_OPTIONS = {
 const { isLocalDbHost } = require('./dbHost');
 POOL_OPTIONS.allowPublicKeyRetrieval = isLocalDbHost(POOL_OPTIONS.host);
 const pool = mysql.createPool(POOL_OPTIONS);
+// the error of a failed question never brings the values along, such as the name of a visitor (dbErrors.js)
+const { keepValuesOut } = require('./dbErrors');
+pool.on('connection', keepValuesOut);
 // <Jun Kai end>
 
 // Every session runs in UTC. The queries convert with CONVERT_TZ(col, '+00:00', '+08:00'), which only
@@ -67,6 +70,7 @@ const newPoolListeners = [];
 function sidePool(name, connectionLimit = 2, more = {}) {
     if (!sidePools.has(name)) {
         const side = mysql.createPool({ ...POOL_OPTIONS, connectionLimit, ...more });
+        side.on('connection', keepValuesOut);
         side.on('connection', (connection) => connection.query("SET time_zone = '+00:00'"));
         sidePools.set(name, side);
         for (const fn of newPoolListeners) {
