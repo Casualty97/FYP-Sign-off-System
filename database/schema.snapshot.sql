@@ -141,6 +141,8 @@ CREATE TABLE `feedback` (
   KEY `idx_data_retention` (`data_retention`),
   KEY `idx_is_active` (`is_active`),
   KEY `idx_archive_status` (`archive_status`),
+  KEY `idx_photo_path` (`photo_path`),
+  KEY `idx_processed_photo_path` (`processed_photo_path`),
   CONSTRAINT `feedback_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

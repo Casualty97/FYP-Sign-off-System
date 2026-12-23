@@ -23,5 +23,20 @@ function insideUploads(relative, root = paths.UPLOADS) {
     return full.startsWith(base + path.sep) ? full : null;
 }
 
-module.exports = { plainName, insideUploads };
+// What the first bytes say a picture is. Its name and the label of the sender prove nothing: sharp, the library that reads the
+// pictures, goes by the bytes too.
+const isPngOrJpeg = (bytes) => /^(89504e470d0a1a0a|ffd8ff)/.test(bytes.toString('hex', 0, 8));
+const isGif = (bytes) => /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6)); // what the server makes of a boomerang
+
+// Each pass of a JPEG and each picture of a GIF takes time again. They all start with the same two bytes, which turn up by
+// chance too, so the limits are far above what a photo (normally 1 to 14 passes) and a boomerang (up to 24 pictures) have
+function tooManyParts(bytes) {
+    if (bytes[0] === 0x89) return false; // a PNG has no parts
+    const [start, most] = isGif(bytes) ? [Buffer.from('002c', 'hex'), 10000] : [Buffer.from('ffda', 'hex'), 200];
+    let parts = 0;
+    for (let at = bytes.indexOf(start); at >= 0; at = bytes.indexOf(start, at + 2)) if (++parts > most) return true;
+    return false;
+}
+
+module.exports = { plainName, insideUploads, isPngOrJpeg, isGif, tooManyParts };
 // <Jun Kai end>

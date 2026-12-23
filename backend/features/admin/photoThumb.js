@@ -9,9 +9,11 @@ const path = require('path');
 const sharp = require('sharp');
 const db = require('../../core/db');
 const paths = require('../../core/paths');
+const { isPngOrJpeg, isGif, tooManyParts } = require('../../core/photoFiles');
 
 const SIZE = 96;          // drawn at 40 px, so sharp on a screen with 2x pixels
 const KEEP = 400;         // pictures kept in memory (about 3 KB each)
+const PIXELS = 65000000;  // of a photo. Phones and cameras normally take up to 64 million, the kiosk page about 2 million
 const COLUMNS = { raw: 'photo_path', processed: 'processed_photo_path' };
 const cache = new Map();  // file path -> { stamp, buffer }, oldest first
 
@@ -22,17 +24,48 @@ function fileInsideUploads(relPath) {
     return file.startsWith(root + path.sep) ? file : null;
 }
 
+// The bytes of a stored photo. A file that is no PNG, JPEG or GIF is left after its first bytes. sharp gets the bytes and not
+// the path, because it keeps a GIF open, and Windows does not delete a photo that is open
+async function readPhoto(file) {
+    const handle = await fs.promises.open(file, 'r');
+    try {
+        const first = Buffer.alloc(8);
+        await handle.read(first, 0, 8, 0);
+        if (!isPngOrJpeg(first) && !isGif(first)) throw new Error('not a photo');
+        return await handle.readFile();
+    } finally {
+        await handle.close();
+    }
+}
+
+async function make(file) {
+    const bytes = await readPhoto(file);
+    if (tooManyParts(bytes)) throw new Error('not a photo');
+    // rotate() turns a phone photo the way its camera recorded it, before the resize
+    return sharp(bytes, { limitInputPixels: PIXELS }).rotate().resize(SIZE, SIZE, { fit: 'cover' }).webp({ quality: 72 }).toBuffer();
+}
+
+// One small picture is made at a time. Whatever a photo costs, the threads that read the files of the other pages stay free
+let line = Promise.resolve();
+function inTurn(work) {
+    const result = line.then(work);
+    line = result.catch(() => {});
+    return result;
+}
+
 async function thumbnail(file) {
     const stat = await fs.promises.stat(file);
     const stamp = `${stat.mtimeMs}:${stat.size}`;
-    const kept = cache.get(file);
-    if (kept && kept.stamp === stamp) return kept;
-    // rotate() turns a phone photo the way its camera recorded it, before the resize
-    const buffer = await sharp(file).rotate().resize(SIZE, SIZE, { fit: 'cover' }).webp({ quality: 72 }).toBuffer();
-    cache.delete(file);
-    cache.set(file, { stamp, buffer });
-    while (cache.size > KEEP) cache.delete(cache.keys().next().value);
-    return cache.get(file);
+    const kept = () => (cache.get(file)?.stamp === stamp ? cache.get(file) : null);
+    // looked up again when it is its turn: the same picture may have been made while it waited
+    return kept() || inTurn(async () => {
+        if (kept()) return kept();
+        const made = { stamp, buffer: await make(file) };
+        cache.delete(file);
+        cache.set(file, made);
+        while (cache.size > KEEP) cache.delete(cache.keys().next().value);
+        return made;
+    });
 }
 
 function handler(req, res) {

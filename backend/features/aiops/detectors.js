@@ -172,6 +172,10 @@ function templateOf(message) {
 
 const templateHash = (template) => crypto.createHash('sha1').update(template).digest('hex').slice(0, 10);
 
+// A logged error goes on in the next lines with the places in the code and its fields, the SQL statement included. The
+// whole entry tells two kinds apart, but an admin only gets its first line to read, here and in the incident file
+const firstLine = (message) => String(message || '').trim().split(/[\r\n]/, 1)[0].trim();
+
 function anomaly(detector, kind, subject, severity, title, explanation, evidence) {
     const id = subject === undefined || subject === null ? null : String(subject);
     return {
@@ -489,6 +493,11 @@ function detectLogs({ events, now, sensitivity, known, historyHours }) {
         e.template = templateOf(e.message);
         templates.add(e.template);
     }
+    const lines = new Map(); // worked out once for each kind, because a flood of errors holds up to 50,000 entries
+    const shown = (e) => {
+        if (!lines.has(e.template)) lines.set(e.template, templateOf(firstLine(e.message)));
+        return lines.get(e.template);
+    };
     const anomalies = [];
     const history = Number(historyHours);
     const hours = Number.isFinite(history) && history > 0 ? Math.min(24, history) : 24;
@@ -506,7 +515,7 @@ function detectLogs({ events, now, sensitivity, known, historyHours }) {
     const typical = others.length ? median(others) : 0;
     if (counts[0] >= B[s] && counts[0] >= 3 * typical) {
         const byTemplate = new Map();
-        for (const e of recentErrors) byTemplate.set(e.template, (byTemplate.get(e.template) || 0) + 1);
+        for (const e of recentErrors) byTemplate.set(shown(e), (byTemplate.get(shown(e)) || 0) + 1);
         const top = [...byTemplate.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2);
         const points = counts.map((v, i) => ({ t: nowMs - (i + 1) * LOG_BUCKET_MS, v })).reverse();
         const span = hours < 1 ? 'so far' : hours < 1.5 ? 'of the last hour' : `of the last ${Math.round(hours)} hours`;
@@ -528,14 +537,14 @@ function detectLogs({ events, now, sensitivity, known, historyHours }) {
         const fresh = new Map();
         for (const e of list) {
             if (e.t <= since || seen.has(e.template)) continue;
-            const f = fresh.get(e.template) || { template: e.template, level: e.level, process: e.process, count: 0, first: e.t };
+            const f = fresh.get(e.template) || { template: shown(e), level: e.level, process: e.process, count: 0, first: e.t };
             f.count++;
             if (e.level === 'error') f.level = 'error';
             fresh.set(e.template, f);
         }
-        for (const f of fresh.values()) {
+        for (const [template, f] of fresh) {
             const kind = f.level === 'error' ? 'error' : 'warning';
-            anomalies.push(anomaly('logs', 'new', templateHash(f.template), 'info', `New ${kind}: ${cut(f.template, 60)}`,
+            anomalies.push(anomaly('logs', 'new', templateHash(template), 'info', `New ${kind}: ${cut(f.template, 60)}`,
                 `${processText(f.process)} logged a kind of ${kind} not seen in the last 7 days: "${f.template}". It appeared ${times(f.count)} in the last 10 minutes.`,
                 { metric: 'template', value: f.count, template: f.template, level: f.level, process: f.process || null, firstSeen: new Date(f.first).toISOString() }));
         }
@@ -672,7 +681,7 @@ function levels() {
 
 module.exports = {
     levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS,
-    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, thin, namedTablets, markRounds,
+    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, namedTablets, markRounds,
     detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
 };
 // <Jun Kai end>

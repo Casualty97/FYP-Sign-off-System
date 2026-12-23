@@ -4,6 +4,7 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const util = require('util');
 const { changesOf, readingOf, BEFORE_MS } = require('../../backend/features/maintenance/incidentFile');
 
 const TO = Date.parse('2026-12-05T02:30:00.000Z');
@@ -45,6 +46,28 @@ test('the same log line many times is one row with its count, at its last time',
     assert.equal(rows.length, 1);
     assert.equal(rows[0].text, 'Mail login failed (3 times)');
     assert.equal(rows[0].at, at(12).toISOString());
+});
+
+test('a log entry shows only its first line, without the stack trace, the folders and the fields of the error', () => {
+    // as the servers write it: the text of the line, then the whole error
+    const entry = (place) => {
+        const error = Object.assign(new Error("Column count doesn't match value count at row 1"), { code: 'ER_WRONG_VALUE_COUNT_ON_ROW', sql: 'INSERT INTO audit_logs (action) VALUES (?, ?)' });
+        error.stack = `${error}\n    at ${place} (C:\\kiosk\\backend\\audit.js:12:5)`;
+        return util.format('Audit log failed:', error);
+    };
+    const logs = [
+        [2, entry('saveTheme')],
+        [4, entry('deleteUser')], // the same words from another place in the code
+        [6, '\n  The mail login failed  \r\n    at send (C:\\kiosk\\mail.js:3:1)'],
+        [8, 'x'.repeat(300)],
+        [10, undefined]
+    ].map(([m, message]) => ({ at: at(m).toISOString(), level: 'error', message }));
+    assert.deepEqual(changesOf([], logs, FROM, TO).map((r) => r.text), [
+        "Audit log failed: Error: Column count doesn't match value count at row 1 (2 times)",
+        'The mail login failed',
+        'x'.repeat(200),
+        ''
+    ]);
 });
 
 test('a flood keeps only the newest 12 rows', () => {
