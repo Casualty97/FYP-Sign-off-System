@@ -127,6 +127,24 @@ test('a body that cannot be read gets a short JSON answer: no folder, no stack a
     }
 });
 
+test('an address with a line break in it cannot write a second line in the terminal', async () => {
+    const other = express();
+    // Express writes a line break in an address as %0A today; this one arrives as it is
+    other.use((req, res, next) => { Object.defineProperty(req, 'path', { value: '/a\r\nSigned in: admin' }); next(); });
+    bodyLimit.apply(other);
+    const own = http.createServer(other);
+    await new Promise((resolve) => own.listen(0, '127.0.0.1', resolve));
+    said.length = 0;
+    try {
+        assert.equal((await fetch(`http://127.0.0.1:${own.address().port}/a`, { method: 'POST', headers: JSON_TYPE, body: '{' })).status, 400);
+    } finally {
+        await new Promise((resolve) => own.close(resolve));
+    }
+    assert.equal(said.length, 1);
+    assert.match(said[0], /POST \/aSigned in: admin: the body was refused/);
+    assert.doesNotMatch(said[0], /[\r\n]/);
+});
+
 for (const status of [undefined, 503]) test(`a fault of the server itself is not blamed on what was sent (status ${status})`, async () => {
     const other = express();
     other.set('env', 'production'); // as both servers do, see securityHeaders.js
