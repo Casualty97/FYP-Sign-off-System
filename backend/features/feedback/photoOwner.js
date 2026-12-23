@@ -23,11 +23,13 @@ const inUse = (db, file) => new Promise((resolve, reject) => {
     db.get('SELECT id FROM feedback WHERE photo_path = ? OR processed_photo_path = ? LIMIT 1', [file, file], (error, row) => (error ? reject(error) : resolve(Boolean(row))));
 });
 
+// The file time is read at once and not in the background: making a boomerang fills the queue for file work, and the sign
+// off of another visitor would wait behind it (up to 9 seconds were measured with four at a time)
 async function isNew(db, folder, name) {
     if (!SAVED_NAME.test(name)) return false;
     let written;
     try {
-        written = (await fs.promises.stat(path.join(paths.UPLOADS, folder, name))).mtimeMs;
+        written = fs.statSync(path.join(paths.UPLOADS, folder, name)).mtimeMs;
     } catch (error) {
         if (error.code === 'ENOENT') return false;
         throw error;

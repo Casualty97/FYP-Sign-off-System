@@ -1423,7 +1423,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
                     if (error) return callback(error);
                     console.debug(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
-                    console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge).slice(0, 50) + '...' : 'None'}`); // <Jun Kai/>
+                    console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.length) + ' characters' : 'None'}`); // <Jun Kai/> never the words of a visitor
                     console.debug(`📅 Retention: ${retention}`);
                     callback(null, { userId, feedbackId });
                 });

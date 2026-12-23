@@ -183,15 +183,32 @@ test('when the check itself fails, the sign off is saved without the photo', asy
 
     const kiosk = kioskWithRows();
     putFile(kiosk, `photos/${name}`);
-    const { stat } = fs.promises;
-    fs.promises.stat = async (file) => { throw Object.assign(new Error(`EACCES: permission denied, stat '${file}'`), { code: 'EACCES' }); };
+    const { statSync } = fs;
+    fs.statSync = (file, ...rest) => {
+        if (String(file).endsWith(name)) throw Object.assign(new Error(`EACCES: permission denied, stat '${file}'`), { code: 'EACCES' });
+        return statSync(file, ...rest);
+    };
     try {
         assert.deepEqual(outcome(await signOff(kiosk, { photoId: name })), refusedPhotos);
     } finally {
-        fs.promises.stat = stat;
+        fs.statSync = statSync;
     }
     assert.ok(logged.includes('A photo of a sign off could not be checked and was left out: EACCES'), logged.join('\n'));
     assert.ok(!logged.some((line) => line.includes('Siti')), logged.join('\n'));
+});
+
+test('a sign off does not wait behind the file work of a boomerang that is being made', async () => {
+    const kiosk = kioskWithRows();
+    const name = 'Siti_desktop_2026-12-22T10-00-00-000Z.png';
+    const file = putFile(kiosk, `photos/${name}`);
+    const { stat } = fs.promises;
+    fs.promises.stat = () => new Promise(() => {}); // the queue for file work is full
+    try {
+        const late = new Promise((resolve) => { setTimeout(resolve, 3000, { photos: 'no answer in 3 seconds' }).unref(); });
+        assert.deepEqual((await Promise.race([signOff(kiosk, { photoId: name }), late])).photos, [file, null]);
+    } finally {
+        fs.promises.stat = stat;
+    }
 });
 
 test('a new photo gets a name nobody can work out', async () => {

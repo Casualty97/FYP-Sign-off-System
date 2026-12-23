@@ -9,7 +9,8 @@
 const NAME_MAX = 255;        // users.name
 const EMAIL_MAX = 254;       // the longest real address; the email pattern gets slow on a very long one
 const PLEDGE_MAX = 20000;    // feedback.comment holds 65,535 bytes and one character takes up to 3
-const ANSWER_MAX = 4000;     // two answers are also kept in feedback.metadata: 65,535 bytes, and one character takes up to 6
+const COPY_MAX = 4000;       // two answers are also kept in feedback.metadata: 65,535 bytes, and one character takes up to 6
+const ANSWER_MAX = 20000;    // feedback_answers.answer_value holds as much as feedback.comment
 const SHORT_MAX = 100;
 const LIST_MAX = 200;
 
@@ -21,10 +22,10 @@ const shortText = (value) => (isText(value) && value.length <= SHORT_MAX ? value
 const isShortId = (value) => shortText(value) !== null || Number.isFinite(value);
 
 // One answer as text. A very long answer keeps its first part, because refusing it would lose the whole sign off
-function answerText(value) {
+function answerText(value, max = ANSWER_MAX) {
     if (typeof value === 'boolean' || Number.isFinite(value)) return String(value);
     if (!isText(value)) return undefined;
-    return value.length > ANSWER_MAX ? value.slice(0, ANSWER_MAX).replace(/[\uD800-\uDBFF]$/, '') : value;
+    return value.length > max ? value.slice(0, max).replace(/[\uD800-\uDBFF]$/, '') : value;
 }
 
 const DETAILS = ['captureMode', 'selectedFaceAccessory', 'beautyFilterStrength', 'boomerangQuality', 'classGroup'];
@@ -66,7 +67,7 @@ function cleanSignOff(body) {
         if (isGiven(userData[key])) userData[key] = shortText(userData[key]);
     }
     if (!isRecord(userData.answers)) userData.answers = {};
-    for (const key of ['q2', 'q3']) userData[key] = answerText(userData[key]);
+    for (const key of ['q2', 'q3']) userData[key] = answerText(userData[key], COPY_MAX);
     return errors;
 }
 
