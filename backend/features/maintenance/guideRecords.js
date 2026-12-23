@@ -12,7 +12,7 @@ const { readWindow, KEEP_DAYS } = require('../aiops/serverReadings');
 const { forIncident: diagnose, coverOf } = require('./serverDiagnosis');
 const { forIncident: savedCopies, shownFor } = require('./incidentEvidence');
 const { createOneRead } = require('./oneRead');
-const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, RECORDS } = require('./guideRules');
+const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, RECORDS, ROUND_MS } = require('./guideRules');
 
 const READ_WAIT_MS = 1500;
 // One place for each question that can be out at once: two for the rounds, then the archives, the audit rows and the PC
@@ -136,7 +136,8 @@ function createRecords(given) {
     //   checks:     the outcomes of the rules in the order of RECORDS, each with readAt, the time it was asked. cut is true
     //               when there were too many rows, so its count is "at least"
     //   serverOnly: what archiveThen() and waitsSince() need of the same moment, { runs, unread, lines }. It is never saved
-    //               and never sent to a page
+    //               and never sent to a page. The runs of a closed incident end with the first one after its closing, or
+    //               after the end of its archive when that is later
     async function recordsFor(incident, events, keys = RECORDS) {
         const refused = refusalOf(incident, events);
         if (refused) return { refused };
@@ -149,13 +150,22 @@ function createRecords(given) {
             throw error;
         }));
 
+        // A closed incident needs its rounds up to the first normal check after the closing. They end where the clock was
+        // set back after it, or the rounds from before that would be in doubt as well. They also end a day after it: the
+        // table is read up to there, and memory can go on days later without showing what lies in between
+        const own = (rounds) => {
+            const next = until === null ? -1 : rounds.findIndex((run, i) => run.at > until + DAY_MS || (i > 0 && rounds[i - 1].at > until && run.at < rounds[i - 1].at));
+            return next < 0 ? rounds : rounds.slice(0, next);
+        };
+
         // 1. The time asked about. The table is only read when memory does not show the last normal check
         const recorder = d.recorder();
         const askedOf = (rounds, unread) => timeAsked({
             runs: rounds, unread, openedAt: opening, since: incident.evidence && incident.evidence.since, closed,
             lastSeenAt: incident.last_seen_at, maxAgeMs: recorder.maxAgeMs('database'), now: d.now()
         });
-        let runs = roundsInMemory(recorder.runs());
+        const memory = roundsInMemory(recorder.runs());
+        let runs = own(memory);
         let asked = askedOf(runs, false);
         let laterCut = false;
         if (asked.lastNormal === null) {
@@ -164,16 +174,16 @@ function createRecords(given) {
             // round dated later than now is read as well: it shows that the clock was set back
             const [before, after] = await Promise.all([
                 once('rounds before', () => ask(ROUNDS_SQL, [opening - DAY_MS, opening], (row) => row)),
-                once('rounds after', () => ask(ROUNDS_SQL, [opening + 1, until === null ? d.now() + DAY_MS : until], (row) => row))
+                once('rounds after', () => ask(ROUNDS_SQL, [opening + 1, (until ?? d.now()) + DAY_MS], (row) => row))
             ]);
             const both = Boolean(before && after);
-            if (both) runs = joinRounds(roundsInTable([...before.rows, ...after.rows]), runs);
+            if (both) runs = own(joinRounds(roundsInTable([...before.rows, ...after.rows]), memory));
             asked = askedOf(runs, !both || before.cut);
             laterCut = both && after.cut;
         }
 
         // 2. The facts of each check, all read at the same time and each with its own time limit
-        const { from, to, exportsFrom } = asked;
+        const { from, to, exportsFrom, archiveTo } = asked;
         const readAt = d.now();
         // without a time to ask about there is nothing to read
         const inTime = (...question) => (from === null ? { cut: false, rows: [] } : ask(...question));
@@ -181,16 +191,14 @@ function createRecords(given) {
             async archive() {
                 const runner = d.archive();
                 const before = runner.isBusy();
-                const { cut, rows } = await inTime(ARCHIVES_SQL, [to, from, from - DAY_MS, runner.ACTIVE_STATUSES], (row) => ({
-                    // an open incident: rounded up, or written while it was read. A run that is seen now had begun by now
-                    startedAt: !closed && timeOf(row.started_at) > to ? to : timeOf(row.started_at),
-                    finishedAt: timeOf(row.finished_at), status: row.status, live: Boolean(runner.progressFor(row.id))
+                const { cut, rows } = await inTime(ARCHIVES_SQL, [archiveTo + ROUND_MS, from, from - DAY_MS, runner.ACTIVE_STATUSES], (row) => ({
+                    startedAt: timeOf(row.started_at), finishedAt: timeOf(row.finished_at), status: row.status, live: Boolean(runner.progressFor(row.id))
                 }));
                 // busy before or after: an archive can end, or begin, while its row is read. Then the check is asked again
-                return { cut, rows, busy: before || runner.isBusy(), now: d.now() + ROUNDING_MS };
+                return { cut, rows, busy: before || runner.isBusy(), now: d.now() };
             },
             async exports() {
-                const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, to], (row) => ({ at: timeOf(row.created_at), action: row.action }));
+                const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo], (row) => ({ at: timeOf(row.created_at), action: row.action }));
                 return { cut, rows, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
             },
             async servers() {
@@ -245,10 +253,14 @@ function createRecords(given) {
         // in the list as a check without an answer: leaving it out would hide that something was not known then
         const { holes } = coverIn(admin, linesFrom, d.now());
         const unsure = (at) => holes.some(([a, b]) => at >= a && at <= b + WARM_UP_MS);
+        // what came later belongs to another incident. An archive can end long after the closing, because it only writes
+        // files once it has read its records
+        const archive = checks.find((check) => check.key === 'archive');
+        const over = until === null ? Infinity : Math.max(until, ...((archive && archive.runs) || []).map((run) => run.end)) + ROUND_MS;
         return {
             refused: null, opening, asked, checks,
             serverOnly: {
-                runs: runs.filter((run) => until === null || run.at <= until)
+                runs: runs.filter((run, i) => i === 0 || runs[i - 1].at <= over)
                     .map((run) => (unsure(run.at) ? { ...run, results: run.results.map((r) => ({ ...r, latencyMs: null })) } : run)),
                 unread: laterCut || asked.reason === 'unreadable', lines
             }
