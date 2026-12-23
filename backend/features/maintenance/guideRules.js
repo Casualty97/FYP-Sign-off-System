@@ -449,12 +449,16 @@ function waitsSince({ servers, lines, since, clock, now }) {
 }
 
 // The newest opening of the incident, { start, end, endEvent }. A step is saved with this start and found again by it.
-// start is null when the row is open but its events end with a closing: the event of the reopening was not saved then,
-// and the steps from before it would pass for new ones.
+// start is null when one of the two could not be read, or when the row is open but its events end with a closing: the
+// event of the reopening was not saved then, and the steps from before it would pass for new ones.
 function openingOf(incident, events) {
-    const last = actualEpisodes(events, incident.resolved_at).pop();
-    if (!last) return { start: timeOf(incident.opened_at), end: timeOf(incident.resolved_at), endEvent: null };
-    return incident.status !== 'resolved' && last.end !== null ? { start: null, end: null, endEvent: null } : last;
+    const none = { start: null, end: null, endEvent: null };
+    if (!incident || !Array.isArray(events)) return none;
+    // only a closed incident opens again, so a reopening starts a new one also when the closing before it was not saved
+    const again = Math.max(0, ...events.map((e) => (e && e.type === 'reopened' ? Number(e.id) : 0)));
+    const last = actualEpisodes(events.filter((e) => e && Number(e.id) >= again), incident.resolved_at).pop();
+    if (incident.status !== 'resolved' && (last ? last.end !== null : events.some((e) => e && e.type === 'resolved'))) return none;
+    return last || { start: timeOf(incident.opened_at), end: timeOf(incident.resolved_at), endEvent: null };
 }
 
 // what no record of the app shows, so it is named as not known however the checks ended
