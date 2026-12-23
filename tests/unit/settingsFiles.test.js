@@ -26,6 +26,7 @@ let outcome = { error: null, changes: 1 };
 const ask = function (sql, params, done) {
     if (typeof params === 'function') { done = params; params = []; }
     asked.push({ sql: String(sql), params });
+    if (outcome.first) outcome.first();
     if (done) done.call({ lastID: 41, changes: outcome.changes }, outcome.error, outcome.rows || []);
 };
 stub('../../backend/core/db', { all: ask, get: ask, run: ask, query: ask, pool: { query: ask, promise: () => ({ query: async () => [[]] }), on() {} }, sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }), onNewPool() {} });
@@ -869,5 +870,35 @@ test('the start screen of the kiosk shows what the admin page saved, and a damag
     assert.deepEqual(await get(), [200, { ...FORM, landingTitle: 'Our title' }]);
     fs.writeFileSync(at('form-ui.json'), '{"landingTitle":"Our ti');
     assert.deepEqual(await get(), [200, builtIn]);
+});
+
+test('a mail account file without some parts can be read and saved over, and no file means Gmail', async () => {
+    clear();
+    assert.equal(email.getSafeEmailConfig().provider, 'gmail');
+    for (const text of ['{}', '{"provider":"gmail"}', '{"provider":null,"gmail":null,"custom":{"host":"mail.example.com"}}']) {
+        fs.writeFileSync(at(MAIL.name), text);
+        assert.deepEqual([email.getEmailConfig().provider, email.getEmailConfig().custom.port], ['gmail', 587], text);
+        const { status, body } = await quiet(() => send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', gmail: { user: 'u', pass: 'made-up' } }));
+        assert.deepEqual([status, body.success], [200, true], `${text}: ${body.error}`);
+        assert.equal(email.getEmailConfig().gmail.user, 'u');
+    }
+});
+
+test('the Email page is told about the read it shows, also when another page reads the file a moment later', async (t) => {
+    clear();
+    await quiet(() => MAIL.save('ours@example.com'));
+    const real = fs.readFileSync;
+    let tries = 0;
+    t.mock.method(fs, 'readFileSync', (file, options) => {
+        if (String(file) === at(MAIL.name) && ++tries <= 5) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return real(file, options);
+    });
+    // the file is free again before the database answers
+    outcome.first = () => MAIL.read();
+    const { status } = (await quiet(() => send(emailRoutes, 'GET', '/status'))).body;
+    delete outcome.first;
+    assert.ok(tries > 5, 'the file was read again in between');
+    assert.equal(status.configured, false);
+    assert.match(status.problem, /^The mail account file \(emailConfig\.json\) could not be opened just now\./);
 });
 // <Jun Kai end>
