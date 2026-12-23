@@ -128,6 +128,7 @@ const PLACES = {
     'the framed photo of a sign off': (name) => signOff({ processed_photo_path: name }),
     'a path from the top of the site': (name) => signOff({ photo_path: `/uploads/${name}` }),
     'a name without its folder': (name) => signOff({ photo_path: name.split('/')[1] }),
+    'the photo column in capital letters': (name) => signOff({ photo_path: name.toUpperCase() }),
     'the wrong one of the two columns': (name) => signOff({ processed_photo_path: name.replace('photos/', 'processed/') }),
     'the form data of a sign off': (name) => signOff({ metadata: JSON.stringify({ device: 'kiosk', photoId: name.split('/')[1], processedPhotoId: null }) }),
     'a sign off that is archived or switched off': (name) => signOff({ photo_path: name, is_active: 0 }),
@@ -272,7 +273,7 @@ test('a photo that was deleted in the meantime is not counted, one whose size ca
 });
 
 test('a link or a folder with the name of a photo is not a photo', async () => {
-    usedPhotos(4);
+    usedPhotos(1); // counted as photos they would be more than half
     const outside = path.join(folder, 'outside');
     fs.mkdirSync(outside);
     fs.writeFileSync(path.join(outside, 'keep.txt'), 'x');

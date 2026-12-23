@@ -191,6 +191,7 @@ test('the page draws only the newest answer when it is asked again in the meanti
 test('the dialog shows the numbers, asks for the password and sends the number that was shown', async () => {
     const page = openPage(withLine([SOME, { ...SOME, count: 15 }, { success: true, state: 'none', count: 0 }], { [`DELETE ${LINE}`]: RESULT }));
     await page.load();
+    page.ctx.document.activeElement = page.part('va-unused-btn');
     page.ctx.vaOpenUnused();
     assert.equal(page.part('va-unused-dialog').open, true);
     assert.deepEqual([page.text('va-unused-count'), page.text('va-unused-dates'), page.focused], ['12 photos, 34 MB', 'Saved between 3 Nov 2026 and 13 Dec 2026', 'va-unused-password']);
@@ -201,11 +202,11 @@ test('the dialog shows the numbers, asks for the password and sends the number t
     page.ctx.vaLoadUnused();
     await page.settle();
     assert.match(page.text('va-unused-text'), /^15 photos/);
-    page.ctx.document.activeElement = page.part('va-unused-btn');
     await page.send('secret');
     assert.deepEqual(page.asked.filter(([key]) => key.startsWith('DELETE')), [[`DELETE ${LINE}`, { password: 'secret', count: 12 }]]);
     assert.deepEqual(page.toasts, [['success', '12 photos were deleted']]);
     assert.deepEqual([page.part('va-unused-dialog').open, page.part('va-unused').hidden, page.part('va-unused-password').value], [false, true, '']);
+    assert.equal(page.focused, 'va-history-title', 'the button is gone, so the focus goes to the history');
     assert.equal(page.count(`GET ${LINE}`), 3, 'the line is asked for again');
 });
 

@@ -86,11 +86,11 @@ async function isUsed(query, photo) {
     return false;
 }
 
-// The size of the photo. null when it is no normal file, or was written or put here in the last 7 days: photos that were
-// just copied to this PC may be waiting for their database
+// The size of the photo, null when it was written or put here in the last 7 days: photos that were just copied to this PC
+// may be waiting for their database
 async function sizeIfOld(photo, now) {
     const stat = await fs.promises.lstat(fileOf(photo));
-    return stat.isFile() && now - Math.max(stat.mtimeMs, stat.birthtimeMs) > WAIT_MS ? stat.size : null;
+    return now - Math.max(stat.mtimeMs, stat.birthtimeMs) > WAIT_MS ? stat.size : null;
 }
 
 // Throws when a folder or the database cannot be read: then nothing is known about any photo

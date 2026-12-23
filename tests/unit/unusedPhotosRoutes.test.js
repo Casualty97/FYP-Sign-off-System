@@ -107,16 +107,18 @@ test('the page gets the numbers, and a plain "unknown" when the database does no
     assert.deepEqual(await ask('get'), { status: 200, success: true, state: 'unknown' });
 });
 
-test('while an archive runs nothing is counted and nothing goes, also when it starts during the count', async (t) => {
+test('while an archive runs nothing is counted and nothing goes, also when it starts or ends during the count', async (t) => {
     [1, 2].forEach(photo);
     const unused = photo();
     let busy = true;
     t.mock.method(runner, 'isBusy', () => busy);
     assert.deepEqual(await ask('get'), { status: 200, success: true, state: 'busy' });
     assert.deepEqual(await askDelete({ count: 1 }), { status: 409, success: false, error: 'Wait until the archive has finished.' });
-    busy = false;
-    db.before = () => { busy = true; return null; };
-    assert.deepEqual(await ask('get'), { status: 200, success: true, state: 'busy' });
+    for (const before of [true, false]) {
+        busy = before;
+        db.before = () => { busy = !before; return null; };
+        assert.deepEqual(await ask('get'), { status: 200, success: true, state: 'busy' });
+    }
     assert.equal(isThere(unused), true);
     db.before = () => null;
     assert.deepEqual(await auditLines(), []);
