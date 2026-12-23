@@ -29,7 +29,7 @@ const EVERY_REQUEST = {
 };
 
 // Routes that check the admin password: 20 wrong passwords per 15 minutes. Every one of these routes answers a wrong
-// password with "Invalid password" (as a 401, a 403 or a 200 with success false), so only answers with that text
+// password with "Invalid password" (as a 401 or a 403, and the status is not looked at), so only answers with that text
 // count. The right password, a missing field, a row that cannot be decrypted or a server error never use up the 20,
 // so decrypting 25 emails in a row never locks anyone out.
 function markWrongPassword(req, res, next) {

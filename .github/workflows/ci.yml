@@ -96,8 +96,11 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install gitleaks
+        # <Jun Kai/> the SHA-256 is the one of this file in gitleaks_8.30.1_checksums.txt of the same release. A file that
+        # differs stops the job before anything of it is unpacked or run. A new version needs its own value here.
         run: |
           curl -sSfL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum --check --strict
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           sudo install /tmp/gitleaks /usr/local/bin/gitleaks
           gitleaks version
@@ -486,4 +489,7 @@ jobs:
           if echo "$RESULTS" | grep -Eq '"result": *"(failure|cancelled)"'; then
             echo "::error::a required job failed"; exit 1
           fi
-          echo "all gates green"
+          # <Jun Kai start> only the jobs in the needs list are looked at here, so the words say which ones are not
+          echo "every job that can stop a merge passed or was skipped"
+          echo "not counted here: code-scan (CodeQL) and app-scan (ZAP). They can be skipped, failed or still running, so look at them yourself"
+          # <Jun Kai end>

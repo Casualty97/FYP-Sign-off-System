@@ -112,6 +112,7 @@ require('./core/log').setupLogging(); // request chatter only with LOG_LEVEL=deb
 require('./core/log').captureEvents('server'); // warnings and errors also go to logs/app-events-server.jsonl for the anomaly detection
 require('./core/sessionSecret').ensure(); // without SESSION_SECRET in .env: a random one saved in backend/data, never the public string
 require('./core/keyCheck').warnAtStart(); // the email key, an unfinished key rotation and the database login; warnings only
+require('./core/defaultPassword').checkAtStart(); // says so while the public password of database/schema.sql still opens the first admin account
 // <Jun Kai end>
 const express = require('express');
 const https = require('https');
