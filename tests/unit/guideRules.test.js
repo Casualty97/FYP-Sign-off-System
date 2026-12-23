@@ -707,7 +707,7 @@ test('steps of another opening, of newer rules and damaged ones are counted and 
 // an archive that ran from 2:11 pm to 2:43 pm, slow rounds until 2:39 pm, and readings of the guide at 2:31 pm and 2:46 pm
 const roundsWith = (...pairs) => [...HOUR, ...SLOW, ...pairs.map(([min, ms]) => round(at(min), ms))];
 const STILL = [[19, 1200], [24, 1150], [29, 1180], [34, 1100], [39, 1210]];
-const ended = (...rows) => archive(rows, { now: at(60), asked: askedOf({ now: at(60) }) });
+const ended = (...rows) => archive(rows, { now: at(300), asked: askedOf({ now: at(300) }) });
 const after = (more = {}) => rules.archiveThen({
     asked: askedOf({ now: at(46) }), archive: ended(run(at(11), at(43))), runs: roundsWith(...STILL, [44, 14]), readings: [reading(31, 1240), reading(46, 14)],
     everySeconds: EVERY, maxAgeMs: MAX_AGE, clockJumpMs: JUMP, ...more
@@ -722,6 +722,29 @@ test('slow up to the end of the archive and not after it fits the lead', () => {
     // a round is dated when it is done, so one 15 seconds after the end may have been timed before it
     assert.equal(after({ runs: roundsWith(...STILL, [43.25, 1200], [48, 14]), readings: [reading(31, 1240), reading(49, 14)] }).code, 'fits');
     assert.equal(after({ runs: roundsWith(...STILL, [43.25, 14]) }).code, 'not-known');
+    // slow since 2:14 pm without a pause, and an archive that began when nothing had changed for hours
+    const all = Array.from({ length: 45 }, (_, i) => [19 + 5 * i, 1200]);
+    const late = (start, end, quick) => after({ archive: ended(run(start, end)), runs: roundsWith(...all.filter(([min]) => min < quick), [quick, 12]), readings: [reading(quick + 2, 12)] }).code;
+    assert.deepEqual([late(at(210), at(241), 244), late(at(25), at(43), 44), late(at(25, 1), at(43), 44)], ['not-known', 'fits', 'not-known'], 'began at most 11 minutes after the first slow check');
+});
+
+test('slow until the row of the archive was written and quick from then on fits its reading', () => {
+    // it read its records from 2:13 pm on, wrote its row at 2:18:40 pm, and then only its file until 2:43 pm
+    const ran = (start, checks, more = {}) => after({ archive: ended(run(start, at(43))), runs: roundsWith(...checks), readings: [reading(17, 1280), reading(46, 12)], ...more });
+    const quick = [19, 24, 29, 34, 39, 44].map((min) => [min, 12]);
+    assert.deepEqual(ran(at(18, 40), quick), { code: 'fits-reading', at: at(19) });
+    assert.deepEqual([ran(at(18, 45), quick).at, ran(at(18, 44), quick).at], [at(24), at(19)], 'a round dated 15 seconds after its row may have been timed before it');
+    // quick or without an answer once before its row, without an answer after it, or slow again after it
+    const none = [[[17.5, 14], ...quick], [[17.5, null], ...quick], [quick[0], [24, null], ...quick.slice(2)], [...quick.slice(0, 5), [44, null]]].map((checks) => ran(at(18, 40), checks).code);
+    assert.deepEqual(none, Array(4).fill('not-known'));
+    assert.deepEqual(ran(at(18, 40), [quick[0], [24, 900], ...quick.slice(2)]), { code: 'against', at: at(29) });
+    // a check near its row on both sides: 11 minutes at most
+    const seen = (start) => ran(start, [], { readings: [reading(17, 1280), reading(29, 12), reading(46, 12)] });
+    const near = [ran(at(28), quick.slice(2)), ran(at(28, 1), quick.slice(2)), seen(at(18)), seen(at(17, 59))].map((out) => out.code);
+    assert.deepEqual(near, ['fits-reading', 'not-known', 'fits-reading', 'not-known']);
+    // slow for more than half an hour before its row: longer than one archive is taken to read
+    const long = (start) => ran(start, [...STILL, [49, 12]], { archive: ended(run(start, at(48))), readings: [reading(43, 1280), reading(51, 12)] }).code;
+    assert.deepEqual([long(at(44)), long(at(44, 1))], ['fits-reading', 'not-known']);
 });
 
 test('a check under the line while the archive was still running speaks against it', () => {
@@ -733,10 +756,9 @@ test('a check under the line while the archive was still running speaks against 
     const over = [reading(31, 1240, line), reading(46, 14, line)];
     assert.deepEqual(after({ runs, readings: over }), { code: 'fits', at: at(44) });
     assert.deepEqual(after({ runs: [...HOUR, SLOW[0], round(at(19), 700), round(at(24), 12)], readings: over.slice(1) }), { code: 'against', at: at(19) }, 'only the first check was over it');
-    // it ran from 2:30 to 2:34 pm: a check dated ten seconds after its start may have been timed before it, and one dated after its end too late
-    const late = { archive: ended(run(at(30), at(34))), readings: [reading(20, 1240), reading(46, 14)] };
-    const codes = [[30, 10], [30, 15], [34, 0], [34, 1]].map((time) => after({ ...late, runs: [...roundsWith(...STILL.slice(0, 3)), round(at(...time), 14), round(at(36), 14)] }).code);
-    assert.deepEqual(codes, ['not-known', 'against', 'against', 'not-known']);
+    // slow at 2:29 pm and quick later, but it ran only until 2:34 pm. Slow in the first seconds after its row may still be its reading
+    const late = (start, quick) => after({ archive: ended(run(start, at(34))), runs: [...roundsWith(...STILL.slice(0, 3)), round(quick, 14), round(at(36), 14)], readings: [reading(20, 1240), reading(46, 14)] }).code;
+    assert.deepEqual([late(at(28, 44), at(34)), late(at(28, 44), at(34, 1)), late(at(28, 45), at(34))], ['against', 'not-known', 'fits-reading']);
     // slow again in a round dated ten seconds after the end, so it may have been timed while the archive still ran
     const again = roundsWith(...STILL.slice(0, 2), [29, 14], [34, 12], [39, 13], [43 + 1 / 6, 1200], [48, 14]);
     assert.equal(after({ runs: again, readings: [reading(26, 1240), reading(49, 14)] }).code, 'not-known');
@@ -745,9 +767,14 @@ test('a check under the line while the archive was still running speaks against 
 });
 
 test('a slow check after the archive ended shows that it alone does not explain the slow answers', () => {
-    assert.deepEqual(after({ readings: [reading(31, 1240), reading(50, 900)] }), { code: 'still-slow', at: at(50) });
-    assert.equal(after({ readings: [reading(31, 1240), reading(50, 500)] }).code, 'still-slow', 'at the line is slow, as for the alarm');
+    const slow = (ms) => after({ runs: roundsWith(...STILL), readings: [reading(31, 1240), reading(50, ms)] });
+    assert.deepEqual([slow(900), slow(500)], Array(2).fill({ code: 'still-slow', at: at(50) }), 'at the line is slow, as for the alarm');
     assert.deepEqual(after({ runs: roundsWith(...STILL, [44, 1100], [45, 1050]) }), { code: 'still-slow', at: at(45) }, 'only the newest reading was fast again');
+    // quick after the end and slow later is told apart, with the time when the slow answers came back
+    const later = [[49, 12], [54, 1200], [59, 1100]];
+    const then = (first, last) => after({ runs: roundsWith(...STILL, first, ...later), readings: [reading(31, 1240), reading(61, last)] });
+    assert.deepEqual([then([44, 14], 1150), then([44, 14], 12)], Array(2).fill({ code: 'slow-again', at: at(54) }));
+    assert.deepEqual([then([44, 900], 1150), then([44, null], 1150)], [{ code: 'still-slow', at: at(44) }, { code: 'slow-again', at: at(54) }]);
     const two = (...more) => after({ archive: ended(run(at(11), at(43)), run(...more)) });
     assert.deepEqual([two(at(1), at(12)), two(at(12), at(20))], [{ code: 'fits', at: at(44) }, { code: 'fits', at: at(44) }], 'of two archives the last end counts');
     assert.equal(two(at(12), at(20), { restarted: null }).code, 'end-not-known', 'one of the two ends is not sure');
@@ -777,7 +804,7 @@ test('an answer from just after the PC woke up or the server started shows nothi
     // the server started again at 2:50 pm, and only its first answer or another one was slow. The rounds before that start still count
     const again = (before, later) => after({ runs: [...before, round(at(50.5), 640), round(at(55.5), later)], readings: [reading(57, 14, { started: at(50) })] });
     const [all, two] = [roundsWith(...STILL, [44, 14]), [round(at(39), 1210), round(at(44), 1100)]];
-    assert.deepEqual([again(all, 12), again(two, 12), again(all, 900)], [{ code: 'fits', at: at(44) }, { code: 'still-slow', at: at(44) }, { code: 'still-slow', at: at(55.5) }]);
+    assert.deepEqual([again(all, 12), again(two, 12), again(all, 900)], [{ code: 'fits', at: at(44) }, { code: 'still-slow', at: at(44) }, { code: 'slow-again', at: at(55.5) }]);
 });
 
 test('whether the slow answers stopped before or after the end is not known without a check near it', () => {
@@ -794,7 +821,7 @@ test('whether the slow answers stopped before or after the end is not known with
     for (const more of [{ failed: true }, { failed: null }, { ms: undefined }, { ms: '14' }]) assert.deepEqual(after({ runs: roundsWith(...STILL), readings: [reading(41, 14, more), reading(46, 14)] }), none, JSON.stringify(more));
     assert.deepEqual(after({ readings: [reading(31, 1240, { line: 2000 }), reading(46, 14, { line: 2000 })] }), none, 'no check reached the line at all');
     assert.deepEqual(after({ unread: true }), none, 'older rounds could not be read, and one of them may have been fast');
-    assert.equal(after({ unread: true, readings: [reading(31, 1240), reading(50, 900)] }).code, 'still-slow');
+    assert.equal(after({ unread: true, readings: [reading(31, 1240), reading(50, 900)] }).code, 'slow-again');
     assert.deepEqual(after({ runs: [...roundsWith(...STILL), round(at(-15), 14)] }), none, 'the clock was set back between two rounds');
     for (const more of [{ maxAgeMs: undefined }, { asked: askedOf({ runs: null, since: null }) }]) assert.deepEqual(after(more), none, Object.keys(more)[0]);
     // the slow answers of the evidence are in no round: nothing shows that a check before the end was slow

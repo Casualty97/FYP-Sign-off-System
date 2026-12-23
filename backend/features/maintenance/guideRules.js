@@ -385,9 +385,13 @@ function nextStep(state, { closed, busy }) {
 // newest alarm line. unread: a round, or a saved step of this opening, could not be read.
 // Gives { code, at }, at being the time of the check that shows it, or null when there is nothing to say: no archive as
 // a lead, one still running, or a newest reading that failed or was taken before the end.
-//   'still-slow':      a check after the end was slow, so the archive alone does not explain it
-//   'against':         the last checks before the end were under the line again, while the archive was still running
-//   'fits':            every check up to the end was slow and the first one after it was not, which is no proof
+//   'still-slow':      the first checks after the end were still slow, so the archive alone does not explain it
+//   'slow-again':      under the line after the end, and slow again later without it
+//   'against':         still slow after its row was written, so after its reading, and under the line before its end
+//   'fits':            every check up to the end was slow and the first one after it was not, which is no proof. Its row
+//                      came soon after the first slow check at the latest
+//   'fits-reading':    every check up to its row was slow and every one from then on was not. That fits its reading, which
+//                      ends when the row is written, and is no proof either
 //   'not-known':       the checks do not show whether the slow answers stopped with it
 //   'end-not-known':   the end itself is not known for sure
 //   'order-not-known': the PC's clock was changed or the server restarted between the readings, or its start is not known
@@ -409,8 +413,12 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
     const checks = [...(rounds || []), ...readings.map((r) => ({ at: r.at, ms: r.failed === false ? number(r.ms) : null, wake: r.rounds !== 'ok' }))]
         .sort((a, b) => a.at - b.at);
     const after = checks.filter((c) => c.at > end + ROUND_MS);
-    const late = after.filter(slow).pop();
-    if (late) return { code: 'still-slow', at: late.at };
+    const judged = after.filter(usable);
+    const quick = judged.findIndex((c) => !slow(c));
+    const still = judged.slice(0, quick < 0 ? judged.length : quick).pop();
+    if (still) return { code: 'still-slow', at: still.at };
+    const again = judged.find(slow);
+    if (again) return { code: 'slow-again', at: again.at };
     if (!rounds || unread || asked.firstSlow === null || band === 'slow') return { code: 'not-known', at: null };
     // the alarm line can lie above 500 ms, so the first slow answers may still have been under it
     const first = checks.find((c) => c.at >= asked.firstSlow && slow(c));
@@ -418,10 +426,16 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
     if (!upTo.length) return { code: 'not-known', at: null };
     const lastSlow = upTo.filter(slow).pop();
     // every usable answer after the last slow one was under the line
-    const early = upTo.find((c) => usable(c) && c.at > lastSlow.at && c.at >= start + ROUND_MS && c.at <= end);
+    const early = lastSlow.at > start + ROUND_MS && upTo.find((c) => usable(c) && c.at > lastSlow.at && c.at <= end);
     if (early) return { code: 'against', at: early.at };
-    const fits = upTo.every(slow) && usable(after[0]) && within(end - upTo[upTo.length - 1].at, maxAgeMs) && within(after[0].at - end, maxAgeMs);
-    return fits ? { code: 'fits', at: after[0].at } : { code: 'not-known', at: null };
+    const fits = within(start - first.at, maxAgeMs) && upTo.every(slow) && usable(after[0]) && within(end - upTo[upTo.length - 1].at, maxAgeMs) && within(after[0].at - end, maxAgeMs);
+    if (fits) return { code: 'fits', at: after[0].at };
+    // the checks while it read its records, for half an hour at most, and those from its row to the first one after its end
+    const reading = within(start - first.at, BEFORE_MS) ? checks.filter((c) => c.at >= first.at && c.at <= start) : [];
+    const writing = checks.filter((c) => c.at > start + ROUND_MS && c.at <= after[0].at);
+    const read = reading.length > 0 && reading.every(slow) && writing.every((c) => usable(c) && !slow(c))
+        && within(start - reading[reading.length - 1].at, maxAgeMs) && within(writing[0].at - start, maxAgeMs);
+    return read ? { code: 'fits-reading', at: writing[0].at } : { code: 'not-known', at: null };
 }
 
 // Whether requests still had to wait for a database connection after the step before a recheck. servers: the outcome of
@@ -526,7 +540,7 @@ const CODES = {
     pair: ['no-reading', 'restarted', 'out-of-order', 'no-line', 'woke-up', 'rounds-stopped', 'before-not-sure'],
     next: ['start', 'database-panel', 'wait-archive', 'recheck', 'backup', 'disk', 'restart'],
     leftOut: ['under-line', 'closed', 'archive-running', 'archive-not-known', 'servers-not-checked', 'admin-blocked', 'not-seen-slow'],
-    archive: ['still-slow', 'against', 'fits', 'not-known', 'end-not-known', 'order-not-known'],
+    archive: ['still-slow', 'slow-again', 'against', 'fits', 'fits-reading', 'not-known', 'end-not-known', 'order-not-known'],
     result: ['better', 'same', 'worse', 'unknown'], waits: ['none-since', 'still', 'not-yet', 'not-known'],
     closing: ['open', 'quiet', 'detector-off', 'person', 'not-known'], blindSpots: BLIND_SPOTS
 };
