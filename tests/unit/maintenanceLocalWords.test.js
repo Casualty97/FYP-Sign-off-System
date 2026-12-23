@@ -385,7 +385,7 @@ test('the panel has three separate parts with plain names, and says what cannot 
     assert.deepEqual(panel.changes, [
         'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
-        'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save, but without their line in the audit log.',
+        'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save. Their audit entries wait on the server PC and go into the audit log once the database answers again.',
         'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server, but while the database does not work the kiosk server stops again by itself within about 5 minutes.',
         'Restarting the app signs every admin out, and signing in again needs the database.'
     ]);
@@ -393,6 +393,41 @@ test('the panel has three separate parts with plain names, and says what cannot 
     for (const unavailable of [undefined, null, [], [null, { name: '' }, { key: 'x' }]]) {
         assert.deepEqual(part(Object.assign(down(), { unavailable }), 'unread').list, ['What is saved in the database cannot be read.']);
     }
+});
+
+test('the panel says how many audit entries wait and how many may be missing from the audit log, and nothing when there is nothing to say', () => {
+    const counts = (more) => ({ readable: true, waiting: 0, damaged: 0, oldestAt: null, stopped: null, notKept: { signedIn: 0, open: 0 }, ...more });
+    // what the counts add: right after the sentence about the settings that still save, with every other sentence kept
+    const added = (audit, opts) => {
+        const { changes } = ml.view(Object.assign(down(), { audit }), opts);
+        assert.deepEqual([...changes.slice(0, 3), ...changes.slice(-2)], ml.view(down(), opts).changes);
+        return changes.slice(3, -2);
+    };
+    assert.deepEqual(added(counts()), [], 'nothing waits and nothing is missing');
+    assert.deepEqual(added(undefined), [], 'the answer of a server that does not count them yet');
+    // the entries that wait, with the age of the oldest one from the server clock
+    const oldestAt = before(12 * MIN);
+    assert.deepEqual(added(counts({ waiting: 1, oldestAt })), ['1 audit entry waits on the server PC (12 min old).']);
+    assert.deepEqual(added(counts({ waiting: 3, oldestAt, stopped: 'ECONNREFUSED' })), ['3 audit entries wait on the server PC (the oldest is 12 min old).']);
+    assert.equal(added(counts({ waiting: 3, oldestAt }), { mode: 'mixed' }).length, 1, 'also while the database comes and goes');
+    assert.deepEqual(added(counts({ waiting: 3, oldestAt }), { passedMs: 2 * MIN }), ['3 audit entries wait on the server PC (the oldest is 14 min old). This may not be how it is now.']);
+    // the clock of the server PC was set back since, so no age is made up
+    for (const at of [before(-5 * MIN), null, 'never']) assert.deepEqual(added(counts({ waiting: 2, oldestAt: at })), ['2 audit entries wait on the server PC.']);
+    // the entries that could not be kept, and the ones that will never be sent
+    const lost = (signedIn, open, damaged) => added(counts({ notKept: { signedIn, open }, damaged }));
+    assert.deepEqual(lost(1, 0, 0), ['1 audit entry could not be kept on the server PC since the admin server started, so it may be missing from the audit log.']);
+    assert.deepEqual(lost(1, 2, 0), ['3 audit entries could not be kept on the server PC since the admin server started, so they may be missing from the audit log.']);
+    assert.deepEqual(lost(0, 0, 1), ['1 audit entry has a damaged file or was refused by the database, so it may be missing from the audit log.']);
+    assert.deepEqual(lost(2, 0, 2), ['2 audit entries could not be kept on the server PC since the admin server started and 2 audit entries have a damaged file or were refused by the database, so they may be missing from the audit log.']);
+    assert.equal(added(counts({ waiting: 1, oldestAt, damaged: 1 })).length, 2);
+    // a folder that could not be read is said, because silence would read as none
+    const UNREAD = 'The folder of waiting audit entries could not be read.';
+    for (const audit of [null, {}, [], 'none', counts({ readable: false, waiting: null, damaged: null }), counts({ readable: false, waiting: 0 }), counts({ waiting: '3' }), counts({ waiting: -1 }), counts({ waiting: '<b>1</b>' })]) {
+        assert.deepEqual(added(audit), [UNREAD], JSON.stringify(audit));
+    }
+    assert.deepEqual(added(counts({ readable: false, waiting: null, damaged: null, notKept: { signedIn: 1, open: 0 } })), [UNREAD, lost(1, 0, 0)[0]]);
+    // once the database answers again the entries are on their way, and the panel has no part about changes
+    for (const mode of ['partial', 'back']) assert.deepEqual(ml.view(Object.assign(up(), { audit: counts({ waiting: 2, oldestAt, damaged: 1 }) }), { mode }).changes, []);
 });
 
 test('a figure that was not measured is said and never shown as 0', () => {
@@ -492,6 +527,7 @@ test('the wait figure names the pools it watched, and a moved PC clock or a read
         /, no request waited for a database connection \(pools watched: main, live twin, visitor save, submission trace, database check\)\.$/);
     assert.match(first({ poolsWatched: ['main', 'x', 'y'], poolsNotWatched: ['z'] }), /\(pools watched: main, 2 others; not watched: 1 other\)\.$/);
     assert.match(first({ poolsWatched: [], poolsNotWatched: ['outlook'] }), /\(pools watched: none; not watched: disk forecast\)\.$/);
+    assert.match(first({ poolsWatched: ['main', 'pending-audit'], poolsNotWatched: [] }), /\(pools watched: main, audit entries\)\.$/);
     for (const pools of [{}, { poolsWatched: null, poolsNotWatched: 'main' }, { poolsWatched: [], poolsNotWatched: [] }, { poolsWatched: [7, null] }]) {
         assert.match(first(pools), /, no request waited for a database connection\.$/, JSON.stringify(pools));
     }
@@ -715,7 +751,8 @@ test('a saved copy dated after the clock of the server PC says so, because the l
 
 test('every text of the panel goes through the escape helper it is given, and with no helper nothing is written', () => {
     const preserved = folder({ total: 5, shown: [copy(), copy({ state: 'partial', linesLeftOut: true })], more: null, unreadable: 1, evicted: { removed: 1, complete: false } });
-    for (const local of [down(), down({ preserved }), down({ preserved: folder() }), down({ preserved: { readable: false } })]) {
+    const audit = { readable: true, waiting: 2, damaged: 1, oldestAt: before(MIN), stopped: null, notKept: { signedIn: 1, open: 0 } };
+    for (const local of [down(), down({ preserved }), down({ preserved: folder() }), down({ preserved: { readable: false } }), Object.assign(down(), { audit })]) {
         const panel = ml.view(local, { passedMs: 2 * MIN });
         const texts = [];
         const html = ml.html(panel, (text) => { texts.push(String(text)); return '{{' + (texts.length - 1) + '}}'; });

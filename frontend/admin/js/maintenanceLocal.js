@@ -29,7 +29,8 @@ const maintenanceLocal = (() => {
     const AHEAD_MS = 60 * 1000;
     // the database pools of the admin server, in the words of the page
     const POOL_WORDS = { main: 'main', maintenance: 'maintenance', outlook: 'disk forecast', 'twin-feed': 'live twin',
-        'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check', 'maintenance-overview': 'overview reads' };
+        'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check', 'maintenance-overview': 'overview reads',
+        'pending-audit': 'audit entries' };
     const MAY_CHANGE = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
     // The words of each state of the panel. 'unreachable' and 'error' are the two kinds of a database that does not work:
     // no answer came, or it answered with a MySQL error
@@ -350,10 +351,27 @@ const maintenanceLocal = (() => {
         return part;
     }
 
+    // What the counts of audit entries (core/pendingAudit.js) add: how many wait on the server PC, and how many may be
+    // missing from the audit log. No line when there is nothing to say. A folder that could not be read is said, because
+    // no line would read as none
+    function auditLines(audit, since, mark) {
+        if (audit === undefined) return [];
+        const a = isObj(audit) ? audit : {}, kept = isObj(a.notKept) ? a.notKept : {}, lines = [];
+        const waiting = a.readable === true ? whole(a.waiting) : null, age = span(since(a.oldestAt));
+        if (waiting === null) lines.push('The folder of waiting audit entries could not be read.');
+        else if (waiting > 0) lines.push(mark(many(waiting, 'audit entry waits', 'audit entries wait') + ' on the server PC' + (age === null ? '' : ' (' + (waiting === 1 ? '' : 'the oldest is ') + age + ' old)') + '.'));
+        const lost = (whole(kept.signedIn) || 0) + (whole(kept.open) || 0), aside = whole(a.damaged) || 0;
+        const parts = [lost && many(lost, 'audit entry', 'audit entries') + ' could not be kept on the server PC since the admin server started',
+            aside && many(aside, 'audit entry has a damaged file or was', 'audit entries have a damaged file or were') + ' refused by the database'].filter(Boolean);
+        if (parts.length) lines.push(and(parts) + ', so ' + (lost + aside === 1 ? 'it' : 'they') + ' may be missing from the audit log.');
+        return lines;
+    }
+
+    const IN_FILES = 'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save. Their audit entries wait on the server PC and go into the audit log once the database answers again.';
     const CHANGES = [
         'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
-        'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save, but without their line in the audit log.',
+        IN_FILES,
         'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server, but while the database does not work the kiosk server stops again by itself within about 5 minutes.',
         'Restarting the app signs every admin out, and signing in again needs the database.'
     ];
@@ -392,6 +410,7 @@ const maintenanceLocal = (() => {
         }
         const changes = CHANGES.slice();
         if (w.first) changes[0] = w.first;
+        changes.splice(changes.indexOf(IN_FILES) + 1, 0, ...auditLines(isObj(local) ? local.audit : undefined, since, mark));
         return {
             title: w.title,
             lead: (mode === 'mixed' ? ['The database comes and goes: some of its last checks answered and some did not.'] : []).concat([last], db.answers === false ? [seen] : []),

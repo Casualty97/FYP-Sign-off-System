@@ -33,6 +33,8 @@ Limits, all in LIMITS at the top of backend/core/pendingAudit.js:
 - The console never shows more of an entry than its action, for example AI_SETTING_OFF.
 - Only a started server uses the folder. Tests and scripts that load backend/core/audit.js write straight to the database.
 
+The database panel of the Maintenance page says how many entries wait and how many could not be kept. It reads GET /api/admin/maintenance/local, where `audit` holds these numbers of the admin server: `readable` (false when the folder could not be read, and then the other numbers of the folder are null), `waiting`, `damaged`, `oldestAt` (the time of the oldest entry that waits), `stopped` (the error code that ended the last try, null when it got through) and `notKept` (since the admin server started, split into requests with and without a sign in).
+
 What can still be lost:
 
 - Entries of the two older copies of logAudit, in backend/features/admin/routes.js and backend/features/archive/exportRoutes.js. They go straight to the database. Three settings that are kept in files use them, so these still save during an outage without a line: the start screen (form-ui.json), the parameters and the badge email texts.
