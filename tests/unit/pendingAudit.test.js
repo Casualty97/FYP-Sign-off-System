@@ -637,6 +637,8 @@ test('the counts are those of the folder, and an unread folder never counts as a
     const box = s.make();
     const none = { signedIn: 0, open: 0 };
     assert.deepEqual(box.counts(), { readable: true, waiting: 0, damaged: 0, oldestAt: null, stopped: null, notKept: none }, 'no folder yet');
+    box.counts().notKept.signedIn = 9;
+    assert.deepEqual(box.counts().notKept, none, 'an answer that is changed later does not change the count');
     s.my.connect = 'refuse';
     s.put(nameOf(1, T - 5000), fileOf(1, T - 5000));
     s.put(`${nameOf(2, T - 9000)}.12.tmp`, 'x');

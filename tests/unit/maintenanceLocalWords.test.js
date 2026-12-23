@@ -426,6 +426,8 @@ test('the panel says how many audit entries wait and how many may be missing fro
         assert.deepEqual(added(audit), [UNREAD], JSON.stringify(audit));
     }
     assert.deepEqual(added(counts({ readable: false, waiting: null, damaged: null, notKept: { signedIn: 1, open: 0 } })), [UNREAD, lost(1, 0, 0)[0]]);
+    // an answer that is not there or cannot be read adds nothing
+    for (const local of [null, 'x']) assert.deepEqual(ml.view(local, { mode: 'mixed' }).changes, ml.view(down(), { mode: 'mixed' }).changes);
     // once the database answers again the entries are on their way, and the panel has no part about changes
     for (const mode of ['partial', 'back']) assert.deepEqual(ml.view(Object.assign(up(), { audit: counts({ waiting: 2, oldestAt, damaged: 1 }) }), { mode }).changes, []);
 });
