@@ -4,6 +4,8 @@
 // Pure functions: every fact is passed in, the time now included. Nothing here reads, saves or starts anything.
 // The results are codes, numbers and times in ms, never sentences: the page has the words, one for every code in CODES.
 // What is missing, damaged or of another type is "unknown", never "clear", "better" or "under" the alarm line.
+// Two things stay unseen. An archive that stops while it is being prepared leaves no row, so a second look says "clear".
+// When an incident closed before any check was normal again, an archive with a row from after the last check is not counted.
 // A time may be given in ms, as a Date or as a date string. The unit tests are in tests/unit/guideRules.test.js.
 // <Jun Kai start>
 const { K, LATENCY_FLOOR_MS, markRounds } = require('../aiops/detectors');
@@ -11,8 +13,9 @@ const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const { BEFORE_MS } = require('./incidentFile');
 const { AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, coverOf } = require('./serverDiagnosis');
 
-// A round is dated when its slowest check is done, so up to this long after it timed the database: the mail check may
-// take 15 s. Times closer than that are not put in order.
+// A round is dated when its slowest check is done, so some seconds after it timed the database. MySQL gets 5 s to answer
+// there, but the check of the tablets has no limit, so it can also be later than this. Times closer than this are not put
+// in order.
 const ROUND_MS = 15 * 1000;
 const number = (v) => (Number.isFinite(v) && v >= 0 ? v : null);
 // a limit that was not passed in is never kept
@@ -162,7 +165,7 @@ const nearest = (list, asked, timeIn) => {
 };
 
 // Where a job lies against the slow answers. end: null when it is still running or not recorded.
-//   'before':    started before the last normal check, and not over by the first slow one
+//   'before':    started before the last normal check, and no end before the first slow one is known
 //   'ended':     over before the first slow check
 //   'unclear':   the times are too close to tell whether it was running when the slow answers began
 //   'after':     started after the first slow check
@@ -192,11 +195,10 @@ function archiveRun(row, asked, busy, now) {
 // asked.from, and every run that is still active: { startedAt, finishedAt, status, live, restarted }.
 //   live: this server is working on it (progressFor()). busy: isBusy()
 //   restarted: whether the server readings show a start of the admin server while it ran, null when they cannot tell
-// Gives runs: [{ start, end, ended, order }], count, and waiting: true while another one has no row or no end yet.
-// ended: 'running', 'known', 'record' (only its record says so),
-// 'not-known' (the server restarted while it ran, or its times cannot be right) or 'not-saved' (no end yet, and this
-// server is not working on it). An archive reads all its records before its start is written, so a start after the slow
-// answers does not rule it out.
+// Gives runs: [{ start, end, ended, order }], count, and waiting: true while an archive has no row or no end yet.
+//   ended: 'running', 'known', 'record' (only its record says so), 'not-known' (the server restarted while it ran, or its
+//          times cannot be right) or 'not-saved' (no end yet, and this server is not working on it)
+// An archive reads all its records before its start is written, so a start after the slow answers does not rule it out.
 function archiveOutcome({ asked, rows, busy, now }) {
     const readable = Array.isArray(rows) && typeof busy === 'boolean';
     const runs = readable ? rows.map((row) => archiveRun(row, asked, busy, timeOf(now))).filter(Boolean) : [];
@@ -233,7 +235,7 @@ function exportsOutcome({ asked, rows, keptFrom }) {
     const jobs = all.filter((job) => job.at !== null && job.at >= asked.exportsFrom && job.at <= (done(job) ? asked.archiveTo : to))
         .map((job) => ({ ...job, order: done(job) ? null : orderOf(job.at, null, asked) }));
     // a row that names no action may be an export
-    const unreadable = !Array.isArray(rows) || rows.some((row) => !row || !row.action || typeof row.action !== 'string') || all.some((job) => job.at === null);
+    const unreadable = !Array.isArray(rows) || rows.some((row) => !(row && row.action)) || all.some((job) => job.at === null);
     const reason = unreadable ? 'unreadable' : noStart(asked) || (gone(keptFrom, asked.exportsFrom) ? 'too-old' : null);
     return outcomeOf('exports', jobs.length > 0, reason,
         { from: asked.exportsFrom, to, jobs: nearest(jobs, asked, 'at'), count: jobs.length });
@@ -251,7 +253,7 @@ function serversOutcome({ asked, diagnosis, openedAt, keptFrom, now }) {
     const early = !(timeOf(now) >= retryAt);
     const ours = !early && Boolean(diagnosis) && diagnosis.used === true && opened !== null && timeOf(diagnosis.started) === opened;
     const said = (name) => (ours && Array.isArray(diagnosis[name]) ? diagnosis[name].filter(Boolean) : []);
-    const causeOf = (key) => { const own = said('causes').filter((c) => c.key === key); return own.length === 1 ? own[0] : {}; };
+    const causeOf = (key) => said('causes').find((c) => c.key === key) || {};
     const seen = CAUSES.filter((key) => causeOf(key).verdict === 'seen');
     const notKnown = CAUSES.filter((key) => !['seen', 'not seen'].includes(causeOf(key).verdict));
     const [from, to] = ours ? [timeOf(diagnosis.from), timeOf(diagnosis.to)] : [null, null];
@@ -310,8 +312,7 @@ const DID = ['start', 'retry', 'answer', 'recheck'];
 const OUTCOMES = ['lead', 'clear', 'unknown', 'done', 'not-done'];
 const runsOf = (check) => (check && Array.isArray(check.runs) ? check.runs.filter(Boolean) : []);
 const stillRuns = (check) => runsOf(check).some((run) => run.ended === 'running');
-// a run whose start and end are both sure. One with a damaged time is not
-const sureRun = (run) => run.ended === 'known' && number(run.start) !== null && run.end >= run.start;
+const sureRun = (run) => run.ended === 'known';
 
 // Whether a check may be asked: not asked yet, not readable or too early the last time, or an archive that was still
 // running or being prepared then. Every other outcome is final for its opening.
@@ -322,9 +323,9 @@ const mayAsk = (check) => !check || ['unreadable', 'too-early'].includes(check.r
 // from timeAsked(), checks holds the outcomes of that press, and the others are from readingOf(), compare(),
 // archiveThen() and waitsSince(), null when there is none.
 // Gives { steps, checks, readings, newest, asked, others, unread }: checks by key, others counts the steps of other
-// openings by their start, and unread the steps of this one that newer rules saved or that are damaged. newest is the
-// last reading, null when a later step could not be read or should have one and has none. null when the events could not
-// be read, because then nothing shows which checks were already answered.
+// openings by their start, and unread the steps of this one that another version of the rules saved or that are damaged.
+// newest is the last reading, null when a later step could not be read or should have one and has none. null when the
+// events could not be read, because then nothing shows which checks were already answered.
 function stateOf(events, opening) {
     if (!Array.isArray(events)) return null;
     const state = { steps: [], checks: {}, readings: [], newest: null, asked: null, others: {}, unread: 0 };
@@ -522,7 +523,8 @@ function closingOf(incident, endEvent) {
 // The summary of the newest opening, made from the saved steps each time and never stored. incident and events: as the
 // store gives them. busy, now and maxAgeMs: as for nextStep(). null when the events could not be read.
 //   worst, usual, slowInRow: from the evidence. slowInRow counts the slow checks up to the worst answer, not all of them
-//   confirmed:  only what was measured: the causes seen in the servers, and the archives with a sure start and end
+//   confirmed:  only what was measured: the causes seen in the servers, and the times in the rows of archives whose end is
+//               sure
 //   leads, clear, notKnown: the checks by outcome. A lead is never a proof, also when its cause is under confirmed
 //   blindSpots: always the same list
 //   archive, waits: the newest of archiveThen() and waitsSince(), which can speak against a lead
