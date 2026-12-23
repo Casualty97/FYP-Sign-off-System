@@ -214,7 +214,7 @@ Two labels exist for special cases: `big-change` for a PR over 1500 changed line
 | code-scan | CodeQL on the JavaScript and the workflow files | open the finding on the Security tab and fix the code |
 | app-scan | starts both servers and scans the pages that need no sign in for web security problems | fix what it lists, then run it again |
 | package | builds the offline install package on Windows and installs, updates and uninstalls it | read the step that failed in the job log; `docs/features/command-line-install.md` explains each step |
-| ci-summary | the one required check | green when every job above passed or was skipped, except code-scan and app-scan: those two are not counted, so read their findings yourself |
+| ci-summary | the one required check | green when every job above passed or was skipped, except code-scan and app-scan: those two are not counted, so look at them yourself |
 
 The contract checks catch the mistakes that are easy to make in a page with shared scope: every `fetch('/api/...')`
 points to a route that exists, every `onclick="..."` names a function that exists, every `getElementById('...')`

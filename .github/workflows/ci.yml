@@ -491,5 +491,5 @@ jobs:
           fi
           # <Jun Kai start> only the jobs in the needs list are looked at here, so the words say which ones are not
           echo "every job that can stop a merge passed or was skipped"
-          echo "not counted here: code-scan (CodeQL) and app-scan (ZAP). Their findings go into the summary of this run"
+          echo "not counted here: code-scan (CodeQL) and app-scan (ZAP). They can be skipped, failed or still running, so look at them yourself"
           # <Jun Kai end>
