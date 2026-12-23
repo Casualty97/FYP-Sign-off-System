@@ -702,6 +702,7 @@ test('the real pool: a page read of a MySQL that accepts and never answers ends,
     const { pool, page, questions, lines } = guarded(t, my);
     assert.deepEqual(rowsOf(await inPage(page, (done) => pool.query('SELECT 1', done)).wait()), ['SELECT 1']);
     my.hangs = true;
+    const before = questions.length; // 0, or 1 when this PC was so busy that the read above asked too
     assertEnded(await inPage(page, (done) => pool.query('SELECT 2', done)).wait());
     const asked = my.asked.length;
     const connections = my.connections;
@@ -713,12 +714,12 @@ test('the real pool: a page read of a MySQL that accepts and never answers ends,
     assert.equal(pool._connectionQueue.length, 0, 'and none waits in the pool');
     await sleep(500);
     assertEnded(await inPage(page, (done) => pool.query('SELECT 3', done)).wait());
-    assert.deepEqual([questions.length, my.connections], [1, connections], 'the one question is still out');
+    assert.deepEqual([questions.length, my.connections], [before + 1, connections], 'the one question is still out');
     my.wake();
     await until(() => lines.length === 2, 'MySQL answers again, with no page reading');
     assert.deepEqual(rowsOf(await inPage(page, (done) => pool.query('SELECT 4', done)).wait()), ['SELECT 4']);
     // the connection of the question is really gone: mysql2's own destroy() only says goodbye and leaves the socket open
-    await until(() => questions[0].stream.destroyed && my.open.size === pool._allConnections.length, 'both sides closed the question');
+    await until(() => questions.at(-1).stream.destroyed && my.open.size === pool._allConnections.length, 'both sides closed the question');
 });
 
 test('the real pool: a MySQL that lets everyone in and answers no statement is a silent one', async (t) => {
