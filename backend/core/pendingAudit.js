@@ -140,11 +140,8 @@ function createPendingAudit(given = {}) {
     function tidy() {
         const { unfinished, damaged } = list();
         for (const file of unfinished) {
-            if (Math.abs(d.now() - timeOf(file)) < d.unfinishedMs) continue; // it is being written right now
-            attempt(() => {
-                if (read(file)) fs.renameSync(fileOf(file), fileOf(nameOf(file)));
-                else setAside(file, 'its text is cut off');
-            });
+            // the server stopped before it got its name, or another program held it. One that is cut off is set aside below
+            if (Math.abs(d.now() - timeOf(file)) >= d.unfinishedMs) attempt(() => fs.renameSync(fileOf(file), fileOf(nameOf(file))));
         }
         damaged.forEach((file, i) => {
             if (damaged.length - i <= d.damaged && d.now() - timeOf(file) <= d.damagedMs) return;
@@ -168,7 +165,7 @@ function createPendingAudit(given = {}) {
             clearTimeout(timeout);
             if (error) reject(error); else resolve(result);
         };
-        try { begin(done); } catch (error) { done(error); }
+        begin(done);
     });
     const close = (connection) => attempt(() => connection.destroy());
     // a connection that comes too late is closed, or it would hold the only place of the pool for ever
@@ -209,7 +206,7 @@ function createPendingAudit(given = {}) {
             for (const file of list().entries) {
                 let entry;
                 try { entry = read(file); } catch { continue; } // held by another program, or already sent by the other server
-                if (!entry) { attempt(() => setAside(file, 'its text is not an audit entry')); continue; }
+                if (!entry) { attempt(() => setAside(file, 'its text is not a whole audit entry')); continue; }
                 if (!landed.has(entry.id)) {
                     if (!connection) connection = await connect();
                     try {
