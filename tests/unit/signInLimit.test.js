@@ -9,6 +9,7 @@ const http = require('http');
 const { Writable } = require('stream');
 const express = require('express');
 const bcrypt = require('bcrypt');
+const mysql = require('mysql2'); // only its format(), which writes a value into a statement
 
 for (const say of ['log', 'debug', 'warn', 'error']) console[say] = () => {}; // hundreds of refused sign-ins print a line each
 
@@ -38,11 +39,14 @@ const accountOf = (name) => (/^nobody/.test(name) ? null : {
     id: 1, username: name, role: 'system_admin', is_active: 1,
     password_hash: world.plain === name ? `pw-${name}` : `${SHAPE}right-pw-${name}`
 });
+// MySQL turns a name into a number when it is compared with one, and a name that starts with a letter becomes 0. So a
+// username that reaches the statement as 0 finds the first account, whatever its name is
+const nameAsked = (value) => (/^\(*(0|false)\)*$/.test(mysql.format('?', [value])) ? 'systemadmin' : String(value));
 const ask = (sql, params, callback) => {
     if (/FROM admin_users/.test(sql)) {
         world.lookups++;
         if (world.silent) return;
-        return later(() => (world.fault ? callback(world.fault, null) : callback(null, accountOf(String(params[0])))));
+        return later(() => (world.fault ? callback(world.fault, null) : callback(null, accountOf(nameAsked(params[0])))));
     }
     if (/INSERT INTO audit_logs/.test(sql)) world.audit.push(params[0]);
     if (/SET password_hash/.test(sql) && world.saveFault) return setImmediate(() => callback(world.saveFault));
@@ -312,6 +316,25 @@ test('an empty sign-in and one without a body are refused, and leave no place ta
     assert.equal((await post('/api/admin/login', undefined)).error, 'Username and password are required');
     await turns(3);
     assert.equal(loginLimit.sizes().running, 0);
+});
+
+test('a username or a password that is not text never reaches the database, and it counts as a wrong try', async () => {
+    fresh();
+    const notText = [0, [0], [[0]], [false], false, true, 1, ['systemadmin'], [], {}, { username: 1 }, null];
+    for (const username of notText) {
+        const answer = await signIn(username, 'pw-systemadmin', '10.0.0.8');
+        assert.deepEqual([answer.status, answer.error], [401, 'Username and password are required'], JSON.stringify(username));
+    }
+    for (const password of [0, ['pw-systemadmin'], { a: 1 }, true]) {
+        assert.equal((await signIn('systemadmin', password, '10.0.0.7')).status, 401, JSON.stringify(password));
+    }
+    assert.deepEqual([world.lookups, world.checks], [0, 0], 'accounts looked for and passwords looked at');
+
+    // sent together with different values, they are all tries on the same empty name: 5, not 5 for each value
+    fresh();
+    const answers = await many(60, (i) => signIn([[0], [[0]], [false], 0, true][i % 5], `wrong${i}`));
+    assert.deepEqual(tally(answers), { 401: 5, 429: 55 });
+    assert.equal(world.lookups, 0);
 });
 
 // ---------------------------------------------------------------- the size of the counters

@@ -1017,7 +1017,11 @@ const uploadTree3dMusic = multer({
 
 // In /login endpoint, replace or modify:
 router.post('/login', (req, res, next) => {
-    const { username, password } = req.body || {};
+    // <Jun Kai start> only text is a username or a password. MySQL compares a number with the number a name starts with,
+    // 0 for a name that starts with a letter, so the list [0] found the first account without naming it, and was counted
+    // under another name than that account
+    const [username, password] = [req.body?.username, req.body?.password].map((value) => (typeof value === 'string' ? value : ''));
+    // <Jun Kai end>
     
     // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js). It counts the try before the password is
     // looked at, so it also holds for tries that arrive together, and it settles each try once
