@@ -676,7 +676,7 @@ test('a server that stopped in the middle of a save leaves no login behind: the 
     assert.equal(temps().length, 1, 'it is a moment old: the other server may be saving right now');
     age(temps()[0], 6000);
     // names that are not from a save, and the temp file of another settings file
-    const others = ['emailConfig.json.old.tmp', 'emailConfig.json.12.tmp.bak', 'emailConfig.json.tmp', 'form-ui.json.12.tmp', 'xemailConfig.json.12.tmp'];
+    const others = ['emailConfig.json.old.tmp', 'emailConfig.json.12.tmp.bak', 'emailConfig.json.tmp', 'form-ui.json.12.tmp', 'otherConfig.json.12.tmp', 'xemailConfig.json.12.tmp'];
     for (const name of others) { fs.writeFileSync(at(name), 'x'); age(name, 6000); }
     fs.mkdirSync(at('emailConfig.json.11.tmp')); // cannot be removed as a file: the next one still goes
     age('emailConfig.json.11.tmp', 6000);
@@ -1128,6 +1128,9 @@ test('Tree Settings never saves or resets with the built in settings while the r
     assert.deepEqual([did(), note(), run('bar')], ['save', false, 'All changes saved.']);
     await run('treeAdjSaveAll()');
     assert.deepEqual([did(), run('bar'), run('treeAdjSaving')], ['save', 'All changes saved.', false]);
+    await openWithBrokenFile();
+    await reset();
+    assert.deepEqual([did(), note()], ['reset', false]);
     // without an answer about the file nothing is sent
     await openWithBrokenFile();
     net.down = true;
