@@ -482,9 +482,13 @@ test('until the table of the ids is made the entries still arrive, with one warn
     await box.run();
     await box.run();
     assert.deepEqual([s.my.rows.length, s.files().length], [2, 2], 'a file that cannot be deleted is not sent again every minute');
+    box.keep(ENTRY);
+    assert.deepEqual([s.files().length, box.counts().waiting, box.counts().oldestAt], [3, 1, new Date(T).toISOString()], 'the two are in the database, so only the new one waits');
+    await box.run();
+    assert.deepEqual([s.files().length, box.counts().waiting, box.counts().oldestAt], [3, 0, null]);
     stuck.mock.restore();
     await box.run();
-    assert.deepEqual([s.my.rows, s.files(), s.my.inUse], [[row(), row()], [], 0]);
+    assert.deepEqual([s.my.rows, s.files(), s.my.inUse], [[row(), row(), row()], [], 0]);
     assert.deepEqual(s.said, ['warn: ⚠️ The table audit_receipts is missing (npm run db:migrate makes it). Until then an audit entry that is sent twice is written twice']);
     s.my.hasReceipts = true;
     box.keep(ENTRY);

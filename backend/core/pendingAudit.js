@@ -259,10 +259,11 @@ function createPendingAudit(given = {}) {
     function counts() {
         let found = null;
         attempt(() => { found = list(); });
-        const oldest = found && found.waiting.length ? timeOf(found.waiting[0]) : null;
+        // an entry that the database has does not wait, also while its file cannot be deleted
+        const waiting = found && found.waiting.filter((name) => !landed.has(ENTRY.exec(name)[2]));
         return {
-            readable: Boolean(found), waiting: found ? found.waiting.length : null, damaged: found ? found.damaged.length : null,
-            oldestAt: oldest === null ? null : new Date(oldest).toISOString(), stopped, notKept: { ...notKept }
+            readable: Boolean(found), waiting: waiting && waiting.length, damaged: found && found.damaged.length,
+            oldestAt: waiting && waiting.length ? new Date(timeOf(waiting[0])).toISOString() : null, stopped, notKept: { ...notKept }
         };
     }
 
