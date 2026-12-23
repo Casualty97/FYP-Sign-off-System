@@ -555,7 +555,7 @@ const left = (out) => out.leftOut.map((step) => [step.key, step.reason]);
 test('nothing saved yet: the first step is to start the checks, but not when the saved steps could not be read', () => {
     assert.deepEqual(rules.stateOf([], OPENED), { steps: [], checks: {}, readings: [], newest: null, asked: null, others: {}, unread: 0 });
     assert.deepEqual(next([]), { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false });
-    for (const events of [null, undefined, 'none']) assert.equal(next(events), null);
+    for (const events of [null, undefined, 'none']) assert.deepEqual([rules.stateOf(events, OPENED), next(events)], [null, null]);
 });
 
 test('with nothing in the records the steps are the backup, Task Manager and the restart of MySQL, in that order', () => {
@@ -926,7 +926,8 @@ test('steps from before the incident opened again are only counted, under their 
     // the events could not be read, or only the closing was saved: the opening in the row may be the one before
     const [closing, none] = [[null, ...first.slice(-1)], { start: null, end: null, endEvent: null }];
     for (const [row, events] of [[INCIDENT, null], [INCIDENT, 'none'], [null, []], [INCIDENT, closing]]) assert.deepEqual(rules.openingOf(row, events), none);
-    assert.deepEqual([rules.openingOf(INCIDENT, []).start, rules.openingOf({ ...INCIDENT, ...CLOSED }, closing).start], [OPENED, OPENED], 'never opened again');
+    assert.deepEqual(rules.openingOf(INCIDENT, []), { ...none, start: OPENED }, 'never opened again');
+    assert.deepEqual(rules.openingOf({ ...INCIDENT, ...CLOSED }, closing), { ...none, start: OPENED, end: at(56) });
 });
 
 test('no summary without the events, and nothing made up when nobody worked through the checks', () => {
