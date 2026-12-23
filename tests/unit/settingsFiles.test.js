@@ -1017,13 +1017,14 @@ function openPage() {
     const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
     const elements = {};
     const windows = [];
-    const net = { down: false };
+    const net = { down: false, sent: [] }; // sent: every request that changes something
     const page = vm.createContext({
         console: { error() {}, warn() {}, log() {} }, escapeHtmlSafe: (text) => String(text), kioskPreviewDraft() {}, setInterval() {}, setTimeout() {},
         uiAlert: async (options) => { windows.push(options); }, uiConfirm: async () => true,
         document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= { value: '', innerHTML: '', textContent: '', hidden: true, checked: false, addEventListener() {} }) : null) },
         fetch: async (url, options = {}) => {
             if (net.down) throw new TypeError('Failed to fetch');
+            if (options.method) net.sent.push(url);
             const { status, body } = await quiet(() => send(adminRoutes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}));
             return { ok: status < 400, status, json: async () => JSON.parse(JSON.stringify(body)) };
         }
@@ -1035,8 +1036,18 @@ function openPage() {
     return { page, elements, windows, net, parts, run: (code) => vm.runInContext(code, page) };
 }
 
-test('the settings pages say why they show the built in settings, and never save those over the real ones', async () => {
-    const { page, elements, windows, parts } = openPage();
+// another program holds this settings file from now on; gives the function that lets it go
+function hold(t, name) {
+    const real = fs.readFileSync;
+    const holding = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (path.basename(String(file)) === name) throw Object.assign(new Error('EBUSY: made up'), { code: 'EBUSY' });
+        return real(file, ...rest);
+    });
+    return () => holding.mock.restore();
+}
+
+test('the settings pages say why they show the built in settings, and never save those over the real ones', async (t) => {
+    const { page, elements, windows, net, parts } = openPage();
     vm.runInContext(`const said = {}; function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {}
         function populateParameterForm() {} function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function withLandingLayoutDefaults(p) { return p; }
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
@@ -1080,10 +1091,21 @@ test('the settings pages say why they show the built in settings, and never save
         assert.deepEqual(fs.readFileSync(at(store.name)), ours);
         await vm.runInContext(save, page);
         assert.ok(status().includes(saved), `the next save of ${note} goes through: ${status()}`);
+        // held while the page is opened and while it is saved: it could be let go in the middle of the save, so nothing is sent
+        await quiet(() => store.save('Ours'));
+        const letGo = hold(t, store.name);
+        await vm.runInContext(load, page);
+        net.sent.length = 0;
+        await vm.runInContext(save, page);
+        assert.match(status(), /Nothing was saved, because the settings file cannot be opened just now\. Try again in a minute\./, note);
+        assert.deepEqual([net.sent, elements[note].hidden], [[], false]);
+        letGo();
+        await vm.runInContext(save, page);
+        assert.deepEqual([net.sent, elements[note].hidden, await store.read()], [[], true, 'Ours'], 'then the real settings are loaded first');
     }
 });
 
-test('Tree Settings never saves or resets with the built in settings while the real ones can be read again', async () => {
+test('Tree Settings never saves or resets with the built in settings while the real ones can be read again', async (t) => {
     const { elements, windows, net, parts, run } = openPage();
     // one of the page's own saves: it sends its whole group as the form has it
     run(`const form = {}; const did = []; let bar = ''; let treeAdjSaving = false; const treeAdjEl = (id) => document.getElementById(id);
@@ -1095,9 +1117,12 @@ test('Tree Settings never saves or resets with the built in settings while the r
         function treeAdjPending() { return { groups: pending, folds: ['one'] }; } function treeAdjSnapshot() { return form.title; } function treeAdjRestore(title) { form.title = title; }
         function treeAdjShowBar(text) { bar = text; } async function treeAdjReadSaved() {} function treeAdjChangeMap() { return { one: [] }; } function treeAdjNamed() { return []; } function treeAdjFoldName(x) { return x; }
         async function resetOne() { did.push('reset'); await put('Reset'); }
-        ${parts('parameters.js', 'loadParameters')}
+        let toast = ''; function showNotification(text) { toast = text; } function treeAdjMode() { return '3d'; } function treeAdjRenderWall() {} function withLandingLayoutDefaults(p) { return p; }
+        function collectParameterForm() { did.push('canopy'); return { feedbackMessages: { thankYouTitle: form.title }, layoutSettings: {} }; }
+        ${parts('parameters.js', 'loadParameters', 'saveParameters')}
+        const canopy = { id: 'canopy', run: () => saveParameters(), owns: () => false };
         window.loadParameters = loadParameters; window.resetOne = resetOne;
-        ${parts('treeAdjustment.js', 'treeAdjSaveAll', 'treeAdjLoadAll', 'treeAdjFileIsBack', 'treeAdjFileNote', 'treeAdjResetClick')}`);
+        ${parts('treeAdjustment.js', 'treeAdjSaveAll', 'treeAdjLoadAll', 'treeAdjFileIsBack', 'treeAdjFileNote', 'treeAdjResetClick', 'treeAdjShowOnWall')}`);
     const reset = () => run("treeAdjResetClick({ target: { closest: () => ({ getAttribute: () => 'resetOne()' }) }, preventDefault() {}, stopPropagation() {} })");
     const did = () => run('did.splice(0).join()');
     const note = () => !elements['treeadj-problem'].hidden;
@@ -1131,6 +1156,31 @@ test('Tree Settings never saves or resets with the built in settings while the r
     await openWithBrokenFile();
     await reset();
     assert.deepEqual([did(), note()], ['reset', false]);
+    // two sections over a damaged file: the first save makes the new file, and the second one still goes through
+    await openWithBrokenFile();
+    run("pending = [group, canopy]; form.title = 'Typed'");
+    windows.length = 0;
+    await run('treeAdjSaveAll()');
+    assert.deepEqual([did(), windows.length, run('bar'), PARAMS.read()], ['save,canopy', 0, 'All changes saved.', 'Typed']);
+    run('pending = [group]');
+    // a file that is still held can be let go in the middle of a save, so nothing is sent and the note stays
+    const wall = () => run('treeAdjShowOnWall()');
+    const mode = () => JSON.parse(fs.readFileSync(at(PARAMS.name), 'utf8')).treeParameters?.treeDisplayMode;
+    await quiet(() => PARAMS.save('Ours'));
+    const letGo = hold(t, PARAMS.name);
+    await run('loadParameters()');
+    net.sent.length = 0;
+    for (const [act, said] of [[() => run('treeAdjSaveAll()'), 'bar'], [reset, 'bar'], [wall, 'toast']]) {
+        run("bar = ''; toast = ''");
+        await act();
+        assert.deepEqual([did(), net.sent, note(), run(said)], ['', [], true, 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.']);
+    }
+    letGo();
+    // the switch of the wall loads the real settings too, or the save after it would lose them
+    await wall();
+    assert.deepEqual([net.sent, note(), run('form.title'), run('toast')], [[], false, 'Ours', 'Nothing was saved. This page now shows the saved settings, so make your change again.']);
+    await wall();
+    assert.deepEqual([mode(), PARAMS.read(), run('toast')], ['3d', 'Ours', 'The wall now shows the 3D tree.']);
     // without an answer about the file nothing is sent
     await openWithBrokenFile();
     net.down = true;

@@ -410,9 +410,9 @@ module.exports = {
   readPublicParametersConfig,
   readParametersConfig,
   writeParametersConfig,
-  // <Jun Kai start> in words for staff, or null: why the last save was refused, and why the built in settings are in use
+  // <Jun Kai start> in words for staff, or null: why the last save was refused, and why the built in settings are in use (problem)
   saveProblem: () => refused,
-  readProblem: () => settingsFile.trouble(),
+  readNote: () => settingsFile.note(),
   // <Jun Kai end>
   updateParameter,
   getParameter,

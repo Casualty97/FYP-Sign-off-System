@@ -234,12 +234,14 @@ function lately(entry, now) {
 }
 
 // One settings file. read() gives what is saved, or null when there is nothing that can be used. state() says how that
-// read went (ok, missing, gone, damaged or unreadable), and trouble() says it in staff words, or null.
+// read went (ok, missing, gone, damaged or unreadable), and trouble() says it in staff words, or null. note() is that for
+// a page: problem is trouble(), and held says that the file cannot be opened, so it can be fine again at any moment.
 function open(name) {
     if (!opened.has(name)) {
         const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false };
         dropLeftovers(entry.file);
-        opened.set(name, { entry, read: () => read(entry), state: () => entry.last, save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last) });
+        opened.set(name, { entry, read: () => read(entry), state: () => entry.last, save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last),
+            note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable' }) });
     }
     return opened.get(name);
 }

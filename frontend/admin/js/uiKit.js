@@ -97,11 +97,13 @@ function uiFileProblem(id, problem) {
 
 // <Jun Kai start>
 // Asked before a save. While that note stands, the page shows the built in settings, and once the file can be read again a
-// save would put them over the real ones. So the page loads the real ones then: gives the sentence for the admin, or null
+// save would put them over the real ones. So the page loads the real ones then. A file that is still held can be let go
+// in the middle of a save, so nothing is sent. Gives the sentence for the admin when nothing may be saved, or null
 async function uiFileIsBack(id, url, load) {
     if (document.getElementById(id).hidden) return null;
     const response = await fetch(url, { credentials: 'include' });
-    const { problem } = await response.json().catch(() => ({})); // null: the file is fine
+    const { problem, held } = await response.json().catch(() => ({})); // null: the file is fine
+    if (held) return 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.';
     if (problem !== null) return null;
     await load();
     // a window and not only a line: a second click on Save would save the page as it is now, without the change

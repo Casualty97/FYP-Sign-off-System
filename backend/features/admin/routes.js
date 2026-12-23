@@ -5854,7 +5854,7 @@ router.get('/form-ui', auth.requireAuth, (req, res) => {
       landingSubtitle: '',
       showLandingPageQRCode: false
     };
-    res.json({ ...saved, problem: formUiFile.trouble() });
+    res.json({ ...saved, ...formUiFile.note() });
   } catch (error) {
     console.error('❌ Error reading form-ui.json:', error);
     res.status(500).json({ success: false, error: 'Failed to load form UI config' });
@@ -6390,7 +6390,7 @@ router.get('/parameters', auth.requireAuth, (req, res) => {
     res.json({ 
         success: true, 
         parameters: config,
-        problem: parametersConfigStore.readProblem() // <Jun Kai/> why the page shows the built in settings, or null
+        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why the page shows the built in settings, or null
     });
   } catch (error) {
     console.error('❌ Error reading parameters:', error);
@@ -7416,7 +7416,7 @@ router.get('/badge-email-templates', auth.requireAdmin, (req, res) => {
       };
     }).filter(Boolean);
 
-    res.json({ success: true, badges, templates, problem: badgeEmailTemplateStore.readProblem() }); // <Jun Kai/> problem
+    res.json({ success: true, badges, templates, ...badgeEmailTemplateStore.readNote() }); // <Jun Kai/> problem
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

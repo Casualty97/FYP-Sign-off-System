@@ -652,6 +652,8 @@ async function treeAdjShowOnWall() {
     const yes = await uiConfirm({ title: `Show the ${name} on the wall?`, message: `The tree screens switch to the ${name} within a few seconds. Changes you have not saved stay unsaved.`, confirmText: `Show the ${name}` });
     if (!yes) return;
     try {
+        const back = await treeAdjFileIsBack();
+        if (back) throw new Error(back);
         const response = await fetch('/api/admin/parameters/treeParameters', { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ treeDisplayMode: mode }) });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.error || 'The wall could not be switched.');
@@ -738,6 +740,7 @@ async function treeAdjSaveAll() {
         for (const group of back ? [] : groups) {
             treeAdjRestore(snapshot);
             try { await group.run(); } catch (error) { console.warn(`Tree Settings: the ${group.id} save failed.`, error); }
+            await treeAdjFileNote();
         }
         if (!back) treeAdjRestore(snapshot);
     } catch (error) {
@@ -749,7 +752,6 @@ async function treeAdjSaveAll() {
     // his saves show their own messages and catch their own errors: what the server now has decides what is saved
     await treeAdjReadSaved();
     if (back) return treeAdjShowBar(back);
-    await treeAdjFileNote();
     const map = treeAdjChangeMap(folds);
     const left = treeAdjNamed(folds.filter((fold) => map[fold].length > 0), map);
     treeAdjShowBar(left.length ? `Not saved: ${left.map(treeAdjFoldName).join(', ')}. See the message above.` : 'All changes saved.');
@@ -761,10 +763,12 @@ const treeAdjLoadAll = () => Promise.all(['initTreeStageMode', 'loadTreeStageSel
     .map(async (name) => { try { if (typeof window[name] === 'function') await window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } }));
 
 // The form holds the built in settings while the settings file cannot be read. His saves send a whole group of them, so
-// this is asked before every save and reset, as on Kiosk Settings (uiKit.js): the sentence for the bar, or null
+// this is asked before every save, reset and switch of the wall, as on Kiosk Settings (uiKit.js): the sentence for the
+// admin when nothing may be sent, or null
 const treeAdjFileIsBack = () => uiFileIsBack('treeadj-problem', '/api/admin/parameters', treeAdjLoadAll);
 
-// His saves write a new file over a damaged one and know nothing about that note, so it is asked again after them
+// His saves write a new file over a damaged one and know nothing about that note, so it is asked again after each of them.
+// Only after treeAdjFileIsBack() gave null: a file that is back by itself must be loaded before the note goes
 async function treeAdjFileNote() {
     if (treeAdjEl('treeadj-problem').hidden) return;
     try {
