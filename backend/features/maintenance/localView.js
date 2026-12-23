@@ -2,7 +2,8 @@
 // What the Maintenance page can still show while the database does not answer (GET /api/admin/maintenance/local).
 // Nothing here reads the database: the newest server readings come from the files on disk (serverReadings.js), the
 // saved copies of incident readings from their own folder (incidentEvidence.js), the visitor path check and the kiosk
-// server check from memory. The database is only asked whether it answers, and that
+// server check from memory, and the audit entries that wait on this PC are counted in their folder
+// (core/pendingAudit.js). The database is only asked whether it answers, and that
 // question never holds the answer back for longer than PING_WAIT_MS.
 // <Jun Kai start>
 const fs = require('fs');
@@ -175,6 +176,7 @@ function createLocalView(given = {}) {
         healthRuns: () => require('../aiops/healthRecorder').runs(),
         // the saved copies of incident readings (incidentEvidence.js): the files on disk only, never the database
         saved: () => require('./incidentEvidence').listSaved(),
+        audit: () => require('../../core/pendingAudit').counts(),
         ...given
     };
     const state = { inFlight: null, answeredAt: null, last: null, lastMono: 0 };
@@ -270,9 +272,10 @@ function createLocalView(given = {}) {
             // no reading in the window: a file that holds only lines that cannot be used is not the same as no file
             servers.push(first.state === 'none' ? serverView(key, lines, nowMs, await cutOff(d.dir, key, fromMs, toMs)) : first);
         }
-        let path = null, kiosk = null;
+        let path = null, kiosk = null, audit = null;
         try { path = pathView(d.path()); } catch { path = null; }
         try { kiosk = d.kiosk() || null; } catch { kiosk = null; }
+        try { audit = d.audit() || null; } catch { audit = null; }
         const seen = lastAnswered();
         return {
             at: iso(d.now()),
@@ -287,7 +290,10 @@ function createLocalView(given = {}) {
             unavailable: UNAVAILABLE.map((item) => ({ ...item })),
             // the saved copies of incident readings as listSaved() gives them: { readable, total, shown, more, unreadable,
             // evicted, rulesNow }. readable: false means the folder could not be read, which never means that none is saved
-            preserved
+            preserved,
+            // the audit entries that wait on this PC as counts() gives them, numbers and one error code only: { readable,
+            // waiting, damaged, oldestAt, stopped, notKept }. null or readable: false never means that none waits
+            audit
         };
     }
 
