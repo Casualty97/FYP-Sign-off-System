@@ -229,6 +229,27 @@ test('another outage after a history that was cut short: both count with their o
     }
 });
 
+test('a check that opens an incident again finishes a history that was cut short too', async () => {
+    const k = kiosk();
+    k.world.now = START - 60 * MIN;
+    k.world.anomalies = [DOWN];
+    await k.engine.tick();
+    const [{ id }] = await k.store.listOpen();
+    k.world.anomalies = [];
+    k.world.now = START - 40 * MIN;
+    const { update } = k.store;
+    k.store.update = async (...args) => { const done = await update(...args); k.drop.at = k.drop.calls + 1; k.store.update = update; return done; };
+    await assert.rejects(() => k.engine.tick(), { code: 'ECONNREFUSED' });
+    k.world.anomalies = [DOWN];
+    k.world.now = START - 20 * MIN;
+    await k.engine.tick();
+    const row = await k.store.get(id);
+    assert.deepEqual([row.status, row.resolved_at], ['open', null]);
+    const events = await k.store.events(id);
+    assert.deepEqual(steps(events), [['opened', iso(START - 60 * MIN)], ['resolved', iso(START - 40 * MIN)], ['reopened', iso(START - 20 * MIN)]]);
+    assert.deepEqual(events[1].detail, { auto: true });
+});
+
 test('a closing by hand that was cut short is finished as one by hand', async () => {
     const k = kiosk();
     k.world.now = START - 20 * MIN;

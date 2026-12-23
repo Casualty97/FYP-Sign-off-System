@@ -235,6 +235,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     // the same problem came back within the cooldown: the incident describes the new episode; the verdict stays
     const reopenIncident = async (incident, anomaly, at) => {
+        await finishHistory(incident);
         const fields = {
             status: 'open', last_seen_at: at, occurrences: (Number(incident.occurrences) || 1) + 1,
             severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence,
@@ -435,10 +436,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             if (lastSeen < savedEnd) end = savedEnd;
             else if (savedEnd < until) await store.update(row.id, facts);
         } else if (open || (row && cooldownMs > 0 && row.verdict !== 'false-alarm')) {
-            // a history that a drop cut short is finished first, or the time between the two would count as down as well. A
-            // start nobody knows counts no time
-            const closedAt = ms(row.resolved_at);
-            if (!open) await addPastEvents(row, row, ms(row.evidence && row.evidence.since) || closedAt, closedAt, row.resolved_by === 'auto' ? back : { by: row.resolved_by });
+            if (!open) await finishHistory(row, back);
             const fresh = open ? {} : { acknowledged_at: null, acknowledged_by: null };
             await store.update(row.id, { ...facts, ...fresh, occurrences: (Number(row.occurrences) || 1) + 1 });
         } else {
@@ -448,6 +446,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         seenAt.delete(row.id);
         await addPastEvents(row, anomaly, since, end, back);
         return row.id;
+    }
+
+    // Before a closed incident opens again: a history that a drop cut short is finished, or the time between the two would
+    // count as down as well. A start nobody knows counts no time
+    async function finishHistory(row, back = { auto: true }) {
+        const closedAt = ms(row.resolved_at);
+        await addPastEvents(row, row, ms(row.evidence && row.evidence.since) || closedAt, closedAt, row.resolved_by === 'auto' ? back : { by: row.resolved_by });
     }
 
     // What the history of that incident still owes, in the order it is saved: how it opened, then that it closed. With an
