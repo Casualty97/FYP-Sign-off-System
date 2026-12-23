@@ -73,7 +73,7 @@ const behave = (how, value) => (how === 'fail' ? Promise.reject(new Error('Conne
 function kiosk(more = {}) {
     const k = {
         now: NOW, rounds: [...NORMAL, ...SLOW], table: [], archives: [], audit: [], samples: minutes(-60, 21), admin: series(ADMIN), wall: series(4300),
-        every: 60, busy: () => false, live: null, how: {}, asked: [], waitMs: 1500, pid: ADMIN, upMs: 400 * MIN, ...more
+        every: 60, busy: () => false, live: null, how: {}, asked: [], pid: ADMIN, upMs: 400 * MIN, ...more
     };
     const db = new DatabaseSync(':memory:');
     const fill = (table, rows) => {
@@ -106,11 +106,11 @@ function kiosk(more = {}) {
     }
     const reader = (name, value) => { k.asked.push(name); return behave(k.how[name], value); };
     const { recordsFor } = createRecords({
-        waitMs: k.waitMs, now: () => k.now, pid: k.pid, upMs: () => k.upMs, pool: () => pool,
+        ...(k.waitMs && { waitMs: k.waitMs }), now: () => k.now, pid: k.pid, upMs: () => k.upMs, pool: () => pool,
         recorder: () => ({ runs: () => k.rounds, maxAgeMs: (key) => (key === 'database' ? 11 * MIN : 0) }),
         archive: () => ({ ACTIVE_STATUSES: ['running', 'deleting', 'cleaning'], isBusy: () => k.busy(), progressFor: (id) => (id === k.live ? { runId: id } : null) }),
         hardware: () => ({ readAlerts: () => ({ cpu: { warn: 85, critical: 95 }, memory: { warn: 80, critical: 95 } }), read: () => ({ intervalSeconds: k.every, retentionDays: 30 }) }),
-        readings: (from, to) => reader('lines', () => readWindow(from, to, dir)),
+        readings: (from, to) => { k.span = [from, to]; return reader('lines', () => readWindow(from, to, dir)); },
         diagnose: (one, now, none, events) => reader('servers', () => serverDiagnosis.forIncident(one, now, dir, events)),
         saved: (one) => reader('copies', () => (k.copies === undefined ? incidentEvidence.forIncident(one, path.join(dir, 'copies')) : k.copies))
     });
@@ -144,12 +144,13 @@ test('an incident that gets no guide is refused with the reason, and nothing is 
     assert.equal(await asked(incident({ fingerprint: 'test:services:slow:database' })), 'test');
     assert.equal(await asked(incident({ detector: 'test' })), 'test');
     assert.equal(await asked(incident({ verdict: 'false-alarm' })), 'false-alarm');
-    for (const more of [{ kind: 'down' }, { subject: 'kiosk' }, { detector: 'spike', kind: 'high', subject: 'memory' }]) assert.equal(await asked(incident(more)), 'other-kind');
+    for (const more of [{ kind: 'down' }, { subject: 'kiosk' }, { detector: 'spike' }]) assert.equal(await asked(incident(more)), 'other-kind');
     assert.equal(await asked(null), 'other-kind');
     assert.equal(await asked(incident(), null), 'unreadable');
     // the event of a reopening was not saved: the row is open, but its events end with a closing
     assert.equal(await asked(incident(), [...EVENTS, { id: 2, type: 'resolved', at: iso(at(18)), detail: null }]), 'no-opening');
     assert.deepEqual(k.asked, []);
+    assert.equal(refusalOf(incident(), EVENTS), null);
 });
 
 test('an archive run near the slow answers is a lead with what can be told about the order', async () => {
@@ -177,12 +178,18 @@ test('the end of an archive is only known when the readings show no start of the
     assert.deepEqual(await ended({ admin: series(ADMIN).filter((l) => l.at !== iso(at(10, 10))) }), [at(18), 'known']);
     const moved = series(ADMIN).map((l) => (l.at > iso(at(10)) ? { ...l, mono: l.mono - 20000 } : l));
     assert.deepEqual(await ended({ admin: moved }), [at(18), 'record']);
+    // the server started again shortly before the archive, not while it ran
+    assert.deepEqual(await ended({ admin: [...series(9, at(-60, 10), at(3, 40)), ...series(ADMIN, at(4, 40), NOW, at(4, 10))] }), [at(18), 'known']);
+    // the readings are read from 3 hours before the last normal check
+    const began = (start) => ended({ admin: series(ADMIN, at(-290)), archives: [{ started_at: start, finished_at: at(18), status: 'done' }] });
+    assert.deepEqual([await began(at(9 - 170)), await began(at(9 - 190))], [[at(18), 'known'], [at(18), 'record']]);
     assert.deepEqual(await ended({ how: { lines: 'fail' } }), [at(18), 'record'], 'the readings could not be read, but the row was');
     // it ended after the newest reading. That reading is this process's own, so the server did not start again since
     const late = { archives: [{ started_at: at(5), finished_at: at(21, 50), status: 'done' }] };
     assert.deepEqual(await ended(late), [at(21, 50), 'known']);
     assert.deepEqual(await ended({ ...late, pid: 77 }), [at(21, 50), 'record'], 'the newest reading is from another process');
     assert.deepEqual(await ended({ ...late, upMs: 5000 }), [at(21, 50), 'record'], 'another process with the same number');
+    assert.deepEqual(await ended({ archives: [{ started_at: at(21, 15), finished_at: at(21, 50), status: 'done' }] }), [at(21, 50), 'known'], 'only one reading since it began');
 });
 
 test('an archive that is running, that is being prepared, or that ends while it is read', async () => {
@@ -198,11 +205,12 @@ test('an archive that is running, that is being prepared, or that ends while it 
     assert.deepEqual(await seen(young), ['lead', null, [[NOW, 'running', 'after']]]);
     // it ended a moment ago, and that time was rounded up as well
     assert.deepEqual((await seen({ archives: [{ started_at: at(12), finished_at: NOW - 400, status: 'done' }], now: NOW - 400 }))[0], 'lead');
-    const { runs: [r] } = await kiosk({ archives: [{ started_at: at(12), finished_at: NOW - 400, status: 'done' }], now: NOW - 400 }).one('archive');
-    assert.deepEqual([r.end, r.ended], [NOW, 'known']);
+    const over = async (now) => { const { runs: [r] } = await kiosk({ archives: [{ started_at: at(12), finished_at: NOW, status: 'done' }], now }).one('archive'); return [r.end, r.ended]; };
+    assert.deepEqual([await over(NOW - 500), await over(NOW - 501)], [[NOW, 'known'], [null, 'not-known']]);
     // the clock was set back while it ran: its end lies before its start, so nothing says when it ended
     assert.deepEqual(await seen({ archives: [{ started_at: at(10), finished_at: at(3), status: 'done' }] }), ['unknown', 'not-recorded', [[at(10), 'not-known', null]]]);
-    assert.deepEqual(await seen({ archives: [{ started_at: at(9) - DAY - 1000, finished_at: at(-3000), status: 'done' }] }), ['clear', null, []], 'the same more than a day before');
+    const back = (start) => seen({ archives: [{ started_at: start, finished_at: at(-3000), status: 'done' }] });
+    assert.deepEqual([(await back(at(9) - DAY))[1], (await back(at(9) - DAY - 1000))[1]], ['not-recorded', null], 'it counts for a day');
 });
 
 test('an export, a download or a clean up is a lead with what its audit row stands for', async () => {
@@ -217,6 +225,8 @@ test('an export, a download or a clean up is a lead with what its audit row stan
     // from 30 minutes before the last normal check up to now
     assert.deepEqual((await seen([at(-21, -1), 'RETENTION_CLEANUP_RUN'], [at(-21), 'RETENTION_CLEANUP_RUN'], [NOW, 'DOWNLOAD_PHOTOS'], [at(22, 1), 'DOWNLOAD_PHOTOS']))[2],
         [[at(-21), 'cleanup-started', 'before'], [NOW, 'download-asked', 'after']]);
+    const old = (now) => kiosk({ now }).say('exports', incident({ status: 'resolved', resolved_at: iso(at(31)) }));
+    assert.deepEqual([await old(at(-21) + 365 * DAY), await old(at(-21) + 365 * DAY + 1)], [['clear', null], ['unknown', 'too-old']]);
 });
 
 test('the check of the servers is about the newest opening, and says when it is too early for it', async () => {
@@ -242,11 +252,14 @@ test('a saved copy answers for readings that are deleted by now, and one that ca
     const seen = (copies, more) => kiosk({ now: NOW + 6 * DAY, rounds: [], table: [...NORMAL, ...SLOW], admin: [], wall: [], copies, ...more }).say('servers', closed);
     assert.deepEqual(await seen({ episodes: [copy] }), ['clear', null]);
     assert.deepEqual(await seen({ episodes: [] }), ['unknown', 'too-old']);
+    const holed = serverDiagnosis.diagnose(closed, { admin: inside(series(ADMIN)).slice(6), kiosk: inside(series(4300)) }, at(40), OPENED, null);
+    assert.deepEqual(await seen({ episodes: [{ episodeStart: iso(OPENED), diagnosis: holed }] }), ['unknown', 'too-old'], 'the copy could be read, and it is not whole');
     assert.deepEqual(await seen({ episodes: [{ episodeStart: iso(OPENED), unreadable: true }] }), ['unknown', 'unreadable']);
     assert.deepEqual(await seen(null), ['unknown', 'unreadable'], 'the folder of the copies could not be read');
     assert.deepEqual(await seen({ episodes: [{ episodeStart: iso(at(-300)), unreadable: true }] }), ['unknown', 'too-old'], 'the copy of an earlier opening');
     // the readings that are still there settle it alone
     assert.deepEqual(await kiosk({ copies: null }).say('servers'), ['clear', null]);
+    assert.deepEqual(await kiosk({ copies: null, wall: series(4300).slice(-30) }).say('servers'), ['unknown', 'unreadable']);
     assert.deepEqual(await kiosk({ copies: null, now: OPENED + 30000 }).say('servers'), ['unknown', 'too-early']);
 });
 
@@ -267,6 +280,15 @@ test('the PC was busy when one sample was at its amber line, and quiet only when
     // today's setting is a sample each 10 minutes. The samples are a minute apart, so 7 minutes without one are a hole
     const holed = minutes(-60, 21).filter((s) => s.sampled_at < at(13) || s.sampled_at > at(20));
     assert.deepEqual([await pc(minutes(-60, 21), { every: 600 }), await pc(holed, { every: 600 })], [['clear', null, [], 21.5], ['unknown', 'not-recorded', [], 21.5]]);
+    // the usual step of the samples counts, given here as the seconds between them, the last one at the time of the press
+    const whole = async (...steps) => {
+        const [first, ...others] = minutes(9, 9 + steps.length);
+        const samples = [{ ...first, sampled_at: at(9, 30) }];
+        others.forEach((s, i) => samples.push({ ...s, sampled_at: samples[i].sampled_at + steps[i] * 1000 }));
+        return (await pc(samples, { every: 600, now: samples.at(-1).sampled_at }))[0];
+    };
+    assert.deepEqual(await Promise.all([whole(60, 420), whole(60, 60, 60, 180), whole(60, 60, 60, 181), whole(420, 420, 60, 60, 420)]), ['unknown', 'clear', 'unknown', 'clear']);
+    assert.deepEqual(await pc(minutes(15, 15), { every: 600 }), ['clear', null, [], 21.5], 'with one sample there is no step to go by');
 });
 
 test('after a restart of the server the older rounds come from the table, each one once and with its follow ups marked', async () => {
@@ -277,6 +299,10 @@ test('after a restart of the server the older rounds come from the table, each o
     assert.deepEqual([got.asked.lastNormal, got.asked.firstSlow, got.asked.reason], [at(10), at(14) + 400, null]);
     assert.deepEqual(got.serverOnly.runs.map((r) => [r.at, r.followUp]), [[at(-6), false], [at(-1), false], [at(4), false], [at(9), false], [at(10), true], [at(14) + 400, false], [at(15), true], [at(19), false]]);
     assert.equal(k.asked.includes('health_check_results'), true);
+    assert.deepEqual(got.serverOnly.runs[7], { at: at(19), followUp: false, results: [{ key: 'database', status: 'ok', latencyMs: 1200 }] });
+    // the table rounds a time to the second, so one from up to half a second before is the first round in memory itself
+    const twice = async (ms) => (await kiosk({ rounds: [round(at(14) + ms, 1240)], table: [...NORMAL, round(at(14), 1240)] }).ask([])).serverOnly.runs.filter((r) => r.at >= at(14)).length;
+    assert.deepEqual([await twice(500), await twice(501)], [1, 2]);
     // a round that memory has and that could not be saved stays in, and a failed check is no normal one
     const down = kiosk({ rounds: memory, table: [...NORMAL.slice(-4), round(at(12), null)] });
     assert.deepEqual([(await down.ask([])).asked.lastNormal, (await down.ask([])).asked.exact], [at(9), true]);
@@ -300,8 +326,14 @@ test('the start is only as exact as the rounds show it', async (t) => {
     const lost = await kiosk({ rounds: SLOW, how: { health_check_results: 'fail' } }).ask();
     assert.deepEqual([lost.asked.reason, lost.serverOnly.unread], ['unreadable', true]);
     assert.deepEqual(lost.checks.map((c) => [c.outcome, c.reason]), Array(4).fill(['unknown', 'unreadable']));
-    // a closed incident ends when it was last seen
-    assert.equal((await asked({ now: at(60) }, incident({ status: 'resolved', resolved_at: iso(at(31)) }))).to, at(21));
+    // a closed incident ends when it was last seen, also when the clock was set back after it. An open one goes on up to now
+    const shut = incident({ status: 'resolved', resolved_at: iso(at(31)) });
+    assert.equal((await asked({ now: at(60) }, shut)).to, at(21));
+    assert.equal((await asked({ now: at(60), rounds: [], table: [...NORMAL, ...SLOW, round(at(80), 12), round(at(40), 12)] }, shut)).lastNormal, at(9));
+    const opened = await kiosk().ask([], incident({ resolved_at: iso(at(16)) }), []);
+    assert.deepEqual([opened.asked.to, opened.serverOnly.runs.length], [NOW, 20]);
+    // without the evidence of the incident the rounds still show it
+    assert.equal((await asked({}, incident({ evidence: null }))).firstSlow, at(14));
 });
 
 test('a clock that was set back never leads to nothing found', async () => {
@@ -311,9 +343,10 @@ test('a clock that was set back never leads to nothing found', async () => {
     assert.deepEqual([got.asked.lastNormal, got.asked.reason], [null, 'not-recorded']);
     assert.ok(got.checks.every((c) => c.outcome === 'unknown'));
     // before the restart the clock was an hour ahead, and those rounds are dated later than now
-    const ahead = [...NORMAL.slice(0, 3), round(at(70), 11), round(at(75), 11)];
-    const later = await kiosk({ rounds: SLOW, table: [...ahead, ...SLOW] }).ask();
-    assert.deepEqual([later.asked.lastNormal, later.asked.reason], [null, 'not-recorded']);
+    for (const ahead of [[...NORMAL.slice(0, 3), round(at(70), 11), round(at(75), 11)], [round(at(75), 11), ...NORMAL]]) {
+        const later = await kiosk({ rounds: SLOW, table: [...ahead, ...SLOW] }).ask();
+        assert.deepEqual([later.asked.lastNormal, later.asked.reason], [null, 'not-recorded']);
+    }
     // it was closed by a clock that had been set back, and the event of the closing was not saved
     const closed = await kiosk({ rounds: [], table: [...NORMAL, ...SLOW] }).ask([], incident({ status: 'resolved', resolved_at: iso(at(-30)) }));
     assert.deepEqual([closed.asked.lastNormal, closed.asked.to, closed.serverOnly.runs.length], [at(9), at(21), 20]);
@@ -326,7 +359,7 @@ test('a clock that was set back never leads to nothing found', async () => {
 });
 
 test('a reader that fails, hangs or answers late makes its own check unreadable and leaves the others alone', async (t) => {
-    quiet(t);
+    const log = quiet(t);
     const OWN = { visitor_archives: 'archive', audit_logs: 'exports', servers: 'servers', copies: 'servers', hardware_samples: 'pc', lines: null };
     const all = async (how, name) => {
         const got = await kiosk({ how: Object.fromEntries((name ? [name] : Object.keys(OWN)).map((key) => [key, how])), waitMs: 60 }).ask();
@@ -339,6 +372,7 @@ test('a reader that fails, hangs or answers late makes its own check unreadable 
         }
         assert.deepEqual(await all(how), { archive: 'unreadable', exports: 'unreadable', servers: 'unreadable', pc: 'unreadable', lines: true }, `all of them: ${how}`);
     }
+    assert.equal(log.mock.calls[0].arguments[0], '[maintenance] guide: archive could not be read: Connection lost');
     // an answer that is no list of rows
     assert.deepEqual((await kiosk({ answer: { affectedRows: 0 } }).ask()).checks.map((c) => c.reason), ['unreadable', 'unreadable', null, 'unreadable']);
 });
@@ -433,8 +467,25 @@ test('what step by step comparing needs of the same moment comes along, without 
     const servers = { seen: ['pool'] };
     assert.equal(waitsSince({ servers, lines, since: at(20), clock: 'ok', now: NOW }).code, 'none-since');
     // the rounds from after a closed incident belong to something else
-    const closed = await kiosk({ rounds, now: at(31) }).ask([], incident({ status: 'resolved', resolved_at: iso(at(25)) }));
-    assert.equal(closed.serverOnly.runs[closed.serverOnly.runs.length - 1].at, at(24));
+    const shut = kiosk({ rounds, now: at(31) });
+    assert.equal((await shut.ask([], incident({ status: 'resolved', resolved_at: iso(at(24)) }))).serverOnly.runs.at(-1).at, at(24));
+    // the readings are asked for from 3 hours before the last normal check, or before the opening when that is not known,
+    // up to now or up to 3 hours after the closing, and never from before the 4 days that can still be there
+    const spans = [shut.span];
+    for (const [more, one] of [[{}], [{ rounds: SLOW }], [{ now: at(500) }, incident({ status: 'resolved', resolved_at: iso(at(31)) })], [{ now: at(9) + 5 * DAY }]]) {
+        const k = kiosk(more);
+        await k.ask([], one);
+        spans.push(k.span);
+    }
+    assert.deepEqual(spans, [[at(9 - 180), at(31)], [at(9 - 180), NOW], [at(14 - 180), NOW], [at(9 - 180), at(31 + 180)], [at(9) + DAY, at(9) + 5 * DAY]]);
+});
+
+test('a check of the database from a hole in the readings, or from the first 4.5 minutes after it, counts as one without an answer', async () => {
+    const [last, first] = [at(16, 40), at(17, 40)];
+    const times = [last - 1, last, first, first + 270000, first + 270001];
+    const k = kiosk({ rounds: [...NORMAL, ...times.map((time) => round(time, 700))], now: at(25), admin: [...series(9, at(-200, 10), last), ...series(ADMIN, first, at(25), at(17, 10))] });
+    const { runs } = (await k.ask([])).serverOnly;
+    assert.deepEqual(runs.slice(-6).map((r) => [r.at, r.results[0].latencyMs]), [[at(9), 11], ...times.map((time, i) => [time, [700, null, null, null, 700][i]])]);
 });
 
 test('no name, address or file of a record comes along', async () => {
