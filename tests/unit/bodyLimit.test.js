@@ -181,6 +181,14 @@ test('both servers read bodies this way and no other', () => {
     }
 });
 
+test('the two long text fields of the Parameters page cannot take the save over 1 MB', () => {
+    const page = read('frontend/admin/admin.html');
+    for (const id of ['param-feedbackBackground', 'param-treeBackground']) {
+        const [field] = page.match(new RegExp(`<input[^>]* id="${id}"[^>]*>`)) || [];
+        assert.match(field || 'no such field', / maxlength="2000"/, id);
+    }
+});
+
 test('every picture route is a real route', () => {
     const table = read('tests/contracts/routes.snapshot.txt').split('\n');
     for (const route of bodyLimit.LARGE_ROUTES) {
