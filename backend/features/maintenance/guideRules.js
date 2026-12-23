@@ -11,6 +11,8 @@ const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const { BEFORE_MS } = require('./incidentFile');
 const { AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, coverOf } = require('./serverDiagnosis');
 
+// a round is dated when its slowest check is done, up to 15 s (the limit of the mail check) after it timed the database
+const ROUND_MS = 15 * 1000;
 const number = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 // a limit that was not passed in is never kept
 const within = (ms, limit) => number(limit) !== null && ms <= limit;
@@ -86,13 +88,13 @@ function compare(before, after, clockJumpMs) {
     };
 }
 
-// The database answers in the rounds, { at, ms }, ms null when the check failed. null when the rounds cannot be used: no
-// list, or times that run backwards, because the PC's clock was set back and they cannot be put in order then.
-function answersOf(runs) {
-    if (!Array.isArray(runs)) return null;
-    const list = runs.flatMap((run) => (run && Array.isArray(run.results) ? run.results : [])
-        .filter((r) => r && r.key === 'database').map((r) => ({ at: timeOf(run.at), ms: r.status === 'down' ? null : number(r.latencyMs) })));
-    return list.some((c, i) => c.at === null || (i > 0 && c.at < list[i - 1].at)) ? null : list;
+// The database answers in the rounds, { at, ms, wake }, ms null when the check failed. null when the rounds cannot be
+// used: no list, or times that run backwards, because the PC's clock was set back and they cannot be put in order then.
+function answersOf(runs, everySeconds) {
+    const times = Array.isArray(runs) ? runs.map((run) => timeOf(run && run.at)) : [null];
+    if (times.some((time, i) => time === null || (i > 0 && time < times[i - 1]))) return null;
+    return markRounds(runs, everySeconds).flatMap((run) => run.results.filter((r) => r && r.key === 'database')
+        .map((r) => ({ at: run.at, ms: r.status === 'down' ? null : number(r.latencyMs), wake: run.wake })));
 }
 
 // When the slow answers began, as close as the health rounds show it, and the time the record checks have to cover.
@@ -129,9 +131,10 @@ function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs
     };
 }
 
-// A check without a lead is 'clear' only when nothing is left that could be the reason for 'unknown'. asked.reason is
-// such a reason whenever the last normal check is not known.
+// A check without a lead is 'clear' only when nothing is left that could be the reason for 'unknown'
 const outcomeOf = (key, lead, reason, facts) => ({ key, outcome: lead ? 'lead' : reason ? 'unknown' : 'clear', reason: lead ? null : reason, ...facts });
+// such a reason for every check: without the last normal one nothing shows how far back to look
+const noStart = (asked) => (number(asked.firstSlow) === null || number(asked.lastNormal) === null ? asked.reason || 'not-recorded' : null);
 const slowUntil = (asked) => (asked.over === null ? asked.to : asked.over);
 // whether rows of that time may already be deleted. keptFrom: the oldest time still kept, and none given counts as deleted
 const gone = (keptFrom, from) => timeOf(keptFrom) === null || timeOf(keptFrom) > from;
@@ -139,13 +142,17 @@ const MAX_ROWS = 4; // a saved step stays small: the rows nearest to the first s
 const nearest = (list, asked, timeIn) => [...list].sort((a, b) => Math.abs(a[timeIn] - asked.firstSlow) - Math.abs(b[timeIn] - asked.firstSlow))
     .slice(0, MAX_ROWS).sort((a, b) => a[timeIn] - b[timeIn]);
 
-// Where a recorded start lies against the slow answers: 'before' (the last normal check), 'unclear' (between that and
-// the first slow check, so which came first cannot be told), 'after' (the first slow check) or 'after-end' (once a
-// check was not slow any more)
-function orderOf(start, asked) {
+// Where a job lies against the slow answers. end: null when it is still running or not recorded.
+//   'before':    started before the last normal check, and not over by the first slow one
+//   'ended':     over before the first slow check
+//   'unclear':   the times are too close to tell whether it was running when the slow answers began
+//   'after':     started after the first slow check
+//   'after-end': started once a check was not slow any more
+function orderOf(start, end, asked) {
     if (asked.over !== null && start > asked.over) return 'after-end';
     if (start > asked.firstSlow) return 'after';
-    return asked.lastNormal !== null && start <= asked.lastNormal ? 'before' : 'unclear';
+    if (end !== null && end < asked.firstSlow - ROUND_MS) return 'ended';
+    return asked.lastNormal !== null && start <= asked.lastNormal - ROUND_MS && (end === null || end >= asked.firstSlow) ? 'before' : 'unclear';
 }
 
 // one archive run held against the time asked about, or null when it does not touch it
@@ -158,7 +165,7 @@ function archiveRun(row, asked, busy, now) {
     const usable = finished !== null && finished >= start && finished <= now && row.restarted !== true && row.status !== 'interrupted';
     const ended = usable ? (row.restarted === false ? 'known' : 'record') : finished !== null ? 'not-known' : busy && row.live === true ? 'running' : 'not-saved';
     const end = usable ? finished : null;
-    return { start, end, ended, order: !usable && ended !== 'running' ? null : end !== null && end < asked.firstSlow ? 'ended' : orderOf(start, asked) };
+    return { start, end, ended, order: usable || ended === 'running' ? orderOf(start, end, asked) : null };
 }
 
 // 1. Was a visitor data archive running? rows: the archive runs that started up to asked.to and did not end before
@@ -167,15 +174,15 @@ function archiveRun(row, asked, busy, now) {
 //   restarted: whether the server readings show a start of the admin server while it ran, null when they cannot tell
 // Gives runs: [{ start, end, ended, order }] and count. ended: 'running', 'known', 'record' (only its record says so),
 // 'not-known' (the server restarted while it ran) or 'not-saved' (no end yet, and this server is not working on it).
-// order: 'ended' (before the first slow check) or as in orderOf(). An archive reads the database for a while before its
-// start is written, so a start after the slow answers does not rule it out.
+// An archive reads the database for a while before its start is written, so a start after the slow answers does not rule
+// it out.
 function archiveOutcome({ asked, rows, busy, now }) {
     const readable = Array.isArray(rows) && typeof busy === 'boolean';
     const runs = readable && asked.firstSlow !== null ? rows.map((row) => archiveRun(row, asked, busy, timeOf(now))).filter(Boolean) : [];
     // busy without a row: an archive is being prepared, and it already reads the database. A row without an end was read
     // while its archive ended, or its recovery is still to come
     const waiting = readable && ((busy && !rows.some((row) => row && row.live === true)) || runs.some((run) => run.ended === 'not-saved'));
-    const reason = !readable ? 'unreadable' : waiting ? 'too-early' : runs.length ? 'not-recorded' : asked.reason;
+    const reason = !readable ? 'unreadable' : waiting ? 'too-early' : runs.length ? 'not-recorded' : noStart(asked);
     return outcomeOf('archive', runs.some((run) => run.order), reason, { from: asked.from, to: asked.to, runs: nearest(runs, asked, 'start'), count: runs.length });
 }
 
@@ -201,8 +208,10 @@ function exportsOutcome({ asked, rows, keptFrom }) {
         .filter((job) => job.kind);
     // a row written when the work was done can come after the slow answers it belongs to
     const jobs = all.filter((job) => job.at !== null && asked.firstSlow !== null && job.at >= asked.exportsFrom && job.at <= (job.kind === 'delete-done' ? asked.to : to))
-        .map((job) => ({ ...job, order: job.kind === 'delete-done' ? null : orderOf(job.at, asked) }));
-    const reason = !Array.isArray(rows) || all.some((job) => job.at === null) ? 'unreadable' : asked.reason || (gone(keptFrom, asked.exportsFrom) ? 'too-old' : null);
+        .map((job) => ({ ...job, order: job.kind === 'delete-done' ? null : orderOf(job.at, null, asked) }));
+    // a row that names no action may be an export
+    const unreadable = !Array.isArray(rows) || rows.some((row) => !row || !row.action || typeof row.action !== 'string') || all.some((job) => job.at === null);
+    const reason = unreadable ? 'unreadable' : noStart(asked) || (gone(keptFrom, asked.exportsFrom) ? 'too-old' : null);
     return outcomeOf('exports', jobs.length > 0, reason,
         { from: asked.exportsFrom, to, jobs: nearest(jobs, asked, 'at'), count: jobs.length, mayRun: jobs.some((job) => job.kind !== 'delete-done') });
 }
@@ -228,7 +237,7 @@ function serversOutcome({ asked, diagnosis, openedAt, keptFrom, now }) {
     // only its sentences name the blocked server, so all but "the kiosk server alone" counts as the admin server
     const lines = JSON.stringify(causeOf('blocked').for || '');
     return outcomeOf('servers', seen.length > 0,
-        early ? 'too-early' : unreadable ? 'unreadable' : asked.reason || (whole ? null : gone(keptFrom, asked.from) ? 'too-old' : 'not-recorded'),
+        early ? 'too-early' : unreadable ? 'unreadable' : noStart(asked) || (whole ? null : gone(keptFrom, asked.from) ? 'too-old' : 'not-recorded'),
         {
             from, to, seen, notKnown, retryAt: early ? retryAt : null,
             adminBlocked: seen.includes('blocked') && (lines.includes('The admin server') || !lines.includes('The kiosk server'))
@@ -250,7 +259,7 @@ function pcOutcome({ asked, rows, lines, stepSeconds, keptFrom }) {
     const over = ['cpu', 'memory'].filter((part) => highest[part] !== null && highest[part] >= amber[part]);
     const times = [asked.from, ...samples.filter((s) => s.cpu !== null && s.memory !== null).map((s) => s.at), to];
     const whole = times.length > 2 && times.every((t, i) => i === 0 || within(t - times[i - 1], 3000 * number(stepSeconds)));
-    return outcomeOf('pc', over.length > 0, !readable ? 'unreadable' : asked.reason || (whole ? null : gone(keptFrom, asked.from) ? 'too-old' : 'not-recorded'),
+    return outcomeOf('pc', over.length > 0, !readable ? 'unreadable' : noStart(asked) || (whole ? null : gone(keptFrom, asked.from) ? 'too-old' : 'not-recorded'),
         { from: asked.from, to, over, highest, lines: amber, samples: samples.length });
 }
 
@@ -348,8 +357,6 @@ function nextStep(state, { closed, busy }) {
     };
 }
 
-const ROUND_MS = 15 * 1000; // a round is dated when its last check is done, some seconds after it timed the database
-
 // What may be said about an archive that was a lead, once it has ended. runs: the health rounds. readings: every reading
 // of this opening, the newest last. Both count as checks of the database, held against the newest alarm line.
 // Gives { code, at }, at being the time of the check that shows it, or null when there is nothing to say: no archive as
@@ -360,7 +367,7 @@ const ROUND_MS = 15 * 1000; // a round is dated when its last check is done, som
 //   'not-known':       the checks do not show whether the slow answers stopped with it
 //   'end-not-known':   the end itself is not known for sure
 //   'order-not-known': the PC's clock was changed or the server restarted between the readings
-function archiveThen({ asked, archive, runs, readings, maxAgeMs, clockJumpMs }) {
+function archiveThen({ asked, archive, runs, unread, readings, everySeconds, maxAgeMs, clockJumpMs }) {
     const newest = readings[readings.length - 1];
     const band = bandOf(newest);
     // one that started once the slow answers were over says nothing about them
@@ -370,22 +377,22 @@ function archiveThen({ asked, archive, runs, readings, maxAgeMs, clockJumpMs }) 
     if (readings.slice(1).some((reading, i) => compare(readings[i], reading, clockJumpMs).clock !== 'ok')) return { code: 'order-not-known', at: null };
     const { start, end } = found.reduce((last, run) => (run.end > last.end ? run : last));
     if (newest.at <= end + ROUND_MS) return null;
-    if (band === 'slow') return { code: 'still-slow', at: newest.at };
-    const rounds = answersOf(runs);
-    if (!rounds || asked.firstSlow === null) return { code: 'not-known', at: null };
-    const slow = (c) => c.ms !== null && c.ms >= newest.line;
-    const under = (c) => c.ms !== null && c.ms < newest.line;
-    const checks = [...rounds, ...readings.map((r) => ({ at: r.at, ms: r.failed ? null : r.ms }))]
-        .filter((c) => c.at >= asked.firstSlow && c.at <= newest.at).sort((a, b) => a.at - b.at);
-    // the alarm line can lie above 500 ms, so the first slow answers may still have been under it
-    const first = checks.find(slow);
-    const since = first ? checks.filter((c) => c.at >= first.at) : [];
-    const lastSlow = since.filter((c) => slow(c) && c.at <= end).pop();
-    const early = lastSlow && since.find((c) => under(c) && c.at > lastSlow.at && c.at >= start && c.at <= end);
-    if (early) return { code: 'against', at: early.at };
-    const [upTo, after] = [since.filter((c) => c.at <= end + ROUND_MS), since.filter((c) => c.at > end + ROUND_MS)];
-    const late = after.find(slow);
+    // an answer from just after a wake up can be slow for that reason alone, so it counts as neither
+    const slow = (c) => c.ms !== null && !c.wake && c.ms >= newest.line;
+    const under = (c) => c.ms !== null && !c.wake && c.ms < newest.line;
+    const rounds = answersOf(runs, everySeconds);
+    const checks = [...(rounds || []), ...readings.map((r) => ({ at: r.at, ms: r.failed ? null : r.ms, wake: r.rounds !== 'ok' }))]
+        .filter((c) => c.at <= newest.at).sort((a, b) => a.at - b.at);
+    const after = checks.filter((c) => c.at > end + ROUND_MS);
+    const late = after.filter(slow).pop();
     if (late) return { code: 'still-slow', at: late.at };
+    if (!rounds || unread || asked.firstSlow === null || band === 'slow') return { code: 'not-known', at: null };
+    // the alarm line can lie above 500 ms, so the first slow answers may still have been under it
+    const first = checks.find((c) => c.at >= asked.firstSlow && slow(c));
+    const upTo = first ? checks.filter((c) => c.at >= first.at && c.at <= end + ROUND_MS) : [];
+    const lastSlow = upTo.filter(slow).pop();
+    const early = lastSlow && upTo.find((c) => under(c) && c.at > lastSlow.at && c.at >= start + ROUND_MS && c.at <= end);
+    if (early) return { code: 'against', at: early.at };
     const fits = upTo.length > 0 && upTo.every(slow) && under(after[0]) && within(end - upTo[upTo.length - 1].at, maxAgeMs) && within(after[0].at - end, maxAgeMs);
     return fits ? { code: 'fits', at: after[0].at } : { code: 'not-known', at: null };
 }
@@ -411,9 +418,11 @@ function waitsSince({ servers, lines, since, clock, now }) {
     if (kept.includes(null)) return say('not-known');
     if (kept.some((list) => !list.length)) return say(end - step <= 2 * EVERY_MS + SLACK_MS ? 'not-yet' : 'not-known');
     const spans = kept.map((list) => [began(list[0]), timeOf(list[list.length - 1].at)]);
-    // an empty count means no waits only when the reading watched every pool
-    const counted = (l) => counts(l).every((n) => Number.isInteger(n) && n >= 0) && Array.isArray(l.watched) && l.watched.length > 0
-        && Object.keys(l.limits || {}).every((pool) => l.watched.includes(pool));
+    // an empty count means no waits only when the reading names its pools and watched every one of them
+    const counted = (l) => {
+        const pools = Object.keys(l.limits || {});
+        return counts(l).every((n) => Number.isInteger(n) && n >= 0) && Array.isArray(l.watched) && pools.length > 0 && pools.every((pool) => l.watched.includes(pool));
+    };
     const whole = kept.every((list, i) => {
         const cover = coverOf(list, spans[i][0], spans[i][1]);
         return list.every(counted) && !cover.missing.length && !cover.restarts.length && within(spans[i][0] - step, EVERY_MS + SLACK_MS) && within(end - spans[i][1], EVERY_MS + SLACK_MS);
