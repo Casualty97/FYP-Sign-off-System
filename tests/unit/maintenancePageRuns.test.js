@@ -15,6 +15,8 @@ const SCRIPTS = ['uiKit', 'incidents', 'maintenanceDependencies', 'maintenanceVe
     'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'maintenanceSubmissions']
     .map((name) => (name === 'maintenanceDependencies' ? path.join(ROOT, 'backend', 'features', 'maintenance', 'dependencies.js') : path.join(ROOT, 'frontend', 'admin', 'js', name + '.js')))
     .map((file) => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: path.basename(file) }));
+// showPage() of navigation.js
+const SHOW_PAGE = new vm.Script(/\nfunction showPage\([\s\S]*?\n\}/.exec(fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', 'navigation.js'), 'utf8').split('\r\n').join('\n'))[0], { filename: 'navigation.js' });
 const QUICK = { timeout: 20000 };
 const AT = Date.parse('2026-12-23T02:00:00.000Z');
 const OVERVIEW = '/maintenance/overview', LOCAL = '/maintenance/local', HEALTH = '/health?all=1', STATUS = '/maintenance/status', CHECK = '/check-now', LIST = '/aiops/incidents';
@@ -69,7 +71,8 @@ function browser() {
         location: { hash: '', pathname: '/admin' }, history: { replaceState() {}, pushState() {} }, navigator: { userAgent: 'x' },
         setTimeout: timer(false), setInterval: timer(true), clearTimeout: (x) => p.timers.delete(x), clearInterval: (x) => p.timers.delete(x), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
         matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ position: 'static', getPropertyValue: () => '' }), addEventListener() {}, removeEventListener() {}, innerHeight: 900, innerWidth: 1400,
-        escapeHtml: (s) => String(s), showNotification: (text) => p.notes.push(text), showPage() {},
+        escapeHtml: (s) => String(s), showNotification: (text) => p.notes.push(text),
+        ADMIN_ONLY_PAGES: [], event: undefined, stopAssetPolling() {}, rememberAdminPage() {},
         fetch: (url, options) => {
             const ask = { url, options: options || {}, from: p.mono, done: false };
             p.asked.push(ask);
@@ -86,8 +89,9 @@ function browser() {
     p.run = (code) => vm.runInContext(code, ctx);
     p.asks = (part) => p.asked.filter((ask) => ask.url.includes(part));
     p.last = (part) => p.asks(part).slice(-1)[0];
-    // showPage() of navigation.js: the page is marked as open first and loads after that
-    p.open = async () => { p.id('maintenance-page').classList.add('active'); p.run('loadMaintenance(); startMaintenancePolling(); loadIncidentsPage(); startIncidentsPolling()'); await p.flush(); };
+    // the real way into the page, which marks it as open and then loads it
+    SHOW_PAGE.runInContext(ctx);
+    p.open = async () => { p.run("showPage('maintenance')"); await p.flush(); };
     p.leave = () => p.id('maintenance-page').classList.remove('active');
     // both clocks move on, and every timer that is due by then runs, in the order they are due
     p.pass = async (ms) => {
