@@ -288,6 +288,26 @@ test('a save made from the built in settings is refused when the file opens agai
     assert.equal(parameters.readParametersConfig().feedbackMessages.consentPrompt, 'Our prompt');
 });
 
+test('a read in the middle of a save gives the saved settings, not the built in ones', async (t) => {
+    // the pledge topics have a reader of their own in the pledgeboard
+    for (const store of STORES.filter((s) => s.name !== 'pledge-topics.json')) {
+        clear();
+        await quiet(() => store.save('Ours'));
+        fs.renameSync(at(store.name), at(`${store.name}.4711.tmp`)); // the moment before the new file gets its name
+        const real = fs.existsSync;
+        let looks = 0;
+        const look = t.mock.method(fs, 'existsSync', (file) => {
+            if (String(file) === at(store.name) && ++looks === 3) fs.renameSync(at(`${store.name}.4711.tmp`), at(store.name));
+            return real(file);
+        });
+        const { lines, result } = await logOf(store.read);
+        look.mock.restore();
+        assert.equal(result, 'Ours', store.name);
+        assert.equal(looks, 3, store.name);
+        assert.deepEqual(lines, []);
+    }
+});
+
 test('a file that is held for a moment only is read in full', async (t) => {
     clear();
     await quiet(() => PARAMS.save('Ours'));
@@ -577,6 +597,22 @@ test('a save the disk refuses is told in a plain sentence, without the folder or
     const { status, body } = await quiet(() => send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', gmail: { user: 'u', pass: 'made-up' } }));
     assert.deepEqual([status, body.error], [500, 'emailConfig.json could not be written (ENOSPC), so nothing was saved and the old settings are still there.']);
     assert.equal(MAIL.read(), 'ours@example.com');
+});
+
+test('a save an admin waits for goes on trying after a background write would have given up', async (t) => {
+    clear();
+    await quiet(() => PARAMS.save('Ours'));
+    const real = fs.renameSync;
+    let from = null;
+    t.mock.method(fs, 'renameSync', (tmp, file) => {
+        from ??= performance.now();
+        if (performance.now() - from < 500) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        real(tmp, file);
+    });
+    assert.throws(() => writeJsonAtomic(at('background.json'), {}), { code: 'EPERM' });
+    from = null;
+    assert.equal(await quiet(() => PARAMS.save('New')), true);
+    assert.equal(PARAMS.read(), 'New');
 });
 
 test('a refused save does not block the save after it', async (t) => {
