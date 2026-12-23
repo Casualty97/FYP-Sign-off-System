@@ -237,7 +237,7 @@ test('without proof no step tells staff to start or restart a MySQL service befo
     }
     // where no service can be the kiosk's, the Services window is not opened at all
     for (const mysql of [ELSEWHERE, { kind: 'none' }]) assert.doesNotMatch(steps('down', mysql).join('\n'), /\*\*Services\*\*|\*\*Start\*\*/, mysql.kind);
-    const HOST = "The kiosk's settings point to a database at 192.168.1.9, which is not an address or the name of this PC right now.";
+    const HOST = "The kiosk's settings point to a database at 192.168.1.9, which does not match an address or the name of this PC right now.";
     assert.equal(steps('down', ELSEWHERE)[0], HOST);
     assert.ok(steps('slow', ELSEWHERE)[0].startsWith(HOST + ' Ask IT '));
     assert.doesNotMatch(steps('slow', ELSEWHERE).join('\n'), /Task Manager|mysqld/, 'this PC cannot show it');
@@ -268,7 +268,7 @@ test('the System Health hint follows the same rule', () => {
     assert.equal(mysqlService.hint({ kind: 'unknown' }), "The kiosk's MySQL service is not confirmed yet. It is usually RP Xperience Centre Kiosk database (RPXKioskMySQL) on an installed kiosk, MySQL84 on a development PC. Check with IT before you start or restart one");
     assert.equal(mysqlService.hint(found(MYSQL84)), 'MySQL services on this PC: MySQL84. It is not confirmed that the kiosk uses it. Check with IT before you start or restart one');
     assert.match(mysqlService.hint(found(MYSQL84, KIOSK)), /MySQL84, RP Xperience Centre Kiosk database \(RPXKioskMySQL\)\. It is not confirmed that the kiosk uses one of them/);
-    assert.equal(mysqlService.hint(ELSEWHERE), "The kiosk's settings point to a database at 192.168.1.9, which is not an address or the name of this PC right now. Check with IT that this is the right address, and that MySQL is running there");
+    assert.equal(mysqlService.hint(ELSEWHERE), "The kiosk's settings point to a database at 192.168.1.9, which does not match an address or the name of this PC right now. Check with IT that this is the right address, and that MySQL is running there");
     assert.match(mysqlService.hint({ kind: 'none' }), /^No MySQL service was found on this PC\. Ask IT/);
 });
 

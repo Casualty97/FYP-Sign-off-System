@@ -65,7 +65,7 @@ test('the answer is checked: three causes at most, a known step, texts cut to si
     assert.equal(advisor.parseAdvice(JSON.stringify({ action: 'none' })), null, 'no summary and no cause is no advice');
 });
 
-test('the model is told never to have a program closed, and its own words are drawn above a fixed warning', () => {
+test('the model is told never to have a program closed, and a fixed sentence is there for under its own words', () => {
     const prompt = advisor.buildPrompt({ detector: 'spike', kind: 'high', subject: 'cpu' }).system;
     assert.match(prompt, /Never tell anyone to close, end or stop a program or a service/);
     assert.doesNotMatch(prompt, /Close programs/i);

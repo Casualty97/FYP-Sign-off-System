@@ -131,7 +131,7 @@ function current(db = target()) {
 const nameOf = ({ name, display }, mark = '') => `${mark}${display}${mark}${display === name ? '' : ` (${name})`}`;
 const namesOf = (services, mark = '') => services.map((s) => nameOf(s, mark)).join(', ');
 const usual = (mark = '') => `${nameOf(INSTALLED, mark)} on an installed kiosk, ${nameOf(DEVELOPMENT, mark)} on a development PC`;
-const elsewhere = (host) => `The kiosk's settings point to a database at ${host}, which is not an address or the name of this PC right now`;
+const elsewhere = (host) => `The kiosk's settings point to a database at ${host}, which does not match an address or the name of this PC right now`;
 
 // the System Health card's hint when the database does not answer (plain text, no bold)
 function hint(answer = current()) {

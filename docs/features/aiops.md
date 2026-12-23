@@ -197,7 +197,7 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   because that is what the Services window lists, with the service name behind it. Without proof the services found are
   named as not confirmed and staff check with IT before they start or restart one. MySQL that runs without a service (an
   install without administrator rights) is never proven: staff read that the services found are not confirmed, or
-  that no MySQL service was found. When `DB_HOST` is not an address or the name of this PC, the steps name that host and
+  that no MySQL service was found. When `DB_HOST` does not match an address or the name of this PC, the steps name that host and
   no service.
   Before the first answer, or off Windows, the text gives the usual names: `RP Xperience Centre Kiosk database`
   (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the admin server runs the lookup, in
