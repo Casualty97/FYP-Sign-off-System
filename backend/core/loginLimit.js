@@ -32,9 +32,8 @@ const nameKey = (username, address) => `name:${cleanName(username)}|${address ||
 const addressKey = (address) => `address:${address || ''}`;
 const limitsOf = (username, address) => [[nameKey(username, address), MAX_PER_NAME], [addressKey(address), MAX_PER_ADDRESS]];
 
-// { blocked, retryAfterMs, byAddress }: asked before the password is looked at. byAddress: the limit of the address is the
-// one that lasts longer, so others at that address may have typed the wrong passwords
-const check = (username, address, now = Date.now()) => lockOf(limitsOf(username, address), now);
+// { blocked, retryAfterMs, byAddress }. byAddress: the limit of the address is the one that lasts longer, so others at
+// that address may have typed the wrong passwords
 function lockOf(limits, now) {
     const [name, address] = limits.map(([key]) => tries.get(key)?.lockedUntil || 0);
     const until = Math.max(name, address, now);
@@ -42,7 +41,8 @@ function lockOf(limits, now) {
 }
 
 // a wrong password. True when this one started a lock
-function fail(username, address, now = Date.now()) {
+function fail(username, address) {
+    const now = Date.now();
     let locked = false;
     for (const [key, max] of limitsOf(username, address)) {
         const entry = tries.get(key) || { fails: [], lockedUntil: 0 };
@@ -126,7 +126,8 @@ function signIn(username, address, look) {
 }
 
 // Refuses a try whose username or address is locked, looks at one that has a place, else false: it has to wait
-function start(turn, now = Date.now()) {
+function start(turn) {
+    const now = Date.now();
     const lock = lockOf(turn.limits, now);
     if (lock.blocked) turn.refuse(lock);
     else if (hasPlace(turn.limits, now)) turn.look();
@@ -177,5 +178,5 @@ function reset() {
 }
 const sizes = () => ({ tries: tries.size, running: running.size, lines: lines.size });
 
-module.exports = { signIn, check, fail, success, message, reset, sizes, forgetName, LATE_TEXT, MAX_NAME_LENGTH, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
+module.exports = { signIn, message, reset, sizes, forgetName, LATE_TEXT, MAX_NAME_LENGTH, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
 // <Jun Kai end>

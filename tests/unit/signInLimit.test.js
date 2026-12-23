@@ -104,6 +104,11 @@ const many = (count, one) => Promise.all(Array.from({ length: count }, (_, i) =>
 const tally = (answers) => answers.reduce((all, a) => ({ ...all, [a.status]: (all[a.status] || 0) + 1 }), {});
 
 const ADMIN = { id: 1, username: 'staff', role: 'system_admin' };
+const WRONG = new Error('Invalid username or password'), AWAY = Object.assign(new Error('the database is away'), { code: 'ECONNREFUSED' });
+// one wrong password, without the route
+const wrongOne = (name, address) => loginLimit.signIn(name, address, (answer) => answer(WRONG, null));
+// would the next try be refused? Asked with a try that counts nothing, because the database did not answer it
+const isLocked = async (name, address) => !!(await loginLimit.signIn(name, address, (answer) => answer(AWAY, null))).blocked;
 
 // ---------------------------------------------------------------- tries sent together
 test('300 wrong passwords sent together for one username: only 5 are looked at', async () => {
@@ -139,7 +144,7 @@ test('20 right sign-ins at once from one address all work: 20 usernames, or one 
     fresh();
     for (const name of ['a', 'b', 'c']) assert.equal((await signIn(name, 'typo')).status, 401);
     assert.deepEqual(tally(await many(40, (i) => signIn(`staff${i}`, `pw-staff${i}`))), { 200: 40 }, '40 usernames after three typing mistakes');
-    assert.equal(loginLimit.check('anyone', '10.0.0.9').blocked, false, 'and nothing is locked after them');
+    assert.equal(await isLocked('anyone', '10.0.0.9'), false, 'and nothing is locked after them');
 });
 
 test('a right sign-in goes through while someone else at that address tries wrong ones on another username', async () => {
@@ -196,12 +201,14 @@ test('a connection that broke gives an error without a code: not a wrong passwor
     fresh();
     const broken = Object.assign(new Error('the connection is closed'), { fatal: true });
     for (let i = 0; i < 6; i++) assert.equal((await loginLimit.signIn('staff', '10.0.0.9', (answer) => answer(broken, null))).err, broken, `try ${i + 1}`);
-    assert.deepEqual(loginLimit.check('staff', '10.0.0.9').blocked, false);
+    assert.equal(await isLocked('staff', '10.0.0.9'), false);
 });
 
-test('wrong passwords older than 15 minutes take no place away', async () => {
+test('wrong passwords older than 15 minutes take no place away', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23, 4, 0) });
     fresh();
-    for (let i = 0; i < 4; i++) loginLimit.fail('staff', '10.0.0.9', Date.now() - loginLimit.WINDOW_MS - 1000 + i);
+    for (let i = 0; i < 4; i++) await wrongOne('staff', '10.0.0.9');
+    t.mock.timers.tick(loginLimit.WINDOW_MS);
     const answers = [];
     const five = Promise.all(Array.from({ length: 5 }, () => loginLimit.signIn('staff', '10.0.0.9', (answer) => answers.push(answer))));
     assert.equal(answers.length, 5, 'five places again');
@@ -224,9 +231,9 @@ test('an answer that cannot be written counts the try once, and a right one not 
         throwing = 1;
         await signIn('staff', `typo${i}`);
     }
-    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, false, 'four wrong ones are four, not eight');
+    assert.equal(await isLocked('staff', '10.0.0.9'), false, 'four wrong ones are four, not eight');
     assert.equal((await signIn('staff', 'typo5')).status, 401);
-    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, true, 'and the fifth locks');
+    assert.equal(await isLocked('staff', '10.0.0.9'), true, 'and the fifth locks');
     fresh();
     for (let i = 0; i < 8; i++) {
         throwing = 1;
@@ -308,7 +315,7 @@ test('an answer that comes too late signs nobody in, but a wrong password still 
     assert.deepEqual(await slow, Array(5).fill({ late: true }));
     for (const answer of answers.slice(0, 4)) answer(new Error('Invalid username or password'), null);
     answers[4](null, { id: 1, username: 'staff' });
-    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, false);
+    assert.equal(await isLocked('staff', '10.0.0.9'), false);
     const next = loginLimit.signIn('staff', '10.0.0.9', look);
     answers[5](new Error('Invalid username or password'), null);
     assert.equal((await next).locked, true, 'the four late wrong ones count, and the late right one did not clear them');
@@ -354,7 +361,7 @@ test('a check that throws gives its place back, and one that answers twice count
     for (let i = 0; i < 30; i++) await assert.rejects(loginLimit.signIn('staff', '10.0.0.9', () => { throw new Error('broken'); }), /broken/);
     const wrong = new Error('Invalid username or password');
     for (let i = 0; i < 4; i++) await loginLimit.signIn('staff', '10.0.0.9', (answer) => { answer(wrong, null); answer(wrong, null); answer(null, {}); });
-    assert.equal(loginLimit.check('staff', '10.0.0.9').blocked, false, 'four tries, each answered three times');
+    assert.equal(await isLocked('staff', '10.0.0.9'), false, 'four tries, each answered three times');
     await turns(3);
     assert.deepEqual(loginLimit.sizes(), { tries: 2, running: 0, lines: 0 });
     assert.equal((await loginLimit.signIn('staff', '10.0.0.9', (answer) => answer(wrong, null))).locked, true, 'the fifth locks');
@@ -456,22 +463,21 @@ test('the answer says "from this network" when the wrong passwords of others at 
 });
 
 // ---------------------------------------------------------------- the size of the counters
-test('the counters stay small: long usernames are cut, and the oldest entries go when there are too many', () => {
+test('the counters stay small: long usernames are cut, and the oldest entries go when there are too many', async () => {
     fresh();
     const long = 'x'.repeat(1000 * 1000);
-    for (let i = 0; i < 5; i++) loginLimit.fail(`${long}${i}`, '10.0.0.9');
+    for (let i = 0; i < 5; i++) await wrongOne(`${long}${i}`, '10.0.0.9');
     assert.equal(loginLimit.sizes().tries, 2, 'one entry for the long names, one for the address');
-    assert.equal(loginLimit.check(long, '10.0.0.9').blocked, true);
+    assert.equal(await isLocked(long, '10.0.0.9'), true);
 
     loginLimit.reset();
-    for (let i = 0; i < 5; i++) loginLimit.fail('early', '10.0.0.1');
-    for (let i = 0; i < 5; i++) loginLimit.fail('staff', '10.0.0.2');
+    for (let i = 0; i < 5; i++) await wrongOne('early', '10.0.0.1');
     for (let i = 0; i < loginLimit.MAX_KEYS; i++) {
-        loginLimit.fail('nobody', `10.1.${Math.floor(i / 250)}.${i % 250}`);
-        if (i % 1000 === 0) loginLimit.fail('staff', '10.0.0.2'); // still being tried
+        await wrongOne('nobody', `10.1.${Math.floor(i / 250)}.${i % 250}`);
+        if (i % 1000 === 0) await wrongOne('staff', '10.0.0.2'); // five in all, so it is still being tried
     }
     assert.equal(loginLimit.sizes().tries, loginLimit.MAX_KEYS);
-    assert.equal(loginLimit.check('early', '10.0.0.1').blocked, false, 'the oldest one was dropped');
-    assert.equal(loginLimit.check('staff', '10.0.0.2').blocked, true, 'one that is still being tried stays');
+    assert.equal(await isLocked('early', '10.0.0.1'), false, 'the oldest one was dropped');
+    assert.equal(await isLocked('staff', '10.0.0.2'), true, 'one that is still being tried stays');
 });
 // <Jun Kai end>
