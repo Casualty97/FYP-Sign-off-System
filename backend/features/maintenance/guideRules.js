@@ -7,8 +7,7 @@
 // A time may be given in ms, as a Date or as a date string. The unit tests are in tests/unit/guideRules.test.js.
 // <Jun Kai start>
 const { K, LATENCY_FLOOR_MS, markRounds } = require('../aiops/detectors');
-const { timeOf } = require('../aiops/episodes');
-const { auditKind } = require('./evidence');
+const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const { BEFORE_MS } = require('./incidentFile');
 const { AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, coverOf } = require('./serverDiagnosis');
 
@@ -136,7 +135,7 @@ const outcomeOf = (key, lead, reason, facts) => ({ key, outcome: lead ? 'lead' :
 const slowUntil = (asked) => (asked.over === null ? asked.to : asked.over);
 // whether rows of that time may already be deleted. keptFrom: the oldest time still kept, and none given counts as deleted
 const gone = (keptFrom, from) => timeOf(keptFrom) === null || timeOf(keptFrom) > from;
-const MAX_ROWS = 5; // a saved step stays small: the rows nearest to the first slow check, beside how many there were
+const MAX_ROWS = 4; // a saved step stays small: the rows nearest to the first slow check, beside how many there were
 const nearest = (list, asked, timeIn) => [...list].sort((a, b) => Math.abs(a[timeIn] - asked.firstSlow) - Math.abs(b[timeIn] - asked.firstSlow))
     .slice(0, MAX_ROWS).sort((a, b) => a[timeIn] - b[timeIn]);
 
@@ -178,29 +177,29 @@ function archiveOutcome({ asked, rows, busy, now }) {
     return outcomeOf('archive', runs.some((run) => run.order), reason, { from: asked.from, to: asked.to, runs: nearest(runs, asked, 'start'), count: runs.length });
 }
 
-const DOWNLOADS = ['DOWNLOAD_EXCEL', 'DOWNLOAD_ARCHIVE_EXCEL', 'DOWNLOAD_PHOTOS'];
-const STARTS = ['export-started', 'download-asked', 'cleanup-started'];
-// What an audit row stands for, because each action is written at another moment: 'export-started', 'download-asked'
-// (before the password is checked), 'cleanup-started', 'delete-done' (after the delete) or 'job' (one added later).
-// null for everything else, the archive actions included, because the first check covers those
+// What an audit row stands for, because each action is written at another moment: a download before the password is
+// checked, a clean up at its start and a delete at its end. Archive actions are left out, the first check covers them.
+const JOBS = {
+    DOWNLOAD_EXCEL: 'download-asked', DOWNLOAD_ARCHIVE_EXCEL: 'download-asked', DOWNLOAD_PHOTOS: 'download-asked',
+    RETENTION_CLEANUP_RUN: 'cleanup-started', DELETE_ARCHIVE_BY_DATE: 'delete-done'
+};
+// A data export writes its row at the start. Its unlock, refused and failed rows are no export. null for all other rows
 function kindOf(action) {
-    if (typeof action !== 'string' || action.startsWith('VISITOR_ARCHIVE_')) return null;
+    if (typeof action !== 'string') return null;
     if (/^DATA_EXPORT_(?!UNLOCK)\w+$/.test(action) && !/_(DENIED|FAILED)$/.test(action)) return 'export-started';
-    if (DOWNLOADS.includes(action)) return 'download-asked';
-    if (auditKind(action) !== 'job') return null;
-    return action === 'RETENTION_CLEANUP_RUN' ? 'cleanup-started' : action === 'DELETE_ARCHIVE_BY_DATE' ? 'delete-done' : 'job';
+    return Object.hasOwn(JOBS, action) ? JOBS[action] : null;
 }
 
 // 2. Did an export or a clean up start near it? rows: the audit rows from asked.exportsFrom to asked.to, { at, action }.
-// Gives jobs: [{ at, action, kind, order }], never who did it, and count. order is null when the row is not written at
-// the start. mayRun: one of them has no recorded end.
+// Gives jobs: [{ at, action, kind, order }], never who did it, and count. order is null for a delete, whose start is not
+// recorded. mayRun: one of them has no recorded end.
 function exportsOutcome({ asked, rows, keptFrom }) {
     const to = slowUntil(asked);
     const all = (Array.isArray(rows) ? rows : []).map((row) => ({ at: timeOf(row && row.at), action: row && row.action, kind: kindOf(row && row.action) }))
         .filter((job) => job.kind);
     // a row written when the work was done can come after the slow answers it belongs to
-    const jobs = all.filter((job) => job.at !== null && asked.firstSlow !== null && job.at >= asked.exportsFrom && job.at <= (STARTS.includes(job.kind) ? to : asked.to))
-        .map((job) => ({ ...job, order: STARTS.includes(job.kind) ? orderOf(job.at, asked) : null }));
+    const jobs = all.filter((job) => job.at !== null && asked.firstSlow !== null && job.at >= asked.exportsFrom && job.at <= (job.kind === 'delete-done' ? asked.to : to))
+        .map((job) => ({ ...job, order: job.kind === 'delete-done' ? null : orderOf(job.at, asked) }));
     const reason = !Array.isArray(rows) || all.some((job) => job.at === null) ? 'unreadable' : asked.reason || (gone(keptFrom, asked.exportsFrom) ? 'too-old' : null);
     return outcomeOf('exports', jobs.length > 0, reason,
         { from: asked.exportsFrom, to, jobs: nearest(jobs, asked, 'at'), count: jobs.length, mayRun: jobs.some((job) => job.kind !== 'delete-done') });
@@ -271,6 +270,7 @@ const RULES_VERSION = 1;
 const CHECKS = ['archive', 'exports', 'servers', 'pc', 'backup', 'disk', 'restart'];
 const RECORDS = CHECKS.slice(0, 4);
 const DID = ['start', 'retry', 'answer', 'recheck'];
+const OUTCOMES = ['lead', 'clear', 'unknown', 'done', 'not-done'];
 const RETRY = ['unreadable', 'too-early'];
 const stillRuns = (check) => Boolean(check) && Array.isArray(check.runs) && check.runs.some((run) => run && run.ended === 'running');
 
@@ -290,18 +290,18 @@ function stateOf(events, opening) {
     for (const event of saved.sort((a, b) => Number(a.id) - Number(b.id))) {
         const d = event.detail || {};
         const own = timeOf(d.opening);
+        const whole = d.v === RULES_VERSION && DID.includes(d.did) && Array.isArray(d.checks) && d.checks.every((c) => c && CHECKS.includes(c.key) && OUTCOMES.includes(c.outcome));
         if (own !== null && own !== timeOf(opening)) state.others[own] = (state.others[own] || 0) + 1;
-        else if (own === null || d.v !== RULES_VERSION || !DID.includes(d.did)) state.unread += 1;
+        else if (own === null || !whole) state.unread += 1;
         else {
-            const checks = (Array.isArray(d.checks) ? d.checks : []).filter((check) => check && CHECKS.includes(check.key));
-            for (const check of checks) {
+            for (const check of d.checks) {
                 const had = state.checks[check.key];
                 // an archive that was seen running stays a lead when a later try could not be read
                 if (mayAsk(had) && !(had && had.outcome === 'lead' && RETRY.includes(check.reason))) state.checks[check.key] = check;
             }
             if (d.reading) state.readings.push(d.reading);
             if (d.asked && (!state.asked || state.asked.lastNormal === null)) state.asked = d.asked;
-            state.steps.push({ at: timeOf(event.at), did: d.did, checks, reading: d.reading || null, result: d.result || null, archive: d.archive || null, waits: d.waits || null });
+            state.steps.push({ at: timeOf(event.at), did: d.did, checks: d.checks, reading: d.reading || null, result: d.result || null, archive: d.archive || null, waits: d.waits || null });
         }
     }
     return state;
@@ -413,8 +413,79 @@ function waitsSince({ servers, lines, since, clock, now }) {
     return whole ? say('none-since', Math.max(spans[0][0], spans[1][0]), Math.min(spans[0][1], spans[1][1])) : say('not-known');
 }
 
+// The newest opening of the incident, { start, end, endEvent }. A step is saved with this start and found again by it.
+// start is null when the row is open but its events end with a closing: the event of the reopening was not saved then,
+// and the steps from before it would pass for new ones.
+function openingOf(incident, events) {
+    const last = actualEpisodes(events, incident.resolved_at).pop();
+    if (!last) return { start: timeOf(incident.opened_at), end: timeOf(incident.resolved_at), endEvent: null };
+    return incident.status !== 'resolved' && last.end !== null ? { start: null, end: null, endEvent: null } : last;
+}
+
+// what no record of the app shows, so it is named as not known however the checks ended
+const BLIND_SPOTS = ['mysql-backup', 'disk-use', 'query-locks', 'connections-used', 'archive-previews', 'timed-clean-ups'];
+
+// how the newest opening closed. A quiet alarm and a switched off one say nothing about the database
+function closingOf(incident, endEvent) {
+    if (['open', 'acknowledged'].includes(incident.status)) return 'open';
+    const how = (endEvent && endEvent.detail) || {};
+    if (how.auto === true) return !how.reason ? 'quiet' : how.reason === 'detector-off' ? 'detector-off' : 'not-known';
+    return how.by ? 'person' : 'not-known';
+}
+
+// The summary of the newest opening, made from the saved steps each time and never stored. incident and events: as the
+// store gives them. busy: isBusy() at this moment. null when the events could not be read.
+//   worst, usual, slowInRow: from the evidence. slowInRow counts the slow checks up to the worst answer, not all of them
+//   confirmed:  only what was measured: the causes seen in the servers, and the archives with a sure start and end
+//   leads, clear, notKnown: the checks by outcome. A lead is never a proof, also when its cause is under confirmed
+//   blindSpots: always the same list
+//   archive, waits: the newest of archiveThen() and waitsSince(), which can speak against a lead
+//   steps, others, unread, asked, last (the newest reading): from stateOf()
+function summaryOf({ incident, events, busy }) {
+    if (!incident || !Array.isArray(events)) return null;
+    const { start, end, endEvent } = openingOf(incident, events);
+    const state = stateOf(events, start);
+    const closed = incident.status === 'resolved';
+    const { leftOut } = nextStep(state, { closed, busy });
+    const evidence = incident.evidence && incident.evidence.metric === 'database_latency' ? incident.evidence : {};
+    const { archive, servers } = state.checks;
+    // the restart of MySQL is no check, so it is only among the steps
+    const checks = CHECKS.filter((key) => key !== 'restart' && !leftOut.some((step) => step.key === key))
+        .map((key) => state.checks[key] || { key, outcome: 'unknown', reason: 'not-asked' });
+    const newest = (part) => state.steps.map((step) => step[part]).filter(Boolean).pop() || null;
+    return {
+        used: state.steps.length > 0, opening: start, closedAt: closed ? end : null, closing: closingOf(incident, endEvent),
+        worst: number(evidence.value), usual: number(evidence.baseline), slowInRow: number(evidence.runs), asked: state.asked,
+        confirmed: {
+            seen: (servers && servers.seen) || [],
+            archives: ((archive && archive.runs) || []).filter((run) => run.ended === 'known').map((run) => ({ start: run.start, end: run.end }))
+        },
+        leads: checks.filter((c) => c.outcome === 'lead'), clear: checks.filter((c) => c.outcome === 'clear'),
+        notKnown: checks.filter((c) => !['lead', 'clear'].includes(c.outcome)), blindSpots: BLIND_SPOTS, leftOut,
+        archive: newest('archive'), waits: newest('waits'), last: newest('reading'), steps: state.steps, others: state.others, unread: state.unread
+    };
+}
+
+// Every code above that needs words on the page, by the place it stands in. 'ok' (rounds, clock) needs none.
+const CODES = {
+    check: CHECKS, did: DID,
+    outcome: OUTCOMES,
+    reason: ['unreadable', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
+    ended: ['running', 'known', 'record', 'not-known'], order: ['before', 'unclear', 'after', 'after-end', 'ended'],
+    kind: ['export-started', 'download-asked', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
+    backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
+    band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],
+    result: ['better', 'same', 'worse', 'unknown'],
+    pair: ['no-reading', 'restarted', 'out-of-order', 'no-line', 'woke-up', 'rounds-stopped', 'before-not-sure'],
+    next: ['start', 'database-panel', 'wait-archive', 'recheck', 'backup', 'disk', 'restart'],
+    leftOut: ['under-line', 'closed', 'archive-running', 'archive-not-known', 'servers-not-checked', 'admin-blocked', 'not-seen-slow'],
+    archive: ['still-slow', 'against', 'fits', 'not-known', 'end-not-known', 'order-not-known'],
+    waits: ['none-since', 'still', 'not-yet', 'not-known'],
+    closing: ['open', 'quiet', 'detector-off', 'person', 'not-known'], blindSpots: BLIND_SPOTS
+};
+
 module.exports = {
     alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
-    mayAsk, stateOf, nextStep, archiveThen, waitsSince, RULES_VERSION, CHECKS, RECORDS
+    mayAsk, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, RULES_VERSION, CHECKS, RECORDS, CODES
 };
 // <Jun Kai end>

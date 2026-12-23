@@ -7,9 +7,43 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const rules = require('../../backend/features/maintenance/guideRules');
+const guideRules = require('../../backend/features/maintenance/guideRules');
 const { diagnose } = require('../../backend/features/maintenance/serverDiagnosis');
 const { detectServices, LATENCY_FLOOR_MS } = require('../../backend/features/aiops/detectors');
+
+// The rules, watched: every code they return in this file is kept by the list of CODES it belongs to, for the last test.
+const returned = {};
+const saw = (list, ...codes) => codes.filter((code) => code && code !== 'ok').forEach((code) => (returned[list] = returned[list] || new Set()).add(code));
+const sawCheck = (check) => {
+    saw('check', check.key);
+    saw('outcome', check.outcome);
+    saw('reason', check.reason);
+    for (const part of [...(check.runs || []), ...(check.jobs || [])]) { saw('ended', part.ended); saw('order', part.order); saw('kind', part.kind); }
+    saw('cause', ...(check.seen || []), ...(check.notKnown || []));
+    saw('over', ...(check.over || []));
+    if (check.answer) saw(check.key, check.answer);
+};
+const WATCH = {
+    readingOf: (out) => saw('rounds', out.rounds),
+    bandOf: (out) => saw('band', out),
+    compare: (out) => { saw('result', out.result); saw('pair', out.reason); saw('band', out.before, out.after); saw('clock', out.clock); },
+    timeAsked: (out) => saw('reason', out.reason),
+    archiveOutcome: sawCheck, exportsOutcome: sawCheck, serversOutcome: sawCheck, pcOutcome: sawCheck, answerOutcome: sawCheck,
+    nextStep: (out) => { saw('next', out.next); saw('leftOut', ...out.leftOut.map((step) => step.reason)); saw('check', ...out.leftOut.map((step) => step.key)); },
+    archiveThen: (out) => saw('archive', out.code),
+    waitsSince: (out) => saw('waits', out.code),
+    summaryOf: (out) => {
+        saw('closing', out.closing);
+        saw('blindSpots', ...out.blindSpots);
+        saw('did', ...out.steps.map((step) => step.did));
+        [...out.leads, ...out.clear, ...out.notKnown].forEach(sawCheck);
+    }
+};
+const rules = Object.fromEntries(Object.entries(guideRules).map(([name, rule]) => [name, !WATCH[name] ? rule : (...args) => {
+    const out = rule(...args);
+    if (out) WATCH[name](out);
+    return out;
+}]));
 
 const MIN = 60 * 1000;
 const T0 = Date.parse('2026-12-17T06:00:00.000Z'); // 2:00 pm in Singapore, so at(14) is 2:14 pm
@@ -336,8 +370,15 @@ test('each audit row stands for the moment it is written at', () => {
         'VISITOR_ARCHIVE_AUTO', 'VISITOR_ARCHIVE_EXPIRE', 'LOGIN', 'DOWNLOAD_LOST_FOUND_CSV', 'HEALTH_SETTINGS_UPDATE', '', null, undefined, 7]) assert.equal(kind(action), 'clear', String(action));
 });
 
+const sourceOf = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'features', ...file), 'utf8');
+test('every job that the incident file knows has a kind here, or is an archive action that the first check covers', () => {
+    const jobs = [...sourceOf('maintenance', 'evidence.js').match(/const JOBS = new Set\(\[([^\]]+)/)[1].matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
+    assert.ok(jobs.length >= 5, `found ${jobs.length}`);
+    for (const name of jobs) assert.equal(exported([row(at(12), name)]).outcome, name.startsWith('VISITOR_ARCHIVE_') ? 'clear' : 'lead', name);
+});
+
 test('every data export that the app writes down is seen as one', () => {
-    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'features', 'archive', 'exportRoutes.js'), 'utf8');
+    const source = sourceOf('archive', 'exportRoutes.js');
     const names = [...new Set([...source.matchAll(/'(DATA_EXPORT_[A-Z_]+)'/g)].map((m) => m[1]))].filter((name) => !name.includes('UNLOCK'));
     assert.ok(names.includes('DATA_EXPORT_FEEDBACK_FULL') && names.length >= 8, `found ${names.length}`);
     for (const name of names) assert.equal(exported([row(at(12), name)]).jobs[0].kind, 'export-started', name);
@@ -362,10 +403,10 @@ test('no export is recorded only when the audit rows were read and are still kep
     assert.deepEqual(short(exported([row(at(12), 'DATA_EXPORT_AUDIT_LOG')], { asked: askedOf({ runs: null, since: null }) })), ['unknown', 'unreadable'], 'no time to ask about');
 });
 
-test('only the five rows nearest to the first slow check are kept, with how many there were', () => {
+test('only the four rows nearest to the first slow check are kept, with how many there were', () => {
     const many = Array.from({ length: 40 }, (_, i) => row(at(-20 + i), 'DOWNLOAD_EXCEL'));
     const out = exported(many);
-    assert.deepEqual([out.count, out.jobs.map((job) => job.at)], [40, [at(12), at(13), at(14), at(15), at(16)]]);
+    assert.deepEqual([out.count, out.jobs.map((job) => job.at)], [40, [at(12), at(13), at(14), at(15)]]);
 });
 
 // the readings from inside both servers around the opening: one line every 30 s, 10 minutes before it to 3 minutes after
@@ -494,7 +535,7 @@ test('names, email addresses and file names in the records reach no result', () 
 let lastId = 100;
 const guideEvent = (min, did, more = {}) => ({ id: ++lastId, type: 'guide', at: iso(at(min)), detail: JSON.parse(JSON.stringify({ v: 1, opening: iso(OPENED), did, checks: [], ...more })) });
 const CLEAR = { archive: archive([]), exports: exported([]), servers: servers({}), pc: pc(EACH_MINUTE) };
-const pressed = (more = {}) => Object.values({ ...CLEAR, ...more });
+const pressed = (more = {}) => Object.values({ ...CLEAR, ...more }).filter(Boolean);
 const started = (ms = 1240, more = {}) => guideEvent(31, 'start', { asked: ASKED, checks: pressed(more), reading: reading(31, ms) });
 const answered = (min, key, answer) => guideEvent(min, 'answer', { checks: [rules.answerOutcome(key, answer)] });
 const rechecked = (min, ms, more = {}) => guideEvent(min, 'recheck', { reading: reading(min, ms), ...more });
@@ -614,8 +655,10 @@ test('steps of another opening, of newer rules and damaged ones are counted and 
     ];
     const state = rules.stateOf(events, OPENED);
     assert.deepEqual([state.steps, state.checks, state.others, state.unread], [[], {}, { [at(-600)]: 3 }, 5]);
-    const damaged = rules.stateOf([guideEvent(31, 'start', { checks: 'none' }), guideEvent(32, 'retry', { checks: [null, { key: 'fix', outcome: 'lead' }] })], OPENED);
-    assert.deepEqual([damaged.steps.length, damaged.checks], [2, {}]);
+    // one damaged check makes the whole step unreadable
+    const checks = ['none', null, [null], [CLEAR.archive, { key: 'fix', outcome: 'lead' }], [CLEAR.archive, { key: 'pc', outcome: 'fine' }], [CLEAR.archive, { key: 'pc' }]];
+    const damaged = rules.stateOf(checks.map((list) => guideEvent(31, 'start', { checks: list })), OPENED);
+    assert.deepEqual([damaged.steps, damaged.checks, damaged.unread], [[], {}, checks.length]);
 });
 
 // an archive that ran from 2:11 pm to 2:43 pm, slow rounds until 2:39 pm, and readings of the guide at 2:31 pm and 2:46 pm
@@ -739,5 +782,107 @@ test('missing, damaged or uncounted readings never read as no waits', () => {
     const twice = recent(4120).flatMap((l) => (l.at === iso(at(35)) ? [l, { ...l, queued: { main: 3 } }] : [l]));
     assert.equal(waits({ admin: twice }).code, 'not-known', 'saved twice with different figures');
     for (const more of [{ clock: 'changed' }, { clock: 'unknown' }, { clock: undefined }, { since: null }, { now: null }]) assert.equal(waits({}, more).code, 'not-known', JSON.stringify(more));
+});
+
+// the incident row and its timeline as the store gives them
+const INCIDENT = {
+    id: 42, status: 'open', title: 'Database slow: 1310 ms, usually 11 ms', evidence: EVIDENCE, opened_at: iso(OPENED), last_seen_at: iso(at(31)),
+    acknowledged_by: null, resolved_at: null, resolved_by: null, resolve_note: null
+};
+const CLOSED = { status: 'resolved', resolved_at: iso(at(56)), resolved_by: 'auto' };
+const timeline = (time, type, detail = {}) => ({ id: ++lastId, type, at: iso(time), detail });
+const summary = (events, row = {}, busy = false) => rules.summaryOf({ incident: { ...INCIDENT, ...row }, events, busy });
+const keys = (checks) => checks.map((check) => check.key);
+const POOL = servers({ kiosk: lines(4200, (i) => (i === 15 ? { queued: { main: 3 } } : {})) });
+
+test('the summary keeps what was measured, the leads and what is not known apart', () => {
+    const out = summary([
+        timeline(OPENED, 'opened'),
+        started(1240, { archive: archive([run(at(11), null)]), exports: exported([row(at(12), 'DATA_EXPORT_PHOTOS_ALL')]), servers: POOL, pc: pc(null) }),
+        guideEvent(33, 'retry', { checks: [pc([])] }),
+        rechecked(46, 14, { checks: [archive([run(at(11), at(43))], { now: at(46) })], result: resultOf(reading(31, 1240), reading(46, 14)), archive: after(), waits: waits() }),
+        timeline(at(56), 'resolved', { auto: true })
+    ], CLOSED);
+    assert.deepEqual([out.used, out.opening, out.closedAt, out.closing, out.worst, out.usual, out.slowInRow, out.asked.firstSlow], [true, OPENED, at(56), 'quiet', 1310, 11, 3, at(14)]);
+    assert.deepEqual(out.confirmed, { seen: ['pool'], archives: [{ start: at(11), end: at(43) }] });
+    assert.deepEqual([keys(out.leads), out.clear], [['archive', 'exports', 'servers'], []]);
+    assert.deepEqual(out.notKnown.map((check) => [check.key, check.reason]), [['pc', 'not-recorded'], ['backup', 'not-asked']]);
+    assert.deepEqual(left(out), [['disk', 'under-line'], ['restart', 'under-line']]);
+    assert.deepEqual([out.archive.code, out.waits.code, out.last.ms, out.last.usual, out.last.line], ['fits', 'none-since', 14, 11, 500]);
+    assert.deepEqual(out.steps.map((step) => [step.at, step.did, step.result && step.result.result]), [[at(31), 'start', null], [at(33), 'retry', null], [at(46), 'recheck', 'better']]);
+});
+
+test('what staff said, an export and an archive without a sure end are never confirmed', () => {
+    const out = summary([
+        timeline(OPENED, 'opened'), started(1240, { archive: archive([run(at(11), at(24), { restarted: null })]), exports: exported([row(at(12), 'DATA_EXPORT_PHOTOS_ALL')]) }),
+        answered(33, 'backup', 'yes'), answered(35, 'disk', 'mysql'), answered(50, 'restart', 'done')
+    ]);
+    assert.deepEqual(out.confirmed, { seen: [], archives: [] });
+    assert.deepEqual([keys(out.leads), keys(out.clear), out.notKnown, out.leftOut], [['archive', 'exports', 'backup', 'disk'], ['servers', 'pc'], [], []]);
+    assert.deepEqual(out.steps.slice(1).map((step) => step.checks[0].answer), ['yes', 'mysql', 'done'], 'every press with its choice');
+});
+
+test('with nothing found, what the app keeps no record of is still named, archive previews among it', () => {
+    const out = summary([timeline(OPENED, 'opened'), started(), answered(33, 'backup', 'no'), answered(35, 'disk', 'nothing')]);
+    assert.deepEqual([keys(out.clear), out.leads, out.notKnown], [['archive', 'exports', 'servers', 'pc', 'backup', 'disk'], [], []]);
+    assert.deepEqual(out.blindSpots, ['mysql-backup', 'disk-use', 'query-locks', 'connections-used', 'archive-previews', 'timed-clean-ups']);
+});
+
+test('how it closed: quiet, switched off, by a person, or not known', () => {
+    const how = (detail, row = CLOSED) => summary([timeline(OPENED, 'opened'), started(), ...(detail === undefined ? [] : [timeline(at(56), 'resolved', detail)])], row);
+    assert.equal(how({ auto: true }).closing, 'quiet');
+    assert.equal(how({ auto: true, reason: 'detector-off' }).closing, 'detector-off');
+    assert.deepEqual([how({ by: 'Tan Wei Ming', note: null }).closing, how({ by: 'Tan Wei Ming', reason: 'false-alarm' }).closing], ['person', 'person']);
+    for (const detail of [{ auto: true, reason: 'database-back' }, {}, null, undefined]) assert.deepEqual([how(detail).closing, how(detail).closedAt], ['not-known', at(56)], JSON.stringify(detail));
+    assert.deepEqual([how(undefined, {}).closing, how(undefined, { status: 'acknowledged' }).closing, how(undefined, {}).closedAt], ['open', 'open', null]);
+    assert.equal(how(undefined, { status: undefined }).closing, 'not-known');
+});
+
+test('steps from before the incident opened again are only counted, under their own opening', () => {
+    const first = [timeline(OPENED, 'opened'), started(), answered(33, 'backup', 'yes'), timeline(at(56), 'resolved', { auto: true })];
+    const facts = (out) => [out.used, out.opening, out.closing, out.closedAt, out.leads, out.others];
+    assert.deepEqual(facts(summary([...first, timeline(at(70), 'reopened')])), [false, at(70), 'open', null, [], { [OPENED]: 2 }]);
+    // the row says open, but the event of the reopening could not be saved: which opening this is, is not known
+    assert.deepEqual(facts(summary(first)), [false, null, 'open', null, [], { [OPENED]: 2 }]);
+    // the row was read just before the incident opened again
+    assert.deepEqual(facts(summary([...first, timeline(at(70), 'reopened')], CLOSED)), [false, at(70), 'not-known', null, [], { [OPENED]: 2 }]);
+    assert.deepEqual(facts(summary(first, CLOSED)).slice(0, 4), [true, OPENED, 'quiet', at(56)]);
+});
+
+test('no summary without the events, and nothing made up when nobody worked through the checks', () => {
+    for (const events of [null, undefined, 'none']) assert.equal(summary(events), null);
+    assert.equal(rules.summaryOf({ incident: null, events: [], busy: false }), null);
+    const out = summary([]);
+    assert.deepEqual([out.used, out.opening, out.last, out.asked, out.notKnown.map((check) => check.reason)], [false, OPENED, null, null, Array(6).fill('not-asked')]);
+    const newer = summary([timeline(OPENED, 'opened'), guideEvent(31, 'start', { v: 2, checks: pressed() })]);
+    assert.deepEqual([newer.used, newer.unread, newer.clear], [false, 1, []], 'saved by newer rules');
+    const memory = summary([], { evidence: { ...EVIDENCE, metric: 'memory' } });
+    assert.deepEqual([memory.worst, memory.usual, memory.slowInRow], [null, null, null]);
+});
+
+test('who pressed, closed or wrote something never reaches the summary', () => {
+    const person = { by: 'Tan Wei Ming', note: 'ask weiming@example.com' };
+    const out = JSON.stringify(summary([
+        timeline(OPENED, 'opened', person), guideEvent(31, 'start', { asked: ASKED, checks: pressed(), reading: reading(31, 1240), ...person }), timeline(at(33), 'acknowledged', person),
+        timeline(at(56), 'resolved', person)
+    ], { ...CLOSED, resolved_by: person.by, acknowledged_by: person.by, resolve_note: person.note }));
+    assert.ok(out.includes('"closing":"person"') && out.includes('"used":true'));
+    for (const text of ['Wei Ming', 'example.com']) assert.ok(!out.includes(text), text);
+});
+
+test('the largest step fits into the 2 KB that one saved step may have', () => {
+    const size = (event) => Buffer.byteLength(JSON.stringify(event.detail));
+    const archives = Array.from({ length: 9 }, (_, i) => run(at(9 + i), at(21 + i), { restarted: null }));
+    const jobs = Array.from({ length: 9 }, (_, i) => row(at(9 + i), 'DATA_EXPORT_PHOTOS_BY_CHECKLIST_AND_DATE'));
+    const all = servers({ admin: lines(4120, (i) => (i === 15 ? { queued: { main: 3 }, loopMaxMs: 1800 } : {})), kiosk: lines(4200, (i) => (i === 12 ? { lost: true } : {})) });
+    const first = size(started(12345.6, { archive: archive(archives), exports: exported(jobs), servers: all, pc: pc(EACH_MINUTE.map((s) => ({ ...s, cpu: 91.25, memory: 88.75 }))) }));
+    const again = size(rechecked(46, 12345.6, { checks: [archive(archives)], result: resultOf(reading(31, 1240), reading(46, 14, { rounds: 'stopped' })), archive: { code: 'order-not-known', at: at(46) }, waits: waits() }));
+    assert.ok(first > 1000 && first < 2048 && again < 2048, `${first} and ${again} bytes`);
+});
+
+// Runs last, because it looks at what every test before it got back.
+test('CODES holds every code that a rule returns, and no code that none returns', () => {
+    const sorted = (lists) => Object.fromEntries(Object.entries(lists).map(([list, codes]) => [list, [...codes].sort()]).sort());
+    assert.deepEqual(sorted(returned), sorted(rules.CODES));
 });
 // <Jun Kai end>
