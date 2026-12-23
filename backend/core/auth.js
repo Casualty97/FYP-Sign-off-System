@@ -522,4 +522,5 @@ module.exports.emailLookupWithKey = emailLookupWithKey;
 module.exports.emailLookup = emailLookup;
 module.exports.keyFingerprint = keyFingerprint;
 module.exports.usesDevelopmentKey = usesDevelopmentKey;
+module.exports.isBcryptHash = isBcryptHash;
 // <Jun Kai end>
