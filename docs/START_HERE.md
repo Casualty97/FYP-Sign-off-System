@@ -260,8 +260,7 @@ props). Test on a real phone or tablet over Wi-Fi, not only in the laptop browse
 detection behave differently.
 
 Wei Jie (Role 2): `frontend/tree`, `frontend/3dTree`, `frontend/pulse`, `backend/features/tree`, `backend/features/pulse`,
-and the tree tab of the admin page (`frontend/admin/js/tree.js`). Start with `docs/features/tree.md`;
-the 3D page currently never draws a leaf (one commented-out line), which is the first row in your list.
+and the tree tab of the admin page (`frontend/admin/js/tree.js`). Start with `docs/features/tree.md`.
 
 Ryan (Role 4): `backend/features/assets/` and the Assets section of the admin page. `docs/features/assets.md` explains
 that the Bluetooth module is not wired to anything yet, so your work starts from a clean slate.
