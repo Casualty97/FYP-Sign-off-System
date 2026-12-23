@@ -30,6 +30,7 @@ One JSON file with the consent and pledge wording, validation rules, feature fla
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
+- Fixed 23 Dec 2026: the uploads for the feedback background, the leaf, the VIP leaf and the tree background store the picture with the ending of its checked type (.png, .jpg or .webp). Before, they kept the ending of the file's own name, so a web page sent as a picture was served from the kiosk's own address. The fields "Feedback background CSS" and "Digital tree background path" take at most 2000 characters: a whole picture pasted there as text would make every later save larger than the 1 MB that the server reads.
 - getNumberValue turns an empty box into 0, and blank text fields are saved as "" (store.js 217; parameters.js 529): the form should keep the previous value or the default instead.
 - Settings files are written non-atomically and a corrupt parametersConfig.json is silently replaced by the defaults on the next save (store.js 248-271; same pattern in email/configStore.js, templateStore.js, assets/store.js, analysis/cacheStore.js).
 

@@ -45,7 +45,6 @@
 //    router.post('/send-email'        - Send email endpoint (manual) (DONE BY PRETI)
 //    router.post('/feedback/:id/retry-email' - Retry sending email for feedback entry (DONE BY PRETI)
 //    router.post('/test-email'        - Test email endpoint (DONE BY PRETI)
-//    router.get('/email-status'       - Check email service status (DONE BY PRETI)
 //
 // 6. DATABASE OPERATIONS
 //    function isValidEmail()          - Validate email format (DONE BY PRETI)
@@ -60,7 +59,6 @@
 //    router.get('/form-ui'            - Get form UI settings (DONE BY NADH)
 //
 // 9. UTILITY ENDPOINTS
-//    router.get('/test-db'            - Test database connection endpoint (DONE BY PRETI)
 //    router.get('/'                   - Root endpoint for feedback routes (DONE BY PRETI)
 //    router.get('/countdown-timer'    - Get countdown timer setting for photo capture (DONE BY BERNISSA)
 
@@ -506,7 +504,6 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
             message: 'Photo saved successfully',
             filename: filename,
             photoId: filename,
-            filepath: filepath,
             device: device
         });
     } catch (error) {
@@ -596,7 +593,6 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
             message: 'Processed photo saved successfully',
             filename: filename,
             processedPhotoId: filename,
-            filepath: filepath,
             device: device,
             theme: theme
         });
@@ -608,6 +604,11 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
 
 // ==================== 4. FEEDBACK SUBMISSION ROUTES ====================
 // Save a Lost & Found report without interrupting feedback progress - changes made by nick
+// <Jun Kai start>
+// an error of the disk or of the database has a code, or the mark "fatal", and names folders of the server or the address
+// of the database. It is only printed here; the other errors were written for the visitor
+const forVisitor = (err, plain) => (err.code || err.fatal ? plain : err.message);
+// <Jun Kai end>
 router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
     const body = req.body || {};
     const report = body.report || body;
@@ -621,7 +622,7 @@ router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
         itemPhoto = await saveLostFoundItemPhoto(report); // Store optional item photo before creating report (DONE BY NICK)
     } catch (photoError) {
         console.error('Error saving Lost & Found item photo:', photoError);
-        return res.status(400).json({ success: false, error: photoError.message });
+        return res.status(400).json({ success: false, error: forVisitor(photoError, 'The photo of the item could not be saved. Please try again, or send the report without it.') }); // <Jun Kai/>
     }
 
     lostFoundStore.createLostFoundReport({
@@ -637,7 +638,7 @@ router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
     }, (err, result) => {
         if (err) {
             console.error('Error saving Lost & Found report:', err);
-            return res.status(400).json({ success: false, error: err.message });
+            return res.status(400).json({ success: false, error: forVisitor(err, 'The report could not be saved. Please try again, or tell a staff member.') }); // <Jun Kai/>
         }
 
         if (typeof emailService.sendLostFoundAlertEmail === 'function') { // Staff notification for new Lost & Found report (DONE BY NICK)
@@ -842,7 +843,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         res.status(500).json({ 
             success: false, 
             message: 'Feedback could not be submitted. Please try again.',
-            error: error.message
+            error: 'The feedback could not be saved.' // <Jun Kai/> the error itself is only printed above
         });
     }
 });
@@ -1021,25 +1022,6 @@ router.post('/test-email', auth.requireAuth, async (req, res) => {
             success: false,
             error: 'Failed to test email service',
             details: error.message
-        });
-    }
-});
-
-// Check email service status
-router.get('/email-status', async (req, res) => {
-    try {
-        const status = await emailService.checkEmailService();
-        
-        res.json({
-            success: status.available,
-            data: status
-        });
-        
-    } catch (error) {
-        console.error('Error checking email status:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Failed to check email service status'
         });
     }
 });
@@ -1478,6 +1460,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
 
 
 // ==================== 6. OVERLAY MANAGEMENT ROUTES ====================
+const OVERLAYS_FAILED = 'The overlays could not be loaded. Please try again.'; // <Jun Kai/> the error of the database is only printed
 // Get all overlays for theme selection in feedback form
 router.get('/overlays', (req, res) => {
     console.debug('🎨 Fetching overlay data for feedback form...');
@@ -1495,7 +1478,7 @@ router.get('/overlays', (req, res) => {
             console.error('❌ Error checking overlays table:', err);
             return res.status(500).json({ 
                 success: false,
-                error: 'Database error: ' + err.message 
+                error: OVERLAYS_FAILED // <Jun Kai/>
             });
         }
         
@@ -1527,7 +1510,7 @@ router.get('/overlays', (req, res) => {
                 console.error('❌ Error fetching overlays:', err);
                 return res.status(500).json({ 
                     success: false,
-                    error: 'Database error: ' + err.message 
+                    error: OVERLAYS_FAILED // <Jun Kai/>
                 });
             }
             
@@ -1568,19 +1551,6 @@ router.get('/form-ui', (req, res) => {
 });
 
 // ==================== 8. UTILITY ENDPOINTS ====================
-
-// Test database connection endpoint
-router.get('/test-db', (req, res) => {
-        db.get("SELECT TABLE_NAME AS name FROM information_schema.tables WHERE table_schema = DATABASE() LIMIT 1", (err, row) => {
-        if (err) {
-            return res.status(500).json({ error: 'Database error: ' + err.message });
-        }
-        res.json({ 
-            message: 'Database is working!',
-            tables: row ? 'Tables exist' : 'No tables found'
-        });
-    });
-});
 
 // Live visitor count for the feedback start screen (DONE BY NICK)
 router.get('/visitor-count', async (req, res) => {
@@ -1623,8 +1593,7 @@ router.get('/', (req, res) => {
             getArchive: 'GET /api/feedback/archive',
             updateArchiveStatus: 'POST /api/feedback/archive/update-status',
             archiveStats: 'GET /api/feedback/archive/stats',
-            visitorCount: 'GET /api/feedback/visitor-count',
-            emailStatus: 'GET /api/feedback/email-status'
+            visitorCount: 'GET /api/feedback/visitor-count'
         }
     });
 });
@@ -1659,11 +1628,6 @@ router.get('/countdown-timer', (req, res) => {
             countdown_seconds: safeSeconds
         });
     });
-});
-
-// Serve the languages.json file
-router.get('/languages/languages.json', (req, res) => {
-    res.sendFile(path.join(paths.ROOT, 'languages.json'));
 });
 
 // <Jun Kai start>
