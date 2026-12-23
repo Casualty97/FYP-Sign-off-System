@@ -113,26 +113,33 @@ function runLine(run, at) {
     return `${ran}, but no clear result of the start is recorded, so it is not known whether it helped.`;
 }
 
+// the checks after this run found the kiosk server answering, but not its wall page
+const wallFailed = (run) => !!run && run.check === 'failed' && run.answered === true;
+
 // The incident closed because its alarm stayed quiet. The app sees that the alarm stopped, but never why it stopped: a
-// start from Operating Hours or by hand on the PC is not on the incident. The closing is told as following the last run only
-// when the check after it passed and the incident closed as soon as a run that worked lets it: the next health check
-// sees the kiosk server, then the alarm stays quiet for clearAfterMinutes (plus two checks and a minute for the start).
+// start from Operating Hours or by hand on the PC is not on the incident. "The app cannot say that the fix ended the
+// fault" is left out only when the check after the last run passed, the alarm stopped within one health check of it, and
+// the incident closed as soon as it could: quietMs after the alarm was last on (clearAfterMinutes, two checks and a
+// minute). When it closed later than that, nothing looked at the alarm in between, for example in closed hours.
 function quietLines(row, closedAt, run, mine, clock, conf) {
     const everyMs = secondsOr(conf.intervalSeconds, 60);
-    const usualMs = secondsOr(conf.healthEverySeconds, 300) + secondsOr(conf.clearAfterMinutes * 60, 600) + 2 * everyMs + MINUTE;
+    const healthMs = secondsOr(conf.healthEverySeconds, 300);
+    const quietMs = secondsOr(conf.clearAfterMinutes * 60, 600) + 2 * everyMs + MINUTE;
     const seenAt = ms(row.last_seen_at);
-    const quiet = seenAt <= ms(closedAt)
-        ? `The alarm was last on at ${clock(row.last_seen_at)}. It stayed quiet after that, so the incident closed by itself`
+    const gone = ms(closedAt) - seenAt;
+    const looked = gone > quietMs ? 'After that the app did not look at this alarm for a while (for example closed hours, or the PC was off). When it looked again the alarm was off' : 'It stayed quiet after that';
+    const quiet = gone >= 0
+        ? `The alarm was last on at ${clock(row.last_seen_at)}. ${looked}, so the incident closed by itself`
         : 'The alarm stayed quiet, so the incident closed by itself';
-    const unknown = 'The app does not know whether somebody did something on the PC.';
+    const unknown = `The app does not know whether somebody did something on the PC. ${wallFailed(run) ? 'The alarm only asks whether the kiosk server answers, so please look at the wall screen.' : 'Please check that the kiosk works.'}`;
     if (!mine.length) return `${quiet}. Its timeline is empty, so the app cannot say what was done about it.`;
     if (!run) return `${quiet}. No fix was run from this incident${mine[0].type === 'reopened' ? ' since it came back' : ''}. ${unknown}`;
     const after = ms(closedAt) - ms(run.at);
     const span = spanText(run.at, closedAt);
-    if (run.check === 'passed' && !run.nothing && after >= 0 && after <= usualMs && seenAt >= ms(run.at) - 2 * everyMs) {
-        return `After that the alarm went quiet, and the incident closed by itself ${span} after the fix ran.`;
-    }
-    return `${quiet}${span ? `, ${span} after the fix ran` : ''}. The app cannot say that the fix ended the fault. ${unknown}`;
+    const story = `${quiet}${span ? `, ${span} after the fix ran` : ''}.`;
+    const seenAfter = seenAt - ms(run.at);
+    const worked = run.check === 'passed' && !run.nothing && after >= 0 && after <= healthMs + quietMs && seenAfter >= -2 * everyMs && seenAfter < healthMs;
+    return worked ? story : `${story} The app cannot say that the fix ended the fault. ${unknown}`;
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
@@ -163,12 +170,14 @@ function endingOf(row, events, episodeAt, conf = {}) {
         lines.push(`At ${clock(closedAt)} ${by || 'an admin'} marked it as a false alarm, so the incident closed.${falseAlarm || !mark.verdict ? '' : ' That mark was changed later.'}`);
     } else if (detail.reason === 'detector-off') {
         fixed = false;
-        lines.push('Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.');
+        lines.push('Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.');
     } else if (by) {
         const text = detail.note || (closing ? null : row.resolve_note);
         lines.push(`At ${clock(closedAt)} ${by} marked it as fixed.${text ? ` Their note: "${text}"` : ''}`);
     } else if (closing || row.resolved_by === 'auto') {
-        lines.push(quietLines(row, closedAt, runs[runs.length - 1] || null, mine, clock, conf || {}));
+        const last = runs[runs.length - 1] || null;
+        fixed = !falseAlarm && !wallFailed(last);
+        lines.push(quietLines(row, closedAt, last, mine, clock, conf || {}));
     } else {
         fixed = false;
         lines.push('It is not recorded who or what closed the incident.');
