@@ -574,16 +574,25 @@ test('while the history does not explain the list row, the file says that the in
     assert.ok(page.html().includes(ONE));
     assert.equal(page.stories().length, 2);
     assert.equal(page.files().length, 1);
-    // the same for an open incident whose history ends with a closing, and for a history with no list of events
-    for (const [other, events] of [[openRow(), [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]], [openRow(), []], [closedRow(), undefined]]) {
+    // the same for an open incident whose history ends with a closing (whatever else was written after it), for a closing
+    // that is missing next to an opening at the same time, and for a history with no list of events
+    for (const [other, events] of [[openRow(), [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]], [openRow(), [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED), ev(3, 'verdict', ENDED + MIN)]],
+        [closedRow({ resolved_at: iso(T0 - MIN) }), [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED), ev(3, 'reopened', T0 - MIN)]], [openRow(), []], [closedRow(), undefined]]) {
         const lost = filePage(other);
         lost.story = { ...story(other, events || []), events };
         await lost.open();
-        await lost.answer(lost.lastFile(), fileOf(OPENED, { advice: ONE }));
+        await lost.answer(lost.lastFile(), fileOf(Date.parse(lost.story.started), { advice: ONE }));
         assert.deepEqual(lost.note(), [line]);
         await lost.paint();
         assert.equal(lost.stories().length, 2);
     }
+    // a clock set back puts the newest opening before the closing it came after. The history is whole all the same
+    const back = filePage(openRow());
+    back.story = story(openRow(), [ev(1, 'opened', OPENED), ev(3, 'reopened', ENDED - MIN), ev(2, 'resolved', ENDED)]);
+    await back.open();
+    await back.answer(back.lastFile(), fileOf(Date.parse(back.story.started)));
+    assert.deepEqual(back.note(), []);
+    assert.equal(back.stories().length, 1);
 });
 
 test('a new opening is taken from the history even when the clock of this PC is behind the server', async () => {
@@ -647,8 +656,14 @@ test('a saved copy that is still to be made is waited for, and one that will not
     assert.ok(page.html().includes(TWO));
     await page.wait(5 * MIN, 5 * SEC);
     assert.equal(page.files().length, 3, 'the copy is final now');
-    // no copy after ten minutes: the page stops asking
-    assert.equal((await run(() => {}, 60)).files().length, 5, 'one read every 2 minutes for ten minutes');
+    // no copy after ten minutes: the page stops asking, until the incident has another opening to wait for
+    const long = await run(() => {}, 60);
+    assert.equal(long.files().length, 5, 'one read every 2 minutes for ten minutes');
+    const start = long.clock.now - 5 * MIN;
+    long.setRow({ resolved_at: iso(start + MIN) });
+    long.story = story(long.ctx.incidentsList[0], [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED), ev(3, 'reopened', start), ev(4, 'resolved', start + MIN)]);
+    await long.wait(60 * MIN, 5 * SEC, () => fileOf(start, { copies: [] }));
+    assert.equal(long.files().length, 10);
     const removed = (at) => [{ episodeStart: iso(at), at: iso(T0), why: 'age', matched: true }];
     assert.equal((await run((f) => { f.evidence.removed = removed(OPENED); }, 5)).files().length, 1, 'a removed copy is not made again');
     assert.equal((await run((f) => { f.evidence.removed = removed(OPENED - 60 * MIN); }, 5)).files().length, 3, 'the removed copy of another opening says nothing about this one');
@@ -900,6 +915,11 @@ test('a history that could not be read is said as such, and as being read only w
     await link.fail(link.stories()[0]);
     assert.ok(link.html().includes('This incident could not be read.'));
     assert.ok(!link.html().includes('Reading the incident file.'));
+    // its file answered, but whether it is closed is not known, so nothing says that this file can be kept
+    await link.answer(link.lastFile(), fileOf(OPENED));
+    link.close();
+    link.run('miOpenFile(7)');
+    assert.equal(link.files().length, 2);
 });
 
 test('a history that does not say when the newest opening began is never taken as the same opening', async () => {

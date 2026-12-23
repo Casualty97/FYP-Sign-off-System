@@ -1092,12 +1092,13 @@ const miFileCopy = (entry) => {
 
 // A file is read again on every open unless nothing about its opening can change any more: the incident is closed, the
 // file was read for its newest opening after it closed, and the saved copy of that opening is final. A read just sent is
-// not sent twice, but one that has not answered for longer than that does not stop a new one.
+// not sent twice, but one that has not answered for longer than that does not stop a new one. A list row that changed
+// since the read is seen when the file is painted (miFileFollow).
 function miFileKept(key) {
     const entry = mi.files.get(key), inc = miIncident(key);
     if (!entry) return false;
     if (entry.flight) return miSince(entry.sent) < MI_FILE_FRESH_MS;
-    if (entry.failed || entry.retry || !inc || !miDone(inc) || entry.mark !== miRowMark(inc)) return false;
+    if (entry.failed || entry.retry || !inc || !miDone(inc)) return false;
     // a visitor count that could not be read, was made while the incident was open, or did not cover the hour after it yet
     const imp = entry.file.impact, copy = miFileCopy(entry);
     if (!imp || imp.open || (imp.after && imp.after.lookedMs < 3600000)) return false;
