@@ -11,9 +11,8 @@
 //    table that someone locked waits as it did before.
 //  - Nothing within 3 s: the read ends with an error. Until anything comes from the database again, the reads of
 //    pages are not sent at all and end with the same error at once.
-// Everything else goes straight through: other requests, background jobs, writes, transactions, exports that take
-// their rows one by one, and the side pools of db.js. db.js makes the guard, and only server.js switches it on, for the
-// addresses of the admin page.
+// Everything else goes straight through: other requests, background jobs, writes, transactions, and the side pools of
+// db.js. db.js makes the guard, and only server.js switches it on, for what the admin page asks.
 const { AsyncLocalStorage } = require('async_hooks');
 const { NOT_ANSWERING } = require('./dbErrors');
 

@@ -78,7 +78,8 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   at once when MySQL is back. A question that has been open for 10 minutes is replaced in the same way.
 - A count that could not be read is an error, not a 0. This holds for the feedback counts of the Dashboard
   (`/api/admin/dashboard` and `/api/admin/feedback-stats`) and for the number of open incidents in the sidebar
-  (`/api/admin/aiops/status`). So these pages keep the numbers they had, also when MySQL is stopped.
+  (`/api/admin/aiops/status`). So these pages keep the numbers they had when they
+  read again by themselves, also when MySQL is stopped. A press on Refresh shows a sentence instead.
 - The terminal of the admin server gets one line when this starts and one when it ends.
 - `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
   - POST, PUT and DELETE requests, background jobs, and everything the pages of the visitors ask for, also on a tablet
