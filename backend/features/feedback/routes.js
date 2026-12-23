@@ -75,7 +75,7 @@ const emailService = require('../email/service');
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
-const { plainName } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -490,7 +490,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
         const filename = `${safeUserName}_${safeDevice}_${timestamp}.${parsedPhoto.extension}`;
         // <Jun Kai end>
-        const filepath = path.join(uploadsDir, filename);
+        const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
         // Save the file
         fs.writeFileSync(filepath, buffer);
@@ -580,7 +580,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         const safeTheme = String(theme || 'theme').replace(/[^a-zA-Z0-9_-]/g, '_');
         const filename = `${safeUserName}_${safeDevice}_${safeTheme}_processed_${timestamp}.${extension}`;
         // <Jun Kai end>
-        const filepath = path.join(processedDir, filename);
+        const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
         // Save the processed file
         fs.writeFileSync(filepath, buffer);
