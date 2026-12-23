@@ -39,7 +39,7 @@ const dashboardWidgets = (function () {
         hwHour: { url: '/api/admin/hardware/series?range=1h', pick: (d) => d },
         hwSeries: { url: '/api/admin/hardware/series?range=30d', pick: (d) => d },
         incidents: { url: '/api/admin/aiops/incidents?status=open&limit=200', pick: (d) => d.incidents },
-        incidentsFixed: { url: '/api/admin/aiops/incidents?status=resolved&limit=1', pick: (d) => d.incidents },
+        incidentsClosed: { url: '/api/admin/aiops/incidents?status=resolved&limit=1', pick: (d) => d.incidents },
         health: { url: '/api/admin/health/history', pick: (d) => d },
         healthLayout: { url: '/api/admin/health/layout', pick: (d) => d },
         archive: { url: '/api/admin/visitor-archive/overview', pick: (d) => d },
@@ -564,9 +564,10 @@ const dashboardWidgets = (function () {
                 return stat(it.size, head, days === null ? 'the disk is not filling up' : 'until the disk is full', used.length >= 2 ? line(used, 100, false, tips) : '', esc(free));
             }
         },
-        // the open incidents, the worst first, and the last one that was fixed
+        // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one
+        // (a false alarm, a detector that was switched off), so its row says closed and has a plain dot
         incidents: {
-            icon: 'activity', tone: 'graphite', page: 'incidents', needs: (it) => (it.size === 'S' ? ['incidents'] : ['incidents', 'incidentsFixed']),
+            icon: 'activity', tone: 'graphite', page: 'incidents', needs: (it) => (it.size === 'S' ? ['incidents'] : ['incidents', 'incidentsClosed']),
             render: (it, box) => {
                 const state = waiting('incidents');
                 if (state) return instead(state, 'The incidents');
@@ -574,9 +575,9 @@ const dashboardWidgets = (function () {
                 const open = (got('incidents').value || []).filter(Boolean).sort((a, b) => (order[a.severity] ?? 2) - (order[b.severity] ?? 2));
                 const lead = value(open.length) + '<div class="wg-note">' + (open.length ? (open.length === 1 ? 'open incident' : 'open incidents') : 'nothing needs a look') + '</div>';
                 if (it.size === 'S') return lead;
-                const fixed = got('incidentsFixed').status === 'ok' ? (got('incidentsFixed').value || []).filter(Boolean)[0] : null;
+                const closed = got('incidentsClosed').status === 'ok' ? (got('incidentsClosed').value || []).filter(Boolean)[0] : null;
                 const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'acknowledged by ' + i.acknowledged_by : 'opened ' + ago(i.opened_at)), '', '', incidentTag(i)));
-                if (fixed) rows.push(item('green', plainText(fixed.title) || 'Incident', 'Fixed ' + ago(fixed.resolved_at), '', '', incidentTag(fixed)));
+                if (closed) rows.push(item('soft', plainText(closed.title) || 'Incident', (closed.verdict === 'false-alarm' ? 'False alarm, closed ' : 'Closed ') + ago(closed.resolved_at), '', '', incidentTag(closed)));
                 const list = rows.length ? '<div class="wg-list">' + rows.slice(0, rowsThatFit(box, 49, -2)).join('') + '</div>' : say('No incidents yet.');
                 return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + list + '</div></div>';
             }

@@ -34,7 +34,7 @@ test('an admin action reads as plain words, and a fix that ran by itself names n
     ];
     assert.deepEqual(changesOf(audit, [], FROM, TO).map((r) => r.text), [
         'A test incident was sent by systemadmin',
-        'A fix ran by itself on an incident',
+        'An automatic fix was due on an incident',
         'Save theme by an admin'
     ]);
 });
