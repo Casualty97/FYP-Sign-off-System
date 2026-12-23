@@ -322,21 +322,25 @@ test('the test outbox: emails go into the file and never to the mail server, eve
     }
 });
 
-test('the database outage: down from the saved address list while the database is down, once; back once', async () => {
+test('the database outage: down from the saved address list while the database is down, once; back once, 10 minutes after the end', async () => {
     const s = setup({ emails: ['a@example.com'] });
     await primed(s); // writes the address file
     s.world.dbDown = true;
     const outage = { since: s.world.t, lastFailedAt: s.world.t, failures: 2, afterGrace: 1 };
-    assert.equal(await s.mail.outageDown(outage), true);
-    assert.equal(await s.mail.outageDown(outage), false);
+    await s.mail.outageDown(outage);
+    await s.mail.outageDown(outage);
     assert.deepEqual(s.world.sent.map((m) => [m.to, m.subject]), [['a@example.com', 'Fault: Database not answering']]);
     s.world.dbDown = false;
     s.later(7);
     const record = { ...outage, until: s.world.t };
-    assert.equal(await s.mail.outageBack(record), true);
-    assert.equal(await s.mail.outageBack(record), false);
-    assert.equal(s.world.sent[1].subject, 'Fixed: Database answering again');
-    assert.match(s.world.sent[1].text, /7 minutes/);
+    for (const wait of [9, 1, 10]) {
+        s.mail.outageBack(record);
+        s.later(wait);
+        await s.mail.sweep();
+        assert.equal(s.world.sent.length, wait === 9 ? 1 : 2);
+    }
+    assert.match(s.world.sent[1].subject, /^Fixed: Database answering again \(it was down from /);
+    assert.match(s.world.sent[1].text, /, 7 minutes\./);
 });
 
 test('one admin the mail server refuses: the others are not emailed again every minute, and the timeline counts who got it', async () => {

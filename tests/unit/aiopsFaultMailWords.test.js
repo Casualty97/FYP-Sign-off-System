@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for what the "fixed" and "database answering again" emails say (backend/features/aiops/faultMail.js). One
+// Unit tests for what the last email about a fault says (backend/features/aiops/faultMail.js). One
 // kiosk is played minute by minute with the real incident engine, the real detectors, the real fixer and the real
 // checks after a fix, over the memory store and a fake clock, so the events have the exact shapes the app writes. The
 // kiosk start, its answers and the mail service are fakes: nothing is started and no email leaves the PC.
@@ -23,7 +23,7 @@ const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((reso
 
 // up: whether the kiosk server answers. pathDown: a visitor path step that fails. mode: ask, delayed or auto
 function kiosk({ mode = 'ask', automation = 'on', conf = {}, verify = true, up = true } = {}) {
-    const w = { t: START, up, pathDown: null, pathState: 'down', runs: [], pathRuns: [], sent: [], probes: 0, dieAtProbe: null, wallOk: true, start: null, off: [], minute: 0, quiet: false, dbError: null, lose: () => false };
+    const w = { t: START, up, pathDown: null, pathState: 'down', runs: [], pathRuns: [], sent: [], probes: 0, dieAtProbe: null, wallOk: true, start: null, off: [], minute: 0, quiet: false, lose: () => false };
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'faultwords-'));
     // lose: a write to the timeline that fails, by event type
     const plain = incidents.memoryStore();
@@ -60,7 +60,7 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {}, verify = true, up =
     const mail = createFaultMail({
         store, now, settings: current,
         stateFile: () => path.join(folder, 'fault-mail.json'), recipientsFile: () => path.join(folder, 'fault-mail-recipients.json'),
-        recipients: async () => { if (w.dbError) throw w.dbError; return ['a@example.com']; }, ready: async () => true,
+        recipients: async () => ['a@example.com'], ready: async () => true,
         send: async (message) => { w.sent.push(message); return { success: true }; }, linkBase: () => ''
     });
     // one minute of the server: a health check and a path check every 5 minutes, then the check of the detection, the
@@ -606,77 +606,6 @@ test('times on another day carry their date, and an email that is late still say
     const at = (minute) => iso(START + minute * MINUTE);
     const text = howFixed({ resolved_by: 'jane' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, { id: 2, at: at(24 * 60), type: 'resolved', detail: { by: 'jane', note: null } }], at(0));
     assert.equal(text, 'At 24 Dec 2026, 9:00 am jane marked it as fixed.');
-});
-
-test('the outage email says when the database did not answer, and that the app cannot say what brought it back', async () => {
-    const { createOutage } = require('../../backend/features/aiops/outage');
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'faultwords-')), 'outage.json');
-    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
-    const gapMs = 5 * MINUTE;
-    const outage = createOutage({ file });
-    for (const minute of [0, 1, 2]) outage.failed(refused, { nowMs: START + minute * MINUTE, awakeSince: START - 60 * MINUTE, gapMs });
-    const known = outage.ready({ nowMs: START + 3 * MINUTE, gapMs })[0];
-    const slept = outage.ready({ nowMs: START + 600 * MINUTE, gapMs })[0];
-    assert.deepEqual([known.endKnown, slept.endKnown], [true, false]);
-
-    const k = kiosk();
-    assert.equal(await k.mail.outageBack(known), true);
-    const lines = k.w.sent[0].text.split('\n\n');
-    assert.match(k.w.sent[0].subject, /^Fixed: Database answering again/);
-    assert.deepEqual(lines.slice(0, 4), [
-        'The database is answering again.',
-        'It was not answering from 23 Dec 2026, 9:00 am to 23 Dec 2026, 9:03 am (Singapore time), 3 minutes.',
-        'The app has no fix that starts the database, so it cannot say what brought it back. It does not know whether somebody did something on the PC.',
-        'If the app could save the outage, it is on the Maintenance page as an incident.'
-    ]);
-    assert.equal(Object.values(fixes.FIXES).some((fix) => fix.appliesTo({ detector: 'services', kind: 'down', subject: 'database' })), false, 'there is still no fix for the database');
-
-    const s = kiosk();
-    assert.equal(await s.mail.outageBack(slept), true);
-    assert.equal(s.w.sent[0].text.split('\n\n')[1], 'The first check that failed was at 23 Dec 2026, 9:00 am and the last one at 23 Dec 2026, 9:02 am (Singapore time). When it came back after that is not known.');
-    assert.ok(!/minutes/.test(s.w.sent[0].text), 'no length when the end is not known');
-});
-
-test('the database answering again is only mailed while the database really answers, and is not lost', async () => {
-    const record = { since: START, until: START + 5 * MINUTE, endKnown: true };
-    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
-    const k = kiosk();
-    await k.run(1); // the address file is written
-    k.w.dbError = refused;
-    assert.equal(await k.mail.outageBack(record), false);
-    await k.mail.sweep();
-    assert.deepEqual(k.w.sent, [], 'it does not answer now, so nobody is told that it does');
-    k.w.dbError = null;
-    await k.mail.sweep();
-    await k.mail.sweep();
-    assert.equal(k.w.sent.length, 1, 'mailed once, at the first check the database answers');
-    assert.match(k.w.sent[0].subject, /^Fixed: Database answering again/);
-
-    // one that waited goes out before a newer one, and switching the emails off drops what waits
-    const conf = {};
-    const n = kiosk({ conf });
-    await n.run(1);
-    n.w.dbError = refused;
-    assert.equal(await n.mail.outageBack(record), false);
-    n.w.dbError = null;
-    assert.equal(await n.mail.outageBack({ since: START + 20 * MINUTE, until: START + 25 * MINUTE, endKnown: true }), true);
-    await n.mail.sweep();
-    assert.deepEqual(n.w.sent.map((m) => m.text.match(/not answering from .*? to .*?,.*?(?= \(Sing)/)[0]), ['not answering from 23 Dec 2026, 9:00 am to 23 Dec 2026, 9:05 am', 'not answering from 23 Dec 2026, 9:20 am to 23 Dec 2026, 9:25 am']);
-    n.w.dbError = refused;
-    await n.mail.outageBack({ since: START + 40 * MINUTE, until: START + 45 * MINUTE, endKnown: true });
-    n.w.dbError = null;
-    conf.faultEmails = false;
-    await n.mail.sweep();
-    conf.faultEmails = true;
-    await n.mail.sweep();
-    assert.equal(n.w.sent.length, 2);
-
-    // an answer that is an error is still an answer: the saved address list is used
-    const e = kiosk();
-    await e.run(1);
-    e.w.dbError = Object.assign(new Error('no such column'), { code: 'ER_BAD_FIELD_ERROR', sqlState: '42S22' });
-    assert.equal(await e.mail.outageBack(record), true);
-    assert.equal(e.w.sent.length, 1);
 });
 
 test('the words: no claim the app cannot prove, no dashes, and short enough to read', () => {
