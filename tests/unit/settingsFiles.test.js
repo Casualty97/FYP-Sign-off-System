@@ -26,9 +26,10 @@ let outcome = { error: null, changes: 1 };
 const ask = function (sql, params, done) {
     if (typeof params === 'function') { done = params; params = []; }
     asked.push({ sql: String(sql), params });
-    if (done) done.call({ lastID: 41, changes: outcome.changes }, outcome.error, []);
+    if (outcome.first) outcome.first();
+    if (done) done.call({ lastID: 41, changes: outcome.changes }, outcome.error, outcome.rows || []);
 };
-stub('../../backend/core/db', { all: ask, get: ask, run: ask, query: ask, pool: { query: ask, promise: () => ({ query: async () => [[]] }), on() {} }, onNewPool() {} });
+stub('../../backend/core/db', { all: ask, get: ask, run: ask, query: ask, pool: { query: ask, promise: () => ({ query: async () => [[]] }), on() {} }, sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }), onNewPool() {} });
 stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
 // the real paths, with the settings files and the uploads in the temp folder
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
@@ -46,13 +47,14 @@ function send(router, method, url, body = {}) {
     return new Promise((resolve, reject) => {
         const req = {
             method, url, originalUrl: url, body, query: {}, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {},
-            session: { user: { id: 1, username: 'tester', role: 'system_admin' } }, get() { return undefined; }
+            session: { user: { id: 1, username: 'tester', role: 'system_admin' }, destroy(done) { done(null); }, data_export_unlocked: true, data_export_unlock_time: Date.now() }, get() { return undefined; }
         };
         const res = {
             statusCode: 200, headersSent: false,
-            set() { return res; }, setHeader() {}, getHeader() {},
+            set() { return res; }, setHeader() {}, getHeader() {}, clearCookie() {},
             status(code) { res.statusCode = code; return res; },
-            json(value) { resolve({ status: res.statusCode, body: value }); return res; }
+            json(value) { resolve({ status: res.statusCode, body: value }); return res; },
+            send(value) { return res.json(value); }
         };
         router.handle(req, res, (error) => reject(error || new Error(`no route for ${method} ${url}`)));
     });
@@ -179,6 +181,7 @@ test('the kiosk settings are never read half written while another process saves
 
 const PARAMS = STORES[0];
 const MAIL = STORES[1];
+const FORM_UI = STORES[3];
 const { writeJsonAtomic } = require('../../backend/core/jsonFile');
 const vm = require('vm');
 
@@ -273,7 +276,6 @@ for (const store of STORES) {
         // a page opened while the file was held shows the built in settings, so the file a save replaces is kept
         const ours = fs.readFileSync(at(store.name));
         assert.equal(await quiet(() => store.save('Other')), true, 'a save works again once the file opens');
-        if (store.name === 'pledge-topics.json') return; // the pledge pages have a reader of their own
         assert.deepEqual(goodCopies(store.name).map((f) => fs.readFileSync(at(f))), [ours]);
         assert.equal(await quiet(() => store.save('Another')), true);
         assert.deepEqual([goodCopies(store.name).length, copiesOf(store.name).length], [1, 0], 'only the first save after it makes a copy');
@@ -302,8 +304,7 @@ test('a save made from the built in settings is refused when the file opens agai
 });
 
 test('a read in the middle of a save gives the saved settings, not the built in ones', async (t) => {
-    // the pledge topics have a reader of their own in the pledgeboard
-    for (const store of STORES.filter((s) => s.name !== 'pledge-topics.json')) {
+    for (const store of STORES) {
         clear();
         await quiet(() => store.save('Ours'));
         fs.renameSync(at(store.name), at(`${store.name}.4711.tmp`)); // the moment before the new file gets its name
@@ -382,10 +383,8 @@ test('no log line, answer or System Health text holds a word of a damaged file',
                 await store.save('New');
                 answers.push(settingsFile.problems());
             });
-            // the pledge topics are read by a function of the pledgeboard that still passes the JSON error on
-            const own = store.name === 'pledge-topics.json' ? lines.filter((l) => !l.startsWith('Error reading pledge topic config:')) : lines;
-            assert.ok(own.length > 0, `${store.name}: the damage was logged`);
-            for (const line of [...own, JSON.stringify(answers)]) assert.ok(!line.includes('MADEUP'), `${store.name}, ${text.length} characters: ${line.replaceAll(SECRET, '(the secret)').slice(0, 200)}`);
+            assert.ok(lines.length > 0, `${store.name}: the damage was logged`);
+            for (const line of [...lines, JSON.stringify(answers)]) assert.ok(!line.includes('MADEUP'), `${store.name}, ${text.length} characters: ${line.replaceAll(SECRET, '(the secret)').slice(0, 200)}`);
         }
     }
 });
@@ -525,16 +524,17 @@ test('a mail account the mail service refuses is taken back, and one that could 
     assert.match((await put()).body.error, /^Not saved/);
     assert.equal(fs.readFileSync(at(MAIL.name), 'utf8'), '{"cut');
     assert.match(await problem(), /cut off or damaged/);
-    assert.deepEqual([copiesOf(MAIL.name).length, audits()], [1, 0]);
+    assert.deepEqual([copiesOf(MAIL.name), audits()], [[], 0], 'the damaged file is back, so no copy of it is needed');
     await quiet(() => MAIL.save('kiosk@example.com'));
     const real = fs.renameSync;
-    let saves = 0;
+    let saved = false; // a virus scanner can really hold the file for a moment: that try is not the save yet
     t.mock.method(fs, 'renameSync', (from, to) => {
-        if (++saves > 1) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${to}'`), { code: 'EPERM', syscall: 'rename' });
+        if (saved) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${to}'`), { code: 'EPERM', syscall: 'rename' });
         real(from, to);
+        saved = true;
     });
     const stays = await put();
-    assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved.']);
+    assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved. The server uses the old ones until the next save or restart.']);
     assert.equal(MAIL.read(), 'other@example.com');
     assert.equal(audits(), 1);
 });
@@ -615,6 +615,79 @@ test('two saves right after a damaged file both work, and the second makes no co
     assert.equal(copiesOf(MAIL.name).length, 1);
 });
 
+test('a save refused while the file is held asks for a new load when the page may show the built in settings', async (t) => {
+    clear();
+    await quiet(() => PARAMS.save('Ours'));
+    const save = () => quiet(() => { try { settingsFile.open(PARAMS.name).save({}); return 'saved'; } catch (error) { return error.message; } });
+    const real = fs.readFileSync;
+    const held = t.mock.method(fs, 'readFileSync', (file, options) => {
+        if (String(file) === at(PARAMS.name)) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return real(file, options);
+    });
+    const why = 'The kiosk settings file could not be saved, because another program has it open.';
+    const loadAgain = 'Load the page again in a minute and check the settings before you save.';
+    assert.equal(await save(), `${why} Try again in a minute.`);
+    await quiet(PARAMS.read);
+    assert.equal(await save(), `${why} ${loadAgain}`);
+    held.mock.restore();
+    assert.equal(await quiet(PARAMS.read), 'Ours', 'another page sees the real settings by now');
+    t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }); });
+    assert.equal(await save(), `${why} ${loadAgain} The old settings are still there.`);
+    assert.deepEqual([fs.readdirSync(DIR), settingsFile.problems()], [[PARAMS.name], []], 'nothing was saved, so there is no copy to tell of');
+});
+
+test('a refused mail account after a moment in which the file was held leaves no copy and no line, and the next save makes one', async (t) => {
+    clear();
+    await quiet(() => MAIL.save('kiosk@example.com'));
+    const ours = fs.readFileSync(at(MAIL.name));
+    const read = t.mock.method(fs, 'readFileSync', () => { throw Object.assign(new Error('EBUSY: made up'), { code: 'EBUSY' }); });
+    assert.equal(await quiet(MAIL.read), '');
+    read.mock.restore();
+    assert.equal(MAIL.read(), 'kiosk@example.com');
+    const service = require('../../backend/features/email/service');
+    const reload = t.mock.method(service, 'reloadEmailService', async () => { throw new Error('refused'); });
+    const put = () => quiet(() => send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', senderEmail: 'other@example.com', gmail: { user: 'u', pass: 'made-up' } }));
+    assert.match((await put()).body.error, /^Not saved/);
+    assert.deepEqual([fs.readFileSync(at(MAIL.name)).equals(ours), goodCopies(MAIL.name), settingsFile.problems()], [true, [], []]);
+    reload.mock.mockImplementation(async () => {});
+    assert.equal((await put()).status, 200);
+    assert.equal(goodCopies(MAIL.name).length, 1, 'the page may still have shown an empty account');
+    assert.ok(fs.readFileSync(at(goodCopies(MAIL.name)[0])).equals(ours));
+});
+
+test('a server that stopped in the middle of a save leaves no login behind: the next start removes its temp file', async (t) => {
+    clear();
+    const core = path.join(__dirname, '../../backend/core');
+    const start = () => { // a new server: nothing of this file is open yet
+        const file = require.resolve('../../backend/core/settingsFile');
+        const kept = require.cache[file];
+        delete require.cache[file];
+        try { return require(file).open(MAIL.name); } finally { require.cache[file] = kept; }
+    };
+    const age = (name, ms) => { const at0 = new Date(Date.now() - ms); fs.utimesSync(at(name), at0, at0); };
+    const temps = () => fs.readdirSync(DIR).filter((name) => name.includes('.tmp')).sort();
+    // a real process that ends between the write and the rename, over the account that was saved before
+    await quiet(() => MAIL.save('kiosk@example.com'));
+    const code = `const fs = require('fs'); require(process.argv[1] + '/paths').dataFile = (name) => process.argv[2] + '/' + name;
+        fs.renameSync = () => process.exit(7); require(process.argv[1] + '/settingsFile').open('emailConfig.json').save({ provider: 'gmail' });`;
+    const child = spawn(process.execPath, ['-e', code, core, DIR], { stdio: 'ignore' });
+    assert.equal(await new Promise((done) => child.on('exit', done)), 7);
+    assert.deepEqual(temps(), [`emailConfig.json.${child.pid}.tmp`]);
+    start();
+    assert.equal(temps().length, 1, 'it is a moment old: the other server may be saving right now');
+    age(temps()[0], 6000);
+    // names that are not from a save, and the temp file of another settings file
+    const others = ['emailConfig.json.old.tmp', 'emailConfig.json.12.tmp.bak', 'emailConfig.json.tmp', 'form-ui.json.12.tmp', 'otherConfig.json.12.tmp', 'xemailConfig.json.12.tmp'];
+    for (const name of others) { fs.writeFileSync(at(name), 'x'); age(name, 6000); }
+    fs.mkdirSync(at('emailConfig.json.11.tmp')); // cannot be removed as a file: the next one still goes
+    age('emailConfig.json.11.tmp', 6000);
+    const store = start();
+    assert.deepEqual(temps(), ['emailConfig.json.11.tmp', ...others].sort());
+    assert.equal(store.read().senderEmail, 'kiosk@example.com');
+    fs.rmSync(DIR, { recursive: true });
+    assert.equal(start().read(), null, 'a new kiosk without a data folder starts');
+});
+
 test('a refused save says why in words for staff, and only the log holds the code', async (t) => {
     const held = 'another program has it open. Try again in a minute.';
     let fail = null;
@@ -635,6 +708,7 @@ test('a refused save says why in words for staff, and only the log holds the cod
             assert.deepEqual([result.status, result.body.error], [500, `The mail account file could not be saved, because ${why}${old === 'good' ? ' The old settings are still there.' : ''}`]);
             assert.ok(lines.includes(`⚠️ emailConfig.json was not changed (${code}).`), lines.join('\n'));
             assert.deepEqual(fs.readFileSync(at(MAIL.name)), before);
+            assert.deepEqual(fs.readdirSync(DIR), [MAIL.name], 'no copy is left of a save that never happened');
         }
     }
 });
@@ -771,21 +845,23 @@ test('the data export skips every copy of an old file and every temp file, by th
 
 test('a settings file that disappears after this server read it is told like a damaged one', async () => {
     clear();
-    for (const store of [PARAMS, MAIL]) {
+    for (const store of STORES) {
         await quiet(() => store.save('Ours'));
         settingsFile.open(store.name).entry.seen = false; // a server that only ever read the file
         await store.read();
         fs.rmSync(at(store.name));
     }
-    const { lines } = await logOf(() => { for (let i = 0; i < 3; i++) { assert.equal(PARAMS.read(), PARAMS.builtIn); assert.equal(email.getEmailConfig().provider, ''); } });
-    assert.deepEqual(lines, [
+    const { lines } = await logOf(async () => { for (let i = 0; i < 3; i++) for (const store of STORES) assert.equal(await store.read(), store.builtIn); });
+    assert.equal(email.getEmailConfig().provider, '');
+    assert.equal(lines.length, 5, 'each file once');
+    assert.deepEqual(lines.slice(0, 2), [
         '⚠️ parametersConfig.json is not there any more. The built in kiosk settings are in use.',
         '⚠️ emailConfig.json is not there any more. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page.'
     ]);
     assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The built in kiosk settings are in use. Save these settings again to make a new file.');
-    for (const store of [PARAMS, MAIL]) assert.equal(await quiet(() => store.save('New')), true);
+    for (const store of STORES) assert.equal(await quiet(() => store.save('New')), true);
     assert.deepEqual(settingsFile.problems(), []);
-    assert.deepEqual(fs.readdirSync(DIR).sort(), [MAIL.name, PARAMS.name], 'there was nothing to copy');
+    assert.deepEqual(fs.readdirSync(DIR).sort(), STORES.map((s) => s.name).sort(), 'there was nothing to copy');
 });
 
 test('a data folder that was removed does not stop System Health, and the next save makes it again', async () => {
@@ -803,8 +879,7 @@ test('a good file with the three extra bytes of Notepad in front is a good file'
         await quiet(() => store.save('Ours'));
         fs.writeFileSync(at(store.name), Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), fs.readFileSync(at(store.name))]));
         assert.deepEqual(settingsFile.problems(), [], store.name);
-        // the pledge pages have a reader of their own
-        if (store.name !== 'pledge-topics.json') assert.equal(await store.read(), 'Ours', store.name);
+        assert.equal(await store.read(), 'Ours', store.name);
         assert.equal(await quiet(() => store.save('New')), true, store.name);
         assert.deepEqual(copiesOf(store.name), [], store.name);
     }
@@ -842,5 +917,339 @@ test('System Health says what staff can do: no page saves the pledge topics, and
         'The mail account file (emailConfig.json) could not be read: it is cut off or damaged. The kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.',
         'The pledge topics file (pledge-topics.json) could not be read: it is cut off or damaged. The built in pledge topics are in use. No admin page can save the pledge topics, so ask the person who looks after the kiosk to put the file back.'
     ]);
+});
+
+test('the pledge topics have one reader: the pledge pages and the school report show the same list', async () => {
+    const reportRoutes = require('../../backend/features/archive/exportRoutes');
+    outcome.rows = [{ id: 1, name: 'Made Up', comment: 'I pledge to walk', metadata: '{"pledgeTopic":"climate-change"}', created_at: new Date(), like_count: 0 }];
+    try {
+        for (const [text, label] of [['[{"value":"climate-change","label":"Our climate"}]', 'Our climate'], ['[]', 'Climate Change'], ['[{"label":MADEUP-SECRET', 'Climate Change']]) {
+            clear();
+            fs.writeFileSync(at('pledge-topics.json'), text);
+            const { lines, result } = await logOf(async () => [(await send(reportRoutes, 'GET', '/school-impact/csv')).body, (await send(pledgeRoutes, 'GET', '/topics')).body.topics[0].label]);
+            assert.match(result[0], new RegExp(`"?${label}"?,"?1"?`), text);
+            assert.equal(result[1], label);
+            assert.ok(!lines.join('\n').includes('MADEUP'));
+            assert.equal(fs.readFileSync(at('pledge-topics.json'), 'utf8'), text, 'reading changes nothing');
+        }
+    } finally { delete outcome.rows; }
+});
+
+test('the start screen of the kiosk shows what the admin page saved, and a damaged file is no error for a visitor', async () => {
+    const kioskRoutes = require('../../backend/features/feedback/routes');
+    const get = async () => { const { status, body } = await quiet(() => send(kioskRoutes, 'GET', '/form-ui')); return [status, body]; };
+    const builtIn = { background: '', landingTitle: '', landingSubtitle: '', showLandingPageQRCode: false };
+    clear();
+    assert.deepEqual(await get(), [200, builtIn]);
+    await quiet(() => FORM_UI.save('Our title'));
+    assert.deepEqual(await get(), [200, { ...FORM, landingTitle: 'Our title' }]);
+    fs.writeFileSync(at('form-ui.json'), '{"landingTitle":"Our ti');
+    assert.deepEqual(await get(), [200, builtIn]);
+});
+
+test('a mail account file without some parts can be read and saved over, and no file means Gmail', async () => {
+    clear();
+    assert.equal(email.getSafeEmailConfig().provider, 'gmail');
+    for (const text of ['{}', '{"provider":"gmail"}', '{"provider":null,"gmail":null,"custom":{"host":"mail.example.com"}}']) {
+        fs.writeFileSync(at(MAIL.name), text);
+        assert.deepEqual([email.getEmailConfig().provider, email.getEmailConfig().custom.port], ['gmail', 587], text);
+        const { status, body } = await quiet(() => send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', gmail: { user: 'u', pass: 'made-up' } }));
+        assert.deepEqual([status, body.success], [200, true], `${text}: ${body.error}`);
+        assert.equal(email.getEmailConfig().gmail.user, 'u');
+    }
+});
+
+test('the Email page is told about the read it shows, also when another page reads the file a moment later', async (t) => {
+    clear();
+    await quiet(() => MAIL.save('ours@example.com'));
+    const real = fs.readFileSync;
+    let tries = 0;
+    t.mock.method(fs, 'readFileSync', (file, options) => {
+        if (String(file) === at(MAIL.name) && ++tries <= 5) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return real(file, options);
+    });
+    // the file is free again before the database answers
+    outcome.first = () => MAIL.read();
+    const { status } = (await quiet(() => send(emailRoutes, 'GET', '/status'))).body;
+    delete outcome.first;
+    assert.ok(tries > 5, 'the file was read again in between');
+    assert.equal(status.configured, false);
+    assert.match(status.problem, /^The mail account file \(emailConfig\.json\) could not be opened just now\./);
+});
+
+test('the pages are told why a save was refused, in the words for staff, and never the text of another error', async (t) => {
+    const saves = [[PARAMS, 'kiosk settings', adminRoutes, '/parameters', { feedbackMessages: { thankYouTitle: 'New' } }],
+        [PARAMS, 'kiosk settings', adminRoutes, '/parameters/feedbackMessages', { thankYouTitle: 'New' }],
+        [FORM_UI, 'start screen text', adminRoutes, '/form-ui', { ...FORM, landingTitle: 'New' }],
+        [STORES[4], 'pledge topics', pledgeRoutes, '/admin/topics', { topics: [{ value: 'one', label: 'New' }] }]];
+    for (const [store, what, router, url, body] of saves) {
+        clear();
+        await quiet(() => store.save('Ours'));
+        const put = async (error) => {
+            const rename = t.mock.method(fs, 'renameSync', () => { throw error; });
+            const answer = await quiet(() => send(router, 'PUT', url, body));
+            rename.mock.restore();
+            return [answer.status, answer.body.error];
+        };
+        assert.deepEqual(await put(Object.assign(new Error('EPERM: made up'), { code: 'EPERM', syscall: 'rename' })), [500, `The ${what} file could not be saved, because another program has it open. Try again in a minute. The old settings are still there.`], url);
+        assert.equal((await quiet(() => send(router, 'PUT', url, body))).status, 200, `${url} works again`);
+    }
+    // the reason of an older save is never given for something else that failed
+    clear();
+    fs.mkdirSync(at(PARAMS.name));
+    assert.equal(await quiet(() => PARAMS.save('New')), false);
+    assert.match(parameters.saveProblem(), /^The kiosk settings file could not be saved/);
+    assert.equal(parameters.updateCategory('constructor', {}), false);
+    assert.equal(parameters.saveProblem(), null);
+    // and the text of an error that is not from the settings file stays in the log
+    assert.equal(await quiet(() => PARAMS.save('New')), false);
+    assert.equal(await quiet(() => parameters.writeParametersConfig({ get contentSettings() { throw new Error('made up'); } })), false);
+    assert.equal(parameters.saveProblem(), null);
+    const broken = await quiet(() => send(adminRoutes, 'PUT', '/form-ui', null));
+    assert.deepEqual([broken.status, broken.body.error], [500, 'Failed to save form UI config']);
+});
+
+// The code of a settings page with stand ins for the browser, and its requests go to the real routes. windows: every
+// window that was opened, its answer comes at once
+function openPage() {
+    const js = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8');
+    const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
+    const elements = {};
+    const windows = [];
+    const net = { down: false, errorPage: false, sent: [], reloads: 0 }; // sent: every request that changes something
+    const page = vm.createContext({
+        console: { error() {}, warn() {}, log() {} }, escapeHtmlSafe: (text) => String(text), kioskPreviewDraft() {}, setInterval() {}, setTimeout() {},
+        uiAlert: async (options) => { windows.push(options); }, uiConfirm: async () => true,
+        document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= { value: '', innerHTML: '', textContent: '', hidden: true, checked: false, addEventListener() {} }) : null) },
+        fetch: async (url, options = {}) => {
+            if (net.down) throw new TypeError('Failed to fetch');
+            if (options.method) net.sent.push(url);
+            if (net.errorPage) return { ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } };
+            const { status, body } = await quiet(() => send(adminRoutes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}));
+            return { ok: status < 400, status, json: async () => JSON.parse(JSON.stringify(body)) };
+        }
+    });
+    page.window = page;
+    page.location = { reload() { net.reloads++; } };
+    // the functions with these names, out of a file
+    const parts = (file, ...names) => names.map((name) => new RegExp(`^(?:async )?(?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;)$`, 'm').exec(js(file).replace(/\r\n/g, '\n'))[0]).join('\n');
+    vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack')}\n${js('formUi.js')}`, page);
+    return { page, elements, windows, net, parts, run: (code) => vm.runInContext(code, page) };
+}
+
+// another program holds this settings file from now on; gives the function that lets it go
+function hold(t, name) {
+    const real = fs.readFileSync;
+    const holding = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (path.basename(String(file)) === name) throw Object.assign(new Error('EBUSY: made up'), { code: 'EBUSY' });
+        return real(file, ...rest);
+    });
+    return () => holding.mock.restore();
+}
+
+test('the settings pages say why they show the built in settings, and never save those over the real ones', async (t) => {
+    const { page, elements, windows, net, parts } = openPage();
+    vm.runInContext(`const said = {}; function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {}
+        function populateParameterForm() {} function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function withLandingLayoutDefaults(p) { return p; }
+        ${parts('parameters.js', 'loadParameters', 'saveParameters')}
+        const badgeTemplateState = {}; const DEFAULT_BADGE_EMAIL_BADGES = []; function prepareBadgeEmailPage() {} function populateBadgeTemplatePicker() {} function renderBadgeTemplateForm() {}
+        function readCurrentBadgeTemplateForm() {} function setBadgeTemplateStatus(type, text) { said.last = text; }
+        ${parts('email.js', 'loadBadgeEmailTemplates', 'saveBadgeEmailTemplates')}`, page);
+    const views = [[PARAMS, 'pa-problem', 'loadParameters()', 'saveParameters()', () => vm.runInContext('said.last', page), 'saved successfully'],
+        [STORES[2], 'be-problem', 'loadBadgeEmailTemplates()', 'saveBadgeEmailTemplates()', () => vm.runInContext('said.last', page), 'Badge email templates saved'],
+        [FORM_UI, 'fm-problem', 'loadFormUISettings()', 'saveFormUISettings()', () => elements['fm-status'].innerHTML, 'Changes saved'],
+        [FORM_UI, 'landing-qr-problem', 'loadLandingPageQR()', 'saveLandingPageQR()', () => elements['landing-qr-status'].innerHTML, 'Saved: ']];
+    for (const [store, note, load, save, status, saved] of views) {
+        clear();
+        await quiet(() => store.save('Ours'));
+        await vm.runInContext(load, page);
+        assert.deepEqual([elements[note].hidden, elements[note].textContent], [true, ''], `${note} is not shown for a good file`);
+        fs.writeFileSync(at(store.name), '{"cut');
+        await vm.runInContext(load, page);
+        assert.equal(elements[note].hidden, false, note);
+        assert.match(elements[note].textContent, /^The .* could not be read: it is cut off or damaged\. The .*built in .*\. The damaged file is still there, and a copy of it is kept when these settings are saved again\.$/);
+        const real = fs.renameSync;
+        fs.renameSync = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }); };
+        try { await vm.runInContext(save, page); } finally { fs.renameSync = real; }
+        assert.match(status(), /could not be saved, because another program has it open\. Try again in a minute\./, note);
+        assert.equal(elements[note].hidden, false, `${note} stays while nothing was saved`);
+        await vm.runInContext(save, page);
+        assert.ok(status().includes(saved), status());
+        assert.equal(elements[note].hidden, true, `${note} goes away with the save`);
+        // the page was opened with the damaged file, and somebody puts the good one back before the save
+        await quiet(() => store.save('Ours'));
+        const ours = fs.readFileSync(at(store.name));
+        fs.writeFileSync(at(store.name), '{"cut');
+        await vm.runInContext(load, page);
+        fs.writeFileSync(at(store.name), ours);
+        windows.length = 0;
+        await vm.runInContext(save, page);
+        assert.equal(await store.read(), 'Ours', `${note}: the built in settings never replace the real ones`);
+        assert.equal(elements[note].hidden, true);
+        const readsFirst = note === 'landing-qr-problem'; // that page reads the other settings again before it saves its switch
+        if (!readsFirst) {
+            assert.match(status(), /Nothing was saved\. This page now shows the saved settings, so make your change again\./);
+            assert.deepEqual(windows.map((w) => w.title), ['Nothing was saved'], 'a window, so a second click on Save lands nowhere');
+            assert.deepEqual(fs.readFileSync(at(store.name)), ours);
+            await vm.runInContext(save, page);
+        }
+        assert.ok(status().includes(saved), `the next save of ${note} goes through: ${status()}`);
+        // held while the page is opened and while it is saved: it could be let go in the middle of the save, so nothing is sent
+        await quiet(() => store.save('Ours'));
+        const letGo = hold(t, store.name);
+        await vm.runInContext(load, page);
+        net.sent.length = 0;
+        await vm.runInContext(save, page);
+        assert.match(status(), /Nothing was saved, because the settings file cannot be opened just now\. Try again in a minute\./, note);
+        assert.deepEqual([net.sent, elements[note].hidden], [[], false]);
+        letGo();
+        await vm.runInContext(save, page);
+        assert.deepEqual([net.sent.length, elements[note].hidden, await store.read()], [readsFirst ? 1 : 0, true, 'Ours'], 'then the real settings are loaded first');
+        // an error page, or no answer at all, says nothing about the file: nothing is sent
+        fs.writeFileSync(at(store.name), '{"cut');
+        await vm.runInContext(load, page);
+        for (const fails of ['errorPage', 'down']) {
+            net.sent.length = 0;
+            net[fails] = true;
+            await vm.runInContext(save, page);
+            net[fails] = false;
+            assert.deepEqual([net.sent, elements[note].hidden], [[], false], `${note} ${fails}`);
+            if (!readsFirst) assert.match(status(), /Nothing was saved, because the server did not answer\. Try again in a minute\./);
+        }
+        if (store !== FORM_UI) continue;
+        // the two pages of this file read it again before a save: held at that moment only, nothing is sent either
+        await vm.runInContext(load, page);
+        const letGoAgain = hold(t, store.name);
+        net.sent.length = 0;
+        await vm.runInContext(save, page);
+        letGoAgain();
+        assert.match(status(), /Nothing was saved, because the settings file cannot be opened just now\./, note);
+        assert.deepEqual(net.sent, [], note);
+    }
+});
+
+test('Tree Settings never saves or resets with the built in settings while the real ones can be read again', async (t) => {
+    const { elements, windows, net, parts, run } = openPage();
+    // one of the page's own saves: it sends its whole group as the form has it
+    run(`const form = {}; const did = []; let bar = ''; let treeAdjSaving = false; const treeAdjEl = (id) => document.getElementById(id);
+        function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {} function setParameterStatus() {}
+        function populateParameterForm(p) { form.title = p.feedbackMessages.thankYouTitle; }
+        const put = (title) => fetch('/api/admin/parameters/feedbackMessages', { method: 'PUT', body: JSON.stringify({ thankYouTitle: title }) });
+        const group = { id: 'one', run: async () => { did.push('save'); await put(form.title); }, owns: () => false };
+        const TREEADJ_GROUPS = [group]; const TREEADJ_RESET_GROUP = {}; let pending = [group];
+        function treeAdjPending() { return { groups: pending, folds: ['one'] }; } function treeAdjSnapshot() { return form.title; } function treeAdjRestore(title) { form.title = title; }
+        function treeAdjShowBar(text) { bar = text; } let saved = ''; async function treeAdjReadSaved() { saved = form.title; } function treeAdjChangeMap() { return { one: [] }; } function treeAdjNamed() { return []; } function treeAdjFoldName(x) { return x; }
+        async function resetOne() { did.push('reset'); await put('Reset'); }
+        let toast = ''; function showNotification(text) { toast = text; } function treeAdjMode() { return '3d'; } function treeAdjRenderWall() {} function withLandingLayoutDefaults(p) { return p; }
+        function collectParameterForm() { did.push('canopy'); return { feedbackMessages: { thankYouTitle: form.title }, layoutSettings: {} }; }
+        ${parts('parameters.js', 'loadParameters', 'saveParameters')}
+        const canopy = { id: 'canopy', run: () => saveParameters(), owns: () => false };
+        window.loadParameters = loadParameters; window.resetOne = resetOne;
+        let refreshed = 0; async function loadDigitalTreeData() { refreshed++; } function loadAvailableLeafImages() {} function loadAvailableVipLeafImages() {}
+        ${parts('tree.js', 'refreshTreeData')}
+        ${parts('treeAdjustment.js', 'treeAdjSaveAll', 'treeAdjFileIsBack', 'treeAdjFileCameBack', 'treeAdjFileNote', 'treeAdjDiscard', 'treeAdjResetClick', 'treeAdjShowOnWall')}`);
+    const reset = () => run("treeAdjResetClick({ target: { closest: () => ({ getAttribute: () => 'resetOne()' }) }, preventDefault() {}, stopPropagation() {} })");
+    const did = () => run('did.splice(0).join()');
+    const note = () => !elements['treeadj-problem'].hidden;
+    const openWithBrokenFile = async () => {
+        await quiet(() => PARAMS.save('Ours'));
+        const ours = fs.readFileSync(at(PARAMS.name));
+        fs.writeFileSync(at(PARAMS.name), '{"cut');
+        await run('loadParameters()');
+        assert.deepEqual([note(), run('form.title')], [true, PARAMS.builtIn]);
+        return () => fs.writeFileSync(at(PARAMS.name), ours);
+    };
+    clear();
+    for (const save of [() => run('treeAdjSaveAll()'), () => { run('pending = []'); return reset(); }]) {
+        const putBack = await openWithBrokenFile();
+        putBack();
+        windows.length = net.reloads = 0;
+        await save();
+        assert.deepEqual([did(), windows.length, note(), run('form.title')], ['', 1, false, 'Ours'], 'nothing is sent, and the form shows the real settings');
+        assert.equal(net.reloads, 1, 'the whole admin page is loaded again: the wall layout is read only then');
+        assert.equal(run('bar'), 'Nothing was saved. This page now shows the saved settings, so make your change again.');
+        assert.equal(PARAMS.read(), 'Ours');
+        await save();
+        assert.match(did(), /^(save|reset)$/, 'the next one goes through');
+        assert.equal(net.reloads, 1);
+    }
+    // Refresh and Discard save nothing, but the page they leave behind must not hold the built in settings either
+    for (const press of ['refreshTreeData()', 'treeAdjDiscard()']) {
+        const putBack = await openWithBrokenFile();
+        net.reloads = 0;
+        run('refreshed = 0');
+        await run(press);
+        assert.deepEqual([net.reloads, note()], [0, true], `${press}: still damaged, so the page stays`);
+        putBack();
+        await run(press);
+        assert.deepEqual([net.reloads, note()], [1, false], press);
+        await run(press);
+        assert.deepEqual([net.reloads, note()], [1, false], `${press}: once`);
+        assert.equal(run('refreshed'), press === 'refreshTreeData()' ? 2 : 0);
+    }
+    run('pending = [group]');
+    // over a file that is still damaged the save goes through, and the note is gone for the save after it
+    await openWithBrokenFile();
+    await run('treeAdjSaveAll()');
+    assert.deepEqual([did(), note(), run('bar')], ['save', false, 'All changes saved.']);
+    await run('treeAdjSaveAll()');
+    assert.deepEqual([did(), run('bar'), run('treeAdjSaving')], ['save', 'All changes saved.', false]);
+    await openWithBrokenFile();
+    await reset();
+    assert.deepEqual([did(), note()], ['reset', false]);
+    // two sections over a damaged file: the first save makes the new file, and the second one still goes through
+    await openWithBrokenFile();
+    run("pending = [group, canopy]; form.title = 'Typed'");
+    windows.length = 0;
+    await run('treeAdjSaveAll()');
+    assert.deepEqual([did(), windows.length, run('bar'), PARAMS.read()], ['save,canopy', 0, 'All changes saved.', 'Typed']);
+    run('pending = [group]');
+    // a file that is still held can be let go in the middle of a save, so nothing is sent and the note stays
+    const wall = () => run('treeAdjShowOnWall()');
+    const mode = () => JSON.parse(fs.readFileSync(at(PARAMS.name), 'utf8')).treeParameters?.treeDisplayMode;
+    await quiet(() => PARAMS.save('Ours'));
+    const letGo = hold(t, PARAMS.name);
+    await run('loadParameters()');
+    net.sent.length = 0;
+    for (const [act, said] of [[() => run('treeAdjSaveAll()'), 'bar'], [reset, 'bar'], [wall, 'toast']]) {
+        run("bar = ''; toast = ''");
+        await act();
+        assert.deepEqual([did(), net.sent, note(), run(said)], ['', [], true, 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.']);
+        assert.equal(net.reloads, 1, 'the page stays');
+    }
+    letGo();
+    // the switch of the wall loads the real settings too, or the save after it would lose them
+    await wall();
+    assert.deepEqual([net.sent, note(), run('form.title'), run('toast')], [[], false, 'Ours', 'Nothing was saved. This page now shows the saved settings, so make your change again.']);
+    await wall();
+    assert.deepEqual([mode(), PARAMS.read(), run('toast')], ['3d', 'Ours', 'The wall now shows the 3D tree.']);
+    // without an answer about the file nothing is sent
+    await openWithBrokenFile();
+    net.down = true;
+    for (const press of [() => run('treeAdjSaveAll()'), reset]) {
+        run("bar = ''");
+        await press();
+        assert.deepEqual([did(), run('bar'), run('treeAdjSaving'), note()], ['', 'Nothing was saved, because the server did not answer. Try again in a minute.', false, true]);
+    }
+});
+
+test('while the database is down the entries of settings in files wait on this PC, and no entry claims work that needs the database', async (t) => {
+    clear();
+    const pendingAudit = require('../../backend/core/pendingAudit');
+    const down = () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    pendingAudit.start({ dir: at('pending-audit'), pool: () => ({ getConnection: (done) => setImmediate(done, down()) }), log: { log() {}, warn() {} } });
+    outcome.error = down();
+    t.after(() => { pendingAudit.stop(); outcome.error = null; });
+    asked.length = 0;
+    const waiting = () => fs.readdirSync(at('pending-audit')).map((file) => JSON.parse(fs.readFileSync(path.join(at('pending-audit'), file), 'utf8'))).map((e) => `${e.action} ${e.username}`).sort();
+    const sent = () => asked.filter(({ sql }) => /INTO audit_logs/.test(sql)).length;
+    const saves = [['PUT', '/form-ui', { ...FORM, landingTitle: 'Ours' }], ['PUT', '/parameters/feedbackMessages', { thankYouTitle: 'Ours' }],
+        ['PUT', '/badge-email-templates', { templates: templates.getBadgeEmailTemplates() }], ['PUT', '/email-config', { provider: 'gmail', gmail: { user: 'u', pass: 'made-up' } }], ['POST', '/logout-audit', {}]];
+    for (const [method, url, body] of saves) assert.equal((await quiet(() => send(adminRoutes, method, url, body))).status, 200, url);
+    assert.deepEqual(waiting(), ['BADGE_EMAIL_TEMPLATES_UPDATED tester', 'EMAIL_CONFIG_UPDATED tester', 'FORM_UI_UPDATED tester', 'LOGOUT tester', 'PARAMETERS_UPDATED tester']);
+    assert.equal(sent(), 0, 'none of them is sent only once');
+    // these write their entry before the work, and the work needs the database
+    for (const [method, url] of [['DELETE', '/users/7'], ['DELETE', '/questions/7'], ['DELETE', '/overlays/7']]) assert.ok((await quiet(() => send(adminRoutes, method, url))).status >= 500, url);
+    assert.deepEqual([waiting().length, sent()], [saves.length, 3], 'nothing was deleted, so no entry may say so later');
 });
 // <Jun Kai end>
