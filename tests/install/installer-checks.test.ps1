@@ -156,6 +156,58 @@ try {
         $missing = Test-CheckRegression (Join-Path $work 'none.json') 7 8
         Test-That 'only a regression of this same update puts the previous version back' ($same -and -not $other -and -not $kept -and -not $bad -and -not $missing) "same $same, other $other, kept $kept, bad $bad, missing $missing"
     }
+    # which backup folders an update deletes. Days: how old the made up backups are, 0 is the one of this update
+    & {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install-Kiosk.ps1'), [ref]$null, [ref]$null)
+        . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-OldBackups' }, $true).Extent.Text))
+        $cases = @(
+            @{ Name = 'the ones older than 90 days'; Days = 0, 1, 89.9, 90.1, 400; Gone = 90.1, 400 },
+            @{ Name = 'the ones after the five newest'; Days = 0, 1, 2, 3, 4, 5, 6; Gone = 5, 6 },
+            @{ Name = 'every older one after a long time without an update'; Days = 0, 100, 200; Gone = 100, 200 },
+            @{ Name = 'never the one of this update, also when the clock was ahead before'; Days = 0, -10, -20, -30, -40, -50; Gone = @(-10) }
+        )
+        foreach ($case in $cases) {
+            $folder = Join-Path $work ([guid]::NewGuid().ToString('N'))
+            $names = @{}
+            foreach ($d in $case.Days) { $names["$d"] = (Get-Date).AddDays(-$d).ToString('yyyyMMdd-HHmmss') + '-build1' }
+            # names the installer does not give are left alone
+            foreach ($n in @($names.Values) + @('copy for the visit', '20260230-120000-build1', '20200101-build1')) { New-Item -ItemType Directory -Path (Join-Path $folder $n) -Force | Out-Null }
+            $gone = @(Get-OldBackups $folder $names['0'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) -join ', '
+            $expected = @($case.Gone | ForEach-Object { $names["$_"] } | Sort-Object) -join ', '
+            Test-That "backups an update deletes: $($case.Name)" ($gone -eq $expected) "deletes $gone, expected $expected"
+        }
+    }
+    # the backup step of an update itself, on made up folders and without MySQL: the older backup only goes after everything
+    # is in the new one
+    & {
+        . (Join-Path $src 'KioskCommon.ps1')
+        function Backup-KioskDatabase($Root, $App, $OutFile) { if ($held -eq 'the database') { throw 'no copy' }; Set-Content -LiteralPath $OutFile -Value 'made up' }
+        function Get-AppliedMigrations { }
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install-Kiosk.ps1'), [ref]$null, [ref]$null)
+        $functions = @{}
+        foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $functions[$f.Name] = $f }
+        . ([scriptblock]::Create($functions['Get-OldBackups'].Extent.Text))
+        $lines = @($functions['Install-Update'].Find({ param($n) $n -is [Management.Automation.Language.TryStatementAst] }, $true).Body.Statements | ForEach-Object { $_.Extent.Text })
+        $from = 0..($lines.Count - 1) | Where-Object { $lines[$_].StartsWith('$stamp = ') }
+        $to = 0..($lines.Count - 1) | Where-Object { $lines[$_].StartsWith('if ((Compare-MySqlVersion') }
+        $step = [scriptblock]::Create($lines[$from..($to - 1)] -join "`r`n")
+        $Info = [pscustomobject]@{ build = 7 }
+        foreach ($held in @('', 'the database', 'backend\.env', 'backend\data\settings.json')) {
+            $root = Join-Path $work ([guid]::NewGuid().ToString('N'))
+            $app = Join-Path $root 'app'
+            $older = Join-Path $root 'data\backups\20200101-000000-build1'
+            foreach ($p in @($older, (Join-Path $app 'backend\data'))) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
+            foreach ($p in @('backend\.env', 'backend\data\settings.json')) { Set-Content -LiteralPath (Join-Path $app $p) -Value 'made up' }
+            $lock = $null
+            if ($held -like 'backend*') { $lock = [IO.File]::Open((Join-Path $app $held), 'Open', 'ReadWrite', 'None') }
+            $stopped = $false
+            try { . $step } catch { $stopped = $true } finally { if ($lock) { $lock.Dispose() } }
+            $stays = Test-Path -LiteralPath $older
+            $whole = (Test-Path -LiteralPath (Join-Path $backup 'database.sql')) -and (Test-Path -LiteralPath (Join-Path $backup 'env.txt')) -and (Test-Path -LiteralPath (Join-Path $backup 'backend-data\settings.json'))
+            if ($held) { Test-That "an update stops when $held cannot be copied into the backup, and the older backup stays" ($stopped -and $stays -and -not $whole) "stopped $stopped, the older one stays $stays, whole $whole" }
+            else { Test-That 'an update deletes a backup of years ago once the new one is whole' (-not $stopped -and -not $stays -and $whole) "stopped $stopped, the older one stays $stays, whole $whole" }
+        }
+    }
 
     $r = Invoke-Installer (@('-Update') + $common)
     Test-That '-Update with nothing installed is refused (exit 3)' ($r.Code -eq 3 -and $r.Text -match 'nothing is installed') $r.Text

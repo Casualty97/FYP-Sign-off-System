@@ -600,6 +600,20 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
     } catch { Write-Bad "undo: $($_.Exception.Message)" }
 }
 
+# The backup folders that an update deletes. Each one holds the whole database of its day, so also visitors who were
+# deleted since. The folder of this update always stays, and with it the four newest others that are not older than 90
+# days. The age is read from the name, because a copied folder has new file dates. Other folders are left alone.
+function Get-OldBackups([string]$Folder, [string]$OfThisUpdate) {
+    $limit = (Get-Date).AddDays(-90)
+    $kept = 1
+    foreach ($d in @(Get-ChildItem -LiteralPath $Folder -Directory | Sort-Object Name -Descending)) {
+        if ($d.Name -eq $OfThisUpdate -or $d.Name -notmatch '^(\d{8}-\d{6})-build') { continue }
+        $made = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($Matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::CurrentCulture, [Globalization.DateTimeStyles]::None, [ref]$made)) { continue }
+        if ($kept -lt 5 -and $made -ge $limit) { $kept++ } else { $d.FullName }
+    }
+}
+
 function Install-Update($Plan, $Pkg, $Info) {
     $root = $Plan.Root
     $app = Join-Path $root 'app'
@@ -633,13 +647,19 @@ function Install-Update($Plan, $Pkg, $Info) {
         New-Item -ItemType Directory -Path $backup -Force | Out-Null
         $backupSql = Join-Path $backup 'database.sql'
         Backup-KioskDatabase $root $app $backupSql
-        Copy-Item -LiteralPath (Join-Path $app 'backend\.env') -Destination (Join-Path $backup 'env.txt') -Force
+        Copy-Item -LiteralPath (Join-Path $app 'backend\.env') -Destination (Join-Path $backup 'env.txt') -Force -ErrorAction Stop
         $settings = Join-Path $app 'backend\data'
-        if (Test-Path -LiteralPath $settings) { [void](Invoke-Native 'robocopy.exe' @($settings, (Join-Path $backup 'backend-data'), '/E', '/XD', 'archives', '/NFL', '/NDL', '/NJH', '/NJS', '/NP') -Quiet) }
+        if (Test-Path -LiteralPath $settings) {
+            $code = Invoke-Native 'robocopy.exe' @($settings, (Join-Path $backup 'backend-data'), '/E', '/XD', 'archives', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2') -Quiet
+            if ($code -ge 8) { throw "the settings could not be copied into the backup (robocopy exit code $code)" }
+        }
         $before = @(Get-AppliedMigrations $root $app)
         Write-Ok "backup of the database and settings in $backup"
-        $all = @(Get-ChildItem -LiteralPath (Join-Path $root 'data\backups') -Directory | Sort-Object Name -Descending)
-        foreach ($d in @($all | Select-Object -Skip 5)) { [void](Remove-Tree $d.FullName) }
+        # only now: this backup is whole, and it can be the only one that is left
+        foreach ($d in @(Get-OldBackups (Join-Path $root 'data\backups') (Split-Path $backup -Leaf))) {
+            if (Remove-Tree $d) { Write-Info "an old backup was deleted: $d" }
+            else { Write-Note "an old backup could not be deleted, the next update tries again: $d" }
+        }
 
         if ((Compare-MySqlVersion $Pkg.mysql $Info.mysqlVersion) -ne 0 -or [int]$Plan.MySqlPort -ne [int]$Info.mysqlPort) {
             Write-Step "MySQL $($Info.mysqlVersion) to $($Pkg.mysql)"

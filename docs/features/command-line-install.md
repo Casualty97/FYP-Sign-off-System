@@ -151,7 +151,8 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
    answer on its port, or with `-NoStart`.
 2. Stop the kiosk servers of this folder (only node.exe whose command line is inside it, never every node.exe).
 3. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
-   (the last five are kept).
+   (the last five are kept, but none that is older than 90 days, because deleted visitors are still in there; the one
+   of this update always stays). The update stops here when one of the three cannot be copied.
 4. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
 5. The new build unpacked into `app.new`, then the app's data moved into it: `backend\.env`, `backend\data`,
    `backend\certs`, `backend\cache`, `uploads`, `logs`, the downloaded AI model, and pictures uploaded on the admin
@@ -241,7 +242,8 @@ build may be needed again.
 
 CI job `package` (Windows runner): builds the package, runs `tests/install/kiosk-data.test.ps1` (the passphrase
 lock) and `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a
-put back build, and that every command the scripts call exists), then `tests/install/package-flow.ps1`: the one
+put back build, which old backups an update deletes, and that every command the scripts call exists), then
+`tests/install/package-flow.ps1`: the one
 command install from a download, the MySQL service stopped and started again, a repair through the package's
 `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
