@@ -674,7 +674,7 @@ test('the database answering again is only mailed while the database really answ
     // an answer that is an error is still an answer: the saved address list is used
     const e = kiosk();
     await e.run(1);
-    e.w.dbError = Object.assign(new Error('no such column'), { code: 'ER_BAD_FIELD_ERROR' });
+    e.w.dbError = Object.assign(new Error('no such column'), { code: 'ER_BAD_FIELD_ERROR', sqlState: '42S22' });
     assert.equal(await e.mail.outageBack(record), true);
     assert.equal(e.w.sent.length, 1);
 });

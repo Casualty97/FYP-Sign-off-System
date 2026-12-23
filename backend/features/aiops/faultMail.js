@@ -247,7 +247,7 @@ function createFaultMail(overrides = {}) {
             try { writeJsonAtomic(d.recipientsFile(), { savedAt: d.now().toISOString(), emails: list }); } catch { /* the next check tries again */ }
             return list;
         } catch (error) {
-            if (mustAnswer && unreachable(error)) return null;
+            if (mustAnswer && (!error.sqlState || unreachable(error))) return null; // only an error MySQL sent is an answer
             const saved = readJson(d.recipientsFile(), null);
             return saved && Array.isArray(saved.emails) ? saved.emails : [];
         }

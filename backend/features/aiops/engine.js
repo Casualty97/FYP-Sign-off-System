@@ -266,16 +266,17 @@ function createRunner(overrides = {}) {
         if (!writing) writing = saveOutages(nowMs).then(() => saveRestarts(nowMs)).then(() => savePutBacks()).finally(() => { writing = null; });
         return writing;
     }
-    // a query every check needs anyway. A missing table is an answer too; any other error proves nothing
+    // a query every check needs anyway. An error MySQL sent (it has an sqlState), for example about a table that is missing
+    // or damaged, is an answer too; any other error proves nothing
     async function databaseAnswers() {
-        try { await store.listOpen(); } catch (error) { if (!(tag(error) && error.missingTable)) throw error; }
+        try { await store.listOpen(); } catch (error) { if (!error.sqlState || outageTracker.unreachable(error)) throw error; }
     }
     async function saveOutages(nowMs) {
         const tracked = tracker();
         if (!tracked.pending()) return;
-        const records = tracked.ready({ nowMs, gapMs: gapMs() });
-        if (!records.length) return;
+        if (!tracked.ready({ nowMs, gapMs: gapMs() }).length) return;
         await databaseAnswers();
+        const records = tracked.ready({ nowMs: d.now().getTime(), gapMs: gapMs() }); // the answer can take many minutes
         const conf = current() || {};
         const services = conf.detectors && conf.detectors.services;
         const on = conf.enabled !== false && !(services && services.enabled === false);
@@ -427,7 +428,8 @@ function createRunner(overrides = {}) {
             state.lastError = null;
             return result;
         } catch (error) {
-            tracker().failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs() });
+            // a broken table stops every check, but the email about the end of an outage still goes out
+            if (!tracker().failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs() })) mailLater(() => faultMail.sweep());
             // the database has stopped answering long enough to count: one email from the saved address list. With the
             // detection off no new fault email goes out (settingsReview.js tells the admin that)
             const outage = typeof tracker().read === 'function' ? tracker().read().current : null;

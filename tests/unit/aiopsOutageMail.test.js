@@ -22,21 +22,24 @@ const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const START = Date.parse('2026-12-23T01:00:00Z'); // 9:00 am in Singapore
 const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED' });
-const noTable = () => Object.assign(new Error("Table 'incidents' doesn't exist"), { code: 'ER_NO_SUCH_TABLE' });
+const failed = (message, code, more) => Object.assign(new Error(message), { code }, more);
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
 // One admin server on a fake PC, a check a minute. w.dbError fails every query, w.storeError only those of the incident
-// tables, w.mailReady says whether the mail account works. restart() is a new server on the same files and tables.
+// tables, w.takes is how long the next of those takes, w.mailReady says whether the mail account works. restart() is a new
+// server on the same files and tables.
 function kiosk({ conf: changes = {}, services = true } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-outage-mail-'));
     const file = (name) => path.join(dir, name);
-    const w = { now: START, dbError: null, storeError: null, mailReady: true, sent: [], queries: 0 };
+    const w = { now: START, dbError: null, storeError: null, mailReady: true, takes: 0, sent: [], queries: 0 };
     const conf = { ...structuredClone(settings.DEFAULTS), faultEmails: true, ...changes };
     conf.detectors.services.enabled = services;
     const memory = incidents.memoryStore();
     const store = new Proxy(memory, {
         get: (target, key) => (typeof target[key] !== 'function' ? target[key] : (...args) => {
             w.queries++;
+            w.now += w.takes;
+            w.takes = 0;
             const error = w.dbError || w.storeError;
             return error ? Promise.reject(error) : target[key](...args);
         })
@@ -148,20 +151,36 @@ test('a clock that was set back during the outage does not end it, and the email
     });
 });
 
-test('only an answer of the database ends an outage: a missing table is one, an error without a known cause is not', async () => {
+test('only an answer of the database ends an outage: an error MySQL sends is one, also while a table stays broken', async () => {
+    for (const [ends, error] of [
+        [true, failed("Table 'incidents' doesn't exist", 'ER_NO_SUCH_TABLE', { sqlState: '42S02' })],
+        [true, failed("Table 'incidents' doesn't exist in engine", 'ER_NO_SUCH_TABLE_IN_ENGINE', { sqlState: '42S02' })],
+        [false, failed('Access denied for user', 'ER_ACCESS_DENIED_ERROR', { sqlState: '28000', fatal: true })],
+        [false, failed('something odd')]
+    ]) {
+        await quietly(kiosk(), async (k) => {
+            await k.run(8);
+            k.w.dbError = refused();
+            await k.run(5);
+            k.w.dbError = null;
+            k.w.storeError = error;
+            await k.run(20);
+            assert.equal(k.subjects('Fixed').length, ends ? 1 : 0, error.message);
+            // an outage that cannot be saved is dropped, so the checks go on
+            assert.equal(k.outage().current === null, ends, error.message);
+        });
+    }
+});
+
+test('an answer that took 20 minutes: the email does not say that the database answered when the question was asked', async () => {
     await quietly(kiosk(), async (k) => {
         await k.run(8);
         k.w.dbError = refused();
-        await k.run(5);
+        await k.run(5); // 9:09 to 9:13
         k.w.dbError = null;
-        k.w.storeError = new Error('Queue limit reached.'); // the pool never sent the query
-        await k.run(3);
-        assert.equal(k.subjects('Fixed').length, 0);
-        assert.ok(k.outage().current, 'the outage is kept');
-        k.w.storeError = noTable();
-        await k.run(1);
-        assert.equal(k.subjects('Fixed').length, 1);
-        assert.deepEqual(k.outage(), { current: null, finished: [] }, 'an outage that cannot be saved is dropped, so the checks go on');
+        k.w.takes = 20 * MINUTE;
+        await k.run(15);
+        assert.match(k.subjects('Fixed')[0].text, /was at 23 Dec 2026, 9:09 am and the last one at 23 Dec 2026, 9:13 am \(Singapore time\)\. When it came back after that is not known\./);
     });
 });
 
