@@ -103,17 +103,12 @@ async function save(entry) {
 function createReads(given) {
     const d = { waitMs: READ_WAIT_MS, pool: () => db().sidePool(...READ_POOL), ...given };
     const out = {};
-    // the rows, or null when the database failed; it ends only when the query itself has ended. An answer that holds no
-    // rows makes made fail, which is null too (oneRead.js)
-    const ask = (sql, params) => new Promise((resolve) => {
-        try { d.pool().query(sql, params, (error, rows) => resolve(error ? null : rows)); } catch { resolve(null); }
-    });
-    // one query of each kind at a time (oneRead.js); made turns its rows into the answer, and no rows is null
+    // one query of each kind at a time (oneRead.js). made turns its rows into the answer; a query that fails, or an answer
+    // that made cannot read, is null
     const oneRead = createOneRead({ waitMs: d.waitMs });
-    const once = (kind, sql, params, made) => oneRead(kind, async () => {
-        const rows = await ask(sql, params);
-        return rows ? made(rows) : null;
-    });
+    const once = (kind, sql, params, made) => oneRead(kind, async () => made(await new Promise((resolve, reject) => {
+        d.pool().query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
+    })));
 
     // { from, passed, checks }: the checks of the past 7 days, and how many of them passed every step; null when they
     // could not be read, never a week with no checks
@@ -140,5 +135,5 @@ function createReads(given) {
 
 const { week, line, warm } = createReads();
 
-module.exports = { save, insert, detailOf, week, line, warm, createReads, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS, READ_WAIT_MS };
+module.exports = { save, insert, detailOf, week, line, warm, createReads, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS };
 // <Jun Kai end>
