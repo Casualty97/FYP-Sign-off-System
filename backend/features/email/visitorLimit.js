@@ -33,7 +33,7 @@ async function countInDatabase() {
             new Promise((resolve, reject) => require('../../core/db').get(COUNT, [], (error, found) => (error ? reject(error) : resolve(found)))),
             new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${DATABASE_MS / 1000} seconds`)), DATABASE_MS); })
         ]);
-        const n = Number.parseInt(row && row.n, 10);
+        const n = Number.parseInt(row.n, 10);
         if (Number.isNaN(n)) throw new Error('the answer is not a number');
         countFails = false;
         return n;
@@ -74,7 +74,7 @@ async function send(sendEmail) {
             return { success: false, error: STOPPED };
         }
         const result = await sendEmail();
-        if (result && result.success) sent.push(performance.now());
+        if (result.success) sent.push(performance.now());
         return result;
     } finally {
         onTheWay.splice(onTheWay.indexOf(place), 1);

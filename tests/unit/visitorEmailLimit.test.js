@@ -170,6 +170,12 @@ test('a count that fails lets the email go, and one line says so until a count w
     assert.equal((await visitor(5)).success, true);
 });
 
+test('an email that ends with an error gives its place back', async () => {
+    const { send } = require('../../backend/features/email/visitorLimit');
+    for (let i = 0; i < MAX; i++) await assert.rejects(send(async () => { throw new Error('made up'); }), /made up/);
+    assert.equal((await visitor(1)).success, true);
+});
+
 test('when every count fails, a server still stops after 450 emails of its own', async () => {
     answer = (callback) => setImmediate(() => callback(new Error('Unknown column')));
     for (let n = 1; n <= 2000; n++) { clock += SECOND; await visitor(n); }
