@@ -25,6 +25,7 @@ const { logAudit } = require('../../core/audit');
 const windows = require('./windows'); // <Jun Kai/>
 const archiveRoom = require('./archiveRoom');
 const localView = require('./localView');
+const { createOneRead } = require('./oneRead');
 
 const router = express.Router();
 
@@ -33,18 +34,18 @@ const router = express.Router();
 // page, the header button and the sign-in landing count it as a fault. null when there is none, when it is a test
 // incident, or when the incidents cannot be read within KIOSK_DOWN_WAIT_MS (the status must never wait on a database
 // that hangs).
-const KIOSK_DOWN_WAIT_MS = 1500;
-function kioskDown() {
-    const find = (async () => {
-        const engine = require('../aiops/engine');
-        const { isTest } = require('../aiops/fixes');
-        const open = await engine.store.list({ status: 'open', limit: 100 });
-        const incident = open.find((i) => i.detector === 'services' && i.kind === 'down' && i.subject === 'kiosk' && !isTest(i));
-        return incident ? { id: incident.id, since: incident.opened_at } : null;
-    })().catch(() => null);
-    const giveUp = new Promise((resolve) => { setTimeout(() => resolve(null), KIOSK_DOWN_WAIT_MS).unref(); });
-    return Promise.race([find, giveUp]);
-}
+// One look at a time, shared by the requests that come while it is out: during a hang every new one would hold one more
+// connection of the main pool. A look that never ended is asked again after KIOSK_DOWN_KEEP_MS, so a connection that died
+// without a word does not hide a kiosk server that is down.
+const KIOSK_DOWN_WAIT_MS = 1500, KIOSK_DOWN_KEEP_MS = 5 * 60 * 1000;
+const oneRead = createOneRead({ waitMs: KIOSK_DOWN_WAIT_MS, keepMs: KIOSK_DOWN_KEEP_MS });
+const kioskDown = () => oneRead('kiosk down', async () => {
+    const engine = require('../aiops/engine');
+    const { isTest } = require('../aiops/fixes');
+    const open = await engine.store.list({ status: 'open', limit: 100 });
+    const incident = open.find((i) => i.detector === 'services' && i.kind === 'down' && i.subject === 'kiosk' && !isTest(i));
+    return incident ? { id: incident.id, since: incident.opened_at } : null;
+});
 
 // A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps failing
 // (the detection keeps that fault quiet). The page then still says that the kiosk server is down and who marked it.

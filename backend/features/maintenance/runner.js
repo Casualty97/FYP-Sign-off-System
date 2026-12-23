@@ -220,6 +220,8 @@ function startOnServer({ port, host, cert }) {
         save: ({ trigger }) => save.run({ trigger }),
         mail: () => probes.mail({ emailCheck: healthRecorder.latest('email'), maxAgeMs: healthRecorder.maxAgeMs('email') })
     });
+    // the first overview after a start then finds its two database connections open
+    require('./checksLog').warm();
 }
 
 module.exports = { ...runner, startOnServer, createRunner, STEPS, FIRST_RUN_DELAY_MS, TIMER_MS, KEEP_RUNS_MS, DEFAULT_EVERY_SECONDS, STEP_GUARD_MS };

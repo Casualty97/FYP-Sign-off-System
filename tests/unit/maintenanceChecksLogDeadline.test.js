@@ -142,6 +142,60 @@ test('a pool that cannot be asked answers null at once, and the next call asks i
     assert.equal((await within([reads.week()], 500))[0].checks, 6);
 });
 
+test('the overview waits at most 1.5 s for its reads', { timeout: 5000 }, async (t) => {
+    const f = database();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const reads = [load(f).week(), load(f).line()], got = [];
+    reads.forEach((read) => read.then((value) => got.push(value)));
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(1499);
+    await turn();
+    assert.deepEqual(got, []);
+    t.mock.timers.tick(1);
+    await turn();
+    assert.deepEqual(got, [null, null]);
+});
+
+test('a read that ends with an error and rows is not read', { timeout: 5000 }, async () => {
+    const reads = load(database()).createReads({ pool: () => ({ query: (sql, params, cb) => setImmediate(cb, lost(), ROWS[kindOf(sql)]) }), waitMs: 1000 });
+    assert.deepEqual([await reads.week(), await reads.line()], [null, null]);
+});
+
+test('the admin server opens both connections of the overview reads when it starts, and a database that fails then is quiet', { timeout: 5000 }, async () => {
+    const f = database();
+    const reads = load(f).createReads({ pool: () => f.pool, waitMs: 40 });
+    const warm = reads.warm();
+    // both questions are out at the same time, so the pool has to open its two connections
+    assert.deepEqual(f.open(), { week: 1, line: 1 });
+    await f.end(lost());
+    await warm;
+    f.answering = true;
+    assert.equal((await reads.week()).checks, 6, 'the first overview reads as usual');
+    const closed = load(f).createReads({ pool: () => { throw new Error('Pool is closed.'); }, waitMs: 40 });
+    await closed.warm();
+    await load(database()).createReads({ pool: () => ({ query() {} }), waitMs: 40 }).warm();
+});
+
+test('the start of the path check asks the two overview reads once', { timeout: 5000 }, async (t) => {
+    const f = database();
+    load(f);
+    const put = (name, exports) => { const file = require.resolve('../../backend/features/' + name); require.cache[file] = { id: file, filename: file, loaded: true, exports }; t.after(() => { delete require.cache[file]; }); };
+    // what the steps of a run need: no run starts in this test
+    put('aiops/healthRecorder', { latest: () => () => null, maxAgeMs: () => () => 0 });
+    put('serverControl/openState', { current: () => null });
+    put('feedback/routes', { saveFeedbackToDatabase() {} });
+    put('feedback/validationRules', { validateFeedbackSubmission() {} });
+    put('feedback/pledgeSentiment', { detectPledgeSentimentRule() {} });
+    const RUNNER = require.resolve('../../backend/features/maintenance/runner');
+    delete require.cache[RUNNER];
+    const runner = require(RUNNER);
+    t.after(() => { runner.stop(); delete require.cache[RUNNER]; });
+    runner.startOnServer({ port: 1, host: '127.0.0.1', cert: null });
+    assert.equal(runner.isStarted(), true);
+    assert.deepEqual(f.started, { week: 1, line: 1 });
+    await f.end();
+});
+
 test('a read that was answered leaves no timer behind', { timeout: 5000 }, async (t) => {
     const f = database();
     f.answering = true;

@@ -6,6 +6,7 @@
 // <Jun Kai start>
 const { slotsOf } = require('../health/history');
 const { cleanReason } = require('./snapshots');
+const { createOneRead } = require('./oneRead');
 // loaded on first use, so the unit tests run without a database
 const db = () => require('../../core/db');
 
@@ -101,27 +102,17 @@ async function save(entry) {
 // week and line; given can replace the pool and the wait (the unit tests)
 function createReads(given) {
     const d = { waitMs: READ_WAIT_MS, pool: () => db().sidePool(...READ_POOL), ...given };
-    const out = {}, reading = {};
+    const out = {};
     // the rows, or null when the database failed; it ends only when the query itself has ended
     const ask = (sql, params) => new Promise((resolve) => {
         try { d.pool().query(sql, params, (error, rows) => resolve(error || !Array.isArray(rows) ? null : rows)); } catch { resolve(null); }
     });
-    // One query of each kind at a time, shared by the calls that come while it is out. After waitMs they get null, but
-    // the query keeps its place until it ends: closing its connection would not stop it in MySQL, so a new query every
-    // round would pile up there. Calls that come in that time get null at once, and never its late rows
-    const once = (kind, sql, params, made) => {
-        if (!reading[kind]) {
-            reading[kind] = new Promise((resolve) => {
-                const timer = setTimeout(resolve, d.waitMs, null);
-                ask(sql, params).then((rows) => {
-                    clearTimeout(timer);
-                    reading[kind] = null;
-                    resolve(rows);
-                });
-            }).then((rows) => (rows ? made(rows) : null));
-        }
-        return reading[kind];
-    };
+    // one query of each kind at a time (oneRead.js); made turns its rows into the answer, and no rows is null
+    const oneRead = createOneRead({ waitMs: d.waitMs });
+    const once = (kind, sql, params, made) => oneRead(kind, async () => {
+        const rows = await ask(sql, params);
+        return rows ? made(rows) : null;
+    });
 
     // { from, passed, checks }: the checks of the past 7 days, and how many of them passed every step; null when they
     // could not be read, never a week with no checks
@@ -140,10 +131,13 @@ function createReads(given) {
             return { from: new Date(from).toISOString(), blockMs: BLOCK_MS, blocks: blocksOf(rows, from), since: Number.isFinite(first) ? new Date(first).toISOString() : null };
         });
     };
+    // Asked once when the admin server starts (runner.js). Both reads go out together, so the pool opens its two connections
+    // and the first overview does not wait for them. It never fails: a read that brings nothing is null
+    out.warm = () => Promise.all([out.week(), out.line()]);
     return out;
 }
 
-const { week, line } = createReads();
+const { week, line, warm } = createReads();
 
-module.exports = { save, insert, detailOf, week, line, createReads, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS, READ_WAIT_MS };
+module.exports = { save, insert, detailOf, week, line, warm, createReads, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS, READ_WAIT_MS };
 // <Jun Kai end>
