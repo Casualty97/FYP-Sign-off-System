@@ -10,7 +10,7 @@ const noAccount = () => ({
   custom: { host: '', port: 587, secure: false, user: '', pass: '' }
 });
 
-// why the saved account cannot be used right now (a damaged file, or one that cannot be opened), or null
+// why the last read gave no saved account (a damaged file, or one that cannot be opened), or null
 const emailConfigProblem = () => settingsFile.trouble();
 
 // The saved account, or an empty one. Without a provider when the file could not be read: which one it was is not known.
@@ -20,9 +20,8 @@ function getEmailConfig() {
   return settingsFile.state() === 'missing' ? noAccount() : { ...noAccount(), provider: '' };
 }
 
-function saveEmailConfig(cfg) {
-  settingsFile.save({ ...cfg, provider: cfg.provider || 'gmail' });
-}
+// Returns a function that puts the file from before this save back
+const saveEmailConfig = (cfg) => settingsFile.save(cfg);
 // <Jun Kai end>
 
 function getSafeEmailConfig() {

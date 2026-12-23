@@ -43,9 +43,12 @@ function readBytes(file) {
     }
 }
 
+// Notepad and Windows PowerShell can put a mark of three bytes (a BOM) in front of a good file
+const parseJson = (bytes) => JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+
 function readJson(file, fallback) {
     try {
-        return JSON.parse(readBytes(file).toString('utf8'));
+        return parseJson(readBytes(file));
     } catch (error) {
         // without the text of the JSON error: it quotes the file
         if (error.code !== 'ENOENT') console.error(`⚠️ Could not read ${file}: ${error.code || 'it is cut off or damaged'}`);
@@ -54,12 +57,11 @@ function readJson(file, fallback) {
 }
 
 // flush: the text is on the disk before the rename, so a power cut cannot leave the new name on an empty file
-// patience: how long to keep trying while another program holds the file
-function writeJsonAtomic(file, data, { flush = false, patience = RENAME_MS } = {}) {
+function writeAtomic(file, content, { flush = false } = {}) {
     const tmp = `${file}.${process.pid}.tmp`;
     const dropTmp = () => { try { fs.unlinkSync(tmp); } catch { /* ignore */ } };
     try {
-        fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { flush });
+        fs.writeFileSync(tmp, content, { flush });
     } catch (error) {
         dropTmp(); // the disk is full: half a temp file helps nobody
         throw error;
@@ -71,11 +73,13 @@ function writeJsonAtomic(file, data, { flush = false, patience = RENAME_MS } = {
     for (let attempt = 0; ; attempt++) {
         try { fs.renameSync(tmp, file); return; }
         catch (error) {
-            if (performance.now() - started >= patience || !['EPERM', 'EBUSY', 'EACCES', 'EEXIST'].includes(error.code)) { dropTmp(); throw error; }
+            if (performance.now() - started >= RENAME_MS || !['EPERM', 'EBUSY', 'EACCES', 'EEXIST'].includes(error.code)) { dropTmp(); throw error; }
             if (attempt % 25 === 24) pause(10);
         }
     }
 }
+
+const writeJsonAtomic = (file, data, options) => writeAtomic(file, JSON.stringify(data, null, 2), options);
 // <Jun Kai end>
 
-module.exports = { readJson, readBytes, waitForSave, writeJsonAtomic };
+module.exports = { readJson, readBytes, parseJson, waitForSave, writeAtomic, writeJsonAtomic };

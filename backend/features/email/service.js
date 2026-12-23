@@ -995,11 +995,11 @@ let SENDER_EMAIL;
 
 // Initialize / reload email transporter from config file
 async function reloadEmailService() {
+    const cfg = getEmailConfig();
     // <Jun Kai start> a file that cannot be read is not "no account": the login in use stays, and the error says why
     const problem = emailConfigProblem();
     if (problem) throw new Error(problem);
     // <Jun Kai end>
-    const cfg = getEmailConfig();
     const provider = (cfg.provider || '').toLowerCase();
 
     let transporter;

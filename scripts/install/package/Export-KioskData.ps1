@@ -97,9 +97,9 @@ function Invoke-Export {
         foreach ($pair in @(@('backend\data', 'backend-data'), @('uploads', 'uploads'))) {
             $src = Join-Path $app $pair[0]
             if (Test-Path -LiteralPath $src) {
-                # copies of damaged settings files and unfinished saves stay on this PC: one can hold an old mail login
+                # copies of old settings files and unfinished saves stay on this PC: one can hold an old mail login
                 $skip = @()
-                if ($pair[0] -eq 'backend\data') { $skip = @('/XF', '*.damaged-*', '*.tmp') }
+                if ($pair[0] -eq 'backend\data') { $skip = @('/XF', '*.damaged-*', '*.good-*', '*.tmp') }
                 $code = Invoke-Native 'robocopy.exe' (@($src, (Join-Path $content $pair[1]), '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2') + $skip) -Quiet
                 if ($code -ge 8) { Write-Bad "$($pair[0]) could not be copied (robocopy exit code $code)"; return $ExitFailed }
             }

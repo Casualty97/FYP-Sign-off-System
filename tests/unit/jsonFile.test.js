@@ -68,11 +68,15 @@ test('a new kiosk without the file is told at once, also next to the temp file o
     const old = new Date(Date.now() - 10 * 60 * 1000);
     fs.writeFileSync(TEMP, '{"from":"a crash"}');
     fs.utimesSync(TEMP, old, old);
+    const early = new Date(Date.now() + 60 * 60 * 1000);
+    fs.writeFileSync(`${FILE}.4712.tmp`, '{"from":"a crash while the clock was wrong"}');
+    fs.utimesSync(`${FILE}.4712.tmp`, early, early);
     fs.writeFileSync(path.join(folder, 'aa.json.4711.tmp'), '{}');
     fs.writeFileSync(path.join(folder, 'a.json.txt'), '{}');
     const reads = t.mock.method(fs, 'readFileSync');
+    const log = t.mock.method(console, 'error', () => {});
     assert.equal(readJson(FILE, 'nothing'), 'nothing');
-    assert.equal(reads.mock.callCount(), 1, 'it did not wait');
+    assert.deepEqual([reads.mock.callCount(), log.mock.callCount()], [1, 0], 'it did not wait, and a file that was never saved is no fault');
     reads.mock.restore();
     const { ms } = timed(() => paths.dataFile('a.json'));
     assert.ok(ms < 250, `the default file is put there at once, after ${Math.round(ms)} ms`);
@@ -103,17 +107,23 @@ test('a file Windows lists already but cannot open yet is waited for', (t) => {
     assert.deepEqual(readJson(FILE, 'nothing'), { from: 'the save' });
 });
 
-test('a save whose place was taken in the middle by another file is tried again', (t) => {
+test('a save is tried again while the file is held or its place was taken, and ends at once when waiting cannot help', (t) => {
     clear();
     fs.writeFileSync(FILE, '{"from":"before"}');
     const real = fs.renameSync;
-    let tries = 0;
-    t.mock.method(fs, 'renameSync', (from, to) => {
-        if (++tries === 1) throw Object.assign(new Error('EEXIST: file already exists, rename'), { code: 'EEXIST' });
+    let codes = ['EEXIST', 'EBUSY', 'EPERM', 'EACCES'];
+    const rename = t.mock.method(fs, 'renameSync', (from, to) => {
+        const code = codes.shift();
+        if (code) throw Object.assign(new Error(`${code}: made up, rename`), { code });
         real(from, to);
     });
     writeJsonAtomic(FILE, { from: 'the save' });
+    assert.equal(rename.mock.callCount(), 5);
     assert.deepEqual(readJson(FILE, 'nothing'), { from: 'the save' });
+    codes = ['ENOSPC'];
+    assert.throws(() => writeJsonAtomic(FILE, { from: 'a save with a full disk' }), { code: 'ENOSPC' });
+    assert.equal(rename.mock.callCount(), 6);
+    assert.deepEqual(fs.readdirSync(path.dirname(FILE)), ['a.json']);
 });
 
 test('the log line about a file that cannot be read names the file and never quotes it', (t) => {
@@ -125,5 +135,11 @@ test('the log line about a file that cannot be read names the file and never quo
     assert.equal(readJson(FILE, 'nothing'), 'nothing');
     assert.equal(lines.length, 1);
     assert.match(lines[0], /a\.json: it is cut off or damaged$/);
+});
+
+test('the three extra bytes Notepad can put in front of a file do not make it a damaged one', () => {
+    clear();
+    fs.writeFileSync(FILE, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from('{"from":"Notepad"}')]));
+    assert.deepEqual(readJson(FILE, 'nothing'), { from: 'Notepad' });
 });
 // <Jun Kai end>

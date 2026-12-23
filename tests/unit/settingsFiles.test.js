@@ -33,6 +33,7 @@ stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false })
 // the real paths, with the settings files and the uploads in the temp folder
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
 
+const settingsFile = require('../../backend/core/settingsFile');
 const parameters = require('../../backend/features/parameters/store');
 const email = require('../../backend/features/email/configStore');
 const templates = require('../../backend/features/email/templateStore');
@@ -104,7 +105,12 @@ const STORES = [
     }
 ];
 const copiesOf = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(name.replace(/\.json$/, '.damaged-'))).sort();
-const clear = () => { for (const f of fs.readdirSync(DIR)) fs.rmSync(at(f), { recursive: true, force: true }); };
+const goodCopies = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(name.replace(/\.json$/, '.good-'))).sort();
+// an empty data folder, and a server that has just started
+const clear = () => {
+    for (const f of fs.readdirSync(DIR)) fs.rmSync(at(f), { recursive: true, force: true });
+    for (const { name } of STORES) Object.assign(settingsFile.open(name).entry, { last: null, told: null, seen: false, guessed: false });
+};
 
 for (const store of STORES) {
     test(`${store.name}: half a file is read as the built in settings, and is kept as a copy when a save replaces it`, async () => {
@@ -171,7 +177,6 @@ test('the kiosk settings are never read half written while another process saves
 
 const PARAMS = STORES[0];
 const MAIL = STORES[1];
-const settingsFile = require('../../backend/core/settingsFile');
 const { writeJsonAtomic } = require('../../backend/core/jsonFile');
 const vm = require('vm');
 
@@ -262,9 +267,15 @@ for (const store of STORES) {
         assert.match(problem.text, /could not be opened just now\..* until it opens again\. Nothing is saved over it before that\.$/);
         assert.doesNotMatch(problem.text, /damaged/);
         assert.equal(await store.read(), 'Ours');
-        assert.deepEqual(copiesOf(store.name), []);
-        assert.deepEqual(settingsFile.problems(), []);
+        assert.deepEqual([copiesOf(store.name), goodCopies(store.name), settingsFile.problems()], [[], [], []]);
+        // a page opened while the file was held shows the built in settings, so the file a save replaces is kept
+        const ours = fs.readFileSync(at(store.name));
         assert.equal(await quiet(() => store.save('Other')), true, 'a save works again once the file opens');
+        if (store.name === 'pledge-topics.json') return; // the pledge pages have a reader of their own
+        assert.deepEqual(goodCopies(store.name).map((f) => fs.readFileSync(at(f))), [ours]);
+        assert.equal(await quiet(() => store.save('Another')), true);
+        assert.deepEqual([goodCopies(store.name).length, copiesOf(store.name).length], [1, 0], 'only the first save after it makes a copy');
+        assert.match(settingsFile.problems()[0].text, /^The .* file \(\S+\) could not be read for a while, so a page may have shown the built in settings\. A copy of it was kept on .*, just before a save: \S+\.good-\d{8}-\d{6}\.json in the data folder of the kiosk\. Check /);
     });
 }
 
@@ -312,9 +323,9 @@ test('a file that is held for a moment only is read in full', async (t) => {
     clear();
     await quiet(() => PARAMS.save('Ours'));
     const real = fs.readFileSync;
-    let tries = 0;
+    let from = null;
     t.mock.method(fs, 'readFileSync', (file, options) => {
-        if (String(file) === at(PARAMS.name) && ++tries <= 3) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        if (String(file) === at(PARAMS.name) && performance.now() - (from ??= performance.now()) < 25) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
         return real(file, options);
     });
     assert.equal(PARAMS.read(), 'Ours');
@@ -402,14 +413,14 @@ test('System Health tells what is damaged now, then for 7 days which copy was ke
     fs.writeFileSync(at(PARAMS.name), '{"cut');
     fs.writeFileSync(at(MAIL.name), '');
     assert.deepEqual(settingsFile.problems(), [
-        { name: 'parametersConfig.json', text: 'The kiosk settings file (parametersConfig.json) could not be read. The built in kiosk settings are in use. The damaged file is still there, and a copy of it is kept when these settings are saved again.' },
-        { name: 'emailConfig.json', text: 'The mail account file (emailConfig.json) could not be read. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.' }
+        { name: 'parametersConfig.json', text: 'The kiosk settings file (parametersConfig.json) could not be read: it is cut off or damaged. The built in kiosk settings are in use. The damaged file is still there, and a copy of it is kept when these settings are saved again.' },
+        { name: 'emailConfig.json', text: 'The mail account file (emailConfig.json) could not be read: it is cut off or damaged. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.' }
     ]);
     await quiet(() => PARAMS.save('New'));
     await quiet(() => MAIL.save('a@example.com'));
     const after = settingsFile.problems();
     assert.equal(after.length, 2, 'a save does not make the damage disappear unseen');
-    assert.match(after[0].text, /^The kiosk settings file \(parametersConfig\.json\) was damaged\. A copy of it was kept on 23 Dec 2026,? (at )?4:20.am, before new settings were saved: parametersConfig\.damaged-20261223-042015\.json in backend\/data\. Check the kiosk and tree settings: some may be back to the built in ones\. This line goes away 7 days after the copy was made\.$/);
+    assert.match(after[0].text, /^The kiosk settings file \(parametersConfig\.json\) was damaged\. A copy of it was kept on 23 Dec 2026,? (at )?4:20.am, just before a save: parametersConfig\.damaged-20261223-042015\.json in the data folder of the kiosk\. Check the kiosk and tree settings: some may be back to the built in ones\. This line goes away 7 days after the copy was made\.$/);
     assert.match(after[1].text, /Check the mail account and send a test email\./);
     const day = 24 * 60 * 60 * 1000;
     assert.equal(settingsFile.problems(new Date(Date.now() + 7 * day)).length, 2);
@@ -418,14 +429,19 @@ test('System Health tells what is damaged now, then for 7 days which copy was ke
     fs.writeFileSync(at(PARAMS.name), '{"cut again');
     const again = settingsFile.problems().filter((p) => p.name === PARAMS.name);
     assert.equal(again.length, 1);
-    assert.match(again[0].text, /could not be read\. .* The damaged file is still there/);
+    assert.match(again[0].text, /cut off or damaged\. .* The damaged file is still there/);
 });
 
 test('the words for staff are plain: no dashes, no AI and no promise about what was lost', () => {
     clear();
     for (const store of STORES) fs.writeFileSync(at(store.name), '');
     const texts = settingsFile.problems().map((p) => p.text);
-    assert.equal(texts.length, 5);
+    for (const store of STORES) { fs.rmSync(at(store.name)); settingsFile.open(store.name).entry.seen = true; }
+    texts.push(...settingsFile.problems().map((p) => p.text));
+    for (const store of STORES) fs.writeFileSync(at(store.name.replace('.json', '.good-29991231-000000.json')), '');
+    for (const store of STORES) settingsFile.open(store.name).entry.seen = false;
+    texts.push(...settingsFile.problems().map((p) => p.text));
+    assert.equal(texts.length, 15);
     for (const text of texts) {
         assert.doesNotMatch(text, /[\u2010-\u2015]|undefined|\bnull\b|\bparse|nothing (is|was) lost/i, text);
         for (const sentence of text.split(/\. /)) assert.ok(sentence.split(' ').length <= 26, sentence);
@@ -439,9 +455,9 @@ test('a mail account file that cannot be read is told as that, not as "no accoun
     assert.equal(await quiet(() => service.reloadEmailService()), true);
     fs.writeFileSync(at(MAIL.name), '{"provider":"outlook","outlook":{"user":"x"');
     await quiet(async () => {
-        await assert.rejects(service.reloadEmailService(), /^Error: The mail account file \(emailConfig\.json\) could not be read\./);
+        await assert.rejects(service.reloadEmailService(), /^Error: The mail account file \(emailConfig\.json\) could not be read: it is cut off or damaged\./);
         const { status } = (await send(emailRoutes, 'GET', '/status')).body;
-        assert.match(status.problem, /^The mail account file \(emailConfig\.json\) could not be read\./);
+        assert.match(status.problem, /^The mail account file \(emailConfig\.json\) could not be read: it is cut off or damaged\./);
         assert.equal(email.getEmailConfig().provider, '', 'which provider it was is not known');
         // the page sends its masked password back: without the old one there is nothing to keep, so it asks for it
         const masked = await send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', senderEmail: 'new@example.com', gmail: { user: 'u', pass: '********' } });
@@ -487,29 +503,36 @@ test('a new mail account and a VIP added or removed each leave one line in Audit
     assert.deepEqual([say('EMAIL_CONFIG_UPDATED'), say('ADD_VIP', 41), say('DELETE_VIP')], ['changed the mail account', 'added VIP #41', 'removed a VIP']);
 });
 
-test('a mail account that was saved and could not be put back is a change too', async (t) => {
+test('a mail account the mail service refuses is taken back, and one that could not be taken back is a change', async (t) => {
     clear();
     const service = require('../../backend/features/email/service');
-    await quiet(() => MAIL.save('kiosk@example.com'));
     const body = { provider: 'gmail', senderEmail: 'other@example.com', gmail: { user: 'u', pass: 'made-up' } };
     const audits = () => asked.filter((q) => /INSERT INTO audit_logs/.test(q.sql)).length;
+    const put = () => quiet(() => send(adminRoutes, 'PUT', '/email-config', body));
+    const problem = async () => (await quiet(() => send(emailRoutes, 'GET', '/status'))).body.status.problem;
     t.mock.method(service, 'reloadEmailService', async () => { throw new Error('refused'); });
     asked.length = 0;
-    const putBack = await quiet(() => send(adminRoutes, 'PUT', '/email-config', body));
-    assert.match(putBack.body.error, /^Not saved/);
-    assert.equal(MAIL.read(), 'kiosk@example.com');
-    assert.equal(audits(), 0);
-    // the same with a damaged file: there is no old account to put back, so an empty one stays, and the copy is there
-    fs.writeFileSync(at(MAIL.name), '{"cut');
-    await quiet(() => send(adminRoutes, 'PUT', '/email-config', body));
-    assert.deepEqual([email.getEmailConfig().provider, MAIL.read(), audits()], ['gmail', '', 0]);
-    assert.equal(copiesOf(MAIL.name).length, 1);
+    assert.match((await put()).body.error, /^Not saved/);
+    assert.ok(!fs.existsSync(at(MAIL.name)), 'there was no account before, so there is none now');
+    assert.equal(await problem(), null);
     await quiet(() => MAIL.save('kiosk@example.com'));
-    const real = email.saveEmailConfig;
+    assert.match((await put()).body.error, /^Not saved/);
+    assert.equal(MAIL.read(), 'kiosk@example.com');
+    // a damaged file comes back byte for byte, so the page never says that no account was set up
+    fs.writeFileSync(at(MAIL.name), '{"cut');
+    assert.match((await put()).body.error, /^Not saved/);
+    assert.equal(fs.readFileSync(at(MAIL.name), 'utf8'), '{"cut');
+    assert.match(await problem(), /cut off or damaged/);
+    assert.deepEqual([copiesOf(MAIL.name).length, audits()], [1, 0]);
+    await quiet(() => MAIL.save('kiosk@example.com'));
+    const real = fs.renameSync;
     let saves = 0;
-    t.mock.method(email, 'saveEmailConfig', (cfg) => { if (++saves === 2) throw new Error('disk full'); real(cfg); });
-    const stays = await quiet(() => send(adminRoutes, 'PUT', '/email-config', body));
-    assert.equal(stays.status, 500);
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (++saves > 1) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${to}'`), { code: 'EPERM', syscall: 'rename' });
+        real(from, to);
+    });
+    const stays = await put();
+    assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved.']);
     assert.equal(MAIL.read(), 'other@example.com');
     assert.equal(audits(), 1);
 });
@@ -590,29 +613,49 @@ test('two saves right after a damaged file both work, and the second makes no co
     assert.equal(copiesOf(MAIL.name).length, 1);
 });
 
-test('a save the disk refuses is told in a plain sentence, without the folder or the error text of the system', async (t) => {
-    clear();
-    await quiet(() => MAIL.save('ours@example.com'));
-    t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error(`ENOSPC: no space left on device, rename '${at(MAIL.name)}'`), { code: 'ENOSPC' }); });
-    const { status, body } = await quiet(() => send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', gmail: { user: 'u', pass: 'made-up' } }));
-    assert.deepEqual([status, body.error], [500, 'emailConfig.json could not be written (ENOSPC), so nothing was saved and the old settings are still there.']);
-    assert.equal(MAIL.read(), 'ours@example.com');
+test('a refused save says why in words for staff, and only the log holds the code', async (t) => {
+    const held = 'another program has it open. Try again in a minute.';
+    let fail = null;
+    const real = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (fail) throw Object.assign(new Error(`${fail}: made up, rename '${to}'`), { code: fail, syscall: 'rename' });
+        real(from, to);
+    });
+    for (const [code, why] of [['EPERM', held], ['EBUSY', held], ['ENOSPC', 'the disk is full.'], ['ENOENT', 'Windows did not allow it.']]) {
+        for (const old of ['good', 'damaged']) {
+            clear();
+            fail = null;
+            await quiet(() => MAIL.save('ours@example.com'));
+            if (old === 'damaged') fs.writeFileSync(at(MAIL.name), '{"cut');
+            const before = fs.readFileSync(at(MAIL.name));
+            fail = code;
+            const { lines, result } = await logOf(() => send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', gmail: { user: 'u', pass: 'made-up' } }));
+            assert.deepEqual([result.status, result.body.error], [500, `The mail account file could not be saved, because ${why}${old === 'good' ? ' The old settings are still there.' : ''}`]);
+            assert.ok(lines.includes(`⚠️ emailConfig.json was not changed (${code}).`), lines.join('\n'));
+            assert.deepEqual(fs.readFileSync(at(MAIL.name)), before);
+        }
+    }
 });
 
-test('a save an admin waits for goes on trying after a background write would have given up', async (t) => {
+test('a save over a held file gives up after about 300 ms, and over a read only file at once', async (t) => {
     clear();
     await quiet(() => PARAMS.save('Ours'));
-    const real = fs.renameSync;
-    let from = null;
-    t.mock.method(fs, 'renameSync', (tmp, file) => {
-        from ??= performance.now();
-        if (performance.now() - from < 500) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
-        real(tmp, file);
+    const save = () => quiet(() => { try { settingsFile.open(PARAMS.name).save({}); return 'saved'; } catch (error) { return error.message; } });
+    const rename = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }); });
+    const from = performance.now();
+    assert.match(await save(), /another program has it open/);
+    const ms = performance.now() - from;
+    assert.ok(ms >= 290 && ms < 900, `${Math.round(ms)} ms, while every visitor waits`);
+    const tries = rename.mock.callCount();
+    const real = fs.accessSync;
+    t.mock.method(fs, 'accessSync', (file, mode) => {
+        if (String(file) === at(PARAMS.name) && mode === fs.constants.W_OK) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        return real(file, mode);
     });
-    assert.throws(() => writeJsonAtomic(at('background.json'), {}), { code: 'EPERM' });
-    from = null;
-    assert.equal(await quiet(() => PARAMS.save('New')), true);
-    assert.equal(PARAMS.read(), 'New');
+    assert.equal(await save(), 'The kiosk settings file could not be saved, because it is set to read only.');
+    assert.equal(rename.mock.callCount(), tries, 'no try at all, so no wait');
+    assert.equal(PARAMS.read(), 'Ours');
+    assert.deepEqual(fs.readdirSync(DIR), [PARAMS.name]);
 });
 
 test('a refused save does not block the save after it', async (t) => {
@@ -623,7 +666,7 @@ test('a refused save does not block the save after it', async (t) => {
     await quiet(MAIL.read);
     fs.writeFileSync(at(MAIL.name), good); // put back by hand, after the page was opened
     await quiet(async () => {
-        assert.throws(() => email.saveEmailConfig({ provider: 'gmail' }), /emailConfig\.json can be read again only now, so nothing was saved over it\./);
+        assert.throws(() => email.saveEmailConfig({ provider: 'gmail' }), /^Error: The mail account file can be read again only now, so nothing was saved over it\./);
         assert.deepEqual(fs.readFileSync(at(MAIL.name)), good);
         assert.equal(await MAIL.save('new@example.com'), true);
     });
@@ -657,7 +700,7 @@ test('a file that stays held costs every later read one try, not a wait', async 
     });
     const { lines } = await logOf(() => { PARAMS.read(); tries = 0; PARAMS.read(); PARAMS.read(); });
     assert.equal(tries, 2);
-    assert.deepEqual(lines, ['⚠️ parametersConfig.json could not be opened (EBUSY). The built in kiosk settings are in use until it opens again.']);
+    assert.deepEqual(lines, ['⚠️ parametersConfig.json could not be opened just now (EBUSY). The built in kiosk settings are in use until it opens again.']);
 });
 
 test('an old copy that another program holds does not stop a save', async (t) => {
@@ -705,19 +748,92 @@ test('the Email page says that the saved account cannot be read before it says t
     assert.equal((await shown({ configured: false, problem: null }))[1], 'No mail account set up');
 });
 
-test('the data export skips every copy of a damaged file and every temp file, by the names they really get', async () => {
+test('the data export skips every copy of an old file and every temp file, by the names they really get', async () => {
     clear();
     fs.writeFileSync(at(MAIL.name), '{"cut');
     await quiet(() => MAIL.save('a@example.com'));
+    settingsFile.open(MAIL.name).entry.guessed = true;
+    await quiet(() => MAIL.save('b@example.com'));
     const script = fs.readFileSync(path.join(__dirname, '../../scripts/install/package/Export-KioskData.ps1'), 'utf8');
     const list = /if \(\$pair\[0\] -eq 'backend\\data'\) \{ \$skip = @\('\/XF', ([^)]*)\) \}/.exec(script);
     assert.ok(list, 'the export has a list of names it leaves out of backend\\data');
     const patterns = [...list[1].matchAll(/'([^']+)'/g)].map((m) => new RegExp(`^${m[1].replace(/\./g, '\\.').replace(/\*/g, '.*')}$`));
     const skipped = (name) => patterns.some((re) => re.test(name));
-    const [copy] = copiesOf(MAIL.name);
-    assert.ok(skipped(copy), copy);
-    assert.ok(skipped(copy.replace('.json', '-2.json')));
+    assert.match(script, /Invoke-Native 'robocopy\.exe' \(@\(\$src, .*\) \+ \$skip\)/, 'the list reaches the copy command');
+    const copies = [...copiesOf(MAIL.name), ...goodCopies(MAIL.name)];
+    assert.equal(copies.length, 2);
+    for (const copy of copies) assert.ok(skipped(copy) && skipped(copy.replace('.json', '-2.json')), copy);
     assert.ok(skipped(`${MAIL.name}.${process.pid}.tmp`));
     for (const store of STORES) assert.ok(!skipped(store.name), store.name);
+});
+
+test('a settings file that disappears after this server read it is told like a damaged one', async () => {
+    clear();
+    for (const store of [PARAMS, MAIL]) { await quiet(() => store.save('Ours')); fs.rmSync(at(store.name)); }
+    const { lines } = await logOf(() => { for (let i = 0; i < 3; i++) { assert.equal(PARAMS.read(), PARAMS.builtIn); assert.equal(email.getEmailConfig().provider, ''); } });
+    assert.deepEqual(lines, [
+        '⚠️ parametersConfig.json is not there any more. The built in kiosk settings are in use.',
+        '⚠️ emailConfig.json is not there any more. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page.'
+    ]);
+    assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The built in kiosk settings are in use. Save these settings again to make a new file.');
+    for (const store of [PARAMS, MAIL]) assert.equal(await quiet(() => store.save('New')), true);
+    assert.deepEqual(settingsFile.problems(), []);
+    assert.deepEqual(fs.readdirSync(DIR).sort(), [MAIL.name, PARAMS.name], 'there was nothing to copy');
+});
+
+test('a data folder that was removed does not stop System Health, and the next save makes it again', async () => {
+    clear();
+    await quiet(() => PARAMS.save('Ours'));
+    fs.rmSync(DIR, { recursive: true, force: true });
+    assert.deepEqual(settingsFile.problems().map((p) => p.name), [PARAMS.name]);
+    assert.equal(await quiet(() => PARAMS.save('New')), true);
+    assert.equal(PARAMS.read(), 'New');
+});
+
+test('a good file with the three extra bytes of Notepad in front is a good file', async () => {
+    for (const store of STORES) {
+        clear();
+        await quiet(() => store.save('Ours'));
+        fs.writeFileSync(at(store.name), Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), fs.readFileSync(at(store.name))]));
+        assert.deepEqual(settingsFile.problems(), [], store.name);
+        // the pledge pages have a reader of their own
+        if (store.name !== 'pledge-topics.json') assert.equal(await store.read(), 'Ours', store.name);
+        assert.equal(await quiet(() => store.save('New')), true, store.name);
+        assert.deepEqual(copiesOf(store.name), [], store.name);
+    }
+});
+
+test('a save is the first thing a server does with a good file: it works, without a copy', async () => {
+    for (const store of STORES) {
+        clear();
+        await quiet(() => store.save('Ours'));
+        Object.assign(settingsFile.open(store.name).entry, { last: null, told: null, seen: false });
+        const { result } = await logOf(() => store.save('New'));
+        assert.equal(result, true, store.name);
+        assert.deepEqual(fs.readdirSync(DIR), [store.name]);
+    }
+});
+
+test('each kind of copy has its own 3 places, and System Health tells the newest copy', async (t) => {
+    clear();
+    const good = ['20261201-000000', '20261202-000000', '20261203-000000'].map((n) => `parametersConfig.good-${n}.json`);
+    for (const name of [...good, 'parametersConfig.damaged-20261130-000000.json']) fs.writeFileSync(at(name), name);
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 23, 4, 20, 15) });
+    assert.deepEqual(settingsFile.problems(), [], 'copies from weeks ago are not told any more');
+    fs.writeFileSync(at(PARAMS.name), '{"cut');
+    assert.equal(await quiet(() => PARAMS.save('New')), true);
+    assert.deepEqual(goodCopies(PARAMS.name), good);
+    assert.deepEqual(copiesOf(PARAMS.name), ['parametersConfig.damaged-20261130-000000.json', 'parametersConfig.damaged-20261223-042015.json']);
+    assert.match(settingsFile.problems()[0].text, /damaged-20261223-042015\.json/);
+});
+
+test('System Health says what staff can do: no page saves the pledge topics, and a restart does not come twice', async () => {
+    clear();
+    for (const name of ['pledge-topics.json', MAIL.name]) fs.writeFileSync(at(name), '{"cut');
+    assert.deepEqual(settingsFile.problems().map((p) => p.text), [
+        // this server never had a good file, so the login is gone already
+        'The mail account file (emailConfig.json) could not be read: it is cut off or damaged. The kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.',
+        'The pledge topics file (pledge-topics.json) could not be read: it is cut off or damaged. The built in pledge topics are in use. No admin page can save the pledge topics, so ask the person who looks after the kiosk to put the file back.'
+    ]);
 });
 // <Jun Kai end>
