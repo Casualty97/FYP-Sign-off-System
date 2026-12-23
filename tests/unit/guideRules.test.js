@@ -163,6 +163,9 @@ test('a check that did not run, or gave no real figure, gives no result', () => 
         const out = resultOf(reading(16, 1240), take(check));
         assert.deepEqual([out.result, out.reason, out.after], ['unknown', 'no-reading', null], JSON.stringify(check));
     }
+    assert.equal(take({ status: 'ok', latencyMs: '14' }).ms, null, 'text is not saved as a figure');
+    const bare = rules.readingOf({ check: { status: 'ok', latencyMs: 14 }, evidence: null, sensitivity: 3, at: at(18) });
+    assert.deepEqual([bare.ms, bare.line, bare.usual], [14, null, null], 'no evidence was passed in');
     assert.equal(resultOf(null, reading(46, 14)).reason, 'no-reading', 'the first reading has none before it');
     assert.equal(resultOf(reading(31, 1240), null).reason, 'no-reading');
 });
@@ -190,7 +193,8 @@ test('the same reading twice, or two in the wrong order, is no pair', () => {
     assert.equal(resultOf(reading(31, 1240), reading(31, 1240)).reason, 'out-of-order');
     assert.equal(resultOf(reading(46, 1240), reading(31, 14)).reason, 'out-of-order');
     assert.equal(resultOf(reading(31, 1240, { steady: null }), reading(46, 14)).reason, 'out-of-order');
-    assert.equal(resultOf(reading(31, 1240), reading(46, 14, { steady: null })).reason, 'out-of-order');
+    const last = resultOf(reading(31, 1240), reading(46, 14, { steady: null }));
+    assert.deepEqual([last.reason, last.clock], ['out-of-order', 'unknown']);
 });
 
 test('no result while the health rounds have stopped or the PC has just woken up', () => {
@@ -241,6 +245,10 @@ test('the slow answers began between the last normal check and the first slow on
     // a check that failed has no answer time: the start is then only known to lie in the wider gap
     const failed = askedOf({ runs: [...HOUR.slice(0, -1), round(at(9), null), ...SLOW] });
     assert.deepEqual([failed.lastNormal, failed.firstSlow], [at(4), at(14)]);
+    for (const result of [{ status: 'down', latencyMs: 5000 }, { status: 'down', latencyMs: 0 }, { status: 'ok' }, { status: 'ok', latencyMs: '1200' }]) {
+        const runs = [...HOUR.slice(0, -1), { at: iso(at(9)), results: [{ key: 'database', ...result }] }, ...SLOW];
+        assert.deepEqual([askedOf({ runs }).lastNormal, askedOf({ runs }).firstSlow], [at(4), at(14)], JSON.stringify(result));
+    }
     assert.deepEqual([askedOf({ maxAgeMs: undefined }).exact, askedOf({ maxAgeMs: 5 * MIN }).exact, askedOf({ maxAgeMs: 5 * MIN - 1 }).exact], [false, true, false]);
 });
 
@@ -255,6 +263,10 @@ test('a second slow stretch that replaced the evidence does not move the start',
     assert.equal(askedOf({ runs: [] }).reason, 'not-recorded');
     assert.equal(askedOf({ runs: [], unread: true }).reason, 'unreadable');
     assert.equal(askedOf({ runs: [], since: 'soon' }).firstSlow, null);
+    // the rounds go before the evidence. Where they miss the slow answers, an older stretch and its end do not count
+    assert.equal(askedOf({ since: iso(at(15)) }).firstSlow, at(14));
+    const missing = askedOf({ runs: [round(at(-31), 900), ...HOUR.slice(6)] });
+    assert.deepEqual([missing.firstSlow, missing.lastNormal, missing.over], [at(14), null, null]);
 });
 
 test('with no round for 40 minutes before the first slow check the start is not known more exactly', () => {
@@ -280,7 +292,8 @@ test('a clock that was set back gives no start', () => {
     const back = askedOf({ runs: [...HOUR, ...SLOW, round(at(-41), 1100), round(at(-36), 12)] });
     assert.deepEqual([back.lastNormal, back.firstSlow, back.reason], [null, at(14), 'not-recorded'], 'rounds out of order are not used');
     assert.equal(askedOf({ openedAt: null }).firstSlow, null);
-    assert.equal(askedOf({ runs: [...HOUR, { at: 'soon', results: SLOW[0].results }, ...SLOW] }).lastNormal, null, 'one round cannot be placed');
+    const lost = { at: 'soon', results: SLOW[0].results };
+    for (const runs of [[...HOUR, lost, ...SLOW], [lost, ...HOUR, ...SLOW]]) assert.equal(askedOf({ runs }).lastNormal, null, 'one round cannot be placed');
 });
 
 const run = (start, end, more = {}) => ({ startedAt: iso(start), finishedAt: end === null ? null : iso(end), status: end === null ? 'running' : 'done', live: end === null, restarted: false, ...more });
@@ -316,7 +329,7 @@ test('an archive that ended one second before the last normal check is no lead',
 });
 
 test('the end of an archive is not known when the server restarted while it ran', () => {
-    for (const row of [run(at(11), at(43), { restarted: true }), run(at(11), at(43), { restarted: null, status: 'interrupted' }), run(at(11), at(10)), run(at(11), at(51))]) {
+    for (const row of [run(at(11), at(43), { restarted: true }), run(at(11), at(43), { restarted: null, status: 'interrupted' }), run(at(11), at(10)), run(at(11), at(8)), run(at(11), at(51))]) {
         const out = archive([row], { asked: askedOf({ now: at(50) }), now: at(50) });
         assert.deepEqual([...short(out), out.runs], ['unknown', 'not-recorded', [{ start: at(11), end: null, ended: 'not-known', order: null }]], JSON.stringify(row));
     }
@@ -369,7 +382,7 @@ test('each audit row stands for the moment it is written at', () => {
     assert.deepEqual(kind('RETENTION_CLEANUP_RUN'), ['cleanup-started', 'after', true]);
     assert.deepEqual(kind('DELETE_ARCHIVE_BY_DATE'), ['delete-done', null, false], 'one minute after the first slow check, and its start is not recorded');
     for (const action of ['DATA_EXPORT_UNLOCK_FAILED', 'DATA_EXPORT_UNLOCK_DENIED', 'DATA_EXPORT_UNLOCKED', 'DATA_EXPORT_AUDIT_LOG_DENIED', 'DATA_EXPORT_PHOTOS_FAILED', 'VISITOR_ARCHIVE_RUN',
-        'VISITOR_ARCHIVE_AUTO', 'VISITOR_ARCHIVE_EXPIRE', 'LOGIN', 'DOWNLOAD_LOST_FOUND_CSV', 'HEALTH_SETTINGS_UPDATE']) assert.equal(kind(action), 'clear', action);
+        'VISITOR_ARCHIVE_AUTO', 'VISITOR_ARCHIVE_EXPIRE', 'LOGIN', 'DOWNLOAD_LOST_FOUND_CSV', 'HEALTH_SETTINGS_UPDATE', 'constructor']) assert.equal(kind(action), 'clear', action);
 });
 
 const sourceOf = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'features', ...file), 'utf8');
@@ -402,7 +415,10 @@ test('no export is recorded only when the audit rows were read and are still kep
     assert.deepEqual(short(exported([{ at: null, action: 'DATA_EXPORT_AUDIT_LOG' }])), ['unknown', 'unreadable'], 'an export without a time');
     for (const none of [null, {}, row(at(12), null), row(at(12), ''), row(at(12), 7)]) assert.deepEqual(short(exported([none])), ['unknown', 'unreadable'], 'a row that names no action may be an export');
     assert.deepEqual(short(exported([], { asked: askedOf({ runs: SLOW }) })), ['unknown', 'not-recorded']);
-    assert.deepEqual(short(exported([row(at(12), 'DATA_EXPORT_AUDIT_LOG')], { asked: askedOf({ runs: null, since: null }) })), ['unknown', 'unreadable'], 'no time to ask about');
+    for (const time of [at(12), null]) {
+        const rows = [{ at: time, action: 'DATA_EXPORT_AUDIT_LOG' }];
+        assert.deepEqual(short(exported(rows, { asked: askedOf({ runs: null, since: null }) })), ['unknown', 'unreadable'], 'no time to ask about');
+    }
 });
 
 test('only the four rows nearest to the first slow check are kept, with how many there were', () => {
@@ -475,7 +491,12 @@ test('readings that could not be read, are gone or are about another opening cle
     const whole = diagnose(slowDatabase, { admin: lines(4120), kiosk: lines(4200) }, NOW);
     const without = (change) => short(servers({}, { diagnosis: { ...whole, ...change } }));
     assert.deepEqual(without({}), ['clear', null]);
-    for (const change of [{ causes: whole.causes.slice(1) }, { causes: [...whole.causes, whole.causes[0]] }, { causes: null }, { causes: whole.causes.map((c) => ({ ...c, verdict: 'fine' })) },
+    const seen = [{ key: 'pool', verdict: 'seen' }];
+    assert.equal(without({ causes: seen })[0], 'lead');
+    assert.equal(without({ causes: seen, started: iso(at(-60)) })[0], 'unknown', 'waits of an earlier opening');
+    assert.equal(servers({}, { openedAt: null, diagnosis: { ...whole, causes: seen, started: null } }).outcome, 'unknown');
+    assert.deepEqual(without({ causes: [null, ...whole.causes], unknown: 'none' }), ['clear', null]);
+    for (const change of [{ causes: whole.causes.slice(1) }, { causes: [...whole.causes, whole.causes[0]] }, { causes: null }, { causes: 'none' }, { causes: whole.causes.map((c) => ({ ...c, verdict: 'fine' })) },
         { from: null }, { to: null }, { to: iso(OPENED + MIN) }, { used: 'yes' }]) assert.deepEqual(without(change), ['unknown', 'not-recorded'], JSON.stringify(Object.keys(change)));
 });
 
@@ -487,6 +508,7 @@ test('the PC stayed under its amber lines only when samples cover the whole time
     assert.deepEqual(pc(EACH_MINUTE), {
         key: 'pc', outcome: 'clear', reason: null, from: at(9), to: NOW, over: [], highest: { cpu: 20, memory: 60 }, lines: { cpu: 70, memory: 80 }, samples: 23
     });
+    assert.deepEqual(pc([sample(8.9, 99, 99), ...EACH_MINUTE].reverse()), pc(EACH_MINUTE), 'in any order, and an earlier sample does not count');
     assert.deepEqual(short(pc(EACH_MINUTE.slice(0, 11))), ['unknown', 'not-recorded'], 'samples for the first half only');
     assert.deepEqual(short(pc(EACH_MINUTE.slice(11))), ['unknown', 'not-recorded'], 'samples for the second half only');
     const gap = (minutes) => short(pc([...EACH_MINUTE.slice(0, 6), ...EACH_MINUTE.slice(5 + minutes)]));
@@ -506,6 +528,7 @@ test('one sample at the amber line is a lead, and a sample without figures is a 
     assert.deepEqual(pc(with10(null, 85)).over, ['memory'], 'its memory was read all the same');
     // figures as text, as a database can give them, and figures no PC can have are not taken for real ones
     for (const bad of ['20', null, NaN, 140]) assert.deepEqual(short(pc(EACH_MINUTE.map((s) => ({ ...s, cpu: bad })))), ['unknown', 'not-recorded'], String(bad));
+    assert.equal(pc([{ ...sample(12, 99, 99), at: null }], { asked: askedOf({ runs: null, since: null }) }).outcome, 'unknown', 'no time to ask about');
     // busy only after the database had answered fast again
     const asked = askedOf({ runs: [...HOUR, ...SLOW, round(at(19), 14)] });
     assert.deepEqual([pc(EACH_MINUTE.map((s, i) => (i > 11 ? { ...s, cpu: 95 } : s)), { asked }).outcome, pc(EACH_MINUTE, { asked }).to], ['clear', at(19)]);
@@ -599,6 +622,7 @@ test('once the incident has closed only the question about the backup is left', 
     assert.equal(next([...none, answered(81, 'backup', 'yes')], { closed: true }).next, null);
     assert.equal(next([started(1240, { archive: archive([run(at(11), null)]) })], { closed: true, busy: true }).next, 'backup', 'nothing to wait for');
     assert.equal(next([started(), rechecked(40, null)], { closed: true }).next, 'backup');
+    assert.deepEqual([next([started()], { closed: undefined }).recheck, left(next([started()], { closed: undefined }))], [false, [['disk', 'closed'], ['restart', 'closed']]], 'not passed in');
     // what was answered before it closed is not listed as left out
     assert.deepEqual(left(next([started(), answered(33, 'backup', 'no'), answered(34, 'disk', 'mysql')], { closed: true })), [['restart', 'closed']]);
 });
@@ -628,6 +652,7 @@ test('before a restart staff first ask about an export or a backup that may stil
     assert.deepEqual(ask(exported([row(at(12), 'DATA_EXPORT_PHOTOS_ALL')]), 'no'), ['exports']);
     assert.deepEqual(ask(exported([row(at(15), 'DELETE_ARCHIVE_BY_DATE')]), 'no'), [], 'that delete was done when its row was written');
     assert.deepEqual(ask(exported(null), 'no'), ['exports'], 'the audit rows could not be read');
+    assert.deepEqual(ask(null, 'no'), ['exports'], 'the saved step has no such check');
     assert.deepEqual([ask(exported([]), 'yes'), ask(exported([]), 'not-found-out')], [['backup'], ['backup']]);
 });
 
@@ -654,6 +679,9 @@ test('the first final answer to a check counts, and later ones change nothing', 
     assert.deepEqual(short(checks(restarted).archive), ['unknown', 'not-recorded']);
     events.push(guideEvent(50, 'recheck', { checks: [archive([run(at(11), at(43))], { now: at(50) })] }), guideEvent(55, 'recheck', { checks: [archive([])] }));
     assert.deepEqual([checks(events).archive.outcome, checks(events).archive.runs[0].end], ['lead', at(43)]);
+    // the time asked about stays as first saved, unless its last normal check was missing then
+    const times = (...list) => rules.stateOf(list.map((asked, i) => guideEvent(31 + i, 'retry', { asked })), OPENED).asked;
+    assert.deepEqual([times(ASKED, { ...ASKED, to: at(40) }).to, times({ ...ASKED, lastNormal: null }, ASKED).lastNormal], [NOW, at(9)]);
     // the order in which they were saved counts, not the order of the list or the times on them
     assert.equal(checks([answered(50, 'backup', 'yes'), answered(20, 'backup', 'no')].reverse()).backup.answer, 'yes');
 });
@@ -670,6 +698,7 @@ test('steps of another opening, of newer rules and damaged ones are counted and 
     const checks = ['none', null, [null], [CLEAR.archive, { key: 'fix', outcome: 'lead' }], [CLEAR.archive, { key: 'pc', outcome: 'fine' }], [CLEAR.archive, { key: 'pc' }]];
     const damaged = rules.stateOf(checks.map((list) => guideEvent(31, 'start', { checks: list })), OPENED);
     assert.deepEqual([damaged.steps, damaged.checks, damaged.unread], [[], {}, checks.length]);
+    assert.equal(next([started(1240, { archive: { ...CLEAR.archive, runs: 'none' } })]).next, 'backup', 'runs that are no list');
 });
 
 // an archive that ran from 2:11 pm to 2:43 pm, slow rounds until 2:39 pm, and readings of the guide at 2:31 pm and 2:46 pm
@@ -684,6 +713,7 @@ const after = (more = {}) => rules.archiveThen({
 test('slow up to the end of the archive and not after it fits the lead', () => {
     assert.deepEqual(after(), { code: 'fits', at: at(44) });
     assert.deepEqual(after({ runs: roundsWith(...STILL) }), { code: 'fits', at: at(46) }, 'the reading of the guide can be the first check after the end');
+    assert.equal(after({ runs: [round(at(-66), 11), round(at(-61), 900), ...roundsWith(...STILL, [44, 14])] }).code, 'fits', 'slow an hour before belongs to something else');
     // normal checks before the slow answers began say nothing against it, although it was running then
     assert.equal(after({ archive: ended(run(at(-10), at(43))) }).code, 'fits');
     // a round is dated when it is done, so one 10 seconds after the end may have been timed before it
@@ -710,6 +740,7 @@ test('a check under the line while the archive was still running speaks against 
 
 test('a slow check after the archive ended shows that it alone does not explain the slow answers', () => {
     assert.deepEqual(after({ readings: [reading(31, 1240), reading(50, 900)] }), { code: 'still-slow', at: at(50) });
+    assert.equal(after({ readings: [reading(31, 1240), reading(50, 500)] }).code, 'still-slow', 'at the line is slow, as for the alarm');
     assert.deepEqual(after({ runs: roundsWith(...STILL, [44, 1100], [45, 14]) }), { code: 'still-slow', at: at(44) }, 'only the newest reading was fast again');
     assert.deepEqual(after({ archive: ended(run(at(11), at(20)), run(at(25), at(43))) }), { code: 'fits', at: at(44) }, 'of two archives the last end counts');
 });
@@ -728,6 +759,7 @@ test('an answer from just after the PC woke up shows nothing about an archive', 
     for (const rounds of ['woke-up', 'stopped']) {
         const readings = [reading(31, 1240), reading(92, 1100, { rounds })];
         assert.deepEqual(after({ runs: roundsWith(...STILL), readings }), none, rounds);
+        assert.deepEqual(after({ runs: roundsWith(...STILL), readings: [reading(31, 1240), reading(46, 14, { rounds })] }), none, 'a fast one is not used either');
         assert.deepEqual(after({ runs: roundsWith(...STILL, [44, 14]), readings }), none, 'the newest answer was slow, so nothing is said to fit');
         assert.deepEqual(after({ runs: roundsWith(...STILL, [44, 1150]), readings }), { code: 'still-slow', at: at(44) }, 'a normal round was slow after the end');
     }
@@ -739,7 +771,11 @@ test('whether the slow answers stopped before or after the end is not known with
     assert.deepEqual(after({ runs: roundsWith(...STILL), readings: [reading(31, 1240), reading(55, 14)] }), none, 'the first one after it came 12 minutes later');
     assert.deepEqual(after({ runs: roundsWith(...STILL.slice(0, 4), [39, null], [44, 14]) }), none, 'one check failed, so not every check was slow');
     assert.deepEqual(after({ archive: ended(run(at(21), at(43))), runs: roundsWith([19, 14], ...STILL.slice(1), [44, 14]) }), none, 'fast once before the archive started');
-    assert.deepEqual(after({ runs: null }), none);
+    const close = [reading(26, 1240), reading(36, 1240), reading(42, 1240), reading(46, 14)];
+    assert.deepEqual([after({ runs: [], readings: close }).code, after({ runs: null, readings: close }).code], ['fits', 'not-known'], 'rounds that could not be read may hold a fast one');
+    assert.deepEqual(after({ runs: roundsWith(...STILL.slice(0, 3), [44, 14]) }), none, 'no check in the 12 minutes before the end');
+    assert.deepEqual(after({ runs: roundsWith(...STILL, [44, null]) }), none, 'the first check after the end failed');
+    assert.deepEqual(after({ readings: [reading(31, 1240, { line: 2000 }), reading(46, 14, { line: 2000 })] }), none, 'no check reached the line at all');
     assert.deepEqual(after({ unread: true }), none, 'older rounds could not be read, and one of them may have been fast');
     assert.equal(after({ unread: true, readings: [reading(31, 1240), reading(50, 900)] }).code, 'still-slow');
     assert.deepEqual(after({ runs: [...roundsWith(...STILL), round(at(-15), 14)] }), none, 'the clock was set back between two rounds');
@@ -822,13 +858,14 @@ test('missing, damaged or uncounted readings never read as no waits', () => {
     assert.equal(code(when(at(34), { lost: true })), 'not-known');
     const last = { admin: recent(4120, when(at(36), { lost: true })) };
     assert.deepEqual([waits(last), waits(last, { now: at(36, 6) }).code], [{ code: 'none-since', from: at(33, 30), to: at(35, 30) }, 'not-known']);
-    assert.equal(waits({ kiosk: null }).code, 'not-known');
+    for (const now of [at(33, 40), at(36, 5)]) assert.equal(waits({ kiosk: null }, { now }).code, 'not-known', 'its file could not be read');
     assert.equal(waits({}, { lines: null }).code, 'not-known');
     const restarted = [...recent(4120, undefined, at(30), 9), ...recent(5230, () => ({ started: iso(at(34, 10)) }), at(34, 40), 4).map((l) => ({ ...l, mono: Date.parse(l.at) - at(34, 10) }))];
     assert.equal(waits({ admin: restarted }).code, 'not-known', 'a server that restarted since');
     const twice = recent(4120).flatMap((l) => (l.at === iso(at(35)) ? [l, { ...l, queued: { main: 3 } }] : [l]));
     assert.equal(waits({ admin: twice }).code, 'not-known', 'saved twice with different figures');
-    for (const more of [{ clock: 'changed' }, { clock: 'unknown' }, { clock: undefined }, { since: null }, { now: null }]) assert.equal(waits({}, more).code, 'not-known', JSON.stringify(more));
+    const waited = { admin: recent(4120, when(at(35), { queued: { main: 1 } })) };
+    for (const more of [{ clock: 'changed' }, { clock: 'unknown' }, { clock: undefined }, { since: null }, { now: null }]) assert.equal(waits(waited, more).code, 'not-known', JSON.stringify(more));
 });
 
 // the incident row and its timeline as the store gives them
@@ -848,7 +885,7 @@ test('the summary keeps what was measured, the leads and what is not known apart
         started(1240, { archive: archive([run(at(11), null)]), exports: exported([row(at(12), 'DATA_EXPORT_PHOTOS_ALL')]), servers: POOL, pc: pc(null) }),
         guideEvent(33, 'retry', { checks: [pc([])] }),
         rechecked(46, 14, { checks: [archive([run(at(11), at(43))], { now: at(46) })], result: resultOf(reading(31, 1240), reading(46, 14)), archive: after(), waits: waits() }),
-        timeline(at(56), 'resolved', { auto: true })
+        guideEvent(48, 'retry'), timeline(at(56), 'resolved', { auto: true })
     ], CLOSED);
     assert.deepEqual([out.used, out.opening, out.closedAt, out.closing, out.worst, out.usual, out.slowInRow, out.asked.firstSlow], [true, OPENED, at(56), 'quiet', 1310, 11, 3, at(14)]);
     assert.deepEqual(out.confirmed, { seen: ['pool'], archives: [{ start: at(11), end: at(43) }] });
@@ -856,7 +893,7 @@ test('the summary keeps what was measured, the leads and what is not known apart
     assert.deepEqual(out.notKnown.map((check) => [check.key, check.reason]), [['pc', 'not-recorded'], ['backup', 'not-asked']]);
     assert.deepEqual(left(out), [['disk', 'under-line'], ['restart', 'under-line']]);
     assert.deepEqual([out.archive.code, out.waits.code, out.last.ms, out.last.usual, out.last.line], ['fits', 'none-since', 14, 11, 500]);
-    assert.deepEqual(out.steps.map((step) => [step.at, step.did, step.result && step.result.result]), [[at(31), 'start', null], [at(33), 'retry', null], [at(46), 'recheck', 'better']]);
+    assert.deepEqual(out.steps.map((step) => [step.at, step.did, step.result && step.result.result]), [[at(31), 'start', null], [at(33), 'retry', null], [at(46), 'recheck', 'better'], [at(48), 'retry', null]]);
 });
 
 test('what staff said, an export and an archive without a sure end are never confirmed', () => {
@@ -881,7 +918,8 @@ test('how it closed: quiet, switched off, by a person, or not known', () => {
     assert.equal(how({ auto: true, reason: 'detector-off' }).closing, 'detector-off');
     assert.deepEqual([how({ by: 'Tan Wei Ming', note: null }).closing, how({ by: 'Tan Wei Ming', reason: 'false-alarm' }).closing], ['person', 'person']);
     for (const detail of [{ auto: true, reason: 'database-back' }, {}, null, undefined]) assert.deepEqual([how(detail).closing, how(detail).closedAt], ['not-known', at(56)], JSON.stringify(detail));
-    assert.deepEqual([how(undefined, {}).closing, how(undefined, { status: 'acknowledged' }).closing, how(undefined, {}).closedAt], ['open', 'open', null]);
+    const seen = how(undefined, { status: 'acknowledged' });
+    assert.deepEqual([how(undefined, {}).closing, how(undefined, {}).closedAt, seen.closing, seen.closedAt, seen.leftOut], ['open', null, 'open', null, []]);
     assert.equal(how(undefined, { status: undefined }).closing, 'not-known');
 });
 
@@ -903,8 +941,10 @@ test('no summary without the events, and nothing made up when nobody worked thro
     assert.deepEqual([out.used, out.opening, out.last, out.asked, out.notKnown.map((check) => check.reason)], [false, OPENED, null, null, Array(6).fill('not-asked')]);
     const newer = summary([timeline(OPENED, 'opened'), guideEvent(31, 'start', { v: 2, checks: pressed() })]);
     assert.deepEqual([newer.used, newer.unread, newer.clear], [false, 1, []], 'saved by newer rules');
-    const memory = summary([], { evidence: { ...EVIDENCE, metric: 'memory' } });
-    assert.deepEqual([memory.worst, memory.usual, memory.slowInRow], [null, null, null]);
+    for (const evidence of [{ ...EVIDENCE, metric: 'memory' }, null]) {
+        const without = summary([], { evidence });
+        assert.deepEqual([without.worst, without.usual, without.slowInRow], [null, null, null]);
+    }
 });
 
 test('who pressed, closed or wrote something never reaches the summary', () => {
