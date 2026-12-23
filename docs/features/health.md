@@ -68,9 +68,12 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   - MySQL answers it: the read waits on and asks again after another 5 seconds, so a slow report is never cut off.
   - No answer within 3 seconds: the read ends with the error "The database does not answer" (code ETIMEDOUT). So the
     page shows its usual error after about 8 seconds.
-- From then on the reads of pages are not sent at all and end with the same error at once. MySQL is asked again at most
-  once in 3 seconds, and only when a page reads. The first answer to anything on the main pool ends this state. A page
-  that is opened after a quiet time gives MySQL half a second first, so it works at once when MySQL is back.
+- From then on the reads of pages are not sent at all and end with the same error at once. The question stays open, and
+  its answer, or the first answer to anything on the main pool, ends this state. So the pages work again as soon as
+  MySQL goes on.
+- When the connection of the question breaks, for example because MySQL is started again, the next page that reads asks a
+  new one, at most once in 3 seconds. The reads of that page wait up to half a second for the answer, so the page works
+  at once when MySQL is back. A question that has been open for 10 minutes is replaced in the same way.
 - The terminal of the admin server gets one line when this starts and one when it ends.
 - `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
   - POST, PUT and DELETE requests, background jobs, and the page of the visitors on the kiosk server.
@@ -81,6 +84,6 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
     `/api/admin/twin/usual`.
   - A table that is locked, or a disk that does not answer, while MySQL itself still answers `SELECT 1`.
 - A MySQL that needs more than 3 seconds to let a new connection in and answer it, for example right after a cold start,
-  counts as not answering, unless something else on the main pool is answered in that time.
+  counts as not answering until that answer comes.
 - A read that is not sent does not wait in the pool, so the server readings kept for an incident count fewer waits
   while this lasts.

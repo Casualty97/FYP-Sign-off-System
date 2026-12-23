@@ -22,7 +22,7 @@ const { createReadGuard, isPlainRead } = require('../../backend/core/readGuard')
 const ROOT = path.resolve(__dirname, '..', '..');
 const GET = { method: 'GET' };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve)); };
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
 // back holds every answer one read got: exactly one, and it is the error of a database that does not answer
 function assertEnded(back, what = 'the read') {
@@ -178,9 +178,7 @@ test('a database that hangs: the read ends with an error after 8 seconds, once, 
     assert.deepEqual(back, [], 'the question has 3 seconds');
     await b.clock.advance(1);
     assertEnded(back);
-    assert.equal(b.questions[0].closed, true, 'the connection of the question is gone');
     b.sent[0].answer(null, [{ name: 'late' }]);
-    b.questions[0].answer(null, [{ 1: 1 }]);
     await b.clock.advance(60000);
     assert.equal(back.length, 1, 'the late rows are dropped');
     assert.equal(b.clock.waiting().length, 0);
@@ -232,39 +230,83 @@ test('while the database is known to be silent, a page read is not sent and ends
     assert.equal(new Set(backs.map(([[error]]) => error)).size, 30, 'each read has an error of its own');
 });
 
-test('a silent database is asked again every 3 seconds at most, and only when a page reads', async () => {
+test('one question stays out for as long as the database is silent, and its answer ends that at once', async () => {
     const b = bench();
     await b.makeSilent();
-    assert.equal(b.questions.length, 1);
-    await b.clock.advance(10 * 60000);
-    assert.equal(b.questions.length, 1, 'nobody reads, so nobody asks');
-    const from = b.questions.length;
-    for (let i = 0; i < 600; i++) { b.read(); await b.clock.advance(100); }
-    const asked = b.questions.slice(from).map((question) => question.at);
-    assert.ok(asked.length >= 18 && asked.length <= 20, `${asked.length} questions in a minute of reads`);
-    for (let i = 1; i < asked.length; i++) assert.ok(asked[i] - asked[i - 1] >= 3000, `asked again after ${asked[i] - asked[i - 1]} ms`);
-    // a read every 100 ms never lets the last answer get old, so after the first of them none has to wait
-    const back = b.read();
-    await settle();
-    assertEnded(back);
+    for (let i = 0; i < 580; i++) {
+        const back = b.read();
+        await settle();
+        assertEnded(back, `the read ${i} s after the silence was found`);
+        await b.clock.advance(1000);
+    }
+    assert.equal(b.questions.length, 1, 'almost 10 minutes of reads, one question');
+    assert.equal(b.questions[0].closed, false);
+    assert.equal(b.sent.length, 1, 'and none of them went to the pool');
+    // MySQL is back while no page reads
+    b.questions[0].answer(null, [{ 1: 1 }]);
+    assert.equal(b.questions[0].closed, true, 'its connection is closed once it is answered');
+    assert.equal(b.lines.length, 2);
+    b.read();
+    assert.equal(b.sent.length, 2, 'the next read is sent, in the same moment');
 });
 
-test('the first answer ends the silence at once: of the question, or of anything on a connection of the pool', async () => {
-    for (const how of ['the question', 'the pool']) {
-        const b = bench();
-        await b.makeSilent();
-        const refused = b.read();
+test('a question that has been out for 10 minutes makes room for a new one, when a page reads', async () => {
+    const b = bench();
+    await b.makeSilent();
+    await b.clock.advance(3600 * 1000);
+    assert.equal(b.questions.length, 1, 'nobody reads, so nobody asks');
+    const back = b.read();
+    await b.clock.advance(499);
+    assert.deepEqual([b.questions.length, b.questions[0].closed, b.questions[1].closed], [2, true, false]);
+    assert.deepEqual(back, [], 'the new question has its first half second');
+    await b.clock.advance(1);
+    assertEnded(back);
+    // the old one is out of the game: what comes from it late changes nothing
+    b.questions[0].answer(null, [{ 1: 1 }]);
+    const next = b.read();
+    await settle();
+    assertEnded(next);
+    assert.deepEqual([b.questions.length, b.lines.length], [2, 1]);
+});
+
+test('a question whose connection breaks is asked again every 3 seconds at most, and only when a page reads', async () => {
+    const b = bench();
+    await b.makeSilent();
+    b.questions[0].fail({ code: 'PROTOCOL_CONNECTION_LOST', fatal: true });
+    assert.equal(b.questions[0].closed, true);
+    await b.clock.advance(10 * 60000);
+    assert.equal(b.questions.length, 1, 'nobody reads, so nobody asks');
+    // MySQL is stopped now, so every question is turned down
+    for (let i = 0; i < 600; i++) {
+        b.read();
         await settle();
-        assertEnded(refused);
-        assert.equal(b.questions.length, 2);
-        if (how === 'the question') b.questions[1].answer(null, [{ 1: 1 }]);
-        else b.data();
-        const before = b.sent.length;
-        const back = b.read();
-        assert.equal(b.sent.length, before + 1, `${how} answered, so the read is sent, in the same moment`);
-        b.sent[before].answer(null, ['rows']);
-        assert.deepEqual(back, [[null, ['rows']]]);
+        const last = b.questions.at(-1);
+        if (!last.closed) last.fail({ code: 'ECONNREFUSED' });
+        await b.clock.advance(100);
     }
+    const asked = b.questions.slice(1).map((question) => question.at);
+    assert.ok(asked.length >= 18 && asked.length <= 20, `${asked.length} questions in a minute of reads`);
+    for (let i = 1; i < asked.length; i++) assert.ok(asked[i] - asked[i - 1] >= 3000, `asked again after ${asked[i] - asked[i - 1]} ms`);
+    assert.equal(b.sent.length, 1, 'none of the 600 reads went to the pool');
+});
+
+test('anything that arrives on a connection of the pool ends the silence at once', async () => {
+    const b = bench();
+    await b.makeSilent();
+    b.data();
+    assert.equal(b.questions[0].closed, true, 'the question is not needed any more');
+    assert.equal(b.lines.length, 2);
+    const back = b.read();
+    assert.equal(b.sent.length, 2, 'the read is sent, in the same moment');
+    b.sent[1].answer(null, ['rows']);
+    assert.deepEqual(back, [[null, ['rows']]]);
+    // the same when no question is out
+    const c = bench();
+    await c.makeSilent();
+    c.questions[0].fail({ code: 'PROTOCOL_CONNECTION_LOST' });
+    c.data();
+    c.read();
+    assert.deepEqual([c.sent.length, c.questions.length, c.lines.length], [2, 1, 2]);
 });
 
 test('rows that arrive for anyone while the question is out show that the database answers', async () => {
@@ -280,38 +322,31 @@ test('rows that arrive for anyone while the question is out show that the databa
     assert.equal(b.questions.length, 2, 'and asks again after another 5 seconds');
 });
 
-test('a page that opens after a quiet time gives the database half a second, so it works at once when MySQL is back', async () => {
-    const b = bench();
-    await b.makeSilent();
-    await b.clock.advance(60000);
-    // MySQL was started again meanwhile and nothing has read it yet
-    const back = b.read();
-    await b.clock.advance(20);
-    assert.deepEqual(back, []);
-    const before = b.sent.length;
-    b.questions[1].answer(null, [{ 1: 1 }]);
-    await settle();
-    assert.equal(b.sent.length, before + 1, 'the read is sent after all');
-    b.sent[before].answer(null, ['rows']);
-    assert.deepEqual(back, [[null, ['rows']]]);
-
-    // the same when something else on the pool is answered first
-    const d = bench();
-    await d.makeSilent();
-    await d.clock.advance(60000);
-    const other = d.read();
-    await d.clock.advance(20);
-    assert.deepEqual([other.length, d.sent.length], [0, 1]);
-    d.data();
-    await settle();
-    assert.equal(d.sent.length, 2, 'the read is sent after all');
-    d.sent[1].answer(null, ['rows']);
-    assert.deepEqual(other, [[null, ['rows']]]);
-
-    // the same with a database that is still silent: half a second, and the reads after it end at once
-    const c = bench();
-    await c.makeSilent();
-    await c.clock.advance(60000);
+test('MySQL is started again after a hang: the first page gives the new question half a second, so all its reads work', async () => {
+    // the restart broke the connection of the question, and nothing has read since
+    const restarted = async () => {
+        const b = bench();
+        await b.makeSilent();
+        b.questions[0].fail({ code: 'PROTOCOL_CONNECTION_LOST' });
+        await b.clock.advance(60000);
+        return b;
+    };
+    for (const how of ['the question', 'the pool']) {
+        const b = await restarted();
+        const backs = [b.read(), b.read()];
+        await b.clock.advance(20);
+        backs.push(b.read());
+        await settle();
+        assert.deepEqual([b.questions.length, b.sent.length], [2, 1]);
+        if (how === 'the question') b.questions[1].answer(null, [{ 1: 1 }]);
+        else b.data();
+        await settle();
+        assert.equal(b.sent.length, 4, `${how} answered, so all three reads are sent after all`);
+        for (const query of b.sent.slice(1)) query.answer(null, ['rows']);
+        assert.deepEqual(backs, Array(3).fill([[null, ['rows']]]));
+    }
+    // MySQL is not back: half a second, and the reads after it end at once
+    const c = await restarted();
     const first = c.read();
     await c.clock.advance(499);
     const joined = c.read();
@@ -323,8 +358,7 @@ test('a page that opens after a quiet time gives the database half a second, so 
     const after = c.read();
     await settle();
     assertEnded(after, 'a read later in the same question');
-    assert.equal(c.questions.length, 2);
-    assert.equal(c.sent.length, 1, 'none of them went to the pool');
+    assert.deepEqual([c.questions.length, c.sent.length], [2, 1]);
 });
 
 test('what the end of a question says about the database', async () => {
@@ -362,10 +396,12 @@ test('a question that cannot be asked cuts nothing off and does not end a known 
     const clock = handClock();
     let tries = 0;
     let broken = true;
+    let last = null;
     const connect = () => {
         tries += 1;
         if (broken) throw new Error('no socket');
-        return Object.assign(new EventEmitter(), { stream: { destroy() {}, unref() {} }, destroy() {}, query() {} });
+        last = Object.assign(new EventEmitter(), { stream: { destroy() {}, unref() {} }, destroy() {}, query() {} });
+        return last;
     };
     const page = createReadGuard({ pool, connect, now: clock.now, timers: clock.timers, log() {} });
     const read = () => { const back = []; page(GET, { headersSent: false }, () => pool.query('SELECT 1', (...answer) => back.push(answer))); return back; };
@@ -377,11 +413,12 @@ test('a question that cannot be asked cuts nothing off and does not end a known 
     await clock.advance(8000);
     assertEnded(back);
     broken = true;
+    last.emit('error', Object.assign(new Error('gone'), { code: 'ECONNRESET' }));
     await clock.advance(60000);
     const next = read();
     await settle();
     assertEnded(next);
-    assert.equal(pool.sent, 1);
+    assert.deepEqual([tries, pool.sent], [6, 1]);
 });
 
 test('a PC that slept: a read whose 5 seconds ran out hours later still gets its rows', async () => {
@@ -513,16 +550,18 @@ test('the timers never keep the server alive, and the silence leaves one line wh
 
 // ------------------------------------------------------------------ the real mysql2 pool
 // A small MySQL: it answers every statement with one row that repeats it. While `hangs` is true it takes connections
-// and statements and says nothing, as a frozen MySQL does; wake() answers all of them. A statement with SLOW in it is
-// kept until finish(), while the others are answered. BROKEN gets an error of the server.
+// and says nothing at all, as a frozen MySQL does; while `mute` is true it still lets a new connection in, but answers
+// no statement. wake() answers all of them. A statement with SLOW in it is kept until finish(), while the others are
+// answered. BROKEN gets an error of the server.
 const COLUMN = {
     catalog: 'def', schema: '', table: '', orgTable: '', name: 'said', orgName: 'said', characterSet: 33, columnLength: 1000, columnType: 253, flags: 0, decimals: 0
 };
 async function smallMySql(t) {
-    const my = { hangs: false, asked: [], users: [], connections: 0, open: new Set() };
+    const my = { hangs: false, mute: false, asked: [], users: [], connections: 0, open: new Set() };
     const held = [];
     const slow = [];
     const whenAwake = (work) => { if (my.hangs) held.push(work); else work(); };
+    const whenHeard = (work) => { if (my.mute) held.push(work); else whenAwake(work); };
     const answer = (client, sql) => {
         client.sequenceId = 1;
         if (/^SET /i.test(sql)) return client.writeOk();
@@ -544,7 +583,7 @@ async function smallMySql(t) {
             client.on('error', () => {});
             const said = (sql) => {
                 if (!/^SET /i.test(sql)) { my.asked.push(sql); my.users.push(client.clientHelloReply.user); }
-                (/SLOW/.test(sql) ? (work) => slow.push(work) : whenAwake)(() => { if (!socket.destroyed) answer(client, sql); });
+                (/SLOW/.test(sql) ? (work) => slow.push(work) : whenHeard)(() => { if (!socket.destroyed) answer(client, sql); });
             };
             client.on('query', said);
             client.on('stmt_prepare', said); // a SET statement comes in here
@@ -614,17 +653,37 @@ test('the real pool: a page read of a MySQL that accepts and never answers ends,
     for (const back of backs) assertEnded(await back.wait());
     assert.ok(performance.now() - began < 1000);
     assert.equal(my.asked.length, asked, 'none of the 30 reached MySQL');
-    assert.ok(my.connections - connections <= 1, 'at most one question');
     assert.equal(pool._connectionQueue.length, 0, 'and none waits in the pool');
-    // the connection of a question is really gone: mysql2's own destroy() only says goodbye and leaves the socket open
-    assert.ok(questions.length >= 1);
-    await until(() => questions.every((connection) => connection.stream.destroyed), 'every question closed its socket');
+    await sleep(500);
+    assertEnded(await inPage(page, (done) => pool.query('SELECT 3', done)).wait());
+    assert.deepEqual([questions.length, my.connections], [1, connections], 'the one question is still out');
     my.wake();
-    await until(() => lines.length === 2, 'the late rows show that MySQL answers again');
+    await until(() => lines.length === 2, 'MySQL answers again, with no page reading');
     assert.deepEqual(rowsOf(await inPage(page, (done) => pool.query('SELECT 4', done)).wait()), ['SELECT 4']);
+    // the connection of the question is really gone: mysql2's own destroy() only says goodbye and leaves the socket open
+    await until(() => questions[0].stream.destroyed && my.open.size === pool._allConnections.length, 'both sides closed the question');
 });
 
-test('the real pool: the login of a question that is turned down, and a MySQL that is full, still mean that it answers', async (t) => {
+test('the real pool: a MySQL that lets everyone in and answers no statement is a silent one', async (t) => {
+    const my = await smallMySql(t);
+    const { pool, page, questions, lines } = guarded(t, my);
+    let letIn = 0;
+    pool.on('connection', () => { letIn += 1; });
+    my.mute = true;
+    assertEnded(await inPage(page, (done) => pool.query('SELECT 1', done)).wait());
+    assert.deepEqual([letIn, my.asked.filter((sql) => sql === 'SELECT 1').length], [1, 1], 'the question was let in too, and its statement arrived');
+    // a connection that is let in is no answer: the pool opens its second one for a background job
+    outcome((done) => pool.query('SELECT 2', done));
+    await until(() => letIn === 2, 'the pool has its second connection');
+    await sleep(50);
+    assertEnded(await inPage(page, (done) => pool.query('SELECT 3', done)).wait());
+    assert.deepEqual([questions.length, lines.length], [1, 1], 'still silent, with the same question');
+    my.mute = false;
+    my.wake();
+    await until(() => lines.length === 2, 'MySQL answers again');
+});
+
+test('the real pool: a MySQL that has too many connections still answers, so a slow report goes on', async (t) => {
     const my = await smallMySql(t);
     // a server that greets nobody and sends an error instead, as MySQL does when it has too many connections
     const full = net.createServer((socket) => {
@@ -919,7 +978,7 @@ test('the admin server switches the guard on before any route, the kiosk server 
 
 // runs a short program of its own and returns what it printed
 async function program(script) {
-    const child = spawn(process.execPath, ['-e', script], { cwd: ROOT, windowsHide: true });
+    const child = spawn(process.execPath, ['-e', script], { cwd: ROOT, windowsHide: true, timeout: 15000 });
     let text = '';
     child.stdout.on('data', (data) => { text += data; });
     child.stderr.on('data', (data) => { text += data; });
@@ -948,6 +1007,20 @@ test('a question that is out and a read that waits do not keep the program alive
     assert.ok(Number(text) < 1000, `it ended ${text} ms after its last own work`);
 });
 
+test('a page that reads again as soon as it gets an error does not hold up the server', async () => {
+    const text = await program(`
+        const { EventEmitter } = require('events');
+        const { createReadGuard } = require(${GUARD});
+        const pool = Object.assign(new EventEmitter(), { query() {}, execute() {}, getConnection() {} });
+        const connect = () => Object.assign(new EventEmitter(), { stream: { destroy() {}, unref() {} }, destroy() {}, query() {} });
+        const page = createReadGuard({ pool, connect, waitMs: 20, stepMs: 20, steps: 2, log() {} });
+        let reads = 0;
+        const again = () => { reads += 1; pool.query('SELECT 1', again); };
+        page({ method: 'GET' }, { headersSent: false }, () => again());
+        setTimeout(() => { console.log(reads > 10 ? 'the timers still run' : 'only ' + reads + ' reads'); process.exit(); }, 300);`);
+    assert.equal(text, 'the timers still run');
+});
+
 test('an error thrown by the code of a page in its own callback goes where it went before, never into nothing', async () => {
     const text = await program(`
         const { EventEmitter } = require('events');
@@ -956,13 +1029,14 @@ test('an error thrown by the code of a page in its own callback goes where it we
         process.on('uncaughtException', (error) => seen.push(error.message));
         const pool = Object.assign(new EventEmitter(), { query(sql, done) { if (sql.includes('wrong')) done(new Error('told at once')); }, execute() {}, getConnection() {} });
         let answers = false;
-        const connect = () => Object.assign(new EventEmitter(), { stream: { destroy() {}, unref() {} }, destroy() {}, query(sql, done) { if (answers) setImmediate(done); } });
+        let last = null;
+        const connect = () => (last = Object.assign(new EventEmitter(), { stream: { destroy() {}, unref() {} }, destroy() {}, query(sql, done) { if (answers) setImmediate(done); } }));
         const page = createReadGuard({ pool, connect, waitMs: 20, stepMs: 20, steps: 2, everyMs: 20, log() {} });
-        const read = (sql, name) => page({ method: 'GET' }, { headersSent: false }, () => pool.query(sql, () => { throw new Error(name); }));
-        try { read('SELECT wrong', 'told in the call'); } catch (error) { seen.push('caught by the route: ' + error.message); }
-        read('SELECT 1', 'ended by the guard');
-        setTimeout(() => { answers = true; read('SELECT wrong', 'sent after half a second'); }, 300);
+        const read = (sql) => page({ method: 'GET' }, { headersSent: false }, () => pool.query(sql, (error) => { throw new Error('thrown at: ' + error.message); }));
+        try { read('SELECT wrong'); } catch (error) { seen.push('the route caught what was ' + error.message); }
+        read('SELECT 1');
+        setTimeout(() => { answers = true; last.emit('error', Object.assign(new Error('gone'), { code: 'ECONNRESET' })); read('SELECT wrong'); }, 300);
         setTimeout(() => console.log(seen.join(', ')), 600);`);
-    assert.equal(text, 'caught by the route: told in the call, ended by the guard, sent after half a second');
+    assert.equal(text, 'the route caught what was thrown at: told at once, thrown at: The database does not answer, thrown at: told at once');
 });
 // <Jun Kai end>

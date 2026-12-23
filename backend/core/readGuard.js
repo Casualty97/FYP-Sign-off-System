@@ -20,6 +20,9 @@ const WAIT_MS = 5000;  // a read waits this long before the question is asked, a
 const STEP_MS = 500;   // the question has 6 steps of half a second to connect and to be answered
 const STEPS = 6;
 const EVERY_MS = 3000; // while the database is silent: at most one question in this time, asked when a page reads
+// a question that has been out this long makes room for a new one when a page reads: its connection can be dead
+// without a word, when MySQL is on another PC that lost its power
+const RENEW_MS = 10 * 60 * 1000;
 
 // Quoted text, quoted names and comments are taken out first, because words in them do nothing. Each piece ends at the
 // end of the text at the latest, so a long statement is looked through only once.
@@ -46,14 +49,13 @@ const verdictOf = (error) => (typeof error.sqlState === 'string' ? 'answers' : N
 // pool: the main pool. connect() opens one more connection to the same database; its time limit is the steps below.
 // Returns the middleware that marks the GET requests. The times, the clock and the log are replaced in the tests.
 function createReadGuard({
-    pool, connect, waitMs = WAIT_MS, stepMs = STEP_MS, steps = STEPS, everyMs = EVERY_MS,
+    pool, connect, waitMs = WAIT_MS, stepMs = STEP_MS, steps = STEPS, everyMs = EVERY_MS, renewMs = RENEW_MS,
     now = () => performance.now(), timers = { setTimeout, clearTimeout, setImmediate }, log = console.log
 }) {
     const requests = new AsyncLocalStorage(); // the response of the GET request being handled
     let silent = false;      // the database is known not to answer
-    let silentAt = 0;        // when that was found the last time
-    let askedAt = -Infinity; // when the last question was asked
     let question = null;     // the question that is out
+    let askedAt = -Infinity; // when the last question was asked
 
     const later = (fn, ms) => {
         const timer = timers.setTimeout(fn, ms);
@@ -62,7 +64,6 @@ function createReadGuard({
     };
 
     function learn(answers) {
-        if (!answers) silentAt = now();
         if (silent === !answers) return;
         silent = !answers;
         log(silent
@@ -72,24 +73,29 @@ function createReadGuard({
 
     // One question at a time, shared by every read that waits. Its verdict is 'answers', 'silent', or 'unknown' when it
     // could not be asked (for example no free socket on this PC): then nothing changes and the reads wait on.
+    // A question that gets no answer in time stays out: its answer is then the first sign that the database is back.
+    // Closing it for a new one each time would leave MySQL one broken connection after the other, and after 100 of them
+    // in a row it blocks the PC they come from (max_connect_errors, for a MySQL on another PC).
     function ask() {
-        if (question) return question;
         askedAt = now();
-        const { promise: verdict, resolve: tell } = Promise.withResolvers();
         const { promise: firstStep, resolve: stepped } = Promise.withResolvers();
+        const { promise: verdict, resolve: tell } = Promise.withResolvers();
         let connection = null;
         let timer = null;
         let left = steps;
-        const asked = { verdict, firstStep, end };
+        const asked = { firstStep, verdict, end };
+        function say(result) {
+            if (result !== 'unknown') learn(result === 'answers');
+            stepped();
+            tell(result);
+        }
         function end(result) {
             if (question !== asked) return;
             question = null;
             timers.clearTimeout(timer);
-            if (result !== 'unknown') learn(result === 'answers');
             connection?.destroy();
             connection?.stream?.destroy(); // destroy() of mysql2 only says goodbye and waits for the other side
-            stepped();
-            tell(result);
+            say(result);
         }
         // The limit is counted in steps, each started when the one before it has run. So the hours a PC slept, or the
         // seconds this server was busy, use up one step and are not held against the database.
@@ -98,7 +104,7 @@ function createReadGuard({
                 stepped();
                 left -= 1;
                 if (left) step();
-                else timers.setImmediate(() => end('silent')); // what has come in by now is read first
+                else timers.setImmediate(() => { if (question === asked) say('silent'); }); // what has come in by now is read first
             }, stepMs);
         }
         question = asked;
@@ -114,12 +120,14 @@ function createReadGuard({
         return asked;
     }
 
-    // For a read that comes in while the database is known to be silent. When nobody has asked for 3 s, what is known is
-    // old, so the new question gets its first half second: a page opened after MySQL was started again works at once.
+    // For a read that comes in while the database is known to be silent. When the connection of the last question broke,
+    // for example because MySQL was started again, a new one is asked. The reads give it its first half second, so the
+    // page that finds MySQL back works at once.
     async function stillSilent() {
-        const old = now() - silentAt >= everyMs;
-        if (now() - askedAt >= everyMs) ask();
-        if (old && question) await question.firstStep;
+        const since = now() - askedAt;
+        if (question && since >= renewMs) question.end('silent');
+        if (!question && since >= everyMs) ask();
+        if (question) await question.firstStep;
         return silent;
     }
 
@@ -136,8 +144,8 @@ function createReadGuard({
         const giveUp = () => end(noAnswer());
         const wait = () => {
             timer = later(async () => {
-                const verdict = silent ? 'silent' : await ask().verdict;
-                if (verdict === 'silent') process.nextTick(giveUp);
+                const verdict = silent ? 'silent' : await (question || ask()).verdict;
+                if (verdict === 'silent') timers.setImmediate(giveUp);
                 else if (!over) wait();
             }, waitMs);
         };
@@ -147,8 +155,9 @@ function createReadGuard({
             return command;
         };
         if (!silent) return start();
-        // each on the next tick: an error that the code of the page throws in its callback is not swallowed by a promise
-        stillSilent().then((still) => process.nextTick(still ? giveUp : start));
+        // On the next turn of the event loop, not in the promise: an error that the code of the page throws in its callback
+        // is not swallowed, and a page that reads again as soon as it gets an error cannot hold up the whole server.
+        stillSilent().then((still) => timers.setImmediate(still ? giveUp : start));
         return undefined; // no command to hand back yet, as always with pool.execute()
     }
 
