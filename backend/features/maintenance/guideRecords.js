@@ -34,10 +34,10 @@ const ROUNDING_MS = 500; // MySQL rounds the times that this app fills in to the
 // (idx_visitor_archives_started_at gives their order), so that whole table is small enough to look through
 const ROUNDS_SQL = `SELECT id, checked_at, check_key, status, latency_ms FROM health_check_results
     WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? AND checked_at <= ? ORDER BY checked_at DESC LIMIT ?`;
-// A run without a usable end (none, or one before its start because the clock was set back) counts for a day. An active
-// one always comes along, because it tells which archive this server is working on
+// A run that ended before its start, because the clock was set back, counts for a day. An active one has no end yet and
+// always comes along, because it tells which archive this server is working on
 const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_archives
-    WHERE (started_at <= ? AND (finished_at >= ? OR (started_at >= ? AND (finished_at IS NULL OR finished_at < started_at))))
+    WHERE (started_at <= ? AND (finished_at >= ? OR (started_at >= ? AND finished_at < started_at)))
     OR status IN (?) ORDER BY started_at DESC LIMIT ?`;
 const AUDIT_SQL = 'SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ? ORDER BY created_at LIMIT ?';
 const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';

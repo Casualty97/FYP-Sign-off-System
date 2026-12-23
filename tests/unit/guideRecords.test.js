@@ -69,11 +69,12 @@ const turn = () => new Promise((resolve) => setImmediate(resolve));
 
 // A kiosk with an open slow database incident at 2:22 pm and nothing beside it. more replaces parts of it. how: how a
 // reader behaves, by table or as 'servers', 'copies' and 'lines': it works, 'fail' gives an error, 'hang' never answers, a
-// number is after how many ms it answers, and a list is used up one by one. asked: the readers that were used
+// number is after how many ms it answers, and a list is used up one by one. asked: the readers that were used. read: the
+// rows of each table that were read
 function kiosk(more = {}) {
     const k = {
         now: NOW, rounds: [...NORMAL, ...SLOW], table: [], archives: [], audit: [], samples: minutes(-60, 21), admin: series(ADMIN), wall: series(4300),
-        every: 60, busy: () => false, live: null, how: {}, asked: [], work: [], waitMs: 20000, pid: ADMIN, upMs: 400 * MIN, ...more
+        every: 60, busy: () => false, live: null, how: {}, asked: [], read: {}, work: [], waitMs: 20000, pid: ADMIN, upMs: 400 * MIN, ...more
     };
     const reader = (name, value) => {
         k.asked.push(name);
@@ -102,7 +103,13 @@ function kiosk(more = {}) {
     const driven = (row) => Object.fromEntries(Object.entries(row).map(([c, v]) => [c, v !== null && /_at$/.test(c) ? new Date(`${v.replace(' ', 'T')}Z`) : v]));
     const pool = {
         query(sql, params, cb) {
-            reader(/FROM (\w+)/.exec(sql)[1], () => (k.answer ? k.answer : db.prepare(format(sql, params, false, 'Z')).all().map(driven))).then((rows) => cb(null, rows), cb);
+            const table = /FROM (\w+)/.exec(sql)[1];
+            const rowsOf = () => {
+                const rows = db.prepare(format(sql, params, false, 'Z')).all();
+                k.read[table] = [...(k.read[table] || []), ...rows];
+                return rows.map(driven);
+            };
+            reader(table, () => k.answer || rowsOf()).then((rows) => cb(null, rows), cb);
         }
     };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-records-'));
@@ -174,10 +181,32 @@ test('an archive run near the slow answers is a lead with what can be told about
     assert.deepEqual(await seen(run(at(11), at(18))), ['lead', null, [[at(11), at(18), 'known', 'unclear']], 1], 'between the last normal and the first slow check');
     assert.deepEqual(await seen(run(at(14, 40), at(18))), ['lead', null, [[at(14, 40), at(18), 'known', 'after']], 1], 'its recorded start is after the first slow check');
     assert.deepEqual(await seen(run(at(2), at(9) - 1000)), ['clear', null, [], 0], 'ended one second before the last normal check');
-    assert.deepEqual(await seen(run(at(23), null, 'running'), incident({ status: 'resolved', resolved_at: iso(at(21, 30)) })), ['clear', null, [], 0], 'one that runs now, long after a closed incident');
+    // one that runs now, long after a closed incident, is no archive in preparation either
+    const now = { ...run(at(23), null, 'running'), busy: () => true, live: 1 };
+    assert.deepEqual(await seen(now, incident({ status: 'resolved', resolved_at: iso(at(21, 30)) })), ['clear', null, [], 0]);
     // two runs that touch the time, and one from the day before that does not
     const three = { archives: [{ started_at: at(-1500), finished_at: at(-1490), status: 'done' }, { started_at: at(6), finished_at: at(10), status: 'saved' }, { started_at: at(13), finished_at: at(17), status: 'done' }] };
     assert.deepEqual((await seen(three)).slice(2), [[[at(6), at(10), 'known', 'ended'], [at(13), at(17), 'known', 'unclear']], 2]);
+});
+
+test('each table is asked only for the time that counts, the ends of it included', async () => {
+    // last seen at 2:16:05 pm, closed at 2:17 pm, normal before that at 2:09 pm and after it at 2:24 pm
+    const shut = incident({ status: 'resolved', last_seen_at: iso(at(16, 5)), resolved_at: iso(at(17)) });
+    const [first, last] = [OPENED - DAY, at(17) + DAY];
+    const pair = (time) => [time, time + 1000];
+    const k = kiosk({
+        now: at(60), rounds: [], table: [first - 1000, first, at(9), at(14), at(15), at(16), at(24), ...pair(last)].map((time) => round(time, time > at(9) && time < at(17) ? 1200 : 11)),
+        archives: [...pair(at(9) - 1000).map((end) => [at(2), end]), ...pair(at(24, 15)).map((start) => [start, at(30)])].map(([started_at, finished_at]) => ({ started_at, finished_at, status: 'done' })),
+        audit: [...pair(at(-21) - 1000), ...pair(at(24))].map((created_at) => ({ created_at, action: 'DOWNLOAD_EXCEL' })),
+        samples: [...pair(at(9) - 1000), ...pair(at(16, 5))].map((sampled_at) => ({ sampled_at, cpu_percent: '9.0', memory_percent: '48.0' }))
+    });
+    assert.deepEqual((await k.ask(undefined, shut)).checks.map((c) => c.count), [2, 1, undefined, undefined]);
+    const times = (table, column) => k.read[table].map((row) => row[column]);
+    assert.deepEqual(times('visitor_archives', 'started_at'), [at(24, 15), at(2)].map(stored));
+    assert.deepEqual(times('audit_logs', 'created_at'), [at(-21), at(24)].map(stored));
+    assert.deepEqual(times('hardware_samples', 'sampled_at'), [at(9), at(16, 5)].map(stored));
+    assert.deepEqual([...new Set(times('health_check_results', 'checked_at'))].sort(), [first, at(9), at(14), at(15), at(16), at(24), last].map(stored));
+    assert.deepEqual([...new Set(times('health_check_results', 'check_key'))].sort(), ['database', 'kiosk']);
 });
 
 test('the end of an archive is only known when the readings show no start of the admin server while it ran', async (t) => {
@@ -489,14 +518,16 @@ test('a question that hangs is not asked again while it is out, and its late row
 test('a list that was cut never says that nothing was found, and its count is only the least there were', async () => {
     const many = (n, row) => Array.from({ length: n }, (_, i) => row(i));
     const seen = async (more, key) => { const c = await kiosk(more).one(key); return [c.outcome, c.reason, c.cut]; };
-    const audit = (n, first) => ({ audit: many(n, (i) => ({ created_at: at(10) + i * 60, action: i === 0 && first ? first : 'LOGIN_SUCCESS' })) });
+    const audit = (n, first) => ({ now: at(200), audit: many(n, (i) => ({ created_at: at(10) + i * 1000, action: i === 0 && first ? first : 'LOGIN_SUCCESS' })) });
     assert.deepEqual(await seen(audit(MOST), 'exports'), ['clear', null, undefined], 'exactly as many as fit');
     assert.deepEqual(await seen(audit(MOST + 1), 'exports'), ['unknown', 'unreadable', undefined]);
-    assert.deepEqual(await seen(audit(MOST + 1, 'DOWNLOAD_EXCEL'), 'exports'), ['lead', null, true]);
+    assert.deepEqual(await seen(audit(MOST + 1, 'DOWNLOAD_EXCEL'), 'exports'), ['lead', null, true], 'the oldest rows are kept, those nearest to the start');
     // slow for a week, with one sample each minute
     const samples = (n) => ({ now: at(9 + n), samples: minutes(9, 8 + n) });
     assert.deepEqual([await seen(samples(MOST), 'pc'), await seen(samples(MOST + 1), 'pc')], [['clear', null, undefined], ['unknown', 'unreadable', undefined]]);
-    assert.deepEqual(await seen({ archives: many(MOST + 1, () => ({ started_at: at(11), finished_at: at(12), status: 'interrupted' })) }, 'archive'), ['unknown', 'unreadable', undefined]);
+    const cutOff = (last) => ({ archives: many(MOST + 1, (i) => ({ started_at: at(-1000) + i * 1000, finished_at: at(12), status: 'interrupted', ...(i === MOST && last) })) });
+    assert.deepEqual(await seen(cutOff(), 'archive'), ['unknown', 'unreadable', undefined]);
+    assert.deepEqual(await seen({ ...cutOff({ started_at: at(13), finished_at: null, status: 'running' }), busy: () => true, live: MOST + 1 }, 'archive'), ['lead', null, true], 'the newest ones are kept');
     // the rounds up to the opening: the newest ones are kept. The last normal one is among them, or it is not known
     const asked = async (table, now = NOW) => { const got = await kiosk({ rounds: [], table, now }).ask([]); return [got.asked.lastNormal, got.asked.reason, got.serverOnly.unread]; };
     const older = (n) => [...many(n, (i) => follow(at(14) - (n - i) * 8000, i === 0 ? 11 : 900)), ...SLOW];
@@ -580,6 +611,11 @@ test('no name, address or file of a record comes along', async () => {
     });
     const text = JSON.stringify(await k.ask());
     for (const word of ['mei', 'example.org', '10.0.0.8', 'Archive', 'zip', 'MySQL', 'opened_at']) assert.equal(text.includes(word), false, word);
+    // and it is not even read
+    assert.deepEqual(Object.fromEntries(Object.entries(k.read).map(([table, [row]]) => [table, Object.keys(row).join(' ')])), {
+        health_check_results: 'id checked_at check_key status latency_ms', visitor_archives: 'id started_at finished_at status', audit_logs: 'created_at action',
+        hardware_samples: 'sampled_at cpu_percent memory_percent'
+    });
 });
 
 test('without stand ins it asks the files of the app, and has a small pool where nothing ever waits for a connection', async (t) => {
