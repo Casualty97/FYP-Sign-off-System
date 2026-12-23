@@ -632,6 +632,7 @@ test('a save refused while the file is held asks for a new load when the page ma
     assert.equal(await quiet(PARAMS.read), 'Ours', 'another page sees the real settings by now');
     t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }); });
     assert.equal(await save(), `${why} ${loadAgain} The old settings are still there.`);
+    assert.deepEqual([fs.readdirSync(DIR), settingsFile.problems()], [[PARAMS.name], []], 'nothing was saved, so there is no copy to tell of');
 });
 
 test('a refused save says why in words for staff, and only the log holds the code', async (t) => {
@@ -654,6 +655,7 @@ test('a refused save says why in words for staff, and only the log holds the cod
             assert.deepEqual([result.status, result.body.error], [500, `The mail account file could not be saved, because ${why}${old === 'good' ? ' The old settings are still there.' : ''}`]);
             assert.ok(lines.includes(`⚠️ emailConfig.json was not changed (${code}).`), lines.join('\n'));
             assert.deepEqual(fs.readFileSync(at(MAIL.name)), before);
+            assert.deepEqual(fs.readdirSync(DIR), [MAIL.name], 'no copy is left of a save that never happened');
         }
     }
 });
@@ -962,7 +964,7 @@ test('Kiosk Settings, Start Screen Text and the QR code page say why they show t
             return { ok: status < 400, status, json: async () => JSON.parse(JSON.stringify(body)) };
         }
     });
-    vm.runInContext(`${/function uiPill\([\s\S]*?\n\}/.exec(js('uiKit.js'))[0]}\n${/function uiFileProblem\([\s\S]*?\n\}/.exec(js('uiKit.js'))[0]}\n${js('formUi.js')}`, page);
+    vm.runInContext(`${/function uiPill\([\s\S]*?\n\}/.exec(js('uiKit.js'))[0]}\n${/function uiFileProblem\([\s\S]*?\n\}/.exec(js('uiKit.js'))[0]}\n${/async function uiFileIsBack\([\s\S]*?\n\}/.exec(js('uiKit.js'))[0]}\n${js('formUi.js')}`, page);
     vm.runInContext(`const said = {}; function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {}
         function populateParameterForm() {} function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function withLandingLayoutDefaults(p) { return p; }
         ${/async function loadParameters\([\s\S]*?\n\}/.exec(js('parameters.js'))[0]}\n${/async function saveParameters\([\s\S]*?\n\}/.exec(js('parameters.js'))[0]}`, page);
@@ -986,6 +988,20 @@ test('Kiosk Settings, Start Screen Text and the QR code page say why they show t
         await vm.runInContext(save, page);
         assert.ok(status().includes(saved), status());
         assert.equal(elements[note].hidden, true, `${note} goes away with the save`);
+        // the page was opened with the damaged file, and somebody puts the good one back before the save
+        await quiet(() => store.save('Ours'));
+        const ours = fs.readFileSync(at(store.name));
+        fs.writeFileSync(at(store.name), '{"cut');
+        await vm.runInContext(load, page);
+        fs.writeFileSync(at(store.name), ours);
+        await vm.runInContext(save, page);
+        assert.equal(await store.read(), 'Ours', `${note}: the built in settings never replace the real ones`);
+        assert.equal(elements[note].hidden, true);
+        if (note === 'landing-qr-problem') continue; // that page reads the other settings again before it saves its switch
+        assert.match(status(), /Nothing was saved\. The settings file can be read again only now\. Check that this page shows the saved settings/);
+        assert.deepEqual(fs.readFileSync(at(store.name)), ours);
+        await vm.runInContext(save, page);
+        assert.ok(status().includes(saved), `the next save of ${note} goes through: ${status()}`);
     }
 });
 // <Jun Kai end>

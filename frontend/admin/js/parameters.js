@@ -988,6 +988,10 @@ async function uploadParameterBackground() {
 async function saveParameters() {
     try {
         setParameterStatus('Saving parameters...', 'info');
+        // <Jun Kai start>
+        const back = await uiFileIsBack('pa-problem', '/api/admin/parameters', loadParameters);
+        if (back) return setParameterStatus(back, 'error');
+        // <Jun Kai end>
         const payload = collectParameterForm();
         const response = await fetch('/api/admin/parameters', {
             method: 'PUT',

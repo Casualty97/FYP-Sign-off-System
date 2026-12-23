@@ -96,6 +96,19 @@ function uiFileProblem(id, problem) {
 }
 
 // <Jun Kai start>
+// Asked before a save. While that note stands, the page shows the built in settings, and once the file can be read again a
+// save would put them over the real ones. So the page loads the real ones then: gives the sentence for the admin, or null
+async function uiFileIsBack(id, url, load) {
+    if (document.getElementById(id).hidden) return null;
+    const response = await fetch(url, { credentials: 'include' });
+    const { problem } = await response.json().catch(() => ({})); // null: the file is fine
+    if (problem !== null) return null;
+    await load();
+    return 'Nothing was saved. The settings file can be read again only now. Check that this page shows the saved settings, then make your change again.';
+}
+// <Jun Kai end>
+
+// <Jun Kai start>
 // The "i" button (admin redesign): a small round button beside a card title or a control. A click opens a short note
 // about that card, right beside the button; Esc, a click anywhere else or another "i" closes it. The long explaining
 // text that used to sit under titles lives in these notes.

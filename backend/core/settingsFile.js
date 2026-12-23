@@ -108,12 +108,11 @@ const stamp = (d) => `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate(
 // Keeps the bytes a save is about to replace under a new name, and returns that name. Throws when they cannot be kept.
 function keepCopy(entry, bytes, kind) {
     const dir = path.dirname(entry.file);
-    const older = copiesOf(entry);
     const now = stamp(new Date());
     const stem = `${path.basename(entry.name, '.json')}.${kind}-${now}`;
     let name;
     // counts on from the copies of the same second, so their order stays the order they were made in
-    for (let nr = 1 + Math.max(0, ...older.filter((copy) => stamp(copy.at) === now).map((copy) => copy.nr)); ; nr++) {
+    for (let nr = 1 + Math.max(0, ...copiesOf(entry).filter((copy) => stamp(copy.at) === now).map((copy) => copy.nr)); ; nr++) {
         name = nr === 1 ? `${stem}.json` : `${stem}-${nr}.json`;
         try {
             fs.writeFileSync(path.join(dir, name), bytes, { flag: 'wx', mode: 0o600, flush: true });
@@ -124,14 +123,19 @@ function keepCopy(entry, bytes, kind) {
             throw error;
         }
     }
-    // a save that is tried again copies the same file again: the older copy of the same bytes goes, so it never pushes out
-    // a different one. The new copy always stays, even when the PC's clock was put back.
+    return name;
+}
+
+// After the save went through. A file that breaks in the same way again is copied again: the older copy of the same bytes
+// goes, so it never pushes out a different one. The new copy always stays, even when the PC's clock was put back.
+function dropOlder(entry, name, bytes, kind) {
+    const dir = path.dirname(entry.file);
+    const older = copiesOf(entry).filter((copy) => copy.name !== name);
     const same = older.filter((copy) => { try { return fs.readFileSync(path.join(dir, copy.name)).equals(bytes); } catch { return false; } });
     const others = older.filter((copy) => copy.kind === kind && !same.includes(copy));
     for (const copy of [...same, ...others.slice(0, Math.max(0, others.length - (MAX_COPIES - 1)))]) {
         try { fs.unlinkSync(path.join(dir, copy.name)); } catch { /* held by another program: the next copy tries again */ }
     }
-    return name;
 }
 
 // Windows never replaces a file that is set to read only
@@ -163,16 +167,25 @@ function save(entry, data) {
         refuse(entry, { message: 'it can be read again only now' }, `${file} can be read again only now, so nothing was saved over it. Load the page again and check the settings, then save.`);
     }
     if (readOnly(entry.file)) refuse(entry, { message: 'it is read only' }, `${file} could not be saved, because it is set to read only.`);
+    const kind = found.state === 'ok' ? 'good' : 'damaged';
+    let copy = null;
     if (found.state === 'damaged' || (found.state === 'ok' && entry.guessed)) {
-        const kind = found.state === 'ok' ? 'good' : 'damaged';
         try {
-            console.warn(`⚠️ The ${kind} ${entry.name} was copied to ${keepCopy(entry, found.bytes, kind)} before the new settings were saved.`);
+            copy = keepCopy(entry, found.bytes, kind);
         } catch (error) { refuse(entry, error, `${file} could not be saved, because the old file could not be copied first: ${reason(error)}.`); }
     }
     try {
         fs.mkdirSync(path.dirname(entry.file), { recursive: true });
         writeJsonAtomic(entry.file, data, { flush: true });
-    } catch (error) { refuse(entry, error, `${file} could not be saved, because ${reason(error, next)}.${found.state === 'ok' ? ' The old settings are still there.' : ''}`); }
+    } catch (error) {
+        // the old file is still there, and System Health must not tell of a copy from before a save that never happened
+        if (copy) try { fs.unlinkSync(path.join(path.dirname(entry.file), copy)); } catch { /* the next save tidies up */ }
+        refuse(entry, error, `${file} could not be saved, because ${reason(error, next)}.${found.state === 'ok' ? ' The old settings are still there.' : ''}`);
+    }
+    if (copy) {
+        console.warn(`⚠️ The ${kind} ${entry.name} was copied to ${copy} before the new settings were saved.`);
+        try { dropOlder(entry, copy, found.bytes, kind); } catch { /* the save went through: the next copy tries again */ }
+    }
     Object.assign(entry, { last: 'ok', seen: true, guessed: false });
     return () => {
         try {

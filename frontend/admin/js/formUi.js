@@ -62,6 +62,10 @@ async function loadFormUISettings() {
 async function saveFormUISettings() {
   try {
     setFormStatus('Saving changes…', 'info');
+    // <Jun Kai start>
+    const back = await uiFileIsBack('fm-problem', '/api/admin/form-ui', loadFormUISettings);
+    if (back) return setFormStatus(back, 'error');
+    // <Jun Kai end>
 
     const currentRes = await fetch('/api/admin/form-ui');
     const currentCfg = await currentRes.json();
