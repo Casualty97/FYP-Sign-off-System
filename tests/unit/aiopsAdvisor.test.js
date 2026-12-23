@@ -65,6 +65,24 @@ test('the answer is checked: three causes at most, a known step, texts cut to si
     assert.equal(advisor.parseAdvice(JSON.stringify({ action: 'none' })), null, 'no summary and no cause is no advice');
 });
 
+test('the model is told never to have a program closed, and a fixed sentence is there for under its own words', () => {
+    const prompt = advisor.buildPrompt({ detector: 'spike', kind: 'high', subject: 'cpu' }).system;
+    assert.match(prompt, /Never tell anyone to close, end or stop a program or a service/);
+    assert.doesNotMatch(prompt, /Close programs/i);
+    // nothing filters what a model writes, so the page says whose words they are
+    const page = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../frontend/admin/js/incidents.js'), 'utf8');
+    const incidentAiNote = require('node:vm').runInNewContext(page + '; incidentAiNote', { document: { addEventListener() {} }, window: {}, console });
+    assert.equal(incidentAiNote({ source: 'llm', summary: 'Close <b>Chrome</b>.' }), '<p class="mt-soft mt-gap">These are the AI\'s own words. Do not close, stop or restart anything because of them.</p>');
+    for (const advice of [{ source: 'rules', summary: 's' }, {}, null, undefined]) assert.equal(incidentAiNote(advice), '');
+});
+
+test('the page draws the fixed sentence in all three places that show the words of the local AI', () => {
+    const page = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../frontend/admin/js/maintenanceIncidents.js'), 'utf8');
+    // two in the panel (with and without causes), one in the incident file
+    assert.equal(page.split('incidentAiNote(').length - 1, 3);
+    assert.equal(page.split("causes.map(miCauseHtml).join('') + incidentAiNote(").length - 1, 2, 'under every list of causes');
+});
+
 test('rule-based advice fits each detector, and every step it names is on the list', () => {
     const step = (detector, kind, subject = null) => advisor.ruleAdvice({ detector, kind, subject }).action;
     assert.equal(step('disk', 'full'), 'free-disk-space');

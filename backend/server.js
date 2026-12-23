@@ -27,8 +27,7 @@
 //    GET /api/parameters              - Exposes retention text, pledge examples, tree settings and assets to frontend (DONE BY XY)
 //
 // 4. KIOSK PHOTO UPLOAD BODY LIMIT
-//    const JSON_BODY_LIMIT            - Raises standalone server upload payload limit for base64 kiosk photos (DONE BY XY)
-//    upload error middleware          - Returns JSON for oversized uploads instead of an HTML error page (DONE BY XY)
+//    upload error middleware          - Returns JSON for oversized uploads instead of an HTML error page (DONE BY XY), now in backend/core/bodyLimit.js
 //
 //=============================================================
 // FIND COMMAND
@@ -71,8 +70,7 @@
 //    const sslOptions                 - SSL configuration options (DONE BY PRETI), made and checked by core/httpsCert.js (Jun Kai)
 //
 // 4. MIDDLEWARE CONFIGURATION
-//    app.use(express.json())          - JSON body parser middleware (DONE BY PRETI)
-//    app.use(express.urlencoded())    - URL-encoded body parser middleware (DONE BY PRETI)
+//    bodyLimit.apply(app)             - JSON and form bodies with their size limit (backend/core/bodyLimit.js)
 //    app.use(session())               - Session middleware configuration (DONE BY PRETI)
 //    app.use(express.static())        - Static file serving for frontend (DONE BY PRETI)
 //    app.use('/uploads'               - Static file serving for uploads (DONE BY PRETI)
@@ -190,7 +188,6 @@ app.use(rateLimit(require('./core/requestLimit').EVERY_REQUEST));
 // <Jun Kai start>
 const PORT = Number(process.env.PORT) || 3000;
 // <Jun Kai end>
-const JSON_BODY_LIMIT = '50mb';
 
 
 // Bind host controls what network interfaces the server listens on. (Done By Yu Kang)
@@ -341,19 +338,7 @@ const sslOptions = httpsCert.loadOrMake(certsDir);
 
 // ==================== 4. MIDDLEWARE CONFIGURATION ====================
 
-app.use(express.json({ limit: JSON_BODY_LIMIT }));
-app.use(express.urlencoded({ extended: true, limit: JSON_BODY_LIMIT }));
-
-app.use((err, req, res, next) => {
-    if (err && (err.type === 'entity.too.large' || err.status === 413)) {
-        return res.status(413).json({
-            success: false,
-            error: `Upload is too large. Please retake the photo or use a smaller image. Limit: ${JSON_BODY_LIMIT}.`
-        });
-    }
-
-    return next(err);
-});
+require('./core/bodyLimit').apply(app); // <Jun Kai/> JSON and form bodies: 1 MB, and 50 MB for the picture routes only
 
 // Session middleware - set secure based on HTTPS availability
 // app.use(session({

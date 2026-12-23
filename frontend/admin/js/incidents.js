@@ -340,16 +340,17 @@ function incidentFacts(incident) {
 // **bold**, [[Key]] and {busiest} in the steps written by the server (playbooks.js); the text is escaped first
 function incidentStepHtml(text, busiest) {
     let html = escapeHtmlSafe(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\[\[(.+?)\]\]/g, '<kbd>$1</kbd>');
-    if (busiest !== undefined) html = html.replace('{busiest}', busiest);
+    if (busiest !== undefined) html = html.replace('{busiest}', () => busiest); // a programme name may hold $&
     return html;
 }
 
 function incidentBusiestList(list, kind) {
     return incidentJoin(list.map((p) => {
         const amount = kind === 'memory' ? incidentMb(p.memoryMb) : `${p.cpu} %`;
-        return p.keep
-            ? `<strong>${escapeHtmlSafe(p.name)}</strong> (${escapeHtmlSafe(amount)}, ${escapeHtmlSafe(p.keep)}: leave it running)`
-            : `<strong>${escapeHtmlSafe(p.name)}</strong> (${escapeHtmlSafe(amount)})`;
+        const name = `<strong>${escapeHtmlSafe(p.name)}</strong>`;
+        // the kiosk entry says what it is in its own name
+        const keep = p.kiosk ? 'leave it running' : p.keep ? `${escapeHtmlSafe(p.keep)}: leave it running` : '';
+        return `${name} (${escapeHtmlSafe(amount)}${keep ? `, ${keep}` : ''})`;
     }));
 }
 
@@ -372,6 +373,12 @@ function incidentStepsList(steps, live = true) {
         }
     }
     return items.length ? `<ol class="inc-steps">${items.join('')}</ol>` : '';
+}
+
+// Under the local AI's own words wherever they are drawn (maintenanceIncidents.js), because nothing checks what a model
+// writes. Fixed text, so advice saved earlier has it too; the advice of the built in rules never does
+function incidentAiNote(advice) {
+    return advice && advice.source === 'llm' ? '<p class="mt-soft mt-gap">These are the AI\'s own words. Do not close, stop or restart anything because of them.</p>' : '';
 }
 
 function incidentLiveKind(help) {

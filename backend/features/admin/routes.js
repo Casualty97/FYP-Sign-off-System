@@ -869,6 +869,12 @@ function handleOverlayUploadErrors(err, req, res, next) {
     });
 }
 
+// <Jun Kai start>
+// The ending of an uploaded picture comes from its checked type, never from the name the browser sends: a web page sent
+// as a picture was stored with .html, and /assets then served it as a page of the kiosk itself.
+const PICTURE_ENDINGS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
+// <Jun Kai end>
+
 const parameterBackgroundStorage = multer.diskStorage({
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'backgrounds');
@@ -878,7 +884,7 @@ const parameterBackgroundStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         cb(null, `feedback-bg-${Date.now()}${ext}`);
     }
 });
@@ -917,7 +923,7 @@ const leafStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         const filename = `CustomLeaf-${Date.now()}${ext}`;
         console.debug(`📁 Leaf filename: ${filename}`);
         cb(null, filename);
@@ -956,7 +962,7 @@ const treeBackgroundStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         const filename = `tree-bg-${Date.now()}${ext}`;
         cb(null, filename);
     }
@@ -8146,7 +8152,7 @@ const vipLeafStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         const filename = `CustomVipLeaf-${Date.now()}${ext}`;
         console.debug(`📁 VIP leaf filename: ${filename}`);
         cb(null, filename);
