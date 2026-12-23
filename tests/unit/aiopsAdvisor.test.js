@@ -76,6 +76,13 @@ test('the model is told never to have a program closed, and a fixed sentence is 
     for (const advice of [{ source: 'rules', summary: 's' }, {}, null, undefined]) assert.equal(incidentAiNote(advice), '');
 });
 
+test('the page draws the fixed sentence in all three places that show the words of the local AI', () => {
+    const page = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../frontend/admin/js/maintenanceIncidents.js'), 'utf8');
+    // two in the panel (with and without causes), one in the incident file
+    assert.equal(page.split('incidentAiNote(').length - 1, 3);
+    assert.equal(page.split("causes.map(miCauseHtml).join('') + incidentAiNote(").length - 1, 2, 'under every list of causes');
+});
+
 test('rule-based advice fits each detector, and every step it names is on the list', () => {
     const step = (detector, kind, subject = null) => advisor.ruleAdvice({ detector, kind, subject }).action;
     assert.equal(step('disk', 'full'), 'free-disk-space');

@@ -392,8 +392,8 @@ function miAdviserHtml(inc) {
     const advice = inc.advice, done = miDone(inc), on = incidentsAdvisorOn !== false, causes = miCauses(inc);
     let inner;
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
-    else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('');
-    else if (advice) inner = '<div class="mt-none"><b>No likely cause found</b><span>' + (advice.summary ? miT(advice.summary) : 'Nothing in the readings or the earlier incidents explains this.') + '</span></div>';
+    else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('') + incidentAiNote(advice);
+    else if (advice) inner = '<div class="mt-none"><b>No likely cause found</b><span>' + (advice.summary ? miT(advice.summary) : 'Nothing in the readings or the earlier incidents explains this.') + '</span></div>' + incidentAiNote(advice);
     else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
     // AI off: the built in rules still answer
     else if (!on) inner = '<p class="mt-soft">AI is switched off, so the built in rules give the advice.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
@@ -1137,7 +1137,7 @@ function miFileChanges(extra, inc) {
         body = '<ul class="mt-log">' + extra.file.changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>';
     }
     const causes = miCauses(inc);
-    const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
+    const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
     return '<section class="mt-fsec"><h4><i>1</i>What changed in the 30 minutes before</h4>' + body + likely + '</section>';
 }
 
