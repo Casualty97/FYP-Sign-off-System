@@ -164,14 +164,41 @@ test('the password is compared once for each stored value, however often the pag
     assert.equal(compares.length, 3, 'the stored value did not change');
 });
 
-test('a result that comes after the password was changed says nothing about the new one', async () => {
+// the comparisons that start now take until release() is called
+function holdCompares() {
+    const counted = auth.verifyPassword;
     let release;
     const held = new Promise((resolve) => { release = resolve; });
-    const counted = auth.verifyPassword;
     auth.verifyPassword = async (...args) => { const result = await counted(...args); await held; return result; };
+    return { release, holdNoMore() { auth.verifyPassword = counted; } };
+}
+
+test('nothing is said while the first comparison still runs', async () => {
+    const { release, holdNoMore } = holdCompares();
+    for (let i = 0; i < 3; i++) assert.equal(await hint(), undefined);
+    holdNoMore();
+    assert.equal(compares.length, 1);
+    release();
+    await settle();
+    assert.match(await hint(), LINE);
+});
+
+test('the names come from the database, and an account of the file that does not exist does not hide the next one', async () => {
+    fs.writeFileSync(SCHEMA, `INSERT INTO admin_users (username, password_hash) VALUES ('gone_made_up', 'x'), ('ROOT_MADE_UP', '${PUBLIC}');`);
+    account.username = 'Root_Made_Up';
+    defaultPassword.reset();
+    await hint();
+    await settle();
+    assert.match(await hint(), /^The account Root_Made_Up still has .* sign in as Root_Made_Up, /);
+    assert.match(said[0][1], /The account Root_Made_Up still has .* sign in as Root_Made_Up, /);
+    assert.equal(said.length, 1);
+});
+
+test('a result that comes after the password was changed says nothing about the new one', async () => {
+    const { release, holdNoMore } = holdCompares();
     await hint(); // the look at the default password starts and takes long
     account.password_hash = hashOf(OTHER);
-    auth.verifyPassword = counted;
+    holdNoMore();
     await hint();
     await settle();
     release();
@@ -214,28 +241,47 @@ test('it reads only: no sign in, no audit row and no change of the account', asy
     assert.deepEqual(account, before);
 });
 
+// what checkAtStart puts off: { ms, run, free }, where free says that a server that stops does not wait for it
+function startOfTheServer(t) {
+    const timers = [];
+    t.mock.method(global, 'setTimeout', (run, ms) => { const timer = { ms, run, free: false, unref() { timer.free = true; } }; timers.push(timer); return timer; });
+    defaultPassword.checkAtStart();
+    global.setTimeout.mock.restore();
+    assert.equal(timers.length, 1);
+    return timers[0];
+}
+
 test('a little after the start there is one console line, not a warning that would open an incident, and never the password', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const { START_DELAY_MS, checkAtStart, reset } = defaultPassword;
-    reset();
-    checkAtStart();
-    t.mock.timers.tick(START_DELAY_MS - 1);
-    assert.deepEqual(statements, [], 'the server is still starting');
-    t.mock.timers.tick(1);
-    t.mock.timers.reset();
+    defaultPassword.reset();
+    const read = t.mock.method(fs.promises, 'readFile');
+    const { ms, run, free } = startOfTheServer(t);
+    assert.deepEqual([ms, free], [defaultPassword.START_DELAY_MS, true]);
+    assert.equal(read.mock.callCount(), 0, 'the server is still starting');
+    run();
     await until(() => compares.length);
     await settle();
     account.password_hash = hashOf(PUBLIC); // a second positive look
     await hint();
     await settle();
     assert.match(await hint(), LINE);
-    const lines = said.filter(([, text]) => !/ExperimentalWarning: The MockTimers/.test(text)); // Node's own note about this test
-    assert.equal(lines.length, 1, 'one line for the whole run of the server');
-    assert.equal(lines[0][0], 'log');
-    assert.match(lines[0][1], /The account root_made_up still has its default password/);
+    assert.equal(said.length, 1, 'one line for the whole run of the server');
+    assert.equal(said[0][0], 'log');
+    assert.match(said[0][1], /The account root_made_up still has its default password/);
     const everything = JSON.stringify([said, statements, await hint()]);
     assert.ok(!everything.includes(PUBLIC), 'the password is in no line, no statement and no answer');
     assert.ok(!everything.includes('$2b$'), 'the stored value neither');
+});
+
+test('a database that is not there yet at the start gives no line and does not end the server', async (t) => {
+    const lost = [];
+    const listener = (error) => lost.push(error.message);
+    process.on('unhandledRejection', listener);
+    t.after(() => process.off('unhandledRejection', listener));
+    answers = 'an error';
+    startOfTheServer(t).run();
+    await until(() => statements.length);
+    for (let i = 0; i < 5; i++) await settle();
+    assert.deepEqual([lost, said], [[], []]);
 });
 
 test('nothing is printed when the account has another password', async () => {
