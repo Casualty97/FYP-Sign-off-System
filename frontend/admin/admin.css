@@ -10315,7 +10315,7 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 /* <Jun Kai end> */
 
 /* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the verdict, the map of the visitor path and the status
-   button in the admin header. The fault panel, the "Done by itself" list and the incident file come from
+   button in the admin header. The fault panel, the "What happened" list and the incident file come from
    maintenanceIncidents.js, and the timeline and the disk prediction from maintenanceTimeline.js. Colours follow the Dashboard board (--wg-*); a box is neutral until a check says otherwise,
    and green only when it passed. */
 :root {
@@ -10367,7 +10367,7 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 12px; flex: 1; min-height: 0; }
 .mt-left, .mt-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
 /* the fault panel lies over the side. The side takes the height of the map column and never makes the page taller: its
-   boxes share that height, and "Done by itself" shows only the rows that fit (size containment, so the side's own content
+   boxes share that height, and "What happened" shows only the rows that fit (size containment, so the side's own content
    does not count when the height of the row is worked out) */
 .mt-side { position: relative; contain: size; }
 
@@ -10626,7 +10626,7 @@ html[data-theme="dark"] .mt-twin {
 .mt-feed-list > .mt-soft { margin: 4px 0 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
 /* the Recent feedback card (maintenanceSubmissions.js): the feedback of the past 7 days as the server timed it, newest
    first. A row shows when it came, how it ended and the time until the answer, over a thin bar of the four steps on the
-   server in their real shares. The card keeps one height, so "Done by itself" under it never jumps when a row comes in */
+   server in their real shares. The card keeps one height, so "What happened" under it never jumps when a row comes in */
 .mt-sign { display: flex; flex-direction: column; flex: 0 0 auto; height: 190px; padding: 10px 14px 4px; overflow: hidden; }
 .rf-live { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 11px; line-height: 1.3; white-space: nowrap; color: var(--wg-soft); }
 .rf-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--wg-green); }
@@ -10764,7 +10764,7 @@ html[data-theme="dark"] .mt-twin {
 .mt-out-more .mt-why + .mt-why { margin-top: 6px; }
 .mt-win-fill { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 @media (max-width: 520px) {
-    /* a phone: Predicted and Done by itself each take the full width, one above the other */
+    /* a phone: Predicted and What happened each take the full width, one above the other */
     .mt-side > .mt-ahead, .mt-side > .mt-feed { grid-column: 1 / -1; }
 }
 @media (min-width: 521px) and (max-width: 720px) {

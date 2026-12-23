@@ -4,6 +4,9 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const incidents = require('../../backend/features/aiops/incidents');
 const fixes = require('../../backend/features/aiops/fixes');
 
@@ -546,5 +549,15 @@ test('the checks of one attempt never count for another, and a reopened incident
     assert.deepEqual(reopened, { state: 'offer' }, 'reopened after the run: the old verified result no longer shows');
     assert.equal(fixes.fixStatus({ lastFix: fix, nowMs: START + 6 * MINUTE, sinceMs: START + 5 * MINUTE }).state, 'offer',
         'a run of the earlier episode with no answer is not "failed" on the new one');
+});
+
+test('the audit line of a run by itself is written before anything starts, so the Audit Logs page only says it was due', async () => {
+    const dry = setup({ automation: 'dry-run', conf: { fixes: { 'start-kiosk': 'auto' } } });
+    const id = await dry.store.insert(kioskDown());
+    assert.equal(await dry.fixer.sweep(), 1);
+    assert.equal(dry.calls.start, 0, 'nothing was started');
+    const page = vm.createContext({});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/audit.js'), 'utf8'), page);
+    assert.deepEqual(dry.calls.audits.map(({ action }) => page.auditSentence({ action, target_type: 'incident', target_id: id }).text), [`was due to run a fix for incident #${id} by itself`]);
 });
 // <Jun Kai end>

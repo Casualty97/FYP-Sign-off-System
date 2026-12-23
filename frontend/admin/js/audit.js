@@ -244,7 +244,7 @@ const AUDIT_SENTENCES = {
     AIOPS_FIX_MODE_DELAYED: 'set the {name} fix to ask first, then run by itself after a wait',
     AIOPS_FIX_MODE_AUTO: 'set the {name} fix to run automatically',
     AIOPS_INCIDENT_FIX: 'started a fix for incident {id}',
-    AIOPS_INCIDENT_FIX_AUTO: 'started a fix for incident {id} by itself',
+    AIOPS_INCIDENT_FIX_AUTO: 'was due to run a fix for incident {id} by itself',
     AIOPS_INCIDENT_FIX_VERIFIED: 'started the fix on incident {id}, and the checks after it passed',
     AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'started the fix on incident {id}, but the checks after it failed',
     AIOPS_INCIDENT_FIX_STOPPED: 'stopped running the fix on incident {id} by itself after 2 tries, so a person has to take over',

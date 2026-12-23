@@ -7,6 +7,8 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { memoryStore } = require('../../backend/features/aiops/incidents');
 const { incidentRoutes, incidentPage } = require('./helpers/incidentPage');
 
@@ -112,6 +114,14 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.doesNotMatch(Object.values(said).join(' '), /did not help|did not work|did not bring|still does not answer/);
     });
 }
+
+test('the list with every incident is not headed "by itself", because it also has the ones a person closed', async () => {
+    const jane = await shown([[20, 'resolved', { by: 'jane' }]], { resolved_by: 'jane' });
+    assert.equal(jane.feed, 'Kiosk server down. Closed by jane after 20 min.');
+    const read = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin', name), 'utf8');
+    const heading = read('js/maintenance.js').match(/class="mt-feed-top"><h3>([^<]+)</)[1];
+    assert.deepEqual([heading, read('admin.html').match(/id="mt-feed" aria-label="([^"]+)"/)[1]], ['What happened', 'What happened']);
+});
 
 test('a restart by startAll.js counts in the week only when the admin server kept running after it', async () => {
     for (const [held, week, dot] of [[true, '1 fix passed its checks', 'green'], [false, '0 fixes passed their checks', 'red']]) {
