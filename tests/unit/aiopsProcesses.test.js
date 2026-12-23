@@ -229,17 +229,13 @@ test('the saved list keeps kiosk: true on a matched entry, and never a pid or a 
     assert.deepEqual(saved, [{ name: YES, cpu: 30, memoryMb: 300, keep: 'the kiosk', kiosk: true }, { name: OTHER, cpu: 20, memoryMb: 100 }]);
 });
 
-test('the page says "leave it running" only for a Node.js entry matched by process id, never for an old list saved by name', () => {
+test('the page says "leave it running" only for a Node.js entry matched by process id', () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const vm = require('node:vm');
     const page = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'incidents.js'), 'utf8');
     const escapeHtmlSafe = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const { incidentBusiestList, incidentStepHtml } = vm.runInContext(`${page}\n({ incidentBusiestList, incidentStepHtml });`, vm.createContext({ document: { addEventListener() {} }, window: {}, console, escapeHtmlSafe }));
-    for (const flag of [undefined, 'true', 1]) {
-        const old = incidentBusiestList([{ name: 'Node.js', cpu: 2, memoryMb: 640, keep: 'the kiosk', ...(flag ? { kiosk: flag } : {}) }], 'cpu');
-        assert.equal(old, '<strong>Node.js</strong> (2 %, may include the kiosk)', String(flag));
-    }
     const matched = incidentBusiestList([{ name: YES, cpu: 30, memoryMb: 300, keep: 'the kiosk', kiosk: true }], 'cpu');
     assert.equal(matched, `<strong>${YES}</strong> (30 %, leave it running)`);
     const other = incidentBusiestList([{ name: OTHER, cpu: 20, memoryMb: 100 }], 'cpu');

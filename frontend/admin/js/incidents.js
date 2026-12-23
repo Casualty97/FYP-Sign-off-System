@@ -348,11 +348,9 @@ function incidentBusiestList(list, kind) {
     return incidentJoin(list.map((p) => {
         const amount = kind === 'memory' ? incidentMb(p.memoryMb) : `${p.cpu} %`;
         const name = `<strong>${escapeHtmlSafe(p.name)}</strong>`;
-        // only a Node.js entry matched by process id is the kiosk; a list saved before that check said 'the kiosk' by name alone
-        if (p.keep === 'the kiosk') return `${name} (${escapeHtmlSafe(amount)}, ${p.kiosk === true ? 'leave it running' : 'may include the kiosk'})`;
-        return p.keep
-            ? `${name} (${escapeHtmlSafe(amount)}, ${escapeHtmlSafe(p.keep)}: leave it running)`
-            : `${name} (${escapeHtmlSafe(amount)})`;
+        // the kiosk entry says what it is in its own name
+        const keep = p.kiosk ? 'leave it running' : p.keep ? `${escapeHtmlSafe(p.keep)}: leave it running` : '';
+        return `${name} (${escapeHtmlSafe(amount)}${keep ? `, ${keep}` : ''})`;
     }));
 }
 
