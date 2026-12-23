@@ -45,7 +45,6 @@
 //    router.post('/send-email'        - Send email endpoint (manual) (DONE BY PRETI)
 //    router.post('/feedback/:id/retry-email' - Retry sending email for feedback entry (DONE BY PRETI)
 //    router.post('/test-email'        - Test email endpoint (DONE BY PRETI)
-//    router.get('/email-status'       - Check email service status (DONE BY PRETI)
 //
 // 6. DATABASE OPERATIONS
 //    function isValidEmail()          - Validate email format (DONE BY PRETI)
@@ -60,7 +59,6 @@
 //    router.get('/form-ui'            - Get form UI settings (DONE BY NADH)
 //
 // 9. UTILITY ENDPOINTS
-//    router.get('/test-db'            - Test database connection endpoint (DONE BY PRETI)
 //    router.get('/'                   - Root endpoint for feedback routes (DONE BY PRETI)
 //    router.get('/countdown-timer'    - Get countdown timer setting for photo capture (DONE BY BERNISSA)
 
@@ -75,7 +73,7 @@ const emailService = require('../email/service');
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
-const { plainName } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -87,6 +85,10 @@ const { isVipTabletSubmission } = require('./vipTablet');
 const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 const emailLookup = require('./emailLookup'); // only the rows whose email hash matches are decrypted (migration 019)
+const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
+const photoOwner = require('./photoOwner'); // a sign off may only name this visitor's own photos
+const crypto = require('crypto');
+const photoCode = () => crypto.randomBytes(8).toString('hex'); // so nobody can work out the name of a visitor's photo
 // <Jun Kai end>
 
 function normalizeRetentionSelection(retention) {
@@ -459,7 +461,7 @@ router.get('/questions', (req, res) => {
 // Upload and save raw photo
 router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
     try {
-        const { photo, userName, device } = req.body;
+        const { photo, userName, device } = formInput.cleanPhotoForm(req.body); // <Jun Kai/>
         // Enforce capture feature flags and photo size validation before saving raw photos (DONE BY CAEDEN)
         const { featureFlags, validationRules } = parametersConfigStore.readParametersConfig();
         const captureEnabled = device === 'mobile'
@@ -487,9 +489,9 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const safeUserName = userName ? userName.replace(/[^a-zA-Z0-9]/g, '_') : 'anonymous';
         // <Jun Kai start> only letters, digits, - and _ from the request reach the file name, so it cannot leave the folder
         const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const filename = `${safeUserName}_${safeDevice}_${timestamp}.${parsedPhoto.extension}`;
+        const filename = `${safeUserName}_${safeDevice}_${timestamp}_${photoCode()}.${parsedPhoto.extension}`;
         // <Jun Kai end>
-        const filepath = path.join(uploadsDir, filename);
+        const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
         // Save the file
         fs.writeFileSync(filepath, buffer);
@@ -502,7 +504,6 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
             message: 'Photo saved successfully',
             filename: filename,
             photoId: filename,
-            filepath: filepath,
             device: device
         });
     } catch (error) {
@@ -514,7 +515,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
 // Save processed photo with overlay
 router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) => {
     try {
-        const { photo, boomerangFrames, boomerangFrameDelayMs, userName, device, theme, captureMode, expectedFormat } = req.body;
+        const { photo, boomerangFrames, boomerangFrameDelayMs, userName, device, theme, captureMode, expectedFormat } = formInput.cleanPhotoForm(req.body); // <Jun Kai/>
         // Enforce capture feature flags and photo size validation before saving processed photos (DONE BY CAEDEN)
         const { featureFlags, validationRules } = parametersConfigStore.readParametersConfig();
         const captureEnabled = device === 'mobile'
@@ -529,6 +530,9 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         if (!photo && !requiresGif) {
             return res.status(400).json({ error: 'No processed photo data provided' });
         }
+        // <Jun Kai start> a boomerang without frames and without a picture was saved as an empty file
+        if (!photo && !boomerangFrames) return res.status(400).json({ error: 'No processed photo data provided' });
+        // <Jun Kai end>
 
         const configuredMaxBytes = (Number(validationRules.maxPhotoFileSizeMb) || 5) * 1024 * 1024;
         let buffer;
@@ -574,9 +578,9 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         // <Jun Kai start> only letters, digits, - and _ from the request reach the file name, so it cannot leave the folder
         const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
         const safeTheme = String(theme || 'theme').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const filename = `${safeUserName}_${safeDevice}_${safeTheme}_processed_${timestamp}.${extension}`;
+        const filename = `${safeUserName}_${safeDevice}_${safeTheme}_processed_${timestamp}_${photoCode()}.${extension}`;
         // <Jun Kai end>
-        const filepath = path.join(processedDir, filename);
+        const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
         // Save the processed file
         fs.writeFileSync(filepath, buffer);
@@ -589,7 +593,6 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
             message: 'Processed photo saved successfully',
             filename: filename,
             processedPhotoId: filename,
-            filepath: filepath,
             device: device,
             theme: theme
         });
@@ -601,16 +604,25 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
 
 // ==================== 4. FEEDBACK SUBMISSION ROUTES ====================
 // Save a Lost & Found report without interrupting feedback progress - changes made by nick
+// <Jun Kai start>
+// an error of the disk or of the database has a code, or the mark "fatal", and names folders of the server or the address
+// of the database. It is only printed here; the other errors were written for the visitor
+const forVisitor = (err, plain) => (err.code || err.fatal ? plain : err.message);
+// <Jun Kai end>
 router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
     const body = req.body || {};
     const report = body.report || body;
+    // <Jun Kai start>
+    const problem = formInput.lostFoundProblem(report, body.feedbackProgress);
+    if (problem) return res.status(400).json({ success: false, error: problem });
+    // <Jun Kai end>
 
     let itemPhoto = {};
     try {
         itemPhoto = await saveLostFoundItemPhoto(report); // Store optional item photo before creating report (DONE BY NICK)
     } catch (photoError) {
         console.error('Error saving Lost & Found item photo:', photoError);
-        return res.status(400).json({ success: false, error: photoError.message });
+        return res.status(400).json({ success: false, error: forVisitor(photoError, 'The photo of the item could not be saved. Please try again, or send the report without it.') }); // <Jun Kai/>
     }
 
     lostFoundStore.createLostFoundReport({
@@ -626,7 +638,7 @@ router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
     }, (err, result) => {
         if (err) {
             console.error('Error saving Lost & Found report:', err);
-            return res.status(400).json({ success: false, error: err.message });
+            return res.status(400).json({ success: false, error: forVisitor(err, 'The report could not be saved. Please try again, or tell a staff member.') }); // <Jun Kai/>
         }
 
         if (typeof emailService.sendLostFoundAlertEmail === 'function') { // Staff notification for new Lost & Found report (DONE BY NICK)
@@ -651,13 +663,12 @@ router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
 router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     const startTime = Date.now();
     const requestBody = req.body || {};
-    const userData = requestBody.userData || {};
-    // <Jun Kai start> an email longer than any real one (254 characters) is refused before a pattern looks at it: a very
-    // long made-up address makes the email pattern slow enough to hold up the whole server
-    if (typeof userData.email === 'string' && userData.email.length > 254) {
-        return res.status(400).json({ success: false, message: 'Feedback validation failed', errors: [{ field: 'email', message: 'Email format is invalid.' }] });
-    }
+    // <Jun Kai start> before anything else looks at a value: a list or an object where text is expected could end the whole
+    // server later, inside a database callback, and a very long email makes the email pattern slow enough to hold it up
+    const refused = formInput.cleanSignOff(requestBody);
+    if (refused.length > 0) return res.status(400).json({ success: false, message: 'Feedback validation failed', errors: refused });
     // <Jun Kai end>
+    const userData = requestBody.userData || {};
     const device = requestBody.device || 'unknown';
     const theme = requestBody.theme || 'unknown';
     requestBody.retention = 'longterm';
@@ -679,6 +690,10 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                 errors: validation.errors
             });
         }
+
+        // <Jun Kai start> after the rules above, so a photo name that is not accepted never costs the visitor the sign off
+        await photoOwner.keepOwnPhotos(req, userData, db);
+        // <Jun Kai end>
 
         // The pledge is always required, so topics are always read from the submission (zihan)
         const normalizedPledgeTopics = normalizePledgeTopics(userData);
@@ -828,7 +843,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         res.status(500).json({ 
             success: false, 
             message: 'Feedback could not be submitted. Please try again.',
-            error: error.message
+            error: 'The feedback could not be saved.' // <Jun Kai/> the error itself is only printed above
         });
     }
 });
@@ -1011,28 +1026,9 @@ router.post('/test-email', auth.requireAuth, async (req, res) => {
     }
 });
 
-// Check email service status
-router.get('/email-status', async (req, res) => {
-    try {
-        const status = await emailService.checkEmailService();
-        
-        res.json({
-            success: status.available,
-            data: status
-        });
-        
-    } catch (error) {
-        console.error('Error checking email status:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Failed to check email service status'
-        });
-    }
-});
-
 // Visitor-facing passport mapped by submitted email address.
 router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
-    const email = String(req.body?.email || '').trim().toLowerCase();
+    const email = formInput.text(req.body?.email).trim().toLowerCase(); // <Jun Kai/> anything that is not text is no email
 
     if (!isValidEmail(email)) {
         return res.status(400).json({ success: false, error: 'Valid email is required' });
@@ -1409,7 +1405,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
                     if (error) return callback(error);
                     console.debug(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
-                    console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.substring(0, 50)) + '...' : 'None'}`); // <Jun Kai/>
+                    console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.length) + ' characters' : 'None'}`); // <Jun Kai/> never the words of a visitor
                     console.debug(`📅 Retention: ${retention}`);
                     callback(null, { userId, feedbackId });
                 });
@@ -1430,6 +1426,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
             
             const insertPromises = questions.map(question => {
                 let answerValue = userData.answers?.[question.id] ?? userData[`q${question.id}`];
+                answerValue = formInput.answerText(answerValue); // <Jun Kai/>
                 
                 if (answerValue !== undefined && answerValue !== null && answerValue !== '') {
                     return new Promise((resolve, reject) => {
@@ -1463,6 +1460,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
 
 
 // ==================== 6. OVERLAY MANAGEMENT ROUTES ====================
+const OVERLAYS_FAILED = 'The overlays could not be loaded. Please try again.'; // <Jun Kai/> the error of the database is only printed
 // Get all overlays for theme selection in feedback form
 router.get('/overlays', (req, res) => {
     console.debug('🎨 Fetching overlay data for feedback form...');
@@ -1480,7 +1478,7 @@ router.get('/overlays', (req, res) => {
             console.error('❌ Error checking overlays table:', err);
             return res.status(500).json({ 
                 success: false,
-                error: 'Database error: ' + err.message 
+                error: OVERLAYS_FAILED // <Jun Kai/>
             });
         }
         
@@ -1512,7 +1510,7 @@ router.get('/overlays', (req, res) => {
                 console.error('❌ Error fetching overlays:', err);
                 return res.status(500).json({ 
                     success: false,
-                    error: 'Database error: ' + err.message 
+                    error: OVERLAYS_FAILED // <Jun Kai/>
                 });
             }
             
@@ -1553,19 +1551,6 @@ router.get('/form-ui', (req, res) => {
 });
 
 // ==================== 8. UTILITY ENDPOINTS ====================
-
-// Test database connection endpoint
-router.get('/test-db', (req, res) => {
-        db.get("SELECT TABLE_NAME AS name FROM information_schema.tables WHERE table_schema = DATABASE() LIMIT 1", (err, row) => {
-        if (err) {
-            return res.status(500).json({ error: 'Database error: ' + err.message });
-        }
-        res.json({ 
-            message: 'Database is working!',
-            tables: row ? 'Tables exist' : 'No tables found'
-        });
-    });
-});
 
 // Live visitor count for the feedback start screen (DONE BY NICK)
 router.get('/visitor-count', async (req, res) => {
@@ -1608,8 +1593,7 @@ router.get('/', (req, res) => {
             getArchive: 'GET /api/feedback/archive',
             updateArchiveStatus: 'POST /api/feedback/archive/update-status',
             archiveStats: 'GET /api/feedback/archive/stats',
-            visitorCount: 'GET /api/feedback/visitor-count',
-            emailStatus: 'GET /api/feedback/email-status'
+            visitorCount: 'GET /api/feedback/visitor-count'
         }
     });
 });
@@ -1644,11 +1628,6 @@ router.get('/countdown-timer', (req, res) => {
             countdown_seconds: safeSeconds
         });
     });
-});
-
-// Serve the languages.json file
-router.get('/languages/languages.json', (req, res) => {
-    res.sendFile(path.join(paths.ROOT, 'languages.json'));
 });
 
 // <Jun Kai start>

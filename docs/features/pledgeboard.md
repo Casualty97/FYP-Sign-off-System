@@ -39,10 +39,10 @@ Public list of pledges with likes and a search box; phones reach it after submit
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
 - Phones are always bounced off /pledgeboard: server.js 150 needs a session flag that nothing sets.
-- Unlimited likes: the identity is a browser-made string sent in the body (Pledgeboard.js 65, routes 161).
-- The public /pledges API returns every visitor's survey answers and photo ids (routes 62).
+- Unlimited likes: the identity is a browser-made string sent in the body (Pledgeboard.js 65, routes 161). The three like routes take only a text of at most 255 characters as the identity, anything else gives status 400.
+- Fixed: the public /pledges API returned every visitor's survey answers and photo ids. It now returns only id, name, pledge, created_at and like_count, which is all that Pledgeboard.js and the thank you page (feedback/js/navigation.js) read. The admin's list still has the whole row.
 - One check-like request per pledge on every search keystroke (Pledgeboard.js 386).
-- Fixed 19 Nov 2026 (by Role 3, because the admin page calls them): the moderation and topic routes had no auth. `GET /admin/pledges`, `PUT /admin/pledges/:feedbackId/status`, `GET /admin/topics` and `PUT /admin/topics` now start with `auth.requireAuth` (any signed-in admin role, since every role sees the Pledgeboard page of the admin screen). The same router is mounted on the kiosk server (port 3003), where nobody signs in, so there these four are always refused. "Moderated by" is the admin of the session, not a name sent by the browser. A new `/admin` route in this file has to start with `auth.requireAuth` too, or the contract check "sign-in" fails.
+- Fixed 19 Nov 2026 (by Role 3, because the admin page calls them): the moderation and topic routes had no auth. `GET /admin/pledges`, `PUT /admin/pledges/:feedbackId/status`, `GET /admin/topics` and `PUT /admin/topics` now start with `auth.requireAuth` (any signed-in admin role, since every role sees the Pledgeboard page of the admin screen). The same router is mounted on the kiosk server (port 3003), where nobody signs in, so there these four are always refused. "Moderated by" is the admin of the session, not a name sent by the browser. A new `/admin` route in this file has to start with `auth.requireAuth` too, or the unit test `tests/unit/adminSignIn.test.js` fails.
 
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.

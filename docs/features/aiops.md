@@ -73,7 +73,7 @@ Refinements after the first live test (11 Nov 2026). Privacy: email addresses in
 | POST | `/api/admin/aiops/run-now` | backend/features/aiops/routes.js |
 | POST | `/api/admin/aiops/test-incident` | backend/features/aiops/routes.js |
 
-All of them need a login; PUT /settings, POST /run-now, POST /incidents/:id/fix, POST /incidents/:id/verdict and POST /test-incident need a system admin (the verdict and the test incident since 5 Dec 2026). GET /status answers the engine state (enabled, last and next check, each detector's switch, sensitivity, state and note, how much data it has, the open, acknowledged and resolved-today counts, quiet now); GET /incidents takes `?status=open|resolved|all&limit=50` (open first, newest first, at most 500); GET /incidents/:id adds the timeline; POST /resolve takes `{ note }` and POST /verdict `{ verdict: 'correct' | 'not-useful' | 'false-alarm' }`; POST /run-now runs one check now and answers how many anomalies, opened, merged and resolved. A wrong id is 404, and the tables missing before `npm run db:migrate` are 503.
+All of them need a login; PUT /settings, POST /run-now, POST /incidents/:id/fix, POST /incidents/:id/verdict and POST /test-incident need a system admin (the verdict and the test incident since 5 Dec 2026). GET /status answers the engine state (enabled, last and next check, each detector's switch, sensitivity, state and note, how much data it has, the open, acknowledged and resolved-today counts, quiet now); GET /incidents takes `?status=open|resolved|all&limit=50` (open first, newest first, at most 500); GET /incidents/:id adds the timeline and `started`, when the newest opening of the incident began; POST /resolve takes `{ note }` and POST /verdict `{ verdict: 'correct' | 'not-useful' | 'false-alarm' }`; POST /run-now runs one check now and answers how many anomalies, opened, merged and resolved. A wrong id is 404, and the tables missing before `npm run db:migrate` are 503.
 
 **Task-sheet items for this feature**
 
@@ -92,8 +92,11 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
 ## Part 2: the advisor (local AI), 12 Nov 2026
 - `backend/features/aiops/advisor.js`. For an open incident it asks the local model (Ollama `/api/chat`, JSON mode,
   default `qwen2.5:3b`, `OLLAMA_URL`) for a short summary, at most three likely causes and ONE next step from a fixed
-  list (`ACTIONS`: nothing yet, close heavy programs, restart the kiosk server, check MySQL, free disk space, run an
-  archive, check the mail account, check the tablet, read the server log).
+  list (`ACTIONS`: nothing yet, look at what uses the CPU or memory, restart the kiosk server, check MySQL, free disk
+  space, run an archive, check the mail account, check the tablet, read the server log). The model is told never to have
+  a program or a service closed, ended or stopped. It can still write that and nothing checks its words, so the page
+  puts one fixed sentence under them (`incidentAiNote` in `incidents.js`): they are the AI's own words, and nothing is to
+  be closed, stopped or restarted because of them. Advice saved earlier gets it too, the built in rules' advice never does.
 - Evidence only: the incident's numbers (the last 12 values of its line, not the whole list), its timeline, and up to
   three earlier resolved incidents of the same detector that no admin marked False alarm or Not useful, with their
   resolve notes (since 8 Dec 2026; before that only incidents marked Correct counted, and the Maintenance and
@@ -178,14 +181,43 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   verified or not-verified, only for the latest run), which the Maintenance page shows on the fix card, the band and
   the timeline. The tablets are not part of it: they use the admin server, which the visitor path check watches.
 - `playbooks.js`: the steps for each kind of incident, written once (Task Manager with Ctrl + Shift + Esc, Services and
-  MySQL84, Disk Cleanup, the Visitor Data Archive page, `logs\app-events-kiosk.jsonl`); `allowedFor` lets each detector
-  show only help that fits it, so the advisor picks the help but never writes the steps.
+  the MySQL service that `health/mysqlService.js` found on this PC, Disk Cleanup, the Visitor Data Archive page,
+  `logs\app-events-kiosk.jsonl`); `allowedFor` lets each detector show only help that fits it, so the advisor picks
+  the help but never writes the steps. No step tells staff to end a programme: one they do not recognise stays, one
+  they know is not needed (a game, a video) is closed the normal way, and anything else goes to IT. Restarting MySQL
+  stays a step done by hand at a quiet time.
+- `health/mysqlService.js`: which Windows service runs the kiosk's database, read only. A service is called the kiosk's
+  only when its `mysqld.exe`, or the second `mysqld.exe` it started, is the one program that listens on the port and
+  host the kiosk connects to (`DB_PORT` and `DB_HOST`, read the way `core/db.js` reads them), and the kiosk's own database
+  check was good right before that lookup and is good again right after it. Its name does not count. The System Health
+  check of the database starts the lookup, and only when the database answers: with it down, another MySQL can have taken
+  the port. A failed check only makes the next good one look at once. A proven service stays until another one is proven,
+  or until the services were read and none has its name any more. A proven service, or a PC with no MySQL service, is
+  looked up again after an hour, anything else after 4 minutes. An answer is dropped when a check failed or a newer lookup
+  started before it was ready. The steps show the display name, because that is what the Services window lists, with the
+  service name behind it. Without proof the step is the same text as the hint on the System Health card: the services
+  found are named as not confirmed, and staff check with IT before they start or restart one. MySQL that runs without a
+  service (an install without administrator rights) is never proven. When `DB_HOST` does not match an address or the name
+  of this PC, the text names that host and no service. This PC's name with a domain behind it can also be another PC, so
+  it stays not confirmed. Before the first answer, or off Windows, the text gives the usual names: `RP Xperience Centre
+  Kiosk database` (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the admin server runs the
+  lookup, in the background, so the help and the System Health check never wait for it.
 - `processes.js` (`GET /processes?by=cpu|memory`): the busiest programmes, one PowerShell read kept 15 s (ps on Linux);
-  Node.js, MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own
-  PowerShell are never listed. Asked only when an incident is chosen or on Check again, never on the refresh.
+  MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own PowerShell are
+  never listed. A Node.js process is listed as `Node.js (the kiosk)` (keep, `kiosk: true`) only when its process id
+  and start time match a kiosk server in the server readings of the last 90 s, or when it is the Node.js process that
+  started that server. The start time may be 3 s off, on top of the time the process list took. Another Node.js process
+  is `Node.js (not identified as the kiosk)`, but only while both kiosk servers were found in the list. When one was
+  not (it is stuck, it started a moment ago, or its readings cannot be read), that process may be the missing server, so
+  it is plain `Node.js`, with no claim either way.
+  Asked only when an incident is chosen or on Check again, never on the refresh.
   When a CPU or memory incident of the spike, unusual for the hour or creeping detector opens or reopens, the engine
   also reads this list once (`keepOnOpen`, passed to the incident engine as `onOpen`) and saves the top three as a
-  `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep? }] }`. The busy
+  `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep?, kiosk? }] }`. A
+  list saved before the process id check has `keep: 'the kiosk'` on plain `Node.js` and no `kiosk` field. The incident
+  file (`miFileProgrammes`) shows only the names and amounts of a saved list, so an old one shows `Node.js` with no
+  claim. `incidentBusiestList` draws only the list of right now, where a Node.js entry says "leave it running" only
+  with `kiosk: true`. The busy
   programme may be closed by the time an admin opens the incident, so the list from the moment it was found is kept.
   Only names and amounts are saved, never command lines. The check does not wait for the reading, and a failed reading
   or save is only logged. Disk, GPU and every other incident save nothing. Tests: tests/unit/aiopsProcesses.test.js

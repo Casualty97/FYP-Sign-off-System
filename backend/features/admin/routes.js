@@ -869,6 +869,12 @@ function handleOverlayUploadErrors(err, req, res, next) {
     });
 }
 
+// <Jun Kai start>
+// The ending of an uploaded picture comes from its checked type, never from the name the browser sends: a web page sent
+// as a picture was stored with .html, and /assets then served it as a page of the kiosk itself.
+const PICTURE_ENDINGS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
+// <Jun Kai end>
+
 const parameterBackgroundStorage = multer.diskStorage({
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'backgrounds');
@@ -878,7 +884,7 @@ const parameterBackgroundStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         cb(null, `feedback-bg-${Date.now()}${ext}`);
     }
 });
@@ -917,7 +923,7 @@ const leafStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         const filename = `CustomLeaf-${Date.now()}${ext}`;
         console.debug(`📁 Leaf filename: ${filename}`);
         cb(null, filename);
@@ -956,7 +962,7 @@ const treeBackgroundStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         const filename = `tree-bg-${Date.now()}${ext}`;
         cb(null, filename);
     }
@@ -1016,26 +1022,36 @@ const uploadTree3dMusic = multer({
 // ==================== 4. AUTHENTICATION ROUTES ====================
 
 // In /login endpoint, replace or modify:
-router.post('/login', (req, res) => {
-    const { username, password } = req.body;
-    
-    // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js), asked before the password is looked at
-    const loginLimited = loginLimit.check(username, req.ip);
-    if (loginLimited.blocked) return res.status(429).json({ error: loginLimit.message(loginLimited.retryAfterMs) });
+router.post('/login', (req, res, next) => {
+    // <Jun Kai start> only text is a username or a password. MySQL compares a number with the number a name starts with,
+    // 0 for a name that starts with a letter, so the list [0] found the first account without naming it, and was counted
+    // under another name than that account. A longer text than any username is not looked for either: MySQL skips
+    // characters that print nothing, so it could still find an account with it, and the audit log has no room for it
+    const typed = (value, longest = Infinity) => (typeof value === 'string' && value.length <= longest ? value : '');
+    const username = typed(req.body?.username, loginLimit.MAX_NAME_LENGTH);
+    const password = typed(req.body?.password);
     // <Jun Kai end>
-    auth.loginUser(username, password, (err, user) => {
+    
+    // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js). It counts the try before the password is
+    // looked at, so it also holds for tries that arrive together, and it settles each try once. The lines of the audit
+    // log are written when the password was looked at, so a try that took too long for the page has its lines too
+    const look = (answer) => auth.loginUser(username, password, (err, user) => {
+        const locked = answer(err, user);
+        if (err) logAudit('LOGIN_FAILED', username, null, null, req);
+        if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
+    });
+    loginLimit.signIn(username, req.ip, look).then(({ blocked, retryAfterMs, byAddress, late, err, user }) => {
+        if (blocked) return res.status(429).json({ error: loginLimit.message(retryAfterMs, byAddress) });
+        if (late) return res.status(503).json({ success: false, error: loginLimit.LATE_TEXT });
+    // <Jun Kai end>
         if (err) {
-            logAudit('LOGIN_FAILED', username, null, null, req);
-            // <Jun Kai start> a wrong password counts; a database error (it carries a code) does not
-            if (!err.code && loginLimit.fail(username, req.ip)) logAudit('LOGIN_LOCKED', username, null, null, req);
-            // <Jun Kai end>
             // <Jun Kai start> the text of a database error names the database's address and port, so it stays in the
-            // server's log (auth.loginUser prints it) and the login page gets a plain sentence instead
-            if (err.code) return res.status(503).json({ success: false, error: 'The sign in could not be checked because the database is not answering. Please try again in a few minutes.' });
+            // server's log (auth.loginUser prints it) and the login page gets a plain sentence instead. The error of a
+            // connection that was closed has no code, only the mark "fatal"
+            if (err.code || err.fatal) return res.status(503).json({ success: false, error: 'The sign in could not be checked because the database is not answering. Please try again in a few minutes.' });
             // <Jun Kai end>
             return res.status(401).json({ error: err.message });
         }
-        loginLimit.success(username, req.ip); // <Jun Kai/>
         
         // <Jun Kai start> a new session id at sign-in: an id that was handed out before the sign-in (for example one an
         // attacker planted in the browser) never becomes a signed-in session (session fixation)
@@ -1059,7 +1075,7 @@ router.post('/login', (req, res) => {
         });
         // <Jun Kai end>
         }); // <Jun Kai/> end of session.regenerate
-    });
+    }).catch(next); // <Jun Kai/>
 });
 
 // Endpoint for logout logging
@@ -4459,8 +4475,12 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
         // Verify the user's password and role
         const verifyUser = await new Promise((resolve, reject) => {
             auth.loginUser(username, password, (err, user) => {
-                if (err) reject(err);
+                // <Jun Kai start> a wrong password gets the 401 below, so requestLimit.passwordChecks counts it. It was
+                // answered as a failed ZIP, which is not counted, so only the limit on downloads held for wrong ones. An
+                // error of the database is not a wrong password
+                if (err && (err.code || err.fatal)) reject(err);
                 else resolve(user);
+                // <Jun Kai end>
             });
         });
         
@@ -8119,7 +8139,7 @@ const vipLeafStorage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase() || '.png';
+        const ext = PICTURE_ENDINGS[file.mimetype]; // <Jun Kai/>
         const filename = `CustomVipLeaf-${Date.now()}${ext}`;
         console.debug(`📁 VIP leaf filename: ${filename}`);
         cb(null, filename);

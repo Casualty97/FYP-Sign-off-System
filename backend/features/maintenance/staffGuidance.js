@@ -40,16 +40,15 @@ const ASK = {
 // Part 1 of the incident file lists admin actions and server log errors, but leaves out exports and some downloads
 // (NOISE in incidentFile.js), so those are sent to the Audit Logs page.
 const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) ' +
-    'or an error from the server logs. Part 1 is a short list of the 30 minutes before this incident first opened, and it leaves out data exports and some downloads: ' +
+    'or an error from the server logs. Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: ' +
     'the Audit Logs page, which a System Admin can open, lists those.';
-// part 1 always ends at the first opening, while the readings of an incident that opened again are from around its latest start
-const CHANGES_REOPENED = 'This incident opened again later. Part 1 stops at the first opening, so it does not show what happened between then and the latest start: ' +
-    'use the Audit Logs page and the server log for that time.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. ' +
     'The History on the Operating Hours page says when the kiosk stopped and started, and why.';
-// the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js gives them
+// the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js
+// gives them. Only "Node.js (the kiosk)" was matched by process id; a list saved before that check says plain "Node.js"
 const SAVED = (by) => `Look first at the line "Busiest programmes ${by} when it opened" above the findings, when this incident file has it: ` +
-    'it names the programs that were busiest at that moment, and Node.js in it is the kiosk.';
+    'it names the programs that were busiest at that moment, where "Node.js (the kiosk)" means the kiosk\'s own servers and the program that started them, matched by process id and start time, ' +
+    'and any other Node.js entry may or may not be the kiosk, because other programs can run on Node.js too.';
 const TASK_CPU = 'Then open Task Manager on the server PC and sort by CPU, which shows what uses the CPU now and may differ from the time of the incident.';
 const TASK_MEMORY = 'Then open Task Manager on the server PC and sort by Memory, which shows what holds the memory now and may differ from the time of the incident.';
 // the adviser box in the incident's panel on the Maintenance page: its two names and its two buttons, with AI off and with AI on
@@ -104,7 +103,11 @@ const STEPS = {
         'Find out what the kiosk was doing at that time: many sign offs at once, a data export or an archive run.',
     memoryShare: "The two kiosk servers held a large part of the PC's memory, so the kiosk's own work added to the load. " +
         'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once.',
-    busy: 'A server was kept fully busy. Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
+    // the finding is CPU time of one server process over one reading, so the step says no more than that
+    busy: "A server named in that finding used about a full core's worth of CPU over a reading, all its threads together. " +
+        "Node.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores. " +
+        'The reading alone does not show how busy the whole PC was, or that this caused the incident. ' +
+        'Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
 };
 
 // the other programs can be the kiosk's own database or local AI, which are not the two kiosk servers
@@ -193,10 +196,7 @@ function read(diagnosis) {
     const sorts = new Map();
     // the name the findings give, tidied and kept short, or the name this file knows when they give none
     const titleOf = (cause) => cut(cause.title, MAX_TITLE) || TITLES[cause.key];
-    // only an incident that is known to have opened again gets the extra sentence about part 1
-    const changes = diagnosis.reopened === true ? `${CHANGES} ${CHANGES_REOPENED}` : CHANGES;
-    const checkOf = (key) => (CHECKS[key] === CHANGES ? changes : CHECKS[key]);
-    const notKnown = (key, text, why = []) => out.unknown.push({ key, text, why, check: checkOf(key) });
+    const notKnown = (key, text, why = []) => out.unknown.push({ key, text, why, check: CHECKS[key] });
 
     for (const key of KEYS) {
         const found = causes.filter((c) => c.key === key);
@@ -246,7 +246,7 @@ function read(diagnosis) {
     }
     // where to look for what those steps ask is given once, however many causes share it
     if (is('restart', 'seen')) out.steps.push({ key: 'log', text: LOG });
-    if (FROM_CHANGES.some((key) => is(key, 'seen'))) out.steps.push({ key: 'changes', text: changes });
+    if (FROM_CHANGES.some((key) => is(key, 'seen'))) out.steps.push({ key: 'changes', text: CHANGES });
     // little of it was the two servers': look at the other programs. This is only said for an incident about the PC's CPU
     // or memory, where something did use it, and only a firm CPU finding may say the other programs used the rest.
     if (shown) out.steps.push({ key: 'cpuShare', text: OTHER_CPU });

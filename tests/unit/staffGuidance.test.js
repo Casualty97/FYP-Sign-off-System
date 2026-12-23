@@ -93,9 +93,21 @@ test('each cause that is seen gets the step written for it', () => {
     assert.match(step('memory', 'memoryShare'), /the kiosk's own work added to the load. Find out what the kiosk was doing at that time/);
 });
 
+test('the full core step says only what a reading measured: one server, one core, not the whole PC and not the cause', () => {
+    const step = stepFor(guidanceFor(found('requests', { busy: 'seen' })), 'busy');
+    assert.match(step, /^A server named in that finding used about a full core's worth of CPU over a reading, all its threads together\. /);
+    assert.match(step, /Node\.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores\./);
+    assert.match(step, /The reading alone does not show how busy the whole PC was, or that this caused the incident\./);
+    assert.match(step, /Find out what the kiosk was doing at that time: many sign offs at once, or a data export\.$/);
+    // no CPU text of this advice may say a server or the PC was kept fully busy
+    for (const group of Object.keys(GROUPS)) {
+        const all = Object.fromEntries(GROUPS[group].map((key) => [key, 'seen']));
+        for (const text of ownText(guidanceFor(found(group, all)))) assert.doesNotMatch(text, /fully busy|ran out of CPU/i, text);
+    }
+});
+
 const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) or an error from the server logs. ' +
-    'Part 1 is a short list of the 30 minutes before this incident first opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
-const AGAIN = 'This incident opened again later. Part 1 stops at the first opening, so it does not show what happened between then and the latest start: use the Audit Logs page and the server log for that time.';
+    'Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. The History on the Operating Hours page says when the kiosk stopped and started, and why.';
 const ADVICE = 'For what to do next, read the box "Advice from rules" or "AI adviser" in the panel of this incident on the Maintenance & Diagnostics page. ' +
     'If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.';
@@ -123,27 +135,22 @@ test('part 1 of the incident file is only named for what it holds: exports and d
     for (const out of everyAnswer()) for (const text of ownText(out)) for (const s of text.split(/(?<=[.?!])\s+/)) {
         if (!/part 1/i.test(s)) continue;
         // the only sentence with both says that part 1 leaves them out
-        if (/export|download/.test(s)) assert.match(s, /^Part 1 is a short list of the 30 minutes before this incident first opened, and it leaves out data exports and some downloads: the Audit Logs page/, s);
+        if (/export|download/.test(s)) assert.match(s, /^Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page/, s);
     }
     assert.equal(CHANGES.includes('for an admin action (a changed setting, an archive run, an upload) or an error from the server logs'), true);
     // the names are the ones the admin page shows, and its Audit Logs link is one only a System Admin gets
     const html = sourceOf('frontend/admin/admin.html');
     assert.match(html, /<a href="#" onclick="showPage\('audit'\)" class="nav-item" data-admin-only>(?:(?!<\/a>)[\s\S])*<span class="nav-label">Audit Logs<\/span>/);
-    assert.match(sourceOf('frontend/admin/js/maintenanceIncidents.js'), /<h4><i>1<\/i>What changed in the 30 minutes before<\/h4>/);
+    assert.ok(sourceOf('frontend/admin/js/maintenanceIncidents.js').includes('<h4><i>1</i>What changed in the 30 minutes before'));
 });
 
-test('an incident that opened again: the advice says part 1 stops at the first opening, and only then', () => {
-    const again = guidanceFor(found('requests', { blocked: 'seen', pool: 'not known' }, { reopened: true }));
-    assert.equal(stepFor(again, 'changes'), `${CHANGES} ${AGAIN}`);
-    assert.equal(again.unknown.find((u) => u.key === 'pool').check, `${CHANGES} ${AGAIN}`);
-    for (const reopened of [false, undefined, null, 'true', 1, {}]) {
+test('part 1 and the findings are both about the last time the incident opened, so an incident that opened again gets the same step', () => {
+    for (const reopened of [true, false, undefined, null, 'true', 1, {}]) {
         const out = guidanceFor(found('requests', { blocked: 'seen', pool: 'not known' }, { reopened }));
         assert.equal(stepFor(out, 'changes'), CHANGES, String(reopened));
         assert.equal(out.unknown.find((u) => u.key === 'pool').check, CHANGES, String(reopened));
     }
-    // the route gives part 1 the first opening, and the findings are read around the latest start
-    const routes = sourceOf('backend/features/maintenance/routes.js');
-    assert.match(routes, /incidentFile\.fileFor\(incident\.opened_at, /);
+    // the route gives part 1 the latest start, the one the findings are read around (tests/unit/incidentStart.test.js runs it)
     assert.match(sourceOf('backend/features/maintenance/incidentFile.js'), /const BEFORE_MS = 30 \* 60 \* 1000;/);
 });
 
@@ -291,9 +298,14 @@ test('the saved line of the busiest programmes is named the way the incident fil
     assert.equal(page.includes('body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra)'), true);
     // processes.js names the kiosk's own programmes like this in that line
     const names = sourceOf('backend/features/aiops/processes.js');
-    for (const part of ["node: 'the kiosk'", "node: 'Node.js'", "mysqld: 'MySQL'", "ollama: 'Ollama'", "ollama: 'the local AI'"]) assert.equal(names.includes(part), true, part);
+    for (const part of ["NODE_KIOSK = 'Node.js (the kiosk)'", "NODE_OTHER = 'Node.js (not identified as the kiosk)'", "node: 'Node.js'", "mysqld: 'MySQL'", "ollama: 'Ollama'", "ollama: 'the local AI'"]) assert.equal(names.includes(part), true, part);
+    // a name alone never makes Node.js the kiosk: only a process id match does
+    assert.equal(names.includes("node: 'the kiosk'"), false);
     const firm = stepFor(guidanceFor(found('cpu')), 'cpuShare');
-    assert.match(firm, /so other programs on the server PC used the rest\. That can be the kiosk's own database \(MySQL\) or the local AI \(Ollama\), or a program that is not part of the kiosk, such as Windows Update, a virus scan or a browser left open\. Look first at the line "Busiest programmes by CPU when it opened" above the findings, when this incident file has it: it names the programs that were busiest at that moment, and Node\.js in it is the kiosk\. Then open Task Manager/);
+    assert.match(firm, /so other programs on the server PC used the rest\. That can be the kiosk's own database \(MySQL\) or the local AI \(Ollama\), or a program that is not part of the kiosk, such as Windows Update, a virus scan or a browser left open\. Look first at the line "Busiest programmes by CPU when it opened" above the findings, when this incident file has it: it names the programs that were busiest at that moment, where "Node\.js \(the kiosk\)" means the kiosk's own servers and the program that started them, matched by process id and start time, and any other Node\.js entry may or may not be the kiosk, because other programs can run on Node\.js too\. Then open Task Manager/);
+    for (const out of [guidanceFor(found('cpu')), guidanceFor(found('memory'))]) {
+        for (const text of ownText(out)) assert.doesNotMatch(text, /Node\.js in it is the kiosk/, text);
+    }
     // the possible "another program" line of a CPU or a memory incident names them too
     for (const out of [guidanceFor(found('memory')), guidanceFor(found('cpu', { cpuShare: 'not seen in the readings kept' }))]) {
         assert.match(out.possible[0].text, /, the database program \(MySQL\) or the local AI \(Ollama\)\. /, out.possible[0].text);

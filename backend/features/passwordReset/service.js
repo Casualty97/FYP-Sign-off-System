@@ -19,13 +19,14 @@ const { TTL_MINUTES, MAX_WRONG_CODES_PER_DAY } = require('./store');
 const HOURLY_CAP = 5;
 // shorter than the 60 s the page waits before "Send a new code", so a new code asked for there is always sent
 const COOLDOWN_SECONDS = 45;
+const CODE_TRY_MS = 60 * 1000; // how long one try of a code counts as running
 
 const TEXT = {
     sent: `If that account exists and has an email, a 6 digit code and a link are on their way to it. They work once, for ${TTL_MINUTES} minutes. Check the spam folder too.`,
     noMail: 'Password reset by email is not set up on this kiosk yet. Ask a System Admin to set a new password for you on the Users page.',
     needIdentifier: 'Enter your username or the email of your account.',
     codeFormat: 'Enter the 6 digit code from the email.',
-    codeWrongOrOld: 'That code is wrong or has expired. Check the newest email, or ask for a new code.',
+    codeWrongOrOld: 'That code is wrong or has expired. Check the newest email, open the link in that email instead, or ask for a new code.',
     linkOld: 'This link has expired or was already used. Ask for a new code.',
     mismatch: 'The two passwords are not the same.',
     saveFailed: 'The new password could not be saved. Ask for a new code and try again.',
@@ -74,13 +75,27 @@ function createService({ store, mailer, sessions, loginLimit, audit, hashPasswor
 
     // One counted try of a code; { reset, account } when it matches. Every failure gets the same answer, whether the
     // name is unknown, there is no open reset, the code is wrong or old, or the tries are used up.
+    const trying = new Map(); // account id -> the tries of its code that run now
     async function tryCode(identifier, code, ip) {
         const clean = tokens.cleanCode(code);
         if (!clean) return fail(400, TEXT.codeFormat);
         await store.ensureTables();
         const account = await store.findAccount(identifier);
         if (!account) return fail(400, TEXT.codeWrongOrOld);
-        if ((await store.wrongCodesToday(account.id)) >= MAX_WRONG_CODES_PER_DAY) return fail(400, TEXT.codeWrongOrOld);
+        // a wrong code is only noted after it was looked at, so tries sent together count the ones that run before them.
+        // One whose question to the database never comes back stops counting after a minute
+        const before = (trying.get(account.id) || []).filter((other) => Date.now() - other.began < CODE_TRY_MS);
+        const mine = { began: Date.now() };
+        trying.set(account.id, [...before, mine]);
+        try {
+            return await tryCodeOf(account, clean, before.length, ip);
+        } finally {
+            const left = (trying.get(account.id) || []).filter((other) => other !== mine);
+            if (left.length) trying.set(account.id, left); else trying.delete(account.id);
+        }
+    }
+    async function tryCodeOf(account, clean, before, ip) {
+        if ((await store.wrongCodesToday(account.id)) + before >= MAX_WRONG_CODES_PER_DAY) return fail(400, TEXT.codeWrongOrOld);
         const reset = await store.useCodeTry(account.id); // counts the try first; null when none are left
         if (!reset) return fail(400, TEXT.codeWrongOrOld);
         if (!tokens.sameHash(tokens.hashSecret('code', clean), reset.code_hash)) {

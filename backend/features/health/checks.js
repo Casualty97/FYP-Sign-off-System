@@ -66,6 +66,9 @@ async function checkDatabase() {
     try {
         const { value, ms } = await timed(() => withTimeout(query('get', 'SELECT VERSION() AS version, DATABASE() AS name', []), 5000, 'MySQL'));
         // <Jun Kai start>
+        // the database answers now, so the service on its port can be proven, when it still answers after the lookup
+        const mysql = require('./mysqlService');
+        mysql.refresh(() => withTimeout(query('get', 'SELECT 1 AS ok', []), 5000, 'MySQL'));
         // a missing or broken email key, a key rotation that stopped half way, and stored emails the key cannot open are
         // shown as a line on this card; the status stays the database's own, because the incident engine and the
         // reliability numbers read it as "the database answers"
@@ -73,7 +76,11 @@ async function checkDatabase() {
         return { ...base, status: ms > 1000 ? 'warn' : 'ok', summary: `MySQL ${value.version} answered in ${ms} ms`, detail: { database: value.name, host: process.env.DB_HOST || 'localhost', hint }, latencyMs: ms };
         // <Jun Kai end>
     } catch (error) {
-        return { ...base, status: 'down', summary: 'Not reachable', detail: { error: error.message, hint: 'Check that the MySQL84 service is running' }, latencyMs: null };
+        // <Jun Kai start> the hint uses the last lookup; no new one starts now, but the next good check looks at once
+        const mysql = require('./mysqlService');
+        mysql.refresh();
+        return { ...base, status: 'down', summary: 'Not reachable', detail: { error: error.message, hint: mysql.hint() }, latencyMs: null };
+        // <Jun Kai end>
     }
 }
 

@@ -6,6 +6,7 @@
 // <Jun Kai start>
 const { slotsOf } = require('../health/history');
 const { cleanReason } = require('./snapshots');
+const { createOneRead } = require('./oneRead');
 // loaded on first use, so the unit tests run without a database
 const db = () => require('../../core/db');
 
@@ -49,8 +50,12 @@ function detailOf(run) {
 const weekFrom = (now = Date.now()) => now - WEEK_MS;
 
 const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
-const get = (sql, params) => new Promise((resolve, reject) => db().get(sql, params, (err, row) => (err ? reject(err) : resolve(row))));
-const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
+
+// the overview reads wait at most READ_WAIT_MS, the same wait as the other parts of the overview (routes.js)
+const READ_WAIT_MS = 1500;
+// a pool of its own with one place for week and one for line. A connection that cannot be made is given up before the
+// page asks again (every 10 s), and a connection that is silent for 10 s is checked, so one that died can be noticed
+const READ_POOL = ['maintenance-overview', 2, { connectTimeout: 5000, keepAliveInitialDelay: 10000 }];
 
 // the first block starts on a 3 hour mark, so a block keeps its place between two polls; the last one holds now
 const lineFrom = (now = Date.now()) => Math.ceil((now + 1) / BLOCK_MS) * BLOCK_MS - BLOCKS * BLOCK_MS;
@@ -94,20 +99,41 @@ async function save(entry) {
     }
 }
 
-// { from, passed, checks }: the checks of the past 7 days, and how many of them passed every step
-async function week(now = Date.now()) {
-    const from = weekFrom(now);
-    const row = await get('SELECT COUNT(*) AS checks, COALESCE(SUM(state = \'ok\'), 0) AS passed FROM maintenance_checks WHERE checked_at >= ?', [new Date(from)]);
-    return { from: new Date(from).toISOString(), passed: Number((row || {}).passed) || 0, checks: Number((row || {}).checks) || 0 };
+// week and line; given can replace the pool and the wait (the unit tests)
+function createReads(given) {
+    const d = { waitMs: READ_WAIT_MS, pool: () => db().sidePool(...READ_POOL), ...given };
+    const out = {};
+    // one query of each kind at a time (oneRead.js). made turns its rows into the answer; a query that fails, or an answer
+    // that made cannot read, is null
+    const oneRead = createOneRead({ waitMs: d.waitMs });
+    const once = (kind, sql, params, made) => oneRead(kind, async () => made(await new Promise((resolve, reject) => {
+        d.pool().query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
+    })));
+
+    // { from, passed, checks }: the checks of the past 7 days, and how many of them passed every step; null when they
+    // could not be read, never a week with no checks
+    out.week = (now = Date.now()) => {
+        const from = weekFrom(now);
+        return once('week', 'SELECT COUNT(*) AS checks, COALESCE(SUM(state = \'ok\'), 0) AS passed FROM maintenance_checks WHERE checked_at >= ?', [new Date(from)],
+            ([row]) => (row ? { from: new Date(from).toISOString(), passed: Number(row.passed) || 0, checks: Number(row.checks) || 0 } : null));
+    };
+
+    // { from, blockMs, blocks, since }: the Health checks lane, and when the oldest saved check ran (the lane is empty
+    // before it); null when it could not be read
+    out.line = (now = Date.now()) => {
+        const from = lineFrom(now);
+        return once('line', 'SELECT FLOOR(TIMESTAMPDIFF(SECOND, ?, checked_at) / ?) AS b, MAX(CASE state WHEN \'down\' THEN 2 WHEN \'warn\' THEN 1 ELSE 0 END) AS w, MIN(checked_at) AS first FROM maintenance_checks WHERE checked_at >= ? GROUP BY b', [new Date(from), BLOCK_MS / 1000, new Date(from)], (rows) => {
+            const first = rows.reduce((m, row) => Math.min(m, new Date(row.first).getTime() || Infinity), Infinity);
+            return { from: new Date(from).toISOString(), blockMs: BLOCK_MS, blocks: blocksOf(rows, from), since: Number.isFinite(first) ? new Date(first).toISOString() : null };
+        });
+    };
+    // Asked once when the admin server starts (runner.js). Both reads go out together, so the pool opens its two connections
+    // and the first overview does not wait for them. It never fails: a read that brings nothing is null
+    out.warm = () => Promise.all([out.week(), out.line()]);
+    return out;
 }
 
-// { from, blockMs, blocks, since }: the Health checks lane, and when the oldest saved check ran (the lane is empty before it)
-async function line(now = Date.now()) {
-    const from = lineFrom(now);
-    const rows = await all('SELECT FLOOR(TIMESTAMPDIFF(SECOND, ?, checked_at) / ?) AS b, MAX(CASE state WHEN \'down\' THEN 2 WHEN \'warn\' THEN 1 ELSE 0 END) AS w, MIN(checked_at) AS first FROM maintenance_checks WHERE checked_at >= ? GROUP BY b', [new Date(from), BLOCK_MS / 1000, new Date(from)]);
-    const first = (rows || []).reduce((m, row) => Math.min(m, new Date(row.first).getTime() || Infinity), Infinity);
-    return { from: new Date(from).toISOString(), blockMs: BLOCK_MS, blocks: blocksOf(rows, from), since: Number.isFinite(first) ? new Date(first).toISOString() : null };
-}
+const { week, line, warm } = createReads();
 
-module.exports = { save, insert, detailOf, week, line, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS };
+module.exports = { save, insert, detailOf, week, line, warm, createReads, rowOf, weekFrom, lineFrom, blocksOf, WEEK_MS, KEEP_DAYS, BLOCK_MS, BLOCKS };
 // <Jun Kai end>

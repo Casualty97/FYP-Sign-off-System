@@ -17,6 +17,21 @@ The visitor flow on the tablets: landing page with the QR code and the RP bear, 
 
 <!-- <Jun Kai start> -->
 Role 3 hooks (Visitor Data Archive, marked in routes.js): the visitor number adds the feedback the archive deleted (backend/features/archive/deletedCounts.js), so a number is never handed out twice; GET /api/feedback/visitor-count also returns totalPledges (every pledge ever made, archived and deleted ones included), which the thank-you page's "total pledges" and "crossed N pledges" use (navigation.js); and the background save goes through backend/features/archive/saveGate.js, so an archive never deletes a returning visitor in the middle of their save. See docs/features/archive.md.
+
+What the public forms accept (backend/features/feedback/formInput.js, checked before any other code reads the request):
+
+- A name, email or pledge that is not text, or is longer than 255, 254 or 20,000 characters, is refused with status 400 and the field's name. The admin's own validation rules (for example 80 characters for a name) still run after this check.
+- A smaller field with a wrong value (photo name, capture mode, filter, device, theme) counts as not given, so it never costs a visitor the sign off.
+- A feedback answer keeps its first 20,000 characters, and the copy of two answers that is kept next to the pledge its first 4,000. A list or an object is no answer.
+- The two photo routes leave out what is not text and cut the name, device and theme they put into the file name. A lost and found report with a field that is not text is refused.
+- Why: an error inside a database callback ends the whole server, and before this check one request with a list as the pledge caused such an error. tests/unit/publicForms.test.js sends every field with every wrong kind of value through the real routes.
+
+Whose photo a sign off may name (backend/features/feedback/photoOwner.js):
+
+- The name of a photo comes from the request. It is accepted when this browser's session made the file, or when the file was written in the last hour and no sign off uses it yet (archived sign offs count too). The second rule is needed because the page saves the raw and the framed photo at the same moment: a new browser then gets two sessions and keeps only one of them.
+- Any other name counts as no photo. The sign off is saved and the email is sent without a picture, and the log says only that a photo name was not accepted.
+- When the check itself fails (the database or the folder cannot be read), the photo is left out too: the visitor keeps the sign off, and another visitor's photo can never be sent to a stranger.
+- The name of a new photo ends with 16 random characters, so nobody can work it out from a visitor's name and the time. No code reads anything out of a file name except its extension.
 <!-- <Jun Kai end> -->
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
@@ -24,11 +39,9 @@ Role 3 hooks (Visitor Data Archive, marked in routes.js): the visitor number add
 | Method | Path | Registered in |
 |---|---|---|
 | POST | `/api/feedback/feedback/:id/retry-email` | backend/features/feedback/routes.js |
-| GET | `/api/feedback/languages/languages.json` | backend/features/feedback/routes.js |
 | POST | `/api/feedback/save-photo` | backend/features/feedback/routes.js |
 | POST | `/api/feedback/save-processed-photo` | backend/features/feedback/routes.js |
 | POST | `/api/feedback/submit-feedback` | backend/features/feedback/routes.js |
-| GET | `/api/feedback/test-db` | backend/features/feedback/routes.js |
 | GET | `/api/feedback/visitor-count` | backend/features/feedback/routes.js |
 | POST | `/api/feedback/visitor-passport` | backend/features/feedback/routes.js |
 | GET | `/feedback` | backend/kioskServer.js |
@@ -70,11 +83,12 @@ Role 3 hooks (Visitor Data Archive, marked in routes.js): the visitor number add
 - Lost and Found is unreachable: both openers are inside HTML comments (html 155, 944).
 - MediaPipe and face-api load from CDNs: keep local copies for the day the centre has no internet.
 - overlaySettings and photoSettings.supportedFormats are saved by the admin but read by nothing (admin/js/parameters.js 14586 old layout).
-- Backend (feedback/routes.js, old line numbers): submit-feedback answers "success" before anything is saved and DB failures are only logged (718, 724-733).
+- Fixed: submit-feedback answered "success" before anything was saved. It now answers after the save, and a failed save gives an error.
 - The "Photo Thank You Email" toggle cannot stop the email (OR with badgeEmailEnabled, 706); the photo is attached unconditionally (743).
-- device and theme go unsanitised into saved filenames (474, 556): path traversal with a crafted POST; a non-string userName is a 500.
+- Fixed: device and theme went unsanitised into saved filenames, and a userName that is not text gave status 500.
 - School-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal (409).
-- GET /api/feedback/test-db never answers (db.get without params, 1510); /languages/languages.json serves a file that does not exist (1594).
+- Fixed 23 Dec 2026: three open routes that no page used are removed. /email-status made the kiosk log in at the mail provider on every call, /languages/languages.json served a file that does not exist, and /test-db never answered. A failed save of a sign off or a lost and found report, and a failed list of overlays, are answered with a fixed sentence; the error itself, with the folder or the address of the database, is only printed on the server. /save-photo and /save-processed-photo no longer answer with the folder of the saved file on the server.
+- Fixed 23 Dec 2026: both servers read at most 1 MB of JSON for a request, and 50 MB only for the routes that get pictures as text (save-photo, save-processed-photo, lost-found and the tree pictures of the admin page). A page that starts sending pictures inside its JSON needs its route in the list of backend/core/bodyLimit.js. A body that cannot be read is answered with a short JSON text; before, the answer was a page that showed folders of the server.
 - Fixed 26 Nov 2026: POST /send-email, /test-email and /feedback/:id/retry-email need an admin sign-in, a photo name with a folder part is ignored, and an empty photo name no longer marks every row as sent. Still no caller in the pages.
 - Visitors are told the email is on its way before the transporter is known to work; failures leave no trace and retry-email has no UI (706-712).
 - Retention is hard-coded to long-term on both ends (634; LONG_TERM_RETENTION) so temporaryRetentionDays never applies; stale privacy texts.

@@ -28,11 +28,14 @@ const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tabl
 
 const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '',
-    // the answer of GET /maintenance/local while the database is in doubt, when it came and when it was last asked (on
+    // the answer of GET /maintenance/local while the database is in doubt, when it was asked and the last question (on
     // mtNow's clock), the answers that decide the panel, its state and the timer of a question asked at once
     local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localHtml: '', localVotes: [], localMode: null, localSoon: 0,
     // when the overview request that is out started, when the last one that ended started, and the status of a failed one
-    overviewSince: 0, overviewFrom: null, failStatus: null };
+    overviewSince: 0, overviewFrom: null, failStatus: null,
+    // the number of the newest request of each source (mtLoad), whether the last overview request brought no answer, and
+    // the PC's time of the last one that did
+    asks: {}, overviewStale: false, overviewReadAt: null };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
@@ -214,8 +217,10 @@ function mtVerdict() {
     return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread });
 }
 
+// An answer can come after the page was left. Nothing is painted then, because the button in the admin header (mtPaintDot)
+// already shows a newer status on the other pages. Opening the page paints it again.
 function mtPaint() {
-    if (!mt.built) return;
+    if (!mt.built || !incidentsPageOpen()) return;
     const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
     // the band is read out when it changes, so it is only written when the words changed
     let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
@@ -286,7 +291,7 @@ function mtPaint() {
     if (moved) mtPlaceChips();
     mtPaintCaption();
     if (typeof miPaintAll === 'function') miPaintAll();
-    if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o);
+    if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o, mt.overviewStale, mt.overviewReadAt);
     if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
     mt.twinIn = { o, nodes, chips };
@@ -298,7 +303,8 @@ function mtPaint() {
 
 // what the page knows about the database, for the panel's state (maintenanceLocal.judge) and for whether to ask the route
 function mtLocalSigns() {
-    return { local: mt.local, mode: mt.localMode, now: mtNow(), overview: mt.overview, overviewFailed: mt.failed, failStatus: mt.failStatus,
+    // Check now clears mt.failed but brings no week or timeline, so only a new overview answer counts as read
+    return { local: mt.local, mode: mt.localMode, now: mtNow(), overview: mt.overview, overviewFailed: mt.failed || mt.overviewStale === true, failStatus: mt.failStatus,
         overviewFrom: mt.overviewFrom, overviewWaitMs: mt.overviewSince ? mtNow() - mt.overviewSince : 0,
         incidentsStatus: typeof incidentsErrorStatus === 'undefined' ? null : incidentsErrorStatus };
 }
@@ -323,13 +329,16 @@ async function mtLocalSync(quick) {
     const soon = quick === true;
     if (!(soon || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(mt.local, mtNow() - mt.localAsked, soon)) return;
     mt.localBusy = true;
-    mt.localAsked = mtNow();
+    const asked = mtNow();
+    mt.localAsked = asked;
     const last = mt.localVotes[mt.localVotes.length - 1];
     try {
-        const data = await incidentsFetch('/api/admin/maintenance/local');
+        // the route answers in about 1.5 s; one that hangs is given up before the next question (every 9 s)
+        const data = await mtAsk('/api/admin/maintenance/local', 8000);
         mt.local = data.local || null;
-        mt.localAt = mtNow();
-        mt.localVotes = maintenanceLocal.vote(mt.localVotes, mt.local, mt.localAt);
+        // its ages count from the question, so a slow answer never reads newer than it is
+        mt.localAt = asked;
+        mt.localVotes = maintenanceLocal.vote(mt.localVotes, mt.local, mtNow());
     } catch (err) {
         // signed out: the sign in page takes over. Any other failure keeps the last answer, and the panel says how old it is
         if (err.status === 401) {
@@ -368,6 +377,7 @@ function mtPaintCaption() {
 }
 
 function mtPaintLive() {
+    if (!incidentsPageOpen()) return;
     const l = mt.live, v = l ? { cpu: l.cpu, mem: l.memory && l.memory.percent, gpu: l.gpu && l.gpu.percent, disk: l.disk && l.disk.percent } : {};
     // the twin's bars move only when a reading changed, so a steady reading draws no frames
     mt.bars = v;
@@ -384,33 +394,64 @@ function mtPaintLive() {
     });
 }
 
+// One request with a time limit. After waitMs it is stopped and ends as an error with late set, so an answer that comes
+// after that is never used
+function mtAsk(url, waitMs, options) {
+    const stop = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = 0;
+    const late = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            reject(Object.assign(new Error('No answer in time'), { late: true }));
+            if (stop) stop.abort();
+        }, waitMs);
+    });
+    const answer = incidentsFetch(url, { cache: 'no-store', ...options, ...(stop ? { signal: stop.signal } : {}) });
+    return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+}
+
+// The state of the kiosk could not be read, and the page says so instead of the last state
+function mtLost(err) {
+    mt.failed = true; mt.failStatus = err.status || null;
+    mt.failText = err.status ? err.message : err.late ? 'The Maintenance overview could not be read in time. The page tries again every 10 seconds.' : 'Cannot reach the server. The page tries again every 10 seconds.';
+}
+
 async function mtLoad(source) {
     if (mt.busy[source]) return;
     mt.busy[source] = true;
     const from = mtNow();
+    // each request has a number. Check now takes the turn of an older overview request, whose end then changes nothing
+    const ask = (mt.asks[source] || 0) + 1;
+    mt.asks[source] = ask;
+    const mine = () => mt.asks[source] === ask;
+    const url = source === 'overview' ? '/api/admin/maintenance/overview' : source === 'health' ? '/api/admin/health?all=1' : '/api/admin/hardware/live';
+    // how long an overview request has been waiting is one of the signs of a database fault (mtLocalSync)
+    if (source === 'overview') mt.overviewSince = from;
     try {
+        // the server answers the overview in about 1.5 s. Its slowest health check (mail) can take 15 s, and while the
+        // database hangs the health checks may give no answer at all. A request that is given up frees the next round
+        // (overview 10 s, health 60 s)
+        const data = await mtAsk(url, source === 'health' ? 20000 : 8000);
+        if (!mine()) return;
         if (source === 'overview') {
-            // how long this request has been waiting is one of the signs of a database fault (mtLocalSync)
-            mt.overviewSince = from;
-            const data = await incidentsFetch('/api/admin/maintenance/overview');
             // overviewFrom: the database panel ends only on an overview asked after the database answered again
-            mt.overview = data.overview; mt.failed = false; mt.failStatus = null; mt.overviewFrom = from;
+            mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from; mt.overviewReadAt = Date.now();
         } else if (source === 'health') {
-            const data = await incidentsFetch('/api/admin/health?all=1');
             mt.health = data.health && data.health.checks;
             mt.healthAt = data.health ? data.health.checkedAt || null : null;
-        } else {
-            const data = await incidentsFetch('/api/admin/hardware/live');
-            mt.live = data.live;
-        }
+        } else mt.live = data.live;
     } catch (err) {
-        if (err.status === 401) return;
-        if (source === 'overview') { mt.failed = true; mt.failStatus = err.status || null; mt.overviewFrom = from; mt.failText = err.status ? err.message : 'Cannot reach the server. The page tries again every 10 seconds.'; }
-        else if (source === 'health') mt.health = null;
+        if (!mine() || err.status === 401) return;
+        // no answer in time is not an answer: the overview counts as not read, never as read and empty
+        if (source === 'overview') {
+            mtLost(err);
+            mt.overviewStale = true; mt.overviewFrom = from;
+        } else if (source === 'health') mt.health = null;
         else mt.live = null;
     } finally {
-        mt.busy[source] = false;
-        if (source === 'overview') { mt.loaded = true; mt.overviewSince = 0; }
+        if (mine()) {
+            mt.busy[source] = false;
+            if (source === 'overview') { mt.loaded = true; mt.overviewSince = 0; }
+        }
     }
     if (source === 'live') mtPaintLive(); else mtPaint();
 }
@@ -444,19 +485,25 @@ async function mtCheckNow() {
     mtPaint();
     let done = false;
     try {
-        const data = await incidentsFetch('/api/admin/maintenance/check-now', { method: 'POST', body: '{}' });
+        // the longest path check takes 39 s: four steps of at most 6 s (runner.js) and the test sign off of at most 15 s
+        // (saveCheck.js)
+        const data = await mtAsk('/api/admin/maintenance/check-now', 45000, { method: 'POST', body: '{}' });
         mt.overview = Object.assign({}, mt.overview || {}, data.status);
         mt.failed = false; mt.loaded = true; done = true;
     } catch (err) {
-        if (err.status !== 401) showNotification(err.status ? err.message : 'The check could not start: the server did not answer. Try again.', 'error');
+        if (err.status !== 401) showNotification(err.status ? err.message : err.late ? 'Check now gave no answer in 45 seconds. If the check still ends, the Maintenance page shows its result by itself.' : 'The check could not start: the server did not answer. Try again.', 'error');
     } finally {
         mt.checking = false;
         mtPaint();
     }
     if (done) {
         Object.keys(MT_NODES).filter((id) => MT_NODES[id].steps).forEach((id) => { const el = mt.el.node[id]; el.classList.remove('is-lit'); void el.offsetWidth; el.classList.add('is-lit'); });
-        // the timeline's health checks, the disk prediction and the run count come with the overview only
+        // the timeline's health checks, the disk prediction and the run count come with the overview only. An overview
+        // request that is still out is older than this check, so a new one takes its turn
+        mt.busy.overview = false;
         mtLoad('overview');
+        // the page was left while the check ran: the header asks for the new state now and not up to a minute later
+        if (!incidentsPageOpen()) refreshMaintenanceDot(true);
     }
 }
 
@@ -482,12 +529,21 @@ async function refreshMaintenanceDot(force, land) {
     // while the page is open, its own poll keeps the dot up to date
     const page = document.getElementById('maintenance-page');
     if (force !== true && page && page.classList.contains('active')) return;
+    const from = mtNow();
+    // the open page reads the state itself, and an overview that was asked later knows more than this answer
+    const old = () => (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
     try {
-        const data = await incidentsFetch('/api/admin/maintenance/status');
-        mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+        const data = await mtAsk('/api/admin/maintenance/status', 8000);
+        if (!old()) {
+            mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+            // the page opens with the overview it kept: a click on a red button must not show the old green one first
+            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; }
+        }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
-        if (err.status !== 401) mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
+        if (err.status === 401 || old()) return;
+        mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
+        mtLost(err);
     }
 }
 
