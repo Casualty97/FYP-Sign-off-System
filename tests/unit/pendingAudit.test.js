@@ -10,6 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const { setTimeout: pause } = require('timers/promises'); // real time, also in a test that stops the clock
 const express = require('express');
 
 const stub = (relative, exports) => {
@@ -21,9 +22,9 @@ const WAIT = Symbol('waits for a lock');
 // What pendingAudit.js needs of MySQL and its driver. A transaction is undone when its connection closes before COMMIT
 // (a new START TRANSACTION commits it), an id that another open transaction has written makes a second insert wait, and
 // a pool has one place that only release() or destroy() gives back. fault(sql, values) can answer { error }, { hang }, { lost } (done, never answered)
-// or { late: ms } (done after the connection was closed)
+// or { late: ms } (done after the connection was closed). silent grows each time a question gets no answer
 function fakeMysql() {
-    const my = { rows: [], receipts: new Map(), hasReceipts: true, connect: 'ok', connects: 0, inUse: 0, asked: [], fault: () => null, now: () => Date.now(), badRelease: 0 };
+    const my = { rows: [], receipts: new Map(), hasReceipts: true, connect: 'ok', connects: 0, inUse: 0, asked: [], silent: 0, fault: () => null, now: () => Date.now(), badRelease: 0 };
     const open = new Set();
     my.error = (code, sqlState = 'HY000') => Object.assign(new Error(`${code} near 'aisha.tan'`), { code, sqlState, sqlMessage: "near 'aisha.tan'", sql: "VALUES ('aisha.tan', '10.9.8.7')" });
 
@@ -70,10 +71,12 @@ function fakeMysql() {
             my.asked.push({ sql, values });
             const fault = my.fault(sql, values) || {};
             const step = () => {
-                if (fault.hang || (c.closed && !c.busy)) return;
+                if (c.closed && !c.busy) return;
+                if (fault.hang) return void (my.silent += 1);
                 let result;
                 let error = fault.error;
                 try { if (!error) result = execute(c, sql, values); } catch (e) { error = e; }
+                if (result === WAIT || fault.lost) my.silent += 1;
                 if (result === WAIT && !c.closed) return void setTimeout(step, 2);
                 // a statement that was still at work when its connection closed: what is not committed is undone now
                 c.busy = false;
@@ -82,6 +85,7 @@ function fakeMysql() {
             };
             if (!fault.late) return void setImmediate(step);
             c.busy = true;
+            my.silent += 1;
             setTimeout(step, fault.late);
         };
         c.destroy = () => { if (c.closed) return; c.closed = true; if (!c.busy) undo(); giveBack(); };
@@ -100,9 +104,9 @@ function fakeMysql() {
                 used += 1;
                 my.inUse += 1;
                 const made = connection(() => { used -= 1; my.inUse -= 1; });
-                if (my.connect === 'hang') return;
-                if (my.connect === 'late') return void setTimeout(done, 90, null, made);
-                setImmediate(done, null, made);
+                if (my.connect === 'ok') return void setImmediate(done, null, made);
+                my.silent += 1;
+                if (my.connect === 'late') setTimeout(done, LATE, null, made);
             }
         };
     };
@@ -154,12 +158,33 @@ const T = Date.UTC(2026, 11, 23, 4, 0, 0, 750);
 const ENTRY = { action: 'AI_SETTING_OFF', username: 'aisha.tan', targetType: 'ai_settings:advisor', targetId: null, ip: '10.9.8.7', userAgent: 'Mozilla/5.0 (Windows NT 10.0)' };
 const row = (more = {}) => ({ ...ENTRY, created: Math.floor(T / 1000), ...more });
 const signedIn = () => ({ ip: ENTRY.ip, headers: { 'user-agent': ENTRY.userAgent }, session: { user: { username: ENTRY.username, role: 'admin' } } });
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// true as soon as check() is, false after two seconds
+const ANSWER = pendingAudit.LIMITS.answerMs;
+const LATE = ANSWER + 1000; // an answer that comes a second after the wait for it is over
+// true as soon as check() is, false after ten seconds
 async function until(check) {
-    const end = performance.now() + 2000;
+    const end = performance.now() + 10000;
     while (!check()) { if (performance.now() > end) return false; await pause(5); }
     return true;
+}
+// For tests with a database that does not answer. The clock of the waits stands still and only the test moves it on, so
+// a busy PC never ends a wait too early
+function stopClock(t) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    return {
+        pass: (ms) => t.mock.timers.tick(ms),
+        // one run that meets a question without an answer, and is over when the wait for it is over
+        async run(s, box) {
+            const before = s.my.silent;
+            let over = false;
+            const run = box.run().then(() => { over = true; });
+            assert.equal(await until(() => s.my.silent > before), true, 'the database leaves a question without an answer');
+            t.mock.timers.tick(ANSWER - 1);
+            await pause(2);
+            assert.equal(over, false, 'the run waits as long as it should');
+            t.mock.timers.tick(1);
+            await run;
+        }
+    };
 }
 const held = (code = 'EPERM', syscall = 'rename') => Object.assign(new Error(`${code}: held`), { code, syscall });
 const printed = []; // every line of every test, looked at by the last one
@@ -171,7 +196,7 @@ function setup(t, more = {}) {
     const s = { dir, my: fakeMysql(), clock: { at: T }, said: [] };
     const say = (kind) => (...words) => { s.said.push(`${kind}: ${words.join(' ')}`); printed.push(words.join(' ')); };
     s.my.now = () => s.clock.at;
-    s.options = { dir, now: () => s.clock.at, answerMs: 60, log: { log: say('log'), warn: say('warn'), error: say('error') }, ...more };
+    s.options = { dir, now: () => s.clock.at, log: { log: say('log'), warn: say('warn'), error: say('error') }, ...more };
     s.make = (extra = {}) => { const pool = s.my.pool(); return createPendingAudit({ ...s.options, pool: () => pool, ...extra }); };
     s.files = () => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
     s.put = (name, text) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), typeof text === 'string' ? text : JSON.stringify(text)); };
@@ -216,6 +241,7 @@ test('an entry made while the database is down reaches it once it answers again,
 });
 
 test('the caller gets its answer before the database is asked, also when the database never answers', async (t) => {
+    stopClock(t);
     for (const connect of ['ok', 'refuse', 'hang', 'throw']) {
         const s = started(t);
         await pause(5); // the run at the start of a server is over
@@ -310,15 +336,16 @@ test('a server sends what waits as soon as it starts, then looks every minute an
 
 // ---------------------------------------------------------------- one row per entry, whatever happens in between
 test('a commit that lands while its answer is lost gives one row', async (t) => {
-    for (const fault of [{ lost: true }, { late: 100 }]) {
+    const clock = stopClock(t);
+    for (const fault of [{ lost: true }, { late: LATE }]) {
         const s = setup(t);
         const box = s.make();
         s.put(nameOf(1), fileOf(1));
         s.my.fault = (sql) => (sql === 'COMMIT' ? fault : null);
-        await box.run();
+        await clock.run(s, box);
         assert.deepEqual([s.files().length, s.my.inUse, box.counts().stopped], [1, 0, 'NO_ANSWER_IN_TIME'], 'the file stays and the connection is closed');
         s.my.fault = () => null;
-        await pause(120);
+        clock.pass(1000);
         assert.equal(s.my.rows.length, 1, 'the row was there already');
         await box.run();
         assert.deepEqual([s.my.rows, s.files(), s.my.inUse, box.counts().stopped], [[row()], [], 0, null]);
@@ -363,19 +390,21 @@ test('two servers that send the same entries at the same moment write each of th
 });
 
 test('a server that waits for the id the other one is still writing gives up in time, and one row comes out', async (t) => {
+    const clock = stopClock(t);
     for (const end of ['undone', 'landed']) {
         const s = setup(t);
         s.put(nameOf(1), fileOf(1));
         let commits = 0;
         // the first server hangs in its commit, with the id locked, until its connection is closed or the commit lands
-        s.my.fault = (sql) => (sql === 'COMMIT' && commits++ === 0 ? (end === 'landed' ? { late: 150 } : { hang: true }) : null);
-        const [admin, kiosk] = [s.make({ answerMs: 120 }), s.make({ answerMs: 40 })];
+        s.my.fault = (sql) => (sql === 'COMMIT' && commits++ === 0 ? (end === 'landed' ? { late: 3 * ANSWER } : { hang: true }) : null);
+        const [admin, kiosk] = [s.make({ answerMs: 2 * ANSWER }), s.make()];
         const first = admin.run();
-        await until(() => commits === 1);
-        await kiosk.run();
+        await until(() => s.my.silent === 1);
+        await clock.run(s, kiosk);
         assert.deepEqual([s.my.rows.length, s.files().length, kiosk.counts().stopped], [0, 1, 'NO_ANSWER_IN_TIME'], end);
+        clock.pass(ANSWER);
         await first;
-        await pause(60);
+        clock.pass(ANSWER);
         await kiosk.run();
         assert.deepEqual([s.my.rows, s.files(), s.my.inUse], [[row()], [], 0], end);
     }
@@ -400,14 +429,13 @@ test('entries written while a run is going all arrive, and the oldest goes first
 });
 
 test('a database that stops answering at any step ends the run in time, and the next run gets through', async (t) => {
+    const clock = stopClock(t);
     for (const step of ['START TRANSACTION', 'INSERT INTO audit_receipts', 'INSERT INTO audit_logs', 'COMMIT']) {
         const s = setup(t);
         const box = s.make();
-        box.keep(ENTRY);
+        s.put(nameOf(1), fileOf(1));
         s.my.fault = (sql) => (sql.startsWith(step) ? { hang: true } : null);
-        const begun = performance.now();
-        await box.run();
-        assert.ok(performance.now() - begun < 1000, `${step}: the run ended`);
+        await clock.run(s, box);
         assert.deepEqual([s.files().length, s.my.inUse, s.my.rows.length, box.counts().stopped], [1, 0, 0, 'NO_ANSWER_IN_TIME'], step);
         s.my.fault = () => null;
         await box.run();
@@ -416,14 +444,15 @@ test('a database that stops answering at any step ends the run in time, and the 
 });
 
 test('a connection that comes after the wait is closed, so the next run gets the place of the pool', async (t) => {
+    const clock = stopClock(t);
     const s = setup(t);
     const box = s.make();
     s.my.connect = 'late';
     s.put(nameOf(1), fileOf(1));
-    await box.run();
+    await clock.run(s, box);
     assert.deepEqual([s.my.inUse, box.counts().stopped], [1, 'NO_ANSWER_IN_TIME'], 'the connection is still on its way');
     s.my.connect = 'ok';
-    await until(() => !s.my.inUse);
+    clock.pass(1000);
     await box.run();
     assert.deepEqual([s.my.rows.length, s.files(), s.my.inUse], [1, [], 0]);
 });
@@ -619,6 +648,7 @@ test('the counts are those of the folder, and an unread folder never counts as a
 });
 
 test('the ids are forgotten after 30 days, once a day, and never while an entry waits', async (t) => {
+    const clock = stopClock(t);
     const s = setup(t);
     const box = s.make();
     const deletes = () => s.my.asked.filter((q) => q.sql.startsWith('DELETE FROM audit_receipts')).length;
@@ -641,11 +671,12 @@ test('the ids are forgotten after 30 days, once a day, and never while an entry 
     s.clock.at = T + DAY;
     s.my.fault = (sql) => (sql.startsWith('DELETE') ? { hang: true } : null);
     box.keep(ENTRY);
-    await box.run();
+    await clock.run(s, box);
     assert.deepEqual([deletes(), s.my.inUse, box.counts().stopped, s.said], [2, 0, null, []], 'a delete that hangs is no trouble of the entries');
 });
 
 test('nothing that goes wrong with a file or the pool gets out of the module', async (t) => {
+    stopClock(t);
     const s = setup(t);
     const rejected = [];
     const onRejected = (error) => rejected.push(error);
@@ -694,13 +725,21 @@ test('the real driver closes a connection the database never answers on, also wh
     pool.on('connection', (c) => c.query("SET time_zone = '+00:00'")); // as in core/db.js, without a limit of its own
     t.after(() => { pool.end(() => {}); server.close(); });
     t.mock.method(console, 'error', () => {}); // the driver's server warns about the order of its packets
-    const s = setup(t, { answerMs: 900 });
+    const clock = stopClock(t); // the driver's own wait for a connection is on it too
+    const s = setup(t);
     const box = s.make({ pool: () => pool });
     s.put(nameOf(1), fileOf(1));
-    await box.run();
+    let run = box.run();
+    await until(() => seen.sockets === 1);
+    clock.pass(500);
+    await run;
     assert.deepEqual([box.counts().stopped, s.files().length], ['ETIMEDOUT', 1]);
+    assert.equal(await until(() => seen.sockets === 0), true);
     seen.mode = 'stuck';
-    await box.run();
+    run = box.run();
+    await until(() => seen.queries.length === 1);
+    clock.pass(ANSWER);
+    await run;
     assert.deepEqual([box.counts().stopped, seen.queries], ['NO_ANSWER_IN_TIME', ["SET time_zone = '+00:00'"]]);
     assert.equal(await until(() => seen.sockets === 0), true, 'no connection is left behind');
     seen.mode = 'ok';
