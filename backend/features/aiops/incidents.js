@@ -54,6 +54,8 @@ const jsonCopy = (value) => { const parsed = parseJson(value); return parsed ===
 const isOpen = (row) => row.status === 'open' || row.status === 'acknowledged';
 const byOpen = (a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || ms(b.last_seen_at) - ms(a.last_seen_at) || b.id - a.id;
 const byResolved = (a, b) => ms(b.resolved_at) - ms(a.resolved_at) || b.id - a.id;
+// of closed incidents, newest first: the one whose facts begin at started, or else the newest
+const beganAt = (rows, started) => rows.find((row) => started && row.evidence && row.evidence.since === started) || rows[0] || null;
 
 // what a detector gave, trimmed to the table columns; an unknown severity counts as warn
 function cleanAnomaly(raw) {
@@ -416,49 +418,54 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     // An incident that is already over when it is saved (an outage, a restart, an update put back). The row is saved before
     // its events. When the database goes away or the server stops in between, the same record comes again: the row is found
-    // by its start, and the history gets only what it does not have yet. An outage can come again with another end. It only
-    // went on when a check failed at the saved end or later (lastSeen); after a restart the end is worked out anew from
-    // older failed checks, and the saved one stays. cooldownMs: one closed within that time opens and closes again (0:
-    // never), unless it was marked a false alarm: its verdict would sit on a new problem. open: the incident of the same
-    // fault that is still open; it takes the times and closes
+    // by its start, also when another one of its kind closed later, and the history gets only what it does not have yet.
+    // An outage can come again with another end. It only went on when a check failed at the saved end or later (lastSeen);
+    // after a restart the end is worked out anew from older failed checks, and the saved one stays. cooldownMs: one closed
+    // within that time opens and closes again (0: never), unless it was marked a false alarm: its verdict would sit on a
+    // new problem. open: the incident of the same fault that is still open; it takes the times and closes
     async function savePast(anomaly, { since, until, lastSeen = until, reason, cooldownMs = 0, open = null }) {
         const facts = {
             severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: iso(lastSeen),
             status: 'resolved', resolved_at: iso(until), resolved_by: 'auto', resolve_note: null
         };
-        let row = open || await store.findResolvedSince(anomaly.fingerprint, since - cooldownMs), end = until;
+        const back = { auto: true, reason };
+        let row = open || await store.findResolvedSince(anomaly.fingerprint, since - cooldownMs, iso(since)), end = until;
         if (row && row.evidence && row.evidence.since === iso(since)) {
             const savedEnd = ms(row.resolved_at);
             if (lastSeen < savedEnd) end = savedEnd;
             else if (savedEnd < until) await store.update(row.id, facts);
         } else if (open || (row && cooldownMs > 0 && row.verdict !== 'false-alarm')) {
+            // a history that a drop cut short is finished first, or the time between the two would count as down as well. A
+            // start nobody knows counts no time
+            const closedAt = ms(row.resolved_at);
+            if (!open) await addPastEvents(row, row, ms(row.evidence && row.evidence.since) || closedAt, closedAt, row.resolved_by === 'auto' ? back : { by: row.resolved_by });
             const fresh = open ? {} : { acknowledged_at: null, acknowledged_by: null };
             await store.update(row.id, { ...facts, ...fresh, occurrences: (Number(row.occurrences) || 1) + 1 });
         } else {
-            row = { ...EMPTY_ROW, ...anomaly, ...facts, opened_at: iso(since), occurrences: 1 };
+            row = { ...anomaly, ...facts, opened_at: iso(since), occurrences: 1 };
             row.id = await store.insert(row);
         }
         seenAt.delete(row.id);
-        await addPastEvents(row, anomaly, since, end, reason);
+        await addPastEvents(row, anomaly, since, end, back);
         return row.id;
     }
 
-    // What the history of that incident still owes, in the order it is saved: how it opened, then that it closed
-    async function addPastEvents(row, anomaly, since, until, reason) {
+    // What the history of that incident still owes, in the order it is saved: how it opened, then that it closed. With an
+    // end of its own already (an earlier outage, one that went on, a closing by hand in the middle) it opens again at the
+    // start of this one. Times that overlap count once (episodes.js)
+    async function addPastEvents(row, { severity, title }, since, until, closing) {
         const last = (await store.events(row.id)).filter((event) => ['opened', 'reopened', 'resolved'].includes(event.type)).sort((a, b) => a.id - b.id).pop();
         const ended = last && last.type === 'resolved' ? ms(last.at) : null;
         if (ended === until) return;
-        const detail = { severity: anomaly.severity, title: anomaly.title, past: true };
-        if (!last) await store.addEvent(row.id, 'opened', detail, iso(row.opened_at));
-        // an end inside the outage was saved when the database answered for a moment: it goes on from there
-        else if (ended !== null) await store.addEvent(row.id, 'reopened', detail, iso(ended > since && ended < until ? ended : since));
-        await store.addEvent(row.id, 'resolved', { auto: true, reason }, iso(until));
+        if (!last) await store.addEvent(row.id, 'opened', { severity, title, past: true }, iso(row.opened_at));
+        else if (ended !== null) await store.addEvent(row.id, 'reopened', { severity, title, past: true }, iso(since));
+        await store.addEvent(row.id, 'resolved', closing, iso(until));
     }
 
     // { since, until } of a record in whole ms, as the events keep them; null when it is not one
     const spanOf = (record) => {
         const [since, until] = [record && record.since, record && record.until].map((at) => ms(Number(at)));
-        return since && until && until >= since ? { since, until } : null;
+        return since && until >= since ? { since, until } : null;
     };
     const cooldownNow = () => minutesToMs((readSettings() || {}).cooldownMinutes, 30);
 
@@ -489,8 +496,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 }
 
 // Both stores: insert(incident) -> id, update(id, fields) -> boolean, get(id), list({ status: 'open' | 'resolved' | 'all',
-// limit }), listOpen(), findResolvedSince(fingerprint, sinceMs), listQuiet(sinceMs) (resolved false alarms seen since,
-// newest first), addEvent(id, type, detail, at) -> id, events(id),
+// limit }), listOpen(), findResolvedSince(fingerprint, sinceMs, started) (the one that began at started, or else the one
+// closed last), listQuiet(sinceMs) (resolved false alarms seen since, newest first), addEvent(id, type, detail, at) -> id, events(id),
 // examples(detector, limit, exceptId) (resolved, no verdict or Correct, newest first: since 7 Dec 2026 the page only
 // offers False alarm, so "not marked wrong" stands in for Correct), latestEvents(ids, type) -> { id: event },
 // verdicts(detector, sinceMs) -> [{ verdict, verdict_at }] newest first, deleteByFingerprintPrefix(prefix) -> count,
@@ -539,9 +546,9 @@ function memoryStore() {
         async listOpen() {
             return incidents.filter(isOpen).sort(byOpen).map(copy);
         },
-        async findResolvedSince(fingerprint, sinceMs) {
+        async findResolvedSince(fingerprint, sinceMs, started) {
             const rows = incidents.filter((row) => row.fingerprint === fingerprint && row.status === 'resolved' && ms(row.resolved_at) >= sinceMs).sort(byResolved);
-            return copy(rows[0] || null);
+            return copy(beganAt(rows, started));
         },
         async listQuiet(sinceMs) {
             return incidents.filter((row) => row.status === 'resolved' && row.verdict === 'false-alarm' && ms(row.last_seen_at) >= sinceMs)
@@ -658,8 +665,9 @@ function sqlStore(db) {
         async listOpen() {
             return (await openRows(0)).map(fromRow);
         },
-        async findResolvedSince(fingerprint, sinceMs) {
-            return fromRow(await get("SELECT * FROM incidents WHERE fingerprint = ? AND status = 'resolved' AND resolved_at >= ? ORDER BY resolved_at DESC LIMIT 1", [fingerprint, new Date(sinceMs)]));
+        async findResolvedSince(fingerprint, sinceMs, started) {
+            const rows = await all("SELECT * FROM incidents WHERE fingerprint = ? AND status = 'resolved' AND resolved_at >= ? ORDER BY resolved_at DESC, id DESC LIMIT ?", [fingerprint, new Date(sinceMs), started ? LIST_MAX : 1]);
+            return beganAt(rows.map(fromRow), started);
         },
         async listQuiet(sinceMs) {
             const rows = await all("SELECT * FROM incidents WHERE status = 'resolved' AND last_seen_at >= ? AND verdict = 'false-alarm' ORDER BY last_seen_at DESC, id DESC LIMIT ?", [new Date(sinceMs), LIST_MAX]);

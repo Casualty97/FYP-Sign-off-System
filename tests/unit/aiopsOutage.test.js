@@ -28,6 +28,7 @@ const fail = (tracker, nowMs, awakeSince = T - HOUR, error = refused()) => track
 test('only errors of a database that does not answer count, and one failed check is not an outage yet', () => {
     assert.equal(unreachable(refused()), true);
     assert.equal(unreachable({ code: 'PROTOCOL_CONNECTION_LOST' }), true);
+    assert.equal(unreachable({ code: 'ER_SERVER_SHUTDOWN', errno: 1053 }), true, 'MySQL is being stopped');
     assert.equal(unreachable({ code: 'ER_SOMETHING', fatal: true }), true, 'a fatal error closed the connection');
     assert.equal(unreachable({ code: 'ER_NO_SUCH_TABLE' }), false, 'the database answered with an error');
     assert.equal(unreachable(new Error('connection lost')), false);

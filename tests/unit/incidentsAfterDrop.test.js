@@ -12,6 +12,7 @@ const path = require('path');
 const { createEngine, memoryStore } = require('../../backend/features/aiops/incidents');
 const { createRunner } = require('../../backend/features/aiops/engine');
 const { createOutage } = require('../../backend/features/aiops/outage');
+const { actualEpisodes } = require('../../backend/features/aiops/episodes');
 const settings = require('../../backend/features/aiops/settings');
 
 const MIN = 60 * 1000;
@@ -19,15 +20,17 @@ const START = Date.parse('2026-12-10T02:00:00Z');
 const iso = (ms) => new Date(ms).toISOString();
 const gone = () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED', fatal: true });
 
-// a store whose database goes away at query number at. landed: the query was done, only its answer was lost
+// a store whose database goes away at query number at. landed: the query was done, only its answer was lost. row: the
+// number of the query that saved the row
 function shaky() {
     const store = memoryStore();
-    const drop = { at: 0, landed: false, calls: 0, writes: 0 };
+    const drop = { at: 0, landed: false, calls: 0, writes: 0, row: 0 };
     const guarded = Object.create(store);
     for (const name of ['listOpen', 'findResolvedSince', 'events', 'insert', 'update', 'addEvent']) {
         guarded[name] = async (...args) => {
             drop.calls += 1;
             if (['insert', 'update', 'addEvent'].includes(name)) drop.writes += 1;
+            if (['insert', 'update'].includes(name)) drop.row = drop.calls;
             if (drop.calls !== drop.at) return store[name](...args);
             if (drop.landed) await store[name](...args);
             throw gone();
@@ -135,8 +138,11 @@ for (const [name, before, write, types, writes, cooldown] of CASES) {
     });
 }
 
-// the failed check in the middle counts for the same outage, so the next try has the same start and a later end
 const steps = (events) => events.map((e) => [e.type, e.at]);
+// the times an incident was really open, in minutes from START, as the statistics count them
+const spans = async (store, id) => actualEpisodes(await store.events(id)).map((e) => [(e.start - START) / MIN, (e.end - START) / MIN]);
+
+// the failed check in the middle counts for the same outage, so the next try has the same start and a later end
 for (const [name, before, , , , cooldown] of CASES.filter(([label]) => label.startsWith('an outage'))) {
     test(`${name}, and an outage that went on after the drop is saved with its later end`, async () => {
         const start = async () => { const k = kiosk(cooldown); await before(k); k.drop.calls = 0; return k; };
@@ -158,9 +164,10 @@ for (const [name, before, , , , cooldown] of CASES.filter(([label]) => label.sta
                 const got = await saved(k.store);
                 assert.deepEqual(got.map((x) => x.row), want.map((x) => x.row), `query ${at}, landed ${landed}`);
                 const events = steps(got.find((x) => x.row.id === id).events);
-                // the end at 8 minutes was saved already: the history keeps it and says that the outage went on from there
-                const kept = at === calls && landed ? [...story.slice(0, -1), ['resolved', iso(START + 8 * MIN)], ['reopened', iso(START + 8 * MIN)], story.at(-1)] : story;
+                // the end at 8 minutes was saved already: the history keeps it, and the outage counts once, from its start
+                const kept = at === calls && landed ? [...story.slice(0, -1), ['resolved', iso(START + 8 * MIN)], ['reopened', iso(START)], story.at(-1)] : story;
                 assert.deepEqual(events, kept, `query ${at}, landed ${landed}`);
+                assert.deepEqual(await spans(k.store, id), await spans(whole.store, id), `query ${at}, landed ${landed}`);
             }
         }
     });
@@ -178,12 +185,12 @@ for (const [when, again] of HANDED_IN) {
             await before(whole);
             whole.drop.calls = 0;
             const id = await whole.engine.recordOutage(outage(0, 8));
-            const { calls } = whole.drop;
+            const { calls, row } = whole.drop;
             const want = await saved(whole.store);
             assert.equal(await whole.engine.recordOutage(again), id);
             assert.deepEqual(await saved(whole.store), want);
             // the server was killed in the middle of the first try, after the row was saved
-            for (let at = 4; at <= calls; at++) for (const landed of [false, true]) {
+            for (let at = row + 1; at <= calls; at++) for (const landed of [false, true]) {
                 const k = kiosk();
                 await before(k);
                 Object.assign(k.drop, { calls: 0, at, landed });
@@ -196,6 +203,115 @@ for (const [when, again] of HANDED_IN) {
         }
     });
 }
+
+// the record of the first outage never comes again, for example because the database answered it with an error
+test('another outage after a history that was cut short: both count with their own times', async () => {
+    for (const before of [async () => {}, (k) => k.engine.recordOutage(outage(-20, -15))]) {
+        const whole = kiosk();
+        await before(whole);
+        whole.drop.calls = 0;
+        const id = await whole.engine.recordOutage(outage(0, 8));
+        const { calls, row } = whole.drop;
+        await whole.engine.recordOutage(outage(20, 25));
+        const want = await saved(whole.store);
+        assert.deepEqual((await spans(whole.store, id)).slice(-2), [[0, 8], [20, 25]]);
+        for (let at = row + 1; at <= calls; at++) for (const landed of [false, true]) {
+            const k = kiosk();
+            await before(k);
+            Object.assign(k.drop, { calls: 0, at, landed });
+            await assert.rejects(() => k.engine.recordOutage(outage(0, 8)));
+            // the database goes away once more while the old history is finished
+            Object.assign(k.drop, { calls: 0, at: 4, landed });
+            await k.engine.recordOutage(outage(20, 25)).catch(() => {});
+            assert.equal(await k.engine.recordOutage(outage(20, 25)), id);
+            assert.deepEqual(await saved(k.store), want, `query ${at}, landed ${landed}`);
+        }
+    }
+});
+
+test('a closing by hand that was cut short is finished as one by hand', async () => {
+    const k = kiosk();
+    k.world.now = START - 20 * MIN;
+    k.world.anomalies = [DOWN];
+    await k.engine.tick();
+    const [{ id }] = await k.store.listOpen();
+    k.world.now = START - 15 * MIN;
+    Object.assign(k.drop, { calls: 0, at: 2 });
+    await assert.rejects(() => k.engine.resolve(id, 'admin', 'looked at it'), { code: 'ECONNREFUSED' });
+    assert.equal(await k.engine.recordOutage(outage(0, 8)), id);
+    const events = (await saved(k.store))[0].events;
+    assert.deepEqual(steps(events), [['opened', iso(START - 20 * MIN)], ['resolved', iso(START - 15 * MIN)], ['reopened', iso(START)], ['resolved', iso(START + 8 * MIN)]]);
+    assert.deepEqual([events[1].detail, events[3].detail], [{ by: 'admin' }, { auto: true, reason: 'database-back' }]);
+    const row = await k.store.get(id);
+    assert.deepEqual([row.resolved_by, row.resolve_note], ['auto', null], 'the note was about the closing before');
+});
+
+test('a history that misses its last opening and closing counts no time for an opening nobody knows', async () => {
+    for (const [evidence, want] of [[null, [-30, -30]], [{ since: iso(START - 35 * MIN) }, [-35, -30]]]) {
+        const k = kiosk();
+        k.world.now = START - 60 * MIN;
+        k.world.anomalies = [DOWN];
+        await k.engine.tick();
+        const [{ id }] = await k.store.listOpen();
+        k.world.now = START - 50 * MIN;
+        await k.engine.resolve(id, 'admin', '');
+        await k.store.update(id, { evidence, resolved_at: iso(START - 30 * MIN), resolved_by: 'auto' });
+        assert.equal(await k.engine.recordOutage(outage(0, 8)), id);
+        assert.deepEqual(await spans(k.store, id), [[-60, -50], want, [0, 8]]);
+    }
+});
+
+test('an outage counts from its start when an admin closes the incident in the middle, or the clock was set back', async () => {
+    const k = kiosk();
+    k.world.now = START - 10 * MIN;
+    k.world.anomalies = [DOWN];
+    await k.engine.tick();
+    const [{ id }] = await k.store.listOpen();
+    k.world.now = START + 39 * MIN;
+    await k.engine.resolve(id, 'admin', '');
+    for (let i = 0; i < 2; i++) {
+        assert.equal(await k.engine.recordOutage(outage(0, 40)), id);
+        assert.deepEqual(await spans(k.store, id), [[-10, 40]]);
+    }
+    const back = kiosk();
+    await back.engine.recordOutage(outage(28, 30));
+    assert.deepEqual(await spans(back.store, await back.engine.recordOutage(outage(3, 31))), [[3, 31]]);
+});
+
+test('an outage stays one incident when another one of its kind closed after it', async () => {
+    for (const cooldown of [30, 0]) {
+        const k = kiosk(cooldown);
+        k.world.now = START - 10 * MIN;
+        k.world.anomalies = [DOWN];
+        await k.engine.tick();
+        const [{ id }] = await k.store.listOpen();
+        k.world.now = START + 20 * MIN;
+        await k.engine.setVerdict(id, 'false-alarm', 'admin');
+        for (let i = 0; i < 3; i++) {
+            Object.assign(k.drop, { calls: 0, at: i ? 3 : 4, landed: false });
+            await assert.rejects(() => k.engine.recordOutage(outage(0, 7)), { code: 'ECONNREFUSED' });
+        }
+        const own = await k.engine.recordOutage(outage(0, 7));
+        assert.deepEqual((await k.store.list({ status: 'all' })).map((row) => row.id).sort(), [id, own]);
+        assert.deepEqual(await spans(k.store, own), [[0, 7]]);
+    }
+});
+
+test('the pause in which an incident opens again is 30 minutes when the settings hold none', async () => {
+    for (const [gap, one] of [[29, true], [31, false]]) {
+        const engine = createEngine({ store: memoryStore(), audit: () => {}, load: async () => ({}), settings: () => null });
+        const id = await engine.recordOutage(outage(-gap - 5, -gap));
+        assert.equal(await engine.recordOutage(outage(0, 8)) === id, one, `${gap} minutes`);
+    }
+});
+
+test('a record with no length is saved, one that ends before it starts is not', async () => {
+    const k = kiosk();
+    const id = await k.engine.recordPutBack(putBack(5, 5));
+    assert.deepEqual(await spans(k.store, id), [[5, 5]]);
+    assert.equal(await k.engine.recordPutBack(putBack(6, 5)), null);
+    assert.equal(await k.engine.recordPutBack({ since: START }), null);
+});
 
 test('an incident marked a false alarm between the drop and the next try still gets its events, and keeps the mark', async () => {
     const k = kiosk();
