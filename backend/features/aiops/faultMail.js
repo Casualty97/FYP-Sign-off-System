@@ -21,7 +21,7 @@ const fs = require('fs');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const fixes = require('./fixes');
-const { fixRuns, inOrder, detailOf } = require('./fixRuns');
+const { fixRuns, closedAsFalseAlarm, inOrder, detailOf } = require('./fixRuns');
 const { latestStart } = require('./episodes');
 const { unreachable } = require('./outage');
 
@@ -160,8 +160,7 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const detail = detailOf(closing);
     const by = row.resolved_by === 'auto' ? null : row.resolved_by;
     const falseAlarm = row.verdict === 'false-alarm';
-    // the mark that closes an incident is saved with the same time as the closing (incidents.js)
-    const closedAsFalse = detail.reason === 'false-alarm' || (!closing && falseAlarm && ms(row.verdict_at) === ms(row.resolved_at));
+    const closedAsFalse = closedAsFalseAlarm(row, closing);
     let fixed = !falseAlarm;
     if (closedAsFalse) {
         fixed = false;
