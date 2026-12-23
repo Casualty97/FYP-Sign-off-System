@@ -764,8 +764,8 @@ const treeAdjLoadAll = () => Promise.all(['initTreeStageMode', 'loadTreeStageSel
 
 // The form holds the built in settings while the settings file cannot be read. His saves send a whole group of them, so
 // this is asked before every save, reset and switch of the wall, as on Kiosk Settings (uiKit.js): the sentence for the
-// admin when nothing may be sent, or null
-const treeAdjFileIsBack = () => uiFileIsBack('treeadj-problem', '/api/admin/parameters', treeAdjLoadAll);
+// admin when nothing may be sent, or null. What counts as saved is read again too, or the page names changes nobody made
+const treeAdjFileIsBack = () => uiFileIsBack('treeadj-problem', '/api/admin/parameters', async () => { await treeAdjLoadAll(); await treeAdjReadSaved(); });
 
 // His saves write a new file over a damaged one and know nothing about that note, so it is asked again after each of them.
 // Only after treeAdjFileIsBack() gave null: a file that is back by itself must be loaded before the note goes

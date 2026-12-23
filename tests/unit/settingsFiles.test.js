@@ -1115,7 +1115,7 @@ test('Tree Settings never saves or resets with the built in settings while the r
         const group = { id: 'one', run: async () => { did.push('save'); await put(form.title); }, owns: () => false };
         const TREEADJ_GROUPS = [group]; const TREEADJ_RESET_GROUP = {}; let pending = [group];
         function treeAdjPending() { return { groups: pending, folds: ['one'] }; } function treeAdjSnapshot() { return form.title; } function treeAdjRestore(title) { form.title = title; }
-        function treeAdjShowBar(text) { bar = text; } async function treeAdjReadSaved() {} function treeAdjChangeMap() { return { one: [] }; } function treeAdjNamed() { return []; } function treeAdjFoldName(x) { return x; }
+        function treeAdjShowBar(text) { bar = text; } let saved = ''; async function treeAdjReadSaved() { saved = form.title; } function treeAdjChangeMap() { return { one: [] }; } function treeAdjNamed() { return []; } function treeAdjFoldName(x) { return x; }
         async function resetOne() { did.push('reset'); await put('Reset'); }
         let toast = ''; function showNotification(text) { toast = text; } function treeAdjMode() { return '3d'; } function treeAdjRenderWall() {} function withLandingLayoutDefaults(p) { return p; }
         function collectParameterForm() { did.push('canopy'); return { feedbackMessages: { thankYouTitle: form.title }, layoutSettings: {} }; }
@@ -1139,8 +1139,10 @@ test('Tree Settings never saves or resets with the built in settings while the r
         const putBack = await openWithBrokenFile();
         putBack();
         windows.length = 0;
+        run("saved = 'read while the page showed the built in settings'");
         await save();
         assert.deepEqual([did(), windows.length, note(), run('form.title')], ['', 1, false, 'Ours'], 'nothing is sent, and the form shows the real settings');
+        assert.equal(run('saved'), 'Ours', 'the page compares with the real settings, so it names no change nobody made');
         assert.equal(run('bar'), 'Nothing was saved. This page now shows the saved settings, so make your change again.');
         assert.equal(PARAMS.read(), 'Ours');
         await save();
