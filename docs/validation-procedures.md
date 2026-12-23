@@ -534,10 +534,12 @@ an issue or this page, because the repository is public and the record shows whi
 From the code (`scripts/install/package/Install-Kiosk.ps1` and `KioskCommon.ps1`):
 
 - Every update first stops the kiosk and makes a folder `data\backups\<yyyyMMdd-HHmmss>-build<N>`. `N` is the build
-  that was installed before the update. The newest five folders are kept.
+  that was installed before the update. The newest five folders are kept, but none that is older than 90 days. The
+  folder of the update that is running always stays.
 - The folder holds three things: `database.sql` (a mysqldump of the kiosk's database, made by
   `Backup-KioskDatabase`), `env.txt` (a copy of `backend\.env`) and `backend-data` (a copy of `backend\data` without
-  its `archives` folder).
+  its `archives` folder). When one of them cannot be copied, the update stops there: the old build starts again and
+  no older folder is deleted.
 - When a later step of the update fails, the update puts the previous build back. It loads `database.sql` back only
   when the database changes of the new build had started and the list of applied migrations is different. It then
   says "the database is back as it was before the update (from the backup)". Otherwise it says "the database was
@@ -546,6 +548,15 @@ From the code (`scripts/install/package/Install-Kiosk.ps1` and `KioskCommon.ps1`
 
 So a backup folder holds secrets: `env.txt` and `backend-data` hold the keys and the mail login. Never open them,
 never copy a backup folder to another PC and never upload one.
+
+A backup folder also holds visitors who were deleted since. Deleting a visitor on the admin page, the retention clean
+up and the visitor archive never touch these folders, so every folder from before that day still has the visitor: the
+name, the comment and the email address, which the key in `env.txt` can open. That is why old folders are deleted.
+Only an update deletes them, so a kiosk that gets no update keeps them for longer than 90 days. When a visitor has to
+be gone everywhere at once, delete every folder that is older than the deletion by hand. After that there is no copy
+to go back to until the next update makes one. Loading an old copy back also brings back every visitor who was
+deleted after it was made. MySQL keeps one more trace: its own log of every change (the `binlog` files in its data
+folder) holds the rows as they were for 30 days, the default of MySQL 8. After that MySQL deletes them itself.
 
 The update itself restores over the live database. This drill never does that. It loads `database.sql` into a
 second database with another name, counts, and removes that second database again.
@@ -1781,7 +1792,8 @@ Secrets:
 - Every backup folder that an update makes in `data\backups` holds a copy of the settings file (`env.txt`) and of
   `backend\data`, so it holds the kiosk's keys and its mail login (`Install-Update` in
   `scripts/install/package/Install-Kiosk.ps1`). After check 1, the older backup folders still hold the old values.
-  The owner decides when they are deleted.
+  An update deletes such a folder when it is older than 90 days or when five newer ones exist. The owner can delete
+  it earlier by hand.
 - A fresh install that was stopped half way keeps its database login in `data\install-state.json` until the next
   run of `install.cmd` finishes it (`Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`).
 - The kiosk server keeps the old mail login until it is started again (step A of check 1).
