@@ -55,6 +55,7 @@ const { safeScreenSize } = require('./screenSize');
 
 // <Jun Kai/> reads backend/data/parametersConfig.json, and keeps a copy of a damaged file before it is saved over
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json');
+let refused = null; // <Jun Kai/> why the last save was refused, in words for staff
 
 // Default parameters if file doesn't exist
 const DEFAULT_CONFIG = {
@@ -307,6 +308,7 @@ function writeParametersConfig(config) {
     return true;
   } catch (error) {
     console.error('❌ Error writing parameters config:', error.message);
+    refused = error.forStaff || null; // <Jun Kai/>
     return false;
   }
 }
@@ -407,6 +409,10 @@ module.exports = {
   readPublicParametersConfig,
   readParametersConfig,
   writeParametersConfig,
+  // <Jun Kai start> in words for staff, or null: why the last save was refused, and why the built in settings are in use
+  saveProblem: () => refused,
+  readProblem: () => settingsFile.trouble(),
+  // <Jun Kai end>
   updateParameter,
   getParameter,
   getCategory,

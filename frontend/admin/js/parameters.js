@@ -924,6 +924,7 @@ async function loadParameters() {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to load parameters');
         populateParameterForm(data.parameters || {});
+        uiFileProblem('pa-problem', data.problem); // <Jun Kai/>
         setParameterStatus('Parameters loaded.', 'success');
     } catch (error) {
         console.error('Error loading parameters:', error);
@@ -1019,6 +1020,7 @@ async function saveParameters() {
         }
 
         populateParameterForm(withLandingLayoutDefaults(layoutData.parameters || data.parameters || {}));
+        uiFileProblem('pa-problem', null); // <Jun Kai/> the file is new now
         setParameterStatus('Parameters and start screen layout saved successfully.', 'success');
     } catch (error) {
         console.error('Error saving parameters:', error);

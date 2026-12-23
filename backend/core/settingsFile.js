@@ -142,15 +142,15 @@ function readOnly(file) {
 // The sentence of a refused save or undo is for the page of the admin; the log gets the error code
 function refuse(entry, error, sentence) {
     console.warn(`⚠️ ${entry.name} was not changed (${error.code || error.message}).`);
-    throw new Error(sentence);
+    throw Object.assign(new Error(sentence), { forStaff: sentence });
 }
 function reason(error) {
     if (error.code === 'EBUSY' || (error.syscall === 'rename' && HELD.includes(error.code))) return 'another program has it open. Try again in a minute';
     return error.code === 'ENOSPC' ? 'the disk is full' : 'Windows did not allow it';
 }
 
-// Throws a sentence for staff when nothing was saved; the old file is then as it was. Returns a function that takes the
-// save back: the exact file from before it, a damaged one included.
+// Throws a sentence for staff (error.forStaff) when nothing was saved; the old file is then as it was. Returns a function
+// that takes the save back: the exact file from before it, a damaged one included.
 function save(entry, data) {
     const found = look(entry);
     const file = `The ${entry.what}`;

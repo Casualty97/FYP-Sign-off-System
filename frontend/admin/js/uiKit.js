@@ -87,6 +87,14 @@ function uiPill(tone, text) {
     return `<span class="ui-pill ui-pill-${tone}"><span class="ui-dot"></span>${escapeHtmlSafe(text)}</span>`;
 }
 
+// <Jun Kai/> the note on a settings page while its settings file cannot be used (the server says why, or null)
+function uiFileProblem(id, problem) {
+    const note = document.getElementById(id);
+    if (!note) return;
+    note.textContent = problem || '';
+    note.hidden = !problem;
+}
+
 // <Jun Kai start>
 // The "i" button (admin redesign): a small round button beside a card title or a control. A click opens a short note
 // about that card, right beside the button; Esc, a click anywhere else or another "i" closes it. The long explaining

@@ -417,7 +417,7 @@ router.put('/admin/topics', auth.requireAuth, (req, res) => { // <Jun Kai/> sign
         res.json({ success: true, topics });
     } catch (error) {
         console.error('❌ Could not save the pledge topics:', error.message); // <Jun Kai/>
-        res.status(500).json({ success: false, error: 'Failed to save pledge topics' });
+        res.status(500).json({ success: false, error: error.forStaff || 'Failed to save pledge topics' }); // <Jun Kai/>
     }
 });
 

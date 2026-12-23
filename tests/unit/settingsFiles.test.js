@@ -901,4 +901,64 @@ test('the Email page is told about the read it shows, also when another page rea
     assert.equal(status.configured, false);
     assert.match(status.problem, /^The mail account file \(emailConfig\.json\) could not be opened just now\./);
 });
+
+test('the pages are told why a save was refused, in the words for staff, and never the text of another error', async (t) => {
+    const saves = [[PARAMS, 'kiosk settings', adminRoutes, '/parameters', { feedbackMessages: { thankYouTitle: 'New' } }],
+        [PARAMS, 'kiosk settings', adminRoutes, '/parameters/feedbackMessages', { thankYouTitle: 'New' }],
+        [FORM_UI, 'start screen text', adminRoutes, '/form-ui', { ...FORM, landingTitle: 'New' }],
+        [STORES[4], 'pledge topics', pledgeRoutes, '/admin/topics', { topics: [{ value: 'one', label: 'New' }] }]];
+    for (const [store, what, router, url, body] of saves) {
+        clear();
+        await quiet(() => store.save('Ours'));
+        const put = async (error) => {
+            const rename = t.mock.method(fs, 'renameSync', () => { throw error; });
+            const answer = await quiet(() => send(router, 'PUT', url, body));
+            rename.mock.restore();
+            return [answer.status, answer.body.error];
+        };
+        assert.deepEqual(await put(Object.assign(new Error('EPERM: made up'), { code: 'EPERM', syscall: 'rename' })), [500, `The ${what} file could not be saved, because another program has it open. Try again in a minute. The old settings are still there.`], url);
+        assert.equal((await quiet(() => send(router, 'PUT', url, body))).status, 200, `${url} works again`);
+    }
+    const broken = await quiet(() => send(adminRoutes, 'PUT', '/form-ui', null));
+    assert.deepEqual([broken.status, broken.body.error], [500, 'Failed to save form UI config']);
+});
+
+test('Kiosk Settings, Start Screen Text and the QR code page say why they show the built in settings', async () => {
+    const js = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8');
+    const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
+    const elements = {};
+    const page = vm.createContext({
+        console: { error() {}, warn() {}, log() {} }, escapeHtmlSafe: (text) => String(text), kioskPreviewDraft() {}, setInterval() {},
+        document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= { value: '', innerHTML: '', textContent: '', hidden: true, checked: false, addEventListener() {} }) : null) },
+        fetch: async (url, options = {}) => {
+            const { status, body } = await quiet(() => send(adminRoutes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}));
+            return { ok: status < 400, status, json: async () => JSON.parse(JSON.stringify(body)) };
+        }
+    });
+    vm.runInContext(`${/function uiPill\([\s\S]*?\n\}/.exec(js('uiKit.js'))[0]}\n${/function uiFileProblem\([\s\S]*?\n\}/.exec(js('uiKit.js'))[0]}\n${js('formUi.js')}`, page);
+    vm.runInContext(`const said = {}; function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {}
+        function populateParameterForm() {} function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function withLandingLayoutDefaults(p) { return p; }
+        ${/async function loadParameters\([\s\S]*?\n\}/.exec(js('parameters.js'))[0]}\n${/async function saveParameters\([\s\S]*?\n\}/.exec(js('parameters.js'))[0]}`, page);
+    const views = [[PARAMS, 'pa-problem', 'loadParameters()', 'saveParameters()', () => vm.runInContext('said.last', page), 'saved successfully'],
+        [FORM_UI, 'fm-problem', 'loadFormUISettings()', 'saveFormUISettings()', () => elements['fm-status'].innerHTML, 'Changes saved'],
+        [FORM_UI, 'landing-qr-problem', 'loadLandingPageQR()', 'saveLandingPageQR()', () => elements['landing-qr-status'].innerHTML, 'Saved: ']];
+    for (const [store, note, load, save, status, saved] of views) {
+        clear();
+        await quiet(() => store.save('Ours'));
+        await vm.runInContext(load, page);
+        assert.deepEqual([elements[note].hidden, elements[note].textContent], [true, ''], `${note} is not shown for a good file`);
+        fs.writeFileSync(at(store.name), '{"cut');
+        await vm.runInContext(load, page);
+        assert.equal(elements[note].hidden, false, note);
+        assert.match(elements[note].textContent, /^The .* could not be read: it is cut off or damaged\. The .*built in .*\. The damaged file is still there, and a copy of it is kept when these settings are saved again\.$/);
+        const real = fs.renameSync;
+        fs.renameSync = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }); };
+        try { await vm.runInContext(save, page); } finally { fs.renameSync = real; }
+        assert.match(status(), /could not be saved, because another program has it open\. Try again in a minute\./, note);
+        assert.equal(elements[note].hidden, false, `${note} stays while nothing was saved`);
+        await vm.runInContext(save, page);
+        assert.ok(status().includes(saved), status());
+        assert.equal(elements[note].hidden, true, `${note} goes away with the save`);
+    }
+});
 // <Jun Kai end>
