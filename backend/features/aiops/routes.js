@@ -14,7 +14,7 @@ const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
 const fixes = require('./fixes');
-const { fixRun, closingOf } = require('./fixRuns');
+const { fixRun, closingOf, inOrder } = require('./fixRuns');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
@@ -104,7 +104,7 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
         // itself does not change). Only a closed incident is asked how it closed
         const ids = incidents.map((i) => i.id);
         const closedIds = incidents.filter((i) => i.status === 'resolved').map((i) => i.id);
-        const [advice, fixEvents, doneEvents, verifiedEvents, reopenedEvents, resolvedEvents] = await Promise.all(['advice', 'fix', 'fix-done', 'fix-verified', 'reopened', 'resolved'].map((type) => engine.store.latestEvents(type === 'resolved' ? closedIds : ids, type)));
+        const [advice, fixEvents, doneEvents, verifiedEvents, reopenedEvents, resolvedEvents] = await Promise.all(['advice', 'fix', 'fix-done', 'fix-verified', 'reopened', 'resolved'].map((type) => engine.store.latestEvents(type === 'resolved' ? closedIds : ids, type, true)));
         const conf = settings.read();
         res.json({
             success: true,
@@ -134,7 +134,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         if (!incident) return notFound(res);
         const events = (await engine.store.events(id)).map((e) => (e.type === 'advice' ? { ...e, detail: shownAdvice(e.detail) } : e)); // <Jun Kai/>
         const conf = settings.read();
-        const last = (type) => events.filter((e) => e.type === type).pop() || null;
+        const last = (type) => inOrder(events).filter((e) => e.type === type).pop() || null; // <Jun Kai/> as they were written, like the list
         const lastAdvice = last('advice');
         const newest = { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened'), resolved: last('resolved') };
         const fix = fixOn(incident, conf, newest);

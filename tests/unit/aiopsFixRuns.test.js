@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fixRun, closingOf } = require('../../backend/features/aiops/fixRuns');
 const { howFixed } = require('../../backend/features/aiops/faultMail');
-const { memoryStore } = require('../../backend/features/aiops/incidents');
+const { memoryStore, sqlStore } = require('../../backend/features/aiops/incidents');
 const { incidentRoutes } = require('./helpers/incidentPage');
 
 const START = Date.parse('2026-12-23T01:00:00Z');
@@ -113,7 +113,7 @@ test('the incident list and the card send the same two answers, and only a close
     const routes = incidentRoutes();
     const store = memoryStore();
     const asked = [];
-    const watched = { ...store, latestEvents: (ids, type) => { asked.push([type, ids.join()]); return store.latestEvents(ids, type); } };
+    const watched = { ...store, latestEvents: (ids, type, byId) => { asked.push([type, ids.join()]); return store.latestEvents(ids, type, byId); } };
     const row = { fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, status: 'resolved', opened_at: at(0), last_seen_at: at(1), resolved_at: at(20), resolved_by: 'auto', occurrences: 1 };
     const save = async (more, events) => {
         const id = await store.insert({ ...row, ...more });
@@ -124,7 +124,7 @@ test('the incident list and the card send the same two answers, and only a close
     const run = (attempt, minute, ok) => [fix(0, minute, attempt), done(0, minute + 1, attempt), check(0, minute + 2, attempt, ok)];
     const back = await save({}, [...run('a', 1, false), reopened(0, 10), end(20)]);
     const off = await save({}, [...run('b', 1, true), end(20, 'detector-off')]);
-    // the clock was set back between two closings, so the newest event by time is the one of the first closing
+    // the clock was set back between two closings, so the first one has the later time
     const clock = await save({}, [end(50, 'detector-off'), reopened(0, 10), end(20)]);
     const open = await save({ status: 'open', resolved_at: null, resolved_by: null }, run('c', 1, true));
     const sent = async (id) => {
@@ -135,7 +135,10 @@ test('the incident list and the card send the same two answers, and only a close
     };
     assert.deepEqual(await sent(back), [[true, 'failed', true], ['quiet', at(10)]]);
     assert.deepEqual(await sent(off), [[true, 'passed', false], ['detector-off', at(0)]]);
-    assert.deepEqual(await sent(clock), [null, [null, at(10)]], 'not recorded, instead of the reason of the other closing');
+    assert.deepEqual(await sent(clock), [null, ['quiet', at(10)]], 'the closing that was written last');
+    const orders = [], database = sqlStore({ all(sql, params, back) { orders.push(sql.split('ORDER BY ')[1]); back(null, []); } });
+    for (const given of [[[1], 'fix', true], [[1], 'reopened']]) await database.latestEvents(...given);
+    assert.deepEqual(orders, ['id DESC', 'at DESC, id DESC'], 'the database is asked the same way, and the runs by itself still go by time');
     assert.deepEqual(await sent(open), [[true, 'passed', false], null]);
     asked.length = 0;
     await routes.list(watched);
