@@ -62,12 +62,11 @@ function mysqldOf(pathName) {
     return /(^|[\\/])mysqld\.exe$/.test(program) ? program : null;
 }
 
-// the PowerShell answer -> { services, listeners, programs }; throws when any of the three lists is missing or broken
+// the PowerShell answer -> { services, listeners, programs }; throws when it cannot be read, which lookup() answers with 'unknown'
 function parse(stdout) {
     const { services, listeners, programs } = JSON.parse(stdout.trim()); // trim also takes a byte order mark away
-    const whole = [services, listeners, programs].every((list) => Array.isArray(list) && list.every((row) => row && typeof row === 'object'));
-    const own = whole && services.map((s) => ({ name: clean(s.Name), display: clean(s.DisplayName) || clean(s.Name), program: mysqldOf(s.PathName), pid: s.ProcessId })).filter((s) => s.program);
-    if (!whole || !own.every((s) => s.name)) throw new Error('the lists of the MySQL lookup are not whole');
+    const own = services.map((s) => ({ name: clean(s.Name), display: clean(s.DisplayName) || clean(s.Name), program: mysqldOf(s.PathName), pid: s.ProcessId })).filter((s) => s.program);
+    if (own.some((s) => !s.name)) throw new Error('a MySQL service without a name');
     return { services: own, listeners, programs };
 }
 
