@@ -53,8 +53,8 @@ function fixRuns(mine) {
 // ok       the start itself went through, as on every incident saved so far. It says nothing about what came after it.
 // check    what the check after it found (fixes.fixCheck), or null when none ran
 // proof    what is recorded about the newest run: 'passed' or 'failed' (the check after it, or a start that failed),
-//          'nothing' (the server was already running, so nothing was started), 'unknown' (no clear result), or null for
-//          a test or a dry run. Only 'passed' backs the words "the fix worked".
+//          'nothing' (the server was already running, so nothing was started), 'unknown' (no clear result, or
+//          details that cannot be read), or null for a test or a dry run. Only 'passed' backs the words "the fix worked".
 // earlier  it ran before the incident last opened again, so it says nothing about how the incident ended
 function fixRun({ fix = null, done = null, verified = null, reopened = null } = {}) {
     if (!done) return null;
@@ -67,7 +67,7 @@ function fixRun({ fix = null, done = null, verified = null, reopened = null } = 
     return {
         at: done.at, ok: !!answer.ok, by: by.by || null, automatic: !!by.automatic, test: !!answer.test, dryRun: !!answer.dryRun,
         check: fixes.fixCheck(done, verified),
-        proof: answer.test || answer.dryRun ? null : !run ? 'unknown' : run.nothing ? 'nothing' : run.check === 'unknown' && run.started === false ? 'failed' : run.check,
+        proof: answer.test || answer.dryRun ? null : !run || !run.readable ? 'unknown' : run.nothing ? 'nothing' : run.check === 'unknown' && run.started === false ? 'failed' : run.check,
         earlier: !!reopened && before(began, reopened)
     };
 }

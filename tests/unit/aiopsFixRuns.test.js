@@ -64,15 +64,16 @@ test('the list and the last fault email tell the same run the same way', () => {
     const says = { passed: /found the kiosk server working/, failed: /failed/, nothing: /nothing was started/, unknown: /not known/ };
     const runs = [
         [done(3, 2, 'a'), check(4, 3, 'a')], [done(3, 2, 'a'), check(4, 3, 'a', false)], [done(3, 2, 'a')],
-        [done(3, 2, 'a', { ok: false, message: 'no' })], [done(3, 2, 'a', { message: 'Server is already running' })]
+        [done(3, 2, 'a', { ok: false, message: 'no' })], [done(3, 2, 'a', { message: 'Server is already running' })],
+        [done(3, 2, 'a'), check(4, 3, 'a'), { ...fix(2, 1, 'a'), detail: null }] // the details of the fix cannot be read
     ];
-    const seen = runs.map(([answer, verified]) => {
-        const kind = fixRun({ fix: fix(2, 1, 'a'), done: answer, verified }).proof;
-        const text = howFixed({ resolved_by: 'auto' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, fix(2, 1, 'a'), answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }].filter(Boolean), at(0));
+    const seen = runs.map(([answer, verified, began = fix(2, 1, 'a')]) => {
+        const kind = fixRun({ fix: began, done: answer, verified }).proof;
+        const text = howFixed({ resolved_by: 'auto' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, began, answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }].filter(Boolean), at(0));
         assert.match(text, says[kind]);
         return kind;
     });
-    assert.deepEqual(seen, ['passed', 'failed', 'unknown', 'failed', 'nothing']);
+    assert.deepEqual(seen, ['passed', 'failed', 'unknown', 'failed', 'nothing', 'unknown']);
 });
 
 test('the incident list and the incident card both send it', async () => {
