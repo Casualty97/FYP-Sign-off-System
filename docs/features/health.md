@@ -63,9 +63,10 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - MySQL can hang: Windows still takes connections for it, but no answer ever comes, for example while its process is
   frozen. A page that read the database then waited for ever. A browser opens at most 6 connections to one address, so
   six waiting requests held back all others, also `GET /api/admin/maintenance/local`, which needs no database.
-- `backend/core/readGuard.js` ends that wait for the GET requests of the admin page (`/api/admin` and
-  `/api/pledgeboard/admin`). A read of the main pool that has no answer after 5 seconds asks one question, `SELECT 1` on
-  a connection of its own.
+- `backend/core/readGuard.js` ends that wait for the GET requests of the admin page: `/api/admin` and
+  `/api/pledgeboard/admin`, and `/api/tree` and `/api/parameters` when an admin is signed in, because the tree inside the
+  admin page keeps asking after the admin went on to another page. A read of the main pool that has no answer after 5
+  seconds asks one question, `SELECT 1` on a connection of its own.
   - MySQL answers it: the read waits on and asks again after another 5 seconds, so a slow report is never cut off.
   - No answer within 3 seconds: the read ends with the error "The database does not answer" (code ETIMEDOUT). So the
     page shows its usual error after about 8 seconds.

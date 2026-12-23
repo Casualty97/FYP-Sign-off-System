@@ -1033,29 +1033,32 @@ test('db.js: guardReads() covers get, all, query and the promises of the main po
     for (const [what, back] of Object.entries(others)) assert.equal(rowsOf(await back.wait()).length, 1, what);
 });
 
-test('the admin server switches the guard on before any route and only for the admin page, the kiosk server never does', async (t) => {
-    const code = (file) => fs.readFileSync(path.join(ROOT, 'backend', file), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+test('the admin server switches the guard on before any route, for the admin page and for the tree an admin has open, the kiosk server never does', async (t) => {
+    const code = (file) => fs.readFileSync(path.join(ROOT, 'backend', file), 'utf8').replace(/\r/g, '').replace(/^\s*\/\/.*$/gm, '');
     const server = code('server.js');
-    const [line] = server.match(/^app\.use\(\[.*\], db\.guardReads\(\)\);$/m) || [];
-    assert.ok(line, 'server.js switches it on in a line of its own');
-    const at = server.indexOf(line);
+    const [lines] = server.match(/^const readGuard = db\.guardReads\(\);\n(?:app\.use\(\[.*\);\n){2}/m) || [];
+    assert.ok(lines, 'server.js switches it on in three lines of its own');
+    const at = server.indexOf(lines);
     assert.equal(server.split('guardReads').length, 2, 'once');
     assert.ok(at > server.indexOf('app.use(session('), 'after the session');
     const routes = /^app\.(get|post|put|delete|all)\(|^app\.use\((adminSessions|'\/|\[)/m;
     assert.equal(server.slice(0, at).search(routes), -1, 'and before the first route and everything that reads an account');
-    assert.ok(server.slice(at + line.length).search(routes) > 0, 'and the search finds the routes after it');
+    assert.notEqual(server.slice(at + lines.length).search(routes), -1, 'and the search finds the routes after it');
     assert.ok(!code('kioskServer.js').includes('guardReads'));
-    // the same line on a small server that says whether the guard ran
+    // the same lines on a small server that says whether the guard ran
     const app = express();
-    vm.runInNewContext(line, { app, db: { guardReads: () => (req, res, next) => { req.guarded = true; next(); } } });
+    app.use((req, res, next) => { req.session = req.headers.admin ? { user: { id: 1 } } : {}; next(); });
+    vm.runInNewContext(lines, { app, db: { guardReads: () => (req, res, next) => { req.guarded = true; next(); } } });
     app.use((req, res) => { res.json(Boolean(req.guarded)); });
     const web = http.createServer(app);
     await new Promise((resolve) => web.listen(0, '127.0.0.1', resolve));
     t.after(() => web.close());
-    const guarded = async (address) => (await fetch(`http://127.0.0.1:${web.address().port}${address}`)).json();
-    for (const address of ['/api/admin/dashboard', '/API/Admin/aiops/status', '/api/pledgeboard/admin/pledges?page=1']) assert.equal(await guarded(address), true, address);
-    for (const address of ['/api/feedback/questions', '/api/feedback/visitor-count', '/api/pledgeboard/pledges', '/api/tree/years', '/api/parameters', '/api/administrator', '/admin']) {
-        assert.equal(await guarded(address), false, address);
+    // [for a visitor, for a signed-in admin]
+    const guarded = (address) => Promise.all([{}, { admin: '1' }].map(async (headers) => (await fetch(`http://127.0.0.1:${web.address().port}${address}`, { headers })).json()));
+    for (const address of ['/api/admin/dashboard', '/API/Admin/aiops/status', '/api/pledgeboard/admin/pledges?page=1']) assert.deepEqual(await guarded(address), [true, true], address);
+    for (const address of ['/api/tree?year=2026', '/api/tree/years', '/api/parameters']) assert.deepEqual(await guarded(address), [false, true], address);
+    for (const address of ['/api/feedback/questions', '/api/feedback/visitor-count', '/api/pledgeboard/pledges', '/api/administrator', '/admin']) {
+        assert.deepEqual(await guarded(address), [false, false], address);
     }
 });
 
