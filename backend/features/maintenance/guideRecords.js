@@ -111,18 +111,19 @@ function createRecords(given) {
         return { cut: rows.length > MOST, rows: rows.slice(0, MOST).map(factOf) };
     }
 
-    // What the admin server's readings show between two times. readings: [{ line, at, began }]. holes: the times in which
-    // they do not show whether the server ran on. restarted: whether it started again, null when they cannot tell
+    // What the admin server's readings show between two times. readings: [{ line, at }]. holes: the times in which they do
+    // not show whether the server ran on. restarted: whether it started again, null when they cannot tell
     function coverIn(readings, from, to) {
         const now = d.now();
-        const near = readings.filter((r) => r.at >= from && r.began < to);
+        // the first reading after it comes along: the recovery writes the end of a run as soon as the server has started
+        const near = readings.filter((r, i) => r.at >= from && (i === 0 || readings[i - 1].at < to));
         const cover = coverOf(near.map((r) => r.line), from, to, now);
         const last = near.at(-1);
         // a reading that was not saved between two of one process hides no start, and neither does the time since a
         // reading of this very process
         const own = Boolean(last) && last.line.pid === d.pid && now - last.at <= d.upMs();
         const holes = cover.missing.filter(([start, , kind]) => kind !== 'unsaved' && !(own && start >= last.at));
-        return { holes, restarted: cover.restarts.some((r) => !r.edge) || (holes.length || cover.restarts.length ? null : false) };
+        return { holes, restarted: cover.restarts.some((r) => !r.edge && r.at <= to) || (holes.length || cover.restarts.length ? null : false) };
     }
 
     // The checks in keys for the newest opening of the incident, read now. incident and events: as the store gives them.
@@ -217,7 +218,7 @@ function createRecords(given) {
             // a call that shares a read gets the time it was read for with it, so it never says more than was read
             ...wanted.map((key) => once(key, async () => ({ asked, readAt, ...await factsOf[key]() })))
         ]);
-        const admin = ((lines && lines.admin) || []).map((line) => ({ line, at: timeOf(line.at), began: timeOf(line.at) - line.spanMs }));
+        const admin = ((lines && lines.admin) || []).map((line) => ({ line, at: timeOf(line.at) }));
 
         // 3. What the rules say about them. This is the only place where facts are handed to a rule
         const rules = {
@@ -254,5 +255,5 @@ function createRecords(given) {
     return { recordsFor };
 }
 
-module.exports = { ...createRecords(), createRecords, refusalOf, READ_WAIT_MS, MOST };
+module.exports = { ...createRecords(), createRecords, refusalOf, MOST };
 // <Jun Kai end>
