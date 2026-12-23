@@ -76,12 +76,16 @@ function chartFloor(incident) {
     return table && typeof table[e.metric] === 'number' ? table[e.metric] : null;
 }
 
-// GET /api/admin/aiops/status  engine state, detectors, data window and the incident counts (zero when the counts cannot
-// be read: the status still shows lastError)
+// GET /api/admin/aiops/status  engine state, detectors, data window and the incident counts (zero when they cannot be read
+// for another reason, such as a missing table: the status still shows lastError). While the database does not answer it
+// is an error, so the sidebar keeps its number of open incidents and does not say that there are none
 router.get('/status', auth.requireAuth, async (req, res) => {
     try {
         const status = engine.getStatus();
-        const counts = await engine.counts().catch(() => NO_COUNTS);
+        const counts = await engine.counts().catch((error) => {
+            if (require('../../core/dbErrors').NOT_ANSWERING.includes(error.code)) throw error;
+            return NO_COUNTS;
+        });
         res.json({ success: true, status: { ...status, counts } });
     } catch (error) { fail(res, error, 'load the status'); }
 });
