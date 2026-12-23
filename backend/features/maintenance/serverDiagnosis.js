@@ -635,6 +635,9 @@ function startOf(incident, now, episodeAt) {
     return Number.isFinite(episode) && episode > opened && episode <= end ? { at: episode, reopened: true } : { at: opened, reopened: false };
 }
 
+// that start from the incident's row and its history, as text: the history route and the incident file route both send it
+const startedAt = (incident, events, now = Date.now()) => new Date(startOf(incident, now, latestStart(events)).at).toISOString();
+
 // incident: { detector, subject, opened_at, resolved_at }; readings: readWindow() of serverReadings.js over
 // readRangeOf(windowOf(incident, now, episodeAt)); now caps the window's end for an incident that started less than 2 minutes ago
 // read: the [from, to] times the readings were read over. A caller that read them from the files must pass it, so that
@@ -767,5 +770,5 @@ async function forIncident(incident, now = Date.now(), dir, events = eventsOf) {
     }
 }
 
-module.exports = { diagnose, forIncident, windowOf, readRangeOf, groupOf, coverOf, BEFORE_MS, AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, BLOCKED_MS, CORE_FULL, HEAP_NEAR, SHARE_FOR, SHARE_AGAINST, RULES_VERSION };
+module.exports = { diagnose, forIncident, startedAt, windowOf, readRangeOf, groupOf, coverOf, BEFORE_MS, AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, BLOCKED_MS, CORE_FULL, HEAP_NEAR, SHARE_FOR, SHARE_AGAINST, RULES_VERSION };
 // <Jun Kai end>
