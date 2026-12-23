@@ -729,6 +729,8 @@ function printServerInfo(isHttps) {
     // Schedules (record each switch-off, start the kiosk server when a policy needs it); off with KIOSK_AUTOMATION=off
     kioskScheduler.start();
     // <Jun Kai start>
+    // audit entries wait in files on this PC while the database is down; first, so everything below can use it
+    require('./core/pendingAudit').start();
     // why the last run ended and this one began, and the policy check after the PC was off (History on Server Schedule)
     kioskRunLog.begin({ port: PORT, https: isHttps, host: addressNow });
     hardwareSampler.start();

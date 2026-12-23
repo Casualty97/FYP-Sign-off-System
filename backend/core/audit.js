@@ -1,7 +1,13 @@
 // Owner: shared (lead: Role 3, Jun Kai).
 // Writes one audit_logs row; a copy of the helper in features/admin/routes.js so feature routers can use it too.
+// In a started server the entry goes to a file on this PC first (pendingAudit.js), so it is not lost while the database
+// is down.
 // <Jun Kai start>
 const db = require('./db');
+const pendingAudit = require('./pendingAudit');
+
+// no longer than its column, so a long value cannot make the database refuse the entry
+const cut = (value, length) => (value === null || value === undefined ? null : String(value).slice(0, length));
 
 function logAudit(action, adminUsername, targetType = null, targetId = null, req = null) {
     // target_id is an INT column: text ids go into target_type instead
@@ -13,10 +19,18 @@ function logAudit(action, adminUsername, targetType = null, targetId = null, req
     const ip = req ? req.ip || req.headers['x-forwarded-for'] || (req.connection && req.connection.remoteAddress) : 'unknown';
     const userAgent = req ? req.headers['user-agent'] : 'unknown';
 
-    // fire and forget, like the original
+    const entry = {
+        action: cut(action, 100), username: cut(adminUsername, 100), targetType: cut(targetTypeValue, 50), targetId: targetIdValue,
+        ip: cut(ip, 45), userAgent: cut(userAgent, 512)
+    };
+    // a request without a sign in (a forgotten password) can take only a few of the places for waiting entries
+    const open = Boolean(req) && !(req.session && req.session.user);
+    if (pendingAudit.keep(entry, { open })) return;
+
+    // no started server (a test or a script), or the file could not be written: fire and forget, like the original
     db.run('INSERT INTO audit_logs (action, admin_username, target_type, target_id, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
-        [action, adminUsername, targetTypeValue, targetIdValue, ip, userAgent], (err) => {
-            if (err) console.error('Audit log failed:', err.message);
+        [entry.action, entry.username, entry.targetType, entry.targetId, entry.ip, entry.userAgent], (err) => {
+            if (err) console.error(`Audit log failed: ${entry.action} (${err.code || err.name})`); // its message can hold the values
         });
 }
 
