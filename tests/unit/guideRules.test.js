@@ -234,9 +234,7 @@ test('a second slow stretch that replaced the evidence does not move the start',
     assert.deepEqual([without.firstSlow, without.from, without.to, without.reason], [null, null, null, 'unreadable'], 'later than the opening, so it is not the start');
     // with no rounds at all the evidence gives the first slow check, but never a last normal one
     assert.deepEqual(askedOf({ runs: null }), { firstSlow: at(14), lastNormal: null, exact: false, over: null, from: at(14), exportsFrom: at(-16), to: NOW, reason: 'unreadable' });
-    assert.equal(askedOf({ runs: [] }).reason, 'not-recorded');
-    assert.equal(askedOf({ runs: [], unread: true }).reason, 'unreadable');
-    assert.equal(askedOf({ runs: [], since: 'soon' }).firstSlow, null);
+    assert.deepEqual([askedOf({ runs: [] }).reason, askedOf({ runs: [], unread: true }).reason, askedOf({ runs: [], since: 'soon' }).firstSlow], ['not-recorded', 'unreadable', null]);
     // the rounds go before the evidence. Where they miss the slow answers, an older stretch and its end do not count
     assert.equal(askedOf({ since: iso(at(15)) }).firstSlow, at(14));
     const missing = askedOf({ runs: [round(at(-31), 900), ...HOUR.slice(6), round(at(29), 14)], openedAt: at(14) });
@@ -779,7 +777,8 @@ test('a clock change or a restart between the readings leaves the order open', (
     const back = [reading(31, 1240), reading(46, 14, { at: at(-14) })];
     assert.deepEqual(after({ readings: back }), { code: 'order-not-known', at: null });
     assert.equal(after({ readings: [...back, reading(50, 14)] }).code, 'order-not-known', 'also when it changed two readings ago');
-    for (const readings of [[reading(31, 1240), reading(46, 14, { pid: 5230 })], [reading(46, 14, { started: null })]]) assert.equal(after({ readings }).code, 'order-not-known');
+    const noStart = [null, undefined, 'soon'].map((started) => [reading(46, 14, { started })]);
+    for (const readings of [[reading(31, 1240), reading(46, 14, { pid: 5230 })], ...noStart]) assert.equal(after({ readings }).code, 'order-not-known');
     assert.equal(after({ clockJumpMs: undefined }).code, 'order-not-known');
 });
 

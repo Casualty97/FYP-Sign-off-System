@@ -91,7 +91,7 @@ function compare(before, after, clockJumpMs) {
 
 // The database answers in the rounds, { at, ms, wake }, ms null when the check failed. null when the rounds cannot be
 // used: no list, or times that run backwards, because the PC's clock was set back and they cannot be put in order then.
-// The rounds since the server started are marked on their own, as in the alarm: the first of them counts as a wake up.
+// started: the last start of the server, no older one is known here. As in the alarm, the first round after it is a wake up.
 function answersOf(runs, everySeconds, started) {
     const times = Array.isArray(runs) ? runs.map((run) => timeOf(run && run.at)) : [null];
     if (times.some((time, i) => time === null || time < times[i - 1])) return null;
