@@ -94,8 +94,7 @@ test('each cause that is seen gets the step written for it', () => {
 });
 
 const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) or an error from the server logs. ' +
-    'Part 1 is a short list of the 30 minutes before this incident first opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
-const AGAIN = 'This incident opened again later. Part 1 stops at the first opening, so it does not show what happened between then and the latest start: use the Audit Logs page and the server log for that time.';
+    'Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. The History on the Operating Hours page says when the kiosk stopped and started, and why.';
 const ADVICE = 'For what to do next, read the box "Advice from rules" or "AI adviser" in the panel of this incident on the Maintenance & Diagnostics page. ' +
     'If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.';
@@ -123,7 +122,7 @@ test('part 1 of the incident file is only named for what it holds: exports and d
     for (const out of everyAnswer()) for (const text of ownText(out)) for (const s of text.split(/(?<=[.?!])\s+/)) {
         if (!/part 1/i.test(s)) continue;
         // the only sentence with both says that part 1 leaves them out
-        if (/export|download/.test(s)) assert.match(s, /^Part 1 is a short list of the 30 minutes before this incident first opened, and it leaves out data exports and some downloads: the Audit Logs page/, s);
+        if (/export|download/.test(s)) assert.match(s, /^Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page/, s);
     }
     assert.equal(CHANGES.includes('for an admin action (a changed setting, an archive run, an upload) or an error from the server logs'), true);
     // the names are the ones the admin page shows, and its Audit Logs link is one only a System Admin gets
@@ -132,18 +131,15 @@ test('part 1 of the incident file is only named for what it holds: exports and d
     assert.match(sourceOf('frontend/admin/js/maintenanceIncidents.js'), /<h4><i>1<\/i>What changed in the 30 minutes before<\/h4>/);
 });
 
-test('an incident that opened again: the advice says part 1 stops at the first opening, and only then', () => {
-    const again = guidanceFor(found('requests', { blocked: 'seen', pool: 'not known' }, { reopened: true }));
-    assert.equal(stepFor(again, 'changes'), `${CHANGES} ${AGAIN}`);
-    assert.equal(again.unknown.find((u) => u.key === 'pool').check, `${CHANGES} ${AGAIN}`);
-    for (const reopened of [false, undefined, null, 'true', 1, {}]) {
+test('part 1 and the findings are both about the last time the incident opened, so an incident that opened again gets the same step', () => {
+    for (const reopened of [true, false, undefined, null, 'true', 1, {}]) {
         const out = guidanceFor(found('requests', { blocked: 'seen', pool: 'not known' }, { reopened }));
         assert.equal(stepFor(out, 'changes'), CHANGES, String(reopened));
         assert.equal(out.unknown.find((u) => u.key === 'pool').check, CHANGES, String(reopened));
     }
-    // the route gives part 1 the first opening, and the findings are read around the latest start
+    // the route gives part 1 the latest start, the one the findings are read around (tests/unit/incidentStart.test.js runs it)
     const routes = sourceOf('backend/features/maintenance/routes.js');
-    assert.match(routes, /incidentFile\.fileFor\(incident\.opened_at, /);
+    assert.match(routes, /incidentFile\.fileFor\(started, /);
     assert.match(sourceOf('backend/features/maintenance/incidentFile.js'), /const BEFORE_MS = 30 \* 60 \* 1000;/);
 });
 

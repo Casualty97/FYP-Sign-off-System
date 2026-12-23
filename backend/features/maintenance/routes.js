@@ -149,7 +149,7 @@ router.get('/resources', auth.requireAuth, async (req, res) => {
 });
 
 // GET /api/admin/maintenance/incident-file/:id  for the incident file: the admin actions and server log lines of the
-// 30 minutes before the incident opened, the hardware reading at that moment, and what the incident affected
+// 30 minutes before the incident last opened, the hardware reading at that moment, and what the incident affected
 router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
     const id = /^\d{1,10}$/.test(String(req.params.id)) ? Number(req.params.id) : 0;
     if (!id) return res.status(404).json({ success: false, error: 'Incident not found' });
@@ -157,17 +157,20 @@ router.get('/incident-file/:id', auth.requireAuth, async (req, res) => {
         const engine = require('../aiops/engine');
         const incident = await engine.store.get(id);
         if (!incident) return res.status(404).json({ success: false, error: 'Incident not found' });
-        const fromMs = new Date(incident.opened_at).getTime() - incidentFile.BEFORE_MS;
+        // one read of the history and one start for every part, so an opening written in between never splits the file
+        const now = Date.now(), history = await engine.store.events(id), events = async () => history;
+        const started = serverDiagnosis.startedAt(incident, history, now);
+        const fromMs = new Date(started).getTime() - incidentFile.BEFORE_MS;
         // the engine keeps 7 days of log lines, so asking for more hours than that changes nothing
-        const hours = Math.min(7 * 24, Math.max(1, Math.ceil((Date.now() - fromMs) / 3600000) + 1));
-        const file = await incidentFile.fileFor(incident.opened_at, engine.logs(hours));
+        const hours = Math.min(7 * 24, Math.max(1, Math.ceil((now - fromMs) / 3600000) + 1));
+        const file = await incidentFile.fileFor(started, engine.logs(hours));
         // which recorded conditions came before incidents of this kind more often than at normal moments (null when it cannot be read)
         // what visitors met while it was open and the first proof it worked again (null when it cannot be read)
         // what the readings from inside the admin and kiosk servers say about this incident (serverDiagnosis.js)
         // the copies of those readings saved for each time this incident opened (incidentEvidence.js). They are only
         // read from disk here, never made, and null means the folder could not be read
         [file.investigation, file.impact, file.servers, file.evidence] = await Promise.all([
-            investigation.forIncident(incident), impact.forIncident(incident), serverDiagnosis.forIncident(incident),
+            investigation.forIncident(incident), impact.forIncident(incident, { events, now }), serverDiagnosis.forIncident(incident, now, undefined, events),
             incidentEvidence.forIncident(incident)
         ]);
         // advice in plain words that follows those findings: fixed rules, no AI, and nothing in it can be run (staffGuidance.js).
