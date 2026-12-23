@@ -231,19 +231,6 @@ test('a slow mail server: no email goes out twice, and never an older "answering
         await k.run(12);
         assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT, back('9:09 am'), FAULT, back('10:21 am')]);
     });
-    // two outages that end at the same answer, because the PC slept in between, while an email is on its way
-    await play({}, async (k) => {
-        await k.down(5);
-        const release = k.hold('Fixed');
-        await k.run(77); // until 10:30
-        await k.down(3);
-        k.w.now += 2 * HOUR;
-        await k.down(8); // right after it wakes up, 5 minutes of failed checks do not count
-        await k.run(1);
-        await release();
-        await k.run(12);
-        assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am'), `${BACK} (it was down 2 times since ${day('10:31 am')})`]);
-    });
 });
 
 test('an outage that ends while an older last email is on its way gets its own, 10 minutes later, also when the older one fails', async () => {

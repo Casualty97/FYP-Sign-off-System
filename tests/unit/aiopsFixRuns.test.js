@@ -26,17 +26,22 @@ test('an incident saved before the checks after a fix existed keeps its fields, 
     assert.equal(fixRun(), null);
 });
 
-test('proof is passed only when the check after the run passed', () => {
-    const run = { fix: fix(2, 1, 'a'), done: done(3, 2, 'a') };
-    assert.deepEqual(proof({ ...run, verified: check(4, 3, 'a') }), [true, 'passed', false]);
-    assert.deepEqual(proof({ ...run, verified: check(4, 3, 'a', false) }), [true, 'failed', false], 'the start went through, the check after it failed');
-    assert.deepEqual(proof({ ...run, verified: check(4, 3, 'a', 'true') }), [true, 'unknown', false], 'a damaged result is not a pass');
-    assert.deepEqual(proof(run), [true, 'unknown', false]);
-    assert.deepEqual(proof({ ...run, done: done(3, 2, 'a', { ok: false, message: 'Failed to start server' }) }), [false, 'failed', false]);
-    assert.deepEqual(proof({ ...run, done: done(3, 2, 'a', { message: 'Server is already running' }), verified: check(4, 3, 'a') }), [true, 'nothing', false], 'nothing was started');
-    assert.deepEqual(proof({ ...run, done: done(3, 2, 'a', { ok: null }) }), [false, 'unknown', false]);
-    assert.deepEqual(proof({ fix: fix(2, 1, 'a', { dryRun: true }), done: done(3, 1, 'a', { dryRun: true }) }), [true, null, false]);
-    assert.deepEqual(proof({ fix: fix(2, 1, 'a', { test: true }), done: done(3, 1, 'a', { test: true }) }), [true, null, false]);
+test('proof is passed only when the check after the run passed, and the last fault email tells the run the same way', () => {
+    const says = { passed: /found the kiosk server working/, failed: /failed/, nothing: /nothing was started/, unknown: /not known/ };
+    const began = fix(2, 1, 'a');
+    for (const [ok, wanted, answer, verified] of [
+        [true, 'passed', done(3, 2, 'a'), check(4, 3, 'a')],
+        [true, 'failed', done(3, 2, 'a'), check(4, 3, 'a', false)], // the start went through, the check after it failed
+        [true, 'unknown', done(3, 2, 'a'), check(4, 3, 'a', 'true')], // a damaged result is not a pass
+        [true, 'unknown', done(3, 2, 'a')],
+        [false, 'failed', done(3, 2, 'a', { ok: false, message: 'Failed to start server' })],
+        [true, 'nothing', done(3, 2, 'a', { message: 'Server is already running' }), check(4, 3, 'a')],
+        [false, 'unknown', done(3, 2, 'a', { ok: null })]
+    ]) {
+        assert.deepEqual(proof({ fix: began, done: answer, verified }), [ok, wanted, false]);
+        assert.match(howFixed({ resolved_by: 'auto' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, began, answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }], at(0)), says[wanted]);
+    }
+    for (const kind of [{ dryRun: true }, { test: true }]) assert.deepEqual(proof({ fix: fix(2, 1, 'a', kind), done: done(3, 1, 'a', kind) }), [true, null, false]);
 });
 
 test('the good result of an older run is never the proof of a newer one that has no answer', () => {
@@ -56,46 +61,24 @@ test('a run from before the incident opened again is marked as earlier, also whe
     assert.deepEqual(proof({ ...run, reopened: reopened(6, -30) }), [true, 'passed', true], 'the ids say what came first');
 });
 
-test('the list and the last fault email tell the same run the same way', () => {
-    const says = { passed: /found the kiosk server working/, failed: /failed/, nothing: /nothing was started/, unknown: /not known/ };
-    const runs = [
-        [done(3, 2, 'a'), check(4, 3, 'a')], [done(3, 2, 'a'), check(4, 3, 'a', false)], [done(3, 2, 'a')],
-        [done(3, 2, 'a', { ok: false, message: 'no' })], [done(3, 2, 'a', { message: 'Server is already running' })]
-    ];
-    const began = fix(2, 1, 'a');
-    const seen = runs.map(([answer, verified]) => {
-        const kind = fixRun({ fix: began, done: answer, verified }).proof;
-        const text = howFixed({ resolved_by: 'auto' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, began, answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }].filter(Boolean), at(0));
-        assert.match(text, says[kind]);
-        return kind;
-    });
-    assert.deepEqual(seen, ['passed', 'failed', 'unknown', 'failed', 'nothing']);
-});
-
 test('the incident list sends it', async () => {
     const files = { auth: '../../backend/core/auth', audit: '../../backend/core/audit', db: '../../backend/core/db', engine: '../../backend/features/aiops/engine', routes: '../../backend/features/aiops/routes' };
     const paths = Object.fromEntries(Object.entries(files).map(([key, file]) => [key, require.resolve(file)]));
-    const had = Object.fromEntries(Object.values(paths).map((file) => [file, require.cache[file]]));
     const store = require('../../backend/features/aiops/incidents').memoryStore();
     const id = await store.insert({ fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, status: 'resolved', opened_at: at(0), last_seen_at: at(1), resolved_at: at(20), resolved_by: 'auto', occurrences: 1 });
     for (const event of [fix(0, 1, 'a'), done(0, 2, 'a'), check(0, 3, 'a', false), reopened(0, 10)]) await store.addEvent(id, event.type, event.detail, event.at);
     const pass = (req, res, next) => next();
     const stub = (key, exports) => { require.cache[paths[key]] = { id: paths[key], filename: paths[key], loaded: true, exports }; };
-    try {
-        stub('auth', { requireAuth: pass, requireAdmin: pass });
-        stub('audit', { logAudit() {} });
-        stub('db', {});
-        stub('engine', { store, advisor: { isBusy: () => false }, fixer: null });
-        delete require.cache[paths.routes];
-        const router = require(paths.routes);
-        const { route } = router.stack.find((item) => item.route && item.route.path === '/incidents' && item.route.methods.get);
-        let list = null;
-        const res = { status() { return res; }, json(body) { list = body; } };
-        await route.stack[route.stack.length - 1].handle({ query: { status: 'all' } }, res);
-        const { ok, proof: found, earlier } = list.incidents[0].fixRun;
-        assert.deepEqual([ok, found, earlier], [true, 'failed', true]);
-    } finally {
-        for (const [file, saved] of Object.entries(had)) { if (saved) require.cache[file] = saved; else delete require.cache[file]; }
-    }
+    stub('auth', { requireAuth: pass, requireAdmin: pass });
+    stub('audit', { logAudit() {} });
+    stub('db', {});
+    stub('engine', { store, advisor: { isBusy: () => false }, fixer: null });
+    const router = require(paths.routes);
+    const { route } = router.stack.find((item) => item.route && item.route.path === '/incidents' && item.route.methods.get);
+    let list = null;
+    const res = { status() { return res; }, json(body) { list = body; } };
+    await route.stack[route.stack.length - 1].handle({ query: { status: 'all' } }, res);
+    const { ok, proof: found, earlier } = list.incidents[0].fixRun;
+    assert.deepEqual([ok, found, earlier], [true, 'failed', true]);
 });
 // <Jun Kai end>

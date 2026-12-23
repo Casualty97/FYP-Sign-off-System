@@ -1225,9 +1225,9 @@ What the kiosk does by itself depends on six things. Write all six down before e
 4. The same drawer: "Offer fixes on incidents", the mode of "Start the kiosk server", and the wait of ""Ask, then
    automatic" waits for an approval for".
 5. The same drawer: "Email every admin about faults". If it is on, drill A sends a real email to every active
-   admin who has an email address, a reminder 30 minutes later when nobody acknowledged the incident, and one more
-   when it is fixed (`backend/features/aiops/faultMail.js`). Tell every admin before the drill, or ask the owner
-   whether the drill should be done at all. Do not switch the setting off for the drill.
+   admin who has an email address, a reminder 30 minutes later if it is still open, and one more once its incident
+   has stayed closed for 10 minutes (`backend/features/aiops/faultMail.js`). Tell every admin before the drill, or
+   ask the owner whether the drill should be done at all. Do not switch the setting off for the drill.
 6. "System Health": the value of "Offline after" for the tablets.
 
 ### The timings
