@@ -569,6 +569,7 @@ test('with nothing in the records the steps are the backup, Task Manager and the
     assert.deepEqual(next(events), { next: 'restart', again: [], leftOut: [], askFirst: [], recheck: true });
     events.push(answered(50, 'restart', 'not-done'));
     assert.deepEqual(next(events), { next: null, again: [], leftOut: [], askFirst: [], recheck: true });
+    assert.deepEqual(rules.stateOf(events, OPENED).readings, [reading(31, 1240)], 'an answer holds no reading');
 });
 
 test('a running archive comes first, and nothing is restarted while it runs', () => {
