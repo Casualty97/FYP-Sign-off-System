@@ -270,6 +270,19 @@ test('a clock that was set back gives no start', () => {
     for (const runs of [[...HOUR, lost, ...SLOW], [lost, ...HOUR, ...SLOW], [null, ...HOUR, ...SLOW], [...HOUR, ...SLOW, SLOW[1]]]) assert.equal(askedOf({ runs }).lastNormal, null, 'one round cannot be placed');
 });
 
+test('a clock that was set back in the morning does not matter, one set back around the opening or after it does', () => {
+    // two rounds from before that: 1:00 and 1:05 pm, and then the clock said 1:04 pm again
+    const older = (...times) => askedOf({ runs: [...times.map((time) => round(time, 900)), ...HOUR, ...SLOW] });
+    assert.deepEqual(older(at(-60), at(-55)), ASKED);
+    assert.deepEqual([older(at(5, 4)).lastNormal, older(at(5, 5)).lastNormal, older(at(600)).lastNormal], [at(9), null, null], 'more than 11 minutes before the opening');
+    assert.deepEqual(older(at(-58), at(-59), at(-50)).lastNormal, at(9), 'set back twice');
+    // half an hour back just after the opening. The rounds went on, and the clock has passed the opening time once more
+    const after = [[-9, 12], [-4, 11], [1, 12], [6, 11], [11, 1500], [16, 1500]].map(([min, ms]) => round(at(min), ms));
+    assert.deepEqual(askedOf({ runs: [...HOUR, ...SLOW, ...after], now: at(18) }), askedOf({ runs: [], now: at(18) }), 'its last normal check is not one from after the opening');
+    // a round without a time among the older ones, and no limit passed in
+    for (const more of [{ runs: [round(at(-60), 11), { at: null, results: [] }, round(at(-55), 11), ...HOUR, ...SLOW] }, { runs: [round(at(-55), 11), ...HOUR, ...SLOW], maxAgeMs: undefined }]) assert.equal(askedOf(more).lastNormal, null);
+});
+
 const run = (start, end, more = {}) => ({ startedAt: iso(start), finishedAt: end === null ? null : iso(end), status: end === null ? 'running' : 'done', live: end === null, restarted: false, ...more });
 const archive = (rows, more = {}) => rules.archiveOutcome({ asked: ASKED, rows, busy: Array.isArray(rows) && rows.some((r) => r && r.live), now: NOW, ...more });
 
@@ -987,7 +1000,7 @@ test('the summary keeps what was measured, the leads and what is not known apart
     assert.deepEqual([keys(out.leads), out.clear], [['archive', 'exports', 'servers'], []]);
     assert.deepEqual(out.notKnown.map((check) => [check.key, check.reason]), [['pc', 'not-recorded'], ['backup', 'not-asked']]);
     assert.deepEqual(left(out), [['disk', 'under-line'], ['restart', 'under-line']]);
-    assert.deepEqual([out.archive.code, out.waits.code, out.last.ms, out.last.usual, out.last.line], ['fits', 'none-since', 14, 11, 500]);
+    assert.deepEqual([out.archive.code, out.waits.code, out.last.ms, out.last.usual, out.last.line, out.alarmAfter], ['fits', 'none-since', 14, 11, 500, null]);
     assert.deepEqual(out.steps.map((step) => [step.at, step.did, step.result && step.result.result]), [[at(31), 'start', null], [at(33), 'retry', null], [at(46), 'recheck', 'better'], [at(48), 'retry', null]]);
 });
 
@@ -1002,6 +1015,21 @@ test('what staff said, an export and an archive without a sure end are never con
     assert.deepEqual([keys(out.leads), keys(out.clear), out.notKnown, out.leftOut], [['archive', 'exports', 'backup', 'disk'], ['servers', 'pc'], [], []]);
     assert.deepEqual(out.steps.slice(1).map((step) => step.checks[0].answer), ['yes', 'mysql', 'done'], 'every press with its choice');
     assert.deepEqual(out.steps[1], { at: at(33), did: 'answer', checks: [rules.answerOutcome('backup', 'yes')], reading: null, result: null, archive: null, waits: null });
+});
+
+test('what looked settled in the last reading is left out when the alarm was seen long after it', () => {
+    // under the line at 2:46 pm, slow again from 2:49 pm on, and nobody pressed again before it closed
+    const said = (lastSeen, more, row = CLOSED, limit = {}) => summary([timeline(OPENED, 'opened'), started(), rechecked(46, 13, more), ...(row === CLOSED ? [timeline(at(56), 'resolved', { auto: true })] : [])], { ...row, last_seen_at: iso(lastSeen) }, limit);
+    const good = { archive: { code: 'fits', at: at(44) }, waits: { code: 'none-since', from: at(33), to: at(46) } };
+    const facts = (out) => [out.alarmAfter, out.archive, out.waits, out.last.ms];
+    assert.deepEqual([facts(said(at(57), good)), facts(said(at(57, 1), good))], [[null, good.archive, good.waits, 13], [at(57, 1), null, null, 13]], 'up to 11 minutes later it may still be the old alarm');
+    assert.equal(said(at(83), good, {}, { now: at(84) }).alarmAfter, at(83), 'the same while the incident is still open');
+    // only what the later alarm contradicts goes. What speaks against a lead stays
+    const gone = (part) => rules.CODES[part].filter((code) => said(at(83), { [part]: { code } })[part] === null);
+    assert.deepEqual([gone('archive'), gone('waits')], [['fits', 'fits-reading'], ['none-since', 'stopped']]);
+    assert.deepEqual([at(45), at(47)].map((time) => said(time, good, CLOSED, { maxAgeMs: undefined }).alarmAfter), [null, at(47)], 'without the limit every later alarm counts');
+    const unread = summary([timeline(OPENED, 'opened'), answered(33, 'backup', 'no')], { last_seen_at: iso(at(83)) });
+    assert.deepEqual([unread.last, unread.alarmAfter], [null, null], 'no reading to hold it against');
 });
 
 test('with nothing found, what the app keeps no record of is still named, archive previews among it', () => {
@@ -1030,6 +1058,8 @@ test('steps from before the incident opened again are only counted, under their 
     // the row was read just before the incident opened again
     assert.deepEqual(facts(summary([...first, timeline(at(70), 'reopened')], CLOSED)), [false, at(70), 'not-known', null, [], { [OPENED]: 2 }]);
     assert.deepEqual(facts(summary(first, CLOSED)).slice(0, 4), [true, OPENED, 'quiet', at(56)]);
+    // closed once more after its last event, so a reopening was not saved: the worst answer in the row belongs to that one
+    for (const events of [first, [...first, timeline(at(90), 'resolved', { auto: true })]]) assert.deepEqual(facts(summary(events, { ...CLOSED, resolved_at: iso(at(90)) })), [false, null, 'not-known', null, [], { [OPENED]: 2 }]);
     // the events could not be read, or only the closing was saved: the opening in the row may be the one before
     const [closing, none] = [[null, ...first.slice(-1)], { start: null, end: null, endEvent: null }];
     for (const [row, events] of [[INCIDENT, null], [INCIDENT, 'none'], [null, []], [INCIDENT, closing]]) assert.deepEqual(rules.openingOf(row, events), none);

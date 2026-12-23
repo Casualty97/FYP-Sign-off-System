@@ -119,7 +119,12 @@ function answersOf(runs, everySeconds, started) {
 function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs, now }) {
     const [opened, began, to] = [timeOf(openedAt), timeOf(since), timeOf(closed === false ? now : lastSeenAt)];
     const slow = (c) => c.ms >= LATENCY_FLOOR_MS;
-    const all = answersOf(runs) || [];
+    // when the PC's clock was set back, only the rounds since then are in order. They are used alone when every older one
+    // is from well before the opening. Otherwise the incident may have opened before that, and none of them can be used
+    const times = (Array.isArray(runs) ? runs : []).map((run) => timeOf(run && run.at));
+    const back = times.findLastIndex((time, i) => time < times[i - 1]);
+    const alone = back > 0 && times.slice(0, back).every((time) => time !== null && time < opened - maxAgeMs);
+    const all = answersOf(alone ? runs.slice(back) : runs) || [];
     const answers = all.filter((c) => c.ms !== null);
     // a missing opening or end is null, and no time is earlier than null: then nothing is found
     const before = answers.filter((c) => c.at <= opened);
@@ -489,8 +494,9 @@ function waitsSince({ servers, lines, since, clock, now }) {
 }
 
 // The newest opening of the incident, { start, end, endEvent }. A step is saved with this start and found again by it.
-// start is null when one of the two could not be read, or when the row is open but its events end with a closing: the
-// event of the reopening was not saved then, and the steps from before it would pass for new ones.
+// start is null when one of the two could not be read, or when the event of a reopening was not saved: the row is open
+// but its events end with a closing, or it was closed after the last of them. The steps from before that reopening would
+// pass for new ones.
 function openingOf(incident, events) {
     const none = { start: null, end: null, endEvent: null };
     if (!incident || !Array.isArray(events)) return none;
@@ -498,6 +504,7 @@ function openingOf(incident, events) {
     const again = Math.max(0, ...events.map((e) => (e && e.type === 'reopened' ? Number(e.id) : 0)));
     const last = actualEpisodes(events.filter((e) => e && Number(e.id) >= again), incident.resolved_at).pop();
     if (incident.status !== 'resolved' && (last ? last.end !== null : events.some((e) => e && e.type === 'resolved'))) return none;
+    if (incident.status === 'resolved' && last && last.end !== null && timeOf(incident.resolved_at) > last.end) return none;
     return last || { start: timeOf(incident.opened_at), end: timeOf(incident.resolved_at), endEvent: null };
 }
 
@@ -520,6 +527,8 @@ function closingOf(incident, endEvent) {
 //   blindSpots: always the same list
 //   archive, waits: the newest of archiveThen() and waitsSince(), which can speak against a lead
 //   steps, others, unread, asked, last (the newest reading): from stateOf()
+//   alarmAfter: last_seen_at when the alarm was still seen long after the newest reading, otherwise null. What looked
+//               settled in that reading did not last then, so archive and waits are null when they say so
 function summaryOf({ incident, events, busy, now, maxAgeMs }) {
     if (!incident || !Array.isArray(events)) return null;
     const { start, end, endEvent } = openingOf(incident, events);
@@ -532,6 +541,9 @@ function summaryOf({ incident, events, busy, now, maxAgeMs }) {
     const checks = CHECKS.filter((key) => key !== 'restart' && !leftOut.some((step) => step.key === key))
         .map((key) => state.checks[key] || { key, outcome: 'unknown', reason: 'not-asked' });
     const newest = (part) => state.steps.map((step) => step[part]).filter(Boolean).pop() || null;
+    const [last, lastSeen] = [newest('reading'), timeOf(incident.last_seen_at)];
+    const alarmAfter = last && lastSeen > last.at && !within(lastSeen - last.at, maxAgeMs) ? lastSeen : null;
+    const lasting = (part, settled) => { const said = newest(part); return alarmAfter !== null && said && settled.includes(said.code) ? null : said; };
     return {
         used: state.steps.length > 0, opening: start, closedAt: end, closing: closingOf(incident, endEvent),
         worst: number(evidence.value), usual: number(evidence.baseline), slowInRow: number(evidence.runs), asked: state.asked,
@@ -541,7 +553,7 @@ function summaryOf({ incident, events, busy, now, maxAgeMs }) {
         },
         leads: checks.filter((c) => c.outcome === 'lead'), clear: checks.filter((c) => c.outcome === 'clear'),
         notKnown: checks.filter((c) => !['lead', 'clear'].includes(c.outcome)), blindSpots: BLIND_SPOTS, leftOut,
-        archive: newest('archive'), waits: newest('waits'), last: newest('reading'), steps: state.steps, others: state.others, unread: state.unread
+        archive: lasting('archive', ['fits', 'fits-reading']), waits: lasting('waits', ['none-since', 'stopped']), last, alarmAfter, steps: state.steps, others: state.others, unread: state.unread
     };
 }
 
