@@ -7,7 +7,7 @@
 - backend/features/aiops/detectors.js (the eight detectors; pure functions, no clock, database or network; the rules of the visitor path detector are in backend/features/maintenance/detector.js), incidents.js (the incident engine with its memory store and its SQL store), settings.js (backend/data/aiops-settings.json, seeded from backend/config/defaults/aiops-settings.json), healthRecorder.js (the background health runs), logReader.js (follows the event log files), engine.js (the wiring in server.js: the tick timer, the detectors' input, quiet hours, the status), routes.js (the API below, mounted at /api/admin/aiops by backend/server.js)
 - backend/features/aiops/outage.js (the failed checks counted while MySQL does not answer, see Database outages at the end) and backend/core/dbErrors.js (the error codes of a database that does not answer, shared with db.js, and errorText(), which finds the words of such an error when its own message is empty)
 - backend/core/log.js captureEvents(): server.js and kioskServer.js call it right after setupLogging(), so every console.warn and console.error also lands in logs/app-events-server.jsonl or logs/app-events-kiosk.jsonl
-- backend/features/aiops/fixes.js (the fix an admin approves: starting the kiosk server; modes and status), playbooks.js (the step-by-step help, written once), processes.js (the busiest programmes for the CPU and memory steps), testIncidents.js (the made-up incident of each kind for Send test incident)
+- backend/features/aiops/fixes.js (the fix an admin approves: starting the kiosk server; modes and status), fixRuns.js (what the timeline records about a fix that ran, for the incident list and the fault emails), playbooks.js (the step-by-step help, written once), processes.js (the busiest programmes for the CPU and memory steps), testIncidents.js (the made-up incident of each kind for Send test incident)
 - frontend/admin/js/incidents.js (loads the incidents and holds the detection settings drawer and the approve dialog) and frontend/admin/js/maintenanceIncidents.js (the fault panel and the incident file on the Maintenance & Diagnostics page, see maintenance.md; until 5 Dec 2026 the incidents had a page of their own). The sidebar item of Maintenance & Diagnostics carries the count of incidents that need a look, and there is a short summary under System Health's status line and a notice on the Hardware page (styles in the UI kit block of admin.css); the summary's Customise switch is the `incidents` option of backend/features/health/layout.js
 - tables incidents, incident_events and health_check_results (database/migrations/007_aiops_incidents.sql); scripts/setup/Purge_Actuator.js and Datastore_Assembly.js clear them with the other Role 3 tables
 - scripts/aiops-replay.js (`npm run aiops:replay`, the evaluation) and tests/unit/aiopsDetectors.test.js, aiopsIncidents.test.js, aiopsSettings.test.js, aiopsHealthRecorder.test.js, aiopsLogReader.test.js, aiopsInput.test.js, aiopsEngine.test.js, aiopsReplay.test.js, aiopsAdvisor.test.js, aiopsLearning.test.js, aiopsFixes.test.js, aiopsPlaybooks.test.js, aiopsTestIncidents.test.js, aiopsOutage.test.js, aiopsProcesses.test.js (run with `npm run test:unit`, also in CI; none needs a database)
@@ -287,12 +287,13 @@ While MySQL does not answer, every check of the anomaly detection fails at its f
 
 - backend/features/aiops/outage.js counts the failed checks instead. A failed check counts only when its error says the database did not answer at all: one of the codes in backend/core/dbErrors.js (the same list db.js waits for at a start) or a fatal connection error. The count is kept in memory and in `backend/data/aiops-outage.json`, so a restart during the outage keeps the time it began.
 - An outage counts when at least 2 checks failed and at least one of them came 5 minutes or more after the server started or the PC woke up. MySQL still starting after a boot is normal (db.js waits up to 5 minutes for it), so that is not an incident.
-- At the first check that reaches the database again, the engine first writes the outage as one incident that is already over: fingerprint `services:down:database`, critical, opened at the first failed check and resolved at the first good one, with a title like "Database down for 6 minutes". The explanation gives both times in Singapore time, the number of failed checks, how often the visitor path check could not save its test row in that time, and the last error. The timeline says "Opened by the detector, saved when the database answered again" and "Resolved itself: the database answered again".
+- At the first check that reaches the database again, the engine first writes the outage as one incident that is already over: fingerprint `services:down:database`, critical, opened at the first failed check and resolved at the first good one, with a title like "Database down for 6 minutes". The explanation gives both times in Singapore time, the number of failed checks, how often the visitor path check could not save its test row in that time, and the last error. The timeline says "Found it: Database down for 6 minutes" and "The database answered again, so the incident closed".
 - A pause longer than the wake up gap (5 minutes, or 3 check intervals when the checks run less often) after the last failed check means the server was off or the PC was asleep. The outage then ends at its last failed check, and the title says "Database down (last failed check 14:05)" because the time the database answered again is not known.
 - An outage that starts within the cooldown of an earlier one reopens that incident and resolves it again. Like any reopened incident, its title, explanation and facts then describe the newest outage, and the earlier one stays in the history. An open database incident is closed by the outage. An outage that was already saved before a restart is not saved a second time (it has the same start time).
 - The incident is saved first and its events after it. When the database goes away again in between, the next check that reaches it finishes the same incident: its history gets only the events it does not have yet. The incident takes the later end only when a check failed at the saved end or after it. An outage that is handed in again only because the server restarted keeps the end that was saved. When the history has an end already and the outage went on, or somebody closed the incident in the middle of the outage, the incident opens again at the start of the outage and closes at its real end; times that overlap count once. A history without its last closing is finished before the incident opens again, for another outage or by a normal check, so the time in between is not counted. The restarts and the updates put back (below) are saved the same way. Tests: tests/unit/incidentsAfterDrop.test.js.
 - After the write, the health runs and visitor path runs from before the database answered again no longer count as "database down" for the detectors, so the outage cannot open or reopen a second incident in the next checks. Everything else in those runs still counts, for example the database answer times from before the outage.
-- With Anomaly detection or its Services down or slow detector switched off, an outage is dropped and not kept for later. Any other error while saving it (for example a missing table) drops it with one log line, so the detection never gets stuck behind it.
+- An outage ends only when a query of the check got an answer, also when nothing is saved for it (`databaseAnswers` in engine.js, 23 Dec 2026). An error that MySQL itself sent, for example a missing table, is an answer too. Any other error proves nothing, so the outage goes on.
+- With Anomaly detection or its Services down or slow detector switched off, an outage that ended is dropped and not kept for later. Any other error while saving it (for example a missing table) drops it with one log line, so the detection never gets stuck behind it.
 - The incidents show the facts of such an incident as Down for, Since and Until, or Since and Last failed check when the end is not known.
 
 ## The incidents move into Maintenance & Diagnostics, and False alarm closes the incident, 5 Dec 2026
@@ -408,7 +409,7 @@ Tests: tests/unit/aiopsDetectors.test.js (two slow answers in a row, the follow 
 
 Why: a fix set to Automatic (or to Auto after a wait) was tried again every 10 minutes for as long as its incident stayed open. A start that keeps failing, for example because the kiosk files are broken, would then start the kiosk again and again all day and fill the timeline, while nobody was told that the fix does not help.
 
-Before choosing what to build, the stored incident history was checked (a copy of the kiosk PC's incident tables from 9 Dec 2026: 132 incidents with 704 timeline events). It holds no fix run at all and no "Kiosk server down" incident. The incidents that do happen are memory alarms (90, about the whole PC's memory), "Database slow" (25) and "Mail login failing" (6). The memory and database alarms closed by themselves, and the mail ones need a person (the network or the mail login). So no new automatic fix was added, because none of these has a safe action that the history shows would have helped. The missing guard on the one fix that exists was built instead.
+Before choosing what to build, the stored incident history was checked (a copy of the kiosk PC's incident tables from 9 Dec 2026: 132 incidents with 704 timeline events). It holds no fix run at all and no "Kiosk server down" incident. The incidents that do happen are memory alarms (90, about the whole PC's memory), "Database slow" (25) and "Mail login failing" (6). The memory and database incidents closed because their alarm stayed quiet (`resolved_by` is `auto`; the history does not say what ended the fault), and the mail ones need a person (the network or the mail login). So no new automatic fix was added, because none of these has a safe action that the history shows would have helped. The missing guard on the one fix that exists was built instead.
 
 The rule (`MAX_AUTO_TRIES` and `triesUsed` in backend/features/aiops/fixes.js):
 
@@ -420,6 +421,60 @@ The rule (`MAX_AUTO_TRIES` and `triesUsed` in backend/features/aiops/fixes.js):
 - When the timeline cannot be read, the fix counts as having no tries left, so a failing database read never means endless runs.
 
 Tests: tests/unit/aiopsFixes.test.js (2 tries then one stop event and audit line, Approve still works, tries from a server before the restart, dry runs and approved runs not counted, new tries after a reopening, a timeline that cannot be read). They fail on the code before this change.
+
+## What the last fault email says, 23 Dec 2026
+
+With "Email every admin about faults" on, a fault sends up to three emails: when it is found, a reminder after 30 minutes if it is still open and nobody acknowledged it, and one more once its incident has stayed closed for 10 minutes (backend/features/aiops/faultMail.js). The database not answering has its own emails, described below.
+
+Before this change the last email looked only at the result of the start command. A kiosk server that was started, fell over again and was repaired by an admin an hour later was still mailed as "The app fixed it by itself", and the admin's name and note were left out. Every closing with no fix ended with "It fixed itself ... nobody had to step in", which the app cannot know: a start from Operating Hours or by hand on the PC leaves nothing on the incident.
+
+Now the email says only what is recorded in the incident's timeline and its row (`endingOf`): first each fix that ran (the last 2 when there were more), then what closed the incident, with a false alarm mark before or after it by its time.
+
+What it says about each fix that ran:
+
+| What is recorded | What the email says |
+|---|---|
+| The check after the fix passed (`fix-verified` with `ok: true`) | "At 9:05 am the app ran the fix ... by itself" or "... jane approved the fix ...", "and the checks right after it found the kiosk server working" |
+| The check after the fix failed | "but the checks right after it failed", and whether the kiosk server did not answer or its wall page did not load |
+| No check result, or one that cannot be read | "no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up" |
+| The start failed, or its result was never recorded | "the start is recorded as failed" with the reason, or "no clear result of the start is recorded" |
+| The kiosk server was already running | "nothing was started" |
+
+What it says about the closing, which also decides the first word of the subject:
+
+| What closed the incident | What the email says | Subject |
+|---|---|---|
+| The alarm stayed quiet | when the alarm was last on, that no fix was run from the incident (when none was), "The app does not know whether somebody did something on the PC" and "Please check that the kiosk works" | Fixed |
+| The alarm stayed quiet, but the check after the last fix did not get the wall page | the same, and to look at the wall screen, because the alarm only asks whether the kiosk server answers | Closed |
+| An admin | "jane marked it as fixed" with the time and the note | Fixed |
+| A false alarm mark, also one set after the incident closed | who set it and when | Closed |
+| Its detector was switched off | that the app does not know whether the fault is gone | Closed |
+| Any of these, but the same fault is open again as a new incident (a short cooldown) | the number of the new incident as well | Closed |
+
+- When a fix is followed by a quiet closing, the email says when the alarm was last on and how long after the fix the incident closed. It adds "The app cannot say that the fix ended the fault" unless the times fit a start that worked: the check after the last run passed, the alarm was last on less than one health check interval after the fix (and not more than two checks before it), and the incident closed within one health check interval, the quiet time of "Close an incident once it has been normal for", two checks and one minute (18 minutes at the defaults).
+- When the incident closed later than that quiet time after the alarm was last on, nothing looked at the alarm in between, for example in closed hours. The email then says so and does not call those hours quiet.
+- The time line says when the incident closed, not when the fault was fixed, because an incident closes some minutes after the last alarm. A fault that closed and came back inside the 10 minutes is told from its last opening, and the email says how often it came back.
+- A dry run and a test incident start nothing, so they are not told as a fix.
+- The events of one run belong together by their attempt id, and they are read in the order they were written, so a changed PC clock does not move a fix out of its incident.
+- The last email about the database says when it did not answer and that the app has no fix for it. When the PC slept or the server was off in between, it says that the end is not known and gives no length. When the PC's clock went back in between, it says so and gives no length.
+
+The emails about the database:
+
+- "Fault: Database not answering" goes out when an outage counts, at most once an hour, like every other fault. An outage that starts within the hour waits. When it still lasts at the end of the hour its email goes out then, and when it is over before that it gets no email of its own.
+- "Fixed: Database answering again" goes out about 10 minutes after the outage ended, and only while the database really answers. While it waits, another outage that counts joins it and starts the 10 minutes again. The email then says how many outages the checks counted and since when, and gives the times of the last one. Every outage whose Fault email went out is covered by a last email, unless that one had to wait for more than a day.
+- When the last email cannot go out (no answer, or the mail account does not work), it waits like the other fault emails: it is tried again at every check, says "sent late" after 5 minutes and is dropped after a day. The wait is kept in `backend/data/fault-mail.json` (`backs`), so a restart of the admin server does not lose it.
+- One outage is not always two emails. When the PC sleeps or the admin server is off for more than 5 minutes during it, the checks count the time before and the time after as two outages. One long outage can then give more than one Fault email, and its last email can say that there were 2 outages.
+- With the Services down or slow detector switched off, the engine used to call an outage over without asking the database, so one outage of 40 minutes gave an email at nearly every check. With Anomaly detection switched off no new Fault email goes out, but an outage that was already mailed still gets its last email.
+
+What the emails cannot tell: whether the schedule, the Start kiosk button or a person on the PC started the kiosk server, because none of these is written on the incident. A check that passed means that the kiosk server answered and served the wall page and its data three times in about 40 seconds, not that a wall screen showed it.
+
+The other places that name how an incident ended:
+
+- GET /api/admin/aiops/incidents sends `fixRun` for the newest fix of each incident (`fixRun` in fixRuns.js). `ok` is the answer of the start itself, as on every incident saved before. Two fields are new. `proof` is `passed` or `failed` (the check after the run, or a start that failed), `nothing` (the server was already running), `unknown` (no clear result) or null for a test or a dry run. `earlier` is true when the run was before the incident last opened again, so it says nothing about how the incident ended. Only `passed` without `earlier` backs the words "the fix worked".
+- The Incidents widget of the Dashboard says "Closed 5 min ago" about the last closed incident, or "False alarm, closed 5 min ago", with a plain dot. It said "Fixed" with a green dot for every closed incident, also for a false alarm or a detector that was switched off.
+- The incident file words the audit line AIOPS_INCIDENT_FIX_AUTO as "An automatic fix was due on an incident". That line is written before the start, and also for a dry run and a test incident, which start nothing.
+
+Tests: tests/unit/aiopsOutageMail.test.js (the emails of one outage, from the failed checks to the mail), tests/unit/aiopsFixRuns.test.js and tests/unit/dashboardIncidentsWidget.test.js. tests/unit/aiopsFaultMailWords.test.js plays a kiosk minute by minute with the real incident engine, detectors, fixer and checks after a fix, with one test per ending. The kiosk start and the mail service are fakes, so no real email was sent and no real kiosk server was started.
 
 ## Uptime, time to detect and time to recover for each day, 15 Dec 2026
 

@@ -14,6 +14,7 @@ const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
 const fixes = require('./fixes');
+const { fixRun } = require('./fixRuns');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
@@ -68,14 +69,6 @@ function fixRules(incident, fix, events, reopened) {
 }
 // <Jun Kai end>
 
-// How a fix that ran turned out, for the list ("Fixed by an approved start"), or null
-function fixRun(fixEvent, doneEvent, verifiedEvent = null) {
-    if (!doneEvent) return null;
-    const done = doneEvent.detail || {};
-    const fix = (fixEvent && fixEvent.detail) || {};
-    return { at: doneEvent.at, ok: !!done.ok, by: fix.by || null, automatic: !!fix.automatic, test: !!done.test, dryRun: !!done.dryRun, check: fixes.fixCheck(doneEvent, verifiedEvent) };
-}
-
 // The limit line on the chart of a CPU, memory, GPU or disk incident: below it that detector never alarms
 function chartFloor(incident) {
     const e = incident && incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {};
@@ -120,7 +113,7 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
                     ...i,
                     test: fixes.isTest(i),
                     fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
-                    fixRun: fixRun(fixEvents[i.id], doneEvents[i.id], verifiedEvents[i.id]),
+                    fixRun: fixRun({ fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id] }),
                     advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail) } : null, // <Jun Kai/> saved rule advice never says "high"
                     adviceBusy: engine.advisor.isBusy(i.id)
                 };
