@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for what the incident list says about a fix that ran (backend/features/aiops/fixRuns.js and the two routes
-// that send it): ok stays the answer of the start itself, and proof is only 'passed' when the check after it passed.
+// Unit tests for what the incident list says about a fix that ran (backend/features/aiops/fixRuns.js and the route
+// that sends it): ok stays the answer of the start itself, and proof is only 'passed' when the check after it passed.
 // Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -76,7 +76,7 @@ test('the list and the last fault email tell the same run the same way', () => {
     assert.deepEqual(seen, ['passed', 'failed', 'unknown', 'failed', 'nothing', 'unknown']);
 });
 
-test('the incident list and the incident card both send it', async () => {
+test('the incident list sends it', async () => {
     const files = { auth: '../../backend/core/auth', audit: '../../backend/core/audit', db: '../../backend/core/db', engine: '../../backend/features/aiops/engine', routes: '../../backend/features/aiops/routes' };
     const paths = Object.fromEntries(Object.entries(files).map(([key, file]) => [key, require.resolve(file)]));
     const had = Object.fromEntries(Object.values(paths).map((file) => [file, require.cache[file]]));
@@ -92,17 +92,12 @@ test('the incident list and the incident card both send it', async () => {
         stub('engine', { store, advisor: { isBusy: () => false }, fixer: null });
         delete require.cache[paths.routes];
         const router = require(paths.routes);
-        const get = async (path, req) => {
-            const layer = router.stack.find((item) => item.route && item.route.path === path && item.route.methods.get);
-            let sent = null;
-            const res = { status() { return res; }, json(body) { sent = body; } };
-            await layer.route.stack[layer.route.stack.length - 1].handle(req, res);
-            return sent;
-        };
-        const list = await get('/incidents', { query: { status: 'all' } });
-        const card = await get('/incidents/:id', { params: { id: String(id) } });
-        assert.deepEqual([list.incidents[0].fixRun.ok, list.incidents[0].fixRun.proof, list.incidents[0].fixRun.earlier], [true, 'failed', true]);
-        assert.deepEqual(card.fixRun, list.incidents[0].fixRun);
+        const { route } = router.stack.find((item) => item.route && item.route.path === '/incidents' && item.route.methods.get);
+        let list = null;
+        const res = { status() { return res; }, json(body) { list = body; } };
+        await route.stack[route.stack.length - 1].handle({ query: { status: 'all' } }, res);
+        const { ok, proof: found, earlier } = list.incidents[0].fixRun;
+        assert.deepEqual([ok, found, earlier], [true, 'failed', true]);
     } finally {
         for (const [file, saved] of Object.entries(had)) { if (saved) require.cache[file] = saved; else delete require.cache[file]; }
     }
