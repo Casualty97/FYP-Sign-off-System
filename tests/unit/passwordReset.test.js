@@ -253,6 +253,32 @@ test('a code that arrives while others are still being looked at counts all of t
     assert.equal(w.resets.get(1).code_attempts, 2, 'only the two were looked at');
 });
 
+test('tries of a code whose question to the database does not come back stop counting after a minute', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23, 4, 0) });
+    const w = fakeWorld();
+    const mail = await opened(w);
+    const wrongCodesToday = w.store.wrongCodesToday;
+    let comeBack;
+    const away = new Promise((resolve) => { comeBack = resolve; });
+    w.store.wrongCodesToday = async () => { await away; return 10; };
+    const stuck = Array.from({ length: 10 }, () => w.service.verifyCode({ identifier: 'itadmin', code: mail.code }));
+    await new Promise((resolve) => setImmediate(resolve));
+    w.store.wrongCodesToday = wrongCodesToday;
+    const right = () => w.service.verifyCode({ identifier: 'itadmin', code: mail.code });
+    t.mock.timers.tick(59 * 1000);
+    assert.equal((await right()).ok, false, 'they still count');
+    t.mock.timers.tick(1000);
+    assert.equal((await right()).ok, true);
+    comeBack();
+    assert.ok((await Promise.all(stuck)).every((a) => a.ok === false), 'the old ones still end without an error');
+    assert.equal((await right()).ok, true);
+});
+
+test('the answer to a wrong code names the link, which still works when the codes of the day are used up', () => {
+    assert.match(TEXT.codeWrongOrOld, /open the link in that email/);
+    assert.match(TEXT.codeWrongOrOld, /ask for a new code/);
+});
+
 test('the code path: check, then save; the code and the link stop working at once', async () => {
     const w = fakeWorld();
     const mail = await opened(w);
