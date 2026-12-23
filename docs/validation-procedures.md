@@ -1792,7 +1792,8 @@ Secrets:
 - Every backup folder that an update makes in `data\backups` holds a copy of the settings file (`env.txt`) and of
   `backend\data`, so it holds the kiosk's keys and its mail login (`Install-Update` in
   `scripts/install/package/Install-Kiosk.ps1`). After check 1, the older backup folders still hold the old values.
-  The owner decides when they are deleted.
+  An update deletes such a folder when it is older than 90 days or when five newer ones exist. The owner can delete
+  it earlier by hand.
 - A fresh install that was stopped half way keeps its database login in `data\install-state.json` until the next
   run of `install.cmd` finishes it (`Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`).
 - The kiosk server keeps the old mail login until it is started again (step A of check 1).
