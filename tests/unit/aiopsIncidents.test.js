@@ -526,6 +526,7 @@ test('list puts open before acknowledged, newest first, then resolved by resolve
     assert.equal((await store.findResolvedSince('spike:cpu:-', START + 3 * MINUTE)).id, e, 'the most recent resolved one');
     assert.equal(await store.findResolvedSince('spike:cpu:-', START + 5 * MINUTE), null);
     assert.equal((await store.findResolvedSince('spike:cpu:-', START + 3 * MINUTE, at(9 * MINUTE))).id, e, 'none began then, so the one that closed last');
+    await store.update(d, { evidence: { value: 91 } });
     await store.update(e, { evidence: { since: at(MINUTE) } });
     assert.equal((await store.findResolvedSince('spike:cpu:-', START)).id, e, 'no start was asked for');
 
