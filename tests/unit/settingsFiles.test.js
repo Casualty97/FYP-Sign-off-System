@@ -108,6 +108,7 @@ const copiesOf = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(name.r
 const goodCopies = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(name.replace(/\.json$/, '.good-'))).sort();
 // an empty data folder, and a server that has just started
 const clear = () => {
+    fs.mkdirSync(DIR, { recursive: true });
     for (const f of fs.readdirSync(DIR)) fs.rmSync(at(f), { recursive: true, force: true });
     for (const { name } of STORES) Object.assign(settingsFile.open(name).entry, { last: null, told: null, seen: false, guessed: false });
 };
