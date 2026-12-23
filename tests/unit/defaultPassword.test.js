@@ -269,7 +269,7 @@ test('System Health shows the line to a System Admin only, because it says that 
 });
 
 test('the admin server starts the look and the kiosk server does not', () => {
-    const uses = (file) => fs.readFileSync(path.join(REAL_ROOT, 'backend', file), 'utf8').includes("require('./core/defaultPassword').checkAtStart()");
+    const uses = (file) => fs.readFileSync(path.join(REAL_ROOT, 'backend', file), 'utf8').includes("/core/defaultPassword').checkAtStart();");
     assert.ok(uses('server.js'));
     assert.ok(!uses('kioskServer.js'));
 });
