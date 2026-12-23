@@ -26,7 +26,7 @@ const RENEW_MS = 10 * 60 * 1000;
 
 // Quoted text, quoted names and comments are taken out first, because words in them do nothing. A piece that is never
 // closed goes up to the end of the text, so a long statement is looked through only once.
-const NO_CODE = /'(?:[^'\\]+|\\[^])*'?|"(?:[^"\\]+|\\[^])*"?|`[^`]*`?|\/\*(?!!)[^]*?(?:\*\/|$)|(?:--(?=\s|$)|#).*/g;
+const NO_CODE = /'[^'\\]*(?:\\[^][^'\\]*)*'?|"[^"\\]*(?:\\[^][^"\\]*)*"?|`[^`]*`?|\/\*(?!!)[^]*?(?:\*\/|$)|(?:--(?=\s|$)|#).*/g;
 const READS = /^[\s(]*(?:select|show|with)\b/i;
 // a lock, a file, a variable, a change after WITH, a comment that MySQL runs, or a second statement
 const DOES_MORE = /\b(?:into|update|delete|lock|for\s+share|get_lock|release_lock|release_all_locks)\b|:=|\/\*!|;\s*[^\s;]/i;
