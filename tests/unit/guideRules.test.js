@@ -556,6 +556,7 @@ const next = (events, more = {}) => rules.nextStep(rules.stateOf(events, iso(OPE
 const left = (out) => out.leftOut.map((step) => [step.key, step.reason]);
 
 test('nothing saved yet: the first step is to start the checks, but not when the saved steps could not be read', () => {
+    assert.deepEqual(rules.stateOf([], OPENED), { steps: [], checks: {}, readings: [], newest: null, asked: null, others: {}, unread: 0 });
     assert.deepEqual(next([]), { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false });
     for (const events of [null, undefined, 'none']) assert.equal(next(events), null);
 });
@@ -623,7 +624,7 @@ test('the restart of MySQL is held back whenever something speaks against it or 
     // a newer step that cannot be read or gave no reading: the slow one before it is not the newest any more
     const steps = [started(), ...done];
     for (const last of [rechecked(46, 14, { v: 2 }), guideEvent(46, 'recheck'), guideEvent(46, 'start')]) {
-        assert.deepEqual(left(next([...steps, last])), [['restart', 'not-seen-slow']]);
+        assert.deepEqual([rules.stateOf([...steps, last], OPENED).newest, left(next([...steps, last]))], [null, [['restart', 'not-seen-slow']]]);
         assert.equal(next([...steps, last, guideEvent(50, 'retry', { reading: reading(50, 900) })]).next, 'restart', 'whichever step took it, a newer reading counts');
     }
     // an archive with a sure end does not stand in the way, one whose end is not known does
@@ -900,8 +901,8 @@ test('what staff said, an export and an archive without a sure end are never con
         answered(33, 'backup', 'yes'), answered(35, 'disk', 'mysql'), answered(50, 'restart', 'done')
     ]);
     assert.deepEqual(out.confirmed, { seen: [], archives: [] });
-    const lead = { ...CLEAR.archive, outcome: 'lead', runs: [{ start: at(11), end: at(24), ended: 'known' }, { start: at(26), end: null, ended: 'known' }], count: 2 };
-    assert.deepEqual(summary([started(1240, { archive: lead })]).confirmed.archives, [{ start: at(11), end: at(24) }], 'the second one has a damaged end');
+    const lead = { ...CLEAR.archive, outcome: 'lead', runs: [[at(11), at(24)], [at(25), at(25)], [at(26), null]].map(([start, end]) => ({ start, end, ended: 'known' })), count: 3 };
+    assert.deepEqual(summary([started(1240, { archive: lead })]).confirmed.archives, [{ start: at(11), end: at(24) }, { start: at(25), end: at(25) }], 'the third one has a damaged end');
     assert.deepEqual([keys(out.leads), keys(out.clear), out.notKnown, out.leftOut], [['archive', 'exports', 'backup', 'disk'], ['servers', 'pc'], [], []]);
     assert.deepEqual(out.steps.slice(1).map((step) => step.checks[0].answer), ['yes', 'mysql', 'done'], 'every press with its choice');
     assert.deepEqual(out.steps[1], { at: at(33), did: 'answer', checks: [rules.answerOutcome('backup', 'yes')], reading: null, result: null, archive: null, waits: null });
