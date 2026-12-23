@@ -29,6 +29,9 @@ const { startedAt, windowOf, BEFORE_MS } = require('../../backend/features/maint
 const engine = require('../../backend/features/aiops/engine');
 const aiopsRoutes = require('../../backend/features/aiops/routes');
 const maintenanceRoutes = require('../../backend/features/maintenance/routes');
+// how many hours of the server log the file route asks for
+let logHours = 0;
+engine.logs = (hours) => { logHours = hours; return []; };
 
 const MIN = 60 * 1000;
 const T0 = Date.now() - 6 * 60 * MIN;
@@ -79,6 +82,7 @@ test('the history and the file of an incident name the same start, and every par
     const span = (table) => asked.find((q) => q.sql.includes(table)).params.map((d) => d.getTime() - T0);
     assert.deepEqual(span('FROM audit_logs'), [-10 * MIN, 20 * MIN]);
     assert.deepEqual(span('FROM hardware_samples'), [5 * MIN, 21 * MIN]);
+    assert.ok(Date.now() - logHours * 60 * MIN < T0 - 10 * MIN, 'the server log reaches back to the start of part 1');
 });
 
 test('an opening written between two reads of the history never splits a file: it is read once for all its parts', async () => {
