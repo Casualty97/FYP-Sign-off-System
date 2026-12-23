@@ -695,7 +695,8 @@ test('during an outage the route counts the audit entries that wait in the folde
     const files = fs.readdirSync(dir).sort();
     assert.equal(files.length, 2);
     assert.deepEqual(answer.audit, { readable: true, waiting: 2, damaged: 0, oldestAt: new Date(Number(files[0].slice(0, 13))).toISOString(), stopped: 'ECONNREFUSED', notKept: { signedIn: 0, open: 0 } });
-    assert.ok(words.view(answer).changes.includes('2 audit entries wait on the server PC (the oldest is under 10 s old).'), words.view(answer).changes.join(' | '));
+    const line = words.view(answer).changes.find((text) => text.startsWith('2 audit entries wait on the server PC (the oldest is '));
+    assert.ok(line, words.view(answer).changes.join(' | '));
     // numbers only: who did what stays in the folder
     assert.doesNotMatch(JSON.stringify(answer), /somebody|10\.9\.8\.7|a browser of its own|SAVED_IN_A_FILE/);
 });

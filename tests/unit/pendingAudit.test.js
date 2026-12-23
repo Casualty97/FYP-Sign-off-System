@@ -759,7 +759,9 @@ test('the open password reset routes write no entry while the database is down, 
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { server.closeAllConnections(); server.close(); });
-    const post = async (route, body) => (await fetch(`http://127.0.0.1:${server.address().port}/reset/${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status;
+    // a connection for each request: one that is kept open is closed after 5 seconds, and a busy PC can stand still for longer
+    const headers = { 'content-type': 'application/json', connection: 'close' };
+    const post = async (route, body) => (await fetch(`http://127.0.0.1:${server.address().port}/reset/${route}`, { method: 'POST', headers, body: JSON.stringify(body) })).status;
     const words = 'nine green bottles 9 A';
     const everything = async () => [
         await post('request', { identifier: 'aisha.tan' }), await post('verify-code', { identifier: 'aisha.tan', code: '123456' }), await post('check-link', { token: 'a'.repeat(43) }),
