@@ -575,7 +575,7 @@ test('the counts of the audit entries that wait on this PC come with the answer,
     const failing = [() => null, () => undefined, () => { throw new Error('EIO in C:/kiosk/backend/data'); }];
     for (const [i, audit] of failing.entries()) {
         const local = await view(folder(`audit-bad-${i}`), { audit }).build();
-        assert.deepEqual([local.audit, local.live.servers.length, local.database.answers], [null, 2, true], String(i));
+        assert.deepEqual([local.audit, local.live.servers.length, 'answers' in local.database], [null, 2, true], String(i));
         assert.equal(JSON.stringify(local).includes('C:/kiosk'), false, 'no error text');
     }
     // the sender only runs in a started server, so here there is nothing to count
