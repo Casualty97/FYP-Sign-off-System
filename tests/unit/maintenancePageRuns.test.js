@@ -242,7 +242,7 @@ test('Check now ends after its time limit, and an answer that comes later is not
     assert.equal(p.id('mt-check').textContent, 'Checking');
     await p.pass(100);
     assert.deepEqual([p.id('mt-check').textContent, p.id('mt-check').disabled, p.head()], ['Check now', false, 'The database does not answer.']);
-    assert.deepEqual(p.notes, ['The check gave no answer in 45 seconds. If it still ends, the page shows its result by itself.']);
+    assert.deepEqual(p.notes, ['Check now gave no answer in 45 seconds. If the check still ends, the Maintenance page shows its result by itself.']);
     await check.answer({ success: true, run: {}, status: status(p.t - 44000) });
     assert.equal(p.head(), 'The database does not answer.');
 });

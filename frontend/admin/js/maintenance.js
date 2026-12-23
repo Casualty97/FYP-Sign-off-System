@@ -485,7 +485,7 @@ async function mtCheckNow() {
         mt.overview = Object.assign({}, mt.overview || {}, data.status);
         mt.failed = false; mt.loaded = true; done = true;
     } catch (err) {
-        if (err.status !== 401) showNotification(err.status ? err.message : err.late ? 'The check gave no answer in 45 seconds. If it still ends, the page shows its result by itself.' : 'The check could not start: the server did not answer. Try again.', 'error');
+        if (err.status !== 401) showNotification(err.status ? err.message : err.late ? 'Check now gave no answer in 45 seconds. If the check still ends, the Maintenance page shows its result by itself.' : 'The check could not start: the server did not answer. Try again.', 'error');
     } finally {
         mt.checking = false;
         mtPaint();
