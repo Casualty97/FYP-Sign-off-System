@@ -18,9 +18,9 @@ const stub = (relative, exports) => {
 };
 
 const WAIT = Symbol('waits for a lock');
-// What pendingAudit.js needs of MySQL and its driver. A transaction is undone when its connection closes before COMMIT,
-// an id that another open transaction has written makes a second insert wait, and a pool has one place that only
-// release() or destroy() gives back. fault(sql, values) can answer { error }, { hang }, { lost } (done, never answered)
+// What pendingAudit.js needs of MySQL and its driver. A transaction is undone when its connection closes before COMMIT
+// (a new START TRANSACTION commits it), an id that another open transaction has written makes a second insert wait, and
+// a pool has one place that only release() or destroy() gives back. fault(sql, values) can answer { error }, { hang }, { lost } (done, never answered)
 // or { late: ms } (done after the connection was closed)
 function fakeMysql() {
     const my = { rows: [], receipts: new Map(), hasReceipts: true, connect: 'ok', connects: 0, inUse: 0, asked: [], fault: () => null, now: () => Date.now(), badRelease: 0 };
@@ -29,7 +29,12 @@ function fakeMysql() {
 
     function execute(connection, sql, values) {
         const tx = connection.tx;
-        if (sql === 'START TRANSACTION') { connection.tx = { rows: [], ids: [] }; open.add(connection.tx); return {}; }
+        if (sql === 'START TRANSACTION') {
+            if (tx) execute(connection, 'COMMIT', []);
+            connection.tx = { rows: [], ids: [] };
+            open.add(connection.tx);
+            return {};
+        }
         if (sql.startsWith('INSERT INTO audit_receipts')) {
             if (!my.hasReceipts) throw my.error('ER_NO_SUCH_TABLE', '42S02');
             if (my.receipts.has(values[0])) throw my.error('ER_DUP_ENTRY', '23000');
@@ -442,6 +447,10 @@ test('an entry the database refuses is set aside, its id is not remembered, and 
         s.put(nameOf(2, T + 1000), fileOf(2, T + 1000));
         s.my.fault = (sql, values) => (values[0] === 'REFUSED' ? { error: s.my.error(code, sqlState) } : null);
         const box = s.make();
+        const stuck = t.mock.method(fs, 'renameSync', () => { throw held(); });
+        await box.run();
+        stuck.mock.restore();
+        assert.deepEqual([s.files(), s.my.rows.length, s.said, s.my.badRelease], [[nameOf(1)], 1, [], 0], `${code}: its file is held, and the other entry still goes on`);
         await box.run();
         assert.deepEqual(s.files(), [`${nameOf(1)}.damaged`], code);
         assert.deepEqual([s.my.rows, [...s.my.receipts.keys()], s.my.inUse], [[row({ created: Math.floor(T / 1000) + 1 })], [id(2)], 0], code);
@@ -454,15 +463,16 @@ test('until the table of the ids is made the entries still arrive, with one warn
     const s = setup(t);
     s.my.hasReceipts = false;
     const box = s.make();
-    const stuck = t.mock.method(fs, 'rmSync', () => { throw held('EBUSY', 'rm'); });
+    const stuck = t.mock.method(fs, 'unlinkSync', () => { throw held('EBUSY', 'unlink'); });
+    box.keep(ENTRY);
     box.keep(ENTRY);
     await box.run();
     await box.run();
     await box.run();
-    assert.deepEqual([s.my.rows.length, s.files().length], [1, 1], 'a file that cannot be deleted is not sent again every minute');
+    assert.deepEqual([s.my.rows.length, s.files().length], [2, 2], 'a file that cannot be deleted is not sent again every minute');
     stuck.mock.restore();
     await box.run();
-    assert.deepEqual([s.my.rows, s.files(), s.my.inUse], [[row()], [], 0]);
+    assert.deepEqual([s.my.rows, s.files(), s.my.inUse], [[row(), row()], [], 0]);
     assert.deepEqual(s.said, ['warn: ⚠️ The table audit_receipts is missing (npm run db:migrate makes it). Until then an audit entry that is sent twice is written twice']);
     s.my.hasReceipts = true;
     box.keep(ENTRY);
@@ -530,7 +540,7 @@ test('a file that is held never stops the others, and a moved clock never leaves
     s.put(`${nameOf(5, T + 2 * MINUTE)}.1.tmp`, fileOf(5, T + 2 * MINUTE)); // the clock was set back since it was written
     const mocks = ['renameSync', 'unlinkSync'].map((name) => {
         const real = fs[name];
-        return t.mock.method(fs, name, (file, ...rest) => { if (file.includes(id(5))) return real(file, ...rest); throw held(); });
+        return t.mock.method(fs, name, (file, ...rest) => { if ([1, 2, 3].some((n) => file.includes(id(n)))) throw held(); return real(file, ...rest); });
     });
     const box = s.make();
     await box.run();
@@ -599,7 +609,7 @@ test('the ids are forgotten after 30 days, once a day, and never while an entry 
     s.my.receipts.set(id(1), T - 31 * DAY).set(id(2), T - 29 * DAY);
     // the entry of the old id landed long ago, but its file could not be deleted since then
     s.put(nameOf(1, T - 31 * DAY), fileOf(1, T - 31 * DAY));
-    const stuck = t.mock.method(fs, 'rmSync', () => { throw held('EBUSY', 'rm'); });
+    const stuck = t.mock.method(fs, 'unlinkSync', () => { throw held('EBUSY', 'unlink'); });
     box.keep(ENTRY);
     await box.run();
     assert.deepEqual([s.my.receipts.has(id(1)), deletes(), s.my.rows.length], [true, 0, 1]);
@@ -625,7 +635,7 @@ test('nothing that goes wrong with a file or the pool gets out of the module', a
     const onRejected = (error) => rejected.push(error);
     process.on('unhandledRejection', onRejected);
     t.after(() => process.off('unhandledRejection', onRejected));
-    for (const name of ['readdirSync', 'readFileSync', 'renameSync', 'unlinkSync', 'rmSync', 'mkdirSync', 'writeFileSync']) {
+    for (const name of ['readdirSync', 'readFileSync', 'renameSync', 'unlinkSync', 'mkdirSync', 'writeFileSync']) {
         s.put(nameOf(1), fileOf(1));
         s.put(nameOf(2), 'no entry');
         s.put(`${nameOf(3, T - DAY)}.1.tmp`, 'cut off');

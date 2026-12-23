@@ -61,7 +61,7 @@ function createPendingAudit(given = {}) {
     };
     const notKept = { signedIn: 0, open: 0 };
     const refusing = { signedIn: false, open: false }; // the last entry of this kind was not kept, and that was printed
-    const landed = new Set(); // ids the database has, whose files could not be deleted yet
+    const landed = new Set(); // ids the database has, whose files could not be deleted: they are not sent again
     let stopped = null; // the code of the error that ended the last run, null when it got through
     let arrived = 0; // entries that reached the database since a run got through
     let saidNoReceipts = false;
@@ -217,10 +217,9 @@ function createPendingAudit(given = {}) {
                         attempt(() => setAside(file, `the database refused ${entry.action} (${codeOf(error)})`));
                         continue;
                     }
-                    landed.add(entry.id);
                     arrived += 1;
                 }
-                if (attempt(() => fs.rmSync(fileOf(file), { force: true }))) landed.delete(entry.id);
+                if (!attempt(() => fs.unlinkSync(fileOf(file)))) landed.add(entry.id);
             }
             // the ids of old entries, once a day. Never while an entry waits: its id can be the only sign that it landed
             if (connection && d.now() - prunedAt >= d.pruneMs && !list().waiting.length) {
