@@ -263,7 +263,7 @@ Wei Jie (Role 2): `frontend/tree`, `frontend/3dTree`, `frontend/pulse`, `backend
 and the tree tab of the admin page (`frontend/admin/js/tree.js`). Start with `docs/features/tree.md`.
 
 Ryan (Role 4): `backend/features/assets/` and the Assets section of the admin page. `docs/features/assets.md` explains
-that the Bluetooth module is not wired to anything yet, so your work starts from a clean slate.
+how the Bluetooth scanner and the asset register work, and how to set the scanner up.
 
 ## 13. When something is unclear
 
