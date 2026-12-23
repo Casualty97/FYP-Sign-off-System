@@ -139,8 +139,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | feedback routes | the "Photo Thank You Email" toggle cannot stop the email; photo attached unconditionally | old 706, 743 | |
 | open | feedback routes | device and theme go unsanitised into filenames (path traversal); non-string userName is a 500 | old 474, 556 | |
 | open | feedback routes | school-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal | old 409 | |
-| open | feedback routes | GET /api/feedback/test-db never answers | old 1510 | |
-| fixed | feedback routes | /languages/languages.json served a missing file | old 1594 | route removed, 23 Dec 2026 |
+| fixed | feedback routes | GET /api/feedback/test-db never answered; /languages/languages.json served a missing file | old 1510, 1594 | both routes removed, 23 Dec 2026 |
 | open | feedback routes | POST /send-email with an empty photoFilename marks every feedback row email_sent=1 | old 1386 | |
 | open | feedback routes | visitors are told the email is on its way before the transporter is known to work; failures leave no trace | old 706 | |
 | open | feedback routes | retention hard-coded to long-term on both ends; temporaryRetentionDays never applies | old 634 | |

@@ -26,11 +26,13 @@ const standIn = (name, exports) => {
     require.cache[file] = { id: file, filename: file, loaded: true, exports };
 };
 standIn('nodemailer', { createTransport: () => ({ verify: (done) => done && done(null, true), sendMail() { throw new Error('no mail in a test'); } }) });
-const ask = (sql, params, callback) => setImmediate(() => typeof callback === 'function' && callback.call({ lastID: 1, changes: 1 }, null, []));
+let fault = null; // { at, err }: the statements that match at get this error instead of an answer
+const faultOf = (sql) => (fault && fault.at.test(sql) ? fault.err : null);
+const ask = (sql, params, callback) => setImmediate(() => typeof callback === 'function' && callback.call({ lastID: 1, changes: 1 }, faultOf(sql), []));
 const pool = { on() {}, query: ask, promise: () => ({ query: async () => [[]] }), getConnection() {} };
 standIn('../../backend/core/db', {
     pool, get: ask, all: ask, run: ask, query: ask,
-    withTransaction(work, done) { done(new Error('not used here')); }, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {}
+    withTransaction(work, done) { done(faultOf('transaction') || new Error('not used here')); }, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {}
 });
 
 const emailService = require('../../backend/features/email/service');
@@ -87,6 +89,47 @@ for (const [route, folder, more] of [
         assert.equal(text.includes(path.basename(HOME)), false, 'no part of the folder path');
     });
 }
+
+// every open route that sent the text of an error on: what goes wrong, what the answer has to be
+const REPORT = { type: 'lost', item: 'Umbrella', location: 'Hall', contact: 'mei@example.test' };
+const [PRESET] = JSON.parse(fs.readFileSync(paths.dataFile('parametersConfig.json'), 'utf8')).contentSettings.pledgePresets;
+const FORM = { userData: { name: 'Mei Lin', email: 'mei@example.test', pledge: PRESET.text, pledgeTopic: PRESET.topic, photoSkipped: true }, device: 'kiosk', theme: 'nature' };
+const refusedAt = (at, mark) => ({ at, err: Object.assign(new Error('connect ECONNREFUSED 10.9.8.7:3307'), mark) });
+const DOWN = { code: 'ECONNREFUSED' }, CLOSED = { fatal: true };
+const NOT_SAVED = { success: false, error: 'The report could not be saved. Please try again, or tell a staff member.' };
+const NO_OVERLAYS = { success: false, error: 'The overlays could not be loaded. Please try again.' };
+const NO_FEEDBACK = { success: false, message: 'Feedback could not be submitted. Please try again.', error: 'The feedback could not be saved.' };
+for (const [name, route, body, at, mark, status, expected] of [
+    ['a report while the database is down', 'lost-found', { report: REPORT }, /lost_found/, DOWN, 400, NOT_SAVED],
+    ['a report on a closed connection', 'lost-found', { report: REPORT }, /lost_found/, CLOSED, 400, NOT_SAVED],
+    ['the feedback while the database is down', 'submit-feedback', FORM, /./, DOWN, 500, NO_FEEDBACK],
+    ['the overlays, the first question', 'overlays', null, /information_schema/, DOWN, 500, NO_OVERLAYS],
+    ['the overlays, the second question', 'overlays', null, /FROM overlays/, DOWN, 500, NO_OVERLAYS]
+]) {
+    test(`${name}: the answer never tells where the database is`, async () => {
+        fault = refusedAt(at, mark);
+        try {
+            const url = `${base}/api/feedback/${route}`;
+            const answer = body ? await send(`/api/feedback/${route}`, body) : await fetch(url).then(async (res) => ({ status: res.status, text: await res.text() }));
+            assert.deepEqual([answer.status, JSON.parse(answer.text)], [status, expected]);
+        } finally { fault = null; }
+    });
+}
+
+test('a report whose photo cannot be written names no folder, and one that is too large still gets its own sentence', async () => {
+    const folder = path.join(paths.UPLOADS, 'lost-found');
+    fs.rmSync(folder, { recursive: true, force: true });
+    const lost = await send('/api/feedback/lost-found', { report: { ...REPORT, itemPhotoDataUrl: PNG } });
+    fs.mkdirSync(folder, { recursive: true });
+    assert.deepEqual([lost.status, JSON.parse(lost.text)], [400, { success: false, error: 'The photo of the item could not be saved. Please try again, or send the report without it.' }]);
+    const large = await send('/api/feedback/lost-found', { report: { ...REPORT, itemPhotoDataUrl: `data:image/png;base64,${'A'.repeat(6 * 1024 * 1024)}` } });
+    assert.equal(JSON.parse(large.text).error, 'Lost & Found item photo must be 4MB or smaller.');
+});
+
+test('the database test of the feedback routes, which never answered, is gone', async () => {
+    const res = await fetch(`${base}/api/feedback/test-db`, { signal: AbortSignal.timeout(5000) });
+    assert.equal(res.status, 404);
+});
 
 test('an error that no route handles is answered without folders of the server', async () => {
     const plain = express();
