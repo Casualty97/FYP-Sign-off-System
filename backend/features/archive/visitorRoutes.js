@@ -467,7 +467,9 @@ router.delete('/unused-photos', auth.requireAuth, auth.requireAdmin, async (req,
         if (!Number.isInteger(shown) || shown < 1) throw httpError(400, 'The number of photos is missing. Refresh the page and try again.');
         await checkPassword(req, req.body.password, 'unused-photos');
         if (runner.isBusy()) throw httpError(409, 'Wait until the archive has finished.');
-        const result = await unusedPhotos.remove(query, shown);
+        // this line is there for a server that stops in the middle and never gets to the one with the result
+        const begin = (count) => logAudit('VISITOR_ARCHIVE_DELETE_PHOTOS_STARTED', req.session.user.username, 'visitor_archive', `${count} ${count === 1 ? 'photo' : 'photos'}`, req);
+        const result = await unusedPhotos.remove(query, shown, begin);
         logAudit('VISITOR_ARCHIVE_DELETE_PHOTOS', req.session.user.username, 'visitor_archive', `${result.deleted} deleted, ${result.total - result.deleted} not deleted`, req);
         res.json({ success: true, ...result });
     } catch (error) { fail(res, error, 'photo delete'); }

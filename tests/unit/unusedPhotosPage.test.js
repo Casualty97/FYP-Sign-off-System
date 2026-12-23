@@ -77,8 +77,9 @@ const words = (answer) => openPage().ctx.vaUnusedText(answer);
 test('the line says how many, how large, since when and why', () => {
     assert.equal(words(SOME), '12 photos (34 MB) belong to no submission, the oldest from 3 Nov 2026. Usually the photo was saved, but the submission after it did not go through.');
     assert.equal(words({ ...SOME, count: 1, bytes: 1100000 }), '1 photo (1.0 MB) from 3 Nov 2026 belongs to no submission. Usually the photo was saved, but the submission after it did not go through.');
-    assert.equal(words({ state: 'tooMany', count: 1400, older: 2000 }), '1,400 of 2,000 photos older than 7 days belong to no submission. That is more than half: either the submissions were cleared, or this is a wrong or older database. So they cannot be deleted here.');
-    assert.match(words({ state: 'tooMany', count: 1, older: 1 }), /^1 of 1 photo older than 7 days belongs to no submission\. /);
+    assert.equal(words({ state: 'tooMany', count: 1400, older: 2000 }), '1,400 of 2,000 photos older than 7 days belong to no submission. That is more than half, so they cannot be deleted here: either the submissions were cleared, this is a wrong or older database, '
+        + 'or there are only a few older photos yet. After the submissions were cleared on purpose, delete the photos by hand in the uploads folder of the kiosk (photos and processed).');
+    assert.match(words({ state: 'tooMany', count: 1, older: 1 }), /^1 of 1 photo older than 7 days belongs to no submission\. That is more than half, so it cannot be deleted here: /);
     assert.equal(words({ state: 'busy' }), 'Photos that belong to no submission are counted after the archive has finished.');
     assert.equal(words({ state: 'none', count: 0 }), '');
 });
@@ -95,9 +96,9 @@ test('what the delete did is told with every number that is not zero', () => {
     assert.equal(tell(), '12 photos were deleted');
     assert.equal(tell({ total: 1, deleted: 1 }), '1 photo was deleted');
     assert.equal(tell({ deleted: 10, failed: 2, code: 'EBUSY' }), '10 photos were deleted. 2 could not be deleted (EBUSY), try again later');
-    assert.equal(tell({ deleted: 9, kept: 1, left: 2, stopped: 'ECONNRESET' }), '9 photos were deleted. 1 was kept, because it is in use now. 2 were kept, because the database stopped answering');
+    assert.equal(tell({ deleted: 9, kept: 1, left: 2, stopped: 'ECONNRESET' }), '9 photos were deleted. 1 was kept, because it is in use now or was changed lately. 2 were kept, because the database stopped answering');
     assert.equal(tell({ deleted: 0, kept: 2, failed: 9, code: 'EPERM', left: 1, stopped: 'ECONNRESET' }),
-        'No photo was deleted. 9 could not be deleted (EPERM), try again later. 2 were kept, because they are in use now. 1 was kept, because the database stopped answering');
+        'No photo was deleted. 9 could not be deleted (EPERM), try again later. 2 were kept, because they are in use now or were changed lately. 1 was kept, because the database stopped answering');
 });
 
 test('the line and its button are only there when such photos exist', async () => {
@@ -253,13 +254,14 @@ test('a dialog that is closed while the photos are being deleted still leads to 
     await page.load();
     page.ctx.vaOpenUnused();
     await page.send('secret');
-    assert.equal(page.part('va-unused-submit').disabled, true, 'no second click');
+    assert.deepEqual([page.part('va-unused-submit').disabled, page.text('va-unused-submit')], [true, 'Deleting...'], 'no second click, and the button says why');
     page.ctx.vaCloseDialog('va-unused-dialog');
     assert.equal(page.part('va-unused-password').value, '', 'a closed dialog keeps no password');
     finish();
     await page.settle();
     assert.deepEqual(page.toasts, [['success', '12 photos were deleted']]);
     assert.deepEqual([page.count(`GET ${LINE}`), page.part('va-unused').hidden, page.part('va-unused-submit').disabled], [2, true, false]);
+    assert.equal(page.text('va-unused-submit'), 'Delete photos');
 });
 
 test('a delete that fails after its dialog was closed is told too', async () => {
@@ -293,7 +295,9 @@ test('the words are plain: no dashes, no names of files or programs', () => {
     const { vaUnusedText, vaUnusedResult } = openPage().ctx;
     const texts = [SOME, { ...SOME, count: 1 }, { state: 'tooMany', count: 3, older: 4 }, { state: 'busy' }, { state: 'unknown' }].map(vaUnusedText);
     texts.push(vaUnusedResult({ ...RESULT, deleted: 0, failed: 1, code: 'EBUSY', kept: 1, left: 1, stopped: 'ECONNRESET' }));
-    for (const text of texts) {
+    for (const said of texts) {
+        // one line sends the administrator to a folder, so that one names it
+        const text = said.replace('in the uploads folder of the kiosk (photos and processed)', '');
         assert.doesNotMatch(text, /[\u2010-\u2015]|undefined|NaN|null|uploads|server|query|orphan/i, text);
         assert.doesNotMatch(text, /\w-\w/, text);
     }

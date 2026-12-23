@@ -2152,7 +2152,8 @@ function vaUnusedText(answer) {
     }
     if (state === 'tooMany') {
         return `${vaNum(count)} of ${vaPlural(older, 'photo')} older than 7 days ${count === 1 ? 'belongs' : 'belong'} to no submission. `
-            + 'That is more than half: either the submissions were cleared, or this is a wrong or older database. So they cannot be deleted here.';
+            + `That is more than half, so ${count === 1 ? 'it' : 'they'} cannot be deleted here: either the submissions were cleared, this is a wrong or older database, `
+            + 'or there are only a few older photos yet. After the submissions were cleared on purpose, delete the photos by hand in the uploads folder of the kiosk (photos and processed).';
     }
     if (state === 'busy') return 'Photos that belong to no submission are counted after the archive has finished.';
     return state === 'none' ? '' : 'It could not be checked whether there are photos that belong to no submission. Press Refresh to try again.';
@@ -2183,7 +2184,7 @@ function vaUnusedResult(result) {
     const were = (n) => `${vaNum(n)} ${n === 1 ? 'was' : 'were'}`;
     const parts = [deleted ? `${vaPlural(deleted, 'photo')} ${deleted === 1 ? 'was' : 'were'} deleted` : 'No photo was deleted'];
     if (failed) parts.push(`${vaNum(failed)} could not be deleted (${code}), try again later`);
-    if (kept) parts.push(`${were(kept)} kept, because ${kept === 1 ? 'it is' : 'they are'} in use now`);
+    if (kept) parts.push(`${were(kept)} kept, because ${kept === 1 ? 'it is in use now or was' : 'they are in use now or were'} changed lately`);
     if (left) parts.push(`${were(left)} kept, because the database stopped answering`);
     return parts.join('. ');
 }
@@ -2200,6 +2201,7 @@ async function vaSubmitUnused(event) {
     }
     const button = document.getElementById('va-unused-submit');
     button.disabled = true;
+    button.textContent = 'Deleting...'; // it takes a while, and the window can be closed and opened again meanwhile
     try {
         const result = await vaRequest('/api/admin/visitor-archive/unused-photos', 'DELETE', { password: input.value, count: vaUnusedShown });
         input.value = '';
@@ -2230,6 +2232,7 @@ async function vaSubmitUnused(event) {
             vaLoadUnused();
         }
     } finally {
+        button.textContent = 'Delete photos';
         button.disabled = false;
     }
 }

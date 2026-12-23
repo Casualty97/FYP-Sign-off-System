@@ -59,6 +59,7 @@ async function auditLines() {
     return (await db.pool.promise().query('SELECT action, admin_username, target_type, target_id FROM audit_logs ORDER BY id'))[0];
 }
 const deleted = (numbers) => ({ action: 'VISITOR_ARCHIVE_DELETE_PHOTOS', admin_username: 'junkai', target_type: `visitor_archive:${numbers}`, target_id: null });
+const started = (photos) => ({ ...deleted(photos), action: 'VISITOR_ARCHIVE_DELETE_PHOTOS_STARTED' });
 
 function photo(used) {
     const time = new Date(NOW - 20 * DAY + ++made).toISOString().replace(/[:.]/g, '-');
@@ -143,25 +144,30 @@ test('a delete needs the right password and the number that was on the page', as
     assert.equal(isThere(unused), true);
     assert.equal((await askDelete({ count: 1 }, { session: 'another visit' })).deleted, 1);
     assert.equal(isThere(unused), false);
-    assert.deepEqual((await auditLines()).slice(5), [deleted('1 deleted, 0 not deleted')]);
+    assert.deepEqual((await auditLines()).slice(5), [started('1 photo'), deleted('1 deleted, 0 not deleted')]);
 });
 
-test('a delete leaves one audit line with the numbers, and the page of the audit logs makes a sentence of it', async (t) => {
+test('a delete leaves an audit line before the first photo goes and one with the numbers, and the page of the audit logs makes sentences of them', async (t) => {
     [1, 2, 3].forEach(photo);
     const unused = [photo(), photo(), photo()];
     const unlink = fs.promises.unlink;
+    const order = [];
+    db.before = (sql) => { if (/INSERT INTO audit_logs/.test(sql)) order.push('audit line'); return null; };
     t.mock.method(fs.promises, 'unlink', async (file) => {
+        order.push('photo');
         if (path.basename(file) === path.basename(unused[1])) throw Object.assign(new Error(`EBUSY: ${file}`), { code: 'EBUSY' });
         return unlink(file);
     });
     assert.deepEqual(await askDelete({ count: 3 }), { status: 200, success: true, total: 3, deleted: 2, failed: 1, code: 'EBUSY', kept: 0, left: 0, stopped: null });
     const lines = await auditLines();
-    assert.deepEqual(lines, [deleted('2 deleted, 1 not deleted')]);
+    assert.deepEqual(lines, [started('3 photos'), deleted('2 deleted, 1 not deleted')]);
+    assert.deepEqual([order[0], order[1], order.at(-1)], ['audit line', 'photo', 'audit line'], 'a server that stops in the middle leaves the first one');
     assert.deepEqual(unused.map(isThere), [false, true, false]);
 
     const source = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'audit.js'), 'utf8');
     const auditSentence = vm.runInThisContext(`${source}\nauditSentence;`, { filename: 'audit.js' });
-    assert.deepEqual(auditSentence(lines[0]), { text: 'deleted photos that belong to no submission (2 deleted, 1 not deleted)', known: true });
+    assert.deepEqual(lines.map(auditSentence), [{ text: 'started to delete photos that belong to no submission (3 photos)', known: true },
+        { text: 'deleted photos that belong to no submission (2 deleted, 1 not deleted)', known: true }]);
 });
 
 test('the audit line keeps both numbers when they are large, although a target is cut after 50 characters', async (t) => {
@@ -189,8 +195,8 @@ test('no answer, audit line or line of the log holds the name of a visitor', asy
     const answers = [await ask('get'), await askDelete({ count: 1 }), await askDelete({ count: 1 })];
     assert.deepEqual(answers.map((answer) => answer.status), [200, 200, 404]);
     const lines = await auditLines();
-    assert.equal(lines.length, 1);
+    assert.equal(lines.length, 2);
     assert.doesNotMatch(JSON.stringify([answers, lines, printed]), /Mei|Lin|kiosk/i);
-    assert.equal(printed.length, 2);
+    assert.equal(printed.length, 1);
 });
 // <Jun Kai end>
