@@ -4,6 +4,7 @@
 const path = require('path');
 
 const fs = require('fs');
+const { waitForSave } = require('./jsonFile');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const BACKEND = path.join(ROOT, 'backend');
@@ -13,11 +14,12 @@ const DEFAULTS = path.join(BACKEND, 'config', 'defaults'); // committed starting
 /**
  * Path of a runtime JSON file in backend/data/. On first use the committed default from
  * backend/config/defaults/ is copied there, so a fresh clone starts with sane settings and
- * later edits made in the admin page never show up as git changes.
+ * later edits made in the admin page never show up as git changes. A file that is only being swapped
+ * by a save is waited for, so the default never takes the place of saved settings.
  */
 function dataFile(name) {
   const target = path.join(DATA, name);
-  if (!fs.existsSync(target)) {
+  if (!fs.existsSync(target) && !waitForSave(target)) {
     fs.mkdirSync(DATA, { recursive: true });
     const seed = path.join(DEFAULTS, name);
     if (fs.existsSync(seed)) {

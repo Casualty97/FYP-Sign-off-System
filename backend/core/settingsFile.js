@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('./paths');
-const { writeJsonAtomic } = require('./jsonFile');
+const { readBytes, writeJsonAtomic } = require('./jsonFile');
 
 const isSettings = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -46,6 +46,7 @@ const FILES = {
 };
 const MAX_COPIES = 3;
 const TELL_DAYS = 7;
+const SAVE_MS = 1000; // an admin waits for this save, so it keeps trying longer than the background writes do
 const READ_TRIES = 5;
 const HELD = ['EBUSY', 'EPERM', 'EACCES'];
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -58,7 +59,7 @@ function look(entry) {
     // the other server or a virus scanner can hold the file for a moment; a file that stays held is tried once per read
     const tries = entry.told === 'unreadable' ? 1 : READ_TRIES;
     for (let attempt = 1; ; attempt++) {
-        try { bytes = fs.readFileSync(entry.file); break; } catch (error) {
+        try { bytes = readBytes(entry.file); break; } catch (error) {
             if (error.code === 'ENOENT') return { state: 'missing' };
             if (attempt >= tries || !HELD.includes(error.code)) return { state: 'unreadable', code: error.code || 'unknown error' };
             pause(10);
@@ -136,7 +137,10 @@ function save(entry, data) {
         throw new Error(`${entry.name} can be read again only now, so nothing was saved over it. Load the page again and check the settings, then save.`);
     }
     if (found.state === 'damaged') console.warn(`⚠️ The damaged ${entry.name} was copied to ${keepCopy(entry, found.bytes)} before the new settings were saved.`);
-    writeJsonAtomic(entry.file, data, { flush: true });
+    try { writeJsonAtomic(entry.file, data, { flush: true, patience: SAVE_MS }); } catch (error) {
+        // a page shows this, so it is a sentence and not the system's own line with the folder in it
+        throw new Error(`${entry.name} could not be written (${error.code || 'unknown error'}), so nothing was saved and the old settings are still there.`);
+    }
     entry.last = 'ok';
 }
 
