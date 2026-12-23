@@ -94,8 +94,9 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   default `qwen2.5:3b`, `OLLAMA_URL`) for a short summary, at most three likely causes and ONE next step from a fixed
   list (`ACTIONS`: nothing yet, look at what uses the CPU or memory, restart the kiosk server, check MySQL, free disk
   space, run an archive, check the mail account, check the tablet, read the server log). The model is told never to have
-  a program or a service closed, ended or stopped, and a sentence of its answer that still says so is left out
-  (`withoutClosing`), also when advice saved earlier is shown.
+  a program or a service closed, ended or stopped. It can still write that and nothing checks its words, so the page
+  puts one fixed sentence under them (`incidentAiNote` in `incidents.js`): they are the AI's own words, and nothing is to
+  be closed, stopped or restarted because of them. Advice saved earlier gets it too, the built in rules' advice never does.
 - Evidence only: the incident's numbers (the last 12 values of its line, not the whole list), its timeline, and up to
   three earlier resolved incidents of the same detector that no admin marked False alarm or Not useful, with their
   resolve notes (since 8 Dec 2026; before that only incidents marked Correct counted, and the Maintenance and
@@ -187,15 +188,19 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   stays a step done by hand at a quiet time.
 - `health/mysqlService.js`: which Windows service runs the kiosk's database, read only. A service is called the kiosk's
   only when its `mysqld.exe`, or the second `mysqld.exe` it started, is the one program that listens on the port and
-  host the kiosk connects to (`DB_PORT` and `DB_HOST`, read the way `core/db.js` reads them). Its name does not count.
-  The steps show the display name, because that is what the Services window lists, with the service name behind it. A
-  proven answer is looked up again after an hour and any other after 5 minutes. It stays when a later lookup proves
-  nothing, because with the database down nothing listens on the port; the System Health check also asks for the lookup
-  while the database answers, so it is normally proven before it is needed. Without proof the services found are named
-  as not confirmed and staff check with IT before they start or restart one. MySQL that runs without a service (an
-  install without administrator rights), no MySQL service at all and a database on another PC each have their own steps.
+  host the kiosk connects to (`DB_PORT` and `DB_HOST`, read the way `core/db.js` reads them), and the kiosk's own database
+  check was good right before that lookup and is good again right after it. Its name does not count. The System Health
+  check of the database is the only thing that starts a lookup. One started while the database does not answer proves
+  nothing, because another MySQL can have taken the port. A proven service stays until another one is proven, or until
+  the services were read and none has its name and program path any more. It is looked up again after an hour, or after 4
+  minutes while the database does not answer; without a proof it is 4 minutes too. The steps show the display name,
+  because that is what the Services window lists, with the service name behind it. Without proof the services found are
+  named as not confirmed and staff check with IT before they start or restart one. MySQL that runs without a service (an
+  install without administrator rights) is never proven: staff read that the services found are not confirmed, or
+  that no MySQL service was found. When `DB_HOST` is not an address or the name of this PC, the steps name that host and
+  no service.
   Before the first answer, or off Windows, the text gives the usual names: `RP Xperience Centre Kiosk database`
-  (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the two kiosk servers run the lookup, in
+  (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the admin server runs the lookup, in
   the background, so the help and the System Health check never wait for it.
 - `processes.js` (`GET /processes?by=cpu|memory`): the busiest programmes, one PowerShell read kept 15 s (ps on Linux);
   MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own PowerShell are
