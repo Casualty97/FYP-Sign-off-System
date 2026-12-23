@@ -45,10 +45,11 @@ function target(env = process.env, pc = os) {
     if (host === 'localhost') return here('127.0.0.1', '::1');
     if (isLocalDbHost(host) || /^127(\.\d{1,3}){3}$/.test(host)) return here(host);
     try {
-        // this PC's own network address or name is still this PC
-        if (Object.values(pc.networkInterfaces()).flat().some((i) => i.address.toLowerCase() === host)) return here(host);
+        // this PC's own network address or name is still this PC; a name can stand for any of its addresses
+        const own = Object.values(pc.networkInterfaces()).flat().map((i) => i.address.toLowerCase());
+        if (own.includes(host)) return here(host);
         const name = pc.hostname().toLowerCase();
-        return host === name || host.startsWith(`${name}.`) ? here() : { host, port, addresses: null };
+        return host === name || host.startsWith(`${name}.`) ? here(...own) : { host, port, addresses: null };
     } catch {
         return null;
     }
@@ -153,5 +154,5 @@ function hint(answer = current()) {
     }
 }
 
-module.exports = { current, refresh, lookup, target, parse, next, mysqldOf, scriptFor, hint, nameOf, namesOf, usual, elsewhere, isServer, _state: state };
+module.exports = { current, refresh, lookup, target, parse, next, mysqldOf, hint, nameOf, namesOf, usual, elsewhere, isServer, _state: state };
 // <Jun Kai end>

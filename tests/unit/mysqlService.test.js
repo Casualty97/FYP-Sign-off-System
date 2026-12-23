@@ -144,7 +144,7 @@ test('the kiosk\'s host and port are read the way the database connection reads 
     assert.deepEqual(at({ DB_HOST: '::1' }).addresses, ['0.0.0.0', '::', '::1']);
     assert.deepEqual(at({ DB_HOST: '127.0.0.2' }).addresses, ['0.0.0.0', '::', '127.0.0.2'], 'every 127 address is this PC');
     assert.deepEqual(at({ DB_HOST: '192.168.1.20' }).addresses, ['0.0.0.0', '::', '192.168.1.20'], 'this PC by its network address');
-    for (const host of ['kiosk-pc', 'Kiosk-PC.local', 'kiosk-pc.school.example']) assert.deepEqual(at({ DB_HOST: host }).addresses, ['0.0.0.0', '::'], host);
+    for (const host of ['kiosk-pc', 'Kiosk-PC.local', 'kiosk-pc.school.example']) assert.deepEqual(at({ DB_HOST: host }).addresses, ['0.0.0.0', '::', 'fe80::1', '192.168.1.20'], host);
     for (const host of ['192.168.1.9', 'db.school.example', 'kiosk-pc2', '127.0.0.1.example']) assert.deepEqual(at({ DB_HOST: host, DB_PORT: '3307' }), { host, port: 3307, addresses: null });
     for (const port of ['70000', '-1', '3306.5']) assert.equal(at({ DB_PORT: port }), null, port);
     // the health check calls this while the database answers, so it may never throw
