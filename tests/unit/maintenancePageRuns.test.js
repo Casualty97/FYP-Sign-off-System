@@ -1,0 +1,479 @@
+// Owner: Role 3, Jun Kai.
+// The scripts of the Maintenance page run together here, with a small stand in for the browser and a clock, timers and
+// requests that the test holds. So these tests see what the page and the button in the admin header really say when a
+// request hangs, answers late or ends while another page is open. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..', '..');
+// in the order of admin.html; the server hands out dependencies.js under the name maintenanceDependencies.js
+const SCRIPTS = ['uiKit', 'incidents', 'maintenanceDependencies', 'maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'maintenanceLanes', 'maintenanceLocal',
+    'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'maintenanceSubmissions']
+    .map((name) => (name === 'maintenanceDependencies' ? path.join(ROOT, 'backend', 'features', 'maintenance', 'dependencies.js') : path.join(ROOT, 'frontend', 'admin', 'js', name + '.js')))
+    .map((file) => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: path.basename(file) }));
+// showPage() of navigation.js
+const SHOW_PAGE = new vm.Script(/\nfunction showPage\([\s\S]*?\n\}/.exec(fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', 'navigation.js'), 'utf8').split('\r\n').join('\n'))[0], { filename: 'navigation.js' });
+const QUICK = { timeout: 20000 };
+const AT = Date.parse('2026-12-23T02:00:00.000Z');
+const OVERVIEW = '/maintenance/overview', LOCAL = '/maintenance/local', HEALTH = '/health?all=1', STATUS = '/maintenance/status', CHECK = '/check-now', LIST = '/aiops/incidents';
+
+// an element that keeps what is written to it; a selector always gives the same child
+class El {
+    constructor() {
+        this.kids = new Map(); this.dataset = {}; this.said = {}; this.style = { setProperty() {}, removeProperty() {} }; this.html = ''; this.text = ''; this.hidden = false; this.isConnected = true;
+        const names = new Set();
+        this.classList = { add: (...a) => a.forEach((x) => names.add(x)), remove: (...a) => a.forEach((x) => names.delete(x)), contains: (x) => names.has(x),
+            toggle: (x, on) => { const next = on === undefined ? !names.has(x) : !!on; if (next) names.add(x); else names.delete(x); return next; } };
+        for (const k of ['clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'scrollTop', 'scrollLeft', 'scrollWidth', 'scrollHeight']) this[k] = 0;
+    }
+    kid(name) { if (!this.kids.has(name)) this.kids.set(name, new El()); return this.kids.get(name); }
+    querySelector(name) { return this.kid(name); }
+    querySelectorAll() { return []; }
+    closest() { return null; }
+    contains() { return false; }
+    get firstChild() { return this.kid(':first'); }
+    get lastChild() { return this.kid(':last'); }
+    get firstElementChild() { return this.kid(':first'); }
+    get lastElementChild() { return this.kid(':last'); }
+    get parentElement() { return this.kid(':up'); }
+    get innerHTML() { return this.html; }
+    set innerHTML(v) { this.html = String(v); this.text = this.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(); }
+    get textContent() { return this.text; }
+    set textContent(v) { this.text = String(v); this.html = this.text; }
+    setAttribute(k, v) { this.said[k] = String(v); }
+    getAttribute(k) { return k in this.said ? this.said[k] : null; }
+    removeAttribute(k) { delete this.said[k]; }
+    addEventListener() {}
+    appendChild(x) { return x; }
+    append() {}
+    remove() {}
+    focus() {}
+    getBoundingClientRect() { return { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }; }
+    animate() { return { cancel() {}, finished: Promise.resolve() }; }
+    getContext() { return null; }
+}
+
+function browser() {
+    const p = { mono: 1000, t: AT, timers: new Map(), next: 0, asked: [], ids: new Map(), notes: [] };
+    class Clock extends Date { constructor(...a) { if (a.length) super(...a); else super(p.t); } static now() { return p.t; } }
+    p.id = (name) => { if (!p.ids.has(name)) p.ids.set(name, new El()); return p.ids.get(name); };
+    const document = Object.assign(new El(), { getElementById: p.id, createElement: () => new El(), createElementNS: () => new El(), body: new El(), documentElement: new El(), visibilityState: 'visible', activeElement: null });
+    const store = { loggedUser: 'staff', userRole: 'system_admin' };
+    const timer = (every) => (run, ms = 0) => { p.next += 1; p.timers.set(p.next, { run, at: p.mono + ms, ms, every }); return p.next; };
+    const ctx = vm.createContext({
+        console, Date: Clock, performance: { now: () => p.mono, getEntriesByType: () => [] }, document, URL, URLSearchParams, AbortController, Intl,
+        sessionStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } },
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        location: { hash: '', pathname: '/admin' }, history: { replaceState() {}, pushState() {} }, navigator: { userAgent: 'x' },
+        setTimeout: timer(false), setInterval: timer(true), clearTimeout: (x) => p.timers.delete(x), clearInterval: (x) => p.timers.delete(x), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+        matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ position: 'static', getPropertyValue: () => '' }), addEventListener() {}, removeEventListener() {}, innerHeight: 900, innerWidth: 1400,
+        escapeHtml: (s) => String(s), showNotification: (text) => p.notes.push(text),
+        ADMIN_ONLY_PAGES: [], event: undefined, stopAssetPolling() {}, rememberAdminPage() {},
+        fetch: (url, options) => {
+            const ask = { url, options: options || {}, from: p.mono, done: false };
+            p.asked.push(ask);
+            return new Promise((resolve, reject) => {
+                ask.answer = async (body, status = 200) => { ask.done = true; resolve({ ok: status < 400, status, json: async () => body }); await p.flush(); };
+                ask.fail = async () => { ask.done = true; reject(new TypeError('Failed to fetch')); await p.flush(); };
+                if (ask.options.signal) ask.options.signal.addEventListener('abort', () => { ask.stopped = true; if (!p.late) { ask.done = true; reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); } });
+            });
+        }
+    });
+    ctx.window = ctx;
+    p.flush = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve)); };
+    for (const script of SCRIPTS) script.runInContext(ctx);
+    p.run = (code) => vm.runInContext(code, ctx);
+    p.asks = (part) => p.asked.filter((ask) => ask.url.includes(part));
+    p.last = (part) => p.asks(part).slice(-1)[0];
+    // the real way into the page, which marks it as open and then loads it
+    SHOW_PAGE.runInContext(ctx);
+    p.open = async () => { p.run("showPage('maintenance')"); await p.flush(); };
+    p.leave = () => p.id('maintenance-page').classList.remove('active');
+    // both clocks move on, and every timer that is due by then runs, in the order they are due
+    p.pass = async (ms) => {
+        const end = p.mono + ms;
+        for (;;) {
+            const due = [...p.timers.entries()].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+            if (!due) break;
+            const [key, x] = due, step = Math.max(0, x.at - p.mono);
+            p.t += step;
+            p.mono += step;
+            if (x.every) x.at += x.ms; else p.timers.delete(key);
+            x.run();
+            await p.flush();
+            if (p.server) await p.server();
+        }
+        p.t += end - p.mono;
+        p.mono = end;
+        await p.flush();
+    };
+    // answers each new request by the table, as [part of the address, what it answers]; a part that is left out hangs
+    p.answers = (table) => {
+        p.server = async () => {
+            for (const ask of p.asked) {
+                if (ask.done || ask.seen) continue;
+                ask.seen = true;
+                const row = table.find(([part]) => ask.url.includes(part));
+                if (row) await ask.answer(row[1]());
+            }
+        };
+        return p.server();
+    };
+    p.button = () => [p.id('mt-status').dataset.s, p.id('mt-status-word').textContent];
+    p.head = () => p.id('mt-verdict').textContent;
+    p.panel = () => (p.id('mt-local').hidden ? null : p.id('mt-local').textContent);
+    p.map = (id) => p.run(`[mt.el.node.${id}.dataset.s, mt.el.line.${id}.textContent].join(': ')`);
+    p.lane = () => [p.run('mtl.el.cap.textContent'), p.run("mtl.el.health.getAttribute('aria-label')")];
+    return p;
+}
+
+const iso = (ms) => new Date(ms).toISOString();
+const steps = (down) => ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, label: key, state: key === down ? 'down' : 'ok', ms: 5, summary: '' }));
+const status = (at, down) => ({ state: down ? 'down' : 'ok', note: null, checking: false, everySeconds: 300, alarms: 'on', faults: [], lastRun: { at: iso(at), state: down ? 'down' : 'ok', trigger: 'timer', steps: steps(down), ms: 40 } });
+const whole = (at, down) => ({ ...status(at, down), steps: steps(down), week: { from: iso(at - 7 * 86400000), passed: 950, checks: 960 }, line: { from: '2026-12-16T03:00:00.000Z', blockMs: 10800000, blocks: 'o'.repeat(56), since: '2026-12-16T03:00:00.000Z' },
+    disk: null, outlook: null, kioskDown: null, kioskQuiet: null, kioskServer: { answers: true, open: true, checkedAt: iso(at), stale: false } });
+const healthy = (at) => ({ success: true, health: { checkedAt: iso(at), checks: ['database', 'kiosk', 'ollama', 'email', 'tablets', 'disk', 'server'].map((key) => ({ key, status: 'ok', summary: 'fine' })) } });
+const local = (at, answers) => ({ success: true, local: { at: iso(at), database: { answers, reason: answers ? null : 'no-answer-in-time', kind: answers ? null : 'unreachable', ms: 4, checkedAt: iso(at), waitMs: 1500, reuseMs: 3000, lastAnsweredAt: iso(at), lastAnsweredFrom: 'ping' },
+    live: { everyMs: 30000, windowMs: 1800000, servers: [{ key: 'admin', name: 'the admin server', state: 'read', ageMs: 12000, cpu: 12, memoryMb: 180, loopMaxMs: 45, poolWaits: 0 }], path: { state: 'ok', checking: false, checkedAt: iso(at) }, kiosk: { answers: true, open: true, checkedAt: iso(at), stale: false } },
+    unavailable: [], preserved: null } });
+const FINE = 'Everything a visitor needs is working.';
+
+// the page is open and its first overview and health answers are good
+async function goodPage() {
+    const p = browser();
+    await p.open();
+    await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t - 120000) });
+    await p.last(HEALTH).answer(healthy(p.t));
+    await p.last('/aiops/status').answer({ success: true, status: {} });
+    await p.last(LIST).answer({ success: true, incidents: [] });
+    assert.deepEqual([p.head(), p.button()[0]], [FINE, 'ok']);
+    return p;
+}
+// another page is open, and the newest status there says that a step fails: the button in the header is red
+async function leaveAndFail(p) {
+    p.leave();
+    const asked = p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer({ success: true, status: status(p.t, 'db') });
+    await asked;
+    assert.equal(p.button()[0], 'fault');
+    return p.button();
+}
+
+test('a request that ends while another page is open never changes the button in the header', QUICK, async () => {
+    const good = (p) => ({ success: true, overview: whole(p.t - 300000) });
+    // what is asked right before the page is left, and how that request ends
+    const cases = {
+        'the health request runs out of time': ["mtLoad('health')", (p) => p.pass(25000)],
+        'the health request answers late': ["mtLoad('health')", async (p) => { await p.pass(18000); await p.last(HEALTH).answer(healthy(p.t)); }],
+        'the health request fails late': ["mtLoad('health')", async (p) => { await p.pass(18000); await p.last(HEALTH).answer({ error: 'x' }, 500); }],
+        'the overview request runs out of time': ["mtLoad('overview')", (p) => p.pass(9000)],
+        'the overview request answers late': ["mtLoad('overview')", async (p) => { await p.pass(3000); await p.last(OVERVIEW).answer(good(p)); }],
+        'Check now answers late': ['mtCheckNow()', async (p) => { await p.pass(3000); await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t - 60000) }); }],
+        'the short check answers late': ['mt.overviewSince = mtNow() - 5000; mtLocalSync()', async (p) => { await p.pass(3000); await p.last(LOCAL).answer(local(p.t, true)); }],
+        'the list of incidents answers late': ['loadIncidents(true)', async (p) => { await p.pass(3000); await p.last('/aiops/status').answer({ success: true, status: {} }); await p.last(LIST).answer({ success: true, incidents: [] }); }]
+    };
+    const changed = [];
+    for (const [name, [ask, end]] of Object.entries(cases)) {
+        const p = await goodPage(), before = p.asked.length;
+        p.run(ask);
+        await p.flush();
+        assert.ok(p.asked.length > before, name + ': the request is out');
+        const red = await leaveAndFail(p);
+        await end(p);
+        if (p.button().join() !== red.join()) changed.push(name + ': ' + p.button().join(', '));
+        // the page paints again as soon as it is opened
+        p.id('mt-verdict').textContent = '';
+        await p.open();
+        assert.notEqual(p.head(), '', name);
+    }
+    assert.deepEqual(changed, []);
+});
+
+test('a click on a button that is not green never opens an old green page first', QUICK, async () => {
+    const p = await goodPage();
+    const red = await leaveAndFail(p);
+    await p.open();
+    assert.deepEqual([p.head(), p.button()], ['The database does not answer.', red], 'before the overview has answered');
+    await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
+    assert.equal(p.head(), FINE);
+    // the same when the status could not be read at all, or in time
+    for (const end of [() => p.last(STATUS).fail(), () => p.last(STATUS).answer({ error: 'x' }, 500), () => p.pass(8000)]) {
+        p.leave();
+        p.run('refreshMaintenanceDot(true)');
+        await p.flush();
+        await end();
+        const said = p.button();
+        assert.notEqual(said[0], 'ok');
+        await p.open();
+        assert.notEqual(p.head(), FINE, String(end));
+        assert.deepEqual(p.button(), said, String(end));
+        await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
+        assert.equal(p.head(), FINE);
+    }
+});
+
+test('after an overview that failed, a good status opens the page with that status and not with the old error', QUICK, async () => {
+    const p = await goodPage();
+    p.run("mtLoad('overview')");
+    await p.last(OVERVIEW).answer({ error: 'x' }, 500);
+    assert.notEqual(p.head(), FINE);
+    p.leave();
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer({ success: true, status: status(p.t) });
+    assert.equal(p.button()[0], 'ok');
+    await p.open();
+    assert.deepEqual([p.head(), p.button()[0]], [FINE, 'ok']);
+});
+
+test('a status that was asked before the newest overview changes nothing', QUICK, async () => {
+    for (const end of [(p) => p.last(STATUS).answer({ success: true, status: status(p.t - 60000) }), (p) => p.last(STATUS).fail()]) {
+        const p = await goodPage();
+        p.leave();
+        p.run('refreshMaintenanceDot(true)');
+        await p.pass(1000);
+        await p.open();
+        await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t, 'db') });
+        const said = [p.head(), p.button().join()];
+        assert.deepEqual([said[0], p.button()[0]], ['The database does not answer.', 'fault']);
+        // also when the page was left again before the old answer came
+        p.leave();
+        await end(p);
+        assert.equal(p.button().join(), said[1], String(end));
+        await p.open();
+        assert.deepEqual([p.head(), p.button().join()], said, String(end));
+    }
+});
+
+test('a fault that Check now finds after the page was left reaches the header at once', QUICK, async () => {
+    const p = await goodPage();
+    p.run('mtCheckNow()');
+    await p.flush();
+    p.leave();
+    const before = p.asks(STATUS).length;
+    await p.pass(3000);
+    await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
+    assert.equal(p.asks(STATUS).length, before + 1);
+    await p.last(STATUS).answer({ success: true, status: status(p.t, 'db') });
+    assert.equal(p.button()[0], 'fault');
+    // on the open page the page itself shows it, and nothing more is asked
+    await p.open();
+    await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t, 'db') });
+    const open = p.asks(STATUS).length;
+    p.run('mtCheckNow()');
+    await p.flush();
+    await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
+    assert.equal(p.asks(STATUS).length, open);
+});
+
+test('a status that was asked before the page was opened never replaces what Check now found there', QUICK, async () => {
+    for (const end of [(p) => p.last(STATUS).answer({ success: true, status: status(p.t - 60000) }), (p) => p.last(STATUS).fail()]) {
+        const p = await goodPage();
+        p.leave();
+        p.run('refreshMaintenanceDot(true)');
+        await p.flush();
+        await p.open();
+        p.run('mtCheckNow()');
+        await p.pass(2000);
+        await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
+        const said = [p.head(), p.button().join()];
+        assert.deepEqual([said[0], p.button()[0]], ['The database does not answer.', 'fault']);
+        await end(p);
+        p.run('mtPaint()');
+        assert.deepEqual([p.head(), p.button().join()], said, String(end));
+    }
+});
+
+test('a hardware reading that comes while another page is open is painted when the page is opened', QUICK, async () => {
+    const p = await goodPage(), cpu = () => p.run('mt.el.hw.cpu.b.dataset.v');
+    await p.last('/hardware/live').answer({ success: true, live: { cpu: 12 } });
+    assert.equal(cpu(), '12%');
+    p.run("mtLoad('live')");
+    p.leave();
+    await p.last('/hardware/live').answer({ success: true, live: { cpu: 55 } });
+    assert.equal(cpu(), '12%');
+    await p.open();
+    assert.equal(cpu(), '55%');
+});
+
+test('a health request that hangs or fails takes the green off its boxes at once', QUICK, async () => {
+    for (const end of ['hangs', 'fails']) {
+        const p = await goodPage();
+        const before = p.map('ai');
+        assert.match(before, /^ok: /);
+        p.run("mtLoad('health')");
+        if (end === 'fails') await p.last(HEALTH).answer({ error: 'x' }, 500);
+        // only the health request runs, so nothing else paints the page
+        else { p.timers.forEach((x, key) => { if (x.every) p.timers.delete(key); }); await p.pass(20000); }
+        assert.doesNotMatch(p.map('ai'), /^ok: /, end);
+        assert.match(p.map('ai'), /Not checked/, end);
+    }
+});
+
+test('the result of Check now is not replaced by an older overview request', QUICK, async () => {
+    for (const end of ['answers', 'runs out of time']) {
+        const p = await goodPage();
+        p.late = end === 'answers';
+        p.run("mtLoad('overview')");
+        const old = p.last(OVERVIEW);
+        p.run('mtCheckNow()');
+        await p.pass(3000);
+        assert.equal(p.last(CHECK).options.method, 'POST');
+        await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
+        const found = p.head();
+        assert.equal(found, 'The database does not answer.');
+        // the overview is asked again at once, also while the older request is still out
+        assert.equal(p.asks(OVERVIEW).length, 3, end);
+        assert.notEqual(p.last(OVERVIEW), old);
+        if (end === 'answers') await old.answer({ success: true, overview: whole(p.t - 300000) });
+        // the older request reaches its time limit 5 s after Check now
+        else await p.pass(5100);
+        assert.deepEqual([p.head(), p.button()[0]], [found, 'fault'], end);
+        assert.equal(old.stopped, end === 'answers' ? undefined : true, 'it does not stay open');
+        // the newer request is the one that counts
+        assert.equal(p.run('mt.busy.overview'), true);
+        await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
+        assert.equal(p.head(), FINE);
+    }
+});
+
+test('Check now ends after its time limit, and an answer that comes later is not shown', QUICK, async () => {
+    const p = await goodPage();
+    p.late = true;
+    p.run('mtCheckNow()');
+    await p.flush();
+    const check = p.last(CHECK);
+    assert.equal(p.id('mt-check').textContent, 'Checking');
+    // newer overviews find a fault while the check is still out
+    await p.answers([[OVERVIEW, () => ({ success: true, overview: whole(p.t, 'db') })]]);
+    await p.pass(44900);
+    assert.equal(p.id('mt-check').textContent, 'Checking');
+    await p.pass(100);
+    assert.deepEqual([p.id('mt-check').textContent, p.id('mt-check').disabled, p.head()], ['Check now', false, 'The database does not answer.']);
+    assert.deepEqual(p.notes, ['Check now gave no answer in 45 seconds. If the check still ends, the Maintenance page shows its result by itself.']);
+    await check.answer({ success: true, run: {}, status: status(p.t - 44000) });
+    assert.equal(p.head(), 'The database does not answer.');
+});
+
+test('the time limit of Check now is longer than the longest path check', () => {
+    const runner = require('../../backend/features/maintenance/runner');
+    const { GUARD_MS } = require('../../backend/features/maintenance/saveCheck');
+    const longest = runner.STEPS.reduce((sum, step) => sum + (step.guardMs || runner.STEP_GUARD_MS), 0);
+    assert.equal(longest, 4 * 6000 + GUARD_MS, 'the comment at mtCheckNow gives these numbers');
+    const limit = Number(/mtAsk\('\/api\/admin\/maintenance\/check-now', (\d+)/.exec(fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', 'maintenance.js'), 'utf8'))[1]);
+    assert.ok(limit >= longest + 5000, limit + ' ms');
+});
+
+test('a short check that never answers is given up, and the page really keeps trying', QUICK, async () => {
+    const p = await goodPage();
+    // the overview cannot be read, so the page asks the short check, which hangs
+    await p.answers([[OVERVIEW, () => ({ success: true, overview: { ...whole(p.t), week: null, line: null } })]]);
+    await p.pass(60000);
+    const asks = p.asks(LOCAL);
+    assert.ok(asks.length >= 5, asks.length + ' questions in a minute');
+    asks.slice(1).forEach((ask, i) => {
+        const gap = ask.from - asks[i].from;
+        assert.ok(gap >= 9000 && gap <= 10000, 'the usual wait of 9 s, then the next 5 s round: ' + gap);
+        assert.equal(asks[i].stopped, true, 'one question at a time');
+    });
+});
+
+test('the age of the short check counts from the question, so a slow answer never reads newer than it is', QUICK, async () => {
+    const p = await goodPage();
+    await p.answers([]);
+    // the panel says that the database answers again, after one good answer
+    p.run("mt.localMode = 'back'; mt.localVotes = [{ at: 1, seen: mtNow(), ok: true }]; mtLocalSync()");
+    const ask = p.last(LOCAL), made = p.t;
+    await p.pass(6000);
+    await ask.answer(local(made, true));
+    await p.pass(4500);
+    assert.match(p.panel(), /Read 10 s ago from the admin server's own files and checks/);
+});
+
+test('the panel says that it could not be updated only when a question got no answer', QUICK, async () => {
+    const p = await goodPage();
+    await p.answers([[OVERVIEW, () => ({ success: true, overview: { ...whole(p.t), week: null, line: null } })]]);
+    // a real 5 s round comes a little early or late, so the next question goes out 30 to 35 s after the last one
+    let n = 0;
+    p.timers.forEach((x) => { if (x.every) Object.defineProperty(x, 'ms', { get: () => 5000 + [0.4, -0.3, 0.2, -0.3][n++ % 4] }); });
+    const said = [];
+    const walk = async (ms, answering) => {
+        for (let t = 0; t < ms; t += 100) {
+            await p.pass(100);
+            const ask = p.last(LOCAL);
+            if (ask && /could not be updated/.test(p.panel() || '')) said.push(p.mono - ask.from);
+            if (answering && ask && !ask.done && p.mono - ask.from >= 1500) await ask.answer(local(p.t, true));
+        }
+    };
+    await walk(180000, true);
+    assert.ok(p.asks(LOCAL).length >= 5, p.asks(LOCAL).length + ' questions');
+    assert.deepEqual(said, [], 'every question was answered in 1.5 s');
+    // now a question gets no answer
+    await walk(60000, false);
+    assert.match(p.panel(), /This panel could not be updated for (1 min|\d+ s)\. The page keeps trying\./);
+    // a PC that was asleep: the answer on the page is old, and it says so at once
+    await walk(40000, true);
+    assert.doesNotMatch(p.panel(), /could not be updated/);
+    p.mono += 7200000;
+    p.run('mtLocalPaint()');
+    assert.match(p.panel(), /could not be updated for 2 h/);
+});
+
+test('after the database is back an overview that keeps running out of time reads as parts not read, and the evidence stays', QUICK, async () => {
+    const p = await goodPage();
+    let answers = false;
+    // the database hangs and then works again, but the overview never answers in this whole time
+    await p.answers([[LOCAL, () => local(p.t, answers)]]);
+    await p.pass(40000);
+    assert.equal(p.run('mt.localMode'), 'down');
+    answers = true;
+    await p.pass(120000);
+    assert.equal(p.run('mt.localMode'), 'partial');
+    assert.equal(p.head(), 'The database answers, but parts of this page could not be read.');
+    assert.match(p.panel(), /could not read the Maintenance overview\./);
+    assert.match(p.panel(), /What the servers showed Read (just now|\d+ s ago) from the admin server's own files and checks, not from the database\. the admin server: /);
+    assert.doesNotMatch(p.panel(), /is reading|has read the Maintenance overview again/);
+    // a whole overview ends it
+    await p.answers([[LOCAL, () => local(p.t, true)], [OVERVIEW, () => ({ success: true, overview: whole(p.t) })]]);
+    await p.pass(20000);
+    assert.deepEqual([p.run('mt.localMode'), p.panel(), p.head()], [null, null, FINE]);
+});
+
+test('while the overview could not be read the timeline says when its Health checks lane was read', QUICK, async () => {
+    const p = await goodPage();
+    const now = p.lane();
+    assert.deepEqual(now, ['Past 7 days, recorded', 'Health checks of the past 7 days in 3 hour blocks: no failed check']);
+    const clock = p.run("miAt(new Date().toISOString())");
+    await p.pass(10000);
+    assert.deepEqual(p.lane(), now, 'an overview request that is still out changes nothing');
+    await p.pass(8000);
+    assert.deepEqual(p.lane(), ['Health checks read ' + clock, now[1] + ', read ' + clock]);
+    // Check now brings no new lane, so the words stay
+    p.run('mtCheckNow()');
+    await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t) });
+    assert.equal(p.head(), FINE);
+    assert.equal(p.lane()[0], 'Health checks read ' + clock);
+    // days later the words name the day
+    const late = p.run('miAt(new Date(Date.now() - 18000).toISOString())');
+    assert.equal(late, clock);
+    p.t += 3 * 86400000;
+    await p.pass(60000);
+    assert.match(p.lane()[0], /^Health checks read on /);
+    // the overview is read again: the lane is current
+    await p.answers([[OVERVIEW, () => ({ success: true, overview: whole(p.t) })]]);
+    await p.pass(10000);
+    assert.doesNotMatch(p.lane().join(' '), /read (at|on) /);
+});
+
+test('a lane that was never read says that it could not be read, not that it is loading', QUICK, async () => {
+    const p = browser();
+    await p.open();
+    assert.match(p.lane()[1], /: Loading$/);
+    await p.pass(8000);
+    assert.match(p.lane()[1], /: Could not be read just now$/);
+    assert.doesNotMatch(p.lane()[0], /read (at|on)/);
+});
+// <Jun Kai end>

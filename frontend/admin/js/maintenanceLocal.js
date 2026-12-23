@@ -7,10 +7,11 @@ const maintenanceLocal = (() => {
     // the page asks the route only while a sign of a database fault is on the page: this often while the database is not
     // answering or was not asked yet, and this often once it answers again and the sign is still there
     const ASK_EVERY_MS = 9000, ASK_CALM_MS = 30000;
-    // the database reads of the overview have no time limit, so a request that waits this long is a sign by itself
+    // the server waits at most 1.5 s for the overview's database reads, so a request that still waits this long is a sign by itself
     const SLOW_OVERVIEW_MS = 4000;
-    // an answer older than this says so in the panel
-    const OLD_AFTER_MS = 30000;
+    // An answer older than this says so in the panel. After an answer that the database answers, the next question goes out
+    // 30 to 35 s later (the calm wait and the page's 5 s round), so only an answer older than 40 s was really missed
+    const OLD_AFTER_MS = 30000, OLD_CALM_MS = 40000;
     // the answers that decide whether the panel shows: the last 4, from the past 5 minutes of this page's clock
     const VOTES_KEPT = 4, VOTES_FOR_MS = 5 * 60000;
     // the waits of the asking in one place, so the unit tests can make them short. again: the wait before a question that
@@ -28,7 +29,7 @@ const maintenanceLocal = (() => {
     const AHEAD_MS = 60 * 1000;
     // the database pools of the admin server, in the words of the page
     const POOL_WORDS = { main: 'main', maintenance: 'maintenance', outlook: 'disk forecast', 'twin-feed': 'live twin',
-        'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check' };
+        'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check', 'maintenance-overview': 'overview reads' };
     const MAY_CHANGE = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
     // The words of each state of the panel. 'unreachable' and 'error' are the two kinds of a database that does not work:
     // no answer came, or it answered with a MySQL error
@@ -81,10 +82,11 @@ const maintenanceLocal = (() => {
     // an overview request that failed with no answer or a server error. An answer under 500 (a limit, a missing page) says
     // nothing about the database
     const overviewBroke = (x) => x.overviewFailed === true && (num(x.failStatus) === null || x.failStatus >= 500);
+    const OVERVIEW = 'the Maintenance overview';
     // the parts of the page that the database should have filled and did not
     function unread(s) {
         const x = s || {}, list = [];
-        if (overviewBroke(x)) list.push('the Maintenance overview');
+        if (overviewBroke(x)) list.push(OVERVIEW);
         else if (x.overviewFailed !== true && isObj(x.overview)) {
             if (gone(x.overview.week)) list.push('the 7 day record');
             if (gone(x.overview.line)) list.push('the timeline of the past 7 days');
@@ -100,9 +102,10 @@ const maintenanceLocal = (() => {
         const reuse = isObj(local) && isObj(local.database) ? num(local.database.reuseMs) : null;
         return reuse === null ? 3000 : Math.min(60000, Math.max(1000, reuse));
     };
+    const answered = (local) => isObj(local) && isObj(local.database) && local.database.answers === true;
     // quick: a question asked at once because two answers disagree. It still waits the route's reuse time, or the route
     // would only hand back the same answer
-    const due = (local, sinceAskMs, quick) => !(sinceAskMs < (quick ? againMs(local) : isObj(local) && isObj(local.database) && local.database.answers === true ? waits.calm : waits.every));
+    const due = (local, sinceAskMs, quick) => !(sinceAskMs < (quick ? againMs(local) : answered(local) ? waits.calm : waits.every));
 
     // whether the page has a sign of a database fault, so the route is worth asking. s: { local, mode, incidentsStatus,
     // overview, overviewFailed, failStatus, overviewWaitMs }
@@ -113,7 +116,7 @@ const maintenanceLocal = (() => {
         if (overviewBroke(x) || x.overviewWaitMs > SLOW_OVERVIEW_MS) return true;
         const o = x.overview;
         if (!isObj(o)) return false;
-        // the overview sends null for a part only when its database read failed, and one failed read is enough
+        // the overview sends null for a part when its database read failed or took longer than 1.5 s, and one is enough
         if (o.week === null || o.line === null) return true;
         const steps = isObj(o.lastRun) && Array.isArray(o.lastRun.steps) ? o.lastRun.steps : [];
         return steps.some((step) => isObj(step) && step.key === 'db' && step.state === 'down');
@@ -149,7 +152,9 @@ const maintenanceLocal = (() => {
             return tail >= 2 || !list.some((v) => v.ok) ? 'down' : 'mixed';
         }
         if (failed && run < 2) return was || parts.length ? 'mixed' : null;
-        if (!was || was === 'partial') return parts.length ? 'partial' : null;
+        if (!was) return parts.length ? 'partial' : null;
+        // an overview that could not be read (a limit of requests, no answer in time) or was not read yet ends nothing
+        if (was === 'partial') return parts.length || !clean(x) ? 'partial' : null;
         if (run < 2) return 'back';
         // parts that could not be read before the database answered again are read once more before they count
         const from = num(x.overviewFrom), fresh = from !== null && from >= list[list.length - run + 1].seen;
@@ -355,18 +360,16 @@ const maintenanceLocal = (() => {
 
     // The panel as plain text; null while there is no panel. opts.mode: the state from judge (left out: the one answer
     // decides); opts.unread: the parts of the page that could not be read (see unread); opts.passedMs: how long ago the
-    // answer reached the page, on the page's steady clock; opts.when: a time in ms as the page's clock words. Every age is
+    // page asked for the answer, on the page's steady clock; opts.when: a time in ms as the page's clock words. Every age is
     // the server's own age plus passedMs, so a browser clock that is off or moved changes nothing
     function view(local, opts) {
         const o = opts || {}, mode = modeOf(local, o.mode), w = wordsOf(mode, local);
         if (!w) return null;
         const passed = num(o.passedMs) !== null && o.passedMs > 0 ? o.passedMs : 0;
-        const old = passed > OLD_AFTER_MS ? 'This panel could not be updated for ' + span(passed) + '. The page keeps trying.' : '';
-        if (mode === 'partial') {
-            const list = (Array.isArray(o.unread) ? o.unread : []).map(word).filter(Boolean);
-            return { title: w.title, lead: ['The database answered a short check, but the page could not read ' + (list.length ? and(list) : 'some of its parts') + '.'], old, parts: [], changes: [] };
-        }
-        if (mode === 'back') return { title: w.title, lead: ['The database answers again. This panel stays until the database has answered 2 checks in a row and the page has read the Maintenance overview again.'], old, parts: [], changes: [] };
+        const old = passed > (answered(local) ? OLD_CALM_MS : OLD_AFTER_MS) ? 'This panel could not be updated for ' + span(passed) + '. The page keeps trying.' : '';
+        const list = (Array.isArray(o.unread) ? o.unread : []).map(word).filter(Boolean);
+        const notRead = ['The database answered a short check, but the page could not read ' + (list.length ? and(list) : 'some of its parts') + '.'];
+        if (mode === 'partial' && !list.includes(OVERVIEW)) return { title: w.title, lead: notRead, old, parts: [], changes: [] };
         const db = isObj(local) && isObj(local.database) ? local.database : {}, live = isObj(local) && isObj(local.live) ? local.live : {};
         const when = typeof o.when === 'function' ? o.when : (ms) => 'on ' + new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
         const at = isObj(local) ? toMs(local.at) : null;
@@ -379,6 +382,14 @@ const maintenanceLocal = (() => {
         const names = (isObj(local) && Array.isArray(local.unavailable) ? local.unavailable : []).map((item) => (isObj(item) ? word(item.name) : '')).filter(Boolean);
         // once the panel could not be updated for a while, no line about now is taken as now
         const mark = (line) => (old && !line.includes('may not be how it is now') ? line + ' This may not be how it is now.' : line);
+        const now = (servers.length ? servers.map((s) => serverLine(s, live, passed)) : ['The server readings could not be read.'])
+            .concat([pathLine(live.path, since), kioskLine(live.kiosk, since)]).map(mark);
+        // until the overview is read again, what the admin server read without the database stays, with its age
+        if (mode === 'back' || mode === 'partial') {
+            const read = isObj(local) ? ['Read ' + ago(passed) + ' from the admin server\'s own files and checks, not from the database.'] : [];
+            return { title: w.title, lead: mode === 'partial' ? notRead : ['The database answers again. This panel stays until the database has answered 2 checks in a row and the page has read the Maintenance overview again.'], old,
+                parts: [{ key: 'now', head: 'What the servers showed', lines: read.concat(now) }, savedPart(isObj(local) ? local.preserved : undefined, when, at)], changes: [] };
+        }
         const changes = CHANGES.slice();
         if (w.first) changes[0] = w.first;
         return {
@@ -386,8 +397,7 @@ const maintenanceLocal = (() => {
             lead: (mode === 'mixed' ? ['The database comes and goes: some of its last checks answered and some did not.'] : []).concat([last], db.answers === false ? [seen] : []),
             old,
             parts: [
-                { key: 'now', head: 'What the servers show now', lines: (servers.length ? servers.map((s) => serverLine(s, live, passed)) : ['The server readings could not be read.'])
-                    .concat([pathLine(live.path, since), kioskLine(live.kiosk, since)]).map(mark) },
+                { key: 'now', head: 'What the servers show now', lines: now },
                 savedPart(isObj(local) ? local.preserved : undefined, when, at),
                 { key: 'unread', head: w.unread, list: names.length ? names : [w.none] }
             ],
