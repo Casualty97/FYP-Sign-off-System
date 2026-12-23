@@ -183,7 +183,8 @@ function started(t, more = {}) {
     database = s.my;
     s.my.now = () => Date.now();
     straight.length = 0;
-    pendingAudit.start({ everyMs: 15, ...s.options });
+    const pool = s.my.pool(); // of this test's own database, also for a run that is still going when the test is over
+    pendingAudit.start({ everyMs: 15, pool: () => pool, ...s.options });
     t.after(() => pendingAudit.stop());
     return s;
 }
@@ -481,11 +482,10 @@ test('any text reaches the database as it was typed', async (t) => {
 
 test('a file that is no entry is set aside and never sent, an unfinished one gets its name when it is complete', async (t) => {
     const s = setup(t);
-    const bad = [
-        '', '{"id":', 'null', '[]', '"text"', fileOf(99), fileOf(7, T + 1), fileOf(8, T, { action: null }), fileOf(9, T, { username: { 'admin_username': 1 } }),
-        fileOf(10, T, { targetId: '5' }), fileOf(11, T, { targetId: 1.5 }), fileOf(12, T, { userAgent: ['x'] }), fileOf(13, T, { ip: undefined })
-    ];
-    bad.forEach((text, i) => s.put(nameOf(i + 2), text));
+    // one thing is wrong in each of them: what the file name says, or the kind of one value
+    const values = [{ id: id(99) }, { at: T + 1 }, { action: null }, { username: { admin_username: 1 } }, { targetType: 7 }, { targetId: '5' }, { targetId: 1.5 }, { userAgent: ['x'] }, { ip: undefined }];
+    const bad = ['', '{"id":', 'null', '[]', '"text"', ...values];
+    bad.forEach((text, i) => s.put(nameOf(i + 2), typeof text === 'string' ? text : fileOf(i + 2, T, text)));
     s.put(`${nameOf(40, T - 2 * MINUTE)}.4711.tmp`, fileOf(40, T - 2 * MINUTE)); // the server stopped before the rename
     s.put(`${nameOf(41, T - 2 * MINUTE)}.4711.tmp`, '{"id":'); // the PC stopped while it was written
     s.put(`${nameOf(42)}.4711.tmp`, '{"id":'); // it is being written right now
@@ -727,11 +727,11 @@ test('both servers start it, with a pool of one connection that never queues, an
     const source = (file) => fs.readFileSync(path.join(__dirname, '..', '..', 'backend', file), 'utf8');
     for (const file of ['server.js', 'kioskServer.js']) assert.equal((source(file).match(/^ *require\('\.\/core\/pendingAudit'\)\.start\(\);/gm) || []).length, 1, file);
     assert.match(source('features/admin/routes.js'), /router\.put\('\/ai-settings', auth\.requireAuth, auth\.requireAdmin, saveRoute\(\{ aiSettings, logAudit: require\('\.\.\/\.\.\/core\/audit'\)\.logAudit \}\)\);/);
-    const s = started(t);
-    pools.length = 0;
-    logAudit(ENTRY.action, ENTRY.username, null, null, signedIn());
-    await until(() => s.my.rows.length === 1);
-    assert.deepEqual(pools[0], ['pending-audit', 1, { connectTimeout: 2000, waitForConnections: false }]);
+    const s = setup(t);
+    database = s.my;
+    s.put(nameOf(1), fileOf(1));
+    await createPendingAudit(s.options).run();
+    assert.deepEqual([s.my.rows.length, pools], [1, [['pending-audit', 1, { connectTimeout: 2000, waitForConnections: false }]]]);
 });
 
 test('nothing of an entry is printed except its action', () => {
