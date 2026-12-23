@@ -299,11 +299,12 @@ const mayAsk = (check) => !check || RETRY.includes(check.reason) || stillRuns(ch
 // from timeAsked(), checks holds the outcomes of that press, and the others are from readingOf(), compare(),
 // archiveThen() and waitsSince(), null when there is none.
 // Gives { steps, checks, readings, asked, others, unread }: checks by key, others counts the steps of other openings by
-// their start, and unread counts the steps of this one that newer rules saved or that are damaged.
+// their start, and unread counts the steps of this one that newer rules saved or that are damaged. null when the events
+// could not be read, because then nothing shows which checks were already answered.
 function stateOf(events, opening) {
+    if (!Array.isArray(events)) return null;
     const state = { steps: [], checks: {}, readings: [], asked: null, others: {}, unread: 0 };
-    const saved = (events || []).filter((event) => event && event.type === 'guide');
-    for (const event of saved.sort((a, b) => Number(a.id) - Number(b.id))) {
+    for (const event of events.filter((e) => e && e.type === 'guide').sort((a, b) => Number(a.id) - Number(b.id))) {
         const d = event.detail || {};
         const own = timeOf(d.opening);
         const whole = d.v === RULES_VERSION && DID.includes(d.did) && Array.isArray(d.checks) && d.checks.every((c) => c && CHECKS.includes(c.key) && OUTCOMES.includes(c.outcome));
@@ -337,8 +338,8 @@ function noRestart({ archive, servers }, newest, busy) {
     return bandOf(newest) === 'slow' && newest.rounds === 'ok' ? null : 'not-seen-slow';
 }
 
-// What comes next. closed: whether the incident is closed. busy: isBusy() at this moment, because an archive can start
-// after the archive check was answered for good.
+// What comes next, or null without a state. closed: whether the incident is closed. busy: isBusy() at this moment,
+// because an archive can start after the archive check was answered for good.
 // Gives { next, again, leftOut, askFirst, recheck }:
 //   next:     'start', 'database-panel' (the database does not answer), 'wait-archive', 'recheck' (the archive that was
 //             running has ended), 'backup', 'disk', 'restart' or null
@@ -347,6 +348,7 @@ function noRestart({ archive, servers }, newest, busy) {
 //   askFirst: before a restart of MySQL, the checks whose jobs may still be reading from it
 //   recheck:  whether the database may be checked again
 function nextStep(state, { closed, busy }) {
+    if (!state) return null;
     const { checks, readings, steps } = state;
     if (!steps.length) return { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false };
     const newest = readings[readings.length - 1];

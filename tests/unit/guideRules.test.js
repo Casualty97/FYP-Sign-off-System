@@ -107,11 +107,13 @@ test('no alarm line from evidence or a setting that is missing, text or not a re
     assert.equal(rules.alarmLine(null, 3), null);
 });
 
-test('a reading is held against the line of the setting of today', () => {
+test('a reading is held against the line of the setting of today, and so is the one before it', () => {
     const with3 = take(18, 600, { evidence: { ...EVIDENCE, baseline: 400, spread: 60 }, started: iso(STARTED) });
     assert.deepEqual(with3, { ms: 600, failed: false, line: 610, usual: 400, at: at(18), steady: at(18) - STARTED, pid: 4120, started: STARTED, rounds: 'ok' });
     const with4 = take(18, 600, { evidence: { ...EVIDENCE, baseline: 400, spread: 60 }, sensitivity: 4 });
     assert.deepEqual([rules.bandOf(with3), rules.bandOf(with4)], ['under', 'slow'], 'the same answer time, a stricter setting');
+    const results = [[520, 610], [610, 520]].map(([before, after]) => resultOf(reading(31, 560, { line: before }), reading(46, 560, { line: after })).result);
+    assert.deepEqual(results, ['same', 'same'], 'a changed setting alone makes nothing better');
 });
 
 test('480 ms is under the line and keeps the usual 11 ms beside it', () => {
@@ -142,11 +144,6 @@ test('the worst answer of the incident is never used as the reading before', () 
     Object.defineProperty(evidence, 'value', { enumerable: true, get() { throw new Error('evidence.value was read'); } });
     // 1,310 ms was the worst answer, but the guide itself never saw a slow one
     assert.deepEqual(resultOf(take(18, 12, { evidence }), take(20, 14, { evidence })), { result: 'same', reason: null, before: 'under', after: 'under', clock: 'ok' });
-});
-
-test('one line for both readings, so a changed setting alone makes nothing better', () => {
-    assert.equal(resultOf(reading(31, 560, { line: 520 }), reading(46, 565, { line: 610 })).result, 'same');
-    assert.equal(resultOf(reading(31, 560, { line: 610 }), reading(46, 555, { line: 520 })).result, 'same');
 });
 
 test('a check that did not run, or gave no real figure, gives no result', () => {
@@ -571,9 +568,9 @@ const rechecked = (min, ms, more = {}) => guideEvent(min, 'recheck', { reading: 
 const next = (events, more = {}) => rules.nextStep(rules.stateOf(events, iso(OPENED)), { closed: false, busy: false, ...more });
 const left = (out) => out.leftOut.map((step) => [step.key, step.reason]);
 
-test('nothing saved yet: the first step is to start the checks', () => {
+test('nothing saved yet: the first step is to start the checks, but not when the saved steps could not be read', () => {
     assert.deepEqual(next([]), { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false });
-    assert.equal(next(null).next, 'start');
+    for (const events of [null, undefined, 'none']) assert.equal(next(events), null);
 });
 
 test('with nothing in the records the steps are the backup, Task Manager and the restart of MySQL, in that order', () => {
