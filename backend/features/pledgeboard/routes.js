@@ -27,22 +27,10 @@ const express = require('express');
 const router = express.Router();
 const db = require('../../core/db');
 const auth = require('../../core/auth'); // <Jun Kai/> the sign-in check of the /admin routes below
-const fs = require('fs');
-const path = require('path');
-const paths = require('../../core/paths');
 const { forLog } = require('../../core/log'); // <Jun Kai/> request values are printed without line breaks
 const { detectPledgeSentimentRule } = require('../feedback/pledgeSentiment');
 
-const pledgeTopicsPath = paths.dataFile('pledge-topics.json');
-const pledgeTopicsFile = require('../../core/settingsFile').open('pledge-topics.json'); // <Jun Kai/> saves the topics; a damaged file is copied first
-const DEFAULT_PLEDGE_TOPICS = [
-    { value: 'climate-change', label: 'Climate Change' },
-    { value: 'renewable-energy', label: 'Renewable Energy' },
-    { value: 'sustainable-living', label: 'Sustainable Living' },
-    { value: 'ocean-conservation', label: 'Ocean Conservation' },
-    { value: 'ethical-governance', label: 'Ethical Governance' },
-    { value: 'community-impact', label: 'Community Impact' }
-];
+const { readPledgeTopics, savePledgeTopics } = require('./topics'); // <Jun Kai/>
 
 function parseMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
@@ -89,27 +77,6 @@ function likedBy(values) {
     return typeof id === 'string' && id.length <= 255 ? id : '';
 }
 // <Jun Kai end>
-
-function ensurePledgeTopicConfig() {
-    const configDir = path.dirname(pledgeTopicsPath);
-    if (!fs.existsSync(configDir)) {
-        fs.mkdirSync(configDir, { recursive: true });
-    }
-    if (!fs.existsSync(pledgeTopicsPath)) {
-        fs.writeFileSync(pledgeTopicsPath, JSON.stringify(DEFAULT_PLEDGE_TOPICS, null, 2));
-    }
-}
-
-function readPledgeTopics() {
-    try {
-        ensurePledgeTopicConfig();
-        const topics = JSON.parse(fs.readFileSync(pledgeTopicsPath, 'utf8'));
-        if (Array.isArray(topics) && topics.length > 0) return topics;
-    } catch (error) {
-        console.error('Error reading pledge topic config:', error.message);
-    }
-    return DEFAULT_PLEDGE_TOPICS;
-}
 
 function sanitizePledgeTopics(topics) {
     if (!Array.isArray(topics)) return [];
@@ -446,7 +413,7 @@ router.put('/admin/topics', auth.requireAuth, (req, res) => { // <Jun Kai/> sign
     }
 
     try {
-        pledgeTopicsFile.save(topics); // <Jun Kai/>
+        savePledgeTopics(topics); // <Jun Kai/> a damaged file is copied first
         res.json({ success: true, topics });
     } catch (error) {
         console.error('❌ Could not save the pledge topics:', error.message); // <Jun Kai/>

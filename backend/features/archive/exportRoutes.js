@@ -65,15 +65,7 @@ const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request l
 const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { createZipArchive } = require('../../core/zip');
 
-const pledgeTopicsPath = paths.dataFile('pledge-topics.json');
-const DEFAULT_PLEDGE_TOPICS = [
-    { value: 'climate-change', label: 'Climate Change' },
-    { value: 'renewable-energy', label: 'Renewable Energy' },
-    { value: 'sustainable-living', label: 'Sustainable Living' },
-    { value: 'ocean-conservation', label: 'Ocean Conservation' },
-    { value: 'ethical-governance', label: 'Ethical Governance' },
-    { value: 'community-impact', label: 'Community Impact' }
-];
+const { readPledgeTopics } = require('../pledgeboard/topics'); // <Jun Kai/>
 
 // ==================== 2. MIDDLEWARE FUNCTIONS ====================
 
@@ -380,16 +372,6 @@ function parseMetadata(metadata) {
     } catch {
         return {};
     }
-}
-
-function readPledgeTopics() {
-    try {
-        const topics = JSON.parse(fs.readFileSync(pledgeTopicsPath, 'utf8'));
-        if (Array.isArray(topics) && topics.length > 0) return topics;
-    } catch (error) {
-        console.warn('Using default pledge topics for school report:', error.message);
-    }
-    return DEFAULT_PLEDGE_TOPICS;
 }
 
 function getGroupFromMetadata(metadata) {

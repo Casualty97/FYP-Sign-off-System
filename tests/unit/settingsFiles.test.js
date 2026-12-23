@@ -26,9 +26,9 @@ let outcome = { error: null, changes: 1 };
 const ask = function (sql, params, done) {
     if (typeof params === 'function') { done = params; params = []; }
     asked.push({ sql: String(sql), params });
-    if (done) done.call({ lastID: 41, changes: outcome.changes }, outcome.error, []);
+    if (done) done.call({ lastID: 41, changes: outcome.changes }, outcome.error, outcome.rows || []);
 };
-stub('../../backend/core/db', { all: ask, get: ask, run: ask, query: ask, pool: { query: ask, promise: () => ({ query: async () => [[]] }), on() {} }, onNewPool() {} });
+stub('../../backend/core/db', { all: ask, get: ask, run: ask, query: ask, pool: { query: ask, promise: () => ({ query: async () => [[]] }), on() {} }, sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }), onNewPool() {} });
 stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
 // the real paths, with the settings files and the uploads in the temp folder
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
@@ -46,13 +46,14 @@ function send(router, method, url, body = {}) {
     return new Promise((resolve, reject) => {
         const req = {
             method, url, originalUrl: url, body, query: {}, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {},
-            session: { user: { id: 1, username: 'tester', role: 'system_admin' } }, get() { return undefined; }
+            session: { user: { id: 1, username: 'tester', role: 'system_admin' }, data_export_unlocked: true, data_export_unlock_time: Date.now() }, get() { return undefined; }
         };
         const res = {
             statusCode: 200, headersSent: false,
             set() { return res; }, setHeader() {}, getHeader() {},
             status(code) { res.statusCode = code; return res; },
-            json(value) { resolve({ status: res.statusCode, body: value }); return res; }
+            json(value) { resolve({ status: res.statusCode, body: value }); return res; },
+            send(value) { return res.json(value); }
         };
         router.handle(req, res, (error) => reject(error || new Error(`no route for ${method} ${url}`)));
     });
@@ -179,6 +180,7 @@ test('the kiosk settings are never read half written while another process saves
 
 const PARAMS = STORES[0];
 const MAIL = STORES[1];
+const FORM_UI = STORES[3];
 const { writeJsonAtomic } = require('../../backend/core/jsonFile');
 const vm = require('vm');
 
@@ -273,7 +275,6 @@ for (const store of STORES) {
         // a page opened while the file was held shows the built in settings, so the file a save replaces is kept
         const ours = fs.readFileSync(at(store.name));
         assert.equal(await quiet(() => store.save('Other')), true, 'a save works again once the file opens');
-        if (store.name === 'pledge-topics.json') return; // the pledge pages have a reader of their own
         assert.deepEqual(goodCopies(store.name).map((f) => fs.readFileSync(at(f))), [ours]);
         assert.equal(await quiet(() => store.save('Another')), true);
         assert.deepEqual([goodCopies(store.name).length, copiesOf(store.name).length], [1, 0], 'only the first save after it makes a copy');
@@ -302,8 +303,7 @@ test('a save made from the built in settings is refused when the file opens agai
 });
 
 test('a read in the middle of a save gives the saved settings, not the built in ones', async (t) => {
-    // the pledge topics have a reader of their own in the pledgeboard
-    for (const store of STORES.filter((s) => s.name !== 'pledge-topics.json')) {
+    for (const store of STORES) {
         clear();
         await quiet(() => store.save('Ours'));
         fs.renameSync(at(store.name), at(`${store.name}.4711.tmp`)); // the moment before the new file gets its name
@@ -382,10 +382,8 @@ test('no log line, answer or System Health text holds a word of a damaged file',
                 await store.save('New');
                 answers.push(settingsFile.problems());
             });
-            // the pledge topics are read by a function of the pledgeboard that still passes the JSON error on
-            const own = store.name === 'pledge-topics.json' ? lines.filter((l) => !l.startsWith('Error reading pledge topic config:')) : lines;
-            assert.ok(own.length > 0, `${store.name}: the damage was logged`);
-            for (const line of [...own, JSON.stringify(answers)]) assert.ok(!line.includes('MADEUP'), `${store.name}, ${text.length} characters: ${line.replaceAll(SECRET, '(the secret)').slice(0, 200)}`);
+            assert.ok(lines.length > 0, `${store.name}: the damage was logged`);
+            for (const line of [...lines, JSON.stringify(answers)]) assert.ok(!line.includes('MADEUP'), `${store.name}, ${text.length} characters: ${line.replaceAll(SECRET, '(the secret)').slice(0, 200)}`);
         }
     }
 });
@@ -771,21 +769,23 @@ test('the data export skips every copy of an old file and every temp file, by th
 
 test('a settings file that disappears after this server read it is told like a damaged one', async () => {
     clear();
-    for (const store of [PARAMS, MAIL]) {
+    for (const store of STORES) {
         await quiet(() => store.save('Ours'));
         settingsFile.open(store.name).entry.seen = false; // a server that only ever read the file
         await store.read();
         fs.rmSync(at(store.name));
     }
-    const { lines } = await logOf(() => { for (let i = 0; i < 3; i++) { assert.equal(PARAMS.read(), PARAMS.builtIn); assert.equal(email.getEmailConfig().provider, ''); } });
-    assert.deepEqual(lines, [
+    const { lines } = await logOf(async () => { for (let i = 0; i < 3; i++) for (const store of STORES) assert.equal(await store.read(), store.builtIn); });
+    assert.equal(email.getEmailConfig().provider, '');
+    assert.equal(lines.length, 5, 'each file once');
+    assert.deepEqual(lines.slice(0, 2), [
         '⚠️ parametersConfig.json is not there any more. The built in kiosk settings are in use.',
         '⚠️ emailConfig.json is not there any more. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page.'
     ]);
     assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The built in kiosk settings are in use. Save these settings again to make a new file.');
-    for (const store of [PARAMS, MAIL]) assert.equal(await quiet(() => store.save('New')), true);
+    for (const store of STORES) assert.equal(await quiet(() => store.save('New')), true);
     assert.deepEqual(settingsFile.problems(), []);
-    assert.deepEqual(fs.readdirSync(DIR).sort(), [MAIL.name, PARAMS.name], 'there was nothing to copy');
+    assert.deepEqual(fs.readdirSync(DIR).sort(), STORES.map((s) => s.name).sort(), 'there was nothing to copy');
 });
 
 test('a data folder that was removed does not stop System Health, and the next save makes it again', async () => {
@@ -803,8 +803,7 @@ test('a good file with the three extra bytes of Notepad in front is a good file'
         await quiet(() => store.save('Ours'));
         fs.writeFileSync(at(store.name), Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), fs.readFileSync(at(store.name))]));
         assert.deepEqual(settingsFile.problems(), [], store.name);
-        // the pledge pages have a reader of their own
-        if (store.name !== 'pledge-topics.json') assert.equal(await store.read(), 'Ours', store.name);
+        assert.equal(await store.read(), 'Ours', store.name);
         assert.equal(await quiet(() => store.save('New')), true, store.name);
         assert.deepEqual(copiesOf(store.name), [], store.name);
     }
@@ -842,5 +841,33 @@ test('System Health says what staff can do: no page saves the pledge topics, and
         'The mail account file (emailConfig.json) could not be read: it is cut off or damaged. The kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.',
         'The pledge topics file (pledge-topics.json) could not be read: it is cut off or damaged. The built in pledge topics are in use. No admin page can save the pledge topics, so ask the person who looks after the kiosk to put the file back.'
     ]);
+});
+
+test('the pledge topics have one reader: the pledge pages and the school report show the same list', async () => {
+    const reportRoutes = require('../../backend/features/archive/exportRoutes');
+    outcome.rows = [{ id: 1, name: 'Made Up', comment: 'I pledge to walk', metadata: '{"pledgeTopic":"climate-change"}', created_at: new Date(), like_count: 0 }];
+    try {
+        for (const [text, label] of [['[{"value":"climate-change","label":"Our climate"}]', 'Our climate'], ['[]', 'Climate Change'], ['[{"label":MADEUP-SECRET', 'Climate Change']]) {
+            clear();
+            fs.writeFileSync(at('pledge-topics.json'), text);
+            const { lines, result } = await logOf(async () => [(await send(reportRoutes, 'GET', '/school-impact/csv')).body, (await send(pledgeRoutes, 'GET', '/topics')).body.topics[0].label]);
+            assert.match(result[0], new RegExp(`"?${label}"?,"?1"?`), text);
+            assert.equal(result[1], label);
+            assert.ok(!lines.join('\n').includes('MADEUP'));
+            assert.equal(fs.readFileSync(at('pledge-topics.json'), 'utf8'), text, 'reading changes nothing');
+        }
+    } finally { delete outcome.rows; }
+});
+
+test('the start screen of the kiosk shows what the admin page saved, and a damaged file is no error for a visitor', async () => {
+    const kioskRoutes = require('../../backend/features/feedback/routes');
+    const get = async () => { const { status, body } = await quiet(() => send(kioskRoutes, 'GET', '/form-ui')); return [status, body]; };
+    const builtIn = { background: '', landingTitle: '', landingSubtitle: '', showLandingPageQRCode: false };
+    clear();
+    assert.deepEqual(await get(), [200, builtIn]);
+    await quiet(() => FORM_UI.save('Our title'));
+    assert.deepEqual(await get(), [200, { ...FORM, landingTitle: 'Our title' }]);
+    fs.writeFileSync(at('form-ui.json'), '{"landingTitle":"Our ti');
+    assert.deepEqual(await get(), [200, builtIn]);
 });
 // <Jun Kai end>
