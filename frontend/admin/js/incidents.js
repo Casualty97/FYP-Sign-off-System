@@ -377,6 +377,12 @@ function incidentStepsList(steps, live = true) {
     return items.length ? `<ol class="inc-steps">${items.join('')}</ol>` : '';
 }
 
+// Under the local AI's own words wherever they are drawn (maintenanceIncidents.js), because nothing checks what a model
+// writes. Fixed text, so advice saved earlier has it too; the advice of the built in rules never does
+function incidentAiNote(advice) {
+    return advice && advice.source === 'llm' ? '<p class="mt-soft mt-gap">These are the AI\'s own words. Do not close, stop or restart anything because of them.</p>' : '';
+}
+
 function incidentLiveKind(help) {
     const steps = help ? (help.steps || []).concat(help.fallback ? help.fallback.steps || [] : []) : [];
     const live = steps.find((s) => s && s.live);
