@@ -1446,6 +1446,7 @@ async function selectParameterVipLeaf() {
 
 // Refresh tree data
 async function refreshTreeData() {
+    if (await treeAdjFileCameBack()) return;
     await loadParameters();
     await loadDigitalTreeData();
 

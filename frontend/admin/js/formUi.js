@@ -49,6 +49,7 @@ async function loadFormUISettings() {
     document.getElementById('fm-bg').value = cfg.background || '';
     document.getElementById('fm-title').value = cfg.landingTitle || '';
     document.getElementById('fm-subtitle').value = cfg.landingSubtitle || '';
+    uiFileProblem('fm-problem', cfg.problem); // <Jun Kai/>
     renderFormUiPreview(); // <Jun Kai/> setting .value fires no input event
 
     setFormStatus('Settings loaded', 'success'); // <Jun Kai/> clears the pill
@@ -61,9 +62,14 @@ async function loadFormUISettings() {
 async function saveFormUISettings() {
   try {
     setFormStatus('Saving changes…', 'info');
+    // <Jun Kai start>
+    const back = await uiFileIsBack('fm-problem', '/api/admin/form-ui', loadFormUISettings);
+    if (back) return setFormStatus(back, 'error');
+    // <Jun Kai end>
 
     const currentRes = await fetch('/api/admin/form-ui');
     const currentCfg = await currentRes.json();
+    if (currentCfg.held) throw Object.assign(new Error('File held'), { answer: UI_FILE_HELD }); // <Jun Kai/> its QR switch is the built in one
 
     const payload = {
       background: document.getElementById('fm-bg').value,
@@ -81,13 +87,14 @@ async function saveFormUISettings() {
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      throw new Error(data.error || 'Save failed');
+      throw Object.assign(new Error('Save failed'), { answer: data.error }); // <Jun Kai/>
     }
 
+    uiFileProblem('fm-problem', null); // <Jun Kai/>
     setFormStatus('Changes saved', 'success'); // <Jun Kai/>
   } catch (err) {
     console.error(err);
-    setFormStatus('Failed to save changes', 'error');
+    setFormStatus(err.answer || 'Failed to save changes', 'error'); // <Jun Kai/> what the server said, when it did
   }
 }
 
@@ -100,6 +107,7 @@ async function loadLandingPageQR() {
     if (toggle) {
       toggle.checked = Boolean(cfg.showLandingPageQRCode);
     }
+    uiFileProblem('landing-qr-problem', cfg.problem); // <Jun Kai/>
     renderLandingQrPreview(); // <Jun Kai/> the preview, as setting .checked fires no change event
 
     setFormPill('landing-qr-status', 'QR setting loaded', 'success'); // <Jun Kai/> clears the pill
@@ -116,6 +124,7 @@ async function saveLandingPageQR() {
     const cfg = await res.json();
     const toggle = document.getElementById('qr-code-toggle');
     const showLandingPageQRCode = Boolean(toggle && toggle.checked);
+    if (cfg.held) throw Object.assign(new Error('File held'), { answer: UI_FILE_HELD }); // <Jun Kai/> its title is the built in one
 
     const payload = {
       background: typeof cfg.background === 'string' ? cfg.background : '',
@@ -132,14 +141,15 @@ async function saveLandingPageQR() {
 
     const data = await saveRes.json();
     if (!saveRes.ok || !data.success) {
-      throw new Error(data.error || 'Save failed');
+      throw Object.assign(new Error('Save failed'), { answer: data.error }); // <Jun Kai/>
     }
+    uiFileProblem('landing-qr-problem', null); // <Jun Kai/>
 
     // <Jun Kai/> pills instead of the old status line
     setFormPill('landing-qr-status', showLandingPageQRCode ? 'Saved: the QR code shows on the start screen' : 'Saved: the QR code is hidden', 'success');
   } catch (error) {
     console.error('Failed to save landing page QR setting:', error);
-    setFormPill('landing-qr-status', 'Failed to save the QR setting', 'error'); // <Jun Kai/>
+    setFormPill('landing-qr-status', error.answer || 'Failed to save the QR setting', 'error'); // <Jun Kai/>
   }
 }
 

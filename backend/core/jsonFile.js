@@ -82,4 +82,4 @@ function writeAtomic(file, content, { flush = false } = {}) {
 const writeJsonAtomic = (file, data, options) => writeAtomic(file, JSON.stringify(data, null, 2), options);
 // <Jun Kai end>
 
-module.exports = { readJson, readBytes, parseJson, waitForSave, writeAtomic, writeJsonAtomic };
+module.exports = { readJson, readBytes, parseJson, waitForSave, writeAtomic, writeJsonAtomic, FRESH_MS };

@@ -5854,13 +5854,14 @@ const formUiFile = require('../../core/settingsFile').open('form-ui.json');
 // Load current form UI configuration
 router.get('/form-ui', auth.requireAuth, (req, res) => {
   try {
-    // <Jun Kai/> nothing that can be read: the built in start screen
-    res.json(formUiFile.read() || {
+    // <Jun Kai/> nothing that can be read: the built in start screen, and problem says why
+    const saved = formUiFile.read() || {
       background: '',
       landingTitle: '',
       landingSubtitle: '',
       showLandingPageQRCode: false
-    });
+    };
+    res.json({ ...saved, ...formUiFile.note() });
   } catch (error) {
     console.error('❌ Error reading form-ui.json:', error);
     res.status(500).json({ success: false, error: 'Failed to load form UI config' });
@@ -5904,7 +5905,7 @@ router.put('/form-ui', auth.requireAdmin, (req, res) => { // <Jun Kai/> System A
     res.json({ success: true, message: 'Form UI settings saved' });
   } catch (error) {
     console.error('❌ Error writing form-ui.json:', error);
-    res.status(500).json({ success: false, error: 'Failed to save form UI config' });
+    res.status(500).json({ success: false, error: error.forStaff || 'Failed to save form UI config' }); // <Jun Kai/>
   }
 });
 
@@ -6395,7 +6396,8 @@ router.get('/parameters', auth.requireAuth, (req, res) => {
     const config = parametersConfigStore.readParametersConfig();
     res.json({ 
         success: true, 
-        parameters: config
+        parameters: config,
+        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why the page shows the built in settings, or null
     });
   } catch (error) {
     console.error('❌ Error reading parameters:', error);
@@ -7167,7 +7169,7 @@ router.put('/parameters', auth.requireAdmin, (req, res) => {
     const success = parametersConfigStore.writeParametersConfig(config);
     
     if (!success) {
-      return res.status(500).json({ success: false, error: 'Failed to save parameters' });
+      return res.status(500).json({ success: false, error: parametersConfigStore.saveProblem() || 'Failed to save parameters' }); // <Jun Kai/>
     }
     
     // Audit log
@@ -7248,7 +7250,7 @@ router.put('/parameters/:category', auth.requireAdmin, (req, res) => {
     const success = parametersConfigStore.updateCategory(category, normalizedUpdates);
     
     if (!success) {
-      return res.status(500).json({ success: false, error: 'Failed to save parameters' });
+      return res.status(500).json({ success: false, error: parametersConfigStore.saveProblem() || 'Failed to save parameters' }); // <Jun Kai/>
     }
     
     // Audit log
@@ -7373,7 +7375,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
         await emailService.reloadEmailService(); // no restart
       } catch (reloadErr) {
         // <Jun Kai/> when the old file (a damaged one too) cannot be put back, the new one stays, so that is a change too
-        try { putBack(); } catch (err) { logChange(); throw err; } // keep the settings that worked
+        try { putBack(); } catch (err) { logChange(); throw new Error(`${err.message} The server uses the old ones until the next save or restart.`); } // keep the settings that worked
         await emailService.reloadEmailService().catch(() => {});
         return res.status(400).json({ success: false, error: `Not saved, the mail service rejected these settings: ${reloadErr.message}` });
       }
@@ -7423,7 +7425,7 @@ router.get('/badge-email-templates', auth.requireAdmin, (req, res) => {
       };
     }).filter(Boolean);
 
-    res.json({ success: true, badges, templates });
+    res.json({ success: true, badges, templates, ...badgeEmailTemplateStore.readNote() }); // <Jun Kai/> problem
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
