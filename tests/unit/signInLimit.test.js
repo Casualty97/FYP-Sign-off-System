@@ -321,8 +321,8 @@ test('an empty sign-in and one without a body are refused, and leave no place ta
 test('a username or a password that is not text never reaches the database, and it counts as a wrong try', async () => {
     fresh();
     const notText = [0, [0], [[0]], [false], false, true, 1, ['systemadmin'], [], {}, { username: 1 }, null];
-    for (const username of notText) {
-        const answer = await signIn(username, 'pw-systemadmin', '10.0.0.8');
+    for (const [i, username] of notText.entries()) { // each from its own address, the sixth one would be locked
+        const answer = await signIn(username, 'pw-systemadmin', `10.0.8.${i}`);
         assert.deepEqual([answer.status, answer.error], [401, 'Username and password are required'], JSON.stringify(username));
     }
     for (const password of [0, ['pw-systemadmin'], { a: 1 }, true]) {
