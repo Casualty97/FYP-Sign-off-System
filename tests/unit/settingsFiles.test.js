@@ -533,7 +533,7 @@ test('a mail account the mail service refuses is taken back, and one that could 
         real(from, to);
     });
     const stays = await put();
-    assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved.']);
+    assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved. The server uses the old ones until the next save or restart.']);
     assert.equal(MAIL.read(), 'other@example.com');
     assert.equal(audits(), 1);
 });
@@ -683,12 +683,6 @@ test('a server that stopped in the middle of a save leaves no login behind: the 
     const store = start();
     assert.deepEqual(temps(), ['emailConfig.json.11.tmp', ...others].sort());
     assert.equal(store.read().senderEmail, 'kiosk@example.com');
-    // without the settings file the temp file can be the only thing left of the account, so it stays
-    fs.writeFileSync(at('emailConfig.json.12.tmp'), 'x');
-    age('emailConfig.json.12.tmp', 6000);
-    fs.unlinkSync(at(MAIL.name));
-    start();
-    assert.ok(fs.existsSync(at('emailConfig.json.12.tmp')));
     fs.rmSync(DIR, { recursive: true });
     assert.equal(start().read(), null, 'a new kiosk without a data folder starts');
 });
@@ -1006,6 +1000,10 @@ test('the pages are told why a save was refused, in the words for staff, and nev
     assert.match(parameters.saveProblem(), /^The kiosk settings file could not be saved/);
     assert.equal(parameters.updateCategory('constructor', {}), false);
     assert.equal(parameters.saveProblem(), null);
+    // and the text of an error that is not from the settings file stays in the log
+    assert.equal(await quiet(() => PARAMS.save('New')), false);
+    assert.equal(await quiet(() => parameters.writeParametersConfig({ get contentSettings() { throw new Error('made up'); } })), false);
+    assert.equal(parameters.saveProblem(), null);
     const broken = await quiet(() => send(adminRoutes, 'PUT', '/form-ui', null));
     assert.deepEqual([broken.status, broken.body.error], [500, 'Failed to save form UI config']);
 });
@@ -1017,7 +1015,7 @@ function openPage() {
     const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
     const elements = {};
     const windows = [];
-    const net = { down: false, sent: [] }; // sent: every request that changes something
+    const net = { down: false, errorPage: false, sent: [], reloads: 0 }; // sent: every request that changes something
     const page = vm.createContext({
         console: { error() {}, warn() {}, log() {} }, escapeHtmlSafe: (text) => String(text), kioskPreviewDraft() {}, setInterval() {}, setTimeout() {},
         uiAlert: async (options) => { windows.push(options); }, uiConfirm: async () => true,
@@ -1025,11 +1023,13 @@ function openPage() {
         fetch: async (url, options = {}) => {
             if (net.down) throw new TypeError('Failed to fetch');
             if (options.method) net.sent.push(url);
+            if (net.errorPage) return { ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } };
             const { status, body } = await quiet(() => send(adminRoutes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}));
             return { ok: status < 400, status, json: async () => JSON.parse(JSON.stringify(body)) };
         }
     });
     page.window = page;
+    page.location = { reload() { net.reloads++; } };
     // the functions with these names, out of a file
     const parts = (file, ...names) => names.map((name) => new RegExp(`^(?:async )?(?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;)$`, 'm').exec(js(file).replace(/\r\n/g, '\n'))[0]).join('\n');
     vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack')}\n${js('formUi.js')}`, page);
@@ -1104,6 +1104,17 @@ test('the settings pages say why they show the built in settings, and never save
         letGo();
         await vm.runInContext(save, page);
         assert.deepEqual([net.sent.length, elements[note].hidden, await store.read()], [readsFirst ? 1 : 0, true, 'Ours'], 'then the real settings are loaded first');
+        // an error page, or no answer at all, says nothing about the file: nothing is sent
+        fs.writeFileSync(at(store.name), '{"cut');
+        await vm.runInContext(load, page);
+        for (const fails of ['errorPage', 'down']) {
+            net.sent.length = 0;
+            net[fails] = true;
+            await vm.runInContext(save, page);
+            net[fails] = false;
+            assert.deepEqual([net.sent, elements[note].hidden], [[], false], `${note} ${fails}`);
+            if (!readsFirst) assert.match(status(), /Nothing was saved, because the server did not answer\. Try again in a minute\./);
+        }
         if (store !== FORM_UI) continue;
         // the two pages of this file read it again before a save: held at that moment only, nothing is sent either
         await vm.runInContext(load, page);
@@ -1133,7 +1144,9 @@ test('Tree Settings never saves or resets with the built in settings while the r
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const canopy = { id: 'canopy', run: () => saveParameters(), owns: () => false };
         window.loadParameters = loadParameters; window.resetOne = resetOne;
-        ${parts('treeAdjustment.js', 'treeAdjSaveAll', 'treeAdjLoadAll', 'treeAdjFileIsBack', 'treeAdjFileNote', 'treeAdjResetClick', 'treeAdjShowOnWall')}`);
+        let refreshed = 0; async function loadDigitalTreeData() { refreshed++; } function loadAvailableLeafImages() {} function loadAvailableVipLeafImages() {}
+        ${parts('tree.js', 'refreshTreeData')}
+        ${parts('treeAdjustment.js', 'treeAdjSaveAll', 'treeAdjFileIsBack', 'treeAdjFileCameBack', 'treeAdjFileNote', 'treeAdjDiscard', 'treeAdjResetClick', 'treeAdjShowOnWall')}`);
     const reset = () => run("treeAdjResetClick({ target: { closest: () => ({ getAttribute: () => 'resetOne()' }) }, preventDefault() {}, stopPropagation() {} })");
     const did = () => run('did.splice(0).join()');
     const note = () => !elements['treeadj-problem'].hidden;
@@ -1149,15 +1162,29 @@ test('Tree Settings never saves or resets with the built in settings while the r
     for (const save of [() => run('treeAdjSaveAll()'), () => { run('pending = []'); return reset(); }]) {
         const putBack = await openWithBrokenFile();
         putBack();
-        windows.length = 0;
-        run("saved = 'read while the page showed the built in settings'");
+        windows.length = net.reloads = 0;
         await save();
         assert.deepEqual([did(), windows.length, note(), run('form.title')], ['', 1, false, 'Ours'], 'nothing is sent, and the form shows the real settings');
-        assert.equal(run('saved'), 'Ours', 'the page compares with the real settings, so it names no change nobody made');
+        assert.equal(net.reloads, 1, 'the whole admin page is loaded again: the wall layout is read only then');
         assert.equal(run('bar'), 'Nothing was saved. This page now shows the saved settings, so make your change again.');
         assert.equal(PARAMS.read(), 'Ours');
         await save();
         assert.match(did(), /^(save|reset)$/, 'the next one goes through');
+        assert.equal(net.reloads, 1);
+    }
+    // Refresh and Discard save nothing, but the page they leave behind must not hold the built in settings either
+    for (const press of ['refreshTreeData()', 'treeAdjDiscard()']) {
+        const putBack = await openWithBrokenFile();
+        net.reloads = 0;
+        run('refreshed = 0');
+        await run(press);
+        assert.deepEqual([net.reloads, note()], [0, true], `${press}: still damaged, so the page stays`);
+        putBack();
+        await run(press);
+        assert.deepEqual([net.reloads, note()], [1, false], press);
+        await run(press);
+        assert.deepEqual([net.reloads, note()], [1, false], `${press}: once`);
+        assert.equal(run('refreshed'), press === 'refreshTreeData()' ? 2 : 0);
     }
     run('pending = [group]');
     // over a file that is still damaged the save goes through, and the note is gone for the save after it
@@ -1187,6 +1214,7 @@ test('Tree Settings never saves or resets with the built in settings while the r
         run("bar = ''; toast = ''");
         await act();
         assert.deepEqual([did(), net.sent, note(), run(said)], ['', [], true, 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.']);
+        assert.equal(net.reloads, 1, 'the page stays');
     }
     letGo();
     // the switch of the wall loads the real settings too, or the save after it would lose them
@@ -1197,9 +1225,10 @@ test('Tree Settings never saves or resets with the built in settings while the r
     // without an answer about the file nothing is sent
     await openWithBrokenFile();
     net.down = true;
-    await run('treeAdjSaveAll()');
-    assert.deepEqual([did(), run('bar'), run('treeAdjSaving'), note()], ['', 'Nothing was saved, because the server did not answer. Try again in a minute.', false, true]);
-    await reset();
-    assert.deepEqual([did(), run('bar')], ['', 'Nothing was reset, because the server did not answer. Try again in a minute.']);
+    for (const press of [() => run('treeAdjSaveAll()'), reset]) {
+        run("bar = ''");
+        await press();
+        assert.deepEqual([did(), run('bar'), run('treeAdjSaving'), note()], ['', 'Nothing was saved, because the server did not answer. Try again in a minute.', false, true]);
+    }
 });
 // <Jun Kai end>

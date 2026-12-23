@@ -743,9 +743,6 @@ async function treeAdjSaveAll() {
             await treeAdjFileNote();
         }
         if (!back) treeAdjRestore(snapshot);
-    } catch (error) {
-        console.warn('Tree Settings: the settings file could not be checked.', error);
-        back = 'Nothing was saved, because the server did not answer. Try again in a minute.';
     } finally {
         treeAdjSaving = false;
     }
@@ -758,14 +755,24 @@ async function treeAdjSaveAll() {
 }
 const treeAdjChangeMap = (folds) => Object.fromEntries(folds.map((fold) => [fold, treeAdjChanges(fold)]));
 
-// his loaders, as when the page opens (navigation.js)
-const treeAdjLoadAll = () => Promise.all(['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']
-    .map(async (name) => { try { if (typeof window[name] === 'function') await window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } }));
-
 // The form holds the built in settings while the settings file cannot be read. His saves send a whole group of them, so
 // this is asked before every save, reset and switch of the wall, as on Kiosk Settings (uiKit.js): the sentence for the
-// admin when nothing may be sent, or null. What counts as saved is read again too, or the page names changes nobody made
-const treeAdjFileIsBack = () => uiFileIsBack('treeadj-problem', '/api/admin/parameters', async () => { await treeAdjLoadAll(); await treeAdjReadSaved(); });
+// admin when nothing may be sent, or null. loadParameters() takes the note away once the file can be read again. Then the
+// whole admin page is loaded again, and not only the form: the wall layout is read once, when the admin page opens
+async function treeAdjFileIsBack() {
+    const back = await uiFileIsBack('treeadj-problem', '/api/admin/parameters', loadParameters);
+    if (back && treeAdjEl('treeadj-problem').hidden) window.location.reload();
+    return back;
+}
+
+// The same for Refresh and Discard, which save nothing: true while the admin page is loaded again
+async function treeAdjFileCameBack() {
+    const note = treeAdjEl('treeadj-problem');
+    if (note.hidden) return false;
+    await loadParameters();
+    if (note.hidden) window.location.reload();
+    return note.hidden;
+}
 
 // His saves write a new file over a damaged one and know nothing about that note, so it is asked again after each of them.
 // Only after treeAdjFileIsBack() gave null: a file that is back by itself must be loaded before the note goes
@@ -784,8 +791,10 @@ async function treeAdjDiscard() {
     if (!folds.length) return;
     const named = treeAdjNamed(folds, treeAdjChangeMap(folds));
     const yes = await uiConfirm({ title: 'Discard your changes?', message: `These go back to the saved settings: ${named.map(treeAdjFoldName).join(', ')}.`, confirmText: 'Discard', danger: true });
-    if (!yes) return;
-    treeAdjLoadAll();
+    if (!yes || await treeAdjFileCameBack()) return;
+    // his loaders, as when the page opens (navigation.js)
+    ['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']
+        .forEach((name) => { try { if (typeof window[name] === 'function') window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } });
     treeAdjShowBar('Your changes were discarded.');
     window.setTimeout(treeAdjReadSaved, 1500);
 }
@@ -826,7 +835,7 @@ async function treeAdjResetClick(event) {
     }
     const yes = await uiConfirm({ title: 'Reset this section to the defaults?', message: 'Its settings go back to the defaults and are saved straight away.', confirmText: 'Reset', danger: true });
     if (yes && typeof window[action] === 'function') {
-        const back = await treeAdjFileIsBack().catch(() => 'Nothing was reset, because the server did not answer. Try again in a minute.');
+        const back = await treeAdjFileIsBack();
         if (back) return treeAdjShowBar(back);
         await window[action]();
         await treeAdjFileNote();

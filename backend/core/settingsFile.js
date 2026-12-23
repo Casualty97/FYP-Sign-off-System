@@ -139,13 +139,11 @@ function dropOlder(entry, name, bytes, kind) {
 }
 
 // A server that stopped in the middle of a save left its temp file, and the one of the mail account holds the login. A
-// younger one stays: the other server may be saving right now. Without the settings file itself all of them stay, because
-// then the temp file can be all that is left of the settings.
+// younger one stays: the other server may be saving right now.
 function dropLeftovers(file) {
     const name = path.basename(file);
     let names = [];
     try { names = fs.readdirSync(path.dirname(file)); } catch { /* a new kiosk: no data folder yet */ }
-    if (!names.includes(name)) return;
     for (const other of names) {
         if (!other.startsWith(`${name}.`) || !/^\d+\.tmp$/.test(other.slice(name.length + 1))) continue;
         const left = path.join(path.dirname(file), other);
