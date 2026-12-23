@@ -136,13 +136,9 @@ function createPendingAudit(given = {}) {
         d.log.warn(`⚠️ A file in backend/data/pending-audit was set aside and is not sent: ${why}`);
     }
 
-    // Unfinished and set aside files. Each on its own, so a file that is held never stops the rest
+    // Old set aside files. Each on its own, so a file that is held never stops the rest
     function tidy() {
-        const { unfinished, damaged } = list();
-        for (const file of unfinished) {
-            // the server stopped before it got its name, or another program held it. One that is cut off is set aside below
-            if (Math.abs(d.now() - timeOf(file)) >= d.unfinishedMs) attempt(() => fs.renameSync(fileOf(file), fileOf(nameOf(file))));
-        }
+        const { damaged } = list();
         damaged.forEach((file, i) => {
             if (damaged.length - i <= d.damaged && d.now() - timeOf(file) <= d.damagedMs) return;
             attempt(() => {
@@ -203,7 +199,11 @@ function createPendingAudit(given = {}) {
         const drop = () => { if (connection) close(connection); connection = null; };
         try {
             tidy();
-            for (const file of list().entries) {
+            // the server stopped before an unfinished file got its name, or another program held it. An old one is sent as it
+            // is, also where Windows lets nobody rename or delete it. One that is cut off is set aside below
+            const { entries, unfinished } = list();
+            const old = unfinished.filter((file) => Math.abs(d.now() - timeOf(file)) >= d.unfinishedMs);
+            for (const file of [...entries, ...old].sort()) {
                 let entry;
                 try { entry = read(file); } catch { continue; } // held by another program, or already sent by the other server
                 if (!entry) { attempt(() => setAside(file, 'its text is not a whole audit entry')); continue; }
@@ -232,7 +232,8 @@ function createPendingAudit(given = {}) {
             if (connection) connection.release();
         } catch (error) {
             drop();
-            if (!stopped) d.log.warn(`⚠️ Audit entries cannot go to the database now (${codeOf(error)}). They wait in files on this PC and are tried again every minute`);
+            if (!stopped) d.log.warn(error.syscall === 'scandir' ? `⚠️ The folder backend/data/pending-audit cannot be read (${codeOf(error)}). New audit entries go straight to the database`
+                : `⚠️ Audit entries cannot go to the database now (${codeOf(error)}). They wait in files on this PC and are tried again every minute`);
             stopped = codeOf(error);
         }
     }

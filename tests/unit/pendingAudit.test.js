@@ -576,6 +576,38 @@ test('an entry whose file is held by another program is sent later, and only onc
     assert.deepEqual([s.my.rows, s.files()], [[row()], []]);
 });
 
+test('the text of an entry is on the disk before its file gets its name', (t) => {
+    const s = setup(t);
+    const write = t.mock.method(fs, 'writeFileSync');
+    assert.equal(s.make().keep(ENTRY), true);
+    assert.deepEqual(write.mock.calls.map((call) => call.arguments[2]), [{ flush: true }]);
+});
+
+test('where files can be written but not renamed or deleted, an entry arrives a minute later, and only once', async (t) => {
+    const s = setup(t);
+    for (const name of ['renameSync', 'unlinkSync']) t.mock.method(fs, name, () => { throw held('EPERM', name.replace('Sync', '')); });
+    const box = s.make();
+    assert.equal(box.keep(ENTRY), true);
+    await box.run();
+    assert.deepEqual([s.my.rows.length, box.counts().waiting], [0, 1], 'the other server may be writing it right now');
+    s.clock.at = T + MINUTE;
+    await box.run();
+    assert.deepEqual([s.my.rows, box.counts().waiting], [[row()], 0]);
+    await box.run();
+    await s.make().run(); // after a restart the file is still there: the database knows the id
+    assert.deepEqual([s.my.rows.length, s.files().length], [1, 1]);
+});
+
+test('a folder that cannot be read is told as that: nothing waits in it', async (t) => {
+    const s = setup(t);
+    t.mock.method(fs, 'readdirSync', () => { throw held('ENOTDIR', 'scandir'); });
+    const box = s.make();
+    assert.equal(box.keep(ENTRY), false);
+    await box.run();
+    await box.run();
+    assert.deepEqual(s.said.filter((line) => !/not kept/.test(line)), ['warn: ⚠️ The folder backend/data/pending-audit cannot be read (ENOTDIR). New audit entries go straight to the database']);
+});
+
 test('a file that is held never stops the others, and a moved clock never leaves one behind', async (t) => {
     const s = setup(t);
     s.put(`${nameOf(1, T - DAY)}.1.tmp`, fileOf(1, T - DAY));
@@ -589,7 +621,7 @@ test('a file that is held never stops the others, and a moved clock never leaves
     });
     const box = s.make();
     await box.run();
-    assert.deepEqual([s.my.rows.map((r) => r.created - Math.floor(T / 1000)), box.counts().stopped, s.files().length], [[0, 120], null, 3]);
+    assert.deepEqual([s.my.rows.map((r) => r.created - Math.floor(T / 1000)), box.counts().stopped, s.files().length], [[-86400, 0, 120], null, 3], 'a file that can only be read is sent too');
     mocks.forEach((m) => m.mock.restore());
     await box.run();
     assert.deepEqual([s.my.rows.length, s.files()], [3, [`${nameOf(3, T - 2000)}.damaged`]]);
