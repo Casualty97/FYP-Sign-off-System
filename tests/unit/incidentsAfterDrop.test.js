@@ -75,6 +75,12 @@ const CASES = [
         await k.engine.tick();
         k.world.now = START + 8 * MIN;
     }, (k) => k.engine.recordOutage(outage(0, 8)), ['opened', 'resolved'], 2],
+    ['an outage with no cooldown closes the incident that is open for the database', async (k) => {
+        k.world.now = START - 2 * MIN;
+        k.world.anomalies = [DOWN];
+        await k.engine.tick();
+        k.world.now = START + 8 * MIN;
+    }, (k) => k.engine.recordOutage(outage(0, 8)), ['opened', 'resolved'], 2, 0],
     ['an outage closes an incident that opened at the same moment', async (k) => {
         k.world.anomalies = [DOWN];
         await k.engine.tick();
@@ -91,7 +97,7 @@ const CASES = [
     ['a restart soon after another opens that incident again', (k) => k.engine.recordRestart(restart(-10, -9)), (k) => k.engine.recordRestart(restart(0, 1)),
         ['opened', 'resolved', 'reopened', 'resolved'], 3],
     ['an update put back is a new incident', async () => {}, (k) => k.engine.recordPutBack(putBack(0, 5)), ['opened', 'resolved'], 3],
-    ['an update put back soon after another is its own incident', (k) => k.engine.recordPutBack(putBack(-20, -15)), (k) => k.engine.recordPutBack(putBack(0, 5)), ['opened', 'resolved'], 3]
+    ['an update put back right after another is its own incident', (k) => k.engine.recordPutBack(putBack(-5, 0)), (k) => k.engine.recordPutBack(putBack(0, 5)), ['opened', 'resolved'], 3]
 ];
 
 for (const [name, before, write, types, writes, cooldown] of CASES) {
@@ -110,8 +116,10 @@ for (const [name, before, write, types, writes, cooldown] of CASES) {
             await assert.rejects(() => write(k), { code: 'ECONNREFUSED' }, where);
             assert.equal(await write(k), id, where);
             assert.deepEqual(await saved(k.store), want, where);
-            // the server stopped before it could note that the record is saved: written once more, nothing changes
+            // the server stopped before it could note that the record is saved: the same record again writes nothing
+            k.drop.writes = 0;
             assert.equal(await write(k), id, where);
+            assert.equal(k.drop.writes, 0, where);
             assert.deepEqual(await saved(k.store), want, `${where}, and written once more`);
         }
         // two drops in a row
@@ -169,6 +177,43 @@ test('an incident marked a false alarm between the drop and the next try still g
     assert.equal(others.length, 0);
     assert.deepEqual([after.verdict, after.resolved_at], ['false-alarm', iso(START + 9 * MIN)]);
     assert.deepEqual(steps(events), [['verdict', iso(START)], ['opened', iso(START)], ['resolved', iso(START + 9 * MIN)]]);
+});
+
+test('an outage keeps who acknowledged the open incident it closes, and forgets it for one that it opens again', async () => {
+    const k = kiosk();
+    k.world.now = START - 30 * MIN;
+    k.world.anomalies = [DOWN];
+    await k.engine.tick();
+    const [{ id }] = await k.store.listOpen();
+    await k.engine.acknowledge(id, 'admin');
+    // no time of a last failed check, or one after the end: last seen at the end
+    await k.engine.recordOutage({ ...outage(-28, -20), lastFailedAt: undefined });
+    let row = await k.store.get(id);
+    assert.deepEqual([row.status, row.acknowledged_by, row.last_seen_at], ['resolved', 'admin', iso(START - 20 * MIN)]);
+    assert.equal(await k.engine.recordOutage({ ...outage(0, 8), lastFailedAt: START + 9 * MIN }), id);
+    row = await k.store.get(id);
+    assert.deepEqual([row.status, row.acknowledged_by, row.acknowledged_at, row.last_seen_at, row.occurrences], ['resolved', null, null, iso(START + 8 * MIN), 3]);
+});
+
+test('an outage soon after an incident with no facts opens that incident again', async () => {
+    const k = kiosk();
+    k.world.now = START - 30 * MIN;
+    k.world.anomalies = [{ ...DOWN, evidence: null }];
+    await k.engine.tick();
+    const [{ id, evidence }] = await k.store.listOpen();
+    assert.equal(evidence, null);
+    k.world.now = START - 10 * MIN;
+    await k.engine.resolve(id, 'admin', 'looked at it');
+    assert.equal(await k.engine.recordOutage(outage(0, 8)), id);
+    assert.deepEqual((await k.store.events(id)).map((e) => e.type), ['opened', 'resolved', 'reopened', 'resolved']);
+});
+
+test('a record whose times hold a part of a millisecond is saved once too', async () => {
+    const k = kiosk();
+    const record = { ...putBack(0, 5), since: START + 0.4, until: START + 5 * MIN + 0.6 };
+    const id = await k.engine.recordPutBack(record);
+    assert.equal(await k.engine.recordPutBack(record), id);
+    assert.deepEqual(steps(await k.store.events(id)), [['opened', iso(START)], ['resolved', iso(START + 5 * MIN)]]);
 });
 
 test('an incident closed by hand after the end of an outage that is saved late gets that outage once, with its own times', async () => {

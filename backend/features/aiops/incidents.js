@@ -425,7 +425,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             status: 'resolved', resolved_at: iso(until), resolved_by: 'auto', resolve_note: null
         };
         let row = open || await store.findResolvedSince(anomaly.fingerprint, since - cooldownMs);
-        if (!open && row && row.evidence && row.evidence.since === iso(since)) {
+        if (row && row.evidence && row.evidence.since === iso(since)) {
             if (ms(row.resolved_at) < until) await store.update(row.id, facts);
         } else if (open || (row && cooldownMs > 0 && row.verdict !== 'false-alarm')) {
             const fresh = open ? {} : { acknowledged_at: null, acknowledged_by: null };
@@ -451,11 +451,10 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         await store.addEvent(row.id, 'resolved', { auto: true, reason }, iso(until));
     }
 
-    // { since, until } of a record in ms; null when it is not one
+    // { since, until } of a record in whole ms, as the events keep them; null when it is not one
     const spanOf = (record) => {
-        const since = Number(record && record.since);
-        const until = Number(record && record.until);
-        return since && until && Number.isFinite(since) && Number.isFinite(until) && until >= since ? { since, until } : null;
+        const [since, until] = [record && record.since, record && record.until].map((at) => ms(Number(at)));
+        return since && until && until >= since ? { since, until } : null;
     };
     const cooldownNow = () => minutesToMs((readSettings() || {}).cooldownMinutes, 30);
 
