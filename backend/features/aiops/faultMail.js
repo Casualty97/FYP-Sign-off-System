@@ -34,7 +34,6 @@ const FOUND_GAP_MS = 60 * MINUTE; // one "found" email per fault per hour: a fau
 const LATE_MS = 5 * MINUTE; // an email sent this long after it was due says "sent late"
 const DROP_AFTER_MS = 24 * 60 * MINUTE; // a held email older than a day is dropped instead of sent
 const MAX_EPISODES = 200;
-const MAX_BACKS = 5; // the last emails about the database that can wait
 const DATABASE = 'services:down:database'; // the fingerprint of an outage's incident (incidents.js)
 
 const escapeHtml = (value) => String(value === undefined || value === null ? '' : value)
@@ -66,13 +65,9 @@ function spanText(from, to) {
     return minutes === 0 ? 'less than a minute' : minutesText(minutes * MINUTE);
 }
 
-// the last emails about the database that wait in the state file, oldest first
+// the last emails about the database that wait in the state file: one, or two when an outage ended while one was going out
 function cleanBacks(saved) {
-    const time = (value) => typeof value === 'number' && Number.isFinite(value);
-    return (Array.isArray(saved) ? saved : []).filter((back) => back && time(back.since) && time(back.until) && time(back.dueAt)).map((back) => ({
-        since: back.since, until: back.until, endKnown: back.endKnown === true, dueAt: back.dueAt,
-        first: time(back.first) ? back.first : back.since, times: Math.max(1, Math.floor(Number(back.times)) || 1)
-    }));
+    return (Array.isArray(saved) ? saved : []).filter((back) => back && ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])));
 }
 
 // a real fault: the kiosk server down, or a visitor path step failing at Very high. The database outage has its own
@@ -119,7 +114,7 @@ function runLine(run, at) {
 }
 
 // the checks after this run found the kiosk server answering, but not its wall page
-const wallFailed = (run) => !!run && run.check === 'failed' && run.answered === true;
+const wallFailed = (run) => !!run && run.answered === true;
 
 // The incident closed because its alarm stayed quiet. The app sees that the alarm stopped, but never why it stopped: a
 // start from Operating Hours or by hand on the PC is not on the incident. "The app cannot say that the fix ended the
@@ -425,10 +420,10 @@ function createFaultMail(overrides = {}) {
 
     // The emails about the database go out one at a time, so a slow mail server never sends one twice, or an older
     // "answering again" after a newer "not answering"
-    let busy = false;
-    async function deliverDatabase(kind, subject, lines, list) {
-        busy = true;
-        try { return await deliver(kind, subject, lines, list); } finally { busy = false; }
+    let busy = null; // what it is about
+    async function deliverDatabase(about, kind, subject, lines, list) {
+        busy = about;
+        try { return await deliver(kind, subject, lines, list); } finally { busy = null; }
     }
 
     // The database does not answer for long enough to count (outage.js). engine.js calls this at every failed check, so an
@@ -445,16 +440,16 @@ function createFaultMail(overrides = {}) {
             'Check that MySQL is running on the kiosk PC. You will get another email once it has answered again for about 10 minutes.'
         ];
         const list = (readJson(d.recipientsFile(), null) || {}).emails || [];
-        const ok = !!await deliverDatabase('database-down', 'Fault: Database not answering', lines, Array.isArray(list) ? list : []);
+        const ok = !!await deliverDatabase(outage, 'database-down', 'Fault: Database not answering', lines, Array.isArray(list) ? list : []);
         state.outage = { since: outage.since, down: ok, back: false };
         if (ok) state.lastFound[DATABASE] = nowMs;
         save();
     }
 
     // The database answered again (engine.js asks for this only after a query got an answer). As for the other faults, the
-    // last email waits 10 minutes, so nobody reads "answering again" while it goes down again. An outage that starts in
-    // that time joins the email that waits. So does one that was over before its own first email was due; when no email
-    // waits, it gets none. An outage whose first email could not go out still gets its last one.
+    // last email waits 10 minutes, so nobody reads "answering again" while it goes down again. While it waits, every
+    // other outage joins it, so there is one last email for all of them. When none waits, an outage that was over before
+    // its own first email was due gets none. An outage whose first email could not go out still gets its last one.
     function outageBack(record) {
         if (!on() || !record || !record.since) return;
         load();
@@ -463,8 +458,8 @@ function createFaultMail(overrides = {}) {
         const held = !(known && known.down) && mailedInTheHour(DATABASE, record.lastFailedAt);
         const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: d.now().getTime() + FIXED_AFTER_MS };
         const waiting = state.backs[state.backs.length - 1];
-        if (waiting && (held || record.since - waiting.until < FIXED_AFTER_MS)) Object.assign(waiting, newest, { times: waiting.times + 1 });
-        else if (!held) state.backs = [...state.backs, { ...newest, first: record.since, times: 1 }].slice(-MAX_BACKS);
+        if (waiting && waiting !== busy) Object.assign(waiting, newest, { times: waiting.times + 1 });
+        else if (!held) state.backs.push({ ...newest, first: record.since, times: 1 });
         save();
     }
 
@@ -481,7 +476,7 @@ function createFaultMail(overrides = {}) {
             if (!on()) return;
             const down = back.times > 1 ? `it was down ${back.times} times since ${sgtTime(back.first)}` : `it was down from ${sgtTime(back.since)}`;
             const dropped = nowMs - back.dueAt > DROP_AFTER_MS;
-            if (!dropped && !await deliverDatabase('database-back', `Fixed: Database answering again (${down})${lateWord(back.dueAt, nowMs)}`, backLines(back), list)) continue;
+            if (!dropped && !await deliverDatabase(back, 'database-back', `Fixed: Database answering again (${down})${lateWord(back.dueAt, nowMs)}`, backLines(back), list)) continue;
             state.backs = state.backs.filter((other) => other !== back);
             if (state.outage && state.outage.since === back.since) state.outage.back = true;
             save();

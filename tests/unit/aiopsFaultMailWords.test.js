@@ -365,6 +365,7 @@ test('the fix is left without "cannot say" only when the times fit, and no time 
         [false, { closed: 23, conf: { healthEverySeconds: 60, clearAfterMinutes: 1, intervalSeconds: 60 } }, 'and faster ones less'],
         [true, { closed: 13, seen: 3 }, 'the last check with the alarm just before the approval'],
         [false, { closed: 13, seen: 2 }, 'the alarm was quiet before the fix ran'],
+        [true, { closed: 26.5, conf: { intervalSeconds: 180 } }, 'and slower checks too'],
         [false, { closed: 19, seen: null }, 'when the alarm was last on is not recorded'],
         [false, { closed: 5.5 }, 'the alarm was last on after the closing: the clock was set back'],
         [false, { closed: -30 }, 'and here']
@@ -388,7 +389,9 @@ test('the checks of one run never count for another, and two results that differ
         [`${ran(1)}${PASSED} ${ran(7)}, but the checks right after it failed`, fix(2, 1), done(3, 1.5), check(4, 2), fix(5, 7), done(6, 7.5), check(7, 8, undefined, false)],
         [`${ran(7)}, but the checks right after it failed`, fix(2, 7, 'b'), done(3, 7.5, 'b'), check(4, 8, 'b'), check(5, 8, 'b', false)],
         [`${ran(7)}, but the checks right after it failed.`, fix(2, 7, 'b'), done(3, 7.5, 'b'), { ...check(4, 8, 'b'), detail: { ok: false, attempt: 'b' } }],
+        [`${ran(7)}, but the start is recorded as failed: No answer. The alarm was last on`, fix(2, 7, 'b'), { ...done(3, 7.5, 'b'), detail: { ok: false, attempt: 'b', message: 'No answer.' } }],
         [`${ran(7)}, but no clear result of the start is recorded`, fix(2, 7, 'b'), done(3, 7.5, 'b'), done(4, 7.5, 'b', false)],
+        [`${ran(7)}, but the kiosk server was already running, so nothing was started. The checks right after that failed: the kiosk server did not answer every time.`, fix(2, 7, 'b'), { ...done(3, 7.5, 'b'), detail: { ok: true, attempt: 'b', message: 'Server is already running' } }, check(4, 8, 'b', false)],
         // more than two runs: the last two, and how many there were
         [`A fix ran 3 times. These are the last 2 runs. ${ran(5)}, but the start is recorded as failed. ${ran(7)}${PASSED}`, fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 5, 'b'), done(5, 5, 'b', false), fix(6, 7, 'c'), done(7, 7, 'c'), check(8, 8, 'c')],
         // the details of the check cannot be read
@@ -410,6 +413,10 @@ test('the events of one opening are found by the order they were written, and by
     assert.match(howFixed(auto, twice, at(0)), /^At 9:01 am jane approved the fix/);
     // marked as a false alarm, but the server stopped before the incident was closed: it closed by itself later
     assert.match(howFixed({ ...auto, verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(5) }, [opened, end(30)], at(0)), /^At 9:05 am omar marked it as a false alarm\. The alarm stayed quiet, so/);
+    // closed by itself and marked in the same second: the event says what closed it
+    assert.match(howFixed({ ...auto, verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(30), resolved_at: at(30) }, [opened, end(30)], at(0)), /^The alarm stayed quiet, so .* At 9:30 am omar marked it as a false alarm\.$/);
+    // the event of a reopening was never written: the last closing counts
+    assert.equal(howFixed({ resolved_by: 'jane' }, [opened, { ...end(15), id: 5 }, end(40, { by: 'jane' })], at(0)), 'At 9:40 am jane marked it as fixed.');
     // a time on another day carries its date
     assert.equal(howFixed({ resolved_by: 'jane' }, [opened, end(24 * 60, { by: 'jane' })], at(0)), 'At 24 Dec 2026, 9:00 am jane marked it as fixed.');
 });

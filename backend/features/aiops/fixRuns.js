@@ -4,7 +4,7 @@
 // it. The fault emails (faultMail.js) and the incident list (routes.js) both read it here, so they go by the same rules.
 const fixes = require('./fixes');
 
-const detailOf = (event) => (event && event.detail && typeof event.detail === 'object' ? event.detail : {});
+const detailOf = (event) => (event && event.detail) || {};
 
 // the events in the order they were written: the ids only go up, so a changed PC clock cannot move them
 const inOrder = (events) => events.slice().sort((a, b) => a.id - b.id);
