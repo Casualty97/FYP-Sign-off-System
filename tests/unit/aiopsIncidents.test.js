@@ -525,6 +525,10 @@ test('list puts open before acknowledged, newest first, then resolved by resolve
     assert.deepEqual(ids(await store.list({ status: 'all', limit: 2 })), [c, a]);
     assert.equal((await store.findResolvedSince('spike:cpu:-', START + 3 * MINUTE)).id, e, 'the most recent resolved one');
     assert.equal(await store.findResolvedSince('spike:cpu:-', START + 5 * MINUTE), null);
+    assert.equal((await store.findResolvedSince('spike:cpu:-', START + 3 * MINUTE, at(9 * MINUTE))).id, e, 'none began then, so the one that closed last');
+    await store.update(d, { evidence: { value: 91 } });
+    await store.update(e, { evidence: { since: at(MINUTE) } });
+    assert.equal((await store.findResolvedSince('spike:cpu:-', START)).id, e, 'no start was asked for');
 
     for (let i = 0; i < 510; i++) await seed(store, { status: 'resolved', resolved_at: at(-i * MINUTE), resolved_by: 'auto' });
     assert.equal((await store.list({ status: 'resolved' })).length, 50, 'default limit');
@@ -620,11 +624,18 @@ test('sqlStore writes Dates and JSON strings and reads ISO strings and objects b
     assert.deepEqual([update.params[0], update.params[1].getTime(), update.params[2], update.params[3]], ['acknowledged', START + MINUTE, 'systemadmin', 7]);
     assert.equal(await store.update(7, { bogus: 1 }), false);
 
-    assert.equal(await store.findResolvedSince('spike:cpu:-', START), null);
+    assert.equal((await store.findResolvedSince('spike:cpu:-', START)).id, 7);
     const since = calls.pop();
-    assert.match(since.sql, /WHERE fingerprint = \? AND status = 'resolved' AND resolved_at >= \? ORDER BY resolved_at DESC LIMIT 1$/);
+    assert.match(since.sql, /WHERE fingerprint = \? AND status = 'resolved' AND resolved_at >= \? ORDER BY resolved_at DESC, id DESC LIMIT \?$/);
+    assert.equal(since.params[2], 1);
     assert.equal(since.params[0], 'spike:cpu:-');
     assert.equal(since.params[1].getTime(), START);
+    // the one that began at the given time comes before the one that closed last
+    const closed = [{ ...row, id: 9 }, { ...row, id: 8, evidence: JSON.stringify({ since: at(MINUTE) }) }];
+    const past = incidents.sqlStore({ all(sql, params, cb) { cb(null, closed.slice(0, params[2])); } });
+    assert.deepEqual([(await past.findResolvedSince('x', START)).id, (await past.findResolvedSince('x', START, at(MINUTE))).id, (await past.findResolvedSince('x', START, at(0))).id], [9, 8, 9]);
+    closed.length = 0;
+    assert.equal(await past.findResolvedSince('x', START, at(MINUTE)), null);
 
     assert.equal((await store.listQuiet(START)).length, 1);
     const quietQuery = calls.pop();

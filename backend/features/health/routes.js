@@ -9,7 +9,9 @@ const tabletNames = require('./tabletNames');
 const history = require('./history');
 const db = require('../../core/db');
 const healthSettings = require('./settings');
+const defaultPassword = require('../../core/defaultPassword');
 const { logAudit } = require('../../core/audit');
+const settingsFile = require('../../core/settingsFile');
 const requestLimit = require('../../core/requestLimit');
 // <Jun Kai end>
 
@@ -29,9 +31,12 @@ router.get('/', auth.requireAuth, requestLimit.emailRefreshes, async (req, res) 
             return res.json({ success: true, tablets });
         }
         const health = await checks.runAll({ refreshEmail: req.query.refresh === 'email' && !req.emailRefreshLimited, skip: req.query.all === '1' ? [] : hidden });
+        // a System Admin only: the line says that a password everyone can read opens the first admin account
+        if (req.session.user.role === 'system_admin') health.checks = await defaultPassword.withLine(health.checks);
         // Check now asked too often (requestLimit.emailRefreshes): the email result is the kept one, and the card says why
         if (req.emailRefreshLimited) health.checks = health.checks.map((c) => (c.key === 'email' ? { ...c, limited: true } : c));
-        res.json({ success: true, health: { ...health, hidden } });
+        // damaged settings files are told beside the checks, not as one: the background checks and the incidents do not use them
+        res.json({ success: true, health: { ...health, hidden, settingsFiles: settingsFile.problems() } });
     } catch (error) {
         console.error('❌ Health checks failed:', error);
         res.status(500).json({ success: false, error: 'Health checks failed: ' + error.message });

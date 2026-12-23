@@ -20,6 +20,8 @@ paths.DATA = path.join(folder, 'data');
 paths.dataFile = (name) => path.join(paths.DATA, name);
 const settingsFile = path.join(paths.DATA, 'parametersConfig.json');
 const retention = require('../../backend/features/archive/retention');
+const { entry } = require('../../backend/core/settingsFile').open('parametersConfig.json');
+const newServer = () => Object.assign(entry, { last: null, told: null, seen: false, guessed: false }); // it knows no earlier file
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-12-23T04:00:00.000Z'); // 12:00 noon in Singapore
@@ -40,6 +42,7 @@ test.beforeEach((t) => {
     for (const name of ['photos', 'processed']) fs.mkdirSync(upload(name), { recursive: true });
     fs.mkdirSync(paths.DATA);
     keepDays(7);
+    newServer();
     db.clear();
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
 });
@@ -244,6 +247,16 @@ test('long term sign offs and unknown kinds never expire, the two old names of a
     assert.equal(db.row('users', 1).email_encrypted, 'secret-1');
 });
 
+test('a sign off of no known kind never expires, so its photo and the email of the visitor stay', async () => {
+    for (const [id, kind] of [[1, null], [3, ''], [5, 'forever']]) {
+        const row = signOff(id);
+        signOff(id + 1, { user_id: id, data_retention: kind, photo_path: row.photo_path, processed_photo_path: null });
+        await clean();
+        assert.equal(isThere(row.photo_path), true, `kind ${kind}`);
+        assert.equal(db.row('users', id).email_encrypted, `secret-${id}`, `kind ${kind}`);
+    }
+});
+
 test('a sign off that was switched off (is_active 0) is left alone, and does not keep the email of an expired one', async () => {
     const row = signOff(1, { is_active: 0 });
     await clean();
@@ -296,6 +309,7 @@ test('no settings file yet, or no number in it: the built in days of the setting
     const { readParametersConfig } = require('../../backend/features/parameters/store');
     let id = 0;
     for (const content of [null, '{}', '{"contentSettings": {}}']) {
+        newServer();
         if (content === null) fs.rmSync(settingsFile);
         else fs.writeFileSync(settingsFile, content);
         const days = readParametersConfig().contentSettings.temporaryRetentionDays;
@@ -307,19 +321,27 @@ test('no settings file yet, or no number in it: the built in days of the setting
     }
 });
 
+// the lines of the clean up. The reader of the settings files says once in a line of its own what is wrong with the file
+const cleanLines = async () => (await clean()).filter((line) => !line.startsWith('⚠️ parametersConfig.json '));
 const SKIPPED = '⚠️ Retention cleanup: nothing was cleaned, because the kiosk settings file (parametersConfig.json) could not be read and the number of days is in it. The next run tries again.';
 
 test('while the settings file cannot be read nothing is cleaned: the promised days are not known', async () => {
     keepDays(30);
     signOff(1, { created_at: daysAgo(20) });
     const good = fs.readFileSync(settingsFile);
+    assert.deepEqual(await clean(), [], 'its 30 days are not over');
     for (const broken of ['', '{"contentSettings": {"temporaryRetent', 'null', '[]', '30']) {
         fs.writeFileSync(settingsFile, broken);
-        const lines = await clean();
+        const lines = await cleanLines();
         assert.equal(isThere('photos/Mei_Lin_kiosk_1.png'), true, `its 30 days are not over: ${broken}`);
         assert.equal(db.row('users', 1).email_encrypted, 'secret-1');
         assert.deepEqual(lines, [SKIPPED], 'one line and nothing else');
     }
+    // removed while the server runs: the promised days are not known either, and the kiosk is not a new one
+    fs.rmSync(settingsFile);
+    assert.deepEqual(await cleanLines(), [SKIPPED]);
+    assert.equal(isThere('photos/Mei_Lin_kiosk_1.png'), true);
+    fs.writeFileSync(settingsFile, '30');
     fs.rmSync(settingsFile);
     fs.mkdirSync(settingsFile); // a file that is there but does not open
     await clean();
@@ -344,7 +366,7 @@ test('a settings file that another program holds for a moment skips that run, an
     });
     let code;
     for (code of ['EBUSY', 'EPERM', 'EACCES']) {
-        assert.deepEqual(await clean(), [SKIPPED], code);
+        assert.deepEqual(await cleanLines(), [SKIPPED], code);
         assert.deepEqual([1, 2].map((id) => isThere(`photos/Mei_Lin_kiosk_${id}.png`)), [true, true]);
         assert.deepEqual([1, 2].map((id) => db.row('users', id).email_encrypted), ['secret-1', 'secret-2']);
     }

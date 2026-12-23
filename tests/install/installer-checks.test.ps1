@@ -220,6 +220,13 @@ try {
                 Test-That 'a whole backup stays when a later step of the update fails' ($left -eq (Split-Path $backup -Leaf)) "left: $left"
             }
         }
+        # half a backup that cannot be deleted is told, or somebody could count on it
+        $notes = New-Object Collections.ArrayList
+        function Remove-Tree { $false }
+        function Write-Note([string]$Text) { [void]$notes.Add($Text) }
+        $backupWhole = $false
+        . $undo
+        Test-That 'half a backup that cannot be deleted is told with its folder' ($notes.Count -eq 1 -and "$($notes[0])".EndsWith($backup)) "told: $($notes -join ' | ')"
     }
 
     $r = Invoke-Installer (@('-Update') + $common)

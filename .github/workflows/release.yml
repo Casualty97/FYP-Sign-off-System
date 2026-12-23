@@ -1,6 +1,7 @@
 # Builds the offline install package of the kiosk from main after CI passed and publishes it as a GitHub Release.
-# The PC at the centre installs from the release asset (by hand, or with the one command install). Nothing is
-# deployed automatically.
+# The PC at the centre installs from the release asset: by hand, with the one command install, or by its daily update
+# task (scripts/install/package/app/auto-update.ps1). That task is off until someone switches it on for a PC. From then
+# on the PC installs the newest release made here without anyone starting it.
 name: Release
 
 on:

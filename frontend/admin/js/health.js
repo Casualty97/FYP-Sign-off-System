@@ -281,10 +281,13 @@ function renderHealthSummary() {
     const checks = healthLast.checks.filter((check) => visible.includes(check.key));
     const counts = { ok: 0, warn: 0, down: 0, unknown: 0 };
     for (const check of checks) counts[check.status] = (counts[check.status] || 0) + 1;
-    const state = counts.down ? 'down' : counts.warn ? 'warn' : 'ok';
+    // settings files that need a look (backend/core/settingsFile.js) are told here, because a card can be hidden
+    const files = Array.isArray(healthLast.settingsFiles) ? healthLast.settingsFiles : [];
+    const state = counts.down ? 'down' : counts.warn || files.length ? 'warn' : 'ok';
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const line = state === 'down' ? `${plural(counts.down, 'check is', 'checks are')} down`
-        : state === 'warn' ? `${plural(counts.warn, 'check needs', 'checks need')} attention` : 'All checks healthy';
+        : counts.warn ? `${plural(counts.warn, 'check needs', 'checks need')} attention`
+            : files.length ? `${plural(files.length, 'settings file needs', 'settings files need')} a look` : 'All checks healthy';
     const parts = [];
     if (counts.down) parts.push(`${counts.down} down`);
     if (counts.warn) parts.push(`${counts.warn} need${counts.warn === 1 ? 's' : ''} attention`);
@@ -297,7 +300,7 @@ function renderHealthSummary() {
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
     if (counts.off) shown.push([counts.off, 'off']);
-    setHealthStatus(state, line, sub, shown);
+    setHealthStatus(state, line, [...files.map((file) => file.text), sub].join(' '), shown);
     if (at) at.textContent = `Checked at ${new Date(healthLast.checkedAt).toLocaleTimeString('en-SG', { hour12: false })}`;
 }
 // <Jun Kai end>

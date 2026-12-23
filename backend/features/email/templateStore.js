@@ -4,16 +4,13 @@
 // ============================================================
 //
 // 1. DEPENDENCIES & CONFIGURATION
-//    const fs                         - File system operations for JSON config storage (DONE BY XY)
-//    const path                       - Path utilities for config file location (DONE BY XY)
-//    const CONFIG_PATH                - Path to backend/data/badgeEmailTemplates.json (DONE BY XY)
+//    const settingsFile               - Reads and saves backend/data/badgeEmailTemplates.json (backend/core/settingsFile.js)
 //
 // 2. DEFAULT BADGE EMAIL TEMPLATES
 //    const DEFAULT_TEMPLATES          - Default templates for Feedback Contributor plus 6 topic badges (DONE BY XY)
 //    const ACTIVE_TEMPLATE_KEYS       - Allowed template keys for active badge flow (DONE BY XY)
 //
 // 3. TEMPLATE STORE FUNCTIONS
-//    function ensureConfigFile()      - Create config directory/file when missing (DONE BY XY)
 //    function normalizeTemplate()     - Sanitize subject, message and highlights input (DONE BY XY)
 //    function getBadgeEmailTemplates() - Load templates and filter inactive badge keys (DONE BY XY)
 //    function saveBadgeEmailTemplates() - Save active badge templates only (DONE BY XY)
@@ -22,11 +19,8 @@
 //    rg -n "XY CHANGE SUMMARY|DONE BY XY" frontend backend
 // ============================================================
 
-const fs = require('fs');
-const path = require('path');
-const paths = require('../../core/paths');
-
-const CONFIG_PATH = paths.dataFile('badgeEmailTemplates.json');
+// <Jun Kai/> reads backend/data/badgeEmailTemplates.json, and keeps a copy of a damaged file before it is saved over
+const settingsFile = require('../../core/settingsFile').open('badgeEmailTemplates.json');
 
 const DEFAULT_TEMPLATES = {
   'feedback-completer': {
@@ -90,14 +84,6 @@ const DEFAULT_TEMPLATES = {
 const ACTIVE_TEMPLATE_KEYS = Object.keys(DEFAULT_TEMPLATES);
 const OLD_CENTRE_NAME_MESSAGE = 'Thank you for sharing your feedback with the RP ESG Centre. Your comments help us improve the visitor experience.'; // <Jun Kai/>
 
-function ensureConfigFile() {
-  const dir = path.dirname(CONFIG_PATH);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  if (!fs.existsSync(CONFIG_PATH)) {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_TEMPLATES, null, 2), 'utf8');
-  }
-}
-
 function normalizeTemplate(template = {}) {
   const highlights = Array.isArray(template.highlights)
     ? template.highlights
@@ -114,9 +100,8 @@ function normalizeTemplate(template = {}) {
 }
 
 function getBadgeEmailTemplates() {
-  ensureConfigFile();
   try {
-    const stored = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    const stored = settingsFile.read(); // <Jun Kai/> null when nothing can be read: the built in emails
     const normalizedStored = {};
     ACTIVE_TEMPLATE_KEYS.forEach((key) => {
       if (stored && stored[key]) normalizedStored[key] = normalizeTemplate(stored[key]);
@@ -138,14 +123,13 @@ function getBadgeEmailTemplates() {
 }
 
 function saveBadgeEmailTemplates(templates) {
-  ensureConfigFile();
   const normalized = {};
   Object.entries(templates || {}).forEach(([key, value]) => {
     if (ACTIVE_TEMPLATE_KEYS.includes(key)) {
       normalized[key] = normalizeTemplate(value);
     }
   });
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify({ ...DEFAULT_TEMPLATES, ...normalized }, null, 2), 'utf8');
+  settingsFile.save({ ...DEFAULT_TEMPLATES, ...normalized }); // <Jun Kai/>
   return getBadgeEmailTemplates();
 }
 

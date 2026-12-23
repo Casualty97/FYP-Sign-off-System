@@ -725,7 +725,7 @@ function Install-Update($Plan, $Pkg, $Info) {
         if ("$($err.Exception.Message)" -notmatch '^STOP:') { Write-Bad $err.Exception.Message }
         Write-Step 'The update failed: putting the previous version back'
         # half a backup cannot be put back, and the next updates would keep it in the place of a whole one
-        if ($backup -and -not $backupWhole) { [void](Remove-Tree $backup) }
+        if ($backup -and -not $backupWhole -and -not (Remove-Tree $backup)) { Write-Note "the unfinished backup could not be deleted. Do not use it, and delete the folder by hand: $backup" }
         try {
             Stop-KioskServers $root | Out-Null
             if ($swapped) { Move-Folder $app $new; Move-Folder $old $app }
