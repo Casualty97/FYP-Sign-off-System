@@ -15,7 +15,7 @@ Every admin action is logged and listed with filters and CSV export (since 31 Oc
 
 **While the database is down**
 
-Six settings are kept in files and still save while MySQL is down: the AI settings, the detection settings, Undo and Keep of an Operating Hours change, the sign out after no activity, the hardware alert lines and the health settings. Their audit entries used to be lost then, because the audit log is in the database. Since 23 Dec 2026 every entry that goes through backend/core/audit.js is kept on the PC until the database has it:
+Many settings are kept in files and still save while MySQL is down: the start screen, the kiosk and tree settings, the mail account, the badge email texts, the AI settings, the detection settings, Undo and Keep of an Operating Hours change, the sign out after no activity, the hardware alert lines, the health settings and the visitor archive settings. A sign out goes through then too. Their audit entries used to be lost, because the audit log is in the database. Since 24 Dec 2026 every entry that goes through backend/core/audit.js is kept on the PC until the database has it:
 
 1. Before the admin gets the answer, the entry is written as one small file in backend/data/pending-audit. The file name is the time of the action and an id.
 2. Right after that the server sends the entry to the database on a connection of its own. It waits at most 2 seconds for the connection and 5 seconds for each answer, so a database that hangs holds up neither the page nor the other connections.
@@ -30,6 +30,7 @@ Limits, all in LIMITS at the top of backend/core/pendingAudit.js:
 - At most 1000 entries wait. After that, or when no file can be written, an entry is sent straight to the database as before, and the server counts it and prints one line.
 - An entry of a request without a sign in (only the password reset has those) is kept while fewer than 100 entries wait, so a stranger cannot take the places of the admins. While the database is down those routes write no entry at all, because each of them reads the database first.
 - A file that holds no whole entry, or an entry the database refuses because of its values, gets the ending .damaged and is not sent. At most the 100 newest stay, for 30 days, and the server prints one line for each file it deletes.
+- A table that something else has locked is waited for 4 seconds, then the entry waits for the next try. The database ends that wait itself, so it does not keep one more connection for every try.
 - The console never shows more of an entry than its action, for example AI_SETTING_OFF.
 - Only a started server uses the folder. Tests and scripts that load backend/core/audit.js write straight to the database.
 
@@ -37,7 +38,7 @@ The database panel of the Maintenance page says how many entries wait and how ma
 
 What can still be lost:
 
-- Entries of the two older copies of logAudit, in backend/features/admin/routes.js and backend/features/archive/exportRoutes.js. They go straight to the database. Three settings that are kept in files use them, so these still save during an outage without a line: the start screen (form-ui.json), the parameters and the badge email texts.
+- The entry of an action in the database, when the connection breaks between the action and its entry. The two older copies of logAudit, in backend/features/admin/routes.js and backend/features/archive/exportRoutes.js, send these entries straight to the database, and only settings in files and a sign out go through backend/core/audit.js. That is on purpose: several of those routes write their entry before the work, for example DELETE_USER, and while the database is down the work is not done. An entry that was kept would claim it later.
 - An entry whose file was written in the same second as a power cut.
 - The right time, when the clock of the PC is wrong at the moment of the action.
 
