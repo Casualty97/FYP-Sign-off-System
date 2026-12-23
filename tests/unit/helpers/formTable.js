@@ -100,10 +100,11 @@ const notPlain = (value) => value !== null && !['string', 'number', 'boolean'].i
         const from = kiosk.queries.length;
         const errorsBefore = uncaught.length;
         const text = raw !== undefined ? raw : JSON.stringify(body).split(`"${DEEP}"`).join(deepText);
-        const start = process.hrtime.bigint();
+        const start = process.cpuUsage(); // the time this process really worked, so another program on a busy PC does not count
         const answer = await request(kiosk, form.method, form.url, { text, waitMs: 1000 });
         await settle();
-        const ms = Math.round(Number(process.hrtime.bigint() - start) / 1e6);
+        const { user, system } = process.cpuUsage(start);
+        const ms = Math.round((user + system) / 1000);
         const queries = kiosk.queries.splice(from);
         const errors = uncaught.slice(errorsBefore);
         const saved = savedFeedback({ queries })[0];

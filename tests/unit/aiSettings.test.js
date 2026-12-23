@@ -12,6 +12,7 @@ const https = require('https');
 const vm = require('vm');
 const aiSettings = require('../../backend/features/aiSettings/store');
 const { saveRoute } = require('../../backend/features/aiSettings/saveRoute');
+const { writeJsonAtomic } = require('../../backend/core/jsonFile');
 
 // a store on a temp file, with incident settings kept in memory
 function setup(aiopsStart = { localAi: true, advisor: { enabled: true, model: 'qwen2.5:3b' } }) {
@@ -769,4 +770,105 @@ test('an error after the save worked is never answered as a save that failed', (
     } finally { t.done(); }
 });
 
+// ---------------------------------------------------------------- how often the file is opened
+
+const ADVISOR_OFF = { localAi: true, advisor: { enabled: false, model: MODEL } };
+const TRANSLATE = { ...OWN_OFF, all: true, translate: true };
+const PLEDGES = { ...OWN_OFF, all: true, pledgeCheck: true }; // as many characters as TRANSLATE
+
+// runs fn with every reading of this file going through read(open), and tells how often it was opened
+function opens(file, fn, read = (open) => open()) {
+    const real = fs.readFileSync;
+    let count = 0;
+    fs.readFileSync = (name, ...rest) => {
+        if (name !== file) return real(name, ...rest);
+        count++;
+        return read(() => real(name, ...rest));
+    };
+    try { fn(); } finally { fs.readFileSync = real; }
+    return count;
+}
+
+test('the settings file is opened once as long as it stays the same, and a save of the other server is seen at once', () => {
+    const t = failingSetup({ own: TRANSLATE, aiopsStart: ADVISOR_OFF });
+    try {
+        const ask = () => [t.store.on('translate'), t.store.on('pledgeCheck'), t.store.allOn(), t.store.unreadable(), t.store.status().effective.translate];
+        assert.equal(opens(t.file, () => { for (let i = 0; i < 20; i++) assert.deepEqual(ask(), [true, false, true, false, true]); }), 1);
+        // saved many times in a row, always with the same number of characters
+        for (let i = 0; i < 20; i++) {
+            writeJsonAtomic(t.file, i % 2 ? TRANSLATE : PLEDGES);
+            assert.equal(opens(t.file, () => assert.deepEqual(ask(), i % 2 ? [true, false, true, false, true] : [false, true, true, false, false])), 1, `save ${i + 1}`);
+        }
+        // its own save too, and the questions after it need no reading
+        t.store.save({ translate: false, reportModels: true });
+        assert.equal(opens(t.file, () => assert.deepEqual([t.store.on('translate'), t.store.on('reportModels')], [false, true])), 0);
+    } finally { t.done(); }
+});
+
+test('another time, another size or another file is read again, and an own save is seen even without any of them', () => {
+    const t = failingSetup({ own: TRANSLATE, aiopsStart: ADVISOR_OFF });
+    const look = { mtimeNs: 1n, ctimeNs: 1n, size: 1n, ino: 1n };
+    const real = fs.statSync;
+    fs.statSync = (name, ...rest) => (name === t.file ? { ...look } : real(name, ...rest));
+    try {
+        const ask = () => opens(t.file, () => assert.equal(t.store.on('translate'), true));
+        assert.deepEqual([ask(), ask()], [1, 0]);
+        for (const part of Object.keys(look)) {
+            look[part] += 1n;
+            assert.deepEqual([ask(), ask()], [1, 0], part);
+        }
+        t.store.save({ translate: false, reportModels: true });
+        assert.deepEqual([t.store.on('translate'), t.store.on('reportModels')], [false, true]);
+    } finally { fs.statSync = real; t.done(); }
+});
+
+test('a save of the other server in the moment the file is read is seen by the next question', () => {
+    const t = failingSetup({ own: TRANSLATE, aiopsStart: ADVISOR_OFF });
+    try {
+        opens(t.file, () => t.store.allOn(), (open) => { const text = open(); writeJsonAtomic(t.file, PLEDGES); return text; });
+        assert.deepEqual([t.store.on('translate'), t.store.on('pledgeCheck')], [false, true]);
+    } finally { t.done(); }
+});
+
+test('a good file that turns damaged or goes missing counts as off at once, each time with one line, and works again once it is back', () => {
+    const t = failingSetup({ own: TRANSLATE, aiopsStart: ADVISOR_OFF });
+    const aside = `${t.file}.aside`;
+    const ask = () => [t.store.allOn(), t.store.unreadable(), t.store.on('translate')];
+    try {
+        for (const [now, line] of [
+            [() => fs.writeFileSync(t.file, '{"all":true,'), /Could not read ai-settings\.json/],
+            [() => fs.writeFileSync(t.file, 'null'), /Could not read ai-settings\.json/],
+            [() => fs.mkdirSync(t.file), /Could not open ai-settings\.json/]
+        ]) {
+            assert.deepEqual(ask(), [true, false, true]);
+            fs.renameSync(t.file, aside);
+            now();
+            const lines = quietErrors(() => { for (let i = 0; i < 3; i++) assert.deepEqual(ask(), [false, true, false]); });
+            assert.equal(lines.length, 1, lines.join('\n'));
+            assert.match(lines[0], line);
+            fs.rmSync(t.file, { recursive: true });
+            fs.renameSync(aside, t.file); // the very same file
+        }
+        assert.deepEqual(ask(), [true, false, true]);
+        fs.unlinkSync(t.file);
+        assert.deepEqual(ask(), [false, false, false]);
+        assert.deepEqual(JSON.parse(t.ownText()), OWN_OFF, 'a missing file is made with everything off');
+    } finally { t.done(); }
+});
+
+test('a save opens the file itself, so it never writes over one it cannot open, and the next fault is told too', () => {
+    const t = failingSetup({ own: TRANSLATE, aiopsStart: ADVISOR_OFF });
+    try {
+        assert.equal(t.store.on('translate'), true);
+        const locked = () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
+        const lines = quietErrors(() => {
+            opens(t.file, () => assert.throws(() => t.store.save({ incidentAdvisor: true, all: false }), /could not be opened/), locked);
+            assert.deepEqual([JSON.parse(t.ownText()), t.aiops()], [TRANSLATE, ADVISOR_OFF]);
+            assert.equal(t.store.on('translate'), true, 'the lock is gone');
+            fs.writeFileSync(t.file, '{');
+            assert.equal(t.store.on('translate'), false);
+        });
+        assert.deepEqual(lines.map((line) => line.match(/Could not \w+/)[0]), ['Could not open', 'Could not read']);
+    } finally { t.done(); }
+});
 // <Jun Kai end>

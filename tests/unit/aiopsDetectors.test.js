@@ -561,6 +561,19 @@ test('logs: a template first seen in the last 10 minutes is new; known and earli
     assert.equal(r.templates.size, 4);
 });
 
+test('logs: an incident quotes only the first line of an entry, and the rest of it still tells two kinds apart', () => {
+    const entry = (place) => `Audit log failed: Error: Wrong column count\n    at ${place} (C:\\kiosk\\backend\\audit.js:12:5) {\n  code: 'ER_WRONG_VALUE_COUNT_ON_ROW'\n}`;
+    const events = [1, 2, 3, 4].map((m) => event(m, 'error', entry('saveTheme'))).concat(event(2, 'error', entry('deleteUser')), event(3, 'error', entry('deleteUser')));
+    const r = d.detectLogs({ events, now: NOW, sensitivity: 3, known: new Set(), historyHours: 48 });
+    assert.deepEqual([...r.templates], ['saveTheme', 'deleteUser'].map((place) => d.templateOf(entry(place))), 'counted by the whole entry');
+    const [burst, ...fresh] = r.anomalies;
+    assert.match(burst.explanation, / Most common: "Audit log failed: Error: Wrong column count" \(6\)\.$/);
+    assert.deepEqual(fresh.map((a) => [a.subject, a.title, a.evidence.value]), [['saveTheme', 4], ['deleteUser', 2]].map(([place, n]) =>
+        [d.templateHash(d.templateOf(entry(place))), 'New error: Audit log failed: Error: Wrong column count', n]));
+    assert.match(fresh[0].explanation, / not seen in the last 7 days: "Audit log failed: Error: Wrong column count"\. It appeared 4 times /);
+    for (const a of r.anomalies) assert.doesNotMatch(JSON.stringify(a), /saveTheme|deleteUser|<path>|code:/);
+});
+
 test('logs: novelty is learning below 24 hours of history while bursts still count', () => {
     const events = Array.from({ length: 7 }, (_, i) => event(1, 'error', `Fresh error ${i}`));
     const r = d.detectLogs({ events, now: NOW, sensitivity: 3, known: new Set(), historyHours: 5 });

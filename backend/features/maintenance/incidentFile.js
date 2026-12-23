@@ -3,6 +3,7 @@
 // from audit_logs, and the warnings and errors the servers logged) and the hardware reading closest to that moment.
 // changesOf and readingOf are pure and unit-tested in tests/unit/maintenanceIncidentFile.test.js.
 // <Jun Kai start>
+const { firstLine } = require('../aiops/detectors');
 // loaded on first use, so the unit tests run without a database
 const db = () => require('../../core/db');
 
@@ -42,7 +43,8 @@ function words(action) {
     return text ? text[0].toUpperCase() + text.slice(1) : 'An admin action';
 }
 
-// audit rows and log lines inside [fromMs, toMs], oldest first; the same log line many times is one row with its count
+// audit rows and log entries inside [fromMs, toMs], oldest first. Of a log entry only the first line is shown, never the
+// rest of an error that was printed whole; the same line many times is one row with its count
 function changesOf(auditRows, logEvents, fromMs, toMs) {
     const inside = (ms) => Number.isFinite(ms) && ms >= fromMs && ms <= toMs;
     const rows = [];
@@ -57,7 +59,7 @@ function changesOf(auditRows, logEvents, fromMs, toMs) {
     for (const event of logEvents || []) {
         const ms = Date.parse(event.at);
         if (!inside(ms)) continue;
-        const text = String(event.message || '').slice(0, 200);
+        const text = firstLine(event.message).slice(0, 200);
         const seen = lines.get(text);
         if (seen) { seen.times++; seen.ms = Math.max(seen.ms, ms); } else lines.set(text, { ms, text, tag: 'Server logs', times: 1 });
     }

@@ -12,8 +12,10 @@
 // Fails closed (16 Dec 2026): a missing file is written with everything off, and a file that cannot be read, a value
 // that is not true or false, or a feature the store does not know counts as off. An existing file is never changed.
 // A missing file that cannot be written counts as all off too, and nothing is saved until it can be (23 Dec 2026).
-// The file is read on every call: the kiosk server (port 3003) runs the pledge check too, and it must see a change
-// made on the admin page without a restart.
+// A file that was read before and has not changed since keeps its switches, also while another program does not let it be opened.
+// Every call looks at the time and the size of the file and opens it only when they changed, because every sign off asks
+// and opening a file that was just saved can hold the server up. A change made on the admin page is still seen at once,
+// also by the kiosk server (port 3003), which runs the pledge check too.
 const fs = require('fs');
 const { writeJsonAtomic } = require('../../core/jsonFile');
 const paths = require('../../core/paths');
@@ -31,11 +33,26 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     let warned = false;
     let setupWarned = false;
     let setupTriedAt = 0;
-    function load() {
+    let kept = null; // the last good reading, and how the file looked just before it
+    // when the file was written and changed, how long it is, and which file it is
+    function lookOf(target) {
+        const { mtimeNs, ctimeNs, size, ino } = fs.statSync(target, { bigint: true });
+        return [mtimeNs, ctimeNs, size, ino].join(' ');
+    }
+    // anew opens the file in any case. A reading that fails is not kept, so the next call opens the file again
+    function load(anew = false) {
+        const last = anew ? null : kept;
+        kept = null;
         let target = null;
+        let look;
         let text;
         try {
             target = file();
+            look = lookOf(target); // before the reading, so a save in between is seen by the next call
+            if (last && last.look === look) {
+                kept = last;
+                return { target, stored: last.stored };
+            }
             text = fs.readFileSync(target, 'utf8');
         } catch (error) {
             if (target && error.code === 'ENOENT') return { target, missing: true };
@@ -45,7 +62,11 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         }
         try {
             const stored = JSON.parse(text);
-            if (stored && typeof stored === 'object' && !Array.isArray(stored)) { warned = false; return { target, stored }; }
+            if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                warned = false;
+                kept = { look, stored };
+                return { target, stored };
+            }
         } catch { /* reported below */ }
         if (!warned) console.error(`⚠️ Could not read ${FILE_NAME}, so every AI feature counts as off until a switch is saved`);
         warned = true;
@@ -136,7 +157,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     function save(changes) {
         const refused = refusal(changes);
         if (refused) return refused;
-        const found = load();
+        const found = load(true);
         if (found.unreadable) throw new Error(`${FILE_NAME} could not be opened`);
         const target = found.target;
         if (found.missing) takeOver(target);
@@ -145,7 +166,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         let known = before; // what the finished writes have saved
         // the switches as the two files hold them now: the kiosk server can make the first file in the same moment
         const result = () => {
-            const own = load();
+            const own = load(true);
             const advisor = advisorSaved();
             const settings = {
                 ...(own.unreadable ? known : ownOf(own.stored)),
