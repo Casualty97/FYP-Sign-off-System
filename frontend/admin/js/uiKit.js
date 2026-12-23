@@ -104,7 +104,9 @@ async function uiFileIsBack(id, url, load) {
     const { problem } = await response.json().catch(() => ({})); // null: the file is fine
     if (problem !== null) return null;
     await load();
-    return 'Nothing was saved. The settings file can be read again only now. Check that this page shows the saved settings, then make your change again.';
+    // a window and not only a line: a second click on Save would save the page as it is now, without the change
+    await uiAlert({ title: 'Nothing was saved', message: 'The settings file could not be read when this page was opened, so the page showed the built in settings. It can be read again now, and the page shows the saved settings. Check them, then make your change again.' });
+    return 'Nothing was saved. This page now shows the saved settings, so make your change again.';
 }
 // <Jun Kai end>
 

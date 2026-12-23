@@ -656,6 +656,7 @@ async function treeAdjShowOnWall() {
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.error || 'The wall could not be switched.');
         treeAdjEl('param-treeDisplayMode').value = mode;
+        await treeAdjFileNote();
         showNotification(`The wall now shows the ${name}.`, 'success');
     } catch (error) {
         showNotification(error.message || 'The wall could not be switched.', 'error');
@@ -731,22 +732,48 @@ async function treeAdjSaveAll() {
     treeAdjSaving = true;
     treeAdjShowBar('Saving...');
     const snapshot = treeAdjSnapshot();
+    let back = null;
     try {
-        for (const group of groups) {
+        back = await treeAdjFileIsBack();
+        for (const group of back ? [] : groups) {
             treeAdjRestore(snapshot);
             try { await group.run(); } catch (error) { console.warn(`Tree Settings: the ${group.id} save failed.`, error); }
         }
-        treeAdjRestore(snapshot);
+        if (!back) treeAdjRestore(snapshot);
+    } catch (error) {
+        console.warn('Tree Settings: the settings file could not be checked.', error);
+        back = 'Nothing was saved, because the server did not answer. Try again in a minute.';
     } finally {
         treeAdjSaving = false;
     }
     // his saves show their own messages and catch their own errors: what the server now has decides what is saved
     await treeAdjReadSaved();
+    if (back) return treeAdjShowBar(back);
+    await treeAdjFileNote();
     const map = treeAdjChangeMap(folds);
     const left = treeAdjNamed(folds.filter((fold) => map[fold].length > 0), map);
     treeAdjShowBar(left.length ? `Not saved: ${left.map(treeAdjFoldName).join(', ')}. See the message above.` : 'All changes saved.');
 }
 const treeAdjChangeMap = (folds) => Object.fromEntries(folds.map((fold) => [fold, treeAdjChanges(fold)]));
+
+// his loaders, as when the page opens (navigation.js)
+const treeAdjLoadAll = () => Promise.all(['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']
+    .map(async (name) => { try { if (typeof window[name] === 'function') await window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } }));
+
+// The form holds the built in settings while the settings file cannot be read. His saves send a whole group of them, so
+// this is asked before every save and reset, as on Kiosk Settings (uiKit.js): the sentence for the bar, or null
+const treeAdjFileIsBack = () => uiFileIsBack('treeadj-problem', '/api/admin/parameters', treeAdjLoadAll);
+
+// His saves write a new file over a damaged one and know nothing about that note, so it is asked again after them
+async function treeAdjFileNote() {
+    if (treeAdjEl('treeadj-problem').hidden) return;
+    try {
+        const { problem } = await (await fetch('/api/admin/parameters', { credentials: 'include' })).json();
+        if (problem === null) ['pa-problem', 'treeadj-problem'].forEach((id) => uiFileProblem(id, null));
+    } catch (error) {
+        console.warn('Tree Settings: the settings file could not be checked.', error);
+    }
+}
 
 async function treeAdjDiscard() {
     const { folds } = treeAdjPending();
@@ -754,9 +781,7 @@ async function treeAdjDiscard() {
     const named = treeAdjNamed(folds, treeAdjChangeMap(folds));
     const yes = await uiConfirm({ title: 'Discard your changes?', message: `These go back to the saved settings: ${named.map(treeAdjFoldName).join(', ')}.`, confirmText: 'Discard', danger: true });
     if (!yes) return;
-    // his loaders, as when the page opens (navigation.js)
-    ['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']
-        .forEach((name) => { try { if (typeof window[name] === 'function') window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } });
+    treeAdjLoadAll();
     treeAdjShowBar('Your changes were discarded.');
     window.setTimeout(treeAdjReadSaved, 1500);
 }
@@ -797,7 +822,10 @@ async function treeAdjResetClick(event) {
     }
     const yes = await uiConfirm({ title: 'Reset this section to the defaults?', message: 'Its settings go back to the defaults and are saved straight away.', confirmText: 'Reset', danger: true });
     if (yes && typeof window[action] === 'function') {
+        const back = await treeAdjFileIsBack().catch(() => 'Nothing was reset, because the server did not answer. Try again in a minute.');
+        if (back) return treeAdjShowBar(back);
         await window[action]();
+        await treeAdjFileNote();
         window.setTimeout(treeAdjReadSaved, 800);
     }
 }

@@ -135,6 +135,7 @@ function saveBadgeEmailTemplates(templates) {
 
 module.exports = {
   DEFAULT_TEMPLATES,
+  readProblem: () => settingsFile.trouble(), // <Jun Kai/> why the last read gave the built in emails, or null
   getBadgeEmailTemplates,
   saveBadgeEmailTemplates
 };

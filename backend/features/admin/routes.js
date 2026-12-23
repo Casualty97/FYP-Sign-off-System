@@ -7618,7 +7618,7 @@ router.get('/badge-email-templates', auth.requireAdmin, (req, res) => {
       };
     }).filter(Boolean);
 
-    res.json({ success: true, badges, templates });
+    res.json({ success: true, badges, templates, problem: badgeEmailTemplateStore.readProblem() }); // <Jun Kai/> problem
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

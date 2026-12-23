@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('./paths');
-const { readBytes, parseJson, writeAtomic, writeJsonAtomic } = require('./jsonFile');
+const { readBytes, parseJson, writeAtomic, writeJsonAtomic, FRESH_MS } = require('./jsonFile');
 
 const isSettings = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -138,6 +138,21 @@ function dropOlder(entry, name, bytes, kind) {
     }
 }
 
+// A server that stopped in the middle of a save left its temp file, and the one of the mail account holds the login. A
+// younger one stays: the other server may be saving right now. Without the settings file itself all of them stay, because
+// then the temp file can be all that is left of the settings.
+function dropLeftovers(file) {
+    const name = path.basename(file);
+    let names = [];
+    try { names = fs.readdirSync(path.dirname(file)); } catch { /* a new kiosk: no data folder yet */ }
+    if (!names.includes(name)) return;
+    for (const other of names) {
+        if (!other.startsWith(`${name}.`) || !/^\d+\.tmp$/.test(other.slice(name.length + 1))) continue;
+        const left = path.join(path.dirname(file), other);
+        try { if (Date.now() - fs.statSync(left).mtimeMs > FRESH_MS) fs.unlinkSync(left); } catch { /* the next start tries again */ }
+    }
+}
+
 // Windows never replaces a file that is set to read only
 function readOnly(file) {
     try { fs.accessSync(file, fs.constants.W_OK); return false; } catch (error) { return error.code === 'EPERM' || error.code === 'EACCES'; }
@@ -169,6 +184,8 @@ function save(entry, data) {
     if (readOnly(entry.file)) refuse(entry, { message: 'it is read only' }, `${file} could not be saved, because it is set to read only.`);
     const kind = found.state === 'ok' ? 'good' : 'damaged';
     let copy = null;
+    // the old file is there as it was, so System Health must not tell of a copy from before a save that never happened
+    const dropCopy = () => { if (copy) try { fs.unlinkSync(path.join(path.dirname(entry.file), copy)); } catch { /* the next save tidies up */ } };
     if (found.state === 'damaged' || (found.state === 'ok' && entry.guessed)) {
         try {
             copy = keepCopy(entry, found.bytes, kind);
@@ -178,19 +195,21 @@ function save(entry, data) {
         fs.mkdirSync(path.dirname(entry.file), { recursive: true });
         writeJsonAtomic(entry.file, data, { flush: true });
     } catch (error) {
-        // the old file is still there, and System Health must not tell of a copy from before a save that never happened
-        if (copy) try { fs.unlinkSync(path.join(path.dirname(entry.file), copy)); } catch { /* the next save tidies up */ }
+        dropCopy();
         refuse(entry, error, `${file} could not be saved, because ${reason(error, next)}.${found.state === 'ok' ? ' The old settings are still there.' : ''}`);
     }
     if (copy) {
         console.warn(`⚠️ The ${kind} ${entry.name} was copied to ${copy} before the new settings were saved.`);
         try { dropOlder(entry, copy, found.bytes, kind); } catch { /* the save went through: the next copy tries again */ }
     }
+    const { guessed } = entry;
     Object.assign(entry, { last: 'ok', seen: true, guessed: false });
     return () => {
         try {
             if (found.bytes) writeAtomic(entry.file, found.bytes, { flush: true }); else fs.unlinkSync(entry.file);
         } catch (error) { refuse(entry, error, `${file} could not be put back to the one from before, because ${reason(error)}. The new settings stay saved.`); }
+        dropCopy();
+        entry.guessed = guessed;
         if (found.state === 'missing') entry.seen = false;
     };
 }
@@ -219,6 +238,7 @@ function lately(entry, now) {
 function open(name) {
     if (!opened.has(name)) {
         const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false };
+        dropLeftovers(entry.file);
         opened.set(name, { entry, read: () => read(entry), state: () => entry.last, save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last) });
     }
     return opened.get(name);
