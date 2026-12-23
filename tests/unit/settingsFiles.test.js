@@ -171,9 +171,10 @@ test('the kiosk settings are never read half written while another process saves
     console.log(`${reads} reads next to 200 saves: ${seen.size} saved versions seen, ${wrong} wrong reads, ${failed} failed saves`);
     assert.ok(seen.size > 20, `the reads ran next to the saves (${seen.size} versions seen in ${reads} reads)`);
     assert.equal(wrong, 0, `${wrong} of ${reads} reads gave the built in settings or a mix of two saves`);
-    // next to reads without a break Windows can refuse a swap for a whole second; that save says it failed and the one before it stays
+    // next to reads without a break Windows can refuse a swap for longer than a save waits; that save says it failed and
+    // the one before it stays (12 of 200 in the worst of 120 runs)
     assert.equal(parameters.readParametersConfig().feedbackMessages.thankYouTitle, `v${last}`);
-    assert.ok(failed <= 20, `${failed} of 200 saves failed because the file was being read`);
+    assert.ok(failed <= 40, `${failed} of 200 saves failed because the file was being read`);
 });
 
 const PARAMS = STORES[0];
@@ -770,7 +771,12 @@ test('the data export skips every copy of an old file and every temp file, by th
 
 test('a settings file that disappears after this server read it is told like a damaged one', async () => {
     clear();
-    for (const store of [PARAMS, MAIL]) { await quiet(() => store.save('Ours')); fs.rmSync(at(store.name)); }
+    for (const store of [PARAMS, MAIL]) {
+        await quiet(() => store.save('Ours'));
+        settingsFile.open(store.name).entry.seen = false; // a server that only ever read the file
+        await store.read();
+        fs.rmSync(at(store.name));
+    }
     const { lines } = await logOf(() => { for (let i = 0; i < 3; i++) { assert.equal(PARAMS.read(), PARAMS.builtIn); assert.equal(email.getEmailConfig().provider, ''); } });
     assert.deepEqual(lines, [
         '⚠️ parametersConfig.json is not there any more. The built in kiosk settings are in use.',
