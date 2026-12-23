@@ -84,6 +84,13 @@ test('a block that starts right after a reading still reaches the next reading',
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const busy = (ms) => { const from = performance.now(); while (performance.now() - from < ms) { /* the block */ } };
 
+// the first reading in the day file. It is written a moment after it is taken, which can take a while on a busy PC
+async function firstLine(dir) {
+    const written = () => fs.readdirSync(dir).map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).find((text) => text.includes('\n'));
+    for (let i = 0; i < 100 && !written(); i++) await sleep(50);
+    return JSON.parse(written().split('\n')[0]);
+}
+
 test('a block that ends just as a reading is due, with another timer due then too, still reaches that reading', async () => {
     // the other timer lets the reading's timer run before the monitor's held back sample; the reading waits for the
     // end of that turn of the loop, when the monitor has recorded the block (taken straight away it read about 15 ms)
@@ -92,13 +99,32 @@ test('a block that ends just as a reading is due, with another timer due then to
         await sleep(200);
         setTimeout(() => {}, 0);
         setImmediate(() => busy(450));
-        await sleep(700);
-        // the reading is written after it is taken, which can take a while on a busy PC
-        const written = () => fs.readdirSync(dir).map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).find((text) => text.includes('\n'));
-        for (let i = 0; i < 100 && !written(); i++) await sleep(50);
-        const first = JSON.parse(written().split('\n')[0]);
+        const first = await firstLine(dir);
         assert.ok(first.loopMaxMs >= 300 && first.loopMaxMs <= 500, `loopMaxMs ${first.loopMaxMs}`);
     });
+});
+
+test('how late a reading ran, and how long the rest of its turn took, go into it even when the monitor saw nothing', async () => {
+    // the swapped monitor has a sample but no delay, so only the reading's own timer can tell. The reading is due 200 ms
+    // after the start, inside a block of 400 ms, and runs about 250 ms late. The second time another timer that is due
+    // with it holds the same turn up for 600 ms more
+    for (const [rest, least, most] of [[0, 200, 320], [600, 580, 720]]) {
+        await measured(async (dir) => {
+            let real;
+            try {
+                readings.start({ server: 'admin', pools: () => [], dir, every: 200 });
+                real = readings._state.loop;
+                readings._state.loop = { count: 1, max: 0, percentile: () => 0, reset() {}, disable() {} };
+                if (rest) setTimeout(() => busy(rest), 200);
+                await sleep(50);
+                busy(400);
+                const first = await firstLine(dir);
+                assert.ok(first.loopMaxMs >= least && first.loopMaxMs <= most, `rest ${rest}: loopMaxMs ${first.loopMaxMs}`);
+            } finally {
+                if (real) readings._state.loop = real; // the real monitor is the one to stop
+            }
+        });
+    }
 });
 
 test('a check left over from an older reading adds nothing to a newer one, and the checks go on until the monitor has a sample', async () => {
