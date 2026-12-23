@@ -6617,7 +6617,9 @@ router.get('/ai-settings', auth.requireAuth, (req, res) => {
   }
 });
 
-router.put('/ai-settings', auth.requireAuth, auth.requireAdmin, saveRoute({ aiSettings, logAudit }));
+// core/audit.js and not the logAudit of this file: these switches are kept in a file, so they still save while the
+// database is down, and their audit lines must not be lost then
+router.put('/ai-settings', auth.requireAuth, auth.requireAdmin, saveRoute({ aiSettings, logAudit: require('../../core/audit').logAudit }));
 // <Jun Kai end>
 
 router.post('/translate', auth.requireAuth, (req, res) => {

@@ -656,9 +656,10 @@ test('the open password reset routes write no entry while the database is down, 
 });
 
 // ---------------------------------------------------------------- where it is switched on
-test('both servers start it, with a pool of one connection that never queues', async (t) => {
+test('both servers start it, with a pool of one connection that never queues, and the AI settings use it', async (t) => {
     const source = (file) => fs.readFileSync(path.join(__dirname, '..', '..', 'backend', file), 'utf8');
-    for (const file of ['server.js', 'kioskServer.js']) assert.equal(source(file).split("require('./core/pendingAudit').start();").length, 2, file);
+    for (const file of ['server.js', 'kioskServer.js']) assert.equal((source(file).match(/^ *require\('\.\/core\/pendingAudit'\)\.start\(\);/gm) || []).length, 1, file);
+    assert.match(source('features/admin/routes.js'), /router\.put\('\/ai-settings', auth\.requireAuth, auth\.requireAdmin, saveRoute\(\{ aiSettings, logAudit: require\('\.\.\/\.\.\/core\/audit'\)\.logAudit \}\)\);/);
     const s = started(t);
     pools.length = 0;
     logAudit(ENTRY.action, ENTRY.username, null, null, signedIn());
