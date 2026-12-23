@@ -1571,9 +1571,9 @@ router.get('/form-ui', (req, res) => {
 
 // Test database connection endpoint
 router.get('/test-db', (req, res) => {
-        db.get("SELECT TABLE_NAME AS name FROM information_schema.tables WHERE table_schema = DATABASE() LIMIT 1", (err, row) => {
+        db.get("SELECT TABLE_NAME AS name FROM information_schema.tables WHERE table_schema = DATABASE() LIMIT 1", [], (err, row) => { // <Jun Kai/> the empty list: without it the callback was taken for the parameters and nobody got an answer
         if (err) {
-            return res.status(500).json({ error: 'Database error: ' + err.message });
+            return res.status(500).json({ error: 'Database error' }); // <Jun Kai/> anyone can open this address, so the words of the database stay out
         }
         res.json({ 
             message: 'Database is working!',
