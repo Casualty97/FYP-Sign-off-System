@@ -387,8 +387,25 @@ test('a setting change and an archive or clean up job are two conditions, and ot
     assert.deepEqual([details.admin, details.job.map((a) => a.action)], [[], ['VISITOR_ARCHIVE_AUTO']]);
 });
 
-// every audit action name the backend can write: string names in the lines that write an audit row, a template
+// the audit action names one source text can write: string names in the lines that write an audit row, a template
 // such as `AIOPS_FIX_MODE_${mode}` as AIOPS_FIX_MODE_*
+function actionNamesIn(text) {
+    const WRITES = /\b(logAudit|audit|record)\(|INSERT INTO audit_logs/;
+    const NAME = /['`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)(_?\$\{|['`])/g;
+    const SQL = new Set(['INSERT', 'SELECT', 'UPDATE', 'DELETE', 'VALUES', 'FROM', 'WHERE']);
+    const names = [];
+    const lines = text.split('\n');
+    lines.forEach((line, i) => {
+        if (!WRITES.test(line)) return;
+        for (const m of lines.slice(i, i + 4).join('\n').matchAll(NAME)) {
+            if (m[1].length < 4 || SQL.has(m[1])) continue;
+            names.push(m[2] === "'" || m[2] === '`' ? m[1] : m[1] + '_*');
+        }
+    });
+    return names;
+}
+
+// the same for every file of the backend
 function auditActionsInSource() {
     const fs = require('node:fs');
     const path = require('node:path');
@@ -401,29 +418,19 @@ function auditActionsInSource() {
         }
     };
     walk(path.join(__dirname, '..', '..', 'backend'));
-    const WRITES = /\b(logAudit|audit|record)\(|INSERT INTO audit_logs/;
-    const NAME = /['`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)(_?\$\{|['`])/g;
-    const SQL = new Set(['INSERT', 'SELECT', 'UPDATE', 'DELETE', 'VALUES', 'FROM', 'WHERE']);
-    const names = new Set();
-    for (const file of files) {
-        const lines = fs.readFileSync(file, 'utf8').split('\n');
-        lines.forEach((line, i) => {
-            if (!WRITES.test(line)) return;
-            for (const m of lines.slice(i, i + 4).join('\n').matchAll(NAME)) {
-                if (m[1].length < 4 || SQL.has(m[1])) continue;
-                names.add(m[2] === "'" || m[2] === '`' ? m[1] : m[1] + '_*');
-            }
-        });
-    }
-    return names;
+    return new Set(files.flatMap((file) => actionNamesIn(fs.readFileSync(file, 'utf8'))));
 }
 
 test('every audit action the backend writes is on one of the lists, so a new one cannot slip into a condition unseen', () => {
     const names = auditActionsInSource();
-    // the scan must find names that are known to be there, or an empty result would pass
-    for (const known of ['HEALTH_SETTINGS_UPDATE', 'VISITOR_ARCHIVE_AUTO', 'RETENTION_CLEANUP_RUN', 'LOGIN', 'AI_SETTING_ON', 'AIOPS_FIX_MODE_*', 'ARCHIVE_PHOTOS_DOWNLOAD']) {
+    // the scan must find names that are known to be there, or an empty result would pass (the last one stands on the line
+    // after its logAudit call)
+    for (const known of ['HEALTH_SETTINGS_UPDATE', 'VISITOR_ARCHIVE_AUTO', 'RETENTION_CLEANUP_RUN', 'LOGIN', 'AI_SETTING_ON', 'AIOPS_FIX_MODE_*', 'EDIT_LOST_FOUND_REPORT']) {
         assert.ok(names.has(known), `the scan finds ${known}`);
     }
+    // a route that writes the row with its own SQL and names the action on the next line; no route does it today
+    const ownSql = "db.run(\n    'INSERT INTO audit_logs (action, admin_username) VALUES (?, ?)',\n    ['MADE_UP_ACTION', username]\n);";
+    assert.deepEqual(actionNamesIn(ownSql), ['MADE_UP_ACTION']);
     assert.ok(names.size > 90, `the scan found ${names.size} actions`);
     const unknown = [...names].filter((name) => ev.auditKind(name.replace(/\*$/, 'X')) === 'unknown');
     assert.deepEqual(unknown, [], 'put each new audit action on the SETTINGS, JOBS or OTHER list (or their prefix patterns) in backend/features/maintenance/evidence.js');

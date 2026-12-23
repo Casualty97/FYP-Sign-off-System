@@ -24,6 +24,9 @@ const MAX_MESSAGE_CHARS = 400;
 const SKIP_PREFIX = '[aiops]';
 // visitor emails are encrypted in the database, so they never go into this file as plain text
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Texts about something a server does on purpose, such as stopping a visitor email at the limit. A line that prints one
+// of them as an error is kept as a warning, so it does not count as a server error.
+const onPurpose = new Set();
 let active = null;
 
 function eventFile(processName, dir = LOG_DIR) {
@@ -61,7 +64,7 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
         }
     };
     console.warn = (...args) => { original.warn(...args); append('warn', args); };
-    console.error = (...args) => { original.error(...args); append('error', args); };
+    console.error = (...args) => { original.error(...args); append(args.some((arg) => onPurpose.has(arg)) ? 'warn' : 'error', args); };
     active = {
         file,
         stop() {
@@ -88,5 +91,5 @@ function emailForLog(value) {
     return `${text.slice(0, Math.min(2, at))}***${text.slice(at)}`;
 }
 
-module.exports = { setupLogging, captureEvents, eventFile, forLog, emailForLog };
+module.exports = { setupLogging, captureEvents, onPurpose, eventFile, forLog, emailForLog };
 // <Jun Kai end>

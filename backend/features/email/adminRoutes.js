@@ -50,6 +50,7 @@ router.get('/status', auth.requireAuth, async (req, res) => {
                 providerName: PROVIDERS[provider] || provider,
                 sender: cfg.senderEmail || account,
                 configured,
+                problem: configStore.emailConfigProblem(), // a file that cannot be read is not "no account set up"
                 login: login && { status: login.status, summary: login.summary, latencyMs: login.latencyMs, cached: !!login.cached },
                 sent7d: sent.n === null || sent.n === undefined ? null : Number(sent.n),
                 lastSentAt: sent.last ? new Date(sent.last).toISOString() : null,

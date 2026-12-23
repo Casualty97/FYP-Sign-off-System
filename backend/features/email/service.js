@@ -31,7 +31,7 @@ const path = require('path');
 const paths = require('../../core/paths');
 const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
-const { getEmailConfig } = require('./configStore');
+const { getEmailConfig, emailConfigProblem } = require('./configStore');
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
 
@@ -996,6 +996,10 @@ let SENDER_EMAIL;
 // Initialize / reload email transporter from config file
 async function reloadEmailService() {
     const cfg = getEmailConfig();
+    // <Jun Kai start> a file that cannot be read is not "no account": the login in use stays, and the error says why
+    const problem = emailConfigProblem();
+    if (problem) throw new Error(problem);
+    // <Jun Kai end>
     const provider = (cfg.provider || '').toLowerCase();
 
     let transporter;
@@ -1642,11 +1646,14 @@ const sendBadgeEmail = async (recipientEmail, userData) => {
 // The thank you email of a feedback submission adds its start and end to that submission's trace
 // (backend/features/trace/submissionTrace.js), so the live twin shows whether the email went out and how long it took
 const traceContext = require('../../core/traceContext');
+const visitorLimit = require('./visitorLimit');
 async function sendThankYouEmailTraced(...args) {
     const trace = traceContext.current();
     traceContext.note(trace, 'email_start');
+    // the preview of the Email page (previewTransport) sends nothing, so it takes no place and is never stopped
+    const isPreview = Boolean(args[4] && args[4].previewTransport);
     try {
-        const result = await sendThankYouEmail(...args);
+        const result = isPreview ? await sendThankYouEmail(...args) : await visitorLimit.send(() => sendThankYouEmail(...args));
         traceContext.note(trace, 'email_done', { success: Boolean(result && result.success) });
         return result;
     } catch (error) {
@@ -1661,7 +1668,7 @@ module.exports = {
     reloadEmailService,
     sendThankYouEmail: sendThankYouEmailTraced, // <Jun Kai/>
     sendEmailAndUpdateFlag,
-    sendLostFoundAlertEmail,
+    sendLostFoundAlertEmail: (report) => visitorLimit.sendReport(() => sendLostFoundAlertEmail(report)), // <Jun Kai/>
     sendBadgeEmail,
     determineBadge,
     determineBadgeKeys,

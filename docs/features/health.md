@@ -20,6 +20,8 @@ Look (9 Nov 2026): the status pill on each card carries the state; a card that n
 
 Look (12 Nov 2026, picked from mockups): the summary is one big status line ("1 check needs attention", "All checks healthy") with the counts, tinted by the worst state. Checks that are not healthy come first under "Needs a look", the rest under "Healthy". Each card ends with a strip of its last 24 hours, one block per half hour showing the worst background result in it (GET /api/admin/health/history, from health_check_results; Ollama is not checked in the background, so its card says so). Log lines quoted in incidents lose the emoji of old console messages.
 
+Settings files (23 Dec 2026): the status line also names a settings file that is damaged, gone or cannot be opened, and for 7 days the copy that was kept of it (see [parameters.md](parameters.md)). It is not a check of its own. The line the server writes to its log about such a file is an error line like any other, so it can open an incident of the lowest level. The page asks for it together with the checks, so it says nothing while every check is switched off under Customise.
+
 Incidents (11 Nov 2026, moved 13 Nov 2026): the incidents the anomaly detection opens show on the Maintenance & Diagnostics page, in its fault panel and incident file, since 7 Dec 2026 (from 13 Nov 2026 they had their own Incidents page, and from 5 Dec 2026 they were a list at the bottom of the Maintenance & Diagnostics page); System Health keeps a short summary right under its status line: the counts, the three most urgent incidents and All incidents, a row opening that incident on the Maintenance & Diagnostics page. It sits there because the status line counts only the health checks, so an "All checks healthy" line can never hide a critical incident. The Customise option Incidents summary hides it for that admin without stopping the detection. The detectors, the page and the API are in docs/features/aiops.md. The detection also runs the health checks in the background every 5 minutes (every check except email and Ollama, the mail login every 30 minutes) and keeps the results in health_check_results, so Customise changes only what this page requests; a check hidden here still runs in the background.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
@@ -58,3 +60,39 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   ("Online means a report in the last N minutes"). Incidents keep their own minutes (Incidents, Settings, Named tablets
   offline), so the list and an incident can disagree.
 - The Server PC and Disk cards follow the alert lines set on the Hardware page (see hardware.md, Alert lines per part).
+
+## Pages while MySQL hangs (23 Dec 2026)
+- MySQL can hang: Windows still takes connections for it, but no answer ever comes, for example while its process is
+  frozen. A page that read the database then waited for ever. A browser opens at most 6 connections to one address, so
+  six waiting requests held back all others, also `GET /api/admin/maintenance/local`, which needs no database.
+- `backend/core/readGuard.js` ends that wait for the GET requests of the admin page: `/api/admin` and
+  `/api/pledgeboard/admin`, and `/api/tree` and `/api/parameters` when an admin is signed in, because the tree inside the
+  admin page keeps asking after the admin went on to another page. A read of the main pool that has no answer after 5
+  seconds asks one question, `SELECT 1` on a connection of its own.
+  - MySQL answers it: the read waits on and asks again after another 5 seconds, so a slow report is never cut off.
+  - No answer within 3 seconds: the read ends with the error "The database does not answer" (code ETIMEDOUT). So the
+    page shows its usual error after about 8 seconds.
+- From then on the reads of pages are not sent at all and end with the same error at once. The question stays open, and
+  its answer, or the first answer to anything on the main pool, ends this state. So the pages work again as soon as
+  MySQL goes on.
+- When the connection of the question breaks, for example because MySQL is started again, the next page that reads asks a
+  new one, at most once in 3 seconds. The reads of that page wait up to half a second for the answer, so the page works
+  at once when MySQL is back. A question that has been open for 10 minutes is replaced in the same way.
+- A count that could not be read is an error, not a 0. This holds for the feedback counts of the Dashboard
+  (`/api/admin/dashboard` and `/api/admin/feedback-stats`) and for the number of open incidents in the sidebar
+  (`/api/admin/aiops/status`). So these pages keep the numbers they had when they
+  read again by themselves, also when MySQL is stopped. A press on Refresh shows a sentence instead.
+- The terminal of the admin server gets one line when this starts and one when it ends.
+- `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
+  - POST, PUT and DELETE requests, background jobs, and everything the pages of the visitors ask for, also on a tablet
+    that gets them from the admin server. The visitor form asks for its questions once, so an error would stay on screen.
+  - Writes and transactions, also the ones inside a GET request. `GET /api/admin/lost-found-reports` creates or changes
+    its table before it reads, and `GET /api/admin/feedback-analysis-cache-storage` creates its table at its first use
+    after a server start.
+  - The small pools beside the main pool. Two GET requests read one without a limit: `/api/admin/twin/traces` and
+    `/api/admin/twin/usual`.
+  - A table that is locked, or a disk that does not answer, while MySQL itself still answers `SELECT 1`.
+- A MySQL that needs more than 3 seconds to let a new connection in and answer it, for example right after a cold start,
+  counts as not answering until that answer comes.
+- A read that is not sent does not wait in the pool, so the server readings kept for an incident count fewer waits
+  while this lasts.
