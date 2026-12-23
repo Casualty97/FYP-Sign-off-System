@@ -100,8 +100,7 @@ test('no alarm line from evidence or a setting that is missing, text or not a re
     assert.equal(line({}), 500);
     for (const bad of [undefined, null, '11', NaN, Infinity, -1, true]) assert.deepEqual([line({ baseline: bad }), line({ spread: bad })], [null, null], `${bad} as the usual answer time, and as its spread`);
     for (const bad of [undefined, null, 0, 6, 2.5, '3', 'constructor']) assert.equal(rules.alarmLine(EVIDENCE, bad), null, `sensitivity ${bad}`);
-    assert.equal(line({ metric: 'cpu' }), null, 'the usual CPU use is no answer time');
-    assert.equal(rules.alarmLine(null, 3), null);
+    assert.deepEqual([line({ metric: 'cpu' }), rules.alarmLine(null, 3)], [null, null], 'the usual CPU use is no answer time');
 });
 
 test('a reading is held against the line of the setting of today, and so is the one before it', () => {
@@ -115,8 +114,7 @@ test('a reading is held against the line of the setting of today, and so is the 
 test('the three bands, none for a reading that is not one, and 480 ms under the line with the usual 11 ms beside it', () => {
     const now = take(20, 480);
     assert.deepEqual([rules.bandOf(now), now.ms, now.usual, now.line], ['under', 480, 11, 500]);
-    assert.deepEqual([499, 500, 5000].map((ms) => rules.bandOf(reading(20, ms))), ['under', 'slow', 'slow']);
-    assert.equal(rules.bandOf(reading(20, null)), 'failed');
+    assert.deepEqual([499, 500, 5000, null].map((ms) => rules.bandOf(reading(20, ms))), ['under', 'slow', 'slow', 'failed']);
     const bad = [null, undefined, {}, reading(20, '14'), reading(20, NaN), reading(20, 14, { line: null }), reading(20, 14, { line: '500' }), reading(20, 14, { failed: undefined })];
     assert.deepEqual(bad.map((r) => rules.bandOf(r)), bad.map(() => null));
 });
@@ -171,8 +169,7 @@ test('readings of two different server processes cannot be compared', () => {
 });
 
 test('the same reading twice, or two in the wrong order, is no pair', () => {
-    assert.equal(resultOf(reading(31, 1240), reading(31, 1240)).reason, 'out-of-order');
-    assert.equal(resultOf(reading(46, 1240), reading(31, 14)).reason, 'out-of-order');
+    for (const [first, second] of [[31, 31], [46, 31]]) assert.equal(resultOf(reading(first, 1240), reading(second, 14)).reason, 'out-of-order');
     assert.equal(resultOf(reading(31, 1240, { steady: null }), reading(46, 14)).reason, 'out-of-order');
     assert.deepEqual(resultOf(reading(31, 1240), reading(46, 14, { steady: null })), { result: 'unknown', reason: 'out-of-order', before: 'slow', after: 'under', clock: 'unknown' });
 });
@@ -180,8 +177,7 @@ test('the same reading twice, or two in the wrong order, is no pair', () => {
 test('no result while the health rounds have stopped or the PC has just woken up', () => {
     const state = (runs, min, more = {}) => take(min, 14, { runs, ...more }).rounds;
     const runs = [...HOUR, ...SLOW];
-    assert.equal(state(runs, 16 + 11), 'ok', 'as old as it may be');
-    assert.equal(state(runs, 16 + 11.01), 'stopped');
+    assert.deepEqual([state(runs, 16 + 11), state(runs, 16 + 11.01)], ['ok', 'stopped'], 'as old as it may be, and a little older');
     for (const none of [[], null, undefined, 'text', [null], [{ at: iso(at(16)) }], [{ at: iso(at(16)), results: [{ key: 'kiosk', status: 'ok' }] }]]) assert.equal(state(none, 17), 'stopped');
     for (const maxAgeMs of [undefined, null]) assert.equal(state(runs, 16, { maxAgeMs }), 'stopped', 'no limit was passed in');
     assert.equal(state(runs, 17, { at: null }), 'stopped');
@@ -201,8 +197,7 @@ test('no result while the health rounds have stopped or the PC has just woken up
 
 test('a clock change between two readings keeps the result and says that times of day cannot be put in order', () => {
     const later = (movedMs, more = {}) => resultOf(reading(31, 1240), reading(46, 14, { at: at(46) + movedMs, ...more }));
-    assert.deepEqual([later(-60 * MIN).result, later(-60 * MIN).clock], ['better', 'changed']);
-    assert.deepEqual([later(60 * MIN).result, later(60 * MIN).clock], ['better', 'changed']);
+    for (const moved of [-60 * MIN, 60 * MIN]) assert.deepEqual([later(moved).result, later(moved).clock], ['better', 'changed']);
     assert.deepEqual([later(JUMP).clock, later(-JUMP).clock, later(JUMP + 1).clock, later(-JUMP - 1).clock], ['ok', 'ok', 'changed', 'changed']);
     assert.equal(rules.compare(reading(31, 1240), reading(46, 14), undefined).clock, 'unknown', 'no limit was passed in');
     assert.deepEqual([resultOf(reading(31, 1240), reading(46, 14, { at: null })).clock, resultOf(reading(31, 1240, { at: null }), reading(46, 14)).clock], ['unknown', 'unknown']);
@@ -742,7 +737,7 @@ test('the time that a round may be dated late covers the longest limit of its ch
     assert.ok(rules.ROUND_MS >= Math.max(...limits), `${rules.ROUND_MS} ms against ${Math.max(...limits)} ms`);
 });
 
-test('an answer from just after the PC woke up shows nothing about an archive', () => {
+test('an answer from just after the PC woke up or the server started shows nothing about an archive', () => {
     const none = { code: 'not-known', at: null };
     // asleep from 2:40 pm to 3:30 pm, and slow once more only because it had just woken up
     const woke = [...roundsWith(...STILL), round(at(90), 1100), round(at(91), 900, { followUp: true }), round(at(95), 14)];
@@ -754,6 +749,9 @@ test('an answer from just after the PC woke up shows nothing about an archive', 
         assert.deepEqual(after({ runs: roundsWith(...STILL, [44, 14]), readings }), none, 'the newest answer was slow, so nothing is said to fit');
         assert.deepEqual(after({ runs: roundsWith(...STILL, [44, 1150]), readings }), { code: 'still-slow', at: at(44) }, 'a normal round was slow after the end');
     }
+    // the server started again at 2:50 pm, and only its first answer or another one was slow. The rounds before that start still count
+    const again = (before, later) => after({ runs: roundsWith(...STILL, [44, before], [50.5, 640], [55.5, later]), readings: [reading(57, 14, { started: at(50) })] });
+    assert.deepEqual([again(14, 12), again(1100, 12), again(14, 900)], [{ code: 'fits', at: at(44) }, { code: 'still-slow', at: at(44) }, { code: 'still-slow', at: at(55.5) }]);
 });
 
 test('whether the slow answers stopped before or after the end is not known without a check near it', () => {
@@ -772,8 +770,7 @@ test('whether the slow answers stopped before or after the end is not known with
     assert.deepEqual(after({ unread: true }), none, 'older rounds could not be read, and one of them may have been fast');
     assert.equal(after({ unread: true, readings: [reading(31, 1240), reading(50, 900)] }).code, 'still-slow');
     assert.deepEqual(after({ runs: [...roundsWith(...STILL), round(at(-15), 14)] }), none, 'the clock was set back between two rounds');
-    assert.deepEqual(after({ maxAgeMs: undefined }), none);
-    assert.deepEqual(after({ asked: askedOf({ runs: null, since: null }) }), none);
+    for (const more of [{ maxAgeMs: undefined }, { asked: askedOf({ runs: null, since: null }) }]) assert.deepEqual(after(more), none, Object.keys(more)[0]);
     // the slow answers of the evidence are in no round: nothing shows that a check before the end was slow
     assert.deepEqual(after({ runs: [round(at(44), 14)], readings: [reading(46, 14)] }), none);
 });
@@ -782,7 +779,7 @@ test('a clock change or a restart between the readings leaves the order open', (
     const back = [reading(31, 1240), reading(46, 14, { at: at(-14) })];
     assert.deepEqual(after({ readings: back }), { code: 'order-not-known', at: null });
     assert.equal(after({ readings: [...back, reading(50, 14)] }).code, 'order-not-known', 'also when it changed two readings ago');
-    assert.equal(after({ readings: [reading(31, 1240), reading(46, 14, { pid: 5230 })] }).code, 'order-not-known');
+    for (const readings of [[reading(31, 1240), reading(46, 14, { pid: 5230 })], [reading(46, 14, { started: null })]]) assert.equal(after({ readings }).code, 'order-not-known');
     assert.equal(after({ clockJumpMs: undefined }).code, 'order-not-known');
 });
 

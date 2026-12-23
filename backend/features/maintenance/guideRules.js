@@ -91,10 +91,13 @@ function compare(before, after, clockJumpMs) {
 
 // The database answers in the rounds, { at, ms, wake }, ms null when the check failed. null when the rounds cannot be
 // used: no list, or times that run backwards, because the PC's clock was set back and they cannot be put in order then.
-function answersOf(runs, everySeconds) {
+// The rounds since the server started are marked on their own, as in the alarm: the first of them counts as a wake up.
+function answersOf(runs, everySeconds, started) {
     const times = Array.isArray(runs) ? runs.map((run) => timeOf(run && run.at)) : [null];
     if (times.some((time, i) => time === null || time < times[i - 1])) return null;
-    return markRounds(runs, everySeconds).flatMap((run) => run.results.filter((r) => r && r.key === 'database')
+    const older = times.filter((time) => time < started).length;
+    const rounds = [runs.slice(0, older), runs.slice(older)].flatMap((part) => markRounds(part, everySeconds));
+    return rounds.flatMap((run) => run.results.filter((r) => r && r.key === 'database')
         .map((r) => ({ at: run.at, ms: r.status === 'down' ? null : number(r.latencyMs), wake: run.wake })));
 }
 
@@ -380,7 +383,7 @@ function nextStep(state, { closed, busy }) {
 //   'fits':            every check up to the end was slow and the first one after it was not, which is no proof
 //   'not-known':       the checks do not show whether the slow answers stopped with it
 //   'end-not-known':   the end itself is not known for sure
-//   'order-not-known': the PC's clock was changed or the server restarted between the readings
+//   'order-not-known': the PC's clock was changed or the server restarted between the readings, or its start is not known
 function archiveThen({ asked, archive, runs, unread, readings, everySeconds, maxAgeMs, clockJumpMs }) {
     const newest = readings[readings.length - 1];
     const band = bandOf(newest);
@@ -389,13 +392,13 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
     if (!found.length || stillRuns(archive) || (band !== 'under' && band !== 'slow')) return null;
     // a run that was not saved, because there were more than MAX_ROWS, may have ended later
     if (runsOf(archive).length !== archive.count || !found.every(sureRun)) return { code: 'end-not-known', at: null };
-    if (readings.slice(1).some((reading, i) => compare(readings[i], reading, clockJumpMs).clock !== 'ok')) return { code: 'order-not-known', at: null };
+    if (number(newest.started) === null || readings.slice(1).some((reading, i) => compare(readings[i], reading, clockJumpMs).clock !== 'ok')) return { code: 'order-not-known', at: null };
     const { start, end } = found.reduce((last, run) => (run.end > last.end ? run : last));
     if (newest.at <= end + ROUND_MS) return null;
     // an answer from just after a wake up can be slow for that reason alone, and compare() does not judge one either
     const usable = (c) => c.ms !== null && !c.wake;
     const slow = (c) => usable(c) && c.ms >= newest.line;
-    const rounds = answersOf(runs, everySeconds);
+    const rounds = answersOf(runs, everySeconds, newest.started);
     const checks = [...(rounds || []), ...readings.map((r) => ({ at: r.at, ms: r.failed === false ? number(r.ms) : null, wake: r.rounds !== 'ok' }))]
         .sort((a, b) => a.at - b.at);
     const after = checks.filter((c) => c.at > end + ROUND_MS);
