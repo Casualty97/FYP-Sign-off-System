@@ -190,7 +190,7 @@ const miRanFix = (run) => !['', 'nothing'].includes(miFound(run));
 
 // the fix of an incident and how far it is. The story knows more; the list row is enough until the story loads.
 function miFix(inc, data) {
-    const full = data && data.fix, run = miRun(full && data.incident ? data.incident : inc), found = miFound(run);
+    const full = miDone(inc) ? null : data && data.fix, run = miRun(full && data.incident ? data.incident : inc), found = miFound(run);
     // checks are only made after a start that went through, and a test or a dry run starts nothing: neither is a failed start
     const went = (state) => (state === 'failed' && run && (run.check || run.proof === null) ? 'started' : state || 'offer');
     if (full) {

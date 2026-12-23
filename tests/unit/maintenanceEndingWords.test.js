@@ -77,6 +77,7 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
         assert.deepEqual([said.title, said.sentence], [title, sentence]);
         assert.deepEqual([said.tag, said.week, said.dot, said.kind, said.box], short);
         for (const words of inFile) assert.ok(said.file.includes(words), said.file);
+        assert.ok(said.file.includes(said.story), 'a story from before the closing changes nothing: ' + said.story);
         // the proof of a fix is only told next to the ending it belongs to, and the badge only for a fix that ran
         const proved = sentence.includes('found the kiosk server working');
         assert.equal(said.file.includes('Proof from the checks after the fix'), proved);
