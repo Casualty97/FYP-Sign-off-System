@@ -191,7 +191,7 @@ function mtPaintTimeline(o, stale, readAt) {
     if (!mtl.built) return;
     if (o) mtl.o = o;
     mtl.stale = stale === true;
-    mtl.readAt = readAt || null;
+    mtl.readAt = readAt;
     mtPaintAhead(mtl.o);
     mtlPaint(false);
 }
@@ -210,8 +210,8 @@ function mtlPaint(force) {
     // the Health checks lane: one bar per block, nothing where no check was saved
     const since = line && line.since ? miMs(line.since) : null;
     const rec0 = since !== null && since - mtl.from >= mtl.blockMs ? since : mtl.from;
-    // a lane from before never looks current: it says when it was read
-    const read = line && mtl.stale && mtl.readAt ? 'read ' + miAt(new Date(mtl.readAt).toISOString()) : '';
+    // a lane from before never looks current: it says when it was read (a lane always came with its time)
+    const read = line && mtl.stale ? 'read ' + miAt(new Date(mtl.readAt).toISOString()) : '';
     miSet(E.cap, read ? 'Health checks ' + read : rec0 > mtl.from ? 'Recorded since ' + mtlDay(rec0) : 'Past 7 days, recorded');
     let bars = '', bad = 0, warn = 0;
     if (line) {

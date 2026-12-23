@@ -44,7 +44,9 @@ function load(f) {
     delete require.cache[LOG];
     return require(LOG);
 }
-test.afterEach(() => { delete require.cache[DB]; delete require.cache[LOG]; });
+// a read that starts after its test has ended finds a closed stand in, never the real database module
+const CLOSED = { sidePool() { throw new Error('the test is over'); } };
+test.afterEach(() => { require.cache[DB] = { id: DB, filename: DB, loaded: true, exports: CLOSED }; delete require.cache[LOG]; });
 
 // every call answered, or 'no answer' for each one that has not answered after ms
 const within = (calls, ms) => Promise.all(calls.map((call) => Promise.race([call, new Promise((resolve) => setTimeout(resolve, ms, 'no answer'))])));

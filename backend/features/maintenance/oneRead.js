@@ -3,11 +3,11 @@
 // and the open incident of the kiosk server in routes.js).
 // <Jun Kai start>
 
-// read(kind, start) starts the read, or shares the one of that kind that is still out. After waitMs its callers get
-// null, but the read keeps its place until it ends: giving it up would not stop it in MySQL, so a new query every round
-// would pile up there. Calls that come in that time get null at once, and never its late answer. A read that fails gives
-// null too. keepMs: after this long a read that never ended loses its place, for a pool where a connection that died
-// without a word is noticed late; left out, only its end frees the place
+// read(kind, start) starts the read (start is an async function), or shares the one of that kind that is still out.
+// After waitMs its callers get null, but the read keeps its place until it ends: giving it up would not stop it in
+// MySQL, so a new query every round would pile up there. Calls that come in that time get null at once, and never its
+// late answer. A read that fails gives null too. keepMs: after this long a read that never ended loses its place, for a
+// pool where a connection that died without a word is noticed late; left out, only its end frees the place
 function createOneRead({ waitMs, keepMs = Infinity }) {
     const reading = {};
     return (kind, start) => {
@@ -23,7 +23,7 @@ function createOneRead({ waitMs, keepMs = Infinity }) {
                 if (reading[kind] === place) reading[kind] = null;
                 resolve(value);
             };
-            new Promise((done) => { done(start()); }).then(end, () => end(null));
+            start().then(end, () => end(null));
         });
         return place.answer;
     };

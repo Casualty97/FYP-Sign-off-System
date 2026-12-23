@@ -70,7 +70,8 @@ test('requests that share a look all get its answer, and a look that fails gives
     const f = routes();
     const both = [f.ask('/status'), f.ask('/overview')];
     await turn();
-    f.waiting.shift().resolve([{ ...OPEN, id: 3, detector: 'test' }, OPEN]);
+    // a test incident for the kiosk server is not a kiosk server that is down
+    f.waiting.shift().resolve([{ ...OPEN, id: 3, fingerprint: 'test:services:down:kiosk' }, OPEN]);
     assert.deepEqual(await Promise.all(both), [FOUND, FOUND]);
     const failed = f.ask('/status');
     await turn();

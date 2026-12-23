@@ -103,9 +103,10 @@ async function save(entry) {
 function createReads(given) {
     const d = { waitMs: READ_WAIT_MS, pool: () => db().sidePool(...READ_POOL), ...given };
     const out = {};
-    // the rows, or null when the database failed; it ends only when the query itself has ended
+    // the rows, or null when the database failed; it ends only when the query itself has ended. An answer that holds no
+    // rows makes made fail, which is null too (oneRead.js)
     const ask = (sql, params) => new Promise((resolve) => {
-        try { d.pool().query(sql, params, (error, rows) => resolve(error || !Array.isArray(rows) ? null : rows)); } catch { resolve(null); }
+        try { d.pool().query(sql, params, (error, rows) => resolve(error ? null : rows)); } catch { resolve(null); }
     });
     // one query of each kind at a time (oneRead.js); made turns its rows into the answer, and no rows is null
     const oneRead = createOneRead({ waitMs: d.waitMs });
