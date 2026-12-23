@@ -1460,9 +1460,9 @@ What should show:
 - With "Email every admin about faults" on: one email with the subject "Fault: Database not answering" once the
   outage counts. That is after 2 failed checks, about 1 to 2 minutes after step 1 with the default "Check every" of
   60 seconds. It goes to the list of admin addresses that the kiosk saved while the database still answered. A
-  second email with a subject that starts with "Fixed: Database answering again" follows once the incident was
-  written (`outageDown` and `outageBack` in `backend/features/aiops/faultMail.js`). Each is sent once for one
-  outage.
+  second email with a subject that starts with "Fixed: Database answering again" follows about 10 minutes after the
+  database answered again (`outageDown` and `outageBack` in `backend/features/aiops/faultMail.js`). There is at most
+  one Fault email an hour, so wait an hour before you repeat this test, or the second try may send no Fault email.
 - To confirm on the VM: whether the two admin pages can still show these words while the database is stopped,
   because the pages themselves read from the database.
 
