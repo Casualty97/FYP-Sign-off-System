@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 
+// <Jun Kai start>
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const RENAME_MS = 300; // how long a rename that Windows refuses is tried again, and how long a read waits for one
 const FRESH_MS = 5000; // a temp file older than this was left by a crash
@@ -20,8 +21,8 @@ function beingSaved(file) {
     });
 }
 
-// Windows takes the old file away a moment before the new one gets its name (90 ms was measured on a busy PC). A file
-// that is not there in that moment is not missing: this waits for it, and says whether it is there now.
+// Windows takes the old file away a moment before the new one gets its name (52 and 86 ms were measured on a busy PC). A
+// file that is not there in that moment is not missing: this waits for it, and says whether it is there now.
 function waitForSave(file) {
     const started = performance.now();
     while (!fs.existsSync(file)) {
@@ -31,13 +32,17 @@ function waitForSave(file) {
     return true;
 }
 
-// The bytes of a file another process may be saving. Throws like readFileSync does.
+// The bytes of a file another process may be saving. Throws like readFileSync does. The read itself says whether the file
+// is there: Windows can already list the new name while opening it still fails.
 function readBytes(file) {
-    for (let attempt = 0; ; attempt++) {
+    const started = performance.now();
+    for (;;) {
         try { return fs.readFileSync(file); }
-        catch (error) { if (error.code !== 'ENOENT' || attempt >= 10 || !waitForSave(file)) throw error; }
+        catch (error) { if (error.code !== 'ENOENT' || performance.now() - started >= RENAME_MS || !beingSaved(file)) throw error; }
+        pause(5);
     }
 }
+// <Jun Kai end>
 
 function readJson(file, fallback) {
     try {
@@ -60,8 +65,9 @@ function writeJsonAtomic(file, data, { flush = false, patience = RENAME_MS } = {
         dropTmp(); // the disk is full: half a temp file helps nobody
         throw error;
     }
-    // Windows refuses the rename while another program has the file open. A read by the other server is short, so many
-    // quick tries before each pause find the moment between two reads. A virus scanner can hold it for a second or more.
+    // Windows refuses the rename while the file is open somewhere. A read by the other server is short, so many quick
+    // tries before each pause mostly find the moment between two reads. Next to a program that reads the file without a
+    // break, a save was still refused for a whole second now and then.
     const started = performance.now();
     for (let attempt = 0; ; attempt++) {
         try { fs.renameSync(tmp, file); return; }

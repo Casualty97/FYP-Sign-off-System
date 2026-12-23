@@ -22,26 +22,26 @@ const TEMP = `${FILE}.4711.tmp`;
 const clear = () => { for (const name of fs.readdirSync(path.dirname(FILE))) fs.rmSync(path.join(path.dirname(FILE), name)); };
 
 // the moment in the middle of a save: only the temp file is there, and it gets its name at the given look
-function middleOfSave(t, look) {
+function middleOfSave(t, method, look) {
     clear();
     fs.writeFileSync(TEMP, '{"from":"the save"}');
-    const real = fs.existsSync;
+    const real = fs[method];
     let looks = 0;
-    return t.mock.method(fs, 'existsSync', (file) => {
+    return t.mock.method(fs, method, (file, ...rest) => {
         if (file === FILE && ++looks === look) fs.renameSync(TEMP, FILE);
-        return real(file);
+        return real(file, ...rest);
     });
 }
 const timed = (work) => { const start = performance.now(); const result = work(); return { result, ms: performance.now() - start }; };
 
 test('a read in the middle of a save waits for the new file, and does not answer that there is none', (t) => {
-    const looked = middleOfSave(t, 4);
+    const reads = middleOfSave(t, 'readFileSync', 4);
     assert.deepEqual(readJson(FILE, 'nothing'), { from: 'the save' });
-    assert.equal(looked.mock.callCount(), 4);
+    assert.equal(reads.mock.callCount(), 4);
 });
 
 test('the default file never takes the place of settings that are being saved', (t) => {
-    middleOfSave(t, 4);
+    middleOfSave(t, 'existsSync', 4);
     assert.equal(paths.dataFile('a.json'), FILE);
     assert.equal(fs.readFileSync(FILE, 'utf8'), '{"from":"the save"}');
 });
@@ -70,11 +70,12 @@ test('a new kiosk without the file is told at once, also next to the temp file o
     fs.utimesSync(TEMP, old, old);
     fs.writeFileSync(path.join(folder, 'aa.json.4711.tmp'), '{}');
     fs.writeFileSync(path.join(folder, 'a.json.txt'), '{}');
-    const looked = t.mock.method(fs, 'existsSync');
+    const reads = t.mock.method(fs, 'readFileSync');
     assert.equal(readJson(FILE, 'nothing'), 'nothing');
-    assert.equal(looked.mock.callCount(), 1, 'it did not wait');
-    looked.mock.restore();
-    paths.dataFile('a.json');
+    assert.equal(reads.mock.callCount(), 1, 'it did not wait');
+    reads.mock.restore();
+    const { ms } = timed(() => paths.dataFile('a.json'));
+    assert.ok(ms < 250, `the default file is put there at once, after ${Math.round(ms)} ms`);
     assert.deepEqual(readJson(FILE, 'nothing'), { from: 'the default' });
 });
 
@@ -84,14 +85,22 @@ test('a save that never ends holds a read up for a moment only', () => {
     const { result, ms } = timed(() => readJson(FILE, 'nothing'));
     assert.equal(result, 'nothing');
     assert.ok(ms >= 250 && ms < 2500, `${Math.round(ms)} ms`);
+    const start = timed(() => paths.dataFile('a.json'));
+    assert.ok(start.ms >= 250 && start.ms < 2500, `${Math.round(start.ms)} ms`);
+    assert.deepEqual(readJson(FILE, 'nothing'), { from: 'the default' });
 });
 
-test('a file that is there and gone at every look does not hold a read for ever', (t) => {
+test('a file Windows lists already but cannot open yet is waited for', (t) => {
     clear();
-    const reads = t.mock.method(fs, 'readFileSync', () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); });
-    t.mock.method(fs, 'existsSync', () => true);
-    assert.equal(readJson(FILE, 'nothing'), 'nothing');
-    assert.equal(reads.mock.callCount(), 11);
+    fs.writeFileSync(FILE, '{"from":"the save"}');
+    const real = fs.readFileSync;
+    const until = performance.now() + 100;
+    t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (performance.now() < until) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return real(file, ...rest);
+    });
+    assert.equal(fs.existsSync(FILE), true);
+    assert.deepEqual(readJson(FILE, 'nothing'), { from: 'the save' });
 });
 
 test('a save whose place was taken in the middle by another file is tried again', (t) => {

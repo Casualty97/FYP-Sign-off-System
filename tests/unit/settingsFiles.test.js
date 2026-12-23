@@ -164,7 +164,7 @@ test('the kiosk settings are never read half written while another process saves
     console.log(`${reads} reads next to 200 saves: ${seen.size} saved versions seen, ${wrong} wrong reads, ${failed} failed saves`);
     assert.ok(seen.size > 20, `the reads ran next to the saves (${seen.size} versions seen in ${reads} reads)`);
     assert.equal(wrong, 0, `${wrong} of ${reads} reads gave the built in settings or a mix of two saves`);
-    // a virus scanner can hold a file that is read right after every save; such a save says it failed and the one before it stays
+    // next to reads without a break Windows can refuse a swap for a whole second; that save says it failed and the one before it stays
     assert.equal(parameters.readParametersConfig().feedbackMessages.thankYouTitle, `v${last}`);
     assert.ok(failed <= 20, `${failed} of 200 saves failed because the file was being read`);
 });
@@ -294,11 +294,11 @@ test('a read in the middle of a save gives the saved settings, not the built in 
         clear();
         await quiet(() => store.save('Ours'));
         fs.renameSync(at(store.name), at(`${store.name}.4711.tmp`)); // the moment before the new file gets its name
-        const real = fs.existsSync;
+        const real = fs.readFileSync;
         let looks = 0;
-        const look = t.mock.method(fs, 'existsSync', (file) => {
+        const look = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
             if (String(file) === at(store.name) && ++looks === 3) fs.renameSync(at(`${store.name}.4711.tmp`), at(store.name));
-            return real(file);
+            return real(file, ...rest);
         });
         const { lines, result } = await logOf(store.read);
         look.mock.restore();
