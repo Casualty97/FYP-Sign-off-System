@@ -66,32 +66,16 @@ const MYSQL_CLOSES = 'Wait a minute: this incident closes once the database answ
 const MYSQL_EVENTS = 'If it will not start, open **Event Viewer**, **Windows Logs**, **Application**, look for MySQL errors and tell the team.';
 const OPEN_SERVICES = `Press the ${key('Windows')} key, type **Services** and open it.`;
 function mysqlDownSteps(mysql) {
-    const start = 'If its status is not **Running**, right-click it and choose **Start**.';
-    const confirmed = "Once IT has confirmed which service is the kiosk's: if its status is not **Running**, right-click it and choose **Start**.";
-    switch (mysql.kind) {
-        case 'service': return [OPEN_SERVICES, `Find ${mysqlService.nameOf(mysql, '**')} in the list: it runs the kiosk's database.`, start, MYSQL_CLOSES, MYSQL_EVENTS];
-        case 'elsewhere': return [`${mysqlService.elsewhere(mysql.host)}.`,
-            'Check with IT that this is the right address, that the PC with this address is on and connected to the network, and that MySQL is running there.', MYSQL_CLOSES];
-        case 'none': return ["No MySQL service was found on this PC, so the kiosk's database may run without one.",
-            "Ask IT how the kiosk's database is started, and to start it again.", MYSQL_CLOSES];
-        case 'found': return [OPEN_SERVICES, `This PC has ${mysql.services.length === 1 ? 'one MySQL service' : 'these MySQL services'}: ${mysqlService.namesOf(mysql.services, '**')}. ` +
-            `It is not confirmed that the kiosk uses ${mysql.services.length === 1 ? 'it' : 'one of them'}, so check with IT before you start or restart one.`, confirmed, MYSQL_CLOSES, MYSQL_EVENTS];
-        default: return [OPEN_SERVICES, `The kiosk's MySQL service is not confirmed yet. It is usually ${mysqlService.usual('**')}. Check with IT before you start or restart one.`,
-            confirmed, MYSQL_CLOSES, MYSQL_EVENTS];
-    }
+    if (mysql.kind !== 'service') return [`${mysqlService.hint(mysql)}.`, MYSQL_CLOSES];
+    return [OPEN_SERVICES, `Find ${mysqlService.nameOf(mysql, '**')} in the list: it runs the kiosk's database.`,
+        'If its status is not **Running**, right-click it and choose **Start**.', MYSQL_CLOSES,
+        'If it is **Running** and this incident stays open, ask IT to restart it.', MYSQL_EVENTS];
 }
 
 // the last step for a slow database: a restart by hand at a quiet time, and only of a service proven to be the kiosk's
-function mysqlSlowStep(mysql) {
-    if (mysql.kind === 'service') return `If it stays slow for an hour, restart MySQL by hand at a quiet time: **Services**, right-click ${mysqlService.nameOf(mysql, '**')}, **Restart**.`;
-    const ask = "If it stays slow for an hour, ask IT to restart the kiosk's database at a quiet time";
-    switch (mysql.kind) {
-        case 'elsewhere': return `${ask}.`;
-        case 'none': return `${ask}: no MySQL service was found on this PC.`;
-        case 'found': return `${ask}. This PC has ${mysqlService.namesOf(mysql.services, '**')}, but it is not confirmed that the kiosk uses ${mysql.services.length === 1 ? 'it, so do not restart it' : 'one of them, so do not restart one'} yourself.`;
-        default: return `${ask}. Its service is usually ${mysqlService.usual('**')}, but that is not confirmed yet, so do not restart one yourself.`;
-    }
-}
+const mysqlSlowStep = (mysql) => (mysql.kind === 'service'
+    ? `If it stays slow for an hour, restart MySQL by hand at a quiet time: **Services**, right-click ${mysqlService.nameOf(mysql, '**')}, **Restart**.`
+    : "If it stays slow for an hour, ask IT to restart the kiosk's database at a quiet time. Do not restart a MySQL service yourself.");
 
 const KIOSK_LOG = [
     step('Open the **logs** folder in the project folder and open **app-events-kiosk.jsonl** with Notepad.'),
@@ -123,7 +107,7 @@ const STEPS = {
     'check-mysql': (incident, { mysql = mysqlService.current() } = {}) => (incident.kind === 'slow'
         ? [
             ...(mysql.kind === 'elsewhere'
-                ? [step(`${mysqlService.elsewhere(mysql.host)}. Ask IT what is using the CPU and the disk on the PC with this address.`)]
+                ? [step(`The kiosk's database is at ${mysql.host}, not on this PC. Ask IT what is using the CPU and the disk on the PC with this address.`)]
                 : [
                     step(`${OPEN_TASK_MANAGER} Click the **CPU** column, then the **Disk** column.`),
                     step('If **mysqld** is at the top, give it a few minutes: a backup or a large archive slows it for a while.')

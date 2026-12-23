@@ -76,7 +76,7 @@ async function checkDatabase() {
         return { ...base, status: ms > 1000 ? 'warn' : 'ok', summary: `MySQL ${value.version} answered in ${ms} ms`, detail: { database: value.name, host: process.env.DB_HOST || 'localhost', hint }, latencyMs: ms };
         // <Jun Kai end>
     } catch (error) {
-        // <Jun Kai start> the hint uses the last lookup; the one started here proves nothing, and the check never waits for it
+        // <Jun Kai start> the hint uses the last lookup; no new one starts now, but the next good check looks at once
         const mysql = require('./mysqlService');
         mysql.refresh();
         return { ...base, status: 'down', summary: 'Not reachable', detail: { error: error.message, hint: mysql.hint() }, latencyMs: null };
