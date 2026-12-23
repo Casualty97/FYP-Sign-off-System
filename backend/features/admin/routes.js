@@ -5789,6 +5789,7 @@ router.post('/vips', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
         }
 
         console.debug(`✅ VIP added with ID: ${this.lastID}`);
+        logAudit('ADD_VIP', req.session.user.username, 'vip', this.lastID, req); // <Jun Kai/> the number of the VIP, never the name
 
         return res.json({
             success: true,
@@ -5826,6 +5827,7 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
         }
 
         console.debug(`✅ VIP deleted: ${forLog(name)}`); // <Jun Kai/>
+        logAudit('DELETE_VIP', req.session.user.username, 'vip', null, req); // <Jun Kai/> without the name, so it does not outlive the VIP
         return res.json({
             success: true,
             message: 'VIP deleted successfully',
@@ -5838,24 +5840,20 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
 // ==================== 20. FORM UI CONFIGURATION ====================
 // Read + write feedback form UI settings 
 
-const FORM_UI_CONFIG_PATH = paths.dataFile('form-ui.json');
+// <Jun Kai/> reads backend/data/form-ui.json, and keeps a copy of a damaged file before it is saved over
+const formUiFile = require('../../core/settingsFile').open('form-ui.json');
 
 // GET /api/admin/form-ui
 // Load current form UI configuration
 router.get('/form-ui', auth.requireAuth, (req, res) => {
   try {
-    if (!fs.existsSync(FORM_UI_CONFIG_PATH)) {
-      return res.json({
-        background: '',
-        landingTitle: '',
-        landingSubtitle: '',
-        showLandingPageQRCode: false
-      });
-    }
-
-    const raw = fs.readFileSync(FORM_UI_CONFIG_PATH, 'utf8');
-    const data = JSON.parse(raw);
-    res.json(data);
+    // <Jun Kai/> nothing that can be read: the built in start screen
+    res.json(formUiFile.read() || {
+      background: '',
+      landingTitle: '',
+      landingSubtitle: '',
+      showLandingPageQRCode: false
+    });
   } catch (error) {
     console.error('❌ Error reading form-ui.json:', error);
     res.status(500).json({ success: false, error: 'Failed to load form UI config' });
@@ -5889,11 +5887,7 @@ router.put('/form-ui', auth.requireAdmin, (req, res) => { // <Jun Kai/> System A
       showLandingPageQRCode
     };
 
-    // Ensure config folder exists
-    const dir = path.dirname(FORM_UI_CONFIG_PATH);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-    fs.writeFileSync(FORM_UI_CONFIG_PATH, JSON.stringify(payload, null, 2), 'utf8');
+    formUiFile.save(payload); // <Jun Kai/>
 
     // Optional: audit log (uses your existing audit logger)
     if (req.session?.user?.username) {
@@ -7362,16 +7356,20 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     if (!need) return res.status(400).json({ success: false, error: `Unknown provider "${merged.provider}"` });
     const missing = need.filter((f) => !merged[merged.provider] || String(merged[merged.provider][f] ?? '').trim() === '');
     if (missing.length) return res.status(400).json({ success: false, error: `Missing ${merged.provider} settings: ${missing.join(', ')}` });
-    emailConfigStore.saveEmailConfig(merged);
+    const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>
+    // <Jun Kai/> who changed the mail account and when, never the account itself
+    const logChange = () => logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req);
     if (emailService.reloadEmailService) {
       try {
         await emailService.reloadEmailService(); // no restart
       } catch (reloadErr) {
-        emailConfigStore.saveEmailConfig(existing); // keep the settings that worked
+        // <Jun Kai/> when the old file (a damaged one too) cannot be put back, the new one stays, so that is a change too
+        try { putBack(); } catch (err) { logChange(); throw err; } // keep the settings that worked
         await emailService.reloadEmailService().catch(() => {});
         return res.status(400).json({ success: false, error: `Not saved, the mail service rejected these settings: ${reloadErr.message}` });
       }
     }
+    logChange(); // <Jun Kai/>
     res.json({ success: true, message: 'Email config saved and reloaded.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

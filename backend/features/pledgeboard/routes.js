@@ -34,6 +34,7 @@ const { forLog } = require('../../core/log'); // <Jun Kai/> request values are p
 const { detectPledgeSentimentRule } = require('../feedback/pledgeSentiment');
 
 const pledgeTopicsPath = paths.dataFile('pledge-topics.json');
+const pledgeTopicsFile = require('../../core/settingsFile').open('pledge-topics.json'); // <Jun Kai/> saves the topics; a damaged file is copied first
 const DEFAULT_PLEDGE_TOPICS = [
     { value: 'climate-change', label: 'Climate Change' },
     { value: 'renewable-energy', label: 'Renewable Energy' },
@@ -445,10 +446,10 @@ router.put('/admin/topics', auth.requireAuth, (req, res) => { // <Jun Kai/> sign
     }
 
     try {
-        ensurePledgeTopicConfig();
-        fs.writeFileSync(pledgeTopicsPath, JSON.stringify(topics, null, 2));
+        pledgeTopicsFile.save(topics); // <Jun Kai/>
         res.json({ success: true, topics });
     } catch (error) {
+        console.error('❌ Could not save the pledge topics:', error.message); // <Jun Kai/>
         res.status(500).json({ success: false, error: 'Failed to save pledge topics' });
     }
 });

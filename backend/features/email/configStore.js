@@ -1,35 +1,28 @@
 // Owner: Role 3, Jun Kai. Previous team: none marked.
-const fs = require('fs');
-const path = require('path');
-const paths = require('../../core/paths');
+// <Jun Kai start> a damaged file is copied before a new account is saved over it, and no text of it is ever passed on
+const settingsFile = require('../../core/settingsFile').open('emailConfig.json');
 
-const CONFIG_PATH = paths.dataFile('emailConfig.json');
+const noAccount = () => ({
+  provider: 'gmail',
+  senderEmail: '',
+  gmail: { user: '', pass: '' },
+  outlook: { user: '', pass: '' },
+  custom: { host: '', port: 587, secure: false, user: '', pass: '' }
+});
 
-function ensureConfigFile() {
-  const dir = path.dirname(CONFIG_PATH);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+// why the last read gave no saved account (a damaged file, or one that cannot be opened), or null
+const emailConfigProblem = () => settingsFile.trouble();
 
-  if (!fs.existsSync(CONFIG_PATH)) {
-    const defaultConfig = {
-      provider: 'gmail',
-      senderEmail: '',
-      gmail: { user: '', pass: '' },
-      outlook: { user: '', pass: '' },
-      custom: { host: '', port: 587, secure: false, user: '', pass: '' }
-    };
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(defaultConfig, null, 2), 'utf8');
-  }
-}
-
+// The saved account, or an empty one. Without a provider when the file could not be read: which one it was is not known.
 function getEmailConfig() {
-  ensureConfigFile();
-  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  const saved = settingsFile.read();
+  if (saved) return saved;
+  return settingsFile.state() === 'missing' ? noAccount() : { ...noAccount(), provider: '' };
 }
 
-function saveEmailConfig(cfg) {
-  ensureConfigFile();
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf8');
-}
+// Returns a function that puts the file from before this save back
+const saveEmailConfig = (cfg) => settingsFile.save(cfg);
+// <Jun Kai end>
 
 function getSafeEmailConfig() {
   const cfg = getEmailConfig();
@@ -50,4 +43,4 @@ function getSafeEmailConfig() {
   };
 }
 
-module.exports = { getEmailConfig, saveEmailConfig, getSafeEmailConfig };
+module.exports = { getEmailConfig, saveEmailConfig, getSafeEmailConfig, emailConfigProblem };

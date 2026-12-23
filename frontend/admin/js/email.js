@@ -160,7 +160,9 @@ async function loadEmailHealth(refresh) {
     if (s.sent7d !== null && s.sent7d !== undefined) counts.push([s.sent7d, 'sent in 7 days']);
     if (s.lastSentAt) counts.push([emailAgo(s.lastSentAt), 'last sent']);
     const time = s.lastTest ? `Last test ${emailAgo(s.lastTest.at)}: ${s.lastTest.ok ? 'sent' : 'failed'}` : 'No test sent yet';
-    if (!s.configured) {
+    if (s.problem) {
+      setEmailHealth('warn', 'The saved mail account cannot be read', s.problem, counts, time);
+    } else if (!s.configured) {
       setEmailHealth('warn', 'No mail account set up', 'Pick a provider, enter the account and save, then send yourself a test.', counts, time);
     } else if (!s.login || s.login.status === 'unknown') {
       setEmailHealth('muted', 'Mail account not checked', (s.login && s.login.summary) || 'Click Check again to log in to the mail server.', counts, time);
