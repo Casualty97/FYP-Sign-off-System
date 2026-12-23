@@ -505,7 +505,7 @@ function openingOf(incident, events) {
     const again = Math.max(0, ...events.map((e) => (e && e.type === 'reopened' ? Number(e.id) : 0)));
     const last = actualEpisodes(events.filter((e) => e && Number(e.id) >= again), incident.resolved_at).pop();
     if (incident.status !== 'resolved' && (last ? last.end !== null : events.some((e) => e && e.type === 'resolved'))) return none;
-    if (incident.status === 'resolved' && last && last.end !== null && timeOf(incident.resolved_at) > last.end) return none;
+    if (last && last.end !== null && timeOf(incident.resolved_at) > last.end) return none;
     return last || { start: timeOf(incident.opened_at), end: timeOf(incident.resolved_at), endEvent: null };
 }
 

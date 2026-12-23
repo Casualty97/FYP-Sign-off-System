@@ -796,6 +796,9 @@ test('slow until the row of the archive was written and quick from then on fits 
     const quick = [19, 24, 29, 34, 39, 44].map((min) => [min, 12]);
     assert.deepEqual(ran(at(18, 40), quick), { code: 'fits-reading', at: at(19) });
     assert.deepEqual([ran(at(18, 45), quick).at, ran(at(18, 44), quick).at], [at(24), at(19)], 'a round dated 15 seconds after its row may have been timed before it');
+    assert.equal(ran(at(18, 40), [...quick, [49, null]], { readings: [reading(17, 1280), reading(51, 12)] }).code, 'fits-reading', 'no answer later on, when it was long over');
+    const once = { runs: [...HOUR, SLOW[0], ...quick.map(([min, ms]) => round(at(min), ms))], readings: [reading(46, 12)] };
+    assert.deepEqual(ran(at(14), [], once), { code: 'fits-reading', at: at(19) }, 'one slow check, at the time of its row');
     // quick or without an answer once before its row, without an answer after it, or slow again after it
     const none = [[[17.5, 14], ...quick], [[17.5, null], ...quick], [quick[0], [24, null], ...quick.slice(2)], [...quick.slice(0, 5), [44, null]]].map((checks) => ran(at(18, 40), checks).code);
     assert.deepEqual(none, Array(4).fill('not-known'));
@@ -837,6 +840,7 @@ test('a slow check after the archive ended shows that it alone does not explain 
     const then = (first, last) => after({ runs: roundsWith(...STILL, first, ...later), readings: [reading(31, 1240), reading(61, last)] });
     assert.deepEqual([then([44, 14], 1150), then([44, 14], 12)], Array(2).fill({ code: 'slow-again', at: at(54) }));
     assert.deepEqual([then([44, 900], 1150), then([44, null], 1150)], [{ code: 'still-slow', at: at(44) }, { code: 'slow-again', at: at(54) }]);
+    assert.deepEqual(after({ runs: roundsWith(...STILL, [44, null]), readings: [reading(31, 1240), reading(50, 900)] }), { code: 'still-slow', at: at(50) }, 'a check that failed is not a fast one');
     const two = (...more) => after({ archive: ended(run(at(11), at(43)), run(...more)) });
     assert.deepEqual([two(at(1), at(12)), two(at(12), at(20))], [{ code: 'fits', at: at(44) }, { code: 'fits', at: at(44) }], 'of two archives the last end counts');
     assert.equal(two(at(12), at(20), { restarted: null }).code, 'end-not-known', 'one of the two ends is not sure');
@@ -853,6 +857,8 @@ test('an answer from just after the PC woke up or the server started shows nothi
     // asleep from 2:40 pm to 3:30 pm, and slow once more only because it had just woken up
     const woke = [...roundsWith(...STILL), round(at(90), 1100), round(at(91), 900, { followUp: true }), round(at(95), 14)];
     assert.deepEqual(after({ runs: woke, readings: [reading(31, 1240), reading(97, 14)] }), none);
+    // asleep while the archive ran, so the last slow answer before its end is no real one either
+    assert.deepEqual(after({ runs: roundsWith([19, 1200], [39, 1210], [44, 14]), readings: [reading(20, 1240), reading(46, 14)] }), none);
     for (const rounds of ['woke-up', 'stopped']) {
         const readings = [reading(31, 1240), reading(92, 1100, { rounds })];
         assert.deepEqual(after({ runs: roundsWith(...STILL), readings }), none, rounds);
@@ -931,7 +937,8 @@ test('no request has waited since the step before, when both servers counted all
     assert.deepEqual([late(at(32, 55)), late(at(32, 54))], ['none-since', 'not-known'], 'the first whole reading began 35 or 36 seconds after the step');
     // a wait in a reading that began before the step may have come before it
     assert.equal(waits({ admin: recent(4120, when(at(33, 30), { queued: { main: 4 } })) }).code, 'none-since');
-    assert.deepEqual(waits({}, { now: at(34, 1) }).code, 'none-since');
+    const first = { admin: recent(4120, undefined, at(30), 9), kiosk: recent(4200, undefined, at(30), 9) };
+    assert.deepEqual(waits(first, { now: at(34, 1) }), { code: 'none-since', from: at(33, 30), to: at(34) }, 'one whole reading of each is enough');
 });
 
 test('a wait in a whole reading after the step means that requests still wait, until two later readings of both servers count none', () => {
@@ -939,7 +946,8 @@ test('a wait in a whole reading after the step means that requests still wait, u
     const [still, stopped] = [{ code: 'still', from: at(35), to: at(35, 30) }, { code: 'stopped', from: at(34, 30), to: at(35) }];
     assert.deepEqual([waits({ admin: waited(at(35, 30)) }), waits({ admin: waited(at(35)) })], [still, stopped]);
     // of two waits the newest counts, whichever server had it
-    assert.deepEqual([waits({ admin: waited(at(34), at(35, 30)) }), waits({ admin: waited(at(34)), kiosk: waited(at(35, 30)) }), waits({ admin: waited(at(34), at(35)) })], [still, still, stopped]);
+    assert.deepEqual([waits({ admin: waited(at(34), at(35, 30)) }), waits({ admin: waited(at(34), at(35)) })], [still, stopped]);
+    assert.deepEqual([waits({ admin: waited(at(34)), kiosk: waited(at(35, 30)) }), waits({ admin: waited(at(35, 30)), kiosk: waited(at(34)) })], [still, still]);
     // one server is enough to see a wait, but both have to show that it stopped, with readings that are whole up to now
     const kiosk = (more, ...rest) => waits({ admin: waited(at(34)), kiosk: recent(4200, more, ...rest) }).code;
     assert.deepEqual([kiosk(), kiosk(undefined, at(30), 12), kiosk(undefined, at(30), 11)], ['stopped', 'stopped', 'still']);
