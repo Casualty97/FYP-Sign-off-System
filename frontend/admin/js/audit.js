@@ -274,6 +274,7 @@ const AUDIT_SENTENCES = {
     VISITOR_ARCHIVE_DOWNLOAD: 'downloaded visitor archive {id}',
     VISITOR_ARCHIVE_DECRYPT: 'decrypted visitor archive {id}',
     VISITOR_ARCHIVE_DELETE_FILE: 'deleted the file of visitor archive {id}',
+    VISITOR_ARCHIVE_DELETE_PHOTOS: 'deleted photos that belong to no submission ({name})',
     VISITOR_ARCHIVE_EXPIRE: 'removed expired visitor archive {id}',
 };
 // names for the {name} part, taken from the end of the target ("ai_settings:translate")

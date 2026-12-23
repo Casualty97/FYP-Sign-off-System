@@ -23,6 +23,11 @@ let vaUnlockedUntil = 0;
 let vaUnlockedAt = 0;         // when the last password was accepted; an overview asked for before that is out of date
 let vaUnlockNext = null;      // { action: 'view' | 'download' | 'reload', runId } once the password is accepted
 let vaDeleteRunId = null;
+let vaUnused = null;          // the last answer about the photos that belong to no submission
+let vaUnusedAskedAt = 0;      // when it was asked for; 0 asks again with the next load of the page
+let vaUnusedAsking = false;
+let vaUnusedAgain = false;
+let vaUnusedShown = 0;        // the number in the open dialog: a delete never takes more photos than that
 let vaSearchTimer = null;
 let vaViewLockTimer = null;
 let vaAnnounceTimer = null;
@@ -39,6 +44,7 @@ const VA_HISTORY_STEP = 100;
 const VA_HISTORY_FOLD = 5;
 let vaHistoryFolded = true;
 const VA_HISTORY_MAX = 1000;
+const VA_UNUSED_EVERY_MS = 10 * 60 * 1000;
 const VA_AUTO_NEEDS_DELETE = 'Automatic archiving needs Delete the records from the database. With export only, every run would save the same records again.';
 const VA_NETWORK_FOLDER = 'Choose a folder on this PC or on a drive plugged into it. Network folders are not supported.';
 const VA_KEY_ALERT = 'This archive was made with a different encryption key, so emails and contact details cannot be shown. Names, pledges and photos are still readable. To read them, the original key must be put back on this server.';
@@ -54,7 +60,8 @@ const VA_STAGES = [['collecting', 'Collecting'], ['writing', 'Writing'], ['verif
 const VA_KEEP_FIELDS = { 'feedback-keep': 'keep', 'lostfound-keep': 'keep', 'keep-files': 'keepFiles' };
 const VA_PASSWORD_HINTS = {
     'va-run-password': 'Needed to start an archive.', 'va-unlock-password': 'Archives stay unlocked for 10 minutes.',
-    'va-delete-password': 'Needed to delete an archive file.', 'va-confirm-password': 'Needed to delete archive files.'
+    'va-delete-password': 'Needed to delete an archive file.', 'va-confirm-password': 'Needed to delete archive files.',
+    'va-unused-password': 'Needed to delete photos.'
 };
 const VA_VIEW_COLUMNS = {
     feedback: ['Visitor', 'Pledge', 'Answers', 'Photos', 'Submitted'],
@@ -266,6 +273,7 @@ function vaApplyLimits(limits) {
 // manual: the Refresh button, which stays disabled until this load is done
 async function vaLoad(manual) {
     if (!document.getElementById('visitor-archive-page')) return;
+    if (manual === true) vaUnusedAskedAt = 0;
     if (vaLoading) {
         vaReloadQueued = true;
         return;
@@ -282,7 +290,9 @@ async function vaLoad(manual) {
             vaRequest(`/api/admin/visitor-archive/runs?limit=${vaHistoryLimit}`)
         ]);
         if (overview.status === 'rejected') throw overview.reason;
+        const wasRunning = !!(vaData && vaData.running);
         vaData = overview.value;
+        if ((wasRunning && !vaData.running) || Math.abs(Date.now() - vaUnusedAskedAt) >= VA_UNUSED_EVERY_MS) vaLoadUnused();
         vaApplyLimits(vaData.limits);
         if (startedAt >= vaUnlockedAt) vaUnlockedUntil = vaTime(vaData.unlockedUntil) || 0;
         vaArmViewLock();
@@ -1309,6 +1319,8 @@ function vaDialogClosed(id) {
     } else if (id === 'va-delete-dialog') {
         document.getElementById('va-delete-password').value = '';
         vaDeleteRunId = null;
+    } else if (id === 'va-unused-dialog') {
+        document.getElementById('va-unused-password').value = '';
     }
 }
 
@@ -2102,6 +2114,122 @@ async function vaSubmitDelete(event) {
     }
 }
 
+// ---- photos that belong to no submission ----
+
+// Asked for on its own and not every 30 seconds, because the server reads every submission for it
+async function vaLoadUnused() {
+    if (vaUnusedAsking) {
+        vaUnusedAgain = true;
+        return;
+    }
+    vaUnusedAsking = true;
+    vaUnusedAskedAt = Date.now();
+    try {
+        vaUnused = await vaRequest('/api/admin/visitor-archive/unused-photos');
+    } catch (error) {
+        console.debug('The photos without a submission could not be counted:', error.message);
+        vaUnused = { state: 'unknown' };
+    }
+    vaUnusedAsking = false;
+    if (vaUnusedAgain) {
+        // asked again in the meantime, for example after a delete: this answer is out of date
+        vaUnusedAgain = false;
+        vaLoadUnused();
+        return;
+    }
+    if (vaUnused.state === 'busy') vaUnusedAskedAt = 0;
+    vaRenderUnused();
+}
+
+// The line under the tiles, '' when there is nothing to say
+function vaUnusedText(answer) {
+    const { state, count, bytes, oldest, older } = answer;
+    if (state === 'some') {
+        const since = vaDayText(vaSgt(oldest).iso);
+        const start = count === 1 ? `1 photo (${vaBytes(bytes)}) from ${since} belongs to no submission.`
+            : `${vaNum(count)} photos (${vaBytes(bytes)}) belong to no submission, the oldest from ${since}.`;
+        return `${start} Usually the photo was saved, but the submission after it did not go through.`;
+    }
+    if (state === 'tooMany') {
+        return `${vaNum(count)} of ${vaPlural(older, 'photo')} older than 7 days ${count === 1 ? 'belongs' : 'belong'} to no submission. `
+            + 'That is more than half, which points to a wrong or older database, so they cannot be deleted here.';
+    }
+    if (state === 'busy') return 'Photos that belong to no submission are counted after the archive has finished.';
+    return state === 'none' ? '' : 'It could not be checked whether there are photos that belong to no submission. Press Refresh to try again.';
+}
+
+function vaRenderUnused() {
+    const text = vaUnusedText(vaUnused);
+    vaSetText('va-unused-text', text);
+    document.getElementById('va-unused-btn').hidden = vaUnused.state !== 'some';
+    document.getElementById('va-unused').hidden = !text;
+}
+
+function vaOpenUnused() {
+    if (!vaUnused || vaUnused.state !== 'some') return;
+    vaUnusedShown = vaUnused.count;
+    const [first, last] = [vaUnused.oldest, vaUnused.newest].map((at) => vaDayText(vaSgt(at).iso));
+    vaSetText('va-unused-count', `${vaPlural(vaUnused.count, 'photo')}, ${vaBytes(vaUnused.bytes)}`);
+    vaSetText('va-unused-dates', first === last ? `Saved on ${first}` : `Saved between ${first} and ${last}`);
+    document.getElementById('va-unused-password').value = '';
+    vaPasswordReset('va-unused-password');
+    document.getElementById('va-unused-error').hidden = true;
+    vaOpenDialog('va-unused-dialog', 'va-unused-password');
+}
+
+// "10 photos were deleted. 2 could not be deleted (EBUSY), try again later"
+function vaUnusedResult(result) {
+    const { deleted, failed, code, kept, left } = result;
+    const were = (n) => `${vaNum(n)} ${n === 1 ? 'was' : 'were'}`;
+    const parts = [deleted ? `${vaPlural(deleted, 'photo')} ${deleted === 1 ? 'was' : 'were'} deleted` : 'No photo was deleted'];
+    if (failed) parts.push(`${vaNum(failed)} could not be deleted (${code}), try again later`);
+    if (kept) parts.push(`${were(kept)} kept, because ${kept === 1 ? 'it is' : 'they are'} in use now`);
+    if (left) parts.push(`${were(left)} kept, because the database stopped answering`);
+    return parts.join('. ');
+}
+
+async function vaSubmitUnused(event) {
+    event.preventDefault();
+    const dialog = document.getElementById('va-unused-dialog');
+    const input = document.getElementById('va-unused-password');
+    const errorBox = document.getElementById('va-unused-error');
+    errorBox.hidden = true;
+    if (!input.value) {
+        vaPasswordError('va-unused-password', 'Enter your password.');
+        return;
+    }
+    const button = document.getElementById('va-unused-submit');
+    button.disabled = true;
+    try {
+        const result = await vaRequest('/api/admin/visitor-archive/unused-photos', 'DELETE', { password: input.value, count: vaUnusedShown });
+        input.value = '';
+        const all = result.deleted === result.total;
+        // the line goes first, so the focus lands on the history heading instead of a button that is gone
+        if (all) {
+            vaUnused = { state: 'none' };
+            vaRenderUnused();
+        }
+        const tell = () => {
+            const text = vaUnusedResult(result);
+            showNotification(text, all ? 'success' : 'warning');
+            vaAnnounce(vaSentence(text));
+            vaLoadUnused();
+        };
+        // a delete of many photos takes a while, so the dialog may be closed by now
+        if (dialog.open) vaCloseDialog('va-unused-dialog', tell);
+        else tell();
+    } catch (error) {
+        if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-unused-password', error.message);
+        else {
+            errorBox.textContent = vaSentence(error.message);
+            errorBox.hidden = false;
+            vaLoadUnused();
+        }
+    } finally {
+        button.disabled = false;
+    }
+}
+
 // listeners are delegated and bound once
 function vaBind() {
     const form = document.getElementById('va-settings-form');
@@ -2120,7 +2248,7 @@ function vaBind() {
     document.getElementById('va-history-wrap').addEventListener('scroll', vaUpdateTableFade, { passive: true });
     window.addEventListener('resize', vaUpdateTableFade);
     document.getElementById('va-archive-form').addEventListener('change', vaArchiveFormChanged);
-    for (const id of ['va-run-password', 'va-unlock-password', 'va-delete-password', 'va-confirm-password']) {
+    for (const id of ['va-run-password', 'va-unlock-password', 'va-delete-password', 'va-confirm-password', 'va-unused-password']) {
         document.getElementById(id).addEventListener('input', () => vaPasswordReset(id));
     }
     // each password form names its account, so password managers fill the right one
