@@ -333,14 +333,7 @@ check('snapshot: the route table matches tests/contracts/routes.snapshot.txt', (
 });
 
 // <Jun Kai start>
-// ---------------------------------------------------------------- 12. admin routes ask for a sign-in
-// 36 routes of the old admin router answered without a sign-in until 19 Nov 2026, and so did the admin routes of the
-// pledgeboard router. The sign-in has to be the first thing after the path, so that nothing (a file upload, for one)
-// runs before it.
-check('sign-in: every admin route asks for a sign-in before anything else', () => {
-  const problems = require('./signInCheck')({ read, files: BACKEND_JS });
-  return problems;
-});
+// 12. admin routes ask for a sign-in: tests/unit/adminSignIn.test.js, which reads the routes of the loaded routers
 
 // ---------------------------------------------------------------- 13. files of one PC
 // The pull request check only sees the files of that pull request, so a file that is already tracked needs this one.
@@ -364,7 +357,7 @@ for (const c of checks) {
   try { problems = c.fn(); } catch (e) { problems = [`check crashed: ${e.message}`]; }
   const ok = problems.length === 0;
   if (!ok) failed++;
-  summary.push(`${ok ? 'PASS' : 'FAIL'}  ${c.name}${ok ? '' : ` (${problems.length})`}${problems.note ? `: ${problems.note}` : ''}`);
+  summary.push(`${ok ? 'PASS' : 'FAIL'}  ${c.name}${ok ? '' : ` (${problems.length})`}`);
   if (!ok) for (const p of problems) summary.push(`        ${p}`);
 }
 summary.push(`\n${checks.length - failed}/${checks.length} contract checks passed; ${ROUTES.length} routes in the table`);
