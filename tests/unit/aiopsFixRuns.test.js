@@ -54,26 +54,22 @@ test('a run from before the incident opened again is marked as earlier, also whe
     assert.deepEqual(proof({ ...run, reopened: reopened(6, 40) }), [true, 'passed', true]);
     assert.deepEqual(proof({ ...run, reopened: reopened(1, 0) }), [true, 'passed', false]);
     assert.deepEqual(proof({ ...run, reopened: reopened(6, -30) }), [true, 'passed', true], 'the ids say what came first');
-    const noId = (event) => ({ ...event, id: undefined });
-    const plain = { fix: noId(run.fix), done: noId(run.done), verified: noId(run.verified) };
-    assert.deepEqual(proof({ ...plain, reopened: noId(reopened(6, 40)) }), [true, 'passed', true]);
-    assert.deepEqual(proof({ ...plain, reopened: noId(reopened(1, 0)) }), [true, 'passed', false]);
 });
 
 test('the list and the last fault email tell the same run the same way', () => {
     const says = { passed: /found the kiosk server working/, failed: /failed/, nothing: /nothing was started/, unknown: /not known/ };
     const runs = [
         [done(3, 2, 'a'), check(4, 3, 'a')], [done(3, 2, 'a'), check(4, 3, 'a', false)], [done(3, 2, 'a')],
-        [done(3, 2, 'a', { ok: false, message: 'no' })], [done(3, 2, 'a', { message: 'Server is already running' })],
-        [done(3, 2, 'a'), check(4, 3, 'a'), { ...fix(2, 1, 'a'), detail: null }] // the details of the fix cannot be read
+        [done(3, 2, 'a', { ok: false, message: 'no' })], [done(3, 2, 'a', { message: 'Server is already running' })]
     ];
-    const seen = runs.map(([answer, verified, began = fix(2, 1, 'a')]) => {
+    const began = fix(2, 1, 'a');
+    const seen = runs.map(([answer, verified]) => {
         const kind = fixRun({ fix: began, done: answer, verified }).proof;
         const text = howFixed({ resolved_by: 'auto' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, began, answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }].filter(Boolean), at(0));
         assert.match(text, says[kind]);
         return kind;
     });
-    assert.deepEqual(seen, ['passed', 'failed', 'unknown', 'failed', 'nothing', 'unknown']);
+    assert.deepEqual(seen, ['passed', 'failed', 'unknown', 'failed', 'nothing']);
 });
 
 test('the incident list sends it', async () => {

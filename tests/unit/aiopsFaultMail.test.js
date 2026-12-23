@@ -123,7 +123,7 @@ test('a fault recorded at the start that closes and opens again before the next 
     assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)']);
 });
 
-test('a reminder after 30 minutes when nobody acknowledged it, once; none when it was acknowledged', async () => {
+test('a reminder after 30 minutes when it is still open, once; none when it was acknowledged', async () => {
     const s = setup();
     await primed(s);
     const id = await s.open();
@@ -136,7 +136,7 @@ test('a reminder after 30 minutes when nobody acknowledged it, once; none when i
     s.later(30);
     await s.mail.sweep();
     assert.equal(s.subjects().filter((x) => x.startsWith('Still open')).length, 2); // one email to each of the two admins
-    assert.match(s.world.sent.find((m) => m.subject.startsWith('Still')).text, /nobody has acknowledged it/);
+    assert.match(s.world.sent.find((m) => m.subject.startsWith('Still')).text, /This fault is still open 31 minutes after it was found\./);
 
     const t = setup();
     await primed(t);

@@ -2,15 +2,16 @@
 // <Jun Kai start>
 // Fault emails: when a real fault opens (the kiosk server down, a step of the visitor path check failing at Very high, or
 // the database not answering), every active admin with an email address gets one email. A reminder follows after 30
-// minutes when nobody has acknowledged it, and one more once its incident has stayed closed for 10 minutes. That last one
+// minutes when it is still open, and one more once its incident has stayed closed for 10 minutes. That last one
 // says only what is recorded: a fix that ran and what the checks after it found, what an admin wrote, or that the alarm
 // stayed quiet. The app cannot see what somebody does on the PC, so it never says that a fault fixed itself. Warnings such
 // as a busy CPU never send an email, and neither do test incidents. The switch is "Fault emails" in the incident settings;
 // it starts off.
 //
-// An email that cannot go out (the mail account is not set up or the send fails) waits and is tried again at the next
-// check, marked "sent late"; one about a fault or an outage that is over is dropped after a day. What was sent and what
-// waits is kept in data/fault-mail.json, so a restart never sends the same email twice and never forgets one.
+// An email that cannot go out (the mail account is not set up or the send fails) is tried again at the next check and
+// marked "sent late". A last email that still waits after a day is dropped. A fault that is over before its first email
+// could go out is never mailed; only an outage of the database still gets its last email then. What was sent and what
+// waits is kept in data/fault-mail.json, so a restart does not send an email twice or forget one that waits.
 // The admin addresses are kept in data/fault-mail-recipients.json, so the "database not answering" email can still go out
 // while the database is down.
 //
@@ -50,10 +51,12 @@ function sgtTime(at) {
 
 function minutesText(diffMs) {
     const minutes = Math.max(1, Math.round(diffMs / MINUTE));
-    if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'}`;
     const hours = Math.floor(minutes / 60);
     const rest = minutes % 60;
-    return `${hours} hour${hours === 1 ? '' : 's'}${rest ? ` ${rest} min` : ''}`;
+    const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    if (!hours) return many(minutes, 'minute');
+    if (hours >= 48) return `${many(Math.floor(hours / 24), 'day')}${hours % 24 ? ` ${many(hours % 24, 'hour')}` : ''}`;
+    return `${many(hours, 'hour')}${rest ? ` ${rest} min` : ''}`;
 }
 
 // the time between two times as the email prints them (whole minutes), or '' when the second is not after the first
@@ -102,7 +105,6 @@ function episodeEvents(events, episodeAt) {
 }
 
 function runLine(run, at) {
-    if (!run.readable) return `A fix ran at ${at}, but its details cannot be read, so it is not known what it did.`;
     const ran = run.automatic ? `At ${at} the app ran the fix "${run.label}" by itself` : `At ${at} ${run.by || 'an admin'} approved the fix "${run.label}"`;
     const why = run.answered === false ? ': the kiosk server did not answer every time' : run.answered === true ? ': the kiosk server answered, but its wall page or the data for it did not load' : '';
     if (run.nothing) {
@@ -141,7 +143,7 @@ function quietLines(row, closedAt, run, mine, clock, conf) {
     const span = spanText(run.at, closedAt);
     const story = `${quiet}${span ? `, ${span} after the fix ran` : ''}.`;
     const seenAfter = seenAt - ms(run.at);
-    const worked = run.check === 'passed' && !run.nothing && after >= 0 && after <= healthMs + quietMs && seenAfter >= -2 * everyMs && seenAfter < healthMs;
+    const worked = run.check === 'passed' && !run.nothing && gone >= 0 && after <= healthMs + quietMs && seenAfter >= -2 * everyMs && seenAfter < healthMs;
     return worked ? story : `${story} The app cannot say that the fix ended the fault. ${unknown}`;
 }
 
@@ -161,34 +163,27 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const closing = mine.filter((event) => event.type === 'resolved').pop();
     const closedAt = closing ? closing.at : row.resolved_at;
     const detail = detailOf(closing);
-    const byRow = row.resolved_by && row.resolved_by !== 'auto' ? row.resolved_by : null;
-    const by = detail.by || byRow;
-    const marked = mine.filter((event) => event.type === 'verdict').pop();
-    const mark = detailOf(marked);
-    const falseAlarm = (row.verdict || mark.verdict) === 'false-alarm';
-    const closedAsFalse = detail.reason === 'false-alarm' || (!closing && falseAlarm && !!byRow);
+    const by = row.resolved_by === 'auto' ? null : row.resolved_by;
+    const falseAlarm = row.verdict === 'false-alarm';
+    // the mark that closes an incident is saved with the same time as the closing (incidents.js)
+    const closedAsFalse = detail.reason === 'false-alarm' || (!closing && falseAlarm && ms(row.verdict_at) === ms(row.resolved_at));
     let fixed = !falseAlarm;
     if (closedAsFalse) {
         fixed = false;
-        lines.push(`At ${clock(closedAt)} ${by || 'an admin'} marked it as a false alarm, so the incident closed.${falseAlarm || !mark.verdict ? '' : ' That mark was changed later.'}`);
+        lines.push(`At ${clock(closedAt)} ${by} marked it as a false alarm, so the incident closed.${falseAlarm ? '' : ' That mark was changed later.'}`);
     } else if (detail.reason === 'detector-off') {
         fixed = false;
         lines.push('Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.');
     } else if (by) {
-        const text = detail.note || (closing ? null : row.resolve_note);
-        lines.push(`At ${clock(closedAt)} ${by} marked it as fixed.${text ? ` Their note: "${text}"` : ''}`);
-    } else if (closing || row.resolved_by === 'auto') {
+        lines.push(`At ${clock(closedAt)} ${by} marked it as fixed.${row.resolve_note ? ` Their note: "${row.resolve_note}"` : ''}`);
+    } else {
         const last = runs[runs.length - 1] || null;
         fixed = !falseAlarm && !wallFailed(last);
         lines.push(quietLines(row, closedAt, last, mine, clock, conf || {}));
-    } else {
-        fixed = false;
-        lines.push('It is not recorded who or what closed the incident.');
     }
     if (falseAlarm && !closedAsFalse) {
-        const markedAt = row.verdict_at || (marked && marked.at);
-        const line = `At ${clock(markedAt)} ${row.verdict_by || mark.by || 'an admin'} marked it as a false alarm.`;
-        lines.splice(ms(markedAt) < ms(closedAt) ? lines.length - 1 : lines.length, 0, line);
+        const line = `At ${clock(row.verdict_at)} ${row.verdict_by} marked it as a false alarm.`;
+        lines.splice(ms(row.verdict_at) < ms(closedAt) ? lines.length - 1 : lines.length, 0, line);
     }
     return { fixed, lines };
 }
@@ -201,7 +196,7 @@ function frame(heading, lines, link) {
     const button = link ? `<p style="margin:16px 0 0"><a href="${escapeHtml(link)}" style="color:#1d4ed8">Open the Maintenance page</a></p>` : '';
     return `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.55">
         <h2 style="margin:0 0 14px;font-size:20px;color:#0f172a">${escapeHtml(heading)}</h2>${body}${button}
-        <p style="margin:22px 0 0;font-size:12px;color:#64748b">RP Xperience Centre Sign-Off · Republic Polytechnic. Sent to every admin by the kiosk's fault emails (switch them off under Incidents, Settings). Replies are not read.</p>
+        <p style="margin:22px 0 0;font-size:12px;color:#64748b">RP Xperience Centre Sign-Off · Republic Polytechnic. Sent to every admin by the kiosk's fault emails (switch them off on the Maintenance page, under Detection settings). Replies are not read.</p>
     </div>`;
 }
 
@@ -368,9 +363,9 @@ function createFaultMail(overrides = {}) {
             if (rec.found !== 'skipped' && !rec.reminder && !row.acknowledged_at && nowMs - ms(rec.found) >= REMIND_AFTER_MS) {
                 const lines = [
                     `${row.title}.`,
-                    `This fault is still open ${minutesText(nowMs - ms(at))} after it was found, and nobody has acknowledged it yet.`,
+                    `This fault is still open ${minutesText(nowMs - ms(at))} after it was found.`,
                     row.explanation || '',
-                    'Open the Maintenance page to look at it, or acknowledge it there so the others know someone is on it.'
+                    'Someone needs to look at it. Open the Maintenance page to see the details and the fix it offers, if any.'
                 ].filter(Boolean);
                 const count = await deliver('reminder', `Still open: ${row.title}`, lines, await who(), row.id);
                 if (count) {
@@ -389,8 +384,8 @@ function createFaultMail(overrides = {}) {
             if (!rec.found || rec.found === 'skipped') { delete state.episodes[id]; changed = true; continue; }
             const row = await store.get(id);
             if (!row) { delete state.episodes[id]; changed = true; continue; }
-            if (row.status !== 'resolved') continue; // open, but no longer a fault (its severity went down): wait
             const resolvedMs = ms(row.resolved_at);
+            // closed a moment ago, or still open but no longer a fault (its severity went down): wait
             if (!(nowMs - resolvedMs >= FIXED_AFTER_MS)) continue;
             if (nowMs - resolvedMs - FIXED_AFTER_MS > DROP_AFTER_MS) { rec.fixed = 'dropped'; changed = true; continue; }
             const events = await store.events(row.id);
@@ -406,7 +401,7 @@ function createFaultMail(overrides = {}) {
             const lines = [
                 `${row.title}: the incident is closed.`,
                 back ? `It closed and came back ${back === 1 ? 'once' : `${back} times`} after the first email. This email is about the last time.` : '',
-                `It ${back ? 'came back' : 'was found'} at ${sgtTime(at)} and the incident closed at ${sgtTime(row.resolved_at)} (Singapore time)${span ? `, ${span} later` : ''}. ${again ? `The same fault is open again now, as incident ${again.id}.` : 'It has stayed closed for 10 minutes.'}`,
+                `It ${back ? 'came back' : 'was found'} at ${sgtTime(at)} and the incident closed at ${sgtTime(row.resolved_at)} (Singapore time)${span ? `, ${span} later` : ''}. ${again ? `The same fault is open again now, as incident ${again.id}.` : 'It has stayed closed since then.'}`,
                 ...ending.lines
             ].filter(Boolean);
             const count = await deliver('fixed', `${ending.fixed && !again ? 'Fixed' : 'Closed'}: ${row.title}${late}`, lines, await who(), row.id);

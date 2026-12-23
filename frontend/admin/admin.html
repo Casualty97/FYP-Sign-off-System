@@ -4199,7 +4199,7 @@
                                     <div class="inc-drawer-title">Fault emails</div>
                                     <label class="inc-toggle-row">
                                         <span class="ui-switch"><input type="checkbox" id="incidents-fault-emails"><span class="ui-switch-track"></span></span>
-                                        <span class="inc-toggle-text"><strong>Email every admin about faults</strong><small>When the kiosk server goes down, a visitor path step fails at Very high or the database stops answering, every active admin with an email gets one email. A reminder follows after 30 minutes if nobody acknowledged it, and one more email once the incident has stayed closed for 10 minutes, with what is recorded about the fix and the closing. The database gets no reminder, only an email when it answers again. Warnings never email. Uses the account on the Email page.</small></span>
+                                        <span class="inc-toggle-text"><strong>Email every admin about faults</strong><small>When the kiosk server goes down, a visitor path step fails at Very high or the database stops answering, every active admin with an email gets one email. A reminder follows after 30 minutes if it is still open, and one more email once the incident has stayed closed for 10 minutes, with what is recorded about the fix and the closing. The database gets no reminder, only an email once it has answered again for 10 minutes. Warnings never email. Uses the account on the Email page.</small></span>
                                     </label>
                                 </section>
                                 <section class="inc-drawer-section">
