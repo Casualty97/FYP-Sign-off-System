@@ -1109,7 +1109,7 @@ function miFileKept(key) {
 // after the start are not all there yet, or the saved copy of that opening is not final yet, or is still to be made. The
 // server makes one while the readings are kept, unless it was removed, and an outage written later gets its copy late
 function miFilePause(entry) {
-    const s = entry.file.servers, to = s && s.used ? miMs(s.to) : null, ev = miSrvChecked(entry.file.evidence), copy = miFileCopy(entry);
+    const s = entry.file.servers, to = s ? miMs(s.to) : null, ev = miSrvChecked(entry.file.evidence), copy = miFileCopy(entry);
     if (to === null) return 0;
     if (to < entry.ep + MI_AFTER_MS) return MI_FILE_FRESH_MS;
     if (!ev || !(Date.now() - entry.ep < Number(ev.readingsKeptDays) * MI_DAY)) return 0;
