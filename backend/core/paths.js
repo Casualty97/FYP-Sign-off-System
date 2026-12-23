@@ -4,7 +4,7 @@
 const path = require('path');
 
 const fs = require('fs');
-const { waitForSave } = require('./jsonFile');
+const { waitForSave } = require('./jsonFile'); // <Jun Kai/>
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const BACKEND = path.join(ROOT, 'backend');
@@ -19,7 +19,7 @@ const DEFAULTS = path.join(BACKEND, 'config', 'defaults'); // committed starting
  */
 function dataFile(name) {
   const target = path.join(DATA, name);
-  if (!fs.existsSync(target) && !waitForSave(target)) {
+  if (!fs.existsSync(target) && !waitForSave(target)) { // <Jun Kai/>
     fs.mkdirSync(DATA, { recursive: true });
     const seed = path.join(DEFAULTS, name);
     if (fs.existsSync(seed)) {

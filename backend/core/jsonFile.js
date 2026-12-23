@@ -42,7 +42,6 @@ function readBytes(file) {
         pause(5);
     }
 }
-// <Jun Kai end>
 
 function readJson(file, fallback) {
     try {
@@ -77,5 +76,6 @@ function writeJsonAtomic(file, data, { flush = false, patience = RENAME_MS } = {
         }
     }
 }
+// <Jun Kai end>
 
 module.exports = { readJson, readBytes, waitForSave, writeJsonAtomic };
