@@ -1,0 +1,91 @@
+// Owner: Role 3, Jun Kai.
+// A count that could not be read because the database does not answer is an error, never a 0. The Dashboard asks for its
+// numbers every 30 seconds and the sidebar for the open incidents every minute. Both keep the number they have when the
+// request fails, so an answer of 0 would say "no feedback today" and "no open incident" while nobody can know.
+// The real db.js and the real incidents routes run on a stand in pool, so no database is asked. Loading the whole route
+// file of the admin pages starts its jobs, so only its Dashboard part runs here. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+
+let reads = 0;
+let answer = () => [null, []]; // (sql, number of the read) -> what the stand in pool calls back with
+const pool = { on() {}, getConnection() {}, query(sql, params, callback) { reads += 1; setImmediate(callback, ...answer(sql, reads)); } };
+const load = Module._load;
+Module._load = function (request, ...rest) { return request === 'mysql2' ? { createPool: () => pool } : load.call(this, request, ...rest); };
+const db = require('../../backend/core/db');
+const incidents = require('../../backend/features/aiops/routes');
+Module._load = load;
+
+const FILE = path.resolve(__dirname, '../../backend/features/admin/routes.js');
+const source = fs.readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n');
+const text = source.slice(source.indexOf('// ==================== 5. DASHBOARD ROUTES'), source.indexOf("\nrouter.get('/visitor-trends'"));
+const routes = {};
+new Function('router', 'auth', 'db', 'require', text)({ get: (url, ...handlers) => { routes[url] = handlers.at(-1); } }, {}, db, Module.createRequire(FILE));
+routes['/status'] = incidents.stack.find((layer) => layer.route && layer.route.path === '/status').route.stack.at(-1).handle;
+
+// every answer one request got, a little after the first
+async function ask(url) {
+    const answers = [];
+    reads = 0;
+    await new Promise((resolve) => {
+        const res = { code: 200, status(code) { res.code = code; return res; }, json(body) { answers.push({ status: res.code, body }); setTimeout(resolve, 50); } };
+        routes[url]({ query: {}, session: { user: { username: 'x' } } }, res);
+        setTimeout(resolve, 2000).unref();
+    });
+    assert.equal(answers.length, 1, `${url} answers exactly once`);
+    return answers[0];
+}
+const failed = (code) => [Object.assign(new Error('stand in'), { code })];
+const row = (sql) => [null, [/FROM incidents/.test(sql) ? { open_count: 2, critical_count: 1, acknowledged_count: 0 } : { count: 7 }]];
+
+test.beforeEach((t) => { for (const name of ['error', 'warn', 'debug']) t.mock.method(console, name, () => {}); });
+
+test('the database answers: the counts are sent as they are', async () => {
+    answer = row;
+    const today = await ask('/dashboard');
+    assert.deepEqual([today.status, today.body.success, today.body.stats.feedbackToday, today.body.stats.feedbackThisMonth], [200, true, 7, 7]);
+    const stats = await ask('/feedback-stats');
+    assert.ok(reads >= 5, 'one read for each count');
+    assert.deepEqual([stats.status, stats.body.success, stats.body.stats.withEmail, stats.body.stats.longterm], [200, true, 7, 7]);
+    const open = await ask('/status');
+    assert.deepEqual([open.status, open.body.success, open.body.status.counts.open, open.body.status.counts.critical], [200, true, 2, 1]);
+});
+
+test('the database does not answer: an error, and no 0 in it', async () => {
+    const got = [];
+    const wanted = [];
+    for (const code of ['ETIMEDOUT', 'ECONNREFUSED', 'PROTOCOL_CONNECTION_LOST']) {
+        for (const url of ['/dashboard', '/feedback-stats', '/status']) {
+            answer = () => failed(code);
+            const { status, body } = await ask(url);
+            got.push(`${url} ${code}: ${status}, success ${body.success}, holds ${Object.keys(body).sort().join(' and ')}`);
+            wanted.push(`${url} ${code}: 500, success false, holds error and success`);
+        }
+    }
+    assert.deepEqual(got, wanted);
+});
+
+test('the database stops answering in the middle: one count that could not be read is enough for an error', async () => {
+    for (const [url, count] of [['/dashboard', 3], ['/feedback-stats', 5]]) {
+        for (let bad = 1; bad <= count; bad++) {
+            answer = (sql, number) => (number === bad ? failed('ETIMEDOUT') : row(sql));
+            assert.equal((await ask(url)).status, 500, `${url}, read ${bad}`);
+        }
+    }
+});
+
+test('any other error of one read is handled as before', async () => {
+    answer = (sql, number) => (number === 1 ? failed('ER_NO_SUCH_TABLE') : row(sql));
+    const today = await ask('/dashboard');
+    assert.deepEqual([today.status, today.body.stats.feedbackToday, today.body.stats.feedbackThisWeek], [200, 0, 7]);
+    const stats = await ask('/feedback-stats');
+    assert.equal(stats.status, 200);
+    assert.equal(Object.values(stats.body.stats).filter((n) => n === 0).length, 1);
+    const open = await ask('/status');
+    assert.deepEqual([open.status, open.body.status.counts.open], [200, 0]);
+});
+// <Jun Kai end>
