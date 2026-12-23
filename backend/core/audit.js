@@ -1,5 +1,6 @@
 // Owner: shared (lead: Role 3, Jun Kai).
-// Writes one audit_logs row; a copy of the helper in features/admin/routes.js so feature routers can use it too.
+// Writes one audit_logs row, for every feature router. The older helper in features/admin/routes.js hands over the actions
+// that do not need the database.
 // In a started server the entry goes to a file on this PC first (pendingAudit.js), so it is not lost while the database
 // is down.
 // <Jun Kai start>

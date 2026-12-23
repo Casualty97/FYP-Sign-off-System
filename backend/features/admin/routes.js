@@ -585,7 +585,14 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
 
 // ==================== 2. AUDIT LOGGING FUNCTIONS ====================
 
+// <Jun Kai start> what these actions change is not in the database (settings that are kept in files, a sign out), so they
+// also go through while it is down, and their entries then wait on this PC (core/pendingAudit.js). Every other action of
+// this file needs the database, and some write their entry before the work: kept, such an entry would say later that
+// something was done that never happened
+const WITHOUT_DATABASE = /^(FORM_UI_UPDATED|PARAMETERS?_.+|EMAIL_CONFIG_UPDATED|BADGE_EMAIL_TEMPLATES_UPDATED|LOGOUT)$/;
+// <Jun Kai end>
 function logAudit(action, adminUsername, targetType = null, targetId = null, req = null) {
+    if (WITHOUT_DATABASE.test(action)) return require('../../core/audit').logAudit(action, adminUsername, targetType, targetId, req); // <Jun Kai/>
     // target_id is an INT column: text ids such as 'form-ui' go into target_type instead
     let targetIdValue = null;
     let targetTypeValue = targetType;
