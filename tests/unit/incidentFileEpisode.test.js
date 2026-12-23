@@ -844,6 +844,28 @@ test('a new opening is read at once, also right after an answer and while the hi
     assert.ok(page.html().includes(TWO));
 });
 
+test('the file of a closed opening goes away when the list says it is open, also while an earlier read is on its way', async () => {
+    const row = closedRow();
+    const page = filePage(row);
+    page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);
+    await page.open();
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE, state: 'partial' }));
+    page.clock.now += 2 * MIN;
+    await page.paint();
+    assert.equal(page.files().length, 2);
+    page.setRow({ status: 'open', resolved_at: null, occurrences: 2 });
+    page.run('miPaintFile()');
+    assert.ok(!page.html().includes(ONE));
+    assert.ok(page.html().includes('Reading what changed.'));
+    assert.deepEqual(page.note(), []);
+    await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE }));
+    assert.equal(page.files().length, 3, 'that read was for the closed incident');
+    assert.ok(!page.html().includes(ONE));
+    await page.fail(page.lastFile());
+    assert.ok(!page.html().includes(ONE));
+    assert.ok(page.html().includes('What changed could not be read.'));
+});
+
 test('part 1 names the time it is about', async () => {
     const page = await closedAndRead();
     const heading = () => page.html().match(/<h4><i>1<\/i>([^<]*)<\/h4>/)[1];

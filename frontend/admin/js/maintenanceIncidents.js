@@ -1064,21 +1064,19 @@ function miHistoryWhole({ incident, events }) {
 // the start of the newest opening the page knows, or null
 const miFileCur = (key) => { const data = miData(key); return data && miMs(data.started); };
 
-// One entry per incident. file is the newest answer, at the time it came, ep the opening it is for and epAt when that
-// opening was first read. mark and cur are the list row and the opening the newest read was sent for (a failed one counts
-// for the opening known by then), and flight its number while it has no answer. Only the newest read counts, so a late
-// answer never replaces a newer one.
+// One entry per incident. file is the newest answer, at the time it came, was the list row it was asked for, ep the
+// opening it is for and epAt when that opening was first read. mark and cur are the list row and the opening the newest
+// read was sent for (a failed one counts for the opening known by then), and flight its number while it has no answer.
+// Only the newest read counts, so a late answer never replaces a newer one.
 async function miLoadFile(id) {
     const key = String(id), inc = miIncident(key), flight = ++mi.fileReq;
     if (!mi.files.has(key)) mi.files.set(key, { file: null, ep: null });
-    const entry = mi.files.get(key), was = entry.mark, mark = inc && miRowMark(inc);
-    // it was closed and has opened again since, or has a new end: the file it has is for an earlier opening
-    if (was && was !== 'open' && was !== mark) entry.file = null;
+    const entry = mi.files.get(key), mark = inc && miRowMark(inc);
     Object.assign(entry, { flight, sent: Date.now(), mark, cur: miFileCur(key) });
     try {
         const file = (await incidentsFetch(`/api/admin/maintenance/incident-file/${encodeURIComponent(key)}`)).file || {}, ep = miMs(file.to);
         if (entry.flight === flight) {
-            Object.assign(entry, { flight: 0, file, ep, epAt: ep === entry.ep ? entry.epAt : Date.now(), at: Date.now(), failed: false,
+            Object.assign(entry, { flight: 0, file, was: mark, ep, epAt: ep === entry.ep ? entry.epAt : Date.now(), at: Date.now(), failed: false,
                 retry: Boolean(file.investigation && file.investigation.state === 'skipped') });
         }
     } catch (error) {
@@ -1120,10 +1118,11 @@ function miFilePause(entry) {
 }
 
 // What the list row and the history say about the file on screen. behind: the history does not explain the row (it is
-// older, or misses the last opening or closing). later: the history names a newer opening than the file is for.
+// older, or misses the last opening or closing). later: the history names a newer opening than the file is for. past: the
+// file is for an earlier opening, also when the list row says so first (it was closed, and is open or has a new end now).
 function miFileStand(key, inc, data, entry) {
-    const mark = miRowMark(inc), cur = miFileCur(key);
-    return { mark, cur, later: entry.ep !== null && cur > entry.ep,
+    const mark = miRowMark(inc), cur = miFileCur(key), later = entry.ep !== null && cur > entry.ep;
+    return { mark, cur, later, past: later || Boolean(entry.was && entry.was !== 'open' && entry.was !== mark),
         behind: Boolean(data) && (cur === null || miRowMark(data.incident) !== mark || !miHistoryWhole(data)) };
 }
 
@@ -1146,7 +1145,7 @@ function miFileView(key, inc, data, entry, st) {
     const again = st.later ? ' This incident opened again at ' + clock(st.cur) + '.' : '';
     const read = entry.flight ? ' The newest copy of this file is being read.'
         : entry.failed ? ' The newest copy of this file could not be read. Close this file and open it again to try again.' : '';
-    if (!entry.file || (st.later && read)) return { file: null, error: !entry.flight, note: again && again + read };
+    if (!entry.file || (st.past && read)) return { file: null, error: !entry.flight, note: again && again + read };
     const after = entry.file.impact && entry.file.impact.after;
     const lost = st.behind && !(mi.loading.has(key) && miRowMark(data.incident) !== st.mark);
     const old = miSince(entry.at) > 60000 && (entry.flight || !miDone(inc) || (after && after.lookedMs < 3600000));
