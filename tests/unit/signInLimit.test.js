@@ -27,6 +27,7 @@ function fresh() {
         saveFault: null, // an error when that password is saved as a hash
         audit: [], // the actions in the audit log
         rows: [], // and the whole rows
+        auditFault: null, // thrown once instead of writing a row
         waitMs: 15 // how long a check takes; 0 is at once
     });
     loginLimit.reset();
@@ -51,7 +52,11 @@ const ask = (sql, params, callback) => {
         const answer = () => (world.fault ? callback(world.fault, null) : callback(null, accountOf(nameAsked(params[0]))));
         return world.held ? world.held.push(answer) : later(answer);
     }
-    if (/INSERT INTO audit_logs/.test(sql)) { world.audit.push(params[0]); world.rows.push(params); }
+    if (/INSERT INTO audit_logs/.test(sql)) {
+        if (world.auditFault) { const fault = world.auditFault; world.auditFault = null; throw fault; }
+        world.audit.push(params[0]);
+        world.rows.push(params);
+    }
     if (/SET password_hash/.test(sql) && world.saveFault) return setImmediate(() => callback(world.saveFault));
     setImmediate(() => callback && callback.call({ lastID: 1, changes: 1 }, null, null));
 };
@@ -347,6 +352,18 @@ test('each wrong password is in the audit log once, each lock too, and a refused
     fresh();
     await signIn('staff', 'pw-staff');
     assert.deepEqual(world.audit, ['LOGIN']);
+});
+
+test('an audit line that cannot be written changes no answer, and the try still counts once', async () => {
+    fresh();
+    for (let i = 0; i < 4; i++) {
+        world.auditFault = new Error('no connection');
+        const answer = await signIn('staff', `typo${i}`);
+        assert.deepEqual([answer.status, answer.error], [401, 'Invalid username or password']);
+    }
+    await turns(3);
+    assert.ok(world.audit.length <= 4 && !world.audit.includes('LOGIN_LOCKED'), `no try has two lines: ${world.audit}`);
+    assert.equal((await signIn('staff', 'pw-staff')).status, 200, 'four wrong ones, not eight');
 });
 
 test('the text for a try that took too long says what happened and what to do, and not that the password was wrong', () => {
