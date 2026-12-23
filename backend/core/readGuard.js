@@ -1,0 +1,185 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Keeps the pages of the admin server from waiting for ever on a MySQL that hangs. When its process is frozen, Windows
+// still takes connections for it, but no answer ever comes. A browser opens at most 6 connections to one address, so
+// six GET requests that wait also hold back the ones that need no database, such as the view of the Maintenance page
+// that is made for exactly this moment.
+//
+// A read of the main pool made for a GET request that has no answer after 5 s asks one question, SELECT 1 on a
+// connection of its own: does the database answer at all?
+//  - It does: the read waits on and asks again after another 5 s. So a slow report is never cut off, and a read of a
+//    table that someone locked waits as it did before.
+//  - Nothing within 3 s: the read ends with an error. Until anything comes from the database again, the reads of
+//    pages are not sent at all and end with the same error at once.
+// Everything else goes straight through: other requests, background jobs, writes, transactions, exports that take
+// their rows one by one, and the side pools of db.js. db.js makes the guard, and only server.js switches it on.
+const { AsyncLocalStorage } = require('async_hooks');
+const { NOT_ANSWERING } = require('./dbErrors');
+
+const WAIT_MS = 5000;  // a read waits this long before the question is asked, and again before the next one
+const STEP_MS = 500;   // the question has 6 steps of half a second to connect and to be answered
+const STEPS = 6;
+const EVERY_MS = 3000; // while the database is silent: at most one question in this time, asked when a page reads
+
+// Quoted text, quoted names and comments are taken out first, because words in them do nothing. Each piece ends at the
+// end of the text at the latest, so a long statement is looked through only once.
+const NO_CODE = /'(?:[^'\\]|\\[^]?|'')*(?:'|$)|"(?:[^"\\]|\\[^]?|"")*(?:"|$)|`[^`]*(?:`|$)|\/\*(?!!)[^]*?(?:\*\/|$)|(?:--(?=\s|$)|#).*/g;
+const READS = /^[\s(]*(?:select|show|with)\b/i;
+// a lock, a file, a variable, a change after WITH, a comment that MySQL runs, or a second statement
+const DOES_MORE = /\b(?:into|update|delete|lock|for\s+share|get_lock|release_lock|release_all_locks)\b|:=|\/\*!|;\s*[^\s;]/i;
+
+// true for a statement that only reads. When in doubt it is false, and the statement goes straight through
+function isPlainRead(sql) {
+    const text = typeof sql === 'string' ? sql : sql?.sql;
+    if (typeof text !== 'string') return false;
+    const code = text.replace(NO_CODE, ' ');
+    return READS.test(code) && !DOES_MORE.test(code);
+}
+
+// the code is one the rest of the app already knows as "the database does not answer" (dbErrors.js)
+const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
+
+// An error with a state was sent by the server itself, for example "too many connections", so the database answers.
+// Any other error that is not in the list is a fault on this side and says nothing about the database.
+const verdictOf = (error) => (typeof error.sqlState === 'string' ? 'answers' : NOT_ANSWERING.includes(error.code) ? 'silent' : 'unknown');
+
+// pool: the main pool. connect() opens one more connection to the same database; its time limit is the steps below.
+// Returns the middleware that marks the GET requests. The times, the clock and the log are replaced in the tests.
+function createReadGuard({
+    pool, connect, waitMs = WAIT_MS, stepMs = STEP_MS, steps = STEPS, everyMs = EVERY_MS,
+    now = () => performance.now(), timers = { setTimeout, clearTimeout, setImmediate }, log = console.log
+}) {
+    const requests = new AsyncLocalStorage(); // the response of the GET request being handled
+    let silent = false;      // the database is known not to answer
+    let silentAt = 0;        // when that was found the last time
+    let askedAt = -Infinity; // when the last question was asked
+    let question = null;     // the question that is out
+
+    const later = (fn, ms) => {
+        const timer = timers.setTimeout(fn, ms);
+        timer.unref?.();
+        return timer;
+    };
+
+    function learn(answers) {
+        if (!answers) silentAt = now();
+        if (silent === !answers) return;
+        silent = !answers;
+        log(silent
+            ? 'The database does not answer. Admin pages that read it show an error until it answers again.'
+            : 'The database answers again. Admin pages read it as usual.');
+    }
+
+    // One question at a time, shared by every read that waits. Its verdict is 'answers', 'silent', or 'unknown' when it
+    // could not be asked (for example no free socket on this PC): then nothing changes and the reads wait on.
+    function ask() {
+        if (question) return question;
+        askedAt = now();
+        const { promise: verdict, resolve: tell } = Promise.withResolvers();
+        const { promise: firstStep, resolve: stepped } = Promise.withResolvers();
+        let connection = null;
+        let timer = null;
+        let left = steps;
+        const asked = { verdict, firstStep, end };
+        function end(result) {
+            if (question !== asked) return;
+            question = null;
+            timers.clearTimeout(timer);
+            if (result !== 'unknown') learn(result === 'answers');
+            connection?.destroy();
+            connection?.stream?.destroy(); // destroy() of mysql2 only says goodbye and waits for the other side
+            stepped();
+            tell(result);
+        }
+        // The limit is counted in steps, each started when the one before it has run. So the hours a PC slept, or the
+        // seconds this server was busy, use up one step and are not held against the database.
+        function step() {
+            timer = later(() => {
+                stepped();
+                left -= 1;
+                if (left) step();
+                else timers.setImmediate(() => end('silent')); // what has come in by now is read first
+            }, stepMs);
+        }
+        question = asked;
+        step();
+        try {
+            connection = connect();
+            connection.on('error', (error) => end(verdictOf(error)));
+            connection.stream?.unref?.();
+            connection.query('SELECT 1', (error) => end(error ? verdictOf(error) : 'answers'));
+        } catch {
+            end('unknown');
+        }
+        return asked;
+    }
+
+    // For a read that comes in while the database is known to be silent. When nobody has asked for 3 s, what is known is
+    // old, so the new question gets its first half second: a page opened after MySQL was started again works at once.
+    async function stillSilent() {
+        const old = now() - silentAt >= everyMs;
+        if (now() - askedAt >= everyMs) ask();
+        if (old && question) await question.firstStep;
+        return silent;
+    }
+
+    // send(callback) sends the read to the pool
+    function guard(send, res, callback) {
+        let over = false;
+        let timer = null;
+        const end = (...answer) => {
+            if (over) return; // the late rows of a read that was ended
+            over = true;
+            timers.clearTimeout(timer);
+            requests.run(res, callback, ...answer);
+        };
+        const giveUp = () => end(noAnswer());
+        const wait = () => {
+            timer = later(async () => {
+                const verdict = silent ? 'silent' : await ask().verdict;
+                if (verdict === 'silent') process.nextTick(giveUp);
+                else if (!over) wait();
+            }, waitMs);
+        };
+        const start = () => {
+            const command = send(end);
+            if (!over) wait();
+            return command;
+        };
+        if (!silent) return start();
+        // each on the next tick: an error that the code of the page throws in its callback is not swallowed by a promise
+        stillSilent().then((still) => process.nextTick(still ? giveUp : start));
+        return undefined; // no command to hand back yet, as always with pool.execute()
+    }
+
+    for (const name of ['query', 'execute']) {
+        const original = pool[name].bind(pool);
+        pool[name] = (...args) => {
+            const res = requests.getStore();
+            const callback = typeof args[1] === 'function' ? args[1] : args[2];
+            if (!res || typeof callback !== 'function') return original(...args);
+            const send = (done) => original(...args.map((arg) => (arg === callback ? done : arg)));
+            // A read made after the answer has started is not one the page waits for: a live stream, or work that goes on
+            // after the answer. The callback is still handed back to its own request, so a read made in it is judged right.
+            if (res.headersSent || !isPlainRead(args[0])) return send((...answer) => requests.run(res, callback, ...answer));
+            return guard(send, res, callback);
+        };
+    }
+
+    // A connection of the pool calls back in the request it was opened in, whoever uses it later. So it is opened outside
+    // any request, and a background read in such a callback is never taken for a read of a page.
+    const getConnection = pool.getConnection.bind(pool);
+    pool.getConnection = (callback) => requests.run(undefined, getConnection, callback);
+
+    // anything that comes from the database, for whoever asked it, shows that it answers
+    const heard = () => {
+        if (question) question.end('answers');
+        else if (silent) learn(true);
+    };
+    pool.on('connection', (connection) => connection.stream?.on('data', heard));
+
+    return (req, res, next) => (req.method === 'GET' ? requests.run(res, next) : next());
+}
+
+module.exports = { createReadGuard, isPlainRead };
+// <Jun Kai end>
