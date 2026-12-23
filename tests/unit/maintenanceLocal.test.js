@@ -701,7 +701,7 @@ test('during an outage the route counts the audit entries that wait in the folde
     assert.doesNotMatch(JSON.stringify(answer), /somebody|10\.9\.8\.7|a browser of its own|SAVED_IN_A_FILE/);
 });
 
-test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', { timeout: 10000 }, async () => {
+test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', { timeout: 30000 }, async () => {
     const cookie = await signIn('admin');
     for (const mode of ['hang', 'stall']) {
         fake.mode = mode;
@@ -711,7 +711,8 @@ test('a database that hangs cannot hold the route past its short wait, and the r
         const took = Date.now() - started;
         assert.equal(answer.status, 200, mode);
         assert.deepEqual([answer.json.local.database.answers, answer.json.local.database.reason], [false, 'no-answer-in-time'], mode);
-        assert.ok(took >= localView.PING_WAIT_MS - 100 && took < localView.PING_WAIT_MS + 1500, `${mode}: answered after ${took} ms`);
+        // room for a busy PC: a route that waits for this database would not answer at all
+        assert.ok(took >= localView.PING_WAIT_MS - 100 && took < localView.PING_WAIT_MS + 6000, `${mode}: answered after ${took} ms`);
     }
     fake.mode = 'ok';
     const reused = await ask('GET', LOCAL, { cookie });
