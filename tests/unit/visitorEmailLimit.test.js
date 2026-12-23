@@ -88,12 +88,16 @@ const earlier = (count, ago = HOUR) => { for (let i = 0; i < count; i++) rows.pu
 const pauseLines = () => said.filter(([, text]) => /paused/.test(text));
 
 test('450 visitor emails go out in 24 hours, and the next one is not sent and says why', async () => {
+    clock = HOUR; // this server started an hour ago
     await fill();
     const stopped = await visitor(451);
     assert.equal(transports, 1, 'the emails went to the stand in of the mail library');
     assert.equal(mails.length, MAX, 'emails handed to the mail account');
     assert.equal(stopped.success, false);
     assert.match(stopped.error, /own limit for visitor emails \(450 in 24 hours\)/);
+    assert.equal(pauseLines().length, 1, 'the terminal says so, also on the first day of a server');
+    for (let id = 1; id <= 12; id++) await report(id);
+    assert.deepEqual(pauseLines().map(([, text]) => /Lost & Found/.test(text)), [false, true], 'and has a line of its own for the reports');
 });
 
 test('a place comes free 24 hours after its email went out, one by one', async () => {
