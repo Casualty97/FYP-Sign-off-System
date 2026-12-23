@@ -77,7 +77,7 @@ const words = (answer) => openPage().ctx.vaUnusedText(answer);
 test('the line says how many, how large, since when and why', () => {
     assert.equal(words(SOME), '12 photos (34 MB) belong to no submission, the oldest from 3 Nov 2026. Usually the photo was saved, but the submission after it did not go through.');
     assert.equal(words({ ...SOME, count: 1, bytes: 1100000 }), '1 photo (1.0 MB) from 3 Nov 2026 belongs to no submission. Usually the photo was saved, but the submission after it did not go through.');
-    assert.equal(words({ state: 'tooMany', count: 1400, older: 2000 }), '1,400 of 2,000 photos older than 7 days belong to no submission. That is more than half, which points to a wrong or older database, so they cannot be deleted here.');
+    assert.equal(words({ state: 'tooMany', count: 1400, older: 2000 }), '1,400 of 2,000 photos older than 7 days belong to no submission. That is more than half: either the submissions were cleared, or this is a wrong or older database. So they cannot be deleted here.');
     assert.match(words({ state: 'tooMany', count: 1, older: 1 }), /^1 of 1 photo older than 7 days belongs to no submission\. /);
     assert.equal(words({ state: 'busy' }), 'Photos that belong to no submission are counted after the archive has finished.');
     assert.equal(words({ state: 'none', count: 0 }), '');
@@ -260,6 +260,21 @@ test('a dialog that is closed while the photos are being deleted still leads to 
     await page.settle();
     assert.deepEqual(page.toasts, [['success', '12 photos were deleted']]);
     assert.deepEqual([page.count(`GET ${LINE}`), page.part('va-unused').hidden, page.part('va-unused-submit').disabled], [2, true, false]);
+});
+
+test('a delete that fails after its dialog was closed is told too', async () => {
+    for (const refusal of [{ status: 503, success: false, error: 'It could not be checked. Nothing was deleted' }, { status: 403, success: false, error: 'Wrong password.', field: 'password' }]) {
+        let finish;
+        const page = openPage(withLine(SOME, { [`DELETE ${LINE}`]: () => new Promise((resolve) => { finish = () => resolve(refusal); }) }));
+        await page.load();
+        page.ctx.vaOpenUnused();
+        await page.send('secret');
+        page.ctx.vaCloseDialog('va-unused-dialog');
+        finish();
+        await page.settle();
+        assert.deepEqual(page.toasts, [['error', refusal.error.replace(/\.?$/, '.')]]);
+        assert.deepEqual([page.count(`GET ${LINE}`), page.part('va-unused-submit').disabled], [2, false]);
+    }
 });
 
 test('the dialog warns about a restored database and names no file', () => {

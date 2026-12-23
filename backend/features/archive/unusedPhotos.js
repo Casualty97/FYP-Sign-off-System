@@ -149,9 +149,11 @@ async function removeNow(query, shown) {
     try { found = await scan(query); } catch (error) {
         throw refuse(503, `It could not be checked which photos belong to a submission (${codeOf(error)}). Nothing was deleted. Try again later.`);
     }
-    if (found.state === 'tooMany') throw refuse(409, 'More than half of the older photos belong to no submission now. That points to a wrong or older database, so nothing was deleted.');
+    if (found.state === 'tooMany') throw refuse(409, 'More than half of the older photos belong to no submission now. Either the submissions were cleared, or this is a wrong or older database, so nothing was deleted.');
     if (!found.count) throw refuse(404, 'There are no such photos any more. Nothing was deleted.');
     if (found.count > shown) throw refuse(409, `There are ${found.count} such photos now, not ${shown}. Nothing was deleted. Close this window and look at the new number first.`);
+    // the result below is only told at the end: when the server stops in the middle, this line is what is left of it
+    console.log(`Photos that belong to no sign off: deleting ${found.count}`);
     // failed: could not be deleted (code says why), kept: in use now, left: not tried any more (stopped says why)
     const result = { total: found.count, deleted: 0, failed: 0, code: null, kept: 0, left: 0, stopped: null };
     for (const [index, photo] of found.photos.entries()) {

@@ -191,6 +191,6 @@ test('no answer, audit line or line of the log holds the name of a visitor', asy
     const lines = await auditLines();
     assert.equal(lines.length, 1);
     assert.doesNotMatch(JSON.stringify([answers, lines, printed]), /Mei|Lin|kiosk/i);
-    assert.equal(printed.length, 1);
+    assert.equal(printed.length, 2);
 });
 // <Jun Kai end>

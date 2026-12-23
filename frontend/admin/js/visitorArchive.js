@@ -2152,7 +2152,7 @@ function vaUnusedText(answer) {
     }
     if (state === 'tooMany') {
         return `${vaNum(count)} of ${vaPlural(older, 'photo')} older than 7 days ${count === 1 ? 'belongs' : 'belong'} to no submission. `
-            + 'That is more than half, which points to a wrong or older database, so they cannot be deleted here.';
+            + 'That is more than half: either the submissions were cleared, or this is a wrong or older database. So they cannot be deleted here.';
     }
     if (state === 'busy') return 'Photos that belong to no submission are counted after the archive has finished.';
     return state === 'none' ? '' : 'It could not be checked whether there are photos that belong to no submission. Press Refresh to try again.';
@@ -2219,7 +2219,11 @@ async function vaSubmitUnused(event) {
         if (dialog.open) vaCloseDialog('va-unused-dialog', tell);
         else tell();
     } catch (error) {
-        if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-unused-password', error.message);
+        if (!dialog.open) {
+            showNotification(vaSentence(error.message), 'error');
+            vaAnnounce(vaSentence(error.message));
+            vaLoadUnused();
+        } else if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-unused-password', error.message);
         else {
             errorBox.textContent = vaSentence(error.message);
             errorBox.hidden = false;

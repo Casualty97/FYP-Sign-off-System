@@ -294,7 +294,7 @@ test('when the database knows less than half of the older photos, it is probably
     // the photos of a busy week do not hide it
     for (let i = 1; i <= 50; i++) photo({ at: NOW - DAY + i });
     assert.deepEqual(await count(), { state: 'tooMany', count: 4, older: 7 });
-    await assert.rejects(remove(4), { status: 409, message: 'More than half of the older photos belong to no submission now. That points to a wrong or older database, so nothing was deleted.' });
+    await assert.rejects(remove(4), { status: 409, message: 'More than half of the older photos belong to no submission now. Either the submissions were cleared, or this is a wrong or older database, so nothing was deleted.' });
     assert.deepEqual(unused.filter((name) => !isThere(name)), []);
 });
 
@@ -305,6 +305,14 @@ test('an empty database is told as such, also while the photos themselves were c
     assert.deepEqual(await count(), { state: 'tooMany', count: 3, older: 3 });
 });
 
+test('a photo that only the metadata names counts as used, also when the database gives the metadata as an object', async () => {
+    usedPhotos(2);
+    const name = photo();
+    signOff({ metadata: JSON.stringify({ photoId: path.basename(name) }) });
+    const asObjects = async (sql, params) => (await query(sql, params)).map((row) => (row.metadata ? { ...row, metadata: JSON.parse(row.metadata) } : row));
+    for (const ask of [query, asObjects]) assert.deepEqual(await unusedPhotos.count(ask), { state: 'none', count: 0 });
+});
+
 test('the delete takes the photos without a sign off and tells how many went', async () => {
     const used = usedPhotos(4);
     const young = photo({ at: NOW - DAY });
@@ -312,7 +320,7 @@ test('the delete takes the photos without a sign off and tells how many went', a
     assert.deepEqual(await remove(3), { ...NOTHING, total: 3, deleted: 3 });
     assert.deepEqual(unused.filter(isThere), []);
     assert.deepEqual([...used, young].filter((name) => !isThere(name)), []);
-    assert.deepEqual(printed, ['Photos that belong to no sign off: 3 deleted, 0 not deleted']);
+    assert.deepEqual(printed, ['Photos that belong to no sign off: deleting 3', 'Photos that belong to no sign off: 3 deleted, 0 not deleted']);
 });
 
 test('the database is asked about every single photo right before it goes', async (t) => {
@@ -337,7 +345,7 @@ test('when the database stops answering in the middle, the rest stays', async ()
     db.before = (sql) => (/ LIKE /.test(sql) && ++asked === 6 ? Object.assign(new Error('closed'), { code: 'PROTOCOL_CONNECTION_LOST' }) : null);
     assert.deepEqual(await remove(4), { ...NOTHING, total: 4, deleted: 2, left: 2, stopped: 'PROTOCOL_CONNECTION_LOST' });
     assert.deepEqual(unused.map(isThere), [false, false, true, true]);
-    assert.deepEqual(printed, ['Photos that belong to no sign off: 2 deleted, 2 not deleted (PROTOCOL_CONNECTION_LOST)']);
+    assert.deepEqual(printed, ['Photos that belong to no sign off: deleting 4', 'Photos that belong to no sign off: 2 deleted, 2 not deleted (PROTOCOL_CONNECTION_LOST)']);
 });
 
 test('a photo that cannot be deleted is told, and the others still go', async (t) => {
@@ -350,14 +358,14 @@ test('a photo that cannot be deleted is told, and the others still go', async (t
     });
     assert.deepEqual(await remove(3), { ...NOTHING, total: 3, deleted: 2, failed: 1, code: 'EBUSY' });
     assert.deepEqual(unused.map(isThere), [false, true, false]);
-    assert.deepEqual(printed, ['Photos that belong to no sign off: 2 deleted, 1 not deleted (EBUSY)']);
+    assert.deepEqual(printed, ['Photos that belong to no sign off: deleting 3', 'Photos that belong to no sign off: 2 deleted, 1 not deleted (EBUSY)']);
 
     // the two causes stay apart when the database stops after it
     photo();
     let asked = 0;
     db.before = (sql) => (/ LIKE /.test(sql) && ++asked === 3 ? Object.assign(new Error('closed'), { code: 'ECONNRESET' }) : null);
     assert.deepEqual(await remove(2), { ...NOTHING, total: 2, failed: 1, code: 'EBUSY', left: 1, stopped: 'ECONNRESET' });
-    assert.equal(printed[1], 'Photos that belong to no sign off: 0 deleted, 2 not deleted (EBUSY, ECONNRESET)');
+    assert.equal(printed[3], 'Photos that belong to no sign off: 0 deleted, 2 not deleted (EBUSY, ECONNRESET)');
 });
 
 test('a photo that is written again during the delete is kept', async () => {
@@ -410,7 +418,7 @@ test('the delete never takes more photos than the administrator saw', async () =
     fs.rmSync(stored(unused[0]));
     assert.equal((await remove(3)).deleted, 2, 'fewer than shown is fine');
     await assert.rejects(remove(3), { status: 404, message: 'There are no such photos any more. Nothing was deleted.' });
-    assert.deepEqual(printed, ['Photos that belong to no sign off: 2 deleted, 0 not deleted']);
+    assert.deepEqual(printed, ['Photos that belong to no sign off: deleting 2', 'Photos that belong to no sign off: 2 deleted, 0 not deleted']);
 });
 
 test('two deletes at the same time: the second one is refused, a later one works again', async () => {
@@ -439,7 +447,7 @@ test('the name of a visitor is in no answer, no line of the log and no question 
     seen.push(await count(), await remove(3));
     t.mock.method(fs.promises, 'readdir', async (dir) => { throw Object.assign(new Error(`EIO: ${stored(unused[0])} in ${dir}`), { code: 'EIO' }); });
     seen.push(await count(), await remove(3).catch((error) => error.message), ...printed);
-    assert.equal(printed.length, 2);
+    assert.equal(printed.length, 3);
     assert.doesNotMatch(JSON.stringify(seen), /Mei|Lin|kiosk/i);
     assert.match(JSON.stringify(seen), /unknown error/);
 });
