@@ -455,6 +455,7 @@ async function loadBadgeEmailTemplates() {
 
         badgeTemplateState.badges = (data.badges && data.badges.length) ? data.badges : DEFAULT_BADGE_EMAIL_BADGES;
         badgeTemplateState.templates = data.templates || {};
+        uiFileProblem('be-problem', data.problem); // <Jun Kai/>
         populateBadgeTemplatePicker();
 
         if (badgeTemplateState.selectedKey) {
@@ -474,6 +475,10 @@ async function saveBadgeEmailTemplates() {
     try {
         readCurrentBadgeTemplateForm();
         setBadgeTemplateStatus('info', 'Saving badge email templates...');
+        // <Jun Kai start>
+        const back = await uiFileIsBack('be-problem', '/api/admin/badge-email-templates', loadBadgeEmailTemplates);
+        if (back) return setBadgeTemplateStatus('error', back);
+        // <Jun Kai end>
 
         const res = await fetch('/api/admin/badge-email-templates', {
             method: 'PUT',
@@ -489,6 +494,7 @@ async function saveBadgeEmailTemplates() {
         }
 
         badgeTemplateState.templates = data.templates || badgeTemplateState.templates;
+        uiFileProblem('be-problem', null); // <Jun Kai/>
         setBadgeTemplateStatus('success', data.message || 'Badge email templates saved.');
     } catch (err) {
         console.error(err);

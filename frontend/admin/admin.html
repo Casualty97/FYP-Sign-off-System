@@ -731,6 +731,7 @@
                         <p>Adjust tree growth parameters and background settings</p>
                     </div>
                     <!-- <Jun Kai start> Tree Adjustment B: the settings fold open on the left, the preview stays on the right -->
+                    <p id="treeadj-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
                     <div class="treeadj-layout" id="treeadj-layout">
                         <div class="treeadj-settings" id="treeadj-settings">
                     <!-- <Jun Kai end> -->
@@ -3077,6 +3078,7 @@
                             <button class="ui-btn ui-btn-primary" type="button" onclick="saveBadgeEmailTemplates()">Save changes</button>
                         </div>
                     </div>
+                    <p id="be-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
                     <div id="badge-template-status" class="ui-status-slot be-status" aria-live="polite"></div>
 
                     <div class="be-grid">
@@ -3145,6 +3147,7 @@
                         </div>
                     </div>
                     <div id="fm-status" class="ui-status-slot fm-page-status" aria-live="polite"></div>
+                    <p id="fm-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p><!-- <Jun Kai/> -->
 
                     <div class="ui-grid-2 fm-grid">
                         <section class="ui-card" aria-labelledby="fm-settings-title">
@@ -3203,6 +3206,7 @@
                             <p>Set up the feedback kiosk in the order a visitor goes through it.</p>
                         </div>
                     </div>
+                    <p id="pa-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
 
                     <nav class="pa-steps" aria-label="Kiosk screens in the order a visitor sees them">
                         <button type="button" class="pa-step is-active" data-pa-step="start" aria-controls="pa-group-start" aria-current="step" onclick="showParameterStep('start')"><span class="pa-step-num">1</span><span class="pa-step-text"><strong>Start screen</strong><small>layout, buttons</small></span><span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
@@ -5511,6 +5515,7 @@
                         </div>
                     </div>
                     <div id="landing-qr-status" class="ui-status-slot qr-page-status" aria-live="polite"></div>
+                    <p id="landing-qr-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
 
                     <div class="ui-grid-2 qr-grid">
                         <section class="ui-card" aria-labelledby="qr-settings-title">

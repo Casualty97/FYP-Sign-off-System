@@ -85,6 +85,7 @@ const { isVipTabletSubmission } = require('./vipTablet');
 const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 const emailLookup = require('./emailLookup'); // only the rows whose email hash matches are decrypted (migration 019)
+const formUiFile = require('../../core/settingsFile').open('form-ui.json'); // the start screen texts
 const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
 const photoOwner = require('./photoOwner'); // a sign off may only name this visitor's own photos
 const crypto = require('crypto');
@@ -1527,27 +1528,13 @@ router.get('/overlays', (req, res) => {
 // ==================== 7. FORM UI CONFIGURATION ====================
 // Get form UI configuration (public)
 router.get('/form-ui', (req, res) => {
-  try {
-    const fs = require('fs');
-    const path = require('path');
-
-    const configPath = paths.dataFile('form-ui.json');
-
-    if (!fs.existsSync(configPath)) {
-      return res.json({
-        background: '',
-        landingTitle: '',
-        landingSubtitle: '',
-        showLandingPageQRCode: false
-      });
-    }
-
-    const data = fs.readFileSync(configPath, 'utf8');
-    res.json(JSON.parse(data));
-  } catch (error) {
-    console.error('Error loading form UI configuration:', error);
-    res.status(500).json({ error: 'Failed to load form UI configuration' });
-  }
+  // <Jun Kai/> nothing that can be read: the built in start screen, the same as on the admin page
+  res.json(formUiFile.read() || {
+    background: '',
+    landingTitle: '',
+    landingSubtitle: '',
+    showLandingPageQRCode: false
+  });
 });
 
 // ==================== 8. UTILITY ENDPOINTS ====================
