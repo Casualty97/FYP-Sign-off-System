@@ -15,19 +15,17 @@ Look (12 Nov 2026, picked from mockups): a status line on top says whether the k
 The email account set up on this page also sends the emails of a forgotten admin password (the code and link, "your
 password was changed", and "your email was changed" to the old address): see docs/features/users.md.
 
-The thank you emails to visitors have a limit (backend/features/email/visitorLimit.js): at most 300 are started in any
-60 minutes, all devices together. The sign off form is open to everyone on the network and writes to the address that
-was typed in, so without a limit one device could make the mail account send to hundreds of strangers. Every email that
-is started counts, also one that fails. Above the limit the sign off is saved as always, its feedback row keeps
-email_sent = 0 and the server log says why. The email can be sent later with POST
-/api/feedback/feedback/:id/retry-email, but no page has a button for it yet. Emails to admins do not count and are
-never stopped, and the preview of the Email page takes no place. Each server counts its own emails in memory, so a
-restart starts at zero. POST /api/feedback/send-email (admins only, no page calls it) does not go through the limit.
+The emails to visitors have one limit (backend/features/email/visitorLimit.js): at most 450 in any 24 hours, all devices
+together. The sign off form is open to everyone on the network and writes to the address that was typed in, so without a
+limit one device could make the mail account send to strangers all day. Gmail stops an account for up to 24 hours after
+500 emails in a day (Google's help pages, December 2026). The other 50 are left for the fault emails and password resets
+of the admins, which use the same account and are never counted or stopped.
 
-The limit slows a flood down but does not keep the account below the daily limit of a mail provider. Gmail stops an
-account for up to 24 hours after 500 emails in a day (2,000 for a Workspace account, Google's help pages in December
-2026), and 300 an hour reach 500 in little more than an hour. Emails to admins then stop too, because they use the same
-account.
+- Above the limit a sign off is saved as always, but the visitor gets no email, and nothing sends that email later. The row of the sign off keeps email_sent = 0. The terminal says once a day that emails to visitors are paused, and the server log has a line for each email that was not sent. The thank you page of the kiosk does not know about the limit and still says that the email was sent.
+- Emails go out again one by one, each time an older one is more than 24 hours old.
+- The emails are counted from the sign offs (feedback.email_sent_at), so both servers count the same and a restart does not start at zero. An email that failed does not count. When the database does not answer the count within 2 seconds, the email goes out, as long as this server did not send 450 itself in the last 24 hours.
+- A Workspace account may send 2,000 emails a day. The limit is one number in the code, MAX_EMAILS in visitorLimit.js, so it can be raised when the centre uses such an account.
+- The preview of the Email page sends nothing and does not count. POST /api/feedback/send-email (admins only, no page calls it) does not go through the limit.
 
 Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns.
 

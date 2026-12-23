@@ -1648,12 +1648,8 @@ async function sendThankYouEmailTraced(...args) {
     traceContext.note(trace, 'email_start');
     // the preview of the Email page (previewTransport) sends nothing, so it takes no place and is never stopped
     const isPreview = Boolean(args[4] && args[4].previewTransport);
-    if (!isPreview && !visitorLimit.takePlace()) {
-        traceContext.note(trace, 'email_done', { success: false });
-        return { success: false, error: visitorLimit.STOPPED };
-    }
     try {
-        const result = await sendThankYouEmail(...args);
+        const result = isPreview ? await sendThankYouEmail(...args) : await visitorLimit.send(() => sendThankYouEmail(...args));
         traceContext.note(trace, 'email_done', { success: Boolean(result && result.success) });
         return result;
     } catch (error) {

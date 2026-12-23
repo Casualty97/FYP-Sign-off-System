@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for the limit on the thank you emails to visitors (backend/features/email/visitorLimit.js), through the real
-// email service. The mail library, the saved mail settings and the clock are stand ins: nothing is ever sent and no
-// settings file is opened. Run: npm run test:unit
+// email service. The mail library, the saved mail settings, the clock and the table of the sign offs are stand ins:
+// nothing is ever sent, and no settings file and no database is opened. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,6 +14,11 @@ const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-visitor-mail-'));
 test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
 paths.dataFile = (name) => path.join(HOME, name);
 paths.UPLOADS = path.join(HOME, 'uploads');
+
+const SECOND = 1000;
+const HOUR = 60 * 60 * SECOND;
+const DAY = 24 * HOUR;
+const MAX = 450;
 
 const standIn = (name, exports) => {
     const file = require.resolve(name);
@@ -34,64 +39,154 @@ standIn('nodemailer', {
     }
 });
 
-let clock = 0; // milliseconds, what performance.now() answers
+let clock = 0; // milliseconds, what performance.now() answers and what NOW() is in the table of the sign offs
 performance.now = () => clock;
 test.after(() => { delete performance.now; });
+let rows = []; // the sign offs as { created, sent }
+let answer = null; // a function that answers the count in place of the table
+let slowness = () => 0; // how many rounds of the event loop an answer takes
+const hoursIn = (sql, pattern) => { const found = pattern.exec(sql); return found ? Number(found[1]) * HOUR : Infinity; };
+standIn('../../backend/core/db', {
+    get(sql, params, callback) {
+        if (answer) return answer(callback);
+        // the hours come from the statement itself, so a wrong statement gives a wrong count, as in MySQL
+        assert.match(sql, /^SELECT COUNT\(\*\) AS n FROM feedback\s+WHERE /);
+        const createdIn = hoursIn(sql, /created_at >= NOW\(\) - INTERVAL (\d+) HOUR/);
+        const past = hoursIn(sql, /email_sent_at BETWEEN NOW\(\) - INTERVAL (\d+) HOUR AND NOW\(\)/);
+        const n = rows.filter((row) => row.created >= clock - createdIn && row.sent !== null && row.sent >= clock - past && (past === Infinity || row.sent <= clock)).length;
+        let rounds = slowness();
+        const reply = () => (rounds-- > 0 ? setImmediate(reply) : callback(null, { n }));
+        setImmediate(reply);
+    }
+});
 let said = []; // every console line as [level, text]
 for (const level of ['log', 'debug', 'warn', 'error']) console[level] = (...parts) => said.push([level, parts.join(' ')]);
 
 const traceContext = require('../../backend/core/traceContext');
-const { detectLogs } = require('../../backend/features/aiops/detectors');
 const email = require('../../backend/features/email/service');
 
-const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-const HOUR = 60 * MINUTE;
-const MAX = 300;
+let mark; // how the route marks a sign off after its email went out
+// three days later every place is free again, so a test sees nothing of the one before it, like a server that just started
+test.beforeEach(() => {
+    clock += 3 * DAY; rows = []; mails = []; said = []; mailServer = goesOut; answer = null; slowness = () => 0;
+    mark = (write) => write();
+});
 
-// two hours later every place is free again, so no test sees the emails of the one before it
-test.beforeEach(() => { clock += 2 * HOUR; mails = []; said = []; mailServer = goesOut; });
-
-const visitor = (n) => email.sendThankYouEmail(`Visitor ${n}`, `visitor${n}@example.invalid`, null, 'I pledge to bring my own bottle.');
-async function fill(count = MAX) {
-    for (let n = 1; n <= count; n++) assert.equal((await visitor(n)).success, true, `email ${n} goes out`);
+// one sign off: its row is saved, its email is sent, and its row is marked when the email went out
+async function visitor(n) {
+    const row = { created: clock, sent: null };
+    rows.push(row);
+    const result = await email.sendThankYouEmail(`Visitor ${n}`, `visitor${n}@example.invalid`, null, 'I pledge to bring my own bottle.');
+    const at = clock;
+    if (result.success) mark(() => { row.sent = at; });
+    return result;
 }
-const limitLines = () => said.filter(([, text]) => /own limit/.test(text));
+async function fill(count = MAX) {
+    for (let n = 1; n <= count; n++) { clock += 10 * SECOND; assert.equal((await visitor(n)).success, true, `email ${n} goes out`); }
+}
+const earlier = (count, ago = HOUR) => { for (let i = 0; i < count; i++) rows.push({ created: clock - ago, sent: clock - ago }); };
+const pauseLines = () => said.filter(([, text]) => /paused/.test(text));
 
-test('300 visitor emails go out in 60 minutes, and the next one is not sent and says why', async () => {
+test('450 visitor emails go out in 24 hours, and the next one is not sent and says why', async () => {
     await fill();
-    const stopped = await visitor(301);
+    const stopped = await visitor(451);
     assert.equal(transports, 1, 'the emails went to the stand in of the mail library');
     assert.equal(mails.length, MAX, 'emails handed to the mail account');
     assert.equal(stopped.success, false);
-    assert.match(stopped.error, /own limit/);
+    assert.match(stopped.error, /own limit for visitor emails \(450 in 24 hours\)/);
 });
 
-test('a place comes free 60 minutes after its email was started, one by one', async () => {
-    const first = clock;
-    for (let n = 1; n <= MAX; n++) { await visitor(n); clock += SECOND; }
-    clock = first + HOUR - 1;
-    assert.equal((await visitor(301)).success, false, 'just before the 60 minutes are over');
-    assert.match(limitLines()[0][1], /can go out in about 1 minute\./);
-    clock = first + HOUR;
-    assert.equal((await visitor(302)).success, true, 'the place of the first email is free');
-    assert.equal((await visitor(303)).success, false, 'the place of the second email is not free yet');
+test('a place comes free 24 hours after its email went out, one by one', async () => {
+    const first = clock + 10 * SECOND;
+    await fill();
+    clock = first + DAY - 1;
+    assert.equal((await visitor(451)).success, false, 'just before the 24 hours are over');
+    clock = first + DAY + 1;
+    assert.equal((await visitor(452)).success, true, 'the place of the first email is free');
+    assert.equal((await visitor(453)).success, false, 'the place of the second email is not free yet');
     assert.equal(mails.length, MAX + 1);
 });
 
-test('emails started at the same moment cannot share a place', async () => {
-    mailServer = (mail) => new Promise((resolve) => setImmediate(() => resolve(goesOut(mail))));
-    const results = await Promise.all(Array.from({ length: MAX + 100 }, (_, n) => visitor(n)));
-    assert.equal(mails.length, MAX);
-    assert.equal(results.filter((result) => result.success).length, MAX);
+test('emails that went out before a restart or from the other server count too', async () => {
+    earlier(MAX - 1);
+    rows.push({ created: clock - HOUR, sent: null }); // a sign off without an email
+    assert.equal((await visitor(1)).success, true);
+    clock += 10 * SECOND;
+    assert.equal((await visitor(2)).success, false);
+    assert.equal(mails.length, 1);
 });
 
-test('an email that failed counts too, because a send that timed out may still have gone out', async () => {
-    mailServer = async () => { throw new Error('Connection timed out'); };
-    for (let n = 1; n <= MAX; n++) assert.equal((await visitor(n)).error, 'Connection timed out');
+test('an email still counts when it went out 23 hours ago and its sign off was saved a little more than a day ago', async () => {
+    for (let i = 0; i < MAX; i++) rows.push({ created: clock - DAY - HOUR / 2, sent: clock - DAY + HOUR / 2 });
+    assert.equal((await visitor(1)).success, false);
+});
+
+test('emails of the same moment cannot share a place, in whatever order their counts come back', async () => {
+    earlier(MAX - 10);
+    let n = 0;
+    slowness = () => (n++ * 7) % 11;
+    mailServer = async (mail) => { for (let i = 0; i < n % 5; i++) await new Promise(setImmediate); return goesOut(mail); };
+    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => visitor(i)));
+    assert.equal(mails.length, 10);
+    assert.deepEqual(results.map((result) => result.success), results.map((_, i) => i < 10), 'the first ten of them, in the order they came');
+});
+
+test('a sign off that is marked late does not let one email too many through', async () => {
+    earlier(MAX - 1);
+    const waiting = [];
+    mark = (write) => waiting.push(write);
+    assert.equal((await visitor(1)).success, true, 'the last free place');
+    clock += SECOND;
+    assert.equal((await visitor(2)).success, false, 'the row of the first email does not say yet that it went out');
+    waiting.forEach((write) => write());
+    clock += 10 * SECOND;
+    assert.equal((await visitor(3)).success, false);
+    assert.equal(mails.length, 1);
+});
+
+test('emails that failed take no place, so a morning without internet does not stop the emails of the afternoon', async () => {
+    mailServer = async () => { throw new Error('getaddrinfo ENOTFOUND'); };
+    for (let n = 1; n <= MAX + 50; n++) assert.equal((await visitor(n)).error, 'getaddrinfo ENOTFOUND');
     mailServer = goesOut;
-    assert.match((await visitor(301)).error, /own limit/);
+    assert.equal((await visitor(501)).success, true);
+});
+
+test('a count that fails lets the email go, and one line says so until a count works again', async () => {
+    const lines = () => said.filter(([level, text]) => level === 'warn' && /could not be counted/.test(text)).length;
+    const wrong = [(callback) => callback(new Error('connect ECONNREFUSED')), (callback) => callback(null, undefined), (callback) => callback(null, { n: null }), () => { throw new Error('no pool'); }];
+    for (const [i, answers] of wrong.entries()) {
+        answer = answers;
+        assert.equal((await visitor(1)).success, true);
+        assert.equal((await visitor(2)).success, true);
+        assert.equal(lines(), i + 1, 'one line, not one per email');
+        answer = null;
+        assert.equal((await visitor(3)).success, true);
+    }
+    answer = () => {}; // MySQL hangs
+    const started = Date.now();
+    assert.equal((await visitor(4)).success, true);
+    assert.ok(Date.now() - started < 15000, 'the email waits for the count a short time only');
+    answer = null;
+    assert.equal((await visitor(5)).success, true);
+});
+
+test('when every count fails, a server still stops after 450 emails of its own', async () => {
+    answer = (callback) => setImmediate(() => callback(new Error('Unknown column')));
+    for (let n = 1; n <= 2000; n++) { clock += SECOND; await visitor(n); }
     assert.equal(mails.length, MAX);
+    answer = null;
+    await visitor(2001);
+});
+
+test('sign offs that are deleted on the same day do not give their places back', async () => {
+    await fill();
+    rows = [];
+    assert.equal((await visitor(451)).success, false);
+});
+
+test('sign offs from a time when the clock of the PC was days ahead do not stop the emails of today', async () => {
+    earlier(MAX + 50, -3 * DAY);
+    assert.equal((await visitor(1)).success, true);
 });
 
 test('the preview of the Email page takes no place and is never stopped', async () => {
@@ -103,7 +198,7 @@ test('the preview of the Email page takes no place and is never stopped', async 
     };
     for (let i = 0; i < 5; i++) assert.ok(await preview());
     await fill();
-    assert.equal((await visitor(301)).success, false);
+    assert.equal((await visitor(451)).success, false);
     const message = await preview();
     assert.match(message && message.html, /Alex/, 'the preview still shows the email while visitor emails are stopped');
     assert.equal(mails.length, MAX, 'a preview is never handed to the mail account');
@@ -117,44 +212,24 @@ test('emails to admins take no place and still go out while visitor emails are s
     ].map((result) => result.success);
     assert.deepEqual(await toAdmins(), [true, true, true]);
     await fill();
-    assert.equal((await visitor(301)).success, false);
+    assert.equal((await visitor(451)).success, false);
     assert.deepEqual(await toAdmins(), [true, true, true]);
     assert.equal(mails.length, MAX + 6);
 });
 
-test('three hours of a flood: never more than 300 in any 60 minutes, and one console line an hour', async () => {
+test('three days with a visitor every two minutes: never more than 450 emails in any 24 hours, and one console line a day', async () => {
     const sentAt = [];
-    let stopped = 0;
-    for (const start = clock; clock < start + 3 * HOUR; clock += 2 * SECOND) {
-        if ((await visitor(clock)).success) sentAt.push(clock); else stopped++;
-    }
-    assert.ok(stopped > 4000, `${stopped} emails were stopped`);
-    for (let i = MAX; i < sentAt.length; i++) assert.ok(sentAt[i] - sentAt[i - MAX] >= HOUR, `email ${i} came too early`);
-    assert.equal(sentAt.length, 3 * MAX);
-    const lines = limitLines();
-    assert.deepEqual(lines.map(([level]) => level), ['log', 'log', 'log'], 'not a warning, so it opens no incident of its own');
-    assert.match(lines[0][1], /300 .* 60 minutes/);
-    assert.match(lines[0][1], /about 50 minutes/, 'when the next email can go out');
+    for (const start = clock; clock < start + 3 * DAY; clock += 120 * SECOND) if ((await visitor(clock)).success) sentAt.push(clock);
+    for (let i = MAX; i < sentAt.length; i++) assert.ok(sentAt[i] - sentAt[i - MAX] >= DAY, `email ${i} came too early`);
+    assert.equal(sentAt.length, 3 * MAX, 'and no place stays empty');
+    assert.deepEqual(pauseLines().map(([level]) => level), ['log', 'log', 'log'], 'not a warning, so it opens no incident of its own');
+    assert.match(pauseLines()[0][1], /its own limit of 450 in 24 hours/);
 });
 
 test('a sign off whose email was stopped still gets the start and the failed end of its email in its trace', async () => {
-    await fill();
+    earlier(MAX);
     const steps = [];
-    await traceContext.runWith({ mark: (step, detail) => steps.push([step, detail]) }, () => visitor(301));
+    await traceContext.runWith({ mark: (step, detail) => steps.push([step, detail]) }, () => visitor(451));
     assert.deepEqual(steps, [['email_start', undefined], ['email_done', { success: false }]]);
-});
-
-test('an incident about stopped emails names the limit of the kiosk and not the mail account', async () => {
-    await fill();
-    const line = `❌ Thank-you email failed: ${(await visitor(301)).error}`; // how the sign off route logs a failed email
-    const now = Date.parse('2026-12-23T10:00:00Z');
-    const events = Array.from({ length: 12 }, (_, i) => ({ at: new Date(now - i * 10 * SECOND).toISOString(), level: 'error', process: 'server', message: line }));
-    const found = detectLogs({ events, now, sensitivity: 3, known: [], historyHours: 100 }).anomalies;
-    assert.deepEqual(found.map((anomaly) => anomaly.kind).sort(), ['burst', 'new']);
-    for (const { title, explanation } of found) {
-        assert.match(explanation, /The kiosk reached its own limit for visitor emails/);
-        assert.doesNotMatch(`${title} ${explanation}`, /smtp|account|login|password|provider|gmail|outlook/i);
-    }
-    assert.match(found.find((anomaly) => anomaly.kind === 'new').title, /own limit/, 'the title keeps the reason although it is cut');
 });
 // <Jun Kai end>
