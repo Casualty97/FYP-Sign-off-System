@@ -69,6 +69,7 @@ async function saveFormUISettings() {
 
     const currentRes = await fetch('/api/admin/form-ui');
     const currentCfg = await currentRes.json();
+    if (currentCfg.held) throw Object.assign(new Error('File held'), { answer: UI_FILE_HELD }); // <Jun Kai/> its QR switch is the built in one
 
     const payload = {
       background: document.getElementById('fm-bg').value,
@@ -123,6 +124,7 @@ async function saveLandingPageQR() {
     const cfg = await res.json();
     const toggle = document.getElementById('qr-code-toggle');
     const showLandingPageQRCode = Boolean(toggle && toggle.checked);
+    if (cfg.held) throw Object.assign(new Error('File held'), { answer: UI_FILE_HELD }); // <Jun Kai/> its title is the built in one
 
     const payload = {
       background: typeof cfg.background === 'string' ? cfg.background : '',

@@ -1032,7 +1032,7 @@ function openPage() {
     page.window = page;
     // the functions with these names, out of a file
     const parts = (file, ...names) => names.map((name) => new RegExp(`^(?:async )?(?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;)$`, 'm').exec(js(file).replace(/\r\n/g, '\n'))[0]).join('\n');
-    vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'uiFileIsBack')}\n${js('formUi.js')}`, page);
+    vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack')}\n${js('formUi.js')}`, page);
     return { page, elements, windows, net, parts, run: (code) => vm.runInContext(code, page) };
 }
 
@@ -1085,11 +1085,13 @@ test('the settings pages say why they show the built in settings, and never save
         await vm.runInContext(save, page);
         assert.equal(await store.read(), 'Ours', `${note}: the built in settings never replace the real ones`);
         assert.equal(elements[note].hidden, true);
-        if (note === 'landing-qr-problem') continue; // that page reads the other settings again before it saves its switch
-        assert.match(status(), /Nothing was saved\. This page now shows the saved settings, so make your change again\./);
-        assert.deepEqual(windows.map((w) => w.title), ['Nothing was saved'], 'a window, so a second click on Save lands nowhere');
-        assert.deepEqual(fs.readFileSync(at(store.name)), ours);
-        await vm.runInContext(save, page);
+        const readsFirst = note === 'landing-qr-problem'; // that page reads the other settings again before it saves its switch
+        if (!readsFirst) {
+            assert.match(status(), /Nothing was saved\. This page now shows the saved settings, so make your change again\./);
+            assert.deepEqual(windows.map((w) => w.title), ['Nothing was saved'], 'a window, so a second click on Save lands nowhere');
+            assert.deepEqual(fs.readFileSync(at(store.name)), ours);
+            await vm.runInContext(save, page);
+        }
         assert.ok(status().includes(saved), `the next save of ${note} goes through: ${status()}`);
         // held while the page is opened and while it is saved: it could be let go in the middle of the save, so nothing is sent
         await quiet(() => store.save('Ours'));
@@ -1101,7 +1103,16 @@ test('the settings pages say why they show the built in settings, and never save
         assert.deepEqual([net.sent, elements[note].hidden], [[], false]);
         letGo();
         await vm.runInContext(save, page);
-        assert.deepEqual([net.sent, elements[note].hidden, await store.read()], [[], true, 'Ours'], 'then the real settings are loaded first');
+        assert.deepEqual([net.sent.length, elements[note].hidden, await store.read()], [readsFirst ? 1 : 0, true, 'Ours'], 'then the real settings are loaded first');
+        if (store !== FORM_UI) continue;
+        // the two pages of this file read it again before a save: held at that moment only, nothing is sent either
+        await vm.runInContext(load, page);
+        const letGoAgain = hold(t, store.name);
+        net.sent.length = 0;
+        await vm.runInContext(save, page);
+        letGoAgain();
+        assert.match(status(), /Nothing was saved, because the settings file cannot be opened just now\./, note);
+        assert.deepEqual(net.sent, [], note);
     }
 });
 
