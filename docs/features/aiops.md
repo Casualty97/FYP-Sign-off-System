@@ -190,18 +190,18 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   only when its `mysqld.exe`, or the second `mysqld.exe` it started, is the one program that listens on the port and
   host the kiosk connects to (`DB_PORT` and `DB_HOST`, read the way `core/db.js` reads them), and the kiosk's own database
   check was good right before that lookup and is good again right after it. Its name does not count. The System Health
-  check of the database is the only thing that starts a lookup. One started while the database does not answer proves
-  nothing, because another MySQL can have taken the port. A proven service stays until another one is proven, or until
-  the services were read and none has its name and program path any more. It is looked up again after an hour, or after 4
-  minutes while the database does not answer; without a proof it is 4 minutes too. The steps show the display name,
-  because that is what the Services window lists, with the service name behind it. Without proof the services found are
-  named as not confirmed and staff check with IT before they start or restart one. MySQL that runs without a service (an
-  install without administrator rights) is never proven: staff read that the services found are not confirmed, or
-  that no MySQL service was found. When `DB_HOST` does not match an address or the name of this PC, the steps name that host
-  and no service.
-  Before the first answer, or off Windows, the text gives the usual names: `RP Xperience Centre Kiosk database`
-  (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the admin server runs the lookup, in
-  the background, so the help and the System Health check never wait for it.
+  check of the database starts the lookup, and only when the database answers: with it down, another MySQL can have taken
+  the port. A failed check only makes the next good one look at once. A proven service stays until another one is proven,
+  or until the services were read and none has its name any more. A proven service, or a PC with no MySQL service, is
+  looked up again after an hour, anything else after 4 minutes. An answer is dropped when a check failed or a newer lookup
+  started before it was ready. The steps show the display name, because that is what the Services window lists, with the
+  service name behind it. Without proof the step is the same text as the hint on the System Health card: the services
+  found are named as not confirmed, and staff check with IT before they start or restart one. MySQL that runs without a
+  service (an install without administrator rights) is never proven. When `DB_HOST` does not match an address or the name
+  of this PC, the text names that host and no service. This PC's name with a domain behind it can also be another PC, so
+  it stays not confirmed. Before the first answer, or off Windows, the text gives the usual names: `RP Xperience Centre
+  Kiosk database` (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the admin server runs the
+  lookup, in the background, so the help and the System Health check never wait for it.
 - `processes.js` (`GET /processes?by=cpu|memory`): the busiest programmes, one PowerShell read kept 15 s (ps on Linux);
   MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own PowerShell are
   never listed. A Node.js process is listed as `Node.js (the kiosk)` (keep, `kiosk: true`) only when its process id
@@ -217,8 +217,7 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   list saved before the process id check has `keep: 'the kiosk'` on plain `Node.js` and no `kiosk` field. The incident
   file (`miFileProgrammes`) shows only the names and amounts of a saved list, so an old one shows `Node.js` with no
   claim. `incidentBusiestList` draws only the list of right now, where a Node.js entry says "leave it running" only
-  with `kiosk: true`. Its words "may include the kiosk" are for an entry marked by name alone, which the live list no
-  longer gives; they are there so that such an entry could never be shown as proven. The busy
+  with `kiosk: true`. The busy
   programme may be closed by the time an admin opens the incident, so the list from the moment it was found is kept.
   Only names and amounts are saved, never command lines. The check does not wait for the reading, and a failed reading
   or save is only logged. Disk, GPU and every other incident save nothing. Tests: tests/unit/aiopsProcesses.test.js

@@ -1799,11 +1799,11 @@ Installer:
 - When the database does not answer, "System Health" names the MySQL service of this kiosk only when a read only lookup
   has proven it: the service whose `mysqld.exe` listens on the port the kiosk connects to, while the kiosk's own database
   check is good before and after the lookup (`backend/features/health/mysqlService.js`, started by
-  `backend/features/health/checks.js`). A lookup while the database does not answer proves nothing, also when another
-  MySQL listens on that port. The answer is kept in memory. When the admin server was started while the database
-  was already down, the hint therefore names the services it found as not confirmed, or the usual names, and says to
-  check with IT. The lookup has only been run on a development PC, where it proved `MySQL84`. It has not been run on an
-  installed kiosk yet, neither with the service `RPXKioskMySQL` nor on an install without administrator rights.
+  `backend/features/health/checks.js`). The answer is kept in memory, and no lookup starts while the database does not
+  answer. Only an admin who was already signed in can read the hint then, because a sign in needs the database, also
+  after a restart of the admin server. The lookup has only been run on a development PC, where it proved `MySQL84`. It
+  has not been run on an installed kiosk yet, neither with the service `RPXKioskMySQL` nor on an install without
+  administrator rights.
 - `install.cmd -Check` of the package does not show the value of `KIOSK_AUTOMATION`. Only
   `scripts\install\setup.js check` does.
 - `database/migrate.js` and `tests/ci-db-setup.js` fall back to the kiosk's own database name when `DB_NAME` is not
