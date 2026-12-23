@@ -415,18 +415,22 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     }
 
     // An incident that is already over when it is saved (an outage, a restart, an update put back). The row is saved before
-    // its events. When the database goes away in between, the same record comes again, for an outage with a later end: the
-    // row is found by its start and takes that end, and the history gets only what it does not have yet. cooldownMs: one
-    // closed within that time opens and closes again (0: never), unless it was marked a false alarm: its verdict would
-    // sit on a new problem. open: the incident of the same fault that is still open; it takes the times and closes
+    // its events. When the database goes away or the server stops in between, the same record comes again: the row is found
+    // by its start, and the history gets only what it does not have yet. An outage can come again with another end. It only
+    // went on when a check failed at the saved end or later (lastSeen); after a restart the end is worked out anew from
+    // older failed checks, and the saved one stays. cooldownMs: one closed within that time opens and closes again (0:
+    // never), unless it was marked a false alarm: its verdict would sit on a new problem. open: the incident of the same
+    // fault that is still open; it takes the times and closes
     async function savePast(anomaly, { since, until, lastSeen = until, reason, cooldownMs = 0, open = null }) {
         const facts = {
             severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: iso(lastSeen),
             status: 'resolved', resolved_at: iso(until), resolved_by: 'auto', resolve_note: null
         };
-        let row = open || await store.findResolvedSince(anomaly.fingerprint, since - cooldownMs);
+        let row = open || await store.findResolvedSince(anomaly.fingerprint, since - cooldownMs), end = until;
         if (row && row.evidence && row.evidence.since === iso(since)) {
-            if (ms(row.resolved_at) < until) await store.update(row.id, facts);
+            const savedEnd = ms(row.resolved_at);
+            if (lastSeen < savedEnd) end = savedEnd;
+            else if (savedEnd < until) await store.update(row.id, facts);
         } else if (open || (row && cooldownMs > 0 && row.verdict !== 'false-alarm')) {
             const fresh = open ? {} : { acknowledged_at: null, acknowledged_by: null };
             await store.update(row.id, { ...facts, ...fresh, occurrences: (Number(row.occurrences) || 1) + 1 });
@@ -435,7 +439,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             row.id = await store.insert(row);
         }
         seenAt.delete(row.id);
-        await addPastEvents(row, anomaly, since, until, reason);
+        await addPastEvents(row, anomaly, since, end, reason);
         return row.id;
     }
 

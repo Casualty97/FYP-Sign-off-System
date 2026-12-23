@@ -166,6 +166,37 @@ for (const [name, before, , , , cooldown] of CASES.filter(([label]) => label.sta
     });
 }
 
+// a restart: outage.js never heard that the outage was saved, and works out its end again from the last failed check
+const HANDED_IN = [
+    ['soon, the end is the first check of the new server', { ...outage(0, 11), lastFailedAt: START + 7 * MIN }],
+    ['after a long pause, the end is the last failed check', { ...outage(0, 7), lastFailedAt: START + 7 * MIN, endKnown: false }]
+];
+for (const [when, again] of HANDED_IN) {
+    test(`an outage that is handed in again after a restart keeps the end that was saved: ${when}`, async () => {
+        for (const before of [async () => {}, (k) => k.engine.recordOutage(outage(-20, -15))]) {
+            const whole = kiosk();
+            await before(whole);
+            whole.drop.calls = 0;
+            const id = await whole.engine.recordOutage(outage(0, 8));
+            const { calls } = whole.drop;
+            const want = await saved(whole.store);
+            assert.equal(await whole.engine.recordOutage(again), id);
+            assert.deepEqual(await saved(whole.store), want);
+            // the server was killed in the middle of the first try, after the row was saved
+            for (let at = 4; at <= calls; at++) for (const landed of [false, true]) {
+                const k = kiosk();
+                await before(k);
+                Object.assign(k.drop, { calls: 0, at, landed });
+                await assert.rejects(() => k.engine.recordOutage(outage(0, 8)));
+                for (let i = 0; i < 2; i++) assert.equal(await k.engine.recordOutage(again), id);
+                const got = await saved(k.store);
+                assert.deepEqual(got.map((x) => x.row), want.map((x) => x.row));
+                assert.deepEqual(got.map((x) => steps(x.events)), want.map((x) => steps(x.events)), `query ${at}, landed ${landed}`);
+            }
+        }
+    });
+}
+
 test('an incident marked a false alarm between the drop and the next try still gets its events, and keeps the mark', async () => {
     const k = kiosk();
     k.drop.at = 4;
@@ -242,25 +273,59 @@ test('an incident whose opening was never saved gets it with the time it opened,
     assert.deepEqual(steps(await k.store.events(id)), [['opened', iso(START - 2 * MIN)], ['resolved', iso(START + 8 * MIN)]]);
 });
 
-test('the running detection writes the missing events at the next check', async () => {
+// the admin server's detection over one database and one outage file; server(): a new start of it
+async function detection(work) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-drop-'));
     const warn = console.warn;
     console.warn = () => {};
     try {
         const { store, drop } = shaky();
-        let now = START, down = false;
-        const answers = new Proxy(store, { get: (target, key) => (...args) => (down ? Promise.reject(gone()) : target[key](...args)) });
-        const runner = createRunner({
-            db: () => ({ all: (sql, params, done) => (down ? done(gone()) : done(null, [])) }), store: () => answers, now: () => new Date(now), audit: () => {},
-            recorder: () => ({ start() {}, runs: () => [], latest: () => null, getStatus: () => ({ lastRunAt: null, lastError: null, runCount: 0 }) }),
-            hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }), env: () => ({}), tabletNames: () => ({ all: () => ({}) }), settings: () => settings.DEFAULTS,
-            control: () => ({ readModeConfig: () => ({ mode: 'manual', kioskClosed: null }), readSchedulesConfig: () => ({ schedules: [] }) }),
-            files: () => [], outage: () => createOutage({ file: path.join(dir, 'outage.json') }),
-            restarts: () => ({ pending: () => false, ready: () => [] }), putBacks: () => ({ pending: () => false, ready: () => [] })
+        const w = { store, drop, now: START, down: false, file: path.join(dir, 'outage.json') };
+        const answers = new Proxy(store, { get: (target, key) => (...args) => (w.down ? Promise.reject(gone()) : target[key](...args)) });
+        w.server = () => {
+            const tracked = createOutage({ file: w.file });
+            w.runner = createRunner({
+                db: () => ({ all: (sql, params, done) => (w.down ? done(gone()) : done(null, [])) }), store: () => answers, now: () => new Date(w.now), audit: () => {},
+                recorder: () => ({ start() {}, runs: () => [], latest: () => null, getStatus: () => ({ lastRunAt: null, lastError: null, runCount: 0 }) }),
+                hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }), env: () => ({}), tabletNames: () => ({ all: () => ({}) }), settings: () => settings.DEFAULTS,
+                control: () => ({ readModeConfig: () => ({ mode: 'manual', kioskClosed: null }), readSchedulesConfig: () => ({ schedules: [] }) }),
+                files: () => [], outage: () => tracked,
+                restarts: () => ({ pending: () => false, ready: () => [] }), putBacks: () => ({ pending: () => false, ready: () => [] })
+            });
+        };
+        w.server();
+        w.minute = () => { w.now += MIN; return w.runner.runNow(); };
+        w.failing = async (n) => { w.down = true; for (let i = 0; i < n; i++) await assert.rejects(w.minute, { code: 'ECONNREFUSED' }); w.down = false; };
+        for (let i = 0; i < 6; i++) await w.minute();
+        await work(w);
+    } finally {
+        console.warn = warn;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+test('a server that stopped right after an outage was saved changes nothing about it when it runs again', async () => {
+    for (const pause of [2, 60]) {
+        await detection(async (w) => {
+            await w.failing(4);
+            const unsaved = fs.readFileSync(w.file);
+            await w.minute();
+            const want = await saved(w.store);
+            assert.deepEqual(want.map((x) => x.events.map((e) => e.type)), [['opened', 'resolved']]);
+            // killed before outage.js could write that this one is saved
+            fs.writeFileSync(w.file, unsaved);
+            w.now += pause * MIN;
+            w.server();
+            await w.minute();
+            assert.deepEqual(await saved(w.store), want, `${pause} minutes later`);
+            assert.deepEqual(JSON.parse(fs.readFileSync(w.file, 'utf8')), { current: null, finished: [] });
         });
-        const minute = () => { now += MIN; return runner.runNow(); };
-        const failing = async (n) => { down = true; for (let i = 0; i < n; i++) await assert.rejects(minute, { code: 'ECONNREFUSED' }); down = false; };
-        for (let i = 0; i < 6; i++) await minute();
+    }
+});
+
+test('the running detection writes the missing events at the next check', async () => {
+    await detection(async (w) => {
+        const { store, drop, minute, failing } = w;
         await failing(4);
         await minute();
         await failing(5);
@@ -275,13 +340,10 @@ test('the running detection writes the missing events at the next check', async 
         assert.equal(row.status, 'resolved');
         assert.deepEqual(events.map((e) => e.type), ['opened', 'resolved', 'reopened', 'resolved']);
         assert.equal(events[2].at, iso(START + 12 * MIN));
-        assert.equal(row.resolved_at, iso(now), 'the outage ended at the check that could save it');
+        assert.equal(row.resolved_at, iso(w.now), 'the outage ended at the check that could save it');
         assert.equal(events[3].at, row.resolved_at);
         await minute();
         assert.equal((await saved(store))[0].events.length, 4);
-    } finally {
-        console.warn = warn;
-        fs.rmSync(dir, { recursive: true, force: true });
-    }
+    });
 });
 // <Jun Kai end>
