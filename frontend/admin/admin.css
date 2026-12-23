@@ -10897,6 +10897,7 @@ html[data-theme="dark"] .mt-twin {
 .mt-file-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
 /* the line shown while the incident is still being read, or when it cannot be found */
 .mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 12.5px; line-height: 1.36; color: var(--wg-soft); }
+.mt-file-body > div > .mt-file-ep { margin-bottom: 8px; }
 .mt-fsec { margin-bottom: 8px; padding-top: 8px; border-top: 1px solid var(--wg-line); }
 .mt-fsec h4 { margin-bottom: 5px; }
 .mt-fsec p { margin: 0; font-size: 12.5px; line-height: 1.36; text-wrap: pretty; }
@@ -10905,6 +10906,8 @@ html[data-theme="dark"] .mt-twin {
 /* every row shares the list's columns, so a long time such as "25 Nov, 12:05 pm" widens the time column for all rows */
 .mt-log { display: grid; grid-template-columns: minmax(76px, max-content) minmax(0, 1fr); gap: 5px 8px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.38; }
 .mt-log li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+/* a long word such as a folder path breaks instead of running out of the file */
+.mt-log li > span { min-width: 0; overflow-wrap: anywhere; }
 .mt-log time { font-size: 11.5px; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-log small { display: block; font-size: 11px; color: var(--wg-soft); }
 .mt-fsec .mt-log .ui-link { padding: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }

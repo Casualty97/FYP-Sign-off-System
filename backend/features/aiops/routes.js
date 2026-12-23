@@ -19,6 +19,7 @@ const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
 const settingsReview = require('./settingsReview');
+const { startedAt } = require('../maintenance/serverDiagnosis');
 
 const router = express.Router();
 const STATUSES = ['open', 'resolved', 'all'];
@@ -131,8 +132,9 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const fix = fixOn(incident, conf, { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened') });
         if (fix) Object.assign(fix, fixRules(incident, fix, events, last('reopened'))); // <Jun Kai/>
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
+        // started: when its newest opening began. The incident file is read for that opening, so the page can compare the two
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
-        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident) }, events, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
+        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident) }, started: startedAt(incident, events), events, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
     } catch (error) { fail(res, error, 'load the incident'); }
 });
 
