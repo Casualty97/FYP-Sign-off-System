@@ -38,10 +38,11 @@ test('which statements are plain reads', () => {
     const plain = [
         'SELECT 1', 'select name from users where id = ?', '\n    SELECT *\n    FROM feedback', '(SELECT 1) UNION (SELECT 2)', 'SELECT 1;',
         'SHOW TABLES', "SHOW GLOBAL STATUS LIKE 'Threads%'", 'WITH days AS (SELECT 1 AS d) SELECT d FROM days', 'SELECT ?? FROM ?? WHERE id = ?',
-        'SELECT updated_at, deleted, lock_name, intolerance FROM t', "SELECT REPLACE(name, 'a', 'b') FROM users",
+        'SELECT updated_at, last_update, deleted, soft_delete, lock_name, intolerance FROM t', "SELECT REPLACE(name, 'a', 'b') FROM users",
         // words inside quotes, names and comments do nothing
         "SELECT id FROM audit_logs WHERE action = 'UPDATE' AND note LIKE '% into %; for update'", 'SELECT `into`, "for update" FROM t',
-        "SELECT 'it''s for update', 'a \\' for update' FROM t", '/* the newest into one list */ SELECT id FROM t', 'SELECT id FROM t -- for update\nORDER BY id',
+        "SELECT 'it''s for update', 'a \\' for update' FROM t", 'SELECT "it""s for update", "a \\" for update" FROM t', "SELECT 'never closed, for update",
+        '/* the newest into one list */ SELECT id FROM t', 'SELECT id FROM t -- for update\nORDER BY id',
         '# into\nSELECT 1', { sql: 'SELECT 1', timeout: 1000 }
     ];
     const more = [
@@ -53,7 +54,7 @@ test('which statements are plain reads', () => {
         'WITH old AS (SELECT id FROM t) DELETE FROM t WHERE id IN (SELECT id FROM old)', 'WITH x AS (SELECT 1) UPDATE t SET a = 1',
         // a second statement, a comment MySQL runs, and comments that must not hide what comes after them
         'SELECT 1; DROP TABLE t', "SELECT * FROM t /*! INTO OUTFILE 'a.csv' */", 'SELECT * FROM t FOR/* */UPDATE', 'SELECT 1 FROM t --\nFOR UPDATE',
-        "SELECT 5--2, 'a' FROM t FOR UPDATE", "SELECT 'a\\\\' FROM t FOR UPDATE",
+        "SELECT 5--2, 'a' FROM t FOR UPDATE", "SELECT 'a\\\\' FROM t FOR UPDATE", 'SELECT "a\\\\" FROM t FOR UPDATE', 'SELECT id FROM t FOR /*!80000 SHARE */',
         '', 'SELECTED', undefined, null, 42, {}, { sql: 5 }, () => {}
     ];
     for (const sql of plain) assert.equal(isPlainRead(sql), true, `this is a plain read: ${JSON.stringify(sql)}`);
@@ -61,6 +62,7 @@ test('which statements are plain reads', () => {
     // a long text with nothing closed in it is looked through once, not again from every quote
     const began = performance.now();
     for (const piece of ["'", '"', '`', '/*', "\\'", "''\\", '--', '(', 'for ', 'with ']) isPlainRead(`SELECT ${piece.repeat(200000)}`);
+    assert.equal(isPlainRead(`SELECT '${'x'.repeat(3e7)}'`), true, 'a very long text is no error');
     assert.ok(performance.now() - began < 2000, 'a long statement must not hold up the server');
 });
 
@@ -99,8 +101,9 @@ function handClock() {
     return clock;
 }
 
-// A pool that only writes down what it is sent, and questions that are answered by hand (or at once with answers: true)
-function bench({ answers = false, ...options } = {}) {
+// A pool that only writes down what it is sent (with atOnce it also answers within the call), and questions that are
+// answered by hand (or at once with answers: true)
+function bench({ answers = false, atOnce = false, ...options } = {}) {
     const clock = handClock();
     const pool = new EventEmitter();
     const sent = [];
@@ -108,6 +111,7 @@ function bench({ answers = false, ...options } = {}) {
         pool[name] = function (...args) {
             const query = { name, args, answer: args.find((arg) => typeof arg === 'function') };
             sent.push(query);
+            if (atOnce) query.answer(null, ['rows']);
             return query;
         };
     }
@@ -164,6 +168,24 @@ test('a read that is answered in time: the same rows and the same error object, 
     await b.clock.advance(60000);
     assert.equal(b.questions.length, 0);
     assert.equal(good.length + bad.length, 2);
+    // the call hands back the command of the pool, and an answer within the call leaves no timer behind
+    b.page(GET, { headersSent: false }, () => assert.equal(b.pool.query('SELECT 1', () => {}), b.sent[2]));
+    const quick = bench({ atOnce: true });
+    assert.deepEqual(quick.read(), [[null, ['rows']]]);
+    assert.equal(quick.clock.waiting().length, 0);
+});
+
+test('a read that is answered while the question is out asks no more', async () => {
+    const b = bench();
+    const back = b.read();
+    await b.clock.advance(5100);
+    b.sent[0].answer(null, ['rows']);
+    b.questions[0].answer(null, [{ 1: 1 }]);
+    await settle();
+    assert.deepEqual(back, [[null, ['rows']]]);
+    assert.equal(b.clock.waiting().length, 0);
+    await b.clock.advance(60000);
+    assert.equal(b.questions.length, 1);
 });
 
 test('a database that hangs: the read ends with an error after 8 seconds, once, and its late rows are dropped', async () => {
@@ -206,16 +228,21 @@ test('reads that wait share one question, and each has waited its own 5 seconds'
     await b.clock.advance(1000);
     assertEnded(first, 'the first read');
     assertEnded(second, 'the second read');
-    // sent just before the silence was known: it ends at its own 5 seconds, with no new question
-    const b2 = bench();
-    b2.read();
-    await b2.clock.advance(7900);
-    const third = b2.read();
-    await b2.clock.advance(4999);
-    assert.deepEqual(third, []);
-    await b2.clock.advance(1);
-    assertEnded(third, 'the third read');
-    assert.equal(b2.questions.length, 1);
+    // sent just before the silence was known: it ends at its own 5 seconds, with no new question, also when the
+    // connection of the question broke in between
+    for (const broke of [false, true]) {
+        const b2 = bench();
+        b2.read();
+        await b2.clock.advance(7900);
+        const third = b2.read();
+        await b2.clock.advance(1000);
+        if (broke) b2.questions[0].fail({ code: 'ECONNRESET' });
+        await b2.clock.advance(3999);
+        assert.deepEqual(third, []);
+        await b2.clock.advance(1);
+        assertEnded(third, 'the third read');
+        assert.equal(b2.questions.length, 1);
+    }
 });
 
 test('while the database is known to be silent, a page read is not sent and ends at once', async () => {
@@ -387,6 +414,20 @@ test('what the end of a question says about the database', async () => {
             assert.equal(next.length, verdict === 'silent' ? 1 : 0, name);
             await b.clock.advance(5000);
             assert.equal(b.questions.length >= 2, verdict !== 'silent', `${name}: a read that waits on asks again`);
+            // the same end while the database is known to be silent: only an answer ends that
+            const known = bench();
+            await known.makeSilent();
+            known.questions[0].fail({ code: 'ECONNRESET' });
+            await known.clock.advance(3000);
+            const refused = known.read();
+            await settle();
+            assert.equal(known.questions.length, 2);
+            if (way === 'the callback') known.questions[1].answer(Object.assign(new Error('stand in'), error));
+            else known.questions[1].fail(error);
+            await settle();
+            assert.equal(known.sent.length, verdict === 'answers' ? 2 : 1, `${name}, during a silence: the read is ${verdict === 'answers' ? '' : 'not '}sent`);
+            assert.equal(known.lines.length, verdict === 'answers' ? 2 : 1, name);
+            if (verdict !== 'answers') assertEnded(refused, name);
         }
     }
 });
@@ -449,6 +490,21 @@ test('a PC that slept, or a server that was busy, while the question was out: th
         b.sent[0].answer(null, ['rows']);
         assert.deepEqual(back, [[null, ['rows']]]);
     }
+});
+
+test('a server that was busy at the end of the question: an answer that has come in by then is read first', async () => {
+    const b = bench();
+    const back = b.read();
+    await b.clock.advance(7999);
+    // the late timer runs, and right after it, in the same turn of the event loop, the socket is read
+    b.clock.waiting()[0].fn();
+    b.questions[0].answer(null, [{ 1: 1 }]);
+    await settle();
+    assert.deepEqual(back, [], 'the read waits on');
+    assert.deepEqual(b.lines, [], 'the database was never called silent');
+    b.read();
+    assert.equal(b.sent.length, 2, 'and the next read is sent');
+    assert.equal(b.clock.waiting().length, 2, 'one timer for each of the two reads, none of the question');
 });
 
 test('what is no page read goes to the pool as it was given, before and during a silence', async () => {
@@ -934,6 +990,10 @@ test('db.js: guardReads() covers get, all, query and the promises of the main po
     const my = await smallMySql(t);
     Object.assign(process.env, { DB_HOST: '127.0.0.1', DB_PORT: String(my.port), DB_NAME: 'kiosk', DB_USER: 'thekiosk', DB_PASSWORD: 'x' });
     const db = require('../../backend/core/db');
+    const questions = [];
+    const { createConnection } = mysql;
+    mysql.createConnection = (options) => { const connection = createConnection(options); questions.push(connection); return connection; };
+    t.after(() => { mysql.createConnection = createConnection; });
     t.after(() => new Promise((resolve) => { db.pool.end(() => resolve()); db.sidePool('guard-test').end(() => {}); setTimeout(resolve, 200).unref(); }));
     const page = db.guardReads({ ...QUICK, log() {} });
     const ways = {
@@ -948,6 +1008,15 @@ test('db.js: guardReads() covers get, all, query and the promises of the main po
         const back = await inPage(page, start).wait();
         assert.deepEqual([].concat(back[0][1]).map((row) => row.said), ['SELECT 1'], way);
     }
+    // a slow report: the question signs in as the pool does, and no time limit of mysql2 closes it while it waits
+    const before = my.asked.length;
+    const report = inPage(page, (done) => db.all('SELECT SLOW', [], done));
+    await until(() => my.asked.length === before + 2, 'the question has arrived');
+    assert.equal(my.asked.at(-1), 'SELECT 1');
+    assert.deepEqual([...new Set(my.users)], ['thekiosk']);
+    assert.equal(questions[0].config.connectTimeout, 0);
+    my.finish();
+    assert.deepEqual(rowsOf(await report.wait()), ['SELECT SLOW']);
     my.hangs = true;
     const waiting = Object.values(ways).map((start) => inPage(page, start));
     for (const [i, back] of waiting.entries()) assertEnded(await back.wait(), Object.keys(ways)[i]);
@@ -961,7 +1030,6 @@ test('db.js: guardReads() covers get, all, query and the promises of the main po
     for (const [what, back] of Object.entries(others)) assert.deepEqual([...back], [], `${what} still waits`);
     my.wake();
     for (const [what, back] of Object.entries(others)) assert.equal(rowsOf(await back.wait()).length, 1, what);
-    assert.deepEqual([...new Set(my.users)], ['thekiosk'], 'the question signs in as the pool does');
 });
 
 test('the admin server switches the guard on before any route, the kiosk server never does', () => {
@@ -1026,7 +1094,7 @@ test('an error thrown by the code of a page in its own callback goes where it we
         const { EventEmitter } = require('events');
         const { createReadGuard } = require(${GUARD});
         const seen = [];
-        process.on('uncaughtException', (error) => seen.push(error.message));
+        process.on('uncaughtException', (error, origin) => seen.push(origin + ' ' + error.message));
         const pool = Object.assign(new EventEmitter(), { query(sql, done) { if (sql.includes('wrong')) done(new Error('told at once')); }, execute() {}, getConnection() {} });
         let answers = false;
         let last = null;
@@ -1037,6 +1105,7 @@ test('an error thrown by the code of a page in its own callback goes where it we
         read('SELECT 1');
         setTimeout(() => { answers = true; last.emit('error', Object.assign(new Error('gone'), { code: 'ECONNRESET' })); read('SELECT wrong'); }, 300);
         setTimeout(() => console.log(seen.join(', ')), 600);`);
-    assert.equal(text, 'the route caught what was thrown at: told at once, thrown at: The database does not answer, thrown at: told at once');
+    assert.equal(text, 'the route caught what was thrown at: told at once, '
+        + 'uncaughtException thrown at: The database does not answer, uncaughtException thrown at: told at once');
 });
 // <Jun Kai end>

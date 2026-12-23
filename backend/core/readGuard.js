@@ -24,9 +24,9 @@ const EVERY_MS = 3000; // while the database is silent: at most one question in 
 // without a word, when MySQL is on another PC that lost its power
 const RENEW_MS = 10 * 60 * 1000;
 
-// Quoted text, quoted names and comments are taken out first, because words in them do nothing. Each piece ends at the
-// end of the text at the latest, so a long statement is looked through only once.
-const NO_CODE = /'(?:[^'\\]|\\[^]?|'')*(?:'|$)|"(?:[^"\\]|\\[^]?|"")*(?:"|$)|`[^`]*(?:`|$)|\/\*(?!!)[^]*?(?:\*\/|$)|(?:--(?=\s|$)|#).*/g;
+// Quoted text, quoted names and comments are taken out first, because words in them do nothing. A piece that is never
+// closed goes up to the end of the text, so a long statement is looked through only once.
+const NO_CODE = /'(?:[^'\\]+|\\[^])*'?|"(?:[^"\\]+|\\[^])*"?|`[^`]*`?|\/\*(?!!)[^]*?(?:\*\/|$)|(?:--(?=\s|$)|#).*/g;
 const READS = /^[\s(]*(?:select|show|with)\b/i;
 // a lock, a file, a variable, a change after WITH, a comment that MySQL runs, or a second statement
 const DOES_MORE = /\b(?:into|update|delete|lock|for\s+share|get_lock|release_lock|release_all_locks)\b|:=|\/\*!|;\s*[^\s;]/i;
@@ -59,7 +59,7 @@ function createReadGuard({
 
     const later = (fn, ms) => {
         const timer = timers.setTimeout(fn, ms);
-        timer.unref?.();
+        timer.unref();
         return timer;
     };
 
@@ -93,8 +93,7 @@ function createReadGuard({
             if (question !== asked) return;
             question = null;
             timers.clearTimeout(timer);
-            connection?.destroy();
-            connection?.stream?.destroy(); // destroy() of mysql2 only says goodbye and waits for the other side
+            connection?.stream.destroy(); // connection.destroy() only says goodbye and waits for the other side
             say(result);
         }
         // The limit is counted in steps, each started when the one before it has run. So the hours a PC slept, or the
@@ -112,7 +111,7 @@ function createReadGuard({
         try {
             connection = connect();
             connection.on('error', (error) => end(verdictOf(error)));
-            connection.stream?.unref?.();
+            connection.stream.unref();
             connection.query('SELECT 1', (error) => end(error ? verdictOf(error) : 'answers'));
         } catch {
             end('unknown');
@@ -185,7 +184,7 @@ function createReadGuard({
         if (question) question.end('answers');
         else if (silent) learn(true);
     };
-    pool.on('connection', (connection) => connection.stream?.on('data', heard));
+    pool.on('connection', (connection) => connection.stream.on('data', heard));
 
     return (req, res, next) => (req.method === 'GET' ? requests.run(res, next) : next());
 }
