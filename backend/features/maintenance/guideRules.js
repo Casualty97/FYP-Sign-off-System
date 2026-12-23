@@ -11,7 +11,8 @@ const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const { BEFORE_MS } = require('./incidentFile');
 const { AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, coverOf } = require('./serverDiagnosis');
 
-// a round is dated when its slowest check is done, up to 15 s (the limit of the mail check) after it timed the database
+// A round is dated when its slowest check is done, so up to this long after it timed the database: the mail check may
+// take 15 s. Times closer than that are not put in order.
 const ROUND_MS = 15 * 1000;
 const number = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 // a limit that was not passed in is never kept
@@ -257,8 +258,9 @@ function pcOutcome({ asked, rows, lines, stepSeconds, keptFrom }) {
     const highestOf = (part) => samples.reduce((most, s) => (s[part] !== null && (most === null || s[part] > most) ? s[part] : most), null);
     const highest = { cpu: highestOf('cpu'), memory: highestOf('memory') };
     const over = ['cpu', 'memory'].filter((part) => highest[part] !== null && highest[part] >= amber[part]);
+    // no gap may be longer than three steps, the ends included
     const times = [asked.from, ...samples.filter((s) => s.cpu !== null && s.memory !== null).map((s) => s.at), to];
-    const whole = times.length > 2 && times.every((t, i) => i === 0 || within(t - times[i - 1], 3000 * number(stepSeconds)));
+    const whole = times.length > 2 && times.every((t, i) => i === 0 || within(t - times[i - 1], 3 * number(stepSeconds) * 1000));
     return outcomeOf('pc', over.length > 0, !readable ? 'unreadable' : noStart(asked) || (whole ? null : gone(keptFrom, asked.from) ? 'too-old' : 'not-recorded'),
         { from: asked.from, to, over, highest, lines: amber, samples: samples.length });
 }
@@ -323,6 +325,16 @@ function stateOf(events, opening) {
 // whether what a check asked about may still be reading from the database
 const mayStillRun = (check) => !check || (check.outcome === 'lead' ? check.mayRun !== false : check.outcome !== 'clear');
 
+// Why the restart of MySQL is not offered, or null. It would break off an archive, and it cannot help an admin server
+// that stood still itself.
+function noRestart({ archive, servers }, newest, busy) {
+    if (busy === true || (stillRuns(archive) && busy !== false)) return 'archive-running';
+    if (busy !== false || !archive || archive.outcome === 'unknown' || stillRuns(archive)) return 'archive-not-known';
+    if (!servers || servers.reason === 'too-early') return 'servers-not-checked';
+    if (servers.adminBlocked) return 'admin-blocked';
+    return bandOf(newest) === 'slow' && newest.rounds === 'ok' ? null : 'not-seen-slow';
+}
+
 // What comes next. closed: whether the incident is closed. busy: isBusy() at this moment, because an archive can start
 // after the archive check was answered for good.
 // Gives { next, again, leftOut, askFirst, recheck }:
@@ -338,18 +350,13 @@ function nextStep(state, { closed, busy }) {
     const newest = readings[readings.length - 1];
     const band = bandOf(newest);
     const open = closed === false;
-    const ran = stillRuns(checks.archive);
-    const runs = busy === true || (ran && busy !== false);
     const over = band === 'under' ? 'under-line' : !open ? 'closed' : null;
-    // a restart of MySQL would break off an archive, and it cannot help an admin server that stood still itself
-    const noRestart = over || (runs ? 'archive-running'
-        : busy !== false || ran || !checks.archive || checks.archive.outcome === 'unknown' ? 'archive-not-known'
-            : !checks.servers || checks.servers.reason === 'too-early' ? 'servers-not-checked'
-                : checks.servers.adminBlocked ? 'admin-blocked'
-                    : band !== 'slow' || newest.rounds !== 'ok' ? 'not-seen-slow' : null);
-    const leftOut = [['disk', over], ['restart', noRestart]].filter(([key, reason]) => reason && !checks[key]).map(([key, reason]) => ({ key, reason }));
-    const todo = CHECKS.slice(4).filter((key) => !checks[key] && !leftOut.some((step) => step.key === key));
-    const next = band === 'under' ? null : open && band === 'failed' ? 'database-panel' : open && runs ? 'wait-archive' : open && ran ? 'recheck' : todo[0] || null;
+    const leftOut = [['disk', over], ['restart', over || noRestart(checks, newest, busy)]]
+        .filter(([key, reason]) => reason && !checks[key]).map(([key, reason]) => ({ key, reason }));
+    let next = CHECKS.slice(4).find((key) => !checks[key] && !leftOut.some((step) => step.key === key)) || null;
+    if (band === 'under') next = null;
+    else if (open && band === 'failed') next = 'database-panel';
+    else if (open && (busy === true || stillRuns(checks.archive))) next = busy === false ? 'recheck' : 'wait-archive';
     return {
         next, again: RECORDS.filter((key) => mayAsk(checks[key])), leftOut,
         askFirst: next === 'restart' ? ['exports', 'backup'].filter((key) => mayStillRun(checks[key])) : [],
@@ -485,8 +492,7 @@ function summaryOf({ incident, events, busy }) {
 
 // Every code above that needs words on the page, by the place it stands in. 'ok' (rounds, clock) needs none.
 const CODES = {
-    check: CHECKS, did: DID,
-    outcome: OUTCOMES,
+    check: CHECKS, did: DID, outcome: OUTCOMES,
     reason: ['unreadable', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
     ended: ['running', 'known', 'record', 'not-known', 'not-saved'], order: ['before', 'unclear', 'after', 'after-end', 'ended'],
     kind: ['export-started', 'download-asked', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
@@ -503,6 +509,6 @@ const CODES = {
 
 module.exports = {
     alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
-    mayAsk, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, RULES_VERSION, CHECKS, RECORDS, CODES
+    mayAsk, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, RULES_VERSION, ROUND_MS, CHECKS, RECORDS, CODES
 };
 // <Jun Kai end>

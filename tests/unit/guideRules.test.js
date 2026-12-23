@@ -714,6 +714,12 @@ test('a slow check after the archive ended shows that it alone does not explain 
     assert.deepEqual(after({ archive: ended(run(at(11), at(20)), run(at(25), at(43))) }), { code: 'fits', at: at(44) }, 'of two archives the last end counts');
 });
 
+test('the time that a round may be dated late covers the longest limit of its checks', () => {
+    const limits = [...sourceOf('health', 'checks.js').matchAll(/withTimeout\(.*, (\d+), '/g)].map((m) => Number(m[1]));
+    assert.ok(limits.length >= 3 && limits.includes(5000), `found ${limits}`);
+    assert.ok(rules.ROUND_MS >= Math.max(...limits), `${rules.ROUND_MS} ms against ${Math.max(...limits)} ms`);
+});
+
 test('an answer from just after the PC woke up shows nothing about an archive', () => {
     const none = { code: 'not-known', at: null };
     // asleep from 2:40 pm to 3:30 pm, and slow once more only because it had just woken up
