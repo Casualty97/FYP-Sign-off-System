@@ -267,6 +267,17 @@ test('an entry that cannot be written on the PC goes straight to the database an
     assert.deepEqual(errors.mock.calls.map((c) => c.arguments.join(' ')).slice(-1), ['Audit log failed: SECOND (ECONNREFUSED)']);
 });
 
+test('a file that was only half written is not taken for the entry', async (t) => {
+    const s = started(t);
+    s.my.connect = 'refuse';
+    const real = fs.writeFileSync;
+    const full = t.mock.method(fs, 'writeFileSync', (file, text) => { real(file, text.slice(0, 30)); throw held('ENOSPC', 'write'); });
+    t.mock.method(console, 'error', (...words) => printed.push(words.join(' ')));
+    logAudit(ENTRY.action, ENTRY.username, null, null, signedIn());
+    full.mock.restore();
+    assert.deepEqual([straight.length, pendingAudit.counts().notKept.signedIn], [1, 1], 'the disk is full, so it goes straight to the database');
+});
+
 test('switches of the AI Settings page saved during an outage all reach the audit log', async (t) => {
     const { saveRoute } = require('../../backend/features/aiSettings/saveRoute');
     const s = started(t);
@@ -278,6 +289,17 @@ test('switches of the AI Settings page saved during an outage all reach the audi
     s.my.connect = 'ok';
     await until(() => s.my.rows.length === 3);
     assert.deepEqual(s.my.rows.map((r) => `${r.action} ${r.targetType}`).sort(), ['AI_SETTING_OFF ai_settings:advisor', 'AI_SETTING_OFF ai_settings:reports', 'AI_SETTING_ON ai_settings:captions']);
+});
+
+test('a server sends what waits as soon as it starts, then looks every minute and never keeps the program open', async (t) => {
+    const s = setup(t);
+    s.put(nameOf(1), fileOf(1));
+    const timers = t.mock.method(globalThis, 'setInterval');
+    const box = s.make();
+    box.start();
+    t.after(() => box.stop());
+    assert.deepEqual([timers.mock.calls[0].arguments[1], timers.mock.calls[0].result.hasRef()], [MINUTE, false]);
+    assert.equal(await until(() => s.my.rows.length === 1), true);
 });
 
 // ---------------------------------------------------------------- one row per entry, whatever happens in between
@@ -499,6 +521,25 @@ test('an entry whose file is held by another program is sent later, and only onc
     assert.deepEqual([s.my.rows, s.files()], [[row()], []]);
 });
 
+test('a file that is held never stops the others, and a moved clock never leaves one behind', async (t) => {
+    const s = setup(t);
+    s.put(`${nameOf(1, T - DAY)}.1.tmp`, fileOf(1, T - DAY));
+    s.put(`${nameOf(2, T - 40 * DAY)}.damaged`, 'x');
+    s.put(nameOf(3, T - 2000), 'no entry');
+    s.put(nameOf(4), fileOf(4));
+    s.put(`${nameOf(5, T + 2 * MINUTE)}.1.tmp`, fileOf(5, T + 2 * MINUTE)); // the clock was set back since it was written
+    const mocks = ['renameSync', 'unlinkSync'].map((name) => {
+        const real = fs[name];
+        return t.mock.method(fs, name, (file, ...rest) => { if (file.includes(id(5))) return real(file, ...rest); throw held(); });
+    });
+    const box = s.make();
+    await box.run();
+    assert.deepEqual([s.my.rows.map((r) => r.created - Math.floor(T / 1000)), box.counts().stopped, s.files().length], [[0, 120], null, 3]);
+    mocks.forEach((m) => m.mock.restore());
+    await box.run();
+    assert.deepEqual([s.my.rows.length, s.files()], [3, [`${nameOf(3, T - 2000)}.damaged`]]);
+});
+
 test('at most 1000 entries wait, and a stranger can take 100 of the places', async (t) => {
     const s = setup(t);
     s.my.connect = 'refuse';
@@ -515,6 +556,12 @@ test('at most 1000 entries wait, and a stranger can take 100 of the places', asy
     assert.deepEqual([s.files().length, box.counts().notKept], [1000, { signedIn: 2, open: 3 }], 'strangers are counted on their own');
     await box.run();
     assert.deepEqual(s.said.filter((line) => /not kept/.test(line)).map((line) => /\((.*?)\)/.exec(line)[1]), ['100 entries wait already', '1000 entries wait already'], 'one line per kind');
+    s.my.connect = 'ok';
+    await box.run();
+    assert.deepEqual([s.files().length, box.keep(ENTRY)], [0, true]);
+    t.mock.method(fs, 'mkdirSync', () => { throw held('EACCES', 'mkdir'); });
+    assert.equal(box.keep(ENTRY), false);
+    assert.equal(s.said.filter((line) => /not kept/.test(line)).length, 3, 'a new line, because entries were kept in between');
 });
 
 test('set aside files stay for 30 days and the 100 newest at most, one line for each that is deleted', async (t) => {
