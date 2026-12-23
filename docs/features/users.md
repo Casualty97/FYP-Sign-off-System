@@ -46,7 +46,7 @@ System admin, IT admin and IT staff accounts with soft delete and restore. The s
 
 - database/schema.sql makes the account systemadmin with a password that everyone can read, because the code is public. While that password still opens the account, the admin server prints one line 20 seconds after its start, and the database card on System Health shows the same line to a System Admin. The other roles do not see it, because it says that a known password works.
 - What to do: sign in as systemadmin, open Users, press Edit my account and set a new password. The line is gone when System Health loads its checks the next time. The root account cannot be deleted or switched off on the Users page, so a new password is the only way.
-- The password is read from the file while the server runs and stands nowhere else in the code. It is compared like at the sign in, but nobody is signed in: the sign in limit and the audit log do not change. It is compared again only when the stored value of the account has changed.
+- The check reads the password from that file while the server runs, so it is not written in the code of the check, and it is never printed. It is compared like at the sign in, but nobody is signed in: the sign in limit and the audit log do not change. It is compared again only when the stored value of the account has changed.
 - The line is a hint. The card keeps its own status, and there is no incident and no email. Without the file, the account or an answer of the database nothing is said.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
