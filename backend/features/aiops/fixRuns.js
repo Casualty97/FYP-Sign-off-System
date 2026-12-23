@@ -51,7 +51,9 @@ const fixRuns = (mine) => allRuns(mine).filter((run) => !run.test && !run.dryRun
 
 // The newest fix of an incident for the page, from its newest 'fix', 'fix-done', 'fix-verified' and 'reopened' events, or
 // null when none was started.
+// began    when it began, the time the fault emails name
 // at       when its start answered, or when it began while no answer is recorded
+// label    the name of the fix, or null when the event of its beginning is lost
 // ok       the start itself went through, null while no answer is recorded. It says nothing about what came after it.
 // check    what the check after it found (fixes.fixCheck), or null when none ran
 // proof    what is recorded about the newest run: 'passed' or 'failed' (the check after it, or a start that failed),
@@ -64,9 +66,9 @@ function fixRun({ fix = null, done = null, verified = null, reopened = null } = 
     const run = allRuns(inOrder([fix, done, verified].filter(Boolean)))[0];
     // the newest answer can still be the one of an older run
     const answer = run ? run.done : done;
-    const { by, automatic, test, dryRun } = run || { by: null, automatic: false, test: !!detailOf(done).test, dryRun: !!detailOf(done).dryRun };
+    const { label, by, automatic, test, dryRun } = run || { label: null, by: null, automatic: false, test: !!detailOf(done).test, dryRun: !!detailOf(done).dryRun };
     return {
-        at: (answer || began).at, ok: answer ? !!detailOf(answer).ok : null, by, automatic, test, dryRun,
+        began: began.at, at: (answer || began).at, label, ok: answer ? !!detailOf(answer).ok : null, by, automatic, test, dryRun,
         check: fixes.fixCheck(answer || began, verified),
         proof: test || dryRun ? null : !run ? 'unknown' : run.nothing ? 'nothing' : run.check === 'unknown' && run.started === false ? 'failed' : run.check,
         earlier: !!reopened && Number(began.id) < Number(reopened.id)

@@ -34,5 +34,56 @@ function incidentRoutes() {
     };
 }
 
-module.exports = { incidentRoutes };
+// The Maintenance page of a System Admin in Singapore at the moment now. show(row, card) puts one incident on it, as the
+// two routes send it, and gives what the page says about it in every place
+function incidentPage(now) {
+    const element = () => ({ innerHTML: '', textContent: '', hidden: true, dataset: {}, style: {}, offsetWidth: 0, offsetHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        contains: () => false, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, setAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
+    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file'].map((id) => [id, element()]));
+    // the week record of the band: a number and its words
+    const stats = { passed: { ...element(), firstChild: element(), lastChild: element() }, fixed: { ...element(), firstChild: element(), lastChild: element() } };
+    const record = { ...element(), querySelector: (selector) => stats[selector.split('"')[1]] };
+    const page = vm.createContext({
+        console, clock: { now }, setTimeout: () => 0, clearTimeout() {}, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900 },
+        sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null },
+        document: { activeElement: null, body: { appendChild() {} }, addEventListener() {}, createElement: element, getElementById: (id) => parts[id] || null, querySelector: (selector) => (selector.includes('mt-record') ? record : null) },
+        maintenanceDependencies: require('../../../backend/features/maintenance/dependencies'), mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
+        MT_NODES: { kiosk: { name: 'Kiosk server', about: '' } }, mt: { failed: false, overview: { week: { from: new Date(now - 7 * 86400000).toISOString(), passed: 5 }, faults: [] }, health: [] }
+    });
+    const run = (code) => vm.runInContext(code, page);
+    run('Date = class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } };');
+    run(read('analysis.js').slice(read('analysis.js').indexOf('function escapeHtml')).split('\n}')[0] + '\n}');
+    for (const name of ['incidents', 'maintenanceVerdict', 'maintenanceImpact', 'maintenanceInvestigation', 'maintenanceIncidents', 'maintenanceTimeline']) vm.runInContext(read(name + '.js'), page, { filename: name + '.js' });
+    run('incidentsFetch = () => new Promise(() => {}); incidentsStatus = {};');
+    const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').replace(/ ([.,])/g, '$1').trim();
+    function look(row, card) {
+        Object.assign(page, { row, card, id: String(row.id) });
+        run(`incidentsList = [row]; incidentsLoadedAt = Date.now(); incidentsDetail.set(id, { data: card }); mi.html = new WeakMap(); mi.files.clear(); mi.faultId = mi.fileId = id;
+            miFaultView(document.getElementById('mt-fault')); miLoadFile(id); miPaintFile(); mtPaintRecord();
+            mtlIncTip({ dataset: { mtl: id }, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });`);
+        const [kind, title, sentence] = run('miEnding(row)');
+        const open = row.status !== 'resolved' && run('mtKioskDown()');
+        // the band says how it ended for 10 minutes
+        page.clock.now = open ? now : Date.parse(row.resolved_at) + 60000;
+        const band = open ? [open.sub, open.pill] : words(run("mtBandExtra({ s: 'ok', text: '', sub: '' })").sub);
+        page.clock.now = now;
+        const fix = run('miFixHtml(row, card)');
+        return {
+            kind, title, sentence, band, tag: words(parts['mt-f-tag'].innerHTML), panel: words(parts['mt-f-body'].innerHTML), fix: words(fix), box: (fix.match(/^<div class="mt-do" data-s="(\w+)"/) || ['', ''])[1],
+            file: words(parts['mt-file'].innerHTML), feed: run('miFeedRows()')[0].text, tip: words(run('mtl.tipHtml')), last: run('miEndedHow(row)'),
+            dot: run("mtlRan(row) ? (mtlFailed(row) ? 'red' : 'green') : ''"), week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent
+        };
+    }
+    function show(row, card) {
+        const zone = process.env.TZ;
+        process.env.TZ = 'Asia/Singapore';
+        try { return look(row, card); } finally {
+            if (zone === undefined) delete process.env.TZ;
+            else process.env.TZ = zone;
+        }
+    }
+    return { show };
+}
+
+module.exports = { incidentRoutes, incidentPage };
 // <Jun Kai end>

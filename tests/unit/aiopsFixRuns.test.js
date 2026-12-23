@@ -24,15 +24,15 @@ test('an incident saved before the checks after a fix existed keeps its fields, 
         fix: { id: 2, at: at(1), type: 'fix', detail: { fix: 'start-kiosk', by: 'jane', automatic: true } },
         done: { id: 3, at: at(2), type: 'fix-done', detail: { fix: 'start-kiosk', ok: true, message: 'Server started successfully' } }
     });
-    assert.deepEqual(old, { at: at(2), ok: true, by: 'jane', automatic: true, test: false, dryRun: false, check: null, proof: 'unknown', earlier: false });
+    assert.deepEqual(old, { began: at(1), at: at(2), label: 'Start the kiosk server', ok: true, by: 'jane', automatic: true, test: false, dryRun: false, check: null, proof: 'unknown', earlier: false });
     assert.equal(fixRun(), null);
 });
 
 test('a fix that started and has no recorded answer is still a fix that ran, and nothing of an older run is told as its own', () => {
-    assert.deepEqual(fixRun({ fix: fix(2, 1, 'a') }), { at: at(1), ok: null, by: 'jane', automatic: false, test: false, dryRun: false, check: null, proof: 'unknown', earlier: false });
+    assert.deepEqual(fixRun({ fix: fix(2, 1, 'a') }), { began: at(1), at: at(1), label: 'Start the kiosk server', ok: null, by: 'jane', automatic: false, test: false, dryRun: false, check: null, proof: 'unknown', earlier: false });
     // the first run passed, the incident came back, and the second start never answered
     const second = { fix: fix(7, 45, 'b', { automatic: true, by: 'automatic' }), done: done(3, 2, 'a'), verified: check(4, 3, 'a'), reopened: reopened(6, 40) };
-    assert.deepEqual(fixRun(second), { at: at(45), ok: null, by: 'automatic', automatic: true, test: false, dryRun: false, check: null, proof: 'unknown', earlier: false });
+    assert.deepEqual(fixRun(second), { began: at(45), at: at(45), label: 'Start the kiosk server', ok: null, by: 'automatic', automatic: true, test: false, dryRun: false, check: null, proof: 'unknown', earlier: false });
     // approved just before the incident closed and came back: the answer is written after that, but the run is an earlier one
     assert.equal(fixRun({ fix: fix(2, 1, 'a'), reopened: reopened(3, 1), done: done(4, 2, 'a') }).earlier, true);
     // the answer could not be written down, but the check after it was

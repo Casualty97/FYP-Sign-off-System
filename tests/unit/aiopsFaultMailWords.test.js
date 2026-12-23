@@ -15,6 +15,7 @@ const settings = require('../../backend/features/aiops/settings');
 const fixes = require('../../backend/features/aiops/fixes');
 const verifyFix = require('../../backend/features/aiops/verifyFix');
 const { createFaultMail, howFixed } = require('../../backend/features/aiops/faultMail');
+const { incidentRoutes, incidentPage } = require('./helpers/incidentPage');
 
 const MINUTE = 60 * 1000;
 const START = Date.parse('2026-12-23T01:00:00.000Z'); // 9:00 am in Singapore
@@ -247,6 +248,67 @@ for (const [name, options, play, subject, story] of ENDINGS) {
         await play(k);
         const { subject: word, story: lines } = k.said();
         assert.deepEqual([word, ...lines], [subject, ...story]);
+    }));
+}
+
+// The same histories on the Maintenance page, which the email links to: how it calls the ending, and its sentence. It
+// says "Closed after a fix" only when the checks after that fix passed, and else that nobody knows what ended the fault.
+// After a fix that worked and a kiosk server that fell over again it says less than the email: only the times tell it.
+const RAN = 'The kiosk ran the fix by itself at 9:10 am';
+const APPROVED = 'jane approved the fix at 9:10 am';
+const GOOD = ', and the checks right after it found the kiosk server working. ';
+const BAD = ', but the checks right after it failed. ';
+const off = (seen, closed) => `The alarm was last on at ${seen}. At ${closed} it was off, so the incident closed by itself.`;
+const OFF = off('9:14 am', '9:24 am');
+const CAUSE = ' The app cannot say what ended the fault.';
+const NO_FIX = ` No fix was run from this incident.${CAUSE}`;
+const PAGE = {
+    'a fix the app started whose checks passed': ['Closed after a fix, lasted 14 min', RAN + GOOD + OFF],
+    'a fix an admin approved': ['Closed after a fix, lasted 14 min', APPROVED + GOOD + OFF],
+    'a longer quiet time in the settings gives the fix longer': ['Closed after a fix, lasted 34 min', RAN + GOOD + off('9:14 am', '9:44 am')],
+    'a fix whose checks failed, then somebody starts it on the PC': ['Closed after 14 min', RAN + BAD + OFF + CAUSE],
+    'the same, repaired by an admin an hour later: named with the note, and the fix is not called a success': ['Closed by jane after 66 min', `${RAN.replace('9:10', '9:20')}${BAD}jane marked it as fixed at 10:16 am.`],
+    'a server that answers while its wall page does not load: not called fixed, because the alarm does not look at the wall': ['Closed after 14 min', APPROVED + BAD + OFF + CAUSE],
+    'a check after the fix that could not be written down': ['Closed after 14 min', `${RAN}, but no clear result is recorded, so it is not known whether it helped. ${OFF}${CAUSE}`],
+    'a good start whose result was written down as a failed one: its checks still passed': ['Closed after a fix, lasted 14 min', RAN + GOOD + OFF],
+    'a start that failed': ['Closed after 14 min', `${RAN}, but the start is recorded as failed. ${OFF}${CAUSE}`],
+    'a start that never answered, because the admin server stopped in the middle of it': ['Closed after 14 min', `${RAN}, but no clear result is recorded, so it is not known whether it helped. ${OFF}${CAUSE}`],
+    'a start that found the kiosk server running already': ['Closed after 14 min', `${APPROVED}, but the kiosk server was already running, so nothing was started. ${OFF}${CAUSE}`],
+    'a fix that worked, but the kiosk server fell over again and somebody started it on the PC': ['Closed after a fix, lasted 64 min', APPROVED + GOOD + off('10:04 am', '10:14 am')],
+    'no fix, the kiosk server': ['Closed by itself after 14 min', OFF + NO_FIX],
+    'no fix, a visitor path step': ['Closed by itself after 14 min', OFF + NO_FIX],
+    'a dry run is not a fix that ran': ['Closed by itself after 14 min', OFF + NO_FIX],
+    'a fault that lasts over closing time: the hours in which nothing looked are not called quiet': ['Closed by itself after 10 h', off('9:10 am', '7:31 pm') + NO_FIX],
+    'an admin who closes it after a fix that ran': ['Closed by omar after 6 min', `${APPROVED}${GOOD}omar marked it as fixed at 9:16 am.`],
+    'a false alarm': ['False alarm', 'jane marked it as a false alarm at 9:10 am, so the incident closed.'],
+    'a false alarm marked after it had closed by itself': ['False alarm', `${OFF}${NO_FIX} omar marked it as a false alarm at 9:25 am.`],
+    'a false alarm mark that was taken back: nobody said it was fixed': ['Closed by jane after 5 min', 'jane marked it as a false alarm at 9:15 am, so the incident closed. That mark was changed later.'],
+    'a detector that was switched off': ['Closed after 60 s', 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'],
+    'the event of the closing is lost: an admin': ['Closed by jane after 5 min', 'jane marked it as fixed at 9:15 am.'],
+    'the event of the closing is lost: a false alarm': ['False alarm', 'jane marked it as a false alarm at 9:15 am, so the incident closed.'],
+    'the event of the closing is lost: an admin, and another one marks it as a false alarm later': ['False alarm', 'jane closed this incident at 9:15 am. omar marked it as a false alarm at 9:17 am.']
+};
+const routes = incidentRoutes();
+for (const [name, options, play] of ENDINGS) {
+    test(`what the page says about the same incident: ${name}`, () => quietly(async () => {
+        const k = kiosk(options);
+        await play(k);
+        const { id } = await k.row();
+        const row = (await routes.list(k.store)).find((i) => i.id === id), card = await routes.card(k.store, id);
+        const page = incidentPage(k.w.t);
+        const said = page.show(row, card);
+        const [title, sentence] = PAGE[name];
+        assert.deepEqual([said.title, said.sentence], [title, sentence]);
+        // every other place on the page tells the same ending, and an incident that is only in the card (a link in an
+        // email to an old one) reads like one of the list
+        assert.deepEqual({ ...page.show(card.incident, card), week: said.week }, said);
+        const passed = title.startsWith('Closed after a fix'), by = (title.match(/^Closed by (jane|omar)/) || [])[1];
+        const short = title === 'False alarm' ? ['False alarm', 'a false alarm'] : passed ? ['Fix ran, checks passed', 'a fix ran and its checks passed'] : ['Closed', by ? `closed by ${by}` : 'the incident closed'];
+        assert.deepEqual([said.tag, said.last, said.week], [...short, passed && options.mode === 'auto' ? '1 fix passed its checks' : '0 fixes passed their checks']);
+        assert.equal(said.dot, sentence.includes('failed') ? 'red' : /(ran|approved) the fix(?!.*nothing was started)/.test(sentence) ? 'green' : '');
+        for (const text of [said.file, said.feed, said.tip]) assert.ok(text.includes(`${title}.`), text);
+        if (title !== 'False alarm') for (const text of [said.file, said.panel]) assert.ok(text.includes(`${title}. ${sentence}`), text);
+        assert.doesNotMatch(Object.values(said).join(' '), /fixed (by itself|after)|working again|works again|saw it working|did not help|did not work/i);
     }));
 }
 

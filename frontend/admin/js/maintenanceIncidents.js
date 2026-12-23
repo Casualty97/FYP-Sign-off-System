@@ -1,5 +1,5 @@
 // <Jun Kai start>
-// Maintenance & Diagnostics: the fault panel over the right column, the "Done by itself" list, the week record in the
+// Maintenance & Diagnostics: the fault panel over the right column, the "What happened" list, the week record in the
 // band and the incident file. The incidents come from incidents.js and the path checks from maintenance.js.
 
 const mi = {
@@ -87,21 +87,15 @@ function miText(el, text) {
 
 // ---- the incidents this page shows ----
 
-// an incident outside the list, shaped like a list row from its own story
+// an incident outside the list, shaped like a list row from its own story. The server puts fixRun and closing on both
 function miRowOf(data) {
     const events = Array.isArray(data.events) ? data.events : [];
-    const last = (type) => events.filter((e) => e && e.type === type).pop() || null;
-    const advice = last('advice'), fix = last('fix'), done = last('fix-done'), verified = last('fix-verified');
-    const fixed = (fix && fix.detail) || {}, ended = (done && done.detail) || {};
+    const advice = events.filter((e) => e && e.type === 'advice').pop() || null;
     const status = data.fix ? data.fix.status || {} : null;
-    // the checks after a fix count only when they came after its last run, and (when both carry one) for the same attempt
-    const run = ended.attempt, checkedRun = verified && verified.detail ? verified.detail.attempt : null;
-    const checked = done && verified && Date.parse(verified.at) >= Date.parse(done.at) && !(run && checkedRun && run !== checkedRun) ? miCheckOf(verified) : null;
     return Object.assign({}, data.incident, {
         advice: advice ? Object.assign({ at: advice.at }, advice.detail) : null,
         adviceBusy: false,
-        fix: data.fix ? { key: data.fix.key, label: data.fix.label, state: status.state || 'offer', at: status.at || null, dryRun: !!status.dryRun, check: status.check || null } : null,
-        fixRun: done ? { at: done.at, ok: !!ended.ok, by: fixed.by || null, automatic: !!fixed.automatic, test: !!ended.test, dryRun: !!ended.dryRun, check: checked } : null
+        fix: data.fix ? { key: data.fix.key, label: data.fix.label, state: status.state || 'offer', at: status.at || null, dryRun: !!status.dryRun, check: status.check || null } : null
     });
 }
 
@@ -172,13 +166,6 @@ function miPartDown(inc) {
     return info && info.own === false ? null : miPartOf(inc);
 }
 
-function miFixName(data) {
-    const events = data && Array.isArray(data.events) ? data.events : [];
-    const fix = events.filter((e) => e && e.type === 'fix').pop();
-    const name = fix && fix.detail ? INCIDENT_FIX_DONE[fix.detail.fix] : null;
-    return name ? miUpper(name) : 'The fix';
-}
-
 // the checks after a fix, from its 'fix-verified' event, shaped like the server's fixCheck() (fixes.js)
 function miCheckOf(ev) {
     const v = (ev && ev.detail) || {};
@@ -186,14 +173,31 @@ function miCheckOf(ev) {
     return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, level: maintenanceVerdict.fixLevel(v), path, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: ev.at };
 }
 
+// What is recorded about a fix and about the closing comes from the server on every incident (inc.fixRun and inc.closing),
+// by the rules the fault emails use (fixRuns.js). The page only puts it into words, the same ones as the emails.
+
+// the newest fix since the incident last opened, or null
+const miRun = (inc) => (inc && inc.fixRun && !inc.fixRun.earlier ? inc.fixRun : null);
+const miSinceBack = (inc) => (inc.fixRun && inc.fixRun.earlier ? ' since it came back' : '');
+// what is recorded about it: 'passed', 'checks' or 'start' (which of the two failed), 'nothing', 'unknown', or '' when no
+// fix ran. A test or a dry run starts nothing
+function miFound(run) {
+    if (!run || run.proof !== 'failed') return (run && run.proof) || '';
+    return run.ok === false && !(run.check && run.check.state === 'not-verified') ? 'start' : 'checks';
+}
+// a fix that really ran, also one from before the incident came back
+const miRanFix = (run) => !['', 'nothing'].includes(miFound(run));
+
 // the fix of an incident and how far it is. The story knows more; the list row is enough until the story loads.
 function miFix(inc, data) {
-    const full = data && data.fix, run = inc.fixRun || null;
+    const full = data && data.fix, run = miRun(full && data.incident ? data.incident : inc), found = miFound(run);
+    // checks are only made after a start that went through, and a test or a dry run starts nothing: neither is a failed start
+    const went = (state) => (state === 'failed' && run && (run.check || run.proof === null) ? 'started' : state || 'offer');
     if (full) {
         const st = full.status || { state: 'offer' };
         return {
-            label: full.label, state: st.state || 'offer', by: st.by || null, automatic: !!st.automatic, at: st.at || null,
-            message: st.message || '', test: !!(full.test || st.test), dryRun: !!st.dryRun, last: st.last || null, check: st.check || null,
+            label: full.label, state: went(st.state), found, by: st.by || null, automatic: !!st.automatic, at: st.at || null,
+            message: st.message || '', test: !!(full.test || st.test), dryRun: !!(st.dryRun || (run && run.dryRun)), last: st.last || null, check: st.check || (run && run.check) || null,
             mode: full.mode, delay: full.delayMinutes || 5, automation: full.automation, minutes: full.confirmMinutes || 15,
             procedure: full.procedure || null, limits: full.limits || null
         };
@@ -201,8 +205,8 @@ function miFix(inc, data) {
     if (inc.fix) {
         const ran = inc.fix.state === 'started' || inc.fix.state === 'failed' ? run : null;
         return {
-            label: inc.fix.label, state: inc.fix.state || 'offer', by: ran ? ran.by : null, automatic: !!(ran && ran.automatic), at: inc.fix.at,
-            message: '', test: !!inc.test, dryRun: !!inc.fix.dryRun, last: null, check: ran ? inc.fix.check || ran.check || null : null,
+            label: inc.fix.label, state: went(inc.fix.state), found, by: ran ? ran.by : null, automatic: !!(ran && ran.automatic), at: inc.fix.at,
+            message: '', test: !!inc.test, dryRun: !!(inc.fix.dryRun || (run && run.dryRun)), last: null, check: ran ? inc.fix.check || ran.check || null : null,
             mode: inc.fix.mode || 'ask', delay: inc.fix.delayMinutes || 5, automation: inc.fix.automation || 'off', minutes: 15
         };
     }
@@ -210,26 +214,54 @@ function miFix(inc, data) {
     const events = data && Array.isArray(data.events) ? data.events : [];
     const done = events.filter((e) => e && e.type === 'fix-done').pop();
     return {
-        label: miFixName(data), state: run.ok ? 'started' : 'failed', by: run.by, automatic: !!run.automatic, at: run.at,
+        label: run.label || 'The fix', state: run.ok === null && !run.check ? 'unknown' : found === 'start' ? 'failed' : 'started', found, by: run.by, automatic: !!run.automatic, at: run.at,
         message: done && done.detail && done.detail.message ? done.detail.message : '', test: !!run.test, dryRun: !!run.dryRun,
         last: null, check: run.check || null, mode: 'ask', delay: 5, automation: 'off', minutes: 15
     };
 }
 
-// why a closed incident closed, from its story: 'detector-off', 'database-back', 'false-alarm' or ''
-function miReason(data) {
-    const events = data && Array.isArray(data.events) ? data.events : [];
-    const end = events.filter((e) => e && e.type === 'resolved').pop();
-    return end && end.detail && end.detail.reason ? String(end.detail.reason) : '';
+const MI_FOUND = {
+    passed: ', and the checks right after it found the kiosk server working.',
+    checks: ', but the checks right after it failed.',
+    start: ', but the start is recorded as failed.',
+    nothing: ', but the kiosk server was already running, so nothing was started.',
+    unknown: ', but no clear result is recorded, so it is not known whether it helped.'
+};
+
+// the newest fix as a sentence
+function miRunWords(inc) {
+    const run = miRun(inc), found = miFound(run);
+    if (!found) return 'No fix was run from this incident' + miSinceBack(inc) + '.';
+    return (run.automatic ? 'The kiosk ran the fix by itself ' : run.by ? run.by + ' approved the fix ' : 'A fix ran ') + miAt(run.began) + MI_FOUND[found];
 }
 
+// The app closed it because the alarm was off. It knows when the alarm was last on, and not that it stayed quiet after
+// that: nothing looks in closed hours or while the PC is off
+function miQuietWords(inc) {
+    const seen = miMs(inc.last_seen_at), at = miAt(inc.resolved_at);
+    // "last on at 9:14 am", and for another day "last on Wed 9:14 am"
+    return seen !== null && seen <= miMs(inc.resolved_at) ? 'The alarm was last on ' + miAt(inc.last_seen_at).replace('on ', '') + '. ' + miUpper(at) + ' it was off, so the incident closed by itself.'
+        : 'The alarm was off, so the incident closed by itself.';
+}
+
+// the one ending that names the fix: its checks passed, and then the app closed the incident
+const miFixEnded = (inc) => miDone(inc) && !!inc.closing && inc.closing.reason === 'quiet' && miFound(miRun(inc)) === 'passed';
+
 // how an incident ended: [kind, short label, sentence]
-function miEnding(inc, data) {
+function miEnding(inc) {
     if (!miDone(inc)) return ['open', 'Still open', 'The kiosk keeps checking, and what it finds is added to this file.'];
-    const sec = ((miMs(inc.resolved_at) || 0) - (miMs(inc.opened_at) || 0)) / 1000;
-    const dur = sec >= 1 ? incidentShort(sec) : '';
-    const run = inc.fixRun, reason = miReason(data);
-    if (inc.verdict === 'false-alarm') return ['person', 'False alarm', (inc.verdict_by || 'A System Admin') + ' marked it as a false alarm ' + miAt(inc.verdict_at) + ', so the incident closed.'];
+    const end = miClosed(inc);
+    if (inc.verdict !== 'false-alarm') return end;
+    const closed = inc.closing && inc.closing.reason === 'false-alarm';
+    return ['person', 'False alarm', end[2] + (closed ? '' : ' ' + (inc.verdict_by || 'A System Admin') + ' marked it as a false alarm ' + miAt(inc.verdict_at) + '.')];
+}
+
+function miClosed(inc) {
+    const { reason, from } = inc.closing || {}, found = miFound(miRun(inc)), at = miAt(inc.resolved_at);
+    const by = inc.resolved_by && inc.resolved_by !== 'auto' ? inc.resolved_by : '';
+    const sec = ((miMs(inc.resolved_at) || 0) - (miMs(from || inc.opened_at) || 0)) / 1000;
+    const dur = sec >= 1 ? incidentShort(sec) : '', after = dur ? ' after ' + dur : '';
+    const ran = found ? miRunWords(inc) + ' ' : '';
     if (miIsRestart(inc)) {
         const gap = miRestartGap(inc);
         return miRestartHeld(inc)
@@ -237,39 +269,44 @@ function miEnding(inc, data) {
             : ['person', 'Restart did not last', 'startAll.js started the admin server again, but it stopped again before a check could see it running for a minute, so this restart is not counted as fixed. If it keeps happening, read the error in the server window.'];
     }
     // the installer's own account: the step that failed, the database, and whether the nightly update tries it again
-    if (miIsPutBack(inc)) return ['itself', 'Previous version back' + (dur ? ' after ' + dur : ''), inc.explanation ? String(inc.explanation) : 'The installer put the previous version back.'];
-    if (run && run.ok && !run.test && !run.dryRun) {
-        return run.automatic
-            ? ['itself', 'Fixed by itself' + (dur ? ' in ' + dur : ''), 'The kiosk ran the fix by itself, and the next checks saw it working again.']
-            : ['person', 'Fixed after approval' + (dur ? ' in ' + dur : ''), (run.by || 'A System Admin') + ' approved the fix, and the next checks saw it working again.'];
+    if (miIsPutBack(inc)) return ['itself', 'Previous version back' + after, inc.explanation ? String(inc.explanation) : 'The installer put the previous version back.'];
+    if (reason === 'database-back') return ['itself', 'Working again' + after, 'The database answered again, so the incident closed by itself. No fix was run.'];
+    if (reason === 'detector-off') return ['person', 'Closed' + after, ran + 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'];
+    if (by) {
+        const did = reason === 'false-alarm' ? ' marked it as a false alarm ' + at + ', so the incident closed.' + (inc.verdict === 'false-alarm' ? '' : ' That mark was changed later.')
+            : (reason === 'person' ? ' marked it as fixed ' : ' closed this incident ') + at + '.';
+        return ['person', 'Closed by ' + by + after, ran + by + did];
     }
-    if (reason === 'detector-off') return ['person', 'Closed', 'Its detector was switched off in Detection settings, so the incident closed.'];
-    if (inc.resolved_by && inc.resolved_by !== 'auto') return ['person', 'Closed by ' + inc.resolved_by + (dur ? ' after ' + dur : ''), inc.resolved_by + ' closed this incident ' + miAt(inc.resolved_at) + '.'];
-    if (reason === 'database-back') return ['itself', 'Working again' + (dur ? ' after ' + dur : ''), 'The database answered again, so the incident closed by itself. No fix was run.'];
-    return ['itself', 'Working again' + (dur ? ' after ' + dur : ''), 'The next checks saw it working again, so the incident closed by itself. No fix was run.'];
+    if (reason === 'test') return ['itself', 'Closed by itself' + after, 'A test incident closes by itself after 10 minutes.'];
+    if (reason !== 'quiet') return ['person', 'Closed' + after, ran + 'The incident closed ' + at + '. Why it closed is not recorded.'];
+    if (miFixEnded(inc)) return [miRun(inc).automatic ? 'itself' : 'person', 'Closed after a fix' + (dur ? ', lasted ' + dur : ''), ran + miQuietWords(inc)];
+    const cannot = ' The app cannot say what ended the fault.';
+    if (!found) return ['itself', 'Closed by itself' + after, miQuietWords(inc) + ' ' + miRunWords(inc) + cannot];
+    return [miRun(inc).automatic && found !== 'checks' && found !== 'start' ? 'itself' : 'person', 'Closed' + after, ran + miQuietWords(inc) + cannot];
 }
 
-// the short version for one line: "fixed by itself", "a false alarm"
+// the short version for one line: "a fix ran and its checks passed", "a false alarm"
 function miEndedHow(inc) {
-    const run = inc.fixRun;
     if (inc.verdict === 'false-alarm') return 'a false alarm';
     // the title of a restart already says what happened
     if (miIsRestart(inc)) return miRestartHeld(inc) ? 'the restart worked' : 'not counted as fixed';
     if (miIsPutBack(inc)) return 'the previous version is back';
-    if (run && run.ok && !run.test && !run.dryRun) return run.automatic ? 'fixed by itself' : 'fixed after ' + (run.by || 'a System Admin') + ' approved';
     if (inc.resolved_by && inc.resolved_by !== 'auto') return 'closed by ' + inc.resolved_by;
-    return 'it works again';
+    return miFixEnded(inc) ? 'a fix ran and its checks passed' : 'the incident closed';
 }
 
 function miFixResult(inc, data) {
     const fix = miFix(inc, data);
-    if (!fix) return 'No fix ran';
+    if (!fix) return inc.fixRun && inc.fixRun.earlier && miRanFix(inc.fixRun) ? 'A fix ran before it came back, and none since' : 'No fix ran' + miSinceBack(inc);
     if (fix.state === 'offer') return fix.label + ' waits for approval';
     if (fix.state === 'running') return fix.label + ' is running';
     if (fix.test) return 'Test: nothing was started';
     if (fix.dryRun) return 'Dry run: nothing was started';
-    const checked = fix.state === 'started' && fix.check && fix.check.state !== 'checking' ? (fix.check.state === 'verified' ? ' (its checks passed, level ' + maintenanceVerdict.fixLevel(fix.check) + ' of 5)' : ' (its checks failed)') : '';
-    return (fix.state === 'failed' ? 'Fix did not work: ' : 'Fix ran: ') + fix.label + (fix.automatic ? ', ran by itself' : fix.by ? ', approved by ' + fix.by : '') + checked;
+    if (fix.found === 'nothing') return 'Nothing was started, because the kiosk server was already running';
+    const check = fix.check ? fix.check.state : '';
+    const checked = check === 'verified' ? ' (its checks passed, level ' + maintenanceVerdict.fixLevel(fix.check) + ' of 5)'
+        : check === 'checking' ? '' : fix.found === 'passed' ? ' (its checks passed)' : fix.found === 'checks' ? ' (its checks failed)' : fix.found === 'unknown' ? ' (no clear result is recorded)' : '';
+    return (fix.found === 'start' ? 'Fix recorded as failed: ' : 'Fix ran: ') + fix.label + (fix.automatic ? ', ran by itself' : fix.by ? ', approved by ' + fix.by : '') + checked;
 }
 
 // ---- what a fault means ----
@@ -414,60 +451,60 @@ function miStepsOf(data, afterFail) {
     return incidentStepsList(afterFail && fallback ? fallback : help.steps);
 }
 
-// the fix block: a false alarm, a fix that runs, failed, ran or waits, or nothing to run
+// the fix block: a false alarm, how a closed one ended, a fix that runs, failed, ran or waits, or nothing to run
 function miFixHtml(inc, data) {
     const done = miDone(inc), admin = incidentsIsAdmin(), fix = miFix(inc, data);
     const name = fix ? '<b>' + miEsc(fix.label) + '</b>' : '';
-    const badge = () => '<span class="mt-ran">' + uiIcon('check', 12) + miEsc(fix.automatic ? 'Fix ran by itself' : fix.by ? 'Approved by ' + fix.by : 'Approved') + '</span>';
+    const badge = () => '<span class="mt-ran">' + uiIcon('check', 12) + miEsc(fix.dryRun ? 'Dry run' : fix.automatic ? 'Fix ran by itself' : fix.by ? 'Approved by ' + fix.by : 'Approved') + '</span>';
     if (inc.verdict === 'false-alarm') {
         return '<div class="mt-do"><p><b>Marked as a false alarm</b> by ' + miEsc(inc.verdict_by || 'a System Admin') + ' ' + miEsc(miAt(inc.verdict_at)) + '.</p></div>';
+    }
+    if (done) {
+        const end = miEnding(inc), passed = !!fix && fix.found === 'passed';
+        return '<div class="mt-do"' + (end[0] === 'itself' || passed ? ' data-s="done"' : '') + '>' + (fix && fix.found ? badge() : '') + '<p><b>' + miEsc(end[1]) + '.</b></p><p>' +
+            miEsc(end[2] + (passed && fix.check ? ' Checked after the fix: ' + maintenanceVerdict.fixProof(fix.check) : '')) + '</p></div>';
     }
     if (fix && fix.state === 'running') {
         return '<div class="mt-do">' + badge() + '<p>' + name + ' is running. This takes about 30 seconds.</p><div class="mt-bar"><u></u></div></div>';
     }
     if (fix && fix.state === 'failed') {
         const steps = miStepsOf(data, true);
-        const again = admin && !done && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
-        return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix did not work.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + (fix.message ? ' ' + miT(miSentence(fix.message)) : '') + '</p>' +
+        const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
+        return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>' + (fix.found === 'start' ? 'The start is recorded as failed.' : 'Fix ran, but no clear result is recorded.') + '</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + (fix.message ? ' ' + miT(miSentence(fix.message)) : '') + '</p>' +
             (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + miProcedureHtml(fix) + '</div>';
     }
     const check = fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
-    if (check && check.state === 'not-verified' && !done) {
+    if (check && check.state === 'not-verified') {
         const steps = miStepsOf(data, true);
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
-        const what = check.service ? 'The kiosk server answers, but the wall page or its data does not load from it.' : 'The kiosk server still does not answer.';
-        return '<div class="mt-do" data-s="bad">' + badge() + '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '. ' + what + '</p>' +
+        const what = check.service ? 'The kiosk server answers, but the wall page or its data does not load from it.' : 'The kiosk server did not answer every time.';
+        return '<div class="mt-do" data-s="bad">' + badge() + (fix.found === 'nothing' ? '<p><b>Nothing was started, and the checks after that failed.</b> The kiosk server was already running ' : '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ') + miEsc(miAt(fix.at)) + '. ' + what + '</p>' +
             (steps ? '<div class="mt-next"><h5>What to try next</h5>' + steps + '</div>' : '') + again + miProcedureHtml(fix) + '</div>';
     }
     if (check && check.state === 'checking') {
-        return '<div class="mt-do">' + badge() + '<p>' + name + miEsc(' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.') + '</p><div class="mt-bar"><u></u></div></div>';
+        return '<div class="mt-do">' + badge() + '<p>' + (fix.found === 'nothing' ? miEsc(miDid(fix)) : name + ' started') + miEsc('. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.') + '</p><div class="mt-bar"><u></u></div></div>';
     }
     if (fix && fix.state === 'started') {
         const passed = check && check.state === 'verified' ? ' Checked after it: ' + miEsc(maintenanceVerdict.fixProof(check)) : '';
         let text;
         if (fix.test) text = '<p><b>Test: nothing was started.</b> On a real incident ' + miEsc(miLower(fix.label)) + ' would run now.</p>';
         else if (fix.dryRun) text = '<p><b>Dry run: nothing was started.</b> This PC only writes down what it would run by itself.</p>';
-        else if (done) text = '<p><b>Fix worked.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + passed + ' Working again ' + miEsc(miAt(inc.resolved_at)) + '.</p>';
+        else if (fix.found === 'nothing') text = '<p><b>Nothing was started: the kiosk server was already running.</b>' + passed + ' The incident closes once the next health checks see it working, usually within ' + fix.minutes + ' minutes.</p>';
         else if (passed) text = '<p><b>Fix worked.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '.' + passed + ' The incident closes once the next health checks see it too, usually within ' + fix.minutes + ' minutes.</p>';
         else text = '<p><b>Fix ran.</b> ' + miEsc(fix.label) + ' finished ' + miEsc(miAt(fix.at)) + '. The incident closes once the next checks see it working, usually within ' + fix.minutes + ' minutes.</p>';
         return '<div class="mt-do" data-s="done">' + badge() + text + '</div>';
     }
-    if (fix && !done) {
+    if (fix && fix.state === 'offer') {
         const self = fix.automation === 'on' && !fix.test;
         let say;
         if (self && fix.mode === 'auto') say = 'It runs by itself within a minute.';
         else if (self && fix.mode === 'delayed') say = 'If nobody approves it, it runs by itself ' + fix.delay + ' minutes after the incident opened.';
         else say = admin ? 'Fixes need approval, so it waits for you.' : 'It waits for a System Admin to approve it.';
         if (fix.test) say += admin ? ' This is a test incident, so approving it starts nothing.' : ' This is a test incident, so nothing is started.';
-        if (fix.last && fix.last.at) say += ' The run ' + miAt(fix.last.at) + ' did not bring it back.';
+        if (fix.last && fix.last.at) say += ' The incident is still open after the run ' + miAt(fix.last.at) + '.';
         if (self && (fix.mode === 'auto' || fix.mode === 'delayed')) say = miSelfLimits(inc, fix, say);
         const approve = admin ? '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="approve">' + (fix.test ? 'Approve' : 'Approve and start') + '</button></div>' : '';
         return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + miProcedureHtml(fix) + '</div>';
-    }
-    if (done) {
-        const end = miEnding(inc, data);
-        const head = miIsRestart(inc) || miIsPutBack(inc) ? end[1] + '.' : end[0] === 'itself' ? 'Nothing ran. Working again ' + miAt(inc.resolved_at) + '.' : end[1] + '.';
-        return '<div class="mt-do" data-s="done"><p><b>' + miEsc(head) + '</b></p><p>' + miEsc(end[2]) + '</p></div>';
     }
     const steps = miStepsOf(data, false);
     const off = data && data.fixKind;
@@ -486,7 +523,7 @@ function miSelfLimits(inc, fix, say) {
     const next = miMs(lim.notBefore);
     if (next === null || next <= Date.now()) return say + tries;
     // a run by itself has to wait, so "within a minute" or "N minutes after it opened" would not be true now
-    const before = fix.last && fix.last.at ? ' The run ' + miAt(fix.last.at) + ' did not bring it back.' : '';
+    const before = fix.last && fix.last.at ? ' The incident is still open after the run ' + miAt(fix.last.at) + '.' : '';
     return 'If nobody approves it, it runs by itself not before ' + maintenanceVerdict.when(next, next) + '.' + before + tries;
 }
 
@@ -540,11 +577,11 @@ function miFaultView(fault) {
         miSet(P.foot, '');
         return;
     }
-    const done = miDone(inc), fix = miFix(inc, data), run = inc.fixRun;
+    const done = miDone(inc), fix = miFix(inc, data);
     const failed = !done && !!fix && fix.state === 'failed';
     const busy = !!fix && fix.state === 'running';
     let tag = 'Fault found';
-    if (done) tag = inc.verdict === 'false-alarm' ? 'False alarm' : run && run.ok && !run.test && !run.dryRun ? (run.automatic ? 'Fixed by itself' : 'Fixed') : inc.resolved_by && inc.resolved_by !== 'auto' ? 'Closed' : 'Working again';
+    if (done) tag = inc.verdict === 'false-alarm' ? 'False alarm' : miFixEnded(inc) ? 'Fix ran, checks passed' : 'Closed';
     else if (inc.test || inc.detector === 'test') tag = 'Test incident';
     if (done && miIsRestart(inc) && inc.verdict !== 'false-alarm') tag = miRestartHeld(inc) ? 'Started again by itself' : 'Restart did not last';
     if (done && miIsPutBack(inc) && inc.verdict !== 'false-alarm') tag = 'Put back';
@@ -789,7 +826,7 @@ function miFixStage(inc) {
     if (fix.state === 'running') return [fix.label + ' is running' + (fix.automatic ? ' by itself' : fix.by ? ', approved by ' + fix.by : '') + ', about 30 seconds.', pill, true];
     // a dry run started nothing, so the fix still waits
     if (fix.state === 'started' && !fix.dryRun) return miCheckStage(fix, pill);
-    if (fix.state === 'failed') return [fix.label + ' did not help. This one needs a person.', '', false];
+    if (fix.state === 'failed') return [fix.label + (fix.found === 'start' ? ': the start is recorded as failed.' : ': no clear result is recorded.') + ' This one needs a person.', '', false];
     if (miDone(inc) || !inc.fix) return null;
     if (fix.automation === 'on' && fix.mode === 'auto') return [fix.label + ' runs by itself within a minute.', '', false];
     if (fix.automation === 'on' && fix.mode === 'delayed') return [fix.label + ' runs by itself ' + fix.delay + ' minutes after the fault was found, unless a System Admin approves it sooner.', '', false];
@@ -799,13 +836,14 @@ function miFixStage(inc) {
 // what the checks after a started fix found (verifyFix.js): still checking, passed, or which part is still broken. The
 // fourth item names the band's headline when the kiosk server answers again: 'back' (the checks passed, the incident
 // waits for the health checks to close it) or 'wall' (the server answers, the wall page or its data still does not load).
+const miDid = (fix) => (fix.found === 'nothing' ? 'The kiosk server was already running, so nothing was started' : fix.label + ' started');
 function miCheckStage(fix, pill) {
     const check = fix.check;
     if (!check) return [fix.label + ' finished. The next checks show whether it worked.', pill, true];
-    if (check.state === 'checking') return [fix.label + ' started. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.', pill, true];
-    if (check.state === 'verified') return [fix.label + ' worked: ' + maintenanceVerdict.fixProof(check), 'Fixed', true, 'back'];
-    if (!check.service) return [fix.label + ' started, but the kiosk server still does not answer. This one needs a person.', '', false];
-    return [fix.label + ' started and the kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];
+    if (check.state === 'checking') return [miDid(fix) + '. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.', pill, true];
+    if (check.state === 'verified') return [(fix.found === 'nothing' ? 'The kiosk server was already running: ' : fix.label + ' worked: ') + maintenanceVerdict.fixProof(check), 'Checks passed', true, 'back'];
+    if (!check.service) return [miDid(fix) + '. The kiosk server did not answer every time. This one needs a person.', '', false];
+    return [miDid(fix) + '. The kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];
 }
 
 // The open "Kiosk server down" incident (never a test one), for the verdict of the band and the header button. The
@@ -836,7 +874,8 @@ function mtBandExtra(v) {
             if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
         } else if (back) {
             text = 'Everything a visitor needs is working again.';
-            sub = miEsc(miEnding(back, null)[1] + '. ' + (v.sub || ''));
+            // "Closed" alone could mean the kiosk here
+            sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (v.sub || ''));
         } else if (mi.policy.undone && !busy) {
             text = 'Everything a visitor needs is working again.';
             sub = 'Put back ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
@@ -945,21 +984,20 @@ function miPanelAway() {
     return box.bottom > window.innerHeight + 1 || box.top < 0;
 }
 
-// "This week, by itself": the path checks that passed and the faults the kiosk fixed without a person
+// "This week, by itself": the path checks that passed, and the closed incidents whose fix ran by itself and passed its
+// checks. A restart by startAll.js that lasted counts too, because a check saw the admin server running after it
 function mtPaintRecord() {
     const rec = document.querySelector('#mt-band .mt-record');
     if (!rec) return;
     const week = !mt.failed && mt.overview ? mt.overview.week : null;
     const from = week ? miMs(week.from) : null;
-    const byItself = (i) => (i.fixRun && i.fixRun.ok && i.fixRun.automatic && !i.fixRun.test && !i.fixRun.dryRun && !i.test && (miMs(i.fixRun.at) || 0) >= from) ||
-        // a restart by startAll.js that lasted, and its row says so ("Done by itself")
-        (miRestartHeld(i) && i.verdict !== 'false-alarm' && !i.test && (miMs(i.resolved_at) || 0) >= from);
+    const byItself = (i) => ((miFixEnded(i) && i.fixRun.automatic) || miRestartHeld(i)) && i.verdict !== 'false-alarm' && !i.test && (miMs(i.resolved_at) || 0) >= from;
     const counts = {
         passed: week && Number.isFinite(Number(week.passed)) ? Number(week.passed) : null,
         fixed: from === null || !incidentsLoadedAt ? null : incidentsList.filter(byItself).length
     };
     rec.hidden = counts.passed === null && counts.fixed === null;
-    [['passed', 'path check passed', 'path checks passed'], ['fixed', 'fault fixed', 'faults fixed']].forEach(([key, one, many]) => {
+    [['passed', 'path check passed', 'path checks passed'], ['fixed', 'fix passed its checks', 'fixes passed their checks']].forEach(([key, one, many]) => {
         const stat = rec.querySelector('[data-n="' + key + '"]'), n = counts[key];
         if (!stat) return;
         stat.hidden = n === null;
@@ -975,14 +1013,14 @@ function mtPaintRecord() {
     mi.counts = counts;
 }
 
-// ---- "Done by itself" ----
+// ---- "What happened" ----
 
 function miFeedRows() {
     const rows = [];
     for (const inc of incidentsList) {
         const done = miDone(inc), at = done ? inc.resolved_at : inc.opened_at, ms = miMs(at);
         if (ms === null) continue;
-        const end = miEnding(inc, null), seen = Number(inc.occurrences) || 0;
+        const end = miEnding(inc), seen = Number(inc.occurrences) || 0;
         const tail = done ? end[1] + '.'
             : inc.fix && inc.fix.state === 'offer' ? inc.fix.label + ' waits for approval.'
                 : inc.fix && inc.fix.state === 'running' ? inc.fix.label + ' is running.' : 'Still open.';
@@ -1198,20 +1236,21 @@ function miFileSteps(inc, data) {
                 out.push(['is-wait', ev.at, (d.automatic ? 'Ran by itself: ' + fixName : (d.by || 'A System Admin') + ' approved: ' + fixName) + (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : '')]);
                 break;
             case 'fix-done':
-                out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The fix ran' : 'The fix did not work') + (d.message ? ': ' + miNoStop(d.message) : '')]);
+                out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The fix answered' : 'The start is recorded as failed') + (d.message ? ': ' + miNoStop(d.message) : '')]);
                 break;
             case 'fix-stopped':
                 out.push(['is-bad', ev.at, 'Stopped trying to ' + fixName + ' by itself after ' + (Number(d.tries) || 2) + ' tries that did not fix it. A System Admin has to take over.']);
                 break;
             case 'fix-verified': {
                 out.push([d.ok ? '' : 'is-bad', ev.at, d.ok ? 'The checks after the fix passed: ' + maintenanceVerdict.fixProof(miCheckOf(ev))
-                    : d.service ? 'The checks after the fix failed: the kiosk server answers, but the wall page or its data does not load from it'
-                        : 'The checks after the fix failed: the kiosk server does not answer']);
+                    : d.ok !== false ? 'The checks after the fix ran, but their result cannot be read'
+                        : d.service ? 'The checks after the fix failed: the kiosk server answers, but the wall page or its data does not load from it'
+                            : 'The checks after the fix failed: the kiosk server did not answer every time']);
                 break;
             }
             case 'email': {
                 const admins = (Number(d.count) || 0) + ' admin' + (Number(d.count) === 1 ? '' : 's');
-                out.push(['', ev.at, (d.kind === 'found' ? 'Emailed the fault to ' : d.kind === 'reminder' ? 'Emailed a reminder to ' : 'Emailed that it is fixed to ') + admins + (d.late ? ' (sent late)' : '')]);
+                out.push(['', ev.at, (d.kind === 'found' ? 'Emailed the fault to ' : d.kind === 'reminder' ? 'Emailed a reminder to ' : 'Emailed how it ended to ') + admins + (d.late ? ' (sent late)' : '')]);
                 break;
             }
             case 'verdict':
@@ -1223,7 +1262,7 @@ function miFileSteps(inc, data) {
                     : d.reason === 'database-back' ? 'The database answered again, so the incident closed'
                         : d.reason === 'starter-restart' ? 'startAll.js started the admin server again'
                             : d.reason === 'update-put-back' ? 'The installer put ' + miBuild(miEv(inc).from, 'the previous build') + ' back'
-                            : d.auto || !d.by ? 'The checks saw it working again, so the incident closed' : 'Closed by ' + d.by]);
+                            : d.by ? 'Closed by ' + d.by : !d.auto ? 'The incident closed' : inc.test ? 'The test incident closed by itself' : 'The alarm was off, so the incident closed']);
                 break;
             default:
         }
@@ -1524,12 +1563,12 @@ function miPaintFile() {
     miFileFollow(key, data, entry, st);
     const extra = miFileView(key, inc, data, entry, st);
     const note = extra.note ? '<p class="mt-soft mt-file-ep">' + miEsc(extra.note.trim()) + '</p>' : '';
-    const end = miEnding(inc, data), fix = miFix(inc, data), run = inc.fixRun, step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
+    const end = miEnding(inc), fix = miFix(inc, data), run = miRun(inc), step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     const where = step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
     const logged = inc.detector === 'path' ? 'Logged by the path check' : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
-    const approved = run && run.automatic ? 'No approval needed: the fix ran by itself'
-        : run && run.by ? 'Approved by ' + run.by
-            : fix && fix.by && !fix.automatic ? 'Approved by ' + fix.by : 'No fix was approved';
+    const approved = run && run.automatic && run.proof ? 'No approval needed: the fix ran by itself'
+        : run && run.by && !run.automatic ? 'Approved by ' + run.by
+            : fix && fix.by && !fix.automatic ? 'Approved by ' + fix.by : 'No fix was approved' + miSinceBack(inc);
     const head = '<div class="mt-file-head"><span class="mt-file-kicker">Incident file</span>' + close + '<h3 id="mt-file-title">' + miT(inc.title || 'Incident #' + key) + '</h3>' +
         '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div>' +
         '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +

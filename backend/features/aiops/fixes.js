@@ -319,6 +319,7 @@ function fixCheck(lastDone, lastVerified, verifying = false) {
     const run = (lastDone.detail || {}).attempt;
     const v = lastVerified.detail || {};
     if (run && v.attempt && run !== v.attempt) return null;
+    if (typeof v.ok !== 'boolean') return null; // a damaged result is no result
     const path = v.path && typeof v.path === 'object' ? { ok: v.path.ok === true, reason: v.path.reason ? String(v.path.reason) : null } : null;
     return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, level: fixLevel(v), path, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: lastVerified.at };
 }
