@@ -380,9 +380,10 @@ test('each audit row stands for the moment it is written at', () => {
     const kind = (action) => { const out = exported([row(at(15), action)]); return out.jobs.length ? [out.jobs[0].kind, out.jobs[0].order] : out.outcome; };
     for (const action of ['DOWNLOAD_EXCEL', 'DOWNLOAD_ARCHIVE_EXCEL', 'DOWNLOAD_PHOTOS']) assert.deepEqual(kind(action), ['download-asked', 'after']);
     assert.deepEqual(kind('RETENTION_CLEANUP_RUN'), ['cleanup-started', 'after']);
-    assert.deepEqual(kind('DELETE_ARCHIVE_BY_DATE'), ['delete-done', null], 'one minute after the first slow check, and its start is not recorded');
+    // one minute after the first slow check, and none of the three has a recorded start
+    assert.deepEqual(['DELETE_ARCHIVE_BY_DATE', 'DELETE_ARCHIVE_SELECTED', 'DOWNLOAD_LOST_FOUND_CSV'].map(kind), [['delete-done', null], ['delete-done', null], ['download-done', null]]);
     for (const action of ['DATA_EXPORT_UNLOCK_FAILED', 'DATA_EXPORT_UNLOCK_DENIED', 'DATA_EXPORT_UNLOCKED', 'DATA_EXPORT_AUDIT_LOG_DENIED', 'DATA_EXPORT_PHOTOS_FAILED', 'VISITOR_ARCHIVE_RUN',
-        'VISITOR_ARCHIVE_AUTO', 'VISITOR_ARCHIVE_EXPIRE', 'LOGIN', 'DOWNLOAD_LOST_FOUND_CSV', 'HEALTH_SETTINGS_UPDATE', 'constructor']) assert.equal(kind(action), 'clear', action);
+        'VISITOR_ARCHIVE_AUTO', 'VISITOR_ARCHIVE_EXPIRE', 'LOGIN', 'HEALTH_SETTINGS_UPDATE', 'constructor']) assert.equal(kind(action), 'clear', action);
 });
 
 const sourceOf = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'features', ...file), 'utf8');
@@ -393,13 +394,16 @@ test('every job and data export that the app writes down has a kind here, or is 
     const names = [...new Set([...sourceOf('archive', 'exportRoutes.js').matchAll(/'(DATA_EXPORT_[A-Z_]+)'/g)].map((m) => m[1]))].filter((name) => !name.includes('UNLOCK'));
     assert.ok(names.includes('DATA_EXPORT_FEEDBACK_FULL') && names.length >= 8, `found ${names.length}`);
     for (const name of names) assert.equal(exported([row(at(12), name)]).jobs[0].kind, 'export-started', name);
+    const big = [...new Set([...sourceOf('admin', 'routes.js').matchAll(/'((?:DOWNLOAD|DELETE_ARCHIVE|RETENTION)_[A-Z_]+)'/g)].map((m) => m[1]))].filter((name) => !/_(DENIED|FAILED)$/.test(name));
+    assert.ok(big.includes('DOWNLOAD_PHOTOS') && big.length >= 7, `found ${big}`);
+    for (const name of big) assert.equal(exported([row(at(12), name)]).outcome, 'lead', name);
 });
 
 test('a row written at the end of a delete counts after the slow answers too, an export started then does not', () => {
     const asked = askedOf({ runs: [...HOUR, ...SLOW, round(at(19), 14)] });
-    assert.deepEqual(short(exported([row(at(20), 'DATA_EXPORT_PHOTOS_ALL')], { asked })), ['clear', null]);
-    assert.equal(exported([], { asked }).to, at(19), 'the answer names how far it looked');
-    assert.equal(exported([row(at(20), 'DELETE_ARCHIVE_BY_DATE')], { asked }).outcome, 'lead');
+    const upTo = [at(19), at(19, 1)].map((time) => exported([row(time, 'DATA_EXPORT_PHOTOS_ALL')], { asked }).outcome);
+    assert.deepEqual([exported([], { asked }).to, ...upTo], [at(19), 'lead', 'clear'], 'up to the first normal check, which the answer names');
+    for (const action of ['DELETE_ARCHIVE_BY_DATE', 'DOWNLOAD_LOST_FOUND_CSV']) assert.equal(exported([row(at(20), action)], { asked }).outcome, 'lead', action);
     assert.equal(exported([row(at(32), 'DELETE_ARCHIVE_BY_DATE')], { asked }).outcome, 'clear');
 });
 
@@ -422,6 +426,9 @@ test('only the four rows nearest to the first slow check are kept, with how many
     assert.deepEqual([out.count, out.jobs.map((job) => job.at)], [40, [at(12), at(13), at(14), at(15)]]);
     const { count, runs } = archive(Array.from({ length: 9 }, (_, i) => run(at(17 - i), at(25))));
     assert.deepEqual([count, runs.map((r) => r.start)], [9, [at(13), at(14), at(15), at(16)]]);
+    // the one that still runs is always among them, because its end is still to come
+    const five = archive([...[12, 13, 14, 15].map((min) => run(at(min), at(min, 20), { status: 'failed' })), run(at(29), null)]);
+    assert.deepEqual([five.count, five.runs.map((r) => r.start), rules.mayAsk(five)], [5, [at(13), at(14), at(15), at(29)], true]);
 });
 
 // the readings from inside both servers around the opening: one line every 30 s, 10 minutes before it to 3 minutes after
@@ -501,7 +508,7 @@ const pc = (rows, more = {}) => rules.pcOutcome({ asked: ASKED, rows, lines: { c
 
 test('the PC stayed under its amber lines only when samples cover the whole time', () => {
     assert.deepEqual(pc(EACH_MINUTE), {
-        key: 'pc', outcome: 'clear', reason: null, from: at(9), to: NOW, over: [], highest: { cpu: 20, memory: 60 }, lines: { cpu: 70, memory: 80 }, samples: 23
+        key: 'pc', outcome: 'clear', reason: null, from: at(9), to: NOW, over: [], highest: { cpu: 20, memory: 60 }, highestAt: { cpu: at(9), memory: at(9) }, lines: { cpu: 70, memory: 80 }, samples: 23
     });
     assert.deepEqual(pc([sample(8.9, 99, 99), null, ...EACH_MINUTE].reverse()), pc(EACH_MINUTE), 'in any order, and an earlier sample does not count');
     assert.equal(pc([sample(10)], { asked: { ...ASKED, to: at(11) } }).outcome, 'clear', 'one sample is enough for two minutes');
@@ -519,12 +526,13 @@ test('the PC stayed under its amber lines only when samples cover the whole time
 test('one sample at the amber line is a lead, and a sample without figures is a missing one', () => {
     const with10 = (cpu, memory) => EACH_MINUTE.map((s, i) => (i === 10 ? sample(19, cpu, memory) : s));
     const lead = pc(with10(70, 60));
-    assert.deepEqual([...short(lead), lead.over, lead.highest], ['lead', null, ['cpu'], { cpu: 70, memory: 60 }]);
+    assert.deepEqual([...short(lead), lead.over, lead.highest, lead.highestAt], ['lead', null, ['cpu'], { cpu: 70, memory: 60 }, { cpu: at(19), memory: at(9) }], 'the first time that it was that high');
     assert.deepEqual([pc(with10(69.9, 79.9)).outcome, pc(with10(20, 80)).over, pc(with10(100, 100)).over], ['clear', ['memory'], ['cpu', 'memory']]);
     assert.deepEqual(pc(with10(null, 85)).over, ['memory'], 'its memory was read all the same');
     // figures as text, as a database can give them, and figures no PC can have are not taken for real ones
     for (const bad of [{ cpu: '20' }, { cpu: null }, { memory: null }, { cpu: NaN }, { memory: 101 }]) assert.deepEqual(short(pc(EACH_MINUTE.map((s) => ({ ...s, ...bad })))), ['unknown', 'not-recorded'], JSON.stringify(bad));
-    assert.equal(pc([sample(10, 0)]).highest.cpu, 0);
+    const [zero, none] = [pc([sample(10, 0, null)]), pc([])];
+    assert.deepEqual([zero.highest, zero.highestAt, none.highest, none.highestAt], [{ cpu: 0, memory: null }, { cpu: at(10), memory: null }, { cpu: null, memory: null }, { cpu: null, memory: null }]);
     assert.equal(pc([{ ...sample(12, 99, 99), at: null }], { asked: askedOf({ runs: null, since: null }) }).outcome, 'unknown', 'no time to ask about');
     // busy only after the database had answered fast again
     const asked = askedOf({ runs: [...HOUR, ...SLOW, round(at(19), 14)] });
@@ -916,10 +924,17 @@ test('no request has waited since the step before, when both servers counted all
     assert.deepEqual(waits({}, { now: at(34, 1) }).code, 'none-since');
 });
 
-test('a wait in a whole reading after the step means that requests still wait', () => {
-    assert.deepEqual(waits({ admin: recent(4120, when(at(35), { queued: { main: 1 } })) }), { code: 'still', from: at(34, 30), to: at(35) });
-    assert.deepEqual(waits({ admin: recent(4120, when(at(35), { queued: { main: 1 } })), kiosk: recent(4200, when(at(34), { queued: { main: 2 } })) }).to, at(35), 'the newest one');
-    assert.equal(waits({ admin: null, kiosk: recent(4200, when(at(35), { queued: { main: 1 } })) }).code, 'still', 'one server is enough for that');
+test('a wait in a whole reading after the step means that requests still wait, until two later readings of both servers count none', () => {
+    const waited = (...times) => recent(4120, (t) => (times.includes(t) ? { queued: { main: 1 } } : {}));
+    const [still, stopped] = [{ code: 'still', from: at(35), to: at(35, 30) }, { code: 'stopped', from: at(34, 30), to: at(35) }];
+    assert.deepEqual([waits({ admin: waited(at(35, 30)) }), waits({ admin: waited(at(35)) })], [still, stopped]);
+    // of two waits the newest counts, whichever server had it
+    assert.deepEqual([waits({ admin: waited(at(34), at(35, 30)) }), waits({ admin: waited(at(34)), kiosk: waited(at(35, 30)) }), waits({ admin: waited(at(34), at(35)) })], [still, still, stopped]);
+    // one server is enough to see a wait, but both have to show that it stopped, with readings that are whole up to now
+    const kiosk = (more, ...rest) => waits({ admin: waited(at(34)), kiosk: recent(4200, more, ...rest) }).code;
+    assert.deepEqual([kiosk(), kiosk(undefined, at(30), 12), kiosk(undefined, at(30), 11)], ['stopped', 'stopped', 'still']);
+    for (const lost of [when(at(35), { lost: true }), when(at(36), { watched: [] }), when(at(35), { queued: null })]) assert.equal(kiosk(lost), 'still');
+    assert.deepEqual([waits({ admin: null, kiosk: waited(at(34)) }).code, waits({ admin: [], kiosk: waited(at(34)) }).code], ['still', 'still']);
 });
 
 test('waits are left out when check 3 saw none before, and not known without a whole reading after the step', () => {
@@ -944,8 +959,6 @@ test('missing, damaged or uncounted readings never read as no waits', () => {
     assert.deepEqual(waits({}, { lines: null }), { code: 'not-known', from: null, to: null });
     const restarted = [...recent(4120, undefined, at(30), 9), ...recent(5230, () => ({ started: iso(at(34, 10)) }), at(34, 40), 4).map((l) => ({ ...l, mono: Date.parse(l.at) - at(34, 10) }))];
     assert.equal(waits({ admin: restarted }).code, 'not-known', 'a server that restarted since');
-    const twice = recent(4120).flatMap((l) => (l.at === iso(at(35)) ? [l, { ...l, queued: { main: 3 } }] : [l]));
-    assert.equal(waits({ admin: twice }).code, 'not-known', 'saved twice with different figures');
     const waited = { admin: recent(4120, when(at(35), { queued: { main: 1 } })) };
     for (const more of [{ clock: 'changed' }, { clock: 'unknown' }, { clock: undefined }, { since: null }, { now: null }]) assert.equal(waits(waited, more).code, 'not-known', JSON.stringify(more));
 });

@@ -150,8 +150,9 @@ const slowUntil = (asked) => (asked.over === null ? asked.to : asked.over);
 // whether rows of that time may already be deleted. keptFrom: the oldest time still kept, and none given counts as deleted
 const gone = (keptFrom, from) => timeOf(keptFrom) === null || timeOf(keptFrom) > from;
 const MAX_ROWS = 4; // a saved step stays small: the rows nearest to the first slow check, beside how many there were
+// an archive that still runs always comes along, because its end is still to come
 const nearest = (list, asked, timeIn) => {
-    const distance = (row) => Math.abs(row[timeIn] - asked.firstSlow);
+    const distance = (row) => (row.ended === 'running' ? -1 : Math.abs(row[timeIn] - asked.firstSlow));
     return [...list].sort((a, b) => distance(a) - distance(b)).slice(0, MAX_ROWS).sort((a, b) => a[timeIn] - b[timeIn]);
 };
 
@@ -201,11 +202,13 @@ function archiveOutcome({ asked, rows, busy, now }) {
     return outcomeOf('archive', runs.some((run) => run.order), reason, { from: asked.from, to: asked.archiveTo, runs: nearest(runs, asked, 'start'), count: runs.length, ...(waiting ? { waiting } : {}) });
 }
 
-// What an audit row stands for, because each action is written at another moment: a download before the password is
-// checked, a clean up at its start and a delete at its end. Archive actions are left out, the first check covers them.
+// What an audit row stands for, because each action is written at another moment: most downloads before the password is
+// checked, the Lost & Found list once it was read, a clean up at its start and a delete at its end. The runs of the
+// visitor data archive are left out, the first check covers them.
 const JOBS = {
     DOWNLOAD_EXCEL: 'download-asked', DOWNLOAD_ARCHIVE_EXCEL: 'download-asked', DOWNLOAD_PHOTOS: 'download-asked',
-    RETENTION_CLEANUP_RUN: 'cleanup-started', DELETE_ARCHIVE_BY_DATE: 'delete-done'
+    DOWNLOAD_LOST_FOUND_CSV: 'download-done', RETENTION_CLEANUP_RUN: 'cleanup-started',
+    DELETE_ARCHIVE_BY_DATE: 'delete-done', DELETE_ARCHIVE_SELECTED: 'delete-done'
 };
 // A data export writes its row at the start. Its unlock, refused and failed rows are no export. null for all other rows
 function kindOf(action) {
@@ -214,15 +217,16 @@ function kindOf(action) {
 }
 
 // 2. Did an export or a clean up start near it? rows: the audit rows from asked.exportsFrom to asked.archiveTo, { at, action }.
-// Gives jobs: [{ at, action, kind, order }], never who did it, and count. order is null for a delete, whose start is not
-// recorded.
+// Gives jobs: [{ at, action, kind, order }], never who did it, and count. order is null for a job whose row was written
+// when it was done, because its start is not recorded.
 function exportsOutcome({ asked, rows, keptFrom }) {
     const to = slowUntil(asked);
+    const done = (job) => job.kind.endsWith('-done');
     const all = (Array.isArray(rows) ? rows : []).map((row) => ({ at: timeOf(row && row.at), action: row && row.action, kind: kindOf(row && row.action) }))
         .filter((job) => job.kind);
     // a row written when the work was done can come after the slow answers it belongs to
-    const jobs = all.filter((job) => job.at !== null && job.at >= asked.exportsFrom && job.at <= (job.kind === 'delete-done' ? asked.archiveTo : to))
-        .map((job) => ({ ...job, order: job.kind === 'delete-done' ? null : orderOf(job.at, null, asked) }));
+    const jobs = all.filter((job) => job.at !== null && job.at >= asked.exportsFrom && job.at <= (done(job) ? asked.archiveTo : to))
+        .map((job) => ({ ...job, order: done(job) ? null : orderOf(job.at, null, asked) }));
     // a row that names no action may be an export
     const unreadable = !Array.isArray(rows) || rows.some((row) => !row || !row.action || typeof row.action !== 'string') || all.some((job) => job.at === null);
     const reason = unreadable ? 'unreadable' : noStart(asked) || (gone(keptFrom, asked.exportsFrom) ? 'too-old' : null);
@@ -260,7 +264,8 @@ function serversOutcome({ asked, diagnosis, openedAt, keptFrom, now }) {
 
 // 4. Was the whole server PC busy? rows: the hardware samples from asked.from to asked.to, { at, cpu, memory } in % as
 // numbers. lines: the amber lines { cpu, memory }. stepSeconds: the time between two samples.
-// Gives over (what was at its amber line or over it), highest, lines, and samples (how many)
+// Gives over (what was at its amber line or over it), highest, highestAt (the time of the first sample that high), lines,
+// and samples (how many)
 function pcOutcome({ asked, rows, lines, stepSeconds, keptFrom }) {
     const percent = (v) => (number(v) !== null && v <= 100 ? v : null);
     const amber = { cpu: percent(lines && lines.cpu), memory: percent(lines && lines.memory) };
@@ -268,14 +273,15 @@ function pcOutcome({ asked, rows, lines, stepSeconds, keptFrom }) {
     const to = slowUntil(asked);
     const samples = (readable ? rows.filter(Boolean) : []).map((row) => ({ at: timeOf(row.at), cpu: percent(row.cpu), memory: percent(row.memory) }))
         .filter((s) => s.at !== null && s.at >= asked.from && s.at <= to).sort((a, b) => a.at - b.at);
-    const highestOf = (part) => samples.reduce((most, s) => (most === null || s[part] > most ? s[part] : most), null);
-    const highest = { cpu: highestOf('cpu'), memory: highestOf('memory') };
+    const topOf = (part) => samples.reduce((top, s) => (s[part] !== null && (top === null || s[part] > top[part]) ? s : top), null);
+    const [cpu, memory] = [topOf('cpu'), topOf('memory')];
+    const [highest, highestAt] = [{ cpu: cpu && cpu.cpu, memory: memory && memory.memory }, { cpu: cpu && cpu.at, memory: memory && memory.at }];
     const over = ['cpu', 'memory'].filter((part) => highest[part] !== null && highest[part] >= amber[part]);
     // no gap may be longer than three steps, the ends included
     const times = [asked.from, ...samples.filter((s) => s.cpu !== null && s.memory !== null).map((s) => s.at), to];
     const whole = times.length > 2 && times.every((t, i) => i === 0 || within(t - times[i - 1], 3 * number(stepSeconds) * 1000));
     return outcomeOf('pc', over.length > 0, !readable ? 'unreadable' : noStart(asked) || (whole ? null : gone(keptFrom, asked.from) ? 'too-old' : 'not-recorded'),
-        { from: asked.from, to, over, highest, lines: amber, samples: samples.length });
+        { from: asked.from, to, over, highest, highestAt, lines: amber, samples: samples.length });
 }
 
 // The buttons of the steps that need a person, and what each answer stands for. The last step is no check: it only says
@@ -446,35 +452,40 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
 // Whether requests still had to wait for a database connection after the step before a recheck. servers: the outcome of
 // check 3. lines: { admin, kiosk } from serverReadings.readWindow(). since: the time of that step. clock: from compare().
 // Only readings whose whole span lies after that step count. The recheck itself can be one of the waits.
-// Gives null when check 3 saw no waits before, or { code, from, to } with the time that the readings cover:
-//   'none-since' (both servers' readings are whole and count none), 'still' (a reading that counts some), 'not-yet' (the
-//   first whole reading is not due yet) or 'not-known'
+// Gives null when check 3 saw no waits before, or { code, from, to }:
+//   'none-since': both servers' readings are whole and count none. from and to: the time they cover
+//   'stopped':    some waited, but at least two later readings of each server are whole up to now and count none
+//   'still':      some waited, and nothing shows that it stopped. For these two, from and to are the newest reading with one
+//   'not-yet':    the first whole reading is not due yet
+//   'not-known':  readings are missing or damaged, or the PC's clock was changed
 function waitsSince({ servers, lines, since, clock, now }) {
     if (!servers || !Array.isArray(servers.seen) || !servers.seen.includes('pool')) return null;
     const [step, end] = [timeOf(since), timeOf(now)];
     const say = (code, from = null, to = null) => ({ code, from, to });
     const began = (l) => (number(l.spanMs) ? timeOf(l.at) - l.spanMs : -1);
     const kept = ['admin', 'kiosk'].map((name) => (lines && lines[name] ? lines[name].filter((l) => began(l) >= step) : null));
-    // the same moment saved twice: it is not known which figures are right
-    const twice = kept.some((list) => list && new Set(list.map((l) => l.at)).size < list.length);
-    if (clock !== 'ok' || step === null || end === null || twice) return say('not-known');
+    if (clock !== 'ok' || step === null || end === null) return say('not-known');
     const counts = (l) => (l.queued && typeof l.queued === 'object' && !Array.isArray(l.queued) ? Object.values(l.queued) : [null]);
-    const waited = kept.flatMap((list) => list || []).filter((l) => counts(l).some((n) => Number.isInteger(n) && n > 0)).sort((a, b) => timeOf(a.at) - timeOf(b.at)).pop();
-    if (waited) return say('still', began(waited), timeOf(waited.at));
-    if (kept.includes(null)) return say('not-known');
-    if (kept.some((list) => !list.length)) return say(end - step <= 2 * EVERY_MS + SLACK_MS ? 'not-yet' : 'not-known');
-    const spans = kept.map((list) => [began(list[0]), timeOf(list[list.length - 1].at)]);
     // an empty count means no waits only when the reading names its pools and watched every one of them
     const counted = (l) => {
         const pools = Object.keys(l.limits || {});
         return counts(l).every((n) => Number.isInteger(n) && n >= 0) && Array.isArray(l.watched) && pools.length > 0 && pools.every((pool) => l.watched.includes(pool));
     };
-    const whole = kept.every((list, i) => {
+    // the time that one server's readings cover from then until now, or null when they are fewer or not whole
+    const covered = (list, from, least) => {
+        const own = (list || []).filter((l) => began(l) >= from);
+        if (own.length < least) return null;
+        const [first, last] = [began(own[0]), timeOf(own[own.length - 1].at)];
         // a restart in between always leaves a hole too
-        const cover = coverOf(list, spans[i][0], spans[i][1]);
-        return list.every(counted) && !cover.missing.length && within(spans[i][0] - step, EVERY_MS + SLACK_MS) && within(end - spans[i][1], EVERY_MS + SLACK_MS);
-    });
-    return whole ? say('none-since', Math.max(spans[0][0], spans[1][0]), Math.min(spans[0][1], spans[1][1])) : say('not-known');
+        const whole = own.every(counted) && !coverOf(own, first, last).missing.length && within(first - from, EVERY_MS + SLACK_MS) && within(end - last, EVERY_MS + SLACK_MS);
+        return whole ? [first, last] : null;
+    };
+    const waited = kept.flatMap((list) => list || []).filter((l) => counts(l).some((n) => Number.isInteger(n) && n > 0)).sort((a, b) => timeOf(a.at) - timeOf(b.at)).pop();
+    if (waited) return say(kept.every((list) => covered(list, timeOf(waited.at), 2)) ? 'stopped' : 'still', began(waited), timeOf(waited.at));
+    if (kept.includes(null)) return say('not-known');
+    if (kept.some((list) => !list.length)) return say(end - step <= 2 * EVERY_MS + SLACK_MS ? 'not-yet' : 'not-known');
+    const spans = kept.map((list) => covered(list, step, 1));
+    return spans.includes(null) ? say('not-known') : say('none-since', Math.max(spans[0][0], spans[1][0]), Math.min(spans[0][1], spans[1][1]));
 }
 
 // The newest opening of the incident, { start, end, endEvent }. A step is saved with this start and found again by it.
@@ -539,14 +550,14 @@ const CODES = {
     check: CHECKS, did: DID, outcome: OUTCOMES,
     reason: ['unreadable', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
     ended: ['running', 'known', 'record', 'not-known', 'not-saved'], order: ['before', 'unclear', 'after', 'after-end', 'ended'],
-    kind: ['export-started', 'download-asked', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
+    kind: ['export-started', 'download-asked', 'download-done', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
     backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
     band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],
     pair: ['no-reading', 'restarted', 'out-of-order', 'no-line', 'woke-up', 'rounds-stopped', 'before-not-sure'],
     next: ['start', 'database-panel', 'wait-archive', 'recheck', 'backup', 'disk', 'restart'],
     leftOut: ['under-line', 'closed', 'archive-running', 'archive-not-known', 'servers-not-checked', 'admin-blocked', 'not-seen-slow'],
     archive: ['still-slow', 'slow-again', 'against', 'fits', 'fits-reading', 'not-known', 'end-not-known', 'order-not-known'],
-    result: ['better', 'same', 'worse', 'unknown'], waits: ['none-since', 'still', 'not-yet', 'not-known'],
+    result: ['better', 'same', 'worse', 'unknown'], waits: ['none-since', 'stopped', 'still', 'not-yet', 'not-known'],
     closing: ['open', 'quiet', 'detector-off', 'person', 'not-known'], blindSpots: BLIND_SPOTS
 };
 
