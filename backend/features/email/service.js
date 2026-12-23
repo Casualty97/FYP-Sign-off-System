@@ -1664,7 +1664,7 @@ module.exports = {
     reloadEmailService,
     sendThankYouEmail: sendThankYouEmailTraced, // <Jun Kai/>
     sendEmailAndUpdateFlag,
-    sendLostFoundAlertEmail,
+    sendLostFoundAlertEmail: (report) => visitorLimit.sendReport(() => sendLostFoundAlertEmail(report)), // <Jun Kai/>
     sendBadgeEmail,
     determineBadge,
     determineBadgeKeys,

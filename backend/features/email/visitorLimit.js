@@ -2,11 +2,14 @@
 // <Jun Kai start>
 // A limit on the emails to visitors: at most 450 in any 24 hours, all devices together. The sign off form is open to
 // everyone on the network and writes to the address that was typed in, so without a limit one device could make the
-// centre's mail account send to strangers all day. Gmail stops an account for up to a day after 500 emails. The fault
-// emails and password resets of the admins use the same account and do not come through here: the other 50 are for them.
+// centre's mail account send to strangers all day. Gmail stops an account for up to a day after 500 emails. The Lost & Found
+// form is open too, and each report sends an email to the centre itself: at most 10 in 24 hours for each of the two servers.
+// The fault emails and password resets of the admins use the same account and do not come through here: the other 30 are
+// for them.
 const { performance } = require('perf_hooks');
 
 const MAX_EMAILS = 450;
+const MAX_REPORTS = 10; // emails about Lost & Found reports, for each server
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATABASE_MS = 2000; // the longest wait for the count, and for a sign off to say that its email went out
 
@@ -22,8 +25,9 @@ require('../../core/log').onPurpose.add(STOPPED);
 
 const onTheWay = []; // the emails this server is sending now, in the order they came; the other server does not see them
 const sent = []; // when each email of this server went out in the last 24 hours, oldest first
+const reports = []; // the same for the emails about Lost & Found reports
 let countFails = false;
-let saidAt = null;
+const saidAt = {}; // when the terminal last said that the emails of one kind are paused
 
 // the visitor emails of the last 24 hours in the database, or 0 when it does not say: then the list above decides
 async function countInDatabase() {
@@ -55,11 +59,25 @@ function sentInADay(inDatabase) {
     return Math.max(sent.length, inDatabase + justNow);
 }
 
-function sayPaused() {
+function sayPaused(kind, text) {
     const now = performance.now();
-    if (saidAt !== null && now - saidAt < DAY_MS) return; // one line a day, not one per email
-    saidAt = now;
-    console.log(`⚠️ Emails to visitors are paused: the kiosk reached its own limit of ${MAX_EMAILS} in 24 hours. Sign offs are still saved, and emails to admins still go out. If the centre did not have that many visitors, someone may be using the form to send emails: look at the newest sign offs`);
+    if (kind in saidAt && now - saidAt[kind] < DAY_MS) return; // one line a day, not one per email
+    saidAt[kind] = now;
+    console.log(`⚠️ ${text}`);
+}
+
+// Sends the email about one Lost & Found report. The report is saved before and stays on the Lost & Found page of the admin
+async function sendReport(sendEmail) {
+    const now = performance.now();
+    while (reports.length && now - reports[0] >= DAY_MS) reports.shift();
+    if (reports.length >= MAX_REPORTS) {
+        sayPaused('reports', `Emails about Lost & Found reports are paused: this server sent ${MAX_REPORTS} in 24 hours. The reports are still saved, see the Lost & Found page.`);
+        return { success: false, error: `This server sent ${MAX_REPORTS} emails about Lost & Found reports in 24 hours, so this one was not sent` };
+    }
+    reports.push(now); // before the email goes, so reports of the same moment see each other
+    const result = await sendEmail();
+    if (!result.success) reports.splice(reports.indexOf(now), 1);
+    return result;
 }
 
 // Sends one visitor email. When the limit is reached it answers like an email that failed
@@ -70,7 +88,7 @@ async function send(sendEmail) {
         const inDatabase = await countInDatabase();
         // both numbers in one step: an email that ends between two steps would be in neither
         if (sentInADay(inDatabase) + onTheWay.indexOf(place) >= MAX_EMAILS) {
-            sayPaused();
+            sayPaused('visitors', `Emails to visitors are paused: the kiosk reached its own limit of ${MAX_EMAILS} in 24 hours. Sign offs are still saved, and emails to admins still go out. If the centre did not have that many visitors, someone may be using the form to send emails: look at the newest sign offs`);
             return { success: false, error: STOPPED };
         }
         const result = await sendEmail();
@@ -81,5 +99,5 @@ async function send(sendEmail) {
     }
 }
 
-module.exports = { send, STOPPED };
+module.exports = { send, sendReport, STOPPED };
 // <Jun Kai end>

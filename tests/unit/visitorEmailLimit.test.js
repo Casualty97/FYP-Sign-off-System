@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the limit on the thank you emails to visitors (backend/features/email/visitorLimit.js), through the real
+// Unit tests for the limits on the emails the open forms send (backend/features/email/visitorLimit.js), through the real
 // email service. The mail library, the saved mail settings, the clock and the table of the sign offs are stand ins:
 // nothing is ever sent, and no settings file and no database is opened. Run: npm run test:unit
 // <Jun Kai start>
@@ -221,6 +221,34 @@ test('emails to admins take no place and still go out while visitor emails are s
     assert.equal((await visitor(451)).success, false);
     assert.deepEqual(await toAdmins(), [true, true, true]);
     assert.equal(mails.length, MAX + 6);
+});
+
+const report = (id) => email.sendLostFoundAlertEmail({ id, item: 'Umbrella' });
+
+test('10 emails about Lost & Found reports go out in 24 hours, and a place comes free when one of them is a day old', async () => {
+    const first = clock + HOUR;
+    for (let id = 1; id <= 10; id++) { clock += HOUR; assert.equal((await report(id)).success, true, `report ${id}`); }
+    for (let id = 11; id <= 13; id++) assert.match((await report(id)).error, /sent 10 emails about Lost & Found reports in 24 hours/);
+    assert.equal(mails.length, 10);
+    assert.deepEqual(pauseLines().map(([level]) => level), ['log'], 'one line, and not a warning that opens an incident');
+    assert.match(pauseLines()[0][1], /The reports are still saved/);
+    clock = first + DAY - 1;
+    assert.equal((await report(14)).success, false);
+    clock = first + DAY;
+    assert.equal((await report(15)).success, true);
+    assert.equal((await report(16)).success, false);
+    assert.equal((await visitor(1)).success, true, 'the emails to visitors have a limit of their own');
+});
+
+test('reports of the same moment cannot share a place, an email that failed takes none, and no count is needed', async () => {
+    mailServer = async () => { throw new Error('getaddrinfo ENOTFOUND'); };
+    for (let id = 1; id <= 30; id++) assert.equal((await report(id)).error, 'getaddrinfo ENOTFOUND');
+    mailServer = goesOut;
+    mails = [];
+    answer = () => assert.fail('a query for a report');
+    const results = await Promise.all(Array.from({ length: 30 }, (_, id) => report(id)));
+    assert.deepEqual(results.map((result) => result.success), results.map((_, i) => i < 10));
+    assert.equal(mails.length, 10);
 });
 
 test('three days with a visitor every two minutes: never more than 450 emails in any 24 hours, and one console line a day', async () => {
