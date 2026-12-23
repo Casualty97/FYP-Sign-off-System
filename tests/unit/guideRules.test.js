@@ -326,10 +326,11 @@ test('the end of an archive is not known when the server restarted while it ran'
 test('a row that says running while this server is not working on it proves nothing', () => {
     for (const [row, busy] of [[run(at(11), null, { live: false }), false], [run(at(11), null, { live: false }), true], [run(at(11), null), false]]) {
         const out = archive([row], { busy });
-        assert.deepEqual([...short(out), out.runs[0].ended], ['unknown', 'not-recorded', 'not-known']);
+        // its end is still to come: from the run itself, or from the recovery after a restart. So it may be asked again
+        assert.deepEqual([...short(out), out.runs[0].ended, rules.mayAsk(out)], ['unknown', 'too-early', 'not-saved', true]);
     }
     const both = archive([run(at(2), null, { live: false }), run(at(11), at(24))], { busy: false });
-    assert.deepEqual([both.outcome, both.runs.map((r) => r.ended)], ['lead', ['not-known', 'known']], 'a sure run beside it is still a lead');
+    assert.deepEqual([both.outcome, both.runs.map((r) => r.ended)], ['lead', ['not-saved', 'known']], 'a sure run beside it is still a lead');
 });
 
 test('no archive is recorded only when the table was really read', () => {
@@ -617,6 +618,7 @@ test('before a restart staff first ask about an export or a backup that may stil
     const ask = (exportsCheck, backup) => next([started(1240, { exports: exportsCheck }), answered(33, 'backup', backup), answered(35, 'disk', 'mysql')]).askFirst;
     assert.deepEqual(ask(exported([]), 'no'), []);
     assert.deepEqual(ask(exported([row(at(12), 'DATA_EXPORT_PHOTOS_ALL')]), 'no'), ['exports']);
+    assert.deepEqual(ask(exported([row(at(15), 'DELETE_ARCHIVE_BY_DATE')]), 'no'), [], 'that delete was done when its row was written');
     assert.deepEqual(ask(exported(null), 'no'), ['exports'], 'the audit rows could not be read');
     assert.deepEqual([ask(exported([]), 'yes'), ask(exported([]), 'not-found-out')], [['backup'], ['backup']]);
 });
@@ -638,6 +640,7 @@ test('the first final answer to a check counts, and later ones change nothing', 
     assert.deepEqual([checks(events).archive.outcome, checks(events).archive.runs[0].ended], ['lead', 'running']);
     events.push(guideEvent(35, 'recheck', { checks: [archive(null, { busy: false })] }));
     assert.equal(checks(events).archive.outcome, 'lead', 'seen running before, and only this try could not be read');
+    assert.equal(checks([...events, guideEvent(36, 'recheck', { checks: [archive([])] })]).archive.outcome, 'lead', 'a missing row does not undo what was seen');
     // the server restarted during the run, so its end is not known: that is news and replaces "still running"
     const restarted = [...events, guideEvent(40, 'recheck', { checks: [archive([run(at(11), at(38), { restarted: true })], { now: at(40) })] })];
     assert.deepEqual(short(checks(restarted).archive), ['unknown', 'not-recorded']);
@@ -719,6 +722,14 @@ test('a clock change or a restart between the readings leaves the order open', (
     assert.equal(after({ clockJumpMs: undefined }).code, 'order-not-known');
 });
 
+test('an archive that only ran after the slow answers were over is not the one that is judged', () => {
+    const runs = roundsWith(...STILL, [44, 14], [49, 12], [54, 13], [59, 12]);
+    const asked = askedOf({ runs, now: at(61) });
+    const found = (...rows) => after({ asked, runs, archive: archive(rows, { asked, now: at(61) }), readings: [reading(31, 1240), reading(61, 14)] });
+    const later = run(at(52), at(58));
+    assert.deepEqual([found(run(at(11), at(43))), found(run(at(11), at(43)), later), found(later)], [{ code: 'fits', at: at(44) }, { code: 'fits', at: at(44) }, null]);
+});
+
 test('nothing is said about an archive that still runs, is no lead, or had not ended when the reading was taken', () => {
     assert.equal(after({ readings: [reading(31, 1240), reading(42, 14)] }), null);
     assert.equal(after({ readings: [reading(31, 1240), reading(43.25, 14)] }), null, 'within the seconds that a time of day can be off');
@@ -727,6 +738,7 @@ test('nothing is said about an archive that still runs, is no lead, or had not e
     assert.equal(after({ archive: archive([]) }), null);
     assert.equal(after({ archive: archive([run(at(11), at(20), { restarted: true })]) }), null);
     assert.equal(after({ archive: undefined }), null);
+    assert.equal(after({ archive: { key: 'archive', outcome: 'lead' } }), null, 'a lead without its runs');
     for (const last of [reading(46, null), reading(46, 14, { line: null }), undefined]) assert.equal(after({ readings: [reading(31, 1240), last].filter(Boolean).slice(last ? 0 : 2) }), null);
     assert.deepEqual(after({ archive: ended(run(at(11), at(43), { restarted: null })) }), { code: 'end-not-known', at: null }, 'its end is only known by its record');
 });

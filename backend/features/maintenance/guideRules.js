@@ -156,24 +156,26 @@ function archiveRun(row, asked, busy, now) {
     if (start > asked.to || (finished !== null && finished >= start && finished < asked.from)) return null;
     // after a restart the recovery writes its own time as the end, and only the recovery writes 'interrupted'
     const usable = finished !== null && finished >= start && finished <= now && row.restarted !== true && row.status !== 'interrupted';
-    const ended = usable ? (row.restarted === false ? 'known' : 'record') : finished === null && busy && row.live === true ? 'running' : 'not-known';
+    const ended = usable ? (row.restarted === false ? 'known' : 'record') : finished !== null ? 'not-known' : busy && row.live === true ? 'running' : 'not-saved';
     const end = usable ? finished : null;
-    return { start, end, ended, order: ended === 'not-known' ? null : end !== null && end < asked.firstSlow ? 'ended' : orderOf(start, asked) };
+    return { start, end, ended, order: !usable && ended !== 'running' ? null : end !== null && end < asked.firstSlow ? 'ended' : orderOf(start, asked) };
 }
 
 // 1. Was a visitor data archive running? rows: the archive runs that started up to asked.to and did not end before
 // asked.from, and every run that is still active: { startedAt, finishedAt, status, live, restarted }.
 //   live: this server is working on it (progressFor()). busy: isBusy()
 //   restarted: whether the server readings show a start of the admin server while it ran, null when they cannot tell
-// Gives runs: [{ start, end, ended, order }] and count. ended: 'running', 'known', 'record' (only its record says so) or
-// 'not-known'. order: 'ended' (before the first slow check) or as in orderOf(). An archive reads the database for a
-// while before its start is written, so a start after the slow answers does not rule it out.
+// Gives runs: [{ start, end, ended, order }] and count. ended: 'running', 'known', 'record' (only its record says so),
+// 'not-known' (the server restarted while it ran) or 'not-saved' (no end yet, and this server is not working on it).
+// order: 'ended' (before the first slow check) or as in orderOf(). An archive reads the database for a while before its
+// start is written, so a start after the slow answers does not rule it out.
 function archiveOutcome({ asked, rows, busy, now }) {
     const readable = Array.isArray(rows) && typeof busy === 'boolean';
     const runs = readable && asked.firstSlow !== null ? rows.map((row) => archiveRun(row, asked, busy, timeOf(now))).filter(Boolean) : [];
-    // busy without a row: an archive is being prepared, and it already reads the database
-    const preparing = readable && busy && !rows.some((row) => row && row.live === true);
-    const reason = !readable ? 'unreadable' : runs.length ? 'not-recorded' : preparing ? 'too-early' : asked.reason;
+    // busy without a row: an archive is being prepared, and it already reads the database. A row without an end was read
+    // while its archive ended, or its recovery is still to come
+    const waiting = readable && ((busy && !rows.some((row) => row && row.live === true)) || runs.some((run) => run.ended === 'not-saved'));
+    const reason = !readable ? 'unreadable' : waiting ? 'too-early' : runs.length ? 'not-recorded' : asked.reason;
     return outcomeOf('archive', runs.some((run) => run.order), reason, { from: asked.from, to: asked.to, runs: nearest(runs, asked, 'start'), count: runs.length });
 }
 
@@ -272,7 +274,8 @@ const RECORDS = CHECKS.slice(0, 4);
 const DID = ['start', 'retry', 'answer', 'recheck'];
 const OUTCOMES = ['lead', 'clear', 'unknown', 'done', 'not-done'];
 const RETRY = ['unreadable', 'too-early'];
-const stillRuns = (check) => Boolean(check) && Array.isArray(check.runs) && check.runs.some((run) => run && run.ended === 'running');
+const runsOf = (check) => (check && Array.isArray(check.runs) ? check.runs.filter(Boolean) : []);
+const stillRuns = (check) => runsOf(check).some((run) => run.ended === 'running');
 
 // Whether a check may be asked: not asked yet, not readable or too early the last time, or an archive that was still
 // running then. Every other outcome is final for its opening.
@@ -296,8 +299,9 @@ function stateOf(events, opening) {
         else {
             for (const check of d.checks) {
                 const had = state.checks[check.key];
-                // an archive that was seen running stays a lead when a later try could not be read
-                if (mayAsk(had) && !(had && had.outcome === 'lead' && RETRY.includes(check.reason))) state.checks[check.key] = check;
+                // an archive that was seen running stays a lead, unless a restart means that its end will never be known
+                const undoes = had && had.outcome === 'lead' && check.outcome !== 'lead' && check.reason !== 'not-recorded';
+                if (mayAsk(had) && !undoes) state.checks[check.key] = check;
             }
             if (d.reading) state.readings.push(d.reading);
             if (d.asked && (!state.asked || state.asked.lastNormal === null)) state.asked = d.asked;
@@ -307,6 +311,9 @@ function stateOf(events, opening) {
     return state;
 }
 
+// whether what a check asked about may still be reading from the database
+const mayStillRun = (check) => !check || (check.outcome === 'lead' ? check.mayRun !== false : check.outcome !== 'clear');
+
 // What comes next. closed: whether the incident is closed. busy: isBusy() at this moment, because an archive can start
 // after the archive check was answered for good.
 // Gives { next, again, leftOut, askFirst, recheck }:
@@ -314,7 +321,7 @@ function stateOf(events, opening) {
 //             running has ended), 'backup', 'disk', 'restart' or null
 //   again:    the record checks that may be asked again
 //   leftOut:  the steps that are not shown, [{ key, reason }]
-//   askFirst: before a restart of MySQL, the checks that do not show that nothing is reading from it
+//   askFirst: before a restart of MySQL, the checks whose jobs may still be reading from it
 //   recheck:  whether the database may be checked again
 function nextStep(state, { closed, busy }) {
     const { checks, readings, steps } = state;
@@ -336,7 +343,7 @@ function nextStep(state, { closed, busy }) {
     const next = band === 'under' ? null : open && band === 'failed' ? 'database-panel' : open && runs ? 'wait-archive' : open && ran ? 'recheck' : todo[0] || null;
     return {
         next, again: RECORDS.filter((key) => mayAsk(checks[key])), leftOut,
-        askFirst: next === 'restart' ? ['exports', 'backup'].filter((key) => !checks[key] || checks[key].outcome !== 'clear') : [],
+        askFirst: next === 'restart' ? ['exports', 'backup'].filter((key) => mayStillRun(checks[key])) : [],
         recheck: open
     };
 }
@@ -356,7 +363,8 @@ const ROUND_MS = 15 * 1000; // a round is dated when its last check is done, som
 function archiveThen({ asked, archive, runs, readings, maxAgeMs, clockJumpMs }) {
     const newest = readings[readings.length - 1];
     const band = bandOf(newest);
-    const found = archive && archive.outcome === 'lead' ? archive.runs : [];
+    // one that started once the slow answers were over says nothing about them
+    const found = archive && archive.outcome === 'lead' ? runsOf(archive).filter((run) => run.order !== 'after-end') : [];
     if (!found.length || stillRuns(archive) || (band !== 'under' && band !== 'slow')) return null;
     if (found.some((run) => run.ended !== 'known')) return { code: 'end-not-known', at: null };
     if (readings.slice(1).some((reading, i) => compare(readings[i], reading, clockJumpMs).clock !== 'ok')) return { code: 'order-not-known', at: null };
@@ -458,7 +466,7 @@ function summaryOf({ incident, events, busy }) {
         worst: number(evidence.value), usual: number(evidence.baseline), slowInRow: number(evidence.runs), asked: state.asked,
         confirmed: {
             seen: (servers && servers.seen) || [],
-            archives: ((archive && archive.runs) || []).filter((run) => run.ended === 'known').map((run) => ({ start: run.start, end: run.end }))
+            archives: runsOf(archive).filter((run) => run.ended === 'known').map((run) => ({ start: run.start, end: run.end }))
         },
         leads: checks.filter((c) => c.outcome === 'lead'), clear: checks.filter((c) => c.outcome === 'clear'),
         notKnown: checks.filter((c) => !['lead', 'clear'].includes(c.outcome)), blindSpots: BLIND_SPOTS, leftOut,
@@ -471,7 +479,7 @@ const CODES = {
     check: CHECKS, did: DID,
     outcome: OUTCOMES,
     reason: ['unreadable', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
-    ended: ['running', 'known', 'record', 'not-known'], order: ['before', 'unclear', 'after', 'after-end', 'ended'],
+    ended: ['running', 'known', 'record', 'not-known', 'not-saved'], order: ['before', 'unclear', 'after', 'after-end', 'ended'],
     kind: ['export-started', 'download-asked', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
     backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
     band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],
