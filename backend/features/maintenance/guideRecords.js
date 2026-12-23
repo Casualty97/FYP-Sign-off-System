@@ -41,7 +41,8 @@ const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_ar
     OR status IN (?) ORDER BY started_at DESC LIMIT ?`;
 // The exports, downloads, clean ups and deletes that the second check counts all write their row straight into the table.
 // None of them goes through core/audit.js, whose entries wait in files on this PC while the database does not answer. A
-// row that the database did not take is lost, so an empty list only says that none is recorded
+// row that the database did not take is lost, and the clean up that runs by itself (archive/retention.js) writes none. So
+// an empty list only says that none is recorded
 const AUDIT_SQL = 'SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ? ORDER BY created_at LIMIT ?';
 const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';
 
