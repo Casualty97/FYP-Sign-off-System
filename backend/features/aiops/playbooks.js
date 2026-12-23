@@ -70,10 +70,8 @@ function mysqlDownSteps(mysql) {
     const confirmed = "Once IT has confirmed which service is the kiosk's: if its status is not **Running**, right-click it and choose **Start**.";
     switch (mysql.kind) {
         case 'service': return [OPEN_SERVICES, `Find ${mysqlService.nameOf(mysql, '**')} in the list: it runs the kiosk's database.`, start, MYSQL_CLOSES, MYSQL_EVENTS];
-        case 'program': return ["When the kiosk's database last answered, it ran without a Windows service, so it is not in the Services list. Do not start another MySQL service for it.",
-            "Ask IT to start the kiosk's database again.", MYSQL_CLOSES];
-        case 'elsewhere': return ['The kiosk is set to use a database on another PC, so there is no MySQL service to start on this one.',
-            'Check that the other PC is on and connected to the network, and ask IT to check MySQL on it.', MYSQL_CLOSES];
+        case 'elsewhere': return [`${mysqlService.elsewhere(mysql.host)}.`,
+            'Check with IT that this is the right address, that the PC with this address is on and connected to the network, and that MySQL is running there.', MYSQL_CLOSES];
         case 'none': return ["No MySQL service was found on this PC, so the kiosk's database may run without one.",
             "Ask IT how the kiosk's database is started, and to start it again.", MYSQL_CLOSES];
         case 'found': return [OPEN_SERVICES, `This PC has ${mysql.services.length === 1 ? 'one MySQL service' : 'these MySQL services'}: ${mysqlService.namesOf(mysql.services, '**')}. ` +
@@ -88,8 +86,7 @@ function mysqlSlowStep(mysql) {
     if (mysql.kind === 'service') return `If it stays slow for an hour, restart MySQL by hand at a quiet time: **Services**, right-click ${mysqlService.nameOf(mysql, '**')}, **Restart**.`;
     const ask = "If it stays slow for an hour, ask IT to restart the kiosk's database at a quiet time";
     switch (mysql.kind) {
-        case 'program': return `${ask}: it runs without a Windows service on this PC.`;
-        case 'elsewhere': return `${ask}: it is on another PC.`;
+        case 'elsewhere': return `${ask}.`;
         case 'none': return `${ask}: no MySQL service was found on this PC.`;
         case 'found': return `${ask}. This PC has ${mysqlService.namesOf(mysql.services, '**')}, but it is not confirmed that the kiosk uses ${mysql.services.length === 1 ? 'it, so do not restart it' : 'one of them, so do not restart one'} yourself.`;
         default: return `${ask}. Its service is usually ${mysqlService.usual('**')}, but that is not confirmed yet, so do not restart one yourself.`;
@@ -126,7 +123,7 @@ const STEPS = {
     'check-mysql': (incident, { mysql = mysqlService.current() } = {}) => (incident.kind === 'slow'
         ? [
             ...(mysql.kind === 'elsewhere'
-                ? [step('The kiosk is set to use a database on another PC, so Task Manager on this PC does not show it. Ask IT what is using the CPU and the disk on the other PC.')]
+                ? [step(`${mysqlService.elsewhere(mysql.host)}. Ask IT what is using the CPU and the disk on the PC with this address.`)]
                 : [
                     step(`${OPEN_TASK_MANAGER} Click the **CPU** column, then the **Disk** column.`),
                     step('If **mysqld** is at the top, give it a few minutes: a backup or a large archive slows it for a while.')
@@ -192,7 +189,7 @@ const STEPS = {
 // The help for one incident: the steps, and the fix the app can do itself when one applies (fixKey from fixes.js).
 // With a fix on offer, its card leads and the steps become what to try if it does not come back. localAi: the Local
 // AI models switch (the steps say to keep Ollama running only while it is on). mysql: the service lookup's answer, for
-// tests; left out, the last lookup is used and a new one starts in the background, so this never waits.
+// tests; left out, the last answer is used.
 function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true, mysql } = {}) {
     if (!incident) return null;
     const action = chooseAction(incident, advice);
