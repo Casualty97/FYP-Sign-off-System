@@ -191,6 +191,9 @@ test('the end of an archive is only known when the readings show no start of the
     const [before, after] = [series(9, at(-60, 10), at(10, 10)), (started) => series(ADMIN, started + 30200, NOW, started)];
     assert.deepEqual(await ended({ admin: [...before, ...after(at(18))] }), [null, 'not-known']);
     assert.deepEqual(await ended({ admin: [...before, ...after(at(18, 1))] }), [at(18), 'record'], 'it started after that end, but nothing shows the time in between');
+    // this process started half a minute ago, and it has no reading yet
+    const fresh = (upMs) => ended({ admin: before, archives: [{ started_at: at(5), finished_at: at(21, 40), status: 'done' }], upMs });
+    assert.deepEqual([await fresh(20000), await fresh(19999)], [[null, 'not-known'], [at(21, 40), 'record']]);
     assert.deepEqual(await ended({ admin: [] }), [at(18), 'record'], 'no readings are left');
     // inside one process a reading that was not saved hides no start, but a clock that was moved puts the end in doubt
     assert.deepEqual(await ended({ admin: series(ADMIN).filter((l) => l.at !== iso(at(10, 10))) }), [at(18), 'known']);

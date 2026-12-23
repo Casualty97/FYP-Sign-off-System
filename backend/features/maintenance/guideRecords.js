@@ -115,15 +115,17 @@ function createRecords(given) {
     // not show whether the server ran on. restarted: whether it started again, null when they cannot tell
     function coverIn(readings, from, to) {
         const now = d.now();
-        // the first reading after it comes along: the recovery writes the end of a run as soon as the server has started
+        const began = now - d.upMs(); // the start of this very process, which has no reading yet in its first 30 seconds
+        // up to the first reading after those times, because the recovery writes the end of a run right after a start
         const near = readings.filter((r, i) => r.at >= from && (i === 0 || readings[i - 1].at < to));
         const cover = coverOf(near.map((r) => r.line), from, to, now);
         const last = near.at(-1);
         // a reading that was not saved between two of one process hides no start, and neither does the time since a
         // reading of this very process
-        const own = Boolean(last) && last.line.pid === d.pid && now - last.at <= d.upMs();
+        const own = Boolean(last) && last.line.pid === d.pid && last.at >= began;
         const holes = cover.missing.filter(([start, , kind]) => kind !== 'unsaved' && !(own && start >= last.at));
-        return { holes, restarted: cover.restarts.some((r) => !r.edge && r.at <= to) || (holes.length || cover.restarts.length ? null : false) };
+        const starts = [began, ...cover.restarts.filter((r) => !r.edge).map((r) => r.at)];
+        return { holes, restarted: starts.some((at) => at > from && at <= to) || (holes.length || cover.restarts.length ? null : false) };
     }
 
     // The checks in keys for the newest opening of the incident, read now. incident and events: as the store gives them.
