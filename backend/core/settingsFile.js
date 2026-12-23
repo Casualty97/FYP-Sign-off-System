@@ -171,13 +171,12 @@ function save(entry, data) {
         fs.mkdirSync(path.dirname(entry.file), { recursive: true });
         writeJsonAtomic(entry.file, data, { flush: true });
     } catch (error) { refuse(entry, error, `${file} could not be saved, because ${reason(error)}.${found.state === 'ok' ? ' The old settings are still there.' : ''}`); }
-    Object.assign(entry, { last: 'ok', told: 'ok', seen: true, guessed: false });
+    Object.assign(entry, { last: 'ok', seen: true, guessed: false });
     return () => {
         try {
             if (found.bytes) writeAtomic(entry.file, found.bytes, { flush: true }); else fs.unlinkSync(entry.file);
         } catch (error) { refuse(entry, error, `${file} could not be put back to the one from before, because ${reason(error)}. The new settings stay saved.`); }
         if (found.state === 'missing') entry.seen = false;
-        read(entry);
     };
 }
 
