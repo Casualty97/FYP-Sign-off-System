@@ -289,6 +289,50 @@ test('a signed in page gets the recent submissions, and a clear error when the d
     }
 });
 
+test('a page never waits for ever on a database that hangs, and gets the submissions again after it', async (t) => {
+    const site = await serve();
+    const get = (path) => fetch(site.base + path, { headers: { 'x-test-user': '1' } }).then((response) => response.status);
+    const asked = async (count) => { while (queries.length < count) await new Promise((resolve) => setImmediate(resolve)); };
+    const waiting = [];
+    try {
+        queries.length = 0;
+        answer = () => new Promise((resolve, reject) => waiting.push(waiting.length % 2 ? resolve : reject));
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        for (const path of ['/traces', '/usual']) {
+            queries.length = 0;
+            const status = get(path);
+            await asked(path === '/traces' ? 2 : 1); // the submissions and the wall screens
+            t.mock.timers.tick(7999);
+            assert.equal(await Promise.race([status, new Promise((resolve) => setImmediate(resolve, 'waits'))]), 'waits', path);
+            t.mock.timers.tick(1);
+            assert.equal(await status, 500, path);
+        }
+        const playback = assert.rejects(twinFeed.between(0, 1), { code: 'ETIMEDOUT' });
+        t.mock.timers.tick(8000);
+        await playback;
+        // 4 queries are out now. From 100 on no new one is sent, so they do not pile up in the pool
+        queries.length = 0;
+        const more = Array.from({ length: 96 }, () => get('/usual'));
+        await asked(96);
+        assert.equal(await get('/usual'), 500);
+        assert.equal(queries.length, 96);
+        t.mock.timers.tick(8000);
+        assert.deepEqual(new Set(await Promise.all(more)), new Set([500]));
+        // the late answers and errors go nowhere, and make room for new reads
+        answer = () => [];
+        waiting.forEach((end) => end([]));
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(await get('/traces'), 200);
+        assert.equal(await get('/usual'), 200);
+        queries.length = 0;
+        assert.equal(await get('/usual'), 200);
+        assert.equal(queries.length, 0, 'the usual times of now are kept for a minute');
+    } finally {
+        answer = () => [];
+        await site.close();
+    }
+});
+
 test('a signed in page gets the live stream, starting with ready', async () => {
     const site = await serve();
     const stop = new AbortController();
