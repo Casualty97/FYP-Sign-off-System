@@ -24,6 +24,11 @@ email_sent = 0 and the server log says why. The email can be sent later with POS
 never stopped, and the preview of the Email page takes no place. Each server counts its own emails in memory, so a
 restart starts at zero. POST /api/feedback/send-email (admins only, no page calls it) does not go through the limit.
 
+The limit slows a flood down but does not keep the account below the daily limit of a mail provider. Gmail stops an
+account for up to 24 hours after 500 emails in a day (2,000 for a Workspace account, Google's help pages in December
+2026), and 300 an hour reach 500 in little more than an hour. Emails to admins then stop too, because they use the same
+account.
+
 Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
