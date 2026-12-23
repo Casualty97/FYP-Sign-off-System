@@ -80,7 +80,7 @@ const asWritten = (text) => text.replaceAll('load(', 'require(');
 // the lines of a server with "app" in them that answer no admin address
 const KNOWN_LINES = [
     'const app = express();', "load('./core/securityHeaders').apply(app);", "load('./core/bodyLimit').apply(app);",
-    "app.use(rateLimit(load('./core/requestLimit').EVERY_REQUEST));", 'app.use(session({', 'app.use(adminSessions.dropEnded);',
+    "app.use(rateLimit(load('./core/requestLimit').EVERY_REQUEST));", 'app.use(session({', 'app.use(db.guardReads());', 'app.use(adminSessions.dropEnded);',
     "app.use(load('./core/pageGates').middleware(paths.FRONTEND));", 'app.use(express.static(paths.FRONTEND));',
     "app.use('/api/admin', rememberRestore);", "app.use('/api/pledgeboard/admin', rememberRestore);",
     "app.use('/api/feedback', submissionTrace.watchSubmissions('main'));",
