@@ -26,8 +26,8 @@
 //
 // 2. CORE CLEANUP FUNCTIONS
 //    function isExpired()                 - Calculate if data has expired based on Singapore timezone (DONE BY PRETI)
-//    function deletePhotoFile()           - Delete photo files from filesystem (DONE BY PRETI)
-//    function cleanupExpiredData()        - Main cleanup function - removes expired emails and photos (DONE BY PRETI)
+//    function deletePhotoFile()           - Delete photo files from filesystem (DONE BY PRETI), the path goes only when the file is gone (Jun Kai)
+//    function cleanupExpiredData()        - Main cleanup function - removes expired emails and photos (DONE BY PRETI), one step after the other (Jun Kai)
 //    function cleanupAuditLogs()          - Cleanup audit logs older than 1 year (DONE BY PRETI)
 //
 // 3. INITIALIZATION & SCHEDULING
@@ -41,9 +41,8 @@
 
 // =================== 1. IMPORTS & DEPENDENCIES =================== 
 const db = require('../../core/db');
-const fs = require('fs');
-const path = require('path');
-const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
+const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
+const { deletePhoto } = require('./photoDelete'); // <Jun Kai/>
 const parametersConfigStore = require('../parameters/store');
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
@@ -102,153 +101,84 @@ function isExpired(createdAt, retentionPeriod, feedbackId) {
 }
 
 // Delete photo files from filesystem
-function deletePhotoFile(photoPath) {
-    if (!photoPath) return;
+// <Jun Kai start>
+const ask = (sql, params) => new Promise((resolve, reject) => {
+    db.all(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
+});
+const change = (sql, params) => new Promise((resolve, reject) => {
+    db.run(sql, params, function (error) { if (error) reject(error); else resolve(this.changes); });
+});
 
-    const fullPath = insideUploads(photoPath); // <Jun Kai/> null when the stored path leaves the uploads folder
+// The two photos of a sign off, each with its own column and its own folder
+const PHOTOS = [{ column: 'photo_path', folder: 'photos' }, { column: 'processed_photo_path', folder: 'processed' }];
 
-    if (fullPath && fs.existsSync(fullPath)) {
-        try {
-            fs.unlinkSync(fullPath);
-            console.debug(`   ✅ Deleted photo: ${path.basename(photoPath)}`);
-        } catch (error) {
-            console.error(`   ❌ Error deleting ${photoPath}:`, error.message);
-        }
-    } else {
-        console.debug(`   ⚠️  Photo not found: ${photoPath}`);
+// The path in the record is only cleared when the file is gone: deleted now, or not there any more. A file that cannot be
+// deleted (another program has it open, for example) keeps its path, so the next run finds it there and tries again.
+async function deletePhotoFile(feedback, { column, folder }, result) {
+    const stored = feedback[column];
+    if (!stored) return;
+    const file = insideUploads(plainName(stored) ? `${folder}/${plainName(stored)}` : stored);
+    const problem = file ? await deletePhoto(file) : 'outside the uploads folder';
+    if (problem) {
+        result.stuck.push({ id: feedback.id, problem });
+        return;
     }
+    // counted here: both servers can clean at the same moment, and only one of them finds the path still there
+    result.photos += await change(`UPDATE feedback SET ${column} = NULL WHERE id = ? AND ${column} = ?`, [feedback.id, stored]);
+}
+
+// Clear encrypted email for user with no longterm feedback
+async function clearEmail(feedback, result) {
+    const [longterm] = await ask(`
+        SELECT COUNT(*) AS count
+        FROM feedback
+        WHERE user_id = ?
+          AND LOWER(data_retention) IN ('longterm', 'indefinite')
+          AND is_active = 1
+    `, [feedback.user_id]);
+    if (longterm.count > 0) return;
+    result.emails += await change('UPDATE users SET email_encrypted = NULL WHERE id = ? AND email_encrypted IS NOT NULL', [feedback.user_id]);
+}
+
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// What this run did, and what it could not do. The lines name no visitor and no file, because a file name holds the name
+function printResult({ photos, emails, stuck, failed }) {
+    const cleared = [photos && count(photos, 'photo'), emails && count(emails, 'email address', 'email addresses')].filter(Boolean);
+    if (cleared.length) console.log(`🧹 Retention cleanup: ${cleared.join(' and ')} of expired sign offs cleared`);
+    if (stuck.length) {
+        const ids = [...new Set(stuck.map((photo) => photo.id))];
+        const reasons = [...new Set(stuck.map((photo) => photo.problem))].join(', ');
+        console.warn(`⚠️ Retention cleanup: ${count(stuck.length, 'photo')} could not be deleted (${reasons}). The path stays in the record and the next run tries again. Feedback id ${ids.slice(0, 10).join(', ')}${ids.length > 10 ? ' and more' : ''}`);
+    }
+    if (failed.length) console.error(`❌ Retention cleanup: ${count(failed.length, 'step')} stopped with an error, the first one: ${failed[0]}. The next run tries again.`);
 }
 
 // Main cleanup function removes expired emails and photos
-function cleanupExpiredData() {
-    console.debug('\n🧹 ============================================');
-    console.debug('   DATA RETENTION CLEANUP STARTED');
-    console.debug('   Time:', new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }));
-    console.debug('============================================');
+async function cleanupExpiredData() {
+    const result = { photos: 0, emails: 0, stuck: [], failed: [] };
+    // a photo or an email that fails never keeps the others from being cleaned
+    const step = async (work) => { try { await work(); } catch (error) { result.failed.push(error.message); } };
 
-    const retentionLabel = getTemporaryRetentionLabel();
-
-    // Query feedback entries with temporary retention. Legacy rows may still use 7days/7day.
-    const query = `
-        SELECT
-            f.id,
-            f.user_id,
-            f.photo_path,
-            f.processed_photo_path,
-            f.data_retention,
-            f.created_at,
-            u.email_encrypted,
-            u.name
-        FROM feedback f
-        JOIN users u ON f.user_id = u.id
-        WHERE LOWER(f.data_retention) IN ('temporary', '7days', '7day')
-          AND f.is_active = 1
-    `;
-
-    db.all(query, [], (err, rows) => {
-        if (err) {
-            console.error('❌ Database error during cleanup:', err);
-            return;
+    await step(async () => {
+        // Query feedback entries with temporary retention. Legacy rows may still use 7days/7day.
+        const rows = await ask(`
+            SELECT f.id, f.user_id, f.photo_path, f.processed_photo_path, f.data_retention, f.created_at, u.email_encrypted
+            FROM feedback f
+            JOIN users u ON f.user_id = u.id
+            WHERE LOWER(f.data_retention) IN ('temporary', '7days', '7day')
+              AND f.is_active = 1
+        `, []);
+        const expired = rows.filter((feedback) => isExpired(feedback.created_at, feedback.data_retention, feedback.id));
+        console.debug(`🧹 Retention cleanup: ${count(rows.length, 'temporary sign off')} (kept ${getTemporaryRetentionLabel()}), ${expired.length} expired`);
+        for (const feedback of expired) {
+            for (const photo of PHOTOS) await step(() => deletePhotoFile(feedback, photo, result));
+            if (feedback.email_encrypted) await step(() => clearEmail(feedback, result));
         }
-
-        if (rows.length === 0) {
-            console.debug(`📋 No feedback entries with temporary retention (${retentionLabel}) found`);
-            console.debug('============================================\n');
-            return;
-        }
-
-        console.debug(`\n📋 Found ${rows.length} feedback entries with temporary retention (${retentionLabel})\n`);
-
-        let expiredCount = 0;
-        let processedCount = 0;
-
-        rows.forEach(feedback => {
-            if (isExpired(feedback.created_at, feedback.data_retention, feedback.id)) {
-                expiredCount++;
-                console.debug(`\n⏰ EXPIRED - Feedback ID: ${feedback.id}, User: ${feedback.name}`);
-                console.debug(`   Created: ${new Date(feedback.created_at).toLocaleDateString()}`);
-
-                // Delete photos from filesystem for this submission
-                if (feedback.photo_path) {
-                    deletePhotoFile(feedback.photo_path);
-                }
-                if (feedback.processed_photo_path) {
-                    deletePhotoFile(feedback.processed_photo_path);
-                }
-
-                // Check if user has any longterm feedback before clearing email
-                const hasLongtermQuery = `
-                    SELECT COUNT(*) AS count
-                    FROM feedback
-                    WHERE user_id = ?
-                      AND LOWER(data_retention) IN ('longterm', 'indefinite')
-                      AND is_active = 1
-                `;
-
-                db.get(hasLongtermQuery, [feedback.user_id], (checkErr, row) => {
-                    if (checkErr) {
-                        console.error(
-                            `   ❌ Error checking longterm feedback for user ${feedback.user_id}:`,
-                            checkErr.message
-                        );
-                    } else if (row && row.count > 0) {
-                        console.debug(
-                            `   ℹ️  Skipping email clear for user ${feedback.user_id} (has longterm feedback)`
-                        );
-                    } else {
-                        // Clear encrypted email for user with no longterm feedback
-                        const updateUserQuery = `
-                            UPDATE users
-                            SET email_encrypted = NULL
-                            WHERE id = ?
-                        `;
-                        db.run(updateUserQuery, [feedback.user_id], (updateErr) => {
-                            if (updateErr) {
-                                console.error(
-                                    `   ❌ Error clearing encrypted email for user ${feedback.user_id}:`,
-                                    updateErr.message
-                                );
-                            } else {
-                                console.debug(`   ✅ Cleared encrypted email for user ${feedback.user_id}`);
-                            }
-                        });
-                    }
-                });
-
-                // Clear photo paths in feedback table for this feedback row
-                const clearPhotosQuery = `
-                    UPDATE feedback
-                    SET photo_path = NULL,
-                        processed_photo_path = NULL
-                    WHERE id = ?
-                `;
-
-                db.run(clearPhotosQuery, [feedback.id], (photoErr) => {
-                    if (photoErr) {
-                        console.error('   ❌ Error clearing photo paths:', photoErr.message);
-                    } else {
-                        console.debug('   ✅ Cleared photo paths in database');
-                    }
-                });
-            }
-
-            processedCount++;
-
-            // Display final summary after processing all entries
-            if (processedCount === rows.length) {
-                console.debug('\n============================================');
-                console.debug('📊 CLEANUP SUMMARY:');
-                console.debug(`   • Total checked: ${rows.length}`);
-                console.debug(`   • Expired & cleaned: ${expiredCount}`);
-                console.debug(`   • Still valid: ${rows.length - expiredCount}`);
-                console.debug('============================================\n');
-                // <Jun Kai start>
-                if (expiredCount) console.log(`🧹 Retention cleanup: ${expiredCount} expired feedback entr${expiredCount === 1 ? 'y' : 'ies'} cleaned (photos deleted, emails cleared)`);
-                // <Jun Kai end>
-            }
-        });
     });
+    printResult(result);
 }
+// <Jun Kai end>
 
 // Cleanup audit logs older than 1 year
 function cleanupAuditLogs() {
