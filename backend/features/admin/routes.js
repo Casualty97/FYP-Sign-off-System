@@ -1117,6 +1117,13 @@ router.post('/keep-alive', auth.requireAuth, (req, res) => {
 
 // ==================== 5. DASHBOARD ROUTES ====================
 
+// <Jun Kai start>
+// A count that could not be read because the database does not answer is an error, not a 0: the Dashboard then keeps the
+// numbers it has, or says that they could not be loaded
+const notRead = (err) => require('../../core/dbErrors').NOT_ANSWERING.includes(err.code);
+const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The database does not answer, so the feedback numbers could not be read' });
+// <Jun Kai end>
+
 // Dashboard data endpoint - FEEDBACK ONLY (matches Feedback Data page filters)
 router.get('/dashboard', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
     console.debug('📊 Fetching dashboard data (feedback only, SGT timezone)...');
@@ -1161,18 +1168,21 @@ router.get('/dashboard', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-
     db.get(feedbackTodayQuery, [], (err, feedbackToday) => {
         if (err) {
             console.error('❌ Error fetching today\'s feedback:', err);
+            if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
             feedbackToday = { count: 0 };
         }
         
         db.get(feedbackThisWeekQuery, [], (err, feedbackThisWeek) => {
             if (err) {
                 console.error('❌ Error fetching this week\'s feedback:', err);
+                if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
                 feedbackThisWeek = { count: 0 };
             }
             
             db.get(feedbackThisMonthQuery, [], (err, feedbackThisMonth) => {
                 if (err) {
                     console.error('❌ Error fetching this month\'s feedback:', err);
+                    if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
                     feedbackThisMonth = { count: 0 };
                 }
                 
@@ -1325,11 +1335,13 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
     const results = {};
     const queryKeys = Object.keys(queries);
     let completed = 0;
+    let unread = false; // <Jun Kai/>
     
     queryKeys.forEach(key => {
         db.get(queries[key], [], (err, result) => {
             if (err) {
                 console.error(`❌ Error fetching ${key}:`, err);
+                if (notRead(err)) unread = true; // <Jun Kai/>
                 results[key] = 0;
             } else {
                 results[key] = result.count || 0;
@@ -1338,6 +1350,7 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
             completed++;
             
             if (completed === queryKeys.length) {
+                if (unread) return sayNotRead(res); // <Jun Kai/>
                 console.debug('✅ Feedback statistics (REAL DATA):', results);
                 res.json({
                     success: true,

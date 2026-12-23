@@ -74,6 +74,9 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - When the connection of the question breaks, for example because MySQL is started again, the next page that reads asks a
   new one, at most once in 3 seconds. The reads of that page wait up to half a second for the answer, so the page works
   at once when MySQL is back. A question that has been open for 10 minutes is replaced in the same way.
+- A count that could not be read is an error, not a 0. This holds for the feedback counts of the Dashboard
+  (`/api/admin/dashboard` and `/api/admin/feedback-stats`) and for the number of open incidents in the sidebar
+  (`/api/admin/aiops/status`). So these pages keep the numbers they had, also when MySQL is stopped.
 - The terminal of the admin server gets one line when this starts and one when it ends.
 - `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
   - POST, PUT and DELETE requests, background jobs, and the page of the visitors on the kiosk server.
