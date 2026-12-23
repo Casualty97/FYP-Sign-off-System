@@ -171,7 +171,7 @@ try {
             $names = @{}
             foreach ($d in $case.Days) { $names["$d"] = (Get-Date).AddDays(-$d).ToString('yyyyMMdd-HHmmss') + '-build1' }
             # names the installer does not give are left alone
-            foreach ($n in @($names.Values) + @('copy for the visit', '20260230-120000-build1', '20200101-build1')) { New-Item -ItemType Directory -Path (Join-Path $folder $n) -Force | Out-Null }
+            foreach ($n in @($names.Values) + @('copy for the visit', '20200101-120000-mine', '20260230-120000-build1', '20200101-build1')) { New-Item -ItemType Directory -Path (Join-Path $folder $n) -Force | Out-Null }
             $gone = @(Get-OldBackups $folder $names['0'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) -join ', '
             $expected = @($case.Gone | ForEach-Object { $names["$_"] } | Sort-Object) -join ', '
             Test-That "backups an update deletes: $($case.Name)" ($gone -eq $expected) "deletes $gone, expected $expected"
@@ -199,7 +199,8 @@ try {
             foreach ($p in @($older, (Join-Path $app 'backend\data'))) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
             foreach ($p in @('backend\.env', 'backend\data\settings.json')) { Set-Content -LiteralPath (Join-Path $app $p) -Value 'made up' }
             $lock = $null
-            if ($held -like 'backend*') { $lock = [IO.File]::Open((Join-Path $app $held), 'Open', 'ReadWrite', 'None') }
+            if ($held -eq 'backend\.env') { [IO.File]::Delete((Join-Path $app $held)) }
+            if ($held -like 'backend\data*') { $lock = [IO.File]::Open((Join-Path $app $held), 'Open', 'ReadWrite', 'None') }
             $stopped = $false
             try { . $step } catch { $stopped = $true } finally { if ($lock) { $lock.Dispose() } }
             $stays = Test-Path -LiteralPath $older
