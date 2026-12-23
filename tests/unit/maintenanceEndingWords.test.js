@@ -45,48 +45,55 @@ const OFF = 'The alarm was last on at 9:10 am. At 9:20 am it was off, so the inc
 const CAUSE = ' The app cannot say what ended the fault.';
 const LOST = 'The incident closed at 9:20 am. Why it closed is not recorded.';
 const UNKNOWN = ', but no clear result is recorded, so it is not known whether it helped. ';
+const CHECKED = 'the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.';
 
-for (const [name, events, more, title, sentence, inFile = [], short = ['Closed', '0 fixes passed their checks', '']] of [
+for (const [name, events, more, title, sentence, inFile = [], short = ['Closed', '0 fixes passed their checks', '', 'itself', 'done']] of [
     ['of an older version, without attempt ids and without a check after the fix', [AUTO, STARTED, QUIET], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am${UNKNOWN}${OFF}${CAUSE}`,
-        ['No approval needed: the fix ran by itself Fix ran: Start the kiosk server, ran by itself (no clear result is recorded)'], ['Closed', '0 fixes passed their checks', 'green']],
+        ['No approval needed: the fix ran by itself Fix ran: Start the kiosk server, ran by itself (no clear result is recorded)'], ['Closed', '0 fixes passed their checks', 'green', 'itself', 'done']],
     ['whose details cannot be read', [[1, 'fix', {}], [2, 'fix-done', {}], [3, 'fix-verified', {}], [20, 'resolved', {}]], {}, 'Closed after 20 min', `A fix ran at 9:01 am${UNKNOWN}${LOST}`,
-        ['Who started the fix is not recorded Fix ran: The fix (no clear result is recorded)', '9:01 am A fix ran 9:02 am The fix answered, but its result cannot be read 9:03 am The checks after the fix ran, but their result cannot be read 9:20 am The incident closed 4 How it ended'], ['Closed', '0 fixes passed their checks', 'green']],
-    ['with only its row left', [], {}, 'Closed after 20 min', LOST, ['No fix was approved No fix ran', 'Nothing is written down for this incident.']],
+        ['Who started the fix is not recorded Fix ran: The fix (no clear result is recorded)', '9:01 am A fix ran 9:02 am The fix answered, but its result cannot be read 9:03 am The checks after the fix ran, but their result cannot be read 9:20 am The incident closed 4 How it ended'], ['Closed', '0 fixes passed their checks', 'green', 'person', '']],
+    ['with only its row left, and a clock that was set back', [], { closed: -5 }, 'Closed', LOST.replace('9:20', '8:55'), ['No fix was approved No fix ran', 'Nothing is written down for this incident.'], ['Closed', '0 fixes passed their checks', '', 'person', '']],
     ['whose closing was never written down, after a fix that passed', [AUTO, STARTED, PASSED], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${LOST}`,
-        ['(its checks passed, level 3 of 5)'], ['Closed', '0 fixes passed their checks', 'green']],
+        ['(its checks passed, level 3 of 5)'], ['Closed', '0 fixes passed their checks', 'green', 'person', 'done']],
+    ['because the database answered again', [[20, 'resolved', { auto: true, reason: 'database-back' }]], {}, 'Working again after 20 min', 'The database answered again, so the incident closed by itself. No fix was run.', ['9:20 am The database answered again, so the incident closed']],
     ['that was only a test', [[1, 'fix', { ...JANE[2], test: true }], [1, 'fix-done', { ...STARTED[2], test: true }], [10, 'resolved', { auto: true }]], { ...TEST, closed: 10 }, 'Closed by itself after 10 min', 'A test incident closes by itself after 10 minutes.',
         ['Approved by jane Test: nothing was started', 'The test incident closed by itself']],
     ['that came back after a fix that passed, and then closed with no fix', [AUTO, STARTED, PASSED, QUIET, [60, 'reopened', {}], [80, 'resolved', { auto: true }]], { closed: 80, now: 90, last_seen_at: at(70) }, 'Closed by itself after 20 min',
         `The alarm was last on at 10:10 am. At 10:20 am it was off, so the incident closed by itself. No fix was run from this incident since it came back.${CAUSE}`,
-        ['No fix was approved since it came back A fix ran before it came back, and none since'], ['Closed', '0 fixes passed their checks', 'green']],
+        ['No fix was approved since it came back A fix ran before it came back, and none since'], ['Closed', '0 fixes passed their checks', 'green', 'itself', 'done']],
     ['that came back, and the checks after its second fix failed', [AUTO, STARTED, PASSED, QUIET, [60, 'reopened', {}], [61, 'fix', JANE[2]], [62, 'fix-done', STARTED[2]], [63, 'fix-verified', FAILED[2]], [80, 'resolved', { auto: true }]], { closed: 80, now: 90, last_seen_at: at(70) }, 'Closed after 20 min',
         `jane approved the fix at 10:01 am, but the checks right after it failed. The alarm was last on at 10:10 am. At 10:20 am it was off, so the incident closed by itself.${CAUSE}`,
-        ['Approved by jane Fix ran: Start the kiosk server, approved by jane (its checks failed)'], ['Closed', '0 fixes passed their checks', 'red']],
+        ['Approved by jane Fix ran: Start the kiosk server, approved by jane (its checks failed)'], ['Closed', '0 fixes passed their checks', 'red', 'person', '']],
     ['whose alarm has no usable time', [QUIET], { last_seen_at: at(25) }, 'Closed by itself after 20 min', `The alarm was off, so the incident closed by itself. No fix was run from this incident.${CAUSE}`],
     ['of a fix that passed, marked as a false alarm later', [AUTO, STARTED, PASSED, QUIET], { verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(25) }, 'False alarm',
-        `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${OFF} omar marked it as a false alarm at 9:25 am.`, [], ['False alarm', '0 fixes passed their checks', 'green']],
+        `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${OFF} omar marked it as a false alarm at 9:25 am.`, [], ['False alarm', '0 fixes passed their checks', 'green', 'person', '']],
     ['of a fix that passed more than a week ago', [AUTO, STARTED, PASSED, QUIET], { now: 8 * 1440 }, 'Closed after a fix, lasted 20 min',
-        'The kiosk ran the fix by itself on 23 Dec, 9:01 am, and the checks right after it found the kiosk server working. The alarm was last on 23 Dec, 9:10 am. On 23 Dec, 9:20 am it was off, so the incident closed by itself.', [], ['Fix ran, checks passed', '0 fixes passed their checks', 'green']]
+        'The kiosk ran the fix by itself on 23 Dec, 9:01 am, and the checks right after it found the kiosk server working. The alarm was last on 23 Dec, 9:10 am. On 23 Dec, 9:20 am it was off, so the incident closed by itself.', [], ['Fix ran, checks passed', '0 fixes passed their checks', 'green', 'itself', 'done']]
 ]) {
     test(`a closed incident ${name}`, async () => {
         const said = await shown(events, more);
         assert.deepEqual([said.title, said.sentence], [title, sentence]);
-        assert.deepEqual([said.tag, said.week, said.dot], short);
+        assert.deepEqual([said.tag, said.week, said.dot, said.kind, said.box], short);
         for (const words of inFile) assert.ok(said.file.includes(words), said.file);
-        // the proof of a fix is only told next to the ending it belongs to
-        assert.equal(said.file.includes('Proof from the checks after the fix'), sentence.includes('found the kiosk server working'));
+        // the proof of a fix is only told next to the ending it belongs to, and the badge only for a fix that ran
+        const proved = sentence.includes('found the kiosk server working');
+        assert.equal(said.file.includes('Proof from the checks after the fix'), proved);
+        const badge = [['The kiosk ran the fix by itself', 'Fix ran by itself '], ['jane approved the fix', 'Approved by jane '], ['A fix ran', 'Fix ran ']].find(([start]) => sentence.startsWith(start)) || ['', ''];
+        assert.equal(said.fix, title === 'False alarm' ? 'Marked as a false alarm by omar at 9:25 am.' : `${badge[1]}${title}. ${sentence}${proved ? ' Checked after the fix: ' + CHECKED : ''}`);
     });
 }
 
-const CHECKED = 'the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.';
 const NEEDS = ' This one needs a person.';
 const WAITS = ['Start the kiosk server waits for a System Admin to approve it.', ''];
 for (const [name, events, more, fix, band, inFile, dot] of [
     ['is being started', [AUTO], { now: 2 }, 'Fix ran by itself Start the kiosk server is running. This takes about 30 seconds.', ['Start the kiosk server is running by itself, about 30 seconds.', 'Fixing by itself'], 'Start the kiosk server is running', ''],
+    ['is still being checked', [JANE, STARTED], { now: 3, checking: true }, 'Approved by jane Start the kiosk server started. Checking that the kiosk server answers', [/^Start the kiosk server started\. Checking that/, 'Fixing'], 'Fix ran: Start the kiosk server, approved by jane 1 What changed', 'green'],
     ['never answered', [AUTO], {}, 'Fix ran by itself Fix ran, but no clear result is recorded. Start the kiosk server ran at 9:01 am. No answer was recorded: the server may have restarted during the start.', [`Start the kiosk server: no clear result is recorded.${NEEDS}`, ''], '(no clear result is recorded)', 'green'],
     ['failed to start', [JANE, [2, 'fix-done', { ok: false, message: 'Failed to start server' }]], {}, 'Approved by jane The start is recorded as failed. Start the kiosk server ran at 9:02 am. Failed to start server.', [`Start the kiosk server: the start is recorded as failed.${NEEDS}`, ''],
         'Fix recorded as failed: Start the kiosk server, approved by jane', 'red'],
     ['started, but its checks failed', [JANE, STARTED, FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.', [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], '(its checks failed)', 'red'],
+    ['has an answer that reads as failed, and checks that failed too', [JANE, [2, 'fix-done', { ok: false }], FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.',
+        [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], '(its checks failed)', 'red'],
     ['started, but its wall page does not load', [JANE, STARTED, [3, 'fix-verified', { ...FAILED[2], service: true }]], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server answers, but the wall page or its data does not load from it.',
         [`Start the kiosk server started. The kiosk server answers, but the wall page or its data does not load from it.${NEEDS}`, ''], '(its checks failed)', 'red'],
     ['passed its checks', [JANE, STARTED, PASSED], {}, `Approved by jane Fix worked. Start the kiosk server ran at 9:02 am. Checked after it: ${CHECKED} The incident closes once the next health checks see it too, usually within 15 minutes.`, [`Start the kiosk server worked: ${CHECKED}`, 'Checks passed'], '(its checks passed, level 3 of 5)', 'green'],
@@ -105,6 +112,9 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         routes.engine.fixer = { isRunning: () => false, isVerifying: () => !!more.checking };
         const said = await shown(events, { now: 5, closed: null, ...more });
         assert.equal(said.fix.slice(0, fix.length), fix);
+        assert.equal(said.stale, said.fix);
+        assert.ok(said.fix.startsWith(said.early.replace(/ (Try again|Approve and start)$/, '')), said.early);
+        assert.equal(said.box, /failed|no clear result/.test(fix) ? 'bad' : /is running|Checking that|is ready/.test(fix) ? '' : 'done');
         assert.equal(said.band[1], band[1]);
         if (band[0] instanceof RegExp) assert.match(said.band[0], band[0]);
         else assert.equal(said.band[0], band[0]);
@@ -114,6 +124,21 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.doesNotMatch(Object.values(said).join(' '), /did not help|did not work|did not bring|still does not answer/);
     });
 }
+
+test('a fix that used up its runs by itself: the incident is still open, and what ran is not called useless', async () => {
+    const settings = require('../../backend/features/aiops/settings'), { read } = settings, before = process.env.KIOSK_AUTOMATION;
+    settings.read = () => ({ ...read(), fixes: { 'start-kiosk': 'auto' } });
+    process.env.KIOSK_AUTOMATION = 'on';
+    try {
+        const again = [AUTO, STARTED, PASSED].map(([minute, ...event]) => [minute + 15, ...event]);
+        const { fix } = await shown([AUTO, STARTED, PASSED, ...again], { now: 40, closed: null });
+        assert.match(fix, /^Start the kiosk server is ready\. It ran by itself 2 times and the incident is still open, so it waits for a System Admin now\. Approve and start/);
+    } finally {
+        settings.read = read;
+        if (before === undefined) delete process.env.KIOSK_AUTOMATION;
+        else process.env.KIOSK_AUTOMATION = before;
+    }
+});
 
 test('the list with every incident is not headed "by itself", because it also has the ones a person closed', async () => {
     const jane = await shown([[20, 'resolved', { by: 'jane' }]], { resolved_by: 'jane' });

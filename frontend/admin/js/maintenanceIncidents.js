@@ -203,19 +203,16 @@ function miFix(inc, data) {
         };
     }
     if (inc.fix) {
-        const ran = inc.fix.state === 'started' || inc.fix.state === 'failed' ? run : null;
         return {
-            label: inc.fix.label, state: went(inc.fix.state), found, by: ran ? ran.by : null, automatic: !!(ran && ran.automatic), at: inc.fix.at,
-            message: '', test: !!inc.test, dryRun: !!(inc.fix.dryRun || (run && run.dryRun)), last: null, check: ran ? inc.fix.check || ran.check || null : null,
+            label: inc.fix.label, state: went(inc.fix.state), found, by: run ? run.by : null, automatic: !!(run && run.automatic), at: inc.fix.at,
+            message: '', test: !!inc.test, dryRun: !!(inc.fix.dryRun || (run && run.dryRun)), last: null, check: inc.fix.check || (run && run.check) || null,
             mode: inc.fix.mode || 'ask', delay: inc.fix.delayMinutes || 5, automation: inc.fix.automation || 'off', minutes: 15
         };
     }
     if (!run) return null;
-    const events = data && Array.isArray(data.events) ? data.events : [];
-    const done = events.filter((e) => e && e.type === 'fix-done').pop();
     return {
-        label: run.label || 'The fix', state: run.ok === null && !run.check ? 'unknown' : found === 'start' ? 'failed' : 'started', found, by: run.by, automatic: !!run.automatic, at: run.at,
-        message: done && done.detail && done.detail.message ? done.detail.message : '', test: !!run.test, dryRun: !!run.dryRun,
+        label: run.label || 'The fix', state: 'started', found, by: run.by, automatic: !!run.automatic, at: run.at,
+        message: '', test: !!run.test, dryRun: !!run.dryRun,
         last: null, check: run.check || null, mode: 'ask', delay: 5, automation: 'off', minutes: 15
     };
 }
@@ -238,9 +235,9 @@ function miRunWords(inc) {
 // The app closed it because the alarm was off. It knows when the alarm was last on, and not that it stayed quiet after
 // that: nothing looks in closed hours or while the PC is off
 function miQuietWords(inc) {
-    const seen = miMs(inc.last_seen_at), at = miAt(inc.resolved_at);
+    const seen = miMs(inc.last_seen_at), at = miAt(inc.resolved_at), last = miAt(inc.last_seen_at);
     // "last on at 9:14 am", and for another day "last on Wed 9:14 am"
-    return seen !== null && seen <= miMs(inc.resolved_at) ? 'The alarm was last on ' + miAt(inc.last_seen_at).replace('on ', '') + '. ' + miUpper(at) + ' it was off, so the incident closed by itself.'
+    return seen !== null && seen <= miMs(inc.resolved_at) ? 'The alarm was last on ' + (last.startsWith('on ') ? last.slice(3) : last) + '. ' + miUpper(at) + ' it was off, so the incident closed by itself.'
         : 'The alarm was off, so the incident closed by itself.';
 }
 
@@ -305,7 +302,7 @@ function miFixResult(inc, data) {
     if (fix.found === 'nothing') return 'Nothing was started, because the kiosk server was already running';
     const check = fix.check ? fix.check.state : '';
     const checked = check === 'verified' ? ' (its checks passed, level ' + maintenanceVerdict.fixLevel(fix.check) + ' of 5)'
-        : check === 'checking' ? '' : fix.found === 'passed' ? ' (its checks passed)' : fix.found === 'checks' ? ' (its checks failed)' : fix.found === 'unknown' ? ' (no clear result is recorded)' : '';
+        : check === 'checking' ? '' : fix.found === 'checks' ? ' (its checks failed)' : fix.found === 'unknown' ? ' (no clear result is recorded)' : '';
     return (fix.found === 'start' ? 'Fix recorded as failed: ' : 'Fix ran: ') + fix.label + (fix.automatic ? ', ran by itself' : fix.by ? ', approved by ' + fix.by : '') + checked;
 }
 
@@ -518,7 +515,7 @@ function miSelfLimits(inc, fix, say) {
     const lim = fix.limits;
     if (!lim) return say;
     if (inc.status === 'acknowledged') return 'It does not run by itself now, because the incident was acknowledged.';
-    if (lim.left === 0) return 'It ran by itself ' + lim.used + ' times and did not fix it, so it waits for a System Admin now.';
+    if (lim.left === 0) return 'It ran by itself ' + lim.used + ' times and the incident is still open, so it waits for a System Admin now.';
     const tries = ' At most ' + lim.max + ' runs by itself on this incident: ' + lim.left + ' left.';
     const next = miMs(lim.notBefore);
     if (next === null || next <= Date.now()) return say + tries;
