@@ -52,7 +52,7 @@ const MAX = 300;
 // two hours later every place is free again, so no test sees the emails of the one before it
 test.beforeEach(() => { clock += 2 * HOUR; mails = []; said = []; mailServer = goesOut; });
 
-const visitor = (n) => email.sendThankYouEmail(`Visitor ${n}`, `visitor${n}@example.invalid`, null, 'I pledge to bring my own bottle.', {});
+const visitor = (n) => email.sendThankYouEmail(`Visitor ${n}`, `visitor${n}@example.invalid`, null, 'I pledge to bring my own bottle.');
 async function fill(count = MAX) {
     for (let n = 1; n <= count; n++) assert.equal((await visitor(n)).success, true, `email ${n} goes out`);
 }
@@ -72,6 +72,7 @@ test('a place comes free 60 minutes after its email was started, one by one', as
     for (let n = 1; n <= MAX; n++) { await visitor(n); clock += SECOND; }
     clock = first + HOUR - 1;
     assert.equal((await visitor(301)).success, false, 'just before the 60 minutes are over');
+    assert.match(limitLines()[0][1], /can go out in about 1 minute\./);
     clock = first + HOUR;
     assert.equal((await visitor(302)).success, true, 'the place of the first email is free');
     assert.equal((await visitor(303)).success, false, 'the place of the second email is not free yet');
