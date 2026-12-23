@@ -176,7 +176,7 @@ test('the kiosk settings are never read half written while another process saves
     // next to reads without a break Windows can refuse a swap for longer than a save waits; that save says it failed and
     // the one before it stays (12 of 200 in the worst of 120 runs)
     assert.equal(parameters.readParametersConfig().feedbackMessages.thankYouTitle, `v${last}`);
-    assert.ok(failed <= 40, `${failed} of 200 saves failed because the file was being read`);
+    assert.ok(failed <= 20, `${failed} of 200 saves failed because the file was being read`);
 });
 
 const PARAMS = STORES[0];
@@ -515,7 +515,7 @@ test('a mail account the mail service refuses is taken back, and one that could 
     asked.length = 0;
     assert.match((await put()).body.error, /^Not saved/);
     assert.ok(!fs.existsSync(at(MAIL.name)), 'there was no account before, so there is none now');
-    assert.equal(await problem(), null);
+    assert.deepEqual([await problem(), email.getEmailConfig().provider], [null, 'gmail']);
     await quiet(() => MAIL.save('kiosk@example.com'));
     assert.match((await put()).body.error, /^Not saved/);
     assert.equal(MAIL.read(), 'kiosk@example.com');
