@@ -67,9 +67,9 @@ const RANK = { under: 0, slow: 1, failed: 2 };
 // clock: 'ok', 'changed' or 'unknown'. When it is not 'ok' the result stays, because the answers are timed on the steady
 // clock, but nothing may be said that puts times of day in order.
 function compare(before, after, clockJumpMs) {
-    const usable = (r) => Boolean(r) && (r.failed === true || number(r.ms) !== null);
+    const usable = (r) => Boolean(r) && (r.failed === true || (r.failed === false && number(r.ms) !== null));
     const both = usable(before) && usable(after);
-    const same = both && number(before.pid) !== null && before.pid === after.pid && number(before.started) !== null && before.started === after.started;
+    const same = Boolean(before && after) && number(before.pid) !== null && before.pid === after.pid && number(before.started) !== null && before.started === after.started;
     const steady = same && number(before.steady) !== null && number(after.steady) !== null;
     const bands = both ? [bandOf(before, after.line), bandOf(after)] : [null, null];
     let reason = null;
@@ -286,30 +286,32 @@ const CHECKS = ['archive', 'exports', 'servers', 'pc', 'backup', 'disk', 'restar
 const RECORDS = CHECKS.slice(0, 4);
 const DID = ['start', 'retry', 'answer', 'recheck'];
 const OUTCOMES = ['lead', 'clear', 'unknown', 'done', 'not-done'];
-const RETRY = ['unreadable', 'too-early'];
 const runsOf = (check) => (check && Array.isArray(check.runs) ? check.runs.filter(Boolean) : []);
 const stillRuns = (check) => runsOf(check).some((run) => run.ended === 'running');
+// a run whose start and end are both sure. One with a damaged time is not
+const sureRun = (run) => run.ended === 'known' && number(run.start) !== null && run.end >= run.start;
 
 // Whether a check may be asked: not asked yet, not readable or too early the last time, or an archive that was still
 // running then. Every other outcome is final for its opening.
-const mayAsk = (check) => !check || RETRY.includes(check.reason) || stillRuns(check);
+const mayAsk = (check) => !check || ['unreadable', 'too-early'].includes(check.reason) || stillRuns(check);
 
 // The saved steps of one opening put together. events: all events of the incident, as the store gives them. A step is an
 // event of the type 'guide' with the detail { v, opening, did, asked, checks, reading, result, archive, waits }: asked is
 // from timeAsked(), checks holds the outcomes of that press, and the others are from readingOf(), compare(),
 // archiveThen() and waitsSince(), null when there is none.
-// Gives { steps, checks, readings, asked, others, unread }: checks by key, others counts the steps of other openings by
-// their start, and unread counts the steps of this one that newer rules saved or that are damaged. null when the events
-// could not be read, because then nothing shows which checks were already answered.
+// Gives { steps, checks, readings, newest, asked, others, unread }: checks by key, others counts the steps of other
+// openings by their start, and unread the steps of this one that newer rules saved or that are damaged. newest is the
+// last reading, null when a later step could not be read or should have one and has none. null when the events could not
+// be read, because then nothing shows which checks were already answered.
 function stateOf(events, opening) {
     if (!Array.isArray(events)) return null;
-    const state = { steps: [], checks: {}, readings: [], asked: null, others: {}, unread: 0 };
+    const state = { steps: [], checks: {}, readings: [], newest: null, asked: null, others: {}, unread: 0 };
     for (const event of events.filter((e) => e && e.type === 'guide').sort((a, b) => Number(a.id) - Number(b.id))) {
         const d = event.detail || {};
         const own = timeOf(d.opening);
         const whole = d.v === RULES_VERSION && DID.includes(d.did) && Array.isArray(d.checks) && d.checks.every((c) => c && CHECKS.includes(c.key) && OUTCOMES.includes(c.outcome));
         if (own !== null && own !== timeOf(opening)) state.others[own] = (state.others[own] || 0) + 1;
-        else if (own === null || !whole) state.unread += 1;
+        else if (own === null || !whole) Object.assign(state, { unread: state.unread + 1, newest: null });
         else {
             for (const check of d.checks) {
                 const had = state.checks[check.key];
@@ -318,6 +320,7 @@ function stateOf(events, opening) {
                 if (mayAsk(had) && !undoes) state.checks[check.key] = check;
             }
             if (d.reading) state.readings.push(d.reading);
+            if (d.reading || ['start', 'recheck'].includes(d.did)) state.newest = d.reading || null;
             if (d.asked && (!state.asked || state.asked.lastNormal === null)) state.asked = d.asked;
             state.steps.push({ at: timeOf(event.at), did: d.did, checks: d.checks, reading: d.reading || null, result: d.result || null, archive: d.archive || null, waits: d.waits || null });
         }
@@ -349,9 +352,8 @@ function noRestart({ archive, servers }, newest, busy) {
 //   recheck:  whether the database may be checked again
 function nextStep(state, { closed, busy }) {
     if (!state) return null;
-    const { checks, readings, steps } = state;
+    const { checks, newest, steps } = state;
     if (!steps.length) return { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false };
-    const newest = readings[readings.length - 1];
     const band = bandOf(newest);
     const open = closed === false;
     const over = band === 'under' ? 'under-line' : !open ? 'closed' : null;
@@ -368,9 +370,9 @@ function nextStep(state, { closed, busy }) {
     };
 }
 
-// What may be said about an archive that was a lead, once it has ended. runs and unread: the health rounds, as for
-// timeAsked(). readings: every reading of this opening, the newest last. Both count as checks of the database, held
-// against the newest alarm line.
+// What may be said about an archive that was a lead, once it has ended. runs: the health rounds, as for timeAsked().
+// readings: every reading of this opening, the newest last. Both count as checks of the database, held against the
+// newest alarm line. unread: a round, or a saved step of this opening, could not be read.
 // Gives { code, at }, at being the time of the check that shows it, or null when there is nothing to say: no archive as
 // a lead, one still running, or a newest reading that failed or was taken before the end.
 //   'still-slow':      a check after the end was slow, so the archive alone does not explain it
@@ -385,7 +387,8 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
     // one that started once the slow answers were over says nothing about them
     const found = archive && archive.outcome === 'lead' ? runsOf(archive).filter((run) => run.order !== 'after-end') : [];
     if (!found.length || stillRuns(archive) || (band !== 'under' && band !== 'slow')) return null;
-    if (found.some((run) => run.ended !== 'known')) return { code: 'end-not-known', at: null };
+    // a run that was not saved, because there were more than MAX_ROWS, may have ended later
+    if (runsOf(archive).length !== archive.count || !found.every(sureRun)) return { code: 'end-not-known', at: null };
     if (readings.slice(1).some((reading, i) => compare(readings[i], reading, clockJumpMs).clock !== 'ok')) return { code: 'order-not-known', at: null };
     const { start, end } = found.reduce((last, run) => (run.end > last.end ? run : last));
     if (newest.at <= end + ROUND_MS) return null;
@@ -393,7 +396,7 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
     const usable = (c) => c.ms !== null && !c.wake;
     const slow = (c) => usable(c) && c.ms >= newest.line;
     const rounds = answersOf(runs, everySeconds);
-    const checks = [...(rounds || []), ...readings.map((r) => ({ at: r.at, ms: r.ms, wake: r.rounds !== 'ok' }))]
+    const checks = [...(rounds || []), ...readings.map((r) => ({ at: r.at, ms: r.failed === false ? number(r.ms) : null, wake: r.rounds !== 'ok' }))]
         .sort((a, b) => a.at - b.at);
     const after = checks.filter((c) => c.at > end + ROUND_MS);
     const late = after.filter(slow).pop();
@@ -490,7 +493,7 @@ function summaryOf({ incident, events, busy }) {
         worst: number(evidence.value), usual: number(evidence.baseline), slowInRow: number(evidence.runs), asked: state.asked,
         confirmed: {
             seen: (servers && servers.seen) || [],
-            archives: runsOf(archive).filter((run) => run.ended === 'known').map((run) => ({ start: run.start, end: run.end }))
+            archives: runsOf(archive).filter(sureRun).map((run) => ({ start: run.start, end: run.end }))
         },
         leads: checks.filter((c) => c.outcome === 'lead'), clear: checks.filter((c) => c.outcome === 'clear'),
         notKnown: checks.filter((c) => !['lead', 'clear'].includes(c.outcome)), blindSpots: BLIND_SPOTS, leftOut,
@@ -506,12 +509,11 @@ const CODES = {
     kind: ['export-started', 'download-asked', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
     backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
     band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],
-    result: ['better', 'same', 'worse', 'unknown'],
     pair: ['no-reading', 'restarted', 'out-of-order', 'no-line', 'woke-up', 'rounds-stopped', 'before-not-sure'],
     next: ['start', 'database-panel', 'wait-archive', 'recheck', 'backup', 'disk', 'restart'],
     leftOut: ['under-line', 'closed', 'archive-running', 'archive-not-known', 'servers-not-checked', 'admin-blocked', 'not-seen-slow'],
     archive: ['still-slow', 'against', 'fits', 'not-known', 'end-not-known', 'order-not-known'],
-    waits: ['none-since', 'still', 'not-yet', 'not-known'],
+    result: ['better', 'same', 'worse', 'unknown'], waits: ['none-since', 'still', 'not-yet', 'not-known'],
     closing: ['open', 'quiet', 'detector-off', 'person', 'not-known'], blindSpots: BLIND_SPOTS
 };
 

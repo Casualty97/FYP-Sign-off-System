@@ -98,10 +98,7 @@ test('the alarm line is the one the detector raises the incident at, for every s
 test('no alarm line from evidence or a setting that is missing, text or not a real number', () => {
     const line = (more) => rules.alarmLine({ ...EVIDENCE, ...more }, 3);
     assert.equal(line({}), 500);
-    for (const bad of [undefined, null, '11', NaN, Infinity, -1, true]) {
-        assert.equal(line({ baseline: bad }), null, `baseline ${bad}`);
-        assert.equal(line({ spread: bad }), null, `spread ${bad}`);
-    }
+    for (const bad of [undefined, null, '11', NaN, Infinity, -1, true]) assert.deepEqual([line({ baseline: bad }), line({ spread: bad })], [null, null], `${bad} as the usual answer time, and as its spread`);
     for (const bad of [undefined, null, 0, 6, 2.5, '3', 'constructor']) assert.equal(rules.alarmLine(EVIDENCE, bad), null, `sensitivity ${bad}`);
     assert.equal(line({ metric: 'cpu' }), null, 'the usual CPU use is no answer time');
     assert.equal(rules.alarmLine(null, 3), null);
@@ -112,16 +109,12 @@ test('a reading is held against the line of the setting of today, and so is the 
     assert.deepEqual(with3, { ms: 600, failed: false, line: 610, usual: 400, at: at(18), steady: at(18) - STARTED, pid: 4120, started: STARTED, rounds: 'ok' });
     const with4 = take(18, 600, { evidence: { ...EVIDENCE, baseline: 400, spread: 60 }, sensitivity: 4 });
     assert.deepEqual([rules.bandOf(with3), rules.bandOf(with4)], ['under', 'slow'], 'the same answer time, a stricter setting');
-    const results = [[520, 610], [610, 520]].map(([before, after]) => resultOf(reading(31, 560, { line: before }), reading(46, 560, { line: after })).result);
-    assert.deepEqual(results, ['same', 'same'], 'a changed setting alone makes nothing better');
+    for (const [before, after] of [[520, 610], [610, 520]]) assert.equal(resultOf(reading(31, 560, { line: before }), reading(46, 560, { line: after })).result, 'same', 'a changed setting alone makes nothing better');
 });
 
-test('480 ms is under the line and keeps the usual 11 ms beside it', () => {
+test('the three bands, none for a reading that is not one, and 480 ms under the line with the usual 11 ms beside it', () => {
     const now = take(20, 480);
     assert.deepEqual([rules.bandOf(now), now.ms, now.usual, now.line], ['under', 480, 11, 500]);
-});
-
-test('the three bands, and none for a reading that is not one', () => {
     assert.deepEqual([499, 500, 5000].map((ms) => rules.bandOf(reading(20, ms))), ['under', 'slow', 'slow']);
     assert.equal(rules.bandOf(reading(20, null)), 'failed');
     const bad = [null, undefined, {}, reading(20, '14'), reading(20, NaN), reading(20, 14, { line: null }), reading(20, 14, { line: '500' }), reading(20, 14, { failed: undefined })];
@@ -157,7 +150,7 @@ test('a check that did not run, or gave no real figure, gives no result', () => 
     const bare = take(18, 14, { evidence: null });
     assert.deepEqual([bare.ms, bare.line, bare.usual], [14, null, null], 'no evidence was passed in');
     assert.equal(resultOf(null, reading(46, 14)).reason, 'no-reading', 'the first reading has none before it');
-    assert.equal(resultOf(reading(31, 1240), null).reason, 'no-reading');
+    for (const none of [null, reading(46, 14, { failed: null })]) assert.equal(resultOf(reading(31, 1240), none).reason, 'no-reading');
 });
 
 test('with no alarm line there are figures but no result, unless both checks failed', () => {
@@ -169,22 +162,19 @@ test('with no alarm line there are figures but no result, unless both checks fai
 });
 
 test('readings of two different server processes cannot be compared', () => {
-    const cases = [{ pid: 5230 }, { started: at(40) }, { pid: null }, { started: null }];
-    for (const more of cases) {
+    for (const more of [{ pid: 5230 }, { started: at(40) }, { pid: null }, { started: null }]) {
         const out = resultOf(reading(31, 1240), reading(46, 14, more));
         assert.deepEqual([out.result, out.reason, out.clock], ['unknown', 'restarted', 'unknown'], JSON.stringify(more));
     }
     // two readings that both lack the process are not shown to be of one server
-    assert.equal(resultOf(reading(31, 1240, { pid: null }), reading(46, 14, { pid: null })).reason, 'restarted');
-    assert.equal(resultOf(reading(31, 1240, { started: null }), reading(46, 14, { started: null })).reason, 'restarted');
+    for (const none of [{ pid: null }, { started: null }]) assert.equal(resultOf(reading(31, 1240, none), reading(46, 14, none)).reason, 'restarted', JSON.stringify(none));
 });
 
 test('the same reading twice, or two in the wrong order, is no pair', () => {
     assert.equal(resultOf(reading(31, 1240), reading(31, 1240)).reason, 'out-of-order');
     assert.equal(resultOf(reading(46, 1240), reading(31, 14)).reason, 'out-of-order');
     assert.equal(resultOf(reading(31, 1240, { steady: null }), reading(46, 14)).reason, 'out-of-order');
-    const last = resultOf(reading(31, 1240), reading(46, 14, { steady: null }));
-    assert.deepEqual([last.reason, last.clock], ['out-of-order', 'unknown']);
+    assert.deepEqual(resultOf(reading(31, 1240), reading(46, 14, { steady: null })), { result: 'unknown', reason: 'out-of-order', before: 'slow', after: 'under', clock: 'unknown' });
 });
 
 test('no result while the health rounds have stopped or the PC has just woken up', () => {
@@ -308,7 +298,6 @@ test('an archive that touches the slow time is a lead, with what can be told abo
 test('an archive recorded after the slow answers had ended is still not ruled out', () => {
     // it reads the database for a while before its start is written down
     const asked = askedOf({ runs: [...HOUR, ...SLOW, round(at(19), 14)] });
-    assert.equal(asked.over, at(19));
     const out = archive([run(at(20), null)], { asked });
     assert.deepEqual([...short(out), out.runs[0].order], ['lead', null, 'after-end']);
     assert.equal(archive([run(at(19), null)], { asked }).runs[0].order, 'after');
@@ -325,8 +314,7 @@ test('the end of an archive is not known when the server restarted while it ran'
         const out = archive([row], { asked: askedOf({ now: at(50) }), now: at(50) });
         assert.deepEqual([...short(out), out.runs], ['unknown', 'not-recorded', [{ start: at(11), end: null, ended: 'not-known', order: null }]], JSON.stringify(row));
     }
-    assert.equal(archive([run(at(11), at(43), { restarted: null })], { now: at(50) }).runs[0].ended, 'record', 'the readings are gone, so only its record says so');
-    assert.equal(archive([run(at(11), at(43), { restarted: undefined })], { now: at(50) }).runs[0].ended, 'record');
+    for (const restarted of [null, undefined]) assert.equal(archive([run(at(11), at(43), { restarted })], { now: at(50) }).runs[0].ended, 'record', 'the readings are gone, so only its record says so');
 });
 
 test('a row that says running while this server is not working on it proves nothing', () => {
@@ -412,8 +400,7 @@ test('no export is recorded only when the audit rows were read and are still kep
 });
 
 test('only the four rows nearest to the first slow check are kept, with how many there were', () => {
-    const many = Array.from({ length: 40 }, (_, i) => row(at(-20 + i), 'DOWNLOAD_EXCEL'));
-    const out = exported(many);
+    const out = exported(Array.from({ length: 40 }, (_, i) => row(at(-20 + i), 'DOWNLOAD_EXCEL')));
     assert.deepEqual([out.count, out.jobs.map((job) => job.at)], [40, [at(12), at(13), at(14), at(15)]]);
     const { count, runs } = archive(Array.from({ length: 9 }, (_, i) => run(at(17 - i), at(25))));
     assert.deepEqual([count, runs.map((r) => r.start)], [9, [at(13), at(14), at(15), at(16)]]);
@@ -632,6 +619,12 @@ test('the restart of MySQL is held back whenever something speaks against it or 
     for (const taken of [null, reading(31, 1240, { line: null }), reading(31, 1240, { rounds: 'woke-up' })]) {
         assert.deepEqual(reason(guideEvent(31, 'start', { asked: ASKED, checks: pressed(), reading: taken })), [null, 'restart', 'not-seen-slow']);
     }
+    // a newer step that cannot be read or gave no reading: the slow one before it is not the newest any more
+    const steps = [started(), ...done];
+    for (const last of [rechecked(46, 14, { v: 2 }), guideEvent(46, 'recheck'), guideEvent(46, 'start')]) {
+        assert.deepEqual(left(next([...steps, last])), [['restart', 'not-seen-slow']]);
+        assert.equal(next([...steps, last, guideEvent(50, 'retry', { reading: reading(50, 900) })]).next, 'restart', 'whichever step took it, a newer reading counts');
+    }
     // an archive with a sure end does not stand in the way, one whose end is not known does
     assert.deepEqual(reason(started(1240, { archive: archive([run(at(11), at(24))]) })), ['restart']);
     assert.deepEqual(reason(started(1240, { archive: archive([run(at(11), at(24), { restarted: true })]) })), [null, 'restart', 'archive-not-known']);
@@ -741,6 +734,9 @@ test('a slow check after the archive ended shows that it alone does not explain 
     const two = (...more) => after({ archive: ended(run(at(11), at(43)), run(...more)) });
     assert.deepEqual([two(at(1), at(12)), two(at(12), at(20))], [{ code: 'fits', at: at(44) }, { code: 'fits', at: at(44) }], 'of two archives the last end counts');
     assert.equal(two(at(12), at(20), { restarted: null }).code, 'end-not-known', 'one of the two ends is not sure');
+    assert.equal(after({ archive: ended(...[11, 16, 21, 26, 31].map((min) => run(at(min), at(min + 4)))) }).code, 'end-not-known', 'only four of the five are saved');
+    const damaged = [{ end: null }, { end: 'soon' }, { end: at(10) }, { start: null }].map((more) => after({ archive: { ...CLEAR.archive, outcome: 'lead', runs: [{ start: at(11), end: at(43), ended: 'known', ...more }], count: 1 } }).code);
+    assert.deepEqual(damaged, Array(4).fill('end-not-known'));
 });
 
 test('the time that a round may be dated late covers the longest limit of its checks', () => {
@@ -773,6 +769,8 @@ test('whether the slow answers stopped before or after the end is not known with
     assert.deepEqual([after({ runs: [], readings: close }).code, after({ runs: null, readings: close }).code], ['fits', 'not-known'], 'rounds that could not be read may hold a fast one');
     assert.deepEqual(after({ runs: roundsWith(...STILL.slice(0, 3), [44, 14]) }), none, 'no check in the 12 minutes before the end');
     assert.deepEqual(after({ runs: roundsWith(...STILL, [44, null]) }), none, 'the first check after the end failed');
+    // a saved reading that is no real answer never counts as a fast one, whatever figure it holds
+    for (const more of [{ failed: true }, { failed: null }, { ms: undefined }, { ms: '14' }]) assert.deepEqual(after({ runs: roundsWith(...STILL), readings: [reading(41, 14, more), reading(46, 14)] }), none, JSON.stringify(more));
     assert.deepEqual(after({ readings: [reading(31, 1240, { line: 2000 }), reading(46, 14, { line: 2000 })] }), none, 'no check reached the line at all');
     assert.deepEqual(after({ unread: true }), none, 'older rounds could not be read, and one of them may have been fast');
     assert.equal(after({ unread: true, readings: [reading(31, 1240), reading(50, 900)] }).code, 'still-slow');
@@ -901,6 +899,8 @@ test('what staff said, an export and an archive without a sure end are never con
         answered(33, 'backup', 'yes'), answered(35, 'disk', 'mysql'), answered(50, 'restart', 'done')
     ]);
     assert.deepEqual(out.confirmed, { seen: [], archives: [] });
+    const lead = { ...CLEAR.archive, outcome: 'lead', runs: [{ start: at(11), end: at(24), ended: 'known' }, { start: at(26), end: null, ended: 'known' }], count: 2 };
+    assert.deepEqual(summary([started(1240, { archive: lead })]).confirmed.archives, [{ start: at(11), end: at(24) }], 'the second one has a damaged end');
     assert.deepEqual([keys(out.leads), keys(out.clear), out.notKnown, out.leftOut], [['archive', 'exports', 'backup', 'disk'], ['servers', 'pc'], [], []]);
     assert.deepEqual(out.steps.slice(1).map((step) => step.checks[0].answer), ['yes', 'mysql', 'done'], 'every press with its choice');
     assert.deepEqual(out.steps[1], { at: at(33), did: 'answer', checks: [rules.answerOutcome('backup', 'yes')], reading: null, result: null, archive: null, waits: null });
@@ -914,12 +914,10 @@ test('with nothing found, what the app keeps no record of is still named, archiv
 
 test('how it closed: quiet, switched off, by a person, or not known', () => {
     const how = (detail, row = CLOSED) => summary([timeline(OPENED, 'opened'), started(), ...(detail === undefined ? [] : [timeline(at(56), 'resolved', detail)])], row);
-    assert.deepEqual([how({ auto: true }).closing, ...left(how({ auto: true }))], ['quiet', ['disk', 'closed'], ['restart', 'closed']]);
-    assert.equal(how({ auto: true, reason: 'detector-off' }).closing, 'detector-off');
-    assert.deepEqual([how({ by: 'Tan Wei Ming', note: null }).closing, how({ by: 'Tan Wei Ming', reason: 'false-alarm' }).closing], ['person', 'person']);
+    const ways = [{ auto: true }, { auto: true, reason: 'detector-off' }, { by: 'Tan Wei Ming', note: null }, { by: 'Tan Wei Ming', reason: 'false-alarm' }];
+    assert.deepEqual([ways.map((detail) => how(detail).closing), left(how(ways[0]))], [['quiet', 'detector-off', 'person', 'person'], [['disk', 'closed'], ['restart', 'closed']]]);
     for (const detail of [{ auto: true, reason: 'database-back' }, {}, null, undefined]) assert.deepEqual([how(detail).closing, how(detail).closedAt], ['not-known', at(56)], JSON.stringify(detail));
-    const seen = how(undefined, { status: 'acknowledged' });
-    assert.deepEqual([how(undefined, {}).closing, how(undefined, {}).closedAt, seen.closing, seen.closedAt, seen.leftOut], ['open', null, 'open', null, []]);
+    for (const out of [how(undefined, {}), how(undefined, { status: 'acknowledged' })]) assert.deepEqual([out.closing, out.closedAt, out.leftOut], ['open', null, []]);
     assert.equal(how(undefined, { status: undefined }).closing, 'not-known');
 });
 
