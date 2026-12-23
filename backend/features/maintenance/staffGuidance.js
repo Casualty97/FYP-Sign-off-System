@@ -50,7 +50,7 @@ const LOG = 'Check the server log (logs folder) around that time for a restart, 
 // the programmes saved when a CPU or memory incident opened are drawn above the findings, under the names processes.js
 // gives them. Only "Node.js (the kiosk)" was matched by process id; a list saved before that check says plain "Node.js"
 const SAVED = (by) => `Look first at the line "Busiest programmes ${by} when it opened" above the findings, when this incident file has it: ` +
-    'it names the programs that were busiest at that moment, where "Node.js (the kiosk)" means the kiosk\'s own servers, matched by their process ids, ' +
+    'it names the programs that were busiest at that moment, where "Node.js (the kiosk)" means the kiosk\'s own servers and the program that started them, matched by process id and start time, ' +
     'and any other Node.js entry may or may not be the kiosk, because other programs can run on Node.js too.';
 const TASK_CPU = 'Then open Task Manager on the server PC and sort by CPU, which shows what uses the CPU now and may differ from the time of the incident.';
 const TASK_MEMORY = 'Then open Task Manager on the server PC and sort by Memory, which shows what holds the memory now and may differ from the time of the incident.';
