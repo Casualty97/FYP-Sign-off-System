@@ -214,7 +214,7 @@ Two labels exist for special cases: `big-change` for a PR over 1500 changed line
 | code-scan | CodeQL on the JavaScript and the workflow files | open the finding on the Security tab and fix the code |
 | app-scan | starts both servers and scans the pages that need no sign in for web security problems | fix what it lists, then run it again |
 | package | builds the offline install package on Windows and installs, updates and uninstalls it | read the step that failed in the job log; `docs/features/command-line-install.md` explains each step |
-| ci-summary | the one required check | green when all of the above are |
+| ci-summary | the one required check | green when every job above passed or was skipped, except code-scan and app-scan: those two are not counted, so look at them yourself |
 
 The contract checks catch the mistakes that are easy to make in a page with shared scope: every `fetch('/api/...')`
 points to a route that exists, every `onclick="..."` names a function that exists, every `getElementById('...')`
@@ -260,11 +260,10 @@ props). Test on a real phone or tablet over Wi-Fi, not only in the laptop browse
 detection behave differently.
 
 Wei Jie (Role 2): `frontend/tree`, `frontend/3dTree`, `frontend/pulse`, `backend/features/tree`, `backend/features/pulse`,
-and the tree tab of the admin page (`frontend/admin/js/tree.js`). Start with `docs/features/tree.md`;
-the 3D page currently never draws a leaf (one commented-out line), which is the first row in your list.
+and the tree tab of the admin page (`frontend/admin/js/tree.js`). Start with `docs/features/tree.md`.
 
 Ryan (Role 4): `backend/features/assets/` and the Assets section of the admin page. `docs/features/assets.md` explains
-that the Bluetooth module is not wired to anything yet, so your work starts from a clean slate.
+how the Bluetooth scanner and the asset register work, and how to set the scanner up.
 
 ## 13. When something is unclear
 

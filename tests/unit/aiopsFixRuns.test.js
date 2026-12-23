@@ -1,0 +1,84 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what the incident list says about a fix that ran (backend/features/aiops/fixRuns.js and the route
+// that sends it): ok stays the answer of the start itself, and proof is only 'passed' when the check after it passed.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { fixRun } = require('../../backend/features/aiops/fixRuns');
+const { howFixed } = require('../../backend/features/aiops/faultMail');
+
+const START = Date.parse('2026-12-23T01:00:00Z');
+const at = (minute) => new Date(START + minute * 60000).toISOString();
+const fix = (id, minute, attempt, more = {}) => ({ id, at: at(minute), type: 'fix', detail: { fix: 'start-kiosk', by: 'jane', automatic: false, test: false, dryRun: false, attempt, ...more } });
+const done = (id, minute, attempt, more = {}) => ({ id, at: at(minute), type: 'fix-done', detail: { fix: 'start-kiosk', ok: true, message: 'Server started successfully', attempt, ...more } });
+const check = (id, minute, attempt, ok = true) => ({ id, at: at(minute), type: 'fix-verified', detail: { fix: 'start-kiosk', ok, action: true, service: ok, wall: ok, rounds: [], wanted: 3, attempt } });
+const reopened = (id, minute) => ({ id, at: at(minute), type: 'reopened', detail: {} });
+const proof = (events) => { const run = fixRun(events); return run && [run.ok, run.proof, run.earlier]; };
+
+test('an incident saved before the checks after a fix existed keeps its fields, and its fix is not called proven', () => {
+    const old = fixRun({
+        fix: { id: 2, at: at(1), type: 'fix', detail: { fix: 'start-kiosk', by: 'jane', automatic: true } },
+        done: { id: 3, at: at(2), type: 'fix-done', detail: { fix: 'start-kiosk', ok: true, message: 'Server started successfully' } }
+    });
+    assert.deepEqual(old, { at: at(2), ok: true, by: 'jane', automatic: true, test: false, dryRun: false, check: null, proof: 'unknown', earlier: false });
+    assert.equal(fixRun({ fix: fix(2, 1, 'a') }), null, 'a fix with no answer yet');
+    assert.equal(fixRun(), null);
+});
+
+test('proof is passed only when the check after the run passed, and the last fault email tells the run the same way', () => {
+    const says = { passed: /found the kiosk server working/, failed: /failed/, nothing: /nothing was started/, unknown: /not known/ };
+    const began = fix(2, 1, 'a');
+    for (const [ok, wanted, answer, verified] of [
+        [true, 'passed', done(3, 2, 'a'), check(4, 3, 'a')],
+        [true, 'failed', done(3, 2, 'a'), check(4, 3, 'a', false)], // the start went through, the check after it failed
+        [true, 'unknown', done(3, 2, 'a'), check(4, 3, 'a', 'true')], // a damaged result is not a pass
+        [true, 'unknown', done(3, 2, 'a')],
+        [false, 'failed', done(3, 2, 'a', { ok: false, message: 'Failed to start server' })],
+        [true, 'nothing', done(3, 2, 'a', { message: 'Server is already running' }), check(4, 3, 'a')],
+        [false, 'unknown', done(3, 2, 'a', { ok: null })]
+    ]) {
+        assert.deepEqual(proof({ fix: began, done: answer, verified }), [ok, wanted, false]);
+        assert.match(howFixed({ resolved_by: 'auto' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, began, answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }], at(0)), says[wanted]);
+    }
+    for (const kind of [{ dryRun: true }, { test: true }]) assert.deepEqual(proof({ fix: fix(2, 1, 'a', kind), done: done(3, 1, 'a', kind) }), [true, null, false]);
+});
+
+test('the good result of an older run is never the proof of a newer one that has no answer', () => {
+    const older = { done: done(3, 2, 'a'), verified: check(4, 3, 'a') };
+    assert.deepEqual(proof({ fix: fix(5, 12, 'b'), ...older }), [true, 'unknown', false]);
+    // records from before the attempt ids go by the order they were written
+    const plain = { done: done(3, 2), verified: check(4, 3) };
+    assert.deepEqual(proof({ fix: fix(5, 12), ...plain }), [true, 'unknown', false]);
+    assert.deepEqual(proof({ fix: fix(2, 1), ...plain }), [true, 'passed', false]);
+    assert.deepEqual(proof(older), [true, 'unknown', false], 'the fix event itself is missing');
+});
+
+test('a run from before the incident opened again is marked as earlier, also when the PC clock was set back', () => {
+    const run = { fix: fix(2, 1, 'a'), done: done(3, 2, 'a'), verified: check(4, 3, 'a') };
+    assert.deepEqual(proof({ ...run, reopened: reopened(6, 40) }), [true, 'passed', true]);
+    assert.deepEqual(proof({ ...run, reopened: reopened(1, 0) }), [true, 'passed', false]);
+    assert.deepEqual(proof({ ...run, reopened: reopened(6, -30) }), [true, 'passed', true], 'the ids say what came first');
+});
+
+test('the incident list sends it', async () => {
+    const files = { auth: '../../backend/core/auth', audit: '../../backend/core/audit', db: '../../backend/core/db', engine: '../../backend/features/aiops/engine', routes: '../../backend/features/aiops/routes' };
+    const paths = Object.fromEntries(Object.entries(files).map(([key, file]) => [key, require.resolve(file)]));
+    const store = require('../../backend/features/aiops/incidents').memoryStore();
+    const id = await store.insert({ fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, status: 'resolved', opened_at: at(0), last_seen_at: at(1), resolved_at: at(20), resolved_by: 'auto', occurrences: 1 });
+    for (const event of [fix(0, 1, 'a'), done(0, 2, 'a'), check(0, 3, 'a', false), reopened(0, 10)]) await store.addEvent(id, event.type, event.detail, event.at);
+    const pass = (req, res, next) => next();
+    const stub = (key, exports) => { require.cache[paths[key]] = { id: paths[key], filename: paths[key], loaded: true, exports }; };
+    stub('auth', { requireAuth: pass, requireAdmin: pass });
+    stub('audit', { logAudit() {} });
+    stub('db', {});
+    stub('engine', { store, advisor: { isBusy: () => false }, fixer: null });
+    const router = require(paths.routes);
+    const { route } = router.stack.find((item) => item.route && item.route.path === '/incidents' && item.route.methods.get);
+    let list = null;
+    const res = { status() { return res; }, json(body) { list = body; } };
+    await route.stack[route.stack.length - 1].handle({ query: { status: 'all' } }, res);
+    const { ok, proof: found, earlier } = list.incidents[0].fixRun;
+    assert.deepEqual([ok, found, earlier], [true, 'failed', true]);
+});
+// <Jun Kai end>

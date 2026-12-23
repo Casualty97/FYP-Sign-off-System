@@ -54,7 +54,7 @@ test('password routes count only wrong passwords, so many right ones or other er
             if (req.body.password === 'right') return res.json({ success: true });
             if (req.body.password === 'broken-row') return res.status(500).json({ success: false, error: 'Failed to decrypt email' });
             if (req.body.password === 'none') return res.status(400).json({ error: 'Password required' });
-            if (req.body.password === 'wrong-200') return res.json({ success: false, message: 'Invalid password' }); // as /bulk-decrypt-archive answers
+            if (req.body.password === 'wrong-200') return res.json({ success: false, message: 'Invalid password' }); // the text counts, whatever the status
             return res.status(401).json({ success: false, error: 'Invalid password' });
         });
     }, async (base) => {

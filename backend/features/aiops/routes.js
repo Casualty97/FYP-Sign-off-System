@@ -14,6 +14,7 @@ const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
 const fixes = require('./fixes');
+const { fixRun } = require('./fixRuns');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
@@ -68,14 +69,6 @@ function fixRules(incident, fix, events, reopened) {
 }
 // <Jun Kai end>
 
-// How a fix that ran turned out, for the list ("Fixed by an approved start"), or null
-function fixRun(fixEvent, doneEvent, verifiedEvent = null) {
-    if (!doneEvent) return null;
-    const done = doneEvent.detail || {};
-    const fix = (fixEvent && fixEvent.detail) || {};
-    return { at: doneEvent.at, ok: !!done.ok, by: fix.by || null, automatic: !!fix.automatic, test: !!done.test, dryRun: !!done.dryRun, check: fixes.fixCheck(doneEvent, verifiedEvent) };
-}
-
 // The limit line on the chart of a CPU, memory, GPU or disk incident: below it that detector never alarms
 function chartFloor(incident) {
     const e = incident && incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {};
@@ -83,12 +76,16 @@ function chartFloor(incident) {
     return table && typeof table[e.metric] === 'number' ? table[e.metric] : null;
 }
 
-// GET /api/admin/aiops/status  engine state, detectors, data window and the incident counts (zero when the counts cannot
-// be read: the status still shows lastError)
+// GET /api/admin/aiops/status  engine state, detectors, data window and the incident counts (zero when they cannot be read
+// for another reason, such as a missing table: the status still shows lastError). While the database does not answer it
+// is an error, so the sidebar keeps its number of open incidents and does not say that there are none
 router.get('/status', auth.requireAuth, async (req, res) => {
     try {
         const status = engine.getStatus();
-        const counts = await engine.counts().catch(() => NO_COUNTS);
+        const counts = await engine.counts().catch((error) => {
+            if (require('../../core/dbErrors').NOT_ANSWERING.includes(error.code)) throw error;
+            return NO_COUNTS;
+        });
         res.json({ success: true, status: { ...status, counts } });
     } catch (error) { fail(res, error, 'load the status'); }
 });
@@ -116,7 +113,7 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
                     ...i,
                     test: fixes.isTest(i),
                     fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
-                    fixRun: fixRun(fixEvents[i.id], doneEvents[i.id], verifiedEvents[i.id]),
+                    fixRun: fixRun({ fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id] }),
                     advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail) } : null, // <Jun Kai/> saved rule advice never says "high"
                     adviceBusy: engine.advisor.isBusy(i.id)
                 };
