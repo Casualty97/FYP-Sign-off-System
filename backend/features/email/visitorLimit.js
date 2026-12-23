@@ -15,8 +15,10 @@ const DATABASE_MS = 2000; // the longest wait for the count, and for a sign off 
 const COUNT = `SELECT COUNT(*) AS n FROM feedback
     WHERE created_at >= NOW() - INTERVAL 25 HOUR AND email_sent_at BETWEEN NOW() - INTERVAL 24 HOUR AND NOW()`;
 
-// the reason comes first, because the title of an incident about failed emails shows only the start of this text
+// The reason comes first, because the title of an incident shows only the start of this text. The sign off route prints it
+// as an error, but nothing is broken, so it is kept as a warning and opens no incident about server errors.
 const STOPPED = `The kiosk reached its own limit for visitor emails (${MAX_EMAILS} in 24 hours), so this email was not sent`;
+require('../../core/log').onPurpose.add(STOPPED);
 
 const onTheWay = []; // the emails this server is sending now, in the order they came
 const sent = []; // when each email of this server went out in the last 24 hours, oldest first

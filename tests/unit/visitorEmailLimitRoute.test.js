@@ -4,6 +4,8 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const { detectLogs } = require('../../backend/features/aiops/detectors');
 const { create, request, settle, savedFeedback } = require('./helpers/kioskRoutes');
 
 for (const name of ['log', 'warn', 'error', 'debug']) console[name] = () => {};
@@ -11,14 +13,18 @@ for (const name of ['log', 'warn', 'error', 'debug']) console[name] = () => {};
 const COUNT = /^\s*SELECT COUNT\(\*\) AS n FROM feedback\s+WHERE created_at/;
 
 // one sign off on a kiosk whose sign offs of the last 24 hours say that so many emails went out
-async function signOff(alreadySent) {
+async function signOff(alreadySent, mailServerFails) {
     const kiosk = create({ answer: (sql) => (COUNT.test(sql) ? [{ n: alreadySent }] : undefined) });
     test.after(() => kiosk.remove());
+    if (mailServerFails) kiosk.mails.push = () => { throw new Error('Connection timed out'); };
+    const capture = require('../../backend/core/log').captureEvents('unit', { dir: kiosk.folder });
     const [preset] = kiosk.config.contentSettings.pledgePresets;
     const userData = { name: 'Ann', email: 'ann@example.com', pledge: preset.text, pledgeTopic: preset.topic, photoSkipped: true };
     const answer = await request(kiosk, 'POST', '/api/feedback/submit-feedback', { body: { userData } });
     await settle();
+    capture.stop();
     return {
+        events: fs.existsSync(capture.file) ? fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [],
         answer, saved: savedFeedback(kiosk).length, mails: kiosk.mails.length,
         counts: kiosk.queries.filter((query) => COUNT.test(query.sql)).length,
         marked: kiosk.queries.filter((query) => /^UPDATE feedback SET email_sent = 1/.test(query.sql)).length
@@ -32,5 +38,22 @@ test('the 450th visitor gets the email, and after that a sign off is saved as al
     const over = await signOff(450);
     assert.deepEqual([over.answer.status, over.answer.body.success], [200, true]);
     assert.deepEqual([over.saved, over.counts, over.mails, over.marked], [1, 1, 0, 0], 'saved and counted, but not sent and not marked');
+});
+
+test('an email that the limit stopped is kept as a warning, so a busy day opens no incident about server errors', async () => {
+    const [stopped, ...more] = (await signOff(450)).events;
+    assert.match(stopped.message, /^❌ Thank-you email failed: The kiosk reached its own limit for visitor emails/, 'the line of the sign off route');
+    assert.equal(stopped.level, 'warn');
+    assert.deepEqual(more, []);
+    const failed = (await signOff(0, true)).events;
+    assert.deepEqual(failed.map((event) => event.level), failed.map(() => 'error'), 'an email that really failed stays an error');
+    assert.ok(failed.some((event) => event.message === '❌ Thank-you email failed: Connection timed out'));
+
+    const now = Date.parse('2026-12-23T10:00:00Z');
+    const found = (event) => detectLogs({
+        events: Array.from({ length: 100 }, (_, i) => ({ ...event, at: new Date(now - i * 2000).toISOString() })), now, sensitivity: 3, known: [], historyHours: 100
+    }).anomalies.map(({ kind, severity }) => [kind, severity]);
+    assert.deepEqual(found(stopped), [['new', 'info']], '100 stopped emails in 5 minutes: one low note about a new warning');
+    assert.deepEqual(found(failed.at(-1))[0], ['burst', 'critical'], '100 failed emails in 5 minutes');
 });
 // <Jun Kai end>
