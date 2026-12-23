@@ -614,6 +614,26 @@ test('two saves right after a damaged file both work, and the second makes no co
     assert.equal(copiesOf(MAIL.name).length, 1);
 });
 
+test('a save refused while the file is held asks for a new load when the page may show the built in settings', async (t) => {
+    clear();
+    await quiet(() => PARAMS.save('Ours'));
+    const save = () => quiet(() => { try { settingsFile.open(PARAMS.name).save({}); return 'saved'; } catch (error) { return error.message; } });
+    const real = fs.readFileSync;
+    const held = t.mock.method(fs, 'readFileSync', (file, options) => {
+        if (String(file) === at(PARAMS.name)) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return real(file, options);
+    });
+    const why = 'The kiosk settings file could not be saved, because another program has it open.';
+    const loadAgain = 'Load the page again in a minute and check the settings before you save.';
+    assert.equal(await save(), `${why} Try again in a minute.`);
+    await quiet(PARAMS.read);
+    assert.equal(await save(), `${why} ${loadAgain}`);
+    held.mock.restore();
+    assert.equal(await quiet(PARAMS.read), 'Ours', 'another page sees the real settings by now');
+    t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }); });
+    assert.equal(await save(), `${why} ${loadAgain} The old settings are still there.`);
+});
+
 test('a refused save says why in words for staff, and only the log holds the code', async (t) => {
     const held = 'another program has it open. Try again in a minute.';
     let fail = null;

@@ -144,8 +144,8 @@ function refuse(entry, error, sentence) {
     console.warn(`⚠️ ${entry.name} was not changed (${error.code || error.message}).`);
     throw Object.assign(new Error(sentence), { forStaff: sentence });
 }
-function reason(error) {
-    if (error.code === 'EBUSY' || (error.syscall === 'rename' && HELD.includes(error.code))) return 'another program has it open. Try again in a minute';
+function reason(error, next = 'Try again in a minute') {
+    if (error.code === 'EBUSY' || (error.syscall === 'rename' && HELD.includes(error.code))) return `another program has it open. ${next}`;
     return error.code === 'ENOSPC' ? 'the disk is full' : 'Windows did not allow it';
 }
 
@@ -154,7 +154,9 @@ function reason(error) {
 function save(entry, data) {
     const found = look(entry);
     const file = `The ${entry.what}`;
-    if (found.state === 'unreadable') refuse(entry, found.error, `${file} could not be saved, because ${reason(found.error)}.`);
+    // The page may show the built in settings, while the real ones are still in the file. Saved a minute later, they would replace those
+    const next = entry.guessed && ['ok', 'unreadable'].includes(found.state) ? 'Load the page again in a minute and check the settings before you save' : undefined;
+    if (found.state === 'unreadable') refuse(entry, found.error, `${file} could not be saved, because ${reason(found.error, next)}.`);
     // the last read gave the built in settings, so what is being saved was made from those and not from the real ones
     if (found.state === 'ok' && entry.last && entry.last !== 'ok') {
         entry.last = 'ok';
@@ -170,7 +172,7 @@ function save(entry, data) {
     try {
         fs.mkdirSync(path.dirname(entry.file), { recursive: true });
         writeJsonAtomic(entry.file, data, { flush: true });
-    } catch (error) { refuse(entry, error, `${file} could not be saved, because ${reason(error)}.${found.state === 'ok' ? ' The old settings are still there.' : ''}`); }
+    } catch (error) { refuse(entry, error, `${file} could not be saved, because ${reason(error, next)}.${found.state === 'ok' ? ' The old settings are still there.' : ''}`); }
     Object.assign(entry, { last: 'ok', seen: true, guessed: false });
     return () => {
         try {
