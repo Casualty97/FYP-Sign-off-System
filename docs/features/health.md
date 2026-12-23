@@ -58,3 +58,29 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   ("Online means a report in the last N minutes"). Incidents keep their own minutes (Incidents, Settings, Named tablets
   offline), so the list and an incident can disagree.
 - The Server PC and Disk cards follow the alert lines set on the Hardware page (see hardware.md, Alert lines per part).
+
+## Pages while MySQL hangs (23 Dec 2026)
+- MySQL can hang: Windows still takes connections for it, but no answer ever comes, for example while its process is
+  frozen. A page that read the database then waited for ever. A browser opens at most 6 connections to one address, so
+  six waiting requests held back all others, also `GET /api/admin/maintenance/local`, which needs no database.
+- `backend/core/readGuard.js` ends that wait for the GET requests of the admin server. A read of the main pool that has
+  no answer after 5 seconds asks one question, `SELECT 1` on a connection of its own.
+  - MySQL answers it: the read waits on and asks again after another 5 seconds, so a slow report is never cut off.
+  - No answer within 3 seconds: the read ends with the error "The database does not answer" (code ETIMEDOUT). So the
+    page shows its usual error after about 8 seconds.
+- From then on the reads of pages are not sent at all and end with the same error at once. MySQL is asked again at most
+  once in 3 seconds, and only when a page reads. The first answer to anything on the main pool ends this state. A page
+  that is opened after a quiet time gives MySQL half a second first, so it works at once when MySQL is back.
+- The terminal of the admin server gets one line when this starts and one when it ends.
+- `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
+  - POST, PUT and DELETE requests, background jobs, and the page of the visitors on the kiosk server.
+  - Writes and transactions, also the ones inside a GET request. `GET /api/admin/lost-found-reports` creates or changes
+    its table before it reads, and `GET /api/admin/feedback-analysis-cache-storage` creates its table at its first use
+    after a server start.
+  - The small pools beside the main pool. Two GET requests read one without a limit: `/api/admin/twin/traces` and
+    `/api/admin/twin/usual`.
+  - A table that is locked, or a disk that does not answer, while MySQL itself still answers `SELECT 1`.
+- A MySQL that needs more than 3 seconds to let a new connection in and answer it, for example right after a cold start,
+  counts as not answering, unless something else on the main pool is answered in that time.
+- A read that is not sent does not wait in the pool, so the server readings kept for an incident count fewer waits
+  while this lasts.
