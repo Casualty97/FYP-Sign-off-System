@@ -20,7 +20,7 @@ const COUNT = `SELECT COUNT(*) AS n FROM feedback
 const STOPPED = `The kiosk reached its own limit for visitor emails (${MAX_EMAILS} in 24 hours), so this email was not sent`;
 require('../../core/log').onPurpose.add(STOPPED);
 
-const onTheWay = []; // the emails this server is sending now, in the order they came
+const onTheWay = []; // the emails this server is sending now, in the order they came; the other server does not see them
 const sent = []; // when each email of this server went out in the last 24 hours, oldest first
 let countFails = false;
 let saidAt = null;
