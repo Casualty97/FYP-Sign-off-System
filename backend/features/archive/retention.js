@@ -46,7 +46,6 @@ const path = require('path');
 const paths = require('../../core/paths'); // <Jun Kai/>
 const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { deletePhoto } = require('./photoDelete'); // <Jun Kai/>
-const parametersConfigStore = require('../parameters/store');
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
 const LONGTERM_RETENTION_VALUES = new Set(['longterm', 'indefinite']);
@@ -57,13 +56,15 @@ const hasDate = (value) => value !== null && !Number.isNaN(new Date(value).getTi
 
 function getTemporaryRetentionDays() {
     // <Jun Kai start>
-    // null: the settings file is there but cannot be read. The store then answers with its built in 7 days, and a visitor
-    // who was promised 30 days would lose the photo after 7.
-    try { JSON.parse(fs.readFileSync(path.join(paths.DATA, 'parametersConfig.json'), 'utf8')); } catch (error) {
+    // null: the settings file is there but cannot be read now (damaged, or another program holds it). The settings store
+    // answers with its built in 7 days then, and a visitor who was promised 30 days would lose the photo after 7. So the
+    // file is read here, and only once: it can become unreadable between two reads.
+    let config = {}; // no file yet: a new kiosk
+    try { config = JSON.parse(fs.readFileSync(paths.dataFile('parametersConfig.json'), 'utf8')); } catch (error) {
         if (error.code !== 'ENOENT') return null;
     }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return null;
     // <Jun Kai end>
-    const config = parametersConfigStore.readParametersConfig();
     const days = Number(config.contentSettings?.temporaryRetentionDays);
     return Number.isFinite(days) && days > 0 ? Math.max(1, Math.round(days)) : 7; // <Jun Kai/> 0.4 typed into the file is a day, not "at once"
 }

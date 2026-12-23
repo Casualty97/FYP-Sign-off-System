@@ -292,24 +292,33 @@ test('a number of days that was typed into the file by hand never means "at once
     }
 });
 
-test('a settings file that is not there yet means the built in 7 days', async () => {
-    fs.rmSync(settingsFile);
-    signOff(1, { created_at: daysAgo(6) });
-    signOff(2, { created_at: daysAgo(7) });
-    await clean();
-    assert.deepEqual([isThere('photos/Mei_Lin_kiosk_1.png'), isThere('photos/Mei_Lin_kiosk_2.png')], [true, false]);
+test('no settings file yet, or no number in it: the built in days of the settings store, which the kiosk tells the visitor', async () => {
+    const { readParametersConfig } = require('../../backend/features/parameters/store');
+    let id = 0;
+    for (const content of [null, '{}', '{"contentSettings": {}}']) {
+        if (content === null) fs.rmSync(settingsFile);
+        else fs.writeFileSync(settingsFile, content);
+        const days = readParametersConfig().contentSettings.temporaryRetentionDays;
+        const [young, old] = [++id, ++id];
+        signOff(young, { created_at: daysAgo(days - 1) });
+        signOff(old, { created_at: daysAgo(days) });
+        await clean();
+        assert.deepEqual([isThere(`photos/Mei_Lin_kiosk_${young}.png`), isThere(`photos/Mei_Lin_kiosk_${old}.png`)], [true, false], `${content}: ${days} days`);
+    }
 });
+
+const SKIPPED = '⚠️ Retention cleanup: nothing was cleaned, because the kiosk settings file (parametersConfig.json) could not be read and the number of days is in it. The next run tries again.';
 
 test('while the settings file cannot be read nothing is cleaned: the promised days are not known', async () => {
     keepDays(30);
     signOff(1, { created_at: daysAgo(20) });
     const good = fs.readFileSync(settingsFile);
-    for (const broken of ['', '{"contentSettings": {"temporaryRetent']) {
+    for (const broken of ['', '{"contentSettings": {"temporaryRetent', 'null', '[]', '30']) {
         fs.writeFileSync(settingsFile, broken);
         const lines = await clean();
-        assert.equal(isThere('photos/Mei_Lin_kiosk_1.png'), true, 'its 30 days are not over');
+        assert.equal(isThere('photos/Mei_Lin_kiosk_1.png'), true, `its 30 days are not over: ${broken}`);
         assert.equal(db.row('users', 1).email_encrypted, 'secret-1');
-        assert.ok(lines.includes('⚠️ Retention cleanup: nothing was cleaned, because the kiosk settings file (parametersConfig.json) could not be read and the number of days is in it. The next run tries again.'), lines.join('\n'));
+        assert.deepEqual(lines, [SKIPPED], 'one line and nothing else');
     }
     fs.rmSync(settingsFile);
     fs.mkdirSync(settingsFile); // a file that is there but does not open
@@ -320,6 +329,30 @@ test('while the settings file cannot be read nothing is cleaned: the promised da
     keepDays(10);
     await clean();
     assert.equal(isThere('photos/Mei_Lin_kiosk_1.png'), false);
+});
+
+test('a settings file that another program holds for a moment skips that run, and the next one goes by the promised days', async (t) => {
+    keepDays(30);
+    signOff(1, { created_at: daysAgo(20) }); // over with the built in 7 days, not over with the promised 30
+    signOff(2, { created_at: daysAgo(31) });
+    const readFileSync = fs.readFileSync;
+    let reads = 0;
+    let held = () => true;
+    t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (path.resolve(String(file)) === path.resolve(settingsFile) && held(++reads)) throw Object.assign(new Error(`${code}: resource busy or locked, open '${file}'`), { code });
+        return readFileSync(file, ...rest);
+    });
+    let code;
+    for (code of ['EBUSY', 'EPERM', 'EACCES']) {
+        assert.deepEqual(await clean(), [SKIPPED], code);
+        assert.deepEqual([1, 2].map((id) => isThere(`photos/Mei_Lin_kiosk_${id}.png`)), [true, true]);
+        assert.deepEqual([1, 2].map((id) => db.row('users', id).email_encrypted), ['secret-1', 'secret-2']);
+    }
+    // held only a moment later: whatever is read after the first time must not bring the built in days back
+    held = (read) => read > 1;
+    reads = 0;
+    await clean();
+    assert.deepEqual([1, 2].map((id) => isThere(`photos/Mei_Lin_kiosk_${id}.png`)), [true, false]);
 });
 
 // ---- more than one sign off
