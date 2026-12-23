@@ -49,12 +49,12 @@ const CHECKED = 'the kiosk server answers and serves the wall page and its data 
 
 for (const [name, events, more, title, sentence, inFile = [], short = ['Closed', '0 fixes passed their checks', '', 'itself', 'done']] of [
     ['of an older version, without attempt ids and without a check after the fix', [AUTO, STARTED, QUIET], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am${UNKNOWN}${OFF}${CAUSE}`,
-        ['No approval needed: the fix ran by itself Fix ran: Start the kiosk server, ran by itself (no clear result is recorded)'], ['Closed', '0 fixes passed their checks', 'green', 'itself', 'done']],
+        ['No approval needed: the fix ran by itself Fix ran: Start the kiosk server, ran by itself (no clear result is recorded)', '9:02 am The fix answered: Server started successfully 9:20 am The alarm was off, so the incident closed 4 How it ended'], ['Closed', '0 fixes passed their checks', 'green', 'itself', 'done']],
     ['whose details cannot be read', [[1, 'fix', {}], [2, 'fix-done', {}], [3, 'fix-verified', {}], [20, 'resolved', {}]], {}, 'Closed after 20 min', `A fix ran at 9:01 am${UNKNOWN}${LOST}`,
         ['Who started the fix is not recorded Fix ran: The fix (no clear result is recorded)', '9:01 am A fix ran 9:02 am The fix answered, but its result cannot be read 9:03 am The checks after the fix ran, but their result cannot be read 9:20 am The incident closed 4 How it ended'], ['Closed', '0 fixes passed their checks', 'green', 'person', '']],
     ['with only its row left, and a clock that was set back', [], { closed: -5 }, 'Closed', LOST.replace('9:20', '8:55'), ['No fix was approved No fix ran', 'Nothing is written down for this incident.'], ['Closed', '0 fixes passed their checks', '', 'person', '']],
-    ['whose closing was never written down, after a fix that passed', [AUTO, STARTED, PASSED], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${LOST}`,
-        ['(its checks passed, level 3 of 5)'], ['Closed', '0 fixes passed their checks', 'green', 'person', 'done']],
+    ['whose closing was never written down, after a fix that passed', [AUTO, STARTED, PASSED, [21, 'email', { kind: 'fixed', count: 2 }]], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${LOST}`,
+        ['(its checks passed, level 3 of 5)', '9:21 am Emailed how it ended to 2 admins'], ['Closed', '0 fixes passed their checks', 'green', 'person', 'done']],
     ['because the database answered again', [[20, 'resolved', { auto: true, reason: 'database-back' }]], {}, 'Working again after 20 min', 'The database answered again, so the incident closed by itself. No fix was run.', ['9:20 am The database answered again, so the incident closed']],
     ['that was only a test', [[1, 'fix', { ...JANE[2], test: true }], [1, 'fix-done', { ...STARTED[2], test: true }], [10, 'resolved', { auto: true }]], { ...TEST, closed: 10 }, 'Closed by itself after 10 min', 'A test incident closes by itself after 10 minutes.',
         ['Approved by jane Test: nothing was started', 'The test incident closed by itself']],
@@ -94,11 +94,11 @@ for (const [name, events, more, fix, band, inFile, dot] of [
     ['never answered', [AUTO], {}, 'Fix ran by itself Fix ran, but no clear result is recorded. Start the kiosk server ran at 9:01 am. No answer was recorded: the server may have restarted during the start.', [`Start the kiosk server: no clear result is recorded.${NEEDS}`, ''], '(no clear result is recorded)', 'green'],
     ['failed to start', [JANE, [2, 'fix-done', { ok: false, message: 'Failed to start server' }]], {}, 'Approved by jane The start is recorded as failed. Start the kiosk server ran at 9:02 am. Failed to start server.', [`Start the kiosk server: the start is recorded as failed.${NEEDS}`, ''],
         'Fix recorded as failed: Start the kiosk server, approved by jane', 'red'],
-    ['started, but its checks failed', [JANE, STARTED, FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.', [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], '(its checks failed)', 'red'],
+    ['started, but its checks failed', [JANE, STARTED, FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.', [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], ['(its checks failed)', '9:02 am The fix answered: Server started successfully 9:03 am The checks after the fix failed: the kiosk server did not answer every time 4 How it ended'], 'red'],
     ['has an answer that reads as failed, and checks that failed too', [JANE, [2, 'fix-done', { ok: false }], FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.',
         [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], '(its checks failed)', 'red'],
     ['started, but its wall page does not load', [JANE, STARTED, [3, 'fix-verified', { ...FAILED[2], service: true }]], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server answers, but the wall page or its data does not load from it.',
-        [`Start the kiosk server started. The kiosk server answers, but the wall page or its data does not load from it.${NEEDS}`, ''], '(its checks failed)', 'red'],
+        [`Start the kiosk server started. The kiosk server answers, but the wall page or its data does not load from it.${NEEDS}`, ''], ['(its checks failed)', 'The checks after the fix failed: the kiosk server answers, but the wall page or its data does not load from it 4 How it ended'], 'red'],
     ['passed its checks', [JANE, STARTED, PASSED], {}, `Approved by jane Fix worked. Start the kiosk server ran at 9:02 am. Checked after it: ${CHECKED} The incident closes once the next health checks see it too, usually within 15 minutes.`, [`Start the kiosk server worked: ${CHECKED}`, 'Checks passed'], '(its checks passed, level 3 of 5)', 'green'],
     ['passed its checks, but its answer was lost', [AUTO, PASSED], {}, 'Fix ran by itself Fix worked. Start the kiosk server ran at 9:01 am.', [`Start the kiosk server worked: ${CHECKED}`, 'Checks passed'], '(its checks passed, level 3 of 5)', 'green'],
     ['has a check nobody can read', [JANE, STARTED, [3, 'fix-verified', {}]], {}, 'Approved by jane Fix ran. Start the kiosk server finished at 9:02 am. The incident closes once the next checks see it working', ['Start the kiosk server finished. The next checks show whether it worked.', 'Fixing'], '(no clear result is recorded)', 'green'],
@@ -121,21 +121,23 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.equal(said.band[1], band[1]);
         if (band[0] instanceof RegExp) assert.match(said.band[0], band[0]);
         else assert.equal(said.band[0], band[0]);
-        assert.ok(said.file.includes(inFile), said.file);
+        for (const words of [].concat(inFile)) assert.ok(said.file.includes(words), said.file);
         assert.equal(said.dot, dot);
         assert.equal(said.title, 'Still open');
         assert.doesNotMatch(Object.values(said).join(' '), /did not help|did not work|did not bring|still does not answer/);
     });
 }
 
-test('a fix that used up its runs by itself: the incident is still open, and what ran is not called useless', async () => {
-    const settings = require('../../backend/features/aiops/settings'), { read } = settings, before = process.env.KIOSK_AUTOMATION;
-    settings.read = () => ({ ...read(), fixes: { 'start-kiosk': 'auto' } });
+test('a fix that ran and may run by itself: the incident is still open, and what ran is not called useless', async () => {
+    const settings = require('../../backend/features/aiops/settings'), { read } = settings, before = process.env.KIOSK_AUTOMATION, fixes = { 'start-kiosk': 'auto' };
+    settings.read = () => ({ ...read(), fixes, fixDelayMinutes: 30 });
     process.env.KIOSK_AUTOMATION = 'on';
     try {
         const again = [AUTO, STARTED, PASSED].map(([minute, ...event]) => [minute + 15, ...event]);
         const { fix } = await shown([AUTO, STARTED, PASSED, ...again], { now: 40, closed: null });
         assert.match(fix, /^Start the kiosk server is ready\. It ran by itself 2 times and the incident is still open, so it waits for a System Admin now\. Approve and start/);
+        fixes['start-kiosk'] = 'delayed';
+        assert.match((await shown([JANE, STARTED, FAILED], { now: 20, closed: null })).fix, /^Start the kiosk server is ready\. If nobody approves it, it runs by itself not before 9:30 am\. The incident is still open after the run at 9:02 am\. At most 2 runs/);
     } finally {
         settings.read = read;
         if (before === undefined) delete process.env.KIOSK_AUTOMATION;
