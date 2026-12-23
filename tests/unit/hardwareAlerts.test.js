@@ -13,7 +13,8 @@ require.cache[jsonFilePath] = {
     id: jsonFilePath, filename: jsonFilePath, loaded: true,
     exports: {
         readJson: (file, fallback) => (Object.prototype.hasOwnProperty.call(memory, file) ? JSON.parse(JSON.stringify(memory[file])) : fallback),
-        writeJsonAtomic: (file, data) => { memory[file] = JSON.parse(JSON.stringify(data)); }
+        writeJsonAtomic: (file, data) => { memory[file] = JSON.parse(JSON.stringify(data)); },
+        waitForSave: () => false
     }
 };
 const paths = require('../../backend/core/paths');
