@@ -502,6 +502,8 @@ async function mtCheckNow() {
         // request that is still out is older than this check, so a new one takes its turn
         mt.busy.overview = false;
         mtLoad('overview');
+        // the page was left while the check ran: the header asks for the new state now and not up to a minute later
+        if (!incidentsPageOpen()) refreshMaintenanceDot(true);
     }
 }
 
@@ -528,8 +530,8 @@ async function refreshMaintenanceDot(force, land) {
     const page = document.getElementById('maintenance-page');
     if (force !== true && page && page.classList.contains('active')) return;
     const from = mtNow();
-    // an overview that was asked later knows more than this answer
-    const old = () => mt.overviewFrom !== null && mt.overviewFrom > from;
+    // the open page reads the state itself, and an overview that was asked later knows more than this answer
+    const old = () => (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
     try {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
         if (!old()) {

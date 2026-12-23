@@ -52,7 +52,7 @@ function pageAt({ abort = true, aborts = true } = {}) {
         loadIncidents: (all) => { page.loads.push('incidents ' + all); },
         showNotification: (text) => { page.notes.push(text); },
         escapeHtml: (s) => String(s),
-        MT_NODES: {},
+        MT_NODES: {}, incidentsPageOpen: () => page.open,
         mtPaint: () => { page.paints += 1; }, mtPaintLive: () => { page.livePaints += 1; }
     });
     if (abort) ctx.AbortController = AbortController;

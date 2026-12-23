@@ -245,6 +245,45 @@ test('a status that was asked before the newest overview changes nothing', QUICK
     }
 });
 
+test('a fault that Check now finds after the page was left reaches the header at once', QUICK, async () => {
+    const p = await goodPage();
+    p.run('mtCheckNow()');
+    await p.flush();
+    p.leave();
+    const before = p.asks(STATUS).length;
+    await p.pass(3000);
+    await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
+    assert.equal(p.asks(STATUS).length, before + 1);
+    await p.last(STATUS).answer({ success: true, status: status(p.t, 'db') });
+    assert.equal(p.button()[0], 'fault');
+    // on the open page the page itself shows it, and nothing more is asked
+    await p.open();
+    await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t, 'db') });
+    const open = p.asks(STATUS).length;
+    p.run('mtCheckNow()');
+    await p.flush();
+    await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
+    assert.equal(p.asks(STATUS).length, open);
+});
+
+test('a status that was asked before the page was opened never replaces what Check now found there', QUICK, async () => {
+    for (const end of [(p) => p.last(STATUS).answer({ success: true, status: status(p.t - 60000) }), (p) => p.last(STATUS).fail()]) {
+        const p = await goodPage();
+        p.leave();
+        p.run('refreshMaintenanceDot(true)');
+        await p.flush();
+        await p.open();
+        p.run('mtCheckNow()');
+        await p.pass(2000);
+        await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
+        const said = [p.head(), p.button().join()];
+        assert.deepEqual([said[0], p.button()[0]], ['The database does not answer.', 'fault']);
+        await end(p);
+        p.run('mtPaint()');
+        assert.deepEqual([p.head(), p.button().join()], said, String(end));
+    }
+});
+
 test('a hardware reading that comes while another page is open is painted when the page is opened', QUICK, async () => {
     const p = await goodPage(), cpu = () => p.run('mt.el.hw.cpu.b.dataset.v');
     await p.last('/hardware/live').answer({ success: true, live: { cpu: 12 } });
