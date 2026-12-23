@@ -1642,9 +1642,16 @@ const sendBadgeEmail = async (recipientEmail, userData) => {
 // The thank you email of a feedback submission adds its start and end to that submission's trace
 // (backend/features/trace/submissionTrace.js), so the live twin shows whether the email went out and how long it took
 const traceContext = require('../../core/traceContext');
+const visitorLimit = require('./visitorLimit');
 async function sendThankYouEmailTraced(...args) {
     const trace = traceContext.current();
     traceContext.note(trace, 'email_start');
+    // the preview of the Email page (previewTransport) sends nothing, so it takes no place and is never stopped
+    const isPreview = Boolean(args[4] && args[4].previewTransport);
+    if (!isPreview && !visitorLimit.takePlace()) {
+        traceContext.note(trace, 'email_done', { success: false });
+        return { success: false, error: visitorLimit.STOPPED };
+    }
     try {
         const result = await sendThankYouEmail(...args);
         traceContext.note(trace, 'email_done', { success: Boolean(result && result.success) });

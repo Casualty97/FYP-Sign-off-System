@@ -15,6 +15,15 @@ Look (12 Nov 2026, picked from mockups): a status line on top says whether the k
 The email account set up on this page also sends the emails of a forgotten admin password (the code and link, "your
 password was changed", and "your email was changed" to the old address): see docs/features/users.md.
 
+The thank you emails to visitors have a limit (backend/features/email/visitorLimit.js): at most 300 are started in any
+60 minutes, all devices together. The sign off form is open to everyone on the network and writes to the address that
+was typed in, so without a limit one device could make the mail account send to hundreds of strangers. Every email that
+is started counts, also one that fails. Above the limit the sign off is saved as always, its feedback row keeps
+email_sent = 0 and the server log says why. The email can be sent later with POST
+/api/feedback/feedback/:id/retry-email, but no page has a button for it yet. Emails to admins do not count and are
+never stopped, and the preview of the Email page takes no place. Each server counts its own emails in memory, so a
+restart starts at zero. POST /api/feedback/send-email (admins only, no page calls it) does not go through the limit.
+
 Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
