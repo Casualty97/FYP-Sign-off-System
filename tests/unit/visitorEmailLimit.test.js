@@ -229,7 +229,7 @@ test('10 emails about Lost & Found reports go out in 24 hours, and a place comes
     const first = clock + HOUR;
     for (let id = 1; id <= 10; id++) { clock += HOUR; assert.equal((await report(id)).success, true, `report ${id}`); }
     for (let id = 11; id <= 13; id++) assert.match((await report(id)).error, /sent 10 emails about Lost & Found reports in 24 hours/);
-    assert.equal(mails.length, 10);
+    assert.deepEqual(mails.map((mail) => mail.subject), Array.from({ length: 10 }, (_, i) => `Lost & Found report LF-${String(i + 1).padStart(5, '0')}: LOST item`));
     assert.deepEqual(pauseLines().map(([level]) => level), ['log'], 'one line, and not a warning that opens an incident');
     assert.match(pauseLines()[0][1], /The reports are still saved/);
     clock = first + DAY - 1;
