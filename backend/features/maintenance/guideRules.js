@@ -265,7 +265,83 @@ function answerOutcome(key, answer) {
     return outcome === null ? null : { key, outcome, reason: outcome === 'unknown' ? 'staff' : null, answer };
 }
 
+const RULES_VERSION = 1;
+// the steps in the order they are asked: the first four read records and run together, the others need a person
+const CHECKS = ['archive', 'exports', 'servers', 'pc', 'backup', 'disk', 'restart'];
+const RECORDS = CHECKS.slice(0, 4);
+const DID = ['start', 'retry', 'answer', 'recheck'];
+const RETRY = ['unreadable', 'too-early'];
+const stillRuns = (check) => Boolean(check) && Array.isArray(check.runs) && check.runs.some((run) => run && run.ended === 'running');
+
+// Whether a check may be asked: not asked yet, not readable or too early the last time, or an archive that was still
+// running then. Every other outcome is final for its opening.
+const mayAsk = (check) => !check || RETRY.includes(check.reason) || stillRuns(check);
+
+// The saved steps of one opening put together. events: all events of the incident, as the store gives them. A step is an
+// event of the type 'guide' with the detail { v, opening, did, asked, checks, reading, result, archive, waits }: asked is
+// from timeAsked(), checks holds the outcomes of that press, and the others are from readingOf(), compare(),
+// archiveThen() and waitsSince(), null when there is none.
+// Gives { steps, checks, readings, asked, others, unread }: checks by key, others counts the steps of other openings by
+// their start, and unread counts the steps of this one that newer rules saved or that are damaged.
+function stateOf(events, opening) {
+    const state = { steps: [], checks: {}, readings: [], asked: null, others: {}, unread: 0 };
+    const saved = (Array.isArray(events) ? events : []).filter((event) => event && event.type === 'guide');
+    for (const event of saved.sort((a, b) => Number(a.id) - Number(b.id))) {
+        const d = event.detail || {};
+        const own = timeOf(d.opening);
+        if (own !== null && own !== timeOf(opening)) state.others[own] = (state.others[own] || 0) + 1;
+        else if (own === null || d.v !== RULES_VERSION || !DID.includes(d.did)) state.unread += 1;
+        else {
+            const checks = (Array.isArray(d.checks) ? d.checks : []).filter((check) => check && CHECKS.includes(check.key));
+            for (const check of checks) {
+                const had = state.checks[check.key];
+                // an archive that was seen running stays a lead when a later try could not be read
+                if (mayAsk(had) && !(had && had.outcome === 'lead' && RETRY.includes(check.reason))) state.checks[check.key] = check;
+            }
+            if (d.reading) state.readings.push(d.reading);
+            if (d.asked && (!state.asked || state.asked.lastNormal === null)) state.asked = d.asked;
+            state.steps.push({ at: timeOf(event.at), did: d.did, checks, reading: d.reading || null, result: d.result || null, archive: d.archive || null, waits: d.waits || null });
+        }
+    }
+    return state;
+}
+
+// What comes next. closed: whether the incident is closed. busy: isBusy() at this moment, because an archive can start
+// after the archive check was answered for good.
+// Gives { next, again, leftOut, askFirst, recheck }:
+//   next:     'start', 'database-panel' (the database does not answer), 'wait-archive', 'recheck' (the archive that was
+//             running has ended), 'backup', 'disk', 'restart' or null
+//   again:    the record checks that may be asked again
+//   leftOut:  the steps that are not shown, [{ key, reason }]
+//   askFirst: before a restart of MySQL, the checks that do not show that nothing is reading from it
+//   recheck:  whether the database may be checked again
+function nextStep(state, { closed, busy }) {
+    const { checks, readings, steps } = state;
+    if (!steps.length) return { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false };
+    const newest = readings[readings.length - 1];
+    const band = bandOf(newest);
+    const open = closed === false;
+    const ran = stillRuns(checks.archive);
+    const runs = busy === true || (ran && busy !== false);
+    const over = band === 'under' ? 'under-line' : !open ? 'closed' : null;
+    // a restart of MySQL would break off an archive, and it cannot help an admin server that stood still itself
+    const noRestart = over || (runs ? 'archive-running'
+        : busy !== false || ran || !checks.archive || checks.archive.outcome === 'unknown' ? 'archive-not-known'
+            : !checks.servers || checks.servers.reason === 'too-early' ? 'servers-not-checked'
+                : checks.servers.adminBlocked ? 'admin-blocked'
+                    : band !== 'slow' || newest.rounds !== 'ok' ? 'not-seen-slow' : null);
+    const leftOut = [['disk', over], ['restart', noRestart]].filter(([key, reason]) => reason && !checks[key]).map(([key, reason]) => ({ key, reason }));
+    const todo = CHECKS.slice(4).filter((key) => !checks[key] && !leftOut.some((step) => step.key === key));
+    const next = band === 'under' ? null : open && band === 'failed' ? 'database-panel' : open && runs ? 'wait-archive' : open && ran ? 'recheck' : todo[0] || null;
+    return {
+        next, again: RECORDS.filter((key) => mayAsk(checks[key])), leftOut,
+        askFirst: next === 'restart' ? ['exports', 'backup'].filter((key) => !checks[key] || checks[key].outcome !== 'clear') : [],
+        recheck: open
+    };
+}
+
 module.exports = {
-    alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome
+    alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
+    mayAsk, stateOf, nextStep, RULES_VERSION, CHECKS, RECORDS
 };
 // <Jun Kai end>

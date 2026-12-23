@@ -489,4 +489,132 @@ test('names, email addresses and file names in the records reach no result', () 
     for (const text of ['Wei Ming', 'example.com', '.zip']) assert.ok(!out.includes(text), text);
     assert.ok(out.includes('DATA_EXPORT_PHOTOS_ALL'), 'the rows were used');
 });
+
+// saved steps as the incident store gives them back
+let lastId = 100;
+const guideEvent = (min, did, more = {}) => ({ id: ++lastId, type: 'guide', at: iso(at(min)), detail: JSON.parse(JSON.stringify({ v: 1, opening: iso(OPENED), did, checks: [], ...more })) });
+const CLEAR = { archive: archive([]), exports: exported([]), servers: servers({}), pc: pc(EACH_MINUTE) };
+const pressed = (more = {}) => Object.values({ ...CLEAR, ...more });
+const started = (ms = 1240, more = {}) => guideEvent(31, 'start', { asked: ASKED, checks: pressed(more), reading: reading(31, ms) });
+const answered = (min, key, answer) => guideEvent(min, 'answer', { checks: [rules.answerOutcome(key, answer)] });
+const rechecked = (min, ms, more = {}) => guideEvent(min, 'recheck', { reading: reading(min, ms), ...more });
+const next = (events, more = {}) => rules.nextStep(rules.stateOf(events, iso(OPENED)), { closed: false, busy: false, ...more });
+const left = (out) => out.leftOut.map((step) => [step.key, step.reason]);
+
+test('nothing saved yet: the first step is to start the checks', () => {
+    assert.deepEqual(next([]), { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false });
+    assert.equal(next(null).next, 'start');
+});
+
+test('with nothing in the records the steps are the backup, Task Manager and the restart of MySQL, in that order', () => {
+    const events = [started()];
+    assert.deepEqual(next(events), { next: 'backup', again: [], leftOut: [], askFirst: [], recheck: true });
+    events.push(answered(33, 'backup', 'no'));
+    assert.equal(next(events).next, 'disk');
+    events.push(answered(35, 'disk', 'nothing'));
+    assert.deepEqual(next(events), { next: 'restart', again: [], leftOut: [], askFirst: [], recheck: true });
+    events.push(answered(50, 'restart', 'not-done'));
+    assert.deepEqual(next(events), { next: null, again: [], leftOut: [], askFirst: [], recheck: true });
+});
+
+test('a running archive comes first, and nothing is restarted while it runs', () => {
+    const running = { archive: archive([run(at(11), null)]) };
+    const events = [started(1240, running)];
+    assert.deepEqual([next(events, { busy: true }).next, left(next(events, { busy: true })), next(events, { busy: true }).again], ['wait-archive', [['restart', 'archive-running']], ['archive']]);
+    // it has ended since: the database has to be checked again before anything else is said
+    assert.deepEqual([next(events).next, left(next(events))], ['recheck', [['restart', 'archive-not-known']]]);
+    assert.equal(next(events, { busy: undefined }).next, 'wait-archive', 'whether it still runs was not passed in');
+    events.push(rechecked(50, 1100, { checks: [archive([run(at(11), at(43))], { now: at(50) })] }));
+    assert.deepEqual([next(events).next, next(events).again], ['backup', []], 'it ended and the database is still slow');
+    // the archive check was answered for good, but an archive started later
+    const later = [started(), answered(33, 'backup', 'no'), answered(35, 'disk', 'nothing')];
+    assert.deepEqual([next(later, { busy: true }).next, left(next(later, { busy: true }))], ['wait-archive', [['restart', 'archive-running']]]);
+});
+
+test('under the alarm line no further step is needed, and slow again later brings the steps back', () => {
+    const events = [started(), rechecked(40, 480)];
+    assert.deepEqual(next(events), { next: null, again: [], leftOut: [{ key: 'disk', reason: 'under-line' }, { key: 'restart', reason: 'under-line' }], askFirst: [], recheck: true });
+    events.push(rechecked(45, 900));
+    assert.deepEqual([next(events).next, left(next(events))], ['backup', []]);
+});
+
+test('a failed check points to the database panel', () => {
+    const out = next([started(), rechecked(40, null)]);
+    assert.deepEqual([out.next, left(out), out.recheck], ['database-panel', [['restart', 'not-seen-slow']], true]);
+});
+
+test('once the incident has closed only the question about the backup is left', () => {
+    const none = [guideEvent(80, 'start', { asked: ASKED, checks: pressed() })];
+    assert.deepEqual(next(none, { closed: true }), { next: 'backup', again: [], leftOut: [{ key: 'disk', reason: 'closed' }, { key: 'restart', reason: 'closed' }], askFirst: [], recheck: false });
+    assert.equal(next([...none, answered(81, 'backup', 'yes')], { closed: true }).next, null);
+    assert.equal(next([started(1240, { archive: archive([run(at(11), null)]) })], { closed: true, busy: true }).next, 'backup', 'nothing to wait for');
+    assert.equal(next([started(), rechecked(40, null)], { closed: true }).next, 'backup');
+    // what was answered before it closed is not listed as left out
+    assert.deepEqual(left(next([started(), answered(33, 'backup', 'no'), answered(34, 'disk', 'mysql')], { closed: true })), [['restart', 'closed']]);
+});
+
+test('the restart of MySQL is held back whenever something speaks against it or is not known', () => {
+    const done = [answered(33, 'backup', 'no'), answered(35, 'disk', 'nothing')];
+    const reason = (first, more) => { const out = next([first, ...done], more); return [out.next, ...left(out).flat()]; };
+    assert.deepEqual(reason(started()), ['restart']);
+    assert.deepEqual(reason(started(), { busy: undefined }), [null, 'restart', 'archive-not-known']);
+    assert.deepEqual(reason(started(1240, { archive: archive(null, { busy: false }) })), [null, 'restart', 'archive-not-known']);
+    assert.deepEqual(reason(started(1240, { archive: null })), [null, 'restart', 'archive-not-known']);
+    assert.deepEqual(reason(started(1240, { servers: servers({ admin: lines(4120, (i) => (i === 15 ? { loopMaxMs: 1800 } : {})) }) })), [null, 'restart', 'admin-blocked']);
+    assert.deepEqual(reason(started(1240, { servers: servers({}, { now: OPENED + 30000 }) })), [null, 'restart', 'servers-not-checked']);
+    assert.deepEqual(reason(started(1240, { servers: null })), [null, 'restart', 'servers-not-checked']);
+    // no reading at all, one without a line, and one taken while the PC was waking up
+    for (const taken of [null, reading(31, 1240, { line: null }), reading(31, 1240, { rounds: 'woke-up' })]) {
+        assert.deepEqual(reason(guideEvent(31, 'start', { asked: ASKED, checks: pressed(), reading: taken })), [null, 'restart', 'not-seen-slow']);
+    }
+    // an archive with a sure end does not stand in the way, one whose end is not known does
+    assert.deepEqual(reason(started(1240, { archive: archive([run(at(11), at(24))]) })), ['restart']);
+    assert.deepEqual(reason(started(1240, { archive: archive([run(at(11), at(24), { restarted: true })]) })), [null, 'restart', 'archive-not-known']);
+});
+
+test('before a restart staff first ask about an export or a backup that may still be reading', () => {
+    const ask = (exportsCheck, backup) => next([started(1240, { exports: exportsCheck }), answered(33, 'backup', backup), answered(35, 'disk', 'mysql')]).askFirst;
+    assert.deepEqual(ask(exported([]), 'no'), []);
+    assert.deepEqual(ask(exported([row(at(12), 'DATA_EXPORT_PHOTOS_ALL')]), 'no'), ['exports']);
+    assert.deepEqual(ask(exported(null), 'no'), ['exports'], 'the audit rows could not be read');
+    assert.deepEqual([ask(exported([]), 'yes'), ask(exported([]), 'not-found-out')], [['backup'], ['backup']]);
+});
+
+test('a check that could not be read or was too early may be asked again, a final one may not', () => {
+    const early = servers({}, { now: OPENED + 30000 });
+    assert.deepEqual([undefined, archive(null, { busy: false }), early, archive([run(at(11), null)])].map(rules.mayAsk), [true, true, true, true]);
+    const final = [archive([]), archive([run(at(11), at(24))]), exported([], { keptFrom: at(20) }), pc([]), rules.answerOutcome('backup', 'not-found-out'), rules.answerOutcome('restart', 'done')];
+    assert.deepEqual(final.map(rules.mayAsk), final.map(() => false));
+    assert.deepEqual(next([started(1240, { archive: archive(null, { busy: false }), servers: early })]).again, ['archive', 'servers']);
+    assert.deepEqual(next([guideEvent(31, 'start', { checks: [CLEAR.archive] })]).again, ['exports', 'servers', 'pc'], 'three checks are missing from the saved step');
+});
+
+test('the first final answer to a check counts, and later ones change nothing', () => {
+    const checks = (events) => rules.stateOf(events, OPENED).checks;
+    const answers = checks([started(), answered(33, 'backup', 'no'), answered(34, 'backup', 'yes')]);
+    assert.equal(answers.backup.answer, 'no');
+    const events = [started(1240, { archive: archive(null, { busy: false }) }), guideEvent(33, 'retry', { checks: [archive([run(at(11), null)])] })];
+    assert.deepEqual([checks(events).archive.outcome, checks(events).archive.runs[0].ended], ['lead', 'running']);
+    events.push(guideEvent(35, 'recheck', { checks: [archive(null, { busy: false })] }));
+    assert.equal(checks(events).archive.outcome, 'lead', 'seen running before, and only this try could not be read');
+    // the server restarted during the run, so its end is not known: that is news and replaces "still running"
+    const restarted = [...events, guideEvent(40, 'recheck', { checks: [archive([run(at(11), at(38), { restarted: true })], { now: at(40) })] })];
+    assert.deepEqual(short(checks(restarted).archive), ['unknown', 'not-recorded']);
+    events.push(guideEvent(50, 'recheck', { checks: [archive([run(at(11), at(43))], { now: at(50) })] }), guideEvent(55, 'recheck', { checks: [archive([])] }));
+    assert.deepEqual([checks(events).archive.outcome, checks(events).archive.runs[0].end], ['lead', at(43)]);
+    // the order in which they were saved counts, not the order of the list or the times on them
+    assert.equal(checks([answered(50, 'backup', 'yes'), answered(20, 'backup', 'no')].reverse()).backup.answer, 'yes');
+});
+
+test('steps of another opening, of newer rules and damaged ones are counted and not used', () => {
+    const other = (more) => guideEvent(31, 'answer', { checks: [rules.answerOutcome('backup', 'yes')], ...more });
+    const events = [
+        other({ opening: iso(at(-600)) }), other({ opening: iso(at(-600)) }), other({ opening: iso(at(-600)), v: 2 }), other({ v: 2 }), other({ v: '1' }), other({ did: 'fix' }), other({ opening: 'soon' }),
+        { id: 1, type: 'guide', at: iso(at(31)), detail: null }, { id: 2, type: 'note', at: iso(at(31)), detail: other().detail }, null
+    ];
+    const state = rules.stateOf(events, OPENED);
+    assert.deepEqual([state.steps, state.checks, state.others, state.unread], [[], {}, { [at(-600)]: 3 }, 5]);
+    const damaged = rules.stateOf([guideEvent(31, 'start', { checks: 'none' }), guideEvent(32, 'retry', { checks: [null, { key: 'fix', outcome: 'lead' }] })], OPENED);
+    assert.deepEqual([damaged.steps.length, damaged.checks], [2, {}]);
+});
 // <Jun Kai end>
