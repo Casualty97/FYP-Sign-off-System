@@ -14,7 +14,7 @@ const { isLocalDbHost } = require('../../core/dbHost');
 // what install.cmd registers (KioskCommon.ps1), and the usual service of a development PC. Services lists the display name
 const INSTALLED = { name: 'RPXKioskMySQL', display: 'RP Xperience Centre Kiosk database' };
 const DEVELOPMENT = { name: 'MySQL84', display: 'MySQL84' };
-// the lookup took 5 to 7 s on a development PC; nobody waits for it, so a slow PC gets plenty of time
+// the lookup took 5 to 11 s on a development PC; nobody waits for it, so a slow PC gets plenty of time
 const TIMEOUT_MS = 30 * 1000;
 // a proven service is looked up again after an hour, or after 4 minutes when the database does not answer; without a
 // proof it is 4 minutes too, just under the 5 minutes between two rounds of the health checks
