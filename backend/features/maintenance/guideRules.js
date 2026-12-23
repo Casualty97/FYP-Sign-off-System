@@ -10,7 +10,7 @@ const { K, LATENCY_FLOOR_MS, markRounds } = require('../aiops/detectors');
 const { timeOf } = require('../aiops/episodes');
 const { auditKind } = require('./evidence');
 const { BEFORE_MS } = require('./incidentFile');
-const { AFTER_MS, GAP_MS, SLACK_MS } = require('./serverDiagnosis');
+const { AFTER_MS, EVERY_MS, GAP_MS, SLACK_MS, coverOf } = require('./serverDiagnosis');
 
 const number = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 // a limit that was not passed in is never kept
@@ -87,12 +87,13 @@ function compare(before, after, clockJumpMs) {
     };
 }
 
-// The database answers in the rounds, { at, ms }, ms null when the check failed. Times that run backwards mean that the
-// PC's clock was set back: the rounds cannot be put in order then, so none of them is used.
+// The database answers in the rounds, { at, ms }, ms null when the check failed. null when the rounds cannot be used: no
+// list, or times that run backwards, because the PC's clock was set back and they cannot be put in order then.
 function answersOf(runs) {
-    const list = (Array.isArray(runs) ? runs : []).flatMap((run) => (run && Array.isArray(run.results) ? run.results : [])
+    if (!Array.isArray(runs)) return null;
+    const list = runs.flatMap((run) => (run && Array.isArray(run.results) ? run.results : [])
         .filter((r) => r && r.key === 'database').map((r) => ({ at: timeOf(run.at), ms: r.status === 'down' ? null : number(r.latencyMs) })));
-    return list.some((c, i) => c.at === null || (i > 0 && c.at < list[i - 1].at)) ? [] : list;
+    return list.some((c, i) => c.at === null || (i > 0 && c.at < list[i - 1].at)) ? null : list;
 }
 
 // When the slow answers began, as close as the health rounds show it, and the time the record checks have to cover.
@@ -109,7 +110,7 @@ function answersOf(runs) {
 function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs, now }) {
     const [opened, began, to] = [timeOf(openedAt), timeOf(since), timeOf(closed === false ? now : lastSeenAt)];
     const slow = (c) => c.ms >= LATENCY_FLOOR_MS;
-    const answers = answersOf(runs).filter((c) => c.ms !== null);
+    const answers = (answersOf(runs) || []).filter((c) => c.ms !== null);
     const before = answers.filter((c) => opened !== null && c.at <= opened);
     let firstSlow = null;
     while (before.length && slow(before[before.length - 1])) firstSlow = before.pop().at;
@@ -340,8 +341,80 @@ function nextStep(state, { closed, busy }) {
     };
 }
 
+const ROUND_MS = 15 * 1000; // a round is dated when its last check is done, some seconds after it timed the database
+
+// What may be said about an archive that was a lead, once it has ended. runs: the health rounds. readings: every reading
+// of this opening, the newest last. Both count as checks of the database, held against the newest alarm line.
+// Gives { code, at }, at being the time of the check that shows it, or null when there is nothing to say: no archive as
+// a lead, one still running, or a newest reading that failed or was taken before the end.
+//   'still-slow':      a check after the end was slow, so the archive alone does not explain it
+//   'against':         the last checks before the end were under the line again, while the archive was still running
+//   'fits':            every check up to the end was slow and the first one after it was not, which is no proof
+//   'not-known':       the checks do not show whether the slow answers stopped with it
+//   'end-not-known':   the end itself is not known for sure
+//   'order-not-known': the PC's clock was changed or the server restarted between the readings
+function archiveThen({ asked, archive, runs, readings, maxAgeMs, clockJumpMs }) {
+    const newest = readings[readings.length - 1];
+    const band = bandOf(newest);
+    const found = archive && archive.outcome === 'lead' ? archive.runs : [];
+    if (!found.length || stillRuns(archive) || (band !== 'under' && band !== 'slow')) return null;
+    if (found.some((run) => run.ended !== 'known')) return { code: 'end-not-known', at: null };
+    if (readings.slice(1).some((reading, i) => compare(readings[i], reading, clockJumpMs).clock !== 'ok')) return { code: 'order-not-known', at: null };
+    const { start, end } = found.reduce((last, run) => (run.end > last.end ? run : last));
+    if (newest.at <= end + ROUND_MS) return null;
+    if (band === 'slow') return { code: 'still-slow', at: newest.at };
+    const rounds = answersOf(runs);
+    if (!rounds || asked.firstSlow === null) return { code: 'not-known', at: null };
+    const slow = (c) => c.ms !== null && c.ms >= newest.line;
+    const under = (c) => c.ms !== null && c.ms < newest.line;
+    const checks = [...rounds, ...readings.map((r) => ({ at: r.at, ms: r.failed ? null : r.ms }))]
+        .filter((c) => c.at >= asked.firstSlow && c.at <= newest.at).sort((a, b) => a.at - b.at);
+    // the alarm line can lie above 500 ms, so the first slow answers may still have been under it
+    const first = checks.find(slow);
+    const since = first ? checks.filter((c) => c.at >= first.at) : [];
+    const lastSlow = since.filter((c) => slow(c) && c.at <= end).pop();
+    const early = lastSlow && since.find((c) => under(c) && c.at > lastSlow.at && c.at >= start && c.at <= end);
+    if (early) return { code: 'against', at: early.at };
+    const [upTo, after] = [since.filter((c) => c.at <= end + ROUND_MS), since.filter((c) => c.at > end + ROUND_MS)];
+    const late = after.find(slow);
+    if (late) return { code: 'still-slow', at: late.at };
+    const fits = upTo.length > 0 && upTo.every(slow) && under(after[0]) && within(end - upTo[upTo.length - 1].at, maxAgeMs) && within(after[0].at - end, maxAgeMs);
+    return fits ? { code: 'fits', at: after[0].at } : { code: 'not-known', at: null };
+}
+
+// Whether requests still had to wait for a database connection after the step before a recheck. servers: the outcome of
+// check 3. lines: { admin, kiosk } from serverReadings.readWindow(). since: the time of that step. clock: from compare().
+// Only readings whose whole span lies after that step count. The recheck itself can be one of the waits.
+// Gives null when check 3 saw no waits before, or { code, from, to } with the time that the readings cover:
+//   'none-since' (both servers' readings are whole and count none), 'still' (a reading that counts some), 'not-yet' (the
+//   first whole reading is not due yet) or 'not-known'
+function waitsSince({ servers, lines, since, clock, now }) {
+    if (!servers || !Array.isArray(servers.seen) || !servers.seen.includes('pool')) return null;
+    const [step, end] = [timeOf(since), timeOf(now)];
+    const say = (code, from = null, to = null) => ({ code, from, to });
+    const began = (l) => (number(l.spanMs) ? timeOf(l.at) - l.spanMs : -1);
+    const kept = ['admin', 'kiosk'].map((name) => (lines && Array.isArray(lines[name]) ? lines[name].filter((l) => l && step !== null && began(l) >= step) : null));
+    // the same moment saved twice: it is not known which figures are right
+    const twice = kept.some((list) => list && new Set(list.map((l) => l.at)).size < list.length);
+    if (clock !== 'ok' || step === null || end === null || twice) return say('not-known');
+    const counts = (l) => (l.queued && typeof l.queued === 'object' && !Array.isArray(l.queued) ? Object.values(l.queued) : [null]);
+    const waited = kept.flatMap((list) => list || []).filter((l) => counts(l).some((n) => Number.isInteger(n) && n > 0)).sort((a, b) => timeOf(a.at) - timeOf(b.at)).pop();
+    if (waited) return say('still', began(waited), timeOf(waited.at));
+    if (kept.includes(null)) return say('not-known');
+    if (kept.some((list) => !list.length)) return say(end - step <= 2 * EVERY_MS + SLACK_MS ? 'not-yet' : 'not-known');
+    const spans = kept.map((list) => [began(list[0]), timeOf(list[list.length - 1].at)]);
+    // an empty count means no waits only when the reading watched every pool
+    const counted = (l) => counts(l).every((n) => Number.isInteger(n) && n >= 0) && Array.isArray(l.watched) && l.watched.length > 0
+        && Object.keys(l.limits || {}).every((pool) => l.watched.includes(pool));
+    const whole = kept.every((list, i) => {
+        const cover = coverOf(list, spans[i][0], spans[i][1]);
+        return list.every(counted) && !cover.missing.length && !cover.restarts.length && within(spans[i][0] - step, EVERY_MS + SLACK_MS) && within(end - spans[i][1], EVERY_MS + SLACK_MS);
+    });
+    return whole ? say('none-since', Math.max(spans[0][0], spans[1][0]), Math.min(spans[0][1], spans[1][1])) : say('not-known');
+}
+
 module.exports = {
     alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
-    mayAsk, stateOf, nextStep, RULES_VERSION, CHECKS, RECORDS
+    mayAsk, stateOf, nextStep, archiveThen, waitsSince, RULES_VERSION, CHECKS, RECORDS
 };
 // <Jun Kai end>
