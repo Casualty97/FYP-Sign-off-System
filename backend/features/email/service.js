@@ -31,7 +31,7 @@ const path = require('path');
 const paths = require('../../core/paths');
 const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
-const { getEmailConfig } = require('./configStore');
+const { getEmailConfig, emailConfigProblem } = require('./configStore');
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
 
@@ -996,6 +996,10 @@ let SENDER_EMAIL;
 // Initialize / reload email transporter from config file
 async function reloadEmailService() {
     const cfg = getEmailConfig();
+    // <Jun Kai start> a file that cannot be read is not "no account": the login in use stays, and the error says why
+    const problem = emailConfigProblem();
+    if (problem) throw new Error(problem);
+    // <Jun Kai end>
     const provider = (cfg.provider || '').toLowerCase();
 
     let transporter;

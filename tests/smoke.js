@@ -673,6 +673,17 @@ async function archiveStep(cookie) {
           await expect('PUT /api/admin/sign-in-settings saves never (0)', `${BASE}/api/admin/sign-in-settings`, (r) => r.body && r.body.success === true && r.body.settings.idleMinutes === 0 || r.text.slice(0, 160), put({ idleMinutes: 0 }));
           await expect('PUT /api/admin/sign-in-settings puts the minutes back', `${BASE}/api/admin/sign-in-settings`, (r) => r.body && r.body.success === true && r.body.settings.idleMinutes === idleSaved.settings.idleMinutes || r.text.slice(0, 160), put(idleSaved.settings));
         } else fail('PUT /api/admin/sign-in-settings round trip skipped: GET /api/admin/sign-in-settings gave no settings');
+        // every save above is an audited action: its entry is a file on the PC until the database has it (core/pendingAudit.js)
+        let audit = null;
+        for (let i = 0; i < 20 && !(audit && audit.waiting === 0); i++) {
+          if (i) await sleep(250);
+          const answer = (await get(`${BASE}/api/admin/maintenance/local`, { headers: { cookie } })).body;
+          audit = (answer && answer.local && answer.local.audit) || null;
+        }
+        await expect('both saves of the sign-in settings are in Audit Logs with the right time, and no audit entry waits on the PC', `${BASE}/api/admin/audit-logs?limit=50`, (r) => {
+          const rows = ((r.body && r.body.logs) || []).filter((l) => l.action === 'ADMIN_IDLE_SIGNOUT_UPDATE' && Math.abs(Date.now() - Date.parse(l.created_at)) < 600000);
+          return audit && audit.readable === true && audit.waiting === 0 && audit.stopped === null && audit.notKept.signedIn === 0 && rows.length >= 2 || `rows: ${rows.length}, audit: ${JSON.stringify(audit)}`;
+        }, { headers: { cookie } });
         // <Jun Kai end>
         // anomaly detection: the settings round trip, then one test incident through acknowledge, verdict and resolve
         const AIOPS = `${BASE}/api/admin/aiops`;

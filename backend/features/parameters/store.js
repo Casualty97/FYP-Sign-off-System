@@ -49,14 +49,12 @@
 // ============================================================
 //
 
-const fs = require('fs');
-const path = require('path');
-const paths = require('../../core/paths');
 const { contentSettings: defaultContentSettings } = require('../../config/defaults/parametersConfig.json');
 const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d');
 const { safeScreenSize } = require('./screenSize');
 
-const CONFIG_FILE = paths.dataFile('parametersConfig.json');
+// <Jun Kai/> reads backend/data/parametersConfig.json, and keeps a copy of a damaged file before it is saved over
+const settingsFile = require('../../core/settingsFile').open('parametersConfig.json');
 
 // Default parameters if file doesn't exist
 const DEFAULT_CONFIG = {
@@ -294,15 +292,7 @@ function mergeWithDefaults(config) {
  * @returns {Object} Parameters configuration object
  */
 function readParametersConfig() {
-  try {
-    if (fs.existsSync(CONFIG_FILE)) {
-      const fileContent = fs.readFileSync(CONFIG_FILE, 'utf8');
-      return mergeWithDefaults(JSON.parse(fileContent));
-    }
-  } catch (error) {
-    console.error('❌ Error reading parameters config:', error.message);
-  }
-  return mergeWithDefaults({});
+  return mergeWithDefaults(settingsFile.read() || {}); // <Jun Kai/> nothing that can be read: the built in settings
 }
 
 /**
@@ -312,11 +302,7 @@ function readParametersConfig() {
  */
 function writeParametersConfig(config) {
   try {
-    const configDir = path.dirname(CONFIG_FILE);
-    if (!fs.existsSync(configDir)) {
-      fs.mkdirSync(configDir, { recursive: true });
-    }
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(mergeWithDefaults(config), null, 2), 'utf8');
+    settingsFile.save(mergeWithDefaults(config)); // <Jun Kai/>
     console.log('✅ Parameters config saved successfully');
     return true;
   } catch (error) {
