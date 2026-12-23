@@ -34,6 +34,7 @@ function securityHeaders(req, res, next) {
 // Call right after express(): the header that names the server software is dropped as well.
 function apply(app) {
     app.disable('x-powered-by');
+    app.set('env', 'production'); // an error no route handles shows its status only; without this Express adds the stack with the folders of the server
     app.use(securityHeaders);
 }
 

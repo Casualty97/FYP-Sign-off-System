@@ -32,6 +32,7 @@ A settings file that is cut off or damaged (backend/core/settingsFile.js, 23 Dec
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
+- Fixed 23 Dec 2026: the uploads for the feedback background, the leaf, the VIP leaf and the tree background store the picture with the ending of its checked type (.png, .jpg or .webp). Before, they kept the ending of the file's own name, so a web page sent as a picture was served from the kiosk's own address. The fields "Feedback background CSS" and "Digital tree background path" take at most 2000 characters: a whole picture pasted there as text would make every later save larger than the 1 MB that the server reads.
 - getNumberValue turns an empty box into 0, and blank text fields are saved as "" (store.js 217; parameters.js 529): the form should keep the previous value or the default instead.
 - Fixed 23 Dec 2026: the settings files were written straight over the old file, and a damaged parametersConfig.json was replaced by the defaults on the next save without a word (same in email/configStore.js, templateStore.js, the form texts and the pledge topics). Still written the old way: assets/store.js and analysis/cacheStore.js.
 
