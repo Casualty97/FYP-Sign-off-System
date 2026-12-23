@@ -452,6 +452,12 @@ test('the answer says "from this network" when the wrong passwords of others at 
     await many(15, (i) => signIn(`person${i}`, 'wrong'));
     assert.equal((await signIn('other', 'pw-other')).error, 'Too many wrong passwords from this network. Try again in 15 minutes.');
     assert.equal((await signIn('staff', 'pw-staff')).error, 'Too many wrong passwords from this network. Try again in 15 minutes.', 'both are locked: the one that lasts longer is the reason');
+    // both limits are reached with the same wrong password: this person typed the last five
+    fresh();
+    await many(15, (i) => signIn(`person${i}`, 'wrong'));
+    await many(5, (i) => signIn('staff', `typo${i}`));
+    assert.equal((await signIn('staff', 'pw-staff')).error, 'Too many wrong passwords. Try again in 15 minutes.');
+    assert.equal((await signIn('other', 'pw-other')).error, 'Too many wrong passwords from this network. Try again in 15 minutes.');
     // the tries that waited while the lock started get the same text
     fresh();
     const waited = await many(40, (i) => signIn(`person${i}`, 'wrong'));

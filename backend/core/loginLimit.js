@@ -25,8 +25,8 @@ const lines = new Map(); // address -> the tries that wait for a place, oldest f
 
 // MySQL finds systemadmin also when it is written with capitals, accents, full width letters or characters that print
 // nothing, so the name is counted without them. A few letters that NFKD does not take apart, for example đ, still count
-// as another name; the limit of the address holds for those. The first cut keeps a very long text cheap
-const cleanName = (username) => String(username || '').slice(0, 1000).normalize('NFKD').replace(/[\p{M}\p{C}]/gu, '')
+// as another name; the limit of the address holds for those
+const cleanName = (username) => String(username || '').normalize('NFKD').replace(/[\p{M}\p{C}]/gu, '')
     .trim().slice(0, MAX_NAME_LENGTH).toLowerCase();
 const nameKey = (username, address) => `name:${cleanName(username)}|${address || ''}`;
 const addressKey = (address) => `address:${address || ''}`;
