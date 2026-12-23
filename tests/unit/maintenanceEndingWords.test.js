@@ -125,9 +125,9 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         for (const words of [].concat(inFile)) assert.ok(said.file.includes(words), said.file);
         assert.equal(said.dot, dot);
         assert.equal(said.title, 'Still open');
-        if (!/is running|Checking that|is ready|Dry run/.test(fix)) { // a fix that ran reads the same when Offer fixes is switched off after it
+        if (!/is running|Checking that|is ready/.test(fix)) { // reads the same when Offer fixes is switched off after it, only the band then has no fix to offer after a dry run
             const off = await shown(events, { now: 5, closed: null, conf: { offerFixes: false }, ...more });
-            assert.deepEqual([off.fix.slice(0, fix.length), /Failed to start/.test(off.fix), off.band, off.box, off.dot], [fix, /Failed to start/.test(fix), said.band, said.box, dot]);
+            assert.deepEqual([off.fix.slice(0, fix.length), /Failed to start/.test(off.fix), /^Dry run/.test(fix) ? said.band : off.band, off.box, off.dot], [fix, /Failed to start/.test(fix), said.band, said.box, dot]);
         }
         assert.doesNotMatch(Object.values(said).join(' '), /did not help|did not work|did not bring|still does not answer/);
     });
