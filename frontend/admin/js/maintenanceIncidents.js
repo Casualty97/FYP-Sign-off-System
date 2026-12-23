@@ -60,11 +60,12 @@ function miStamp(iso) {
     return new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + maintenanceVerdict.when(ms, ms);
 }
 
-// writes only when the HTML changed, so a poll does not rebuild what is on screen
+// writes only when the HTML changed, so a poll does not rebuild what is on screen. A reader keeps the focused button and
+// the place scrolled to
 function miSet(el, html) {
     if (!el || mi.html.get(el) === html) return false;
     const active = document.activeElement;
-    const held = active && el.contains(active) && active.dataset ? active.dataset.act : null;
+    const held = active && el.contains(active) && active.dataset ? active.dataset.act : null, top = held ? el.scrollTop : 0;
     const opened = el.querySelector('details.mt-proc[open]') !== null;
     // the saved copies a reader opened in the incident file stay open, each by its own start time
     const copies = [...el.querySelectorAll('details.mt-srv-ep[open]')].map((d) => d.dataset.k);
@@ -74,7 +75,8 @@ function miSet(el, html) {
     if (copies.length) el.querySelectorAll('details.mt-srv-ep').forEach((d) => { if (copies.includes(d.dataset.k)) d.open = true; });
     if (held) {
         const again = el.querySelector('[data-act="' + held + '"]');
-        if (again) again.focus();
+        el.scrollTop = top;
+        if (again) again.focus({ preventScroll: true });
     }
     return true;
 }
@@ -1561,6 +1563,7 @@ function miOpenFile(id) {
     miLoadDetail(mi.fileId);
     miPaintFile();
     file.hidden = false;
+    file.scrollTop = 0;
     shade.hidden = false;
     const close = file.querySelector('.mt-x');
     if (close) close.focus();

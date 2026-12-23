@@ -944,6 +944,35 @@ test('the file of a closed opening goes away when the list says it is open, also
     assert.ok(page.html().includes('What changed could not be read.'));
 });
 
+test('painting the file again keeps the place a reader scrolled to and the button that had the focus', async () => {
+    const page = await closedAndRead();
+    const file = page.parts['mt-file'], log = [];
+    // a new inner HTML takes the focused button away, and a browser may move the scroll place with it
+    let html = file.innerHTML, top = 300;
+    Object.defineProperty(file, 'innerHTML', { get: () => html, set: (next) => { html = next; top = 0; log.push('html'); } });
+    Object.defineProperty(file, 'scrollTop', { get: () => top, set: (next) => { top = next; log.push('scrollTop ' + next); } });
+    const button = { dataset: { act: 'close-file' }, focus: (options) => log.push('focus ' + JSON.stringify(options)) };
+    file.contains = (el) => el === button;
+    file.querySelector = (css) => (css === '[data-act="close-file"]' ? button : null);
+    page.ctx.document.activeElement = button;
+    reopenLive(page);
+    await page.paint();
+    assert.deepEqual(log.slice(0, 3), ['html', 'scrollTop 300', 'focus {"preventScroll":true}']);
+    assert.equal(top, 300);
+    // another file starts at its top
+    page.ctx.incidentsList.push(closedRow({ id: 8, title: 'Another incident' }));
+    page.run('miOpenFile(8)');
+    assert.ok(html.includes('Another incident'));
+    assert.equal(top, 0);
+    page.run('miOpenFile(7)');
+    // the focus is somewhere else: the browser keeps the place, and nothing takes the focus
+    log.length = 0;
+    page.ctx.document.activeElement = null;
+    await page.answer(page.files().filter((c) => c.url.endsWith('/7')).pop(), fileOf(EP2, { advice: TWO }));
+    assert.ok(html.includes(TWO));
+    assert.deepEqual(log, ['html']);
+});
+
 test('part 1 names the time it is about', async () => {
     const page = await closedAndRead();
     const heading = () => page.html().match(/<h4><i>1<\/i>([^<]*)<\/h4>/)[1];
