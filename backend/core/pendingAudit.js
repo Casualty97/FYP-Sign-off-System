@@ -26,6 +26,8 @@ const LIMITS = Object.freeze({
     everyMs: MINUTE, // how often waiting entries are tried again
     connectMs: 2000, // for the connection to the database
     answerMs: 5000, // for each answer of the database
+    lockSeconds: 4, // for a table that something else has locked. Below answerMs: the database notices a closed connection
+    // only when its own wait is over, so without this limit every try would leave one more connection there
     unfinishedMs: MINUTE, // a file that never got its name is looked at when it is older than this
     damaged: 100, // set aside files: the newest are kept,
     damagedMs: 30 * DAY, // and none for longer than this
@@ -208,7 +210,10 @@ function createPendingAudit(given = {}) {
                 try { entry = read(file); } catch { continue; } // held by another program, or already sent by the other server
                 if (!entry) { attempt(() => setAside(file, 'its text is not a whole audit entry')); continue; }
                 if (!landed.has(entry.id)) {
-                    if (!connection) connection = await connect();
+                    if (!connection) {
+                        connection = await connect();
+                        await ask(connection, 'SET SESSION lock_wait_timeout = ?', [d.lockSeconds]);
+                    }
                     try {
                         if (!await send(connection, entry)) drop();
                     } catch (error) {

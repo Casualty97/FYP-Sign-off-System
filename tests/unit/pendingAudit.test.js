@@ -30,6 +30,7 @@ function fakeMysql() {
 
     function execute(connection, sql, values) {
         const tx = connection.tx;
+        if (sql === 'SET SESSION lock_wait_timeout = ?') return {};
         if (sql === 'START TRANSACTION') {
             if (tx) execute(connection, 'COMMIT', []);
             connection.tx = { rows: [], ids: [] };
@@ -430,7 +431,7 @@ test('entries written while a run is going all arrive, and the oldest goes first
 
 test('a database that stops answering at any step ends the run in time, and the next run gets through', async (t) => {
     const clock = stopClock(t);
-    for (const step of ['START TRANSACTION', 'INSERT INTO audit_receipts', 'INSERT INTO audit_logs', 'COMMIT']) {
+    for (const step of ['SET SESSION', 'START TRANSACTION', 'INSERT INTO audit_receipts', 'INSERT INTO audit_logs', 'COMMIT']) {
         const s = setup(t);
         const box = s.make();
         s.put(nameOf(1), fileOf(1));
@@ -780,8 +781,10 @@ test('the real driver closes a connection the database never answers on, also wh
     seen.queries.length = 0;
     await box.run();
     assert.deepEqual([box.counts().stopped, s.files()], [null, []]);
-    assert.deepEqual(seen.queries.map((sql) => sql.split(' ').slice(0, 3).join(' ')), ['SET time_zone =', 'START TRANSACTION', 'INSERT INTO audit_receipts', 'INSERT INTO audit_logs', 'COMMIT', 'DELETE FROM audit_receipts']);
-    assert.match(seen.queries[3], new RegExp(`FROM_UNIXTIME\\(${Math.floor(T / 1000)}\\)\\)$`), 'whole seconds of the action');
+    assert.deepEqual(seen.queries.map((sql) => sql.split(' ').slice(0, 3).join(' ')), ['SET time_zone =', 'SET SESSION lock_wait_timeout', 'START TRANSACTION', 'INSERT INTO audit_receipts', 'INSERT INTO audit_logs', 'COMMIT', 'DELETE FROM audit_receipts']);
+    assert.equal(seen.queries[1], 'SET SESSION lock_wait_timeout = 4');
+    assert.ok(pendingAudit.LIMITS.lockSeconds * 1000 < ANSWER, 'the database gives up first, so it keeps no connection of a try');
+    assert.match(seen.queries[4], new RegExp(`FROM_UNIXTIME\\(${Math.floor(T / 1000)}\\)\\)$`), 'whole seconds of the action');
 });
 
 // ---------------------------------------------------------------- people who are not signed in
