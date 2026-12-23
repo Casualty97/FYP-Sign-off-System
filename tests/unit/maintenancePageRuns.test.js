@@ -189,6 +189,18 @@ test('a request that ends while another page is open never changes the button in
     assert.deepEqual(changed, []);
 });
 
+test('a hardware reading that comes while another page is open is painted when the page is opened', QUICK, async () => {
+    const p = await goodPage(), cpu = () => p.run('mt.el.hw.cpu.b.dataset.v');
+    await p.last('/hardware/live').answer({ success: true, live: { cpu: 12 } });
+    assert.equal(cpu(), '12%');
+    p.run("mtLoad('live')");
+    p.leave();
+    await p.last('/hardware/live').answer({ success: true, live: { cpu: 55 } });
+    assert.equal(cpu(), '12%');
+    await p.open();
+    assert.equal(cpu(), '55%');
+});
+
 test('a health request that hangs or fails takes the green off its boxes at once', QUICK, async () => {
     for (const end of ['hangs', 'fails']) {
         const p = await goodPage();
@@ -264,7 +276,8 @@ test('a short check that never answers is given up, and the page really keeps tr
     const asks = p.asks(LOCAL);
     assert.ok(asks.length >= 5, asks.length + ' questions in a minute');
     asks.slice(1).forEach((ask, i) => {
-        assert.ok(ask.from - asks[i].from >= 9000, 'no faster than before');
+        const gap = ask.from - asks[i].from;
+        assert.ok(gap >= 9000 && gap <= 10000, 'the usual wait of 9 s, then the next 5 s round: ' + gap);
         assert.equal(asks[i].stopped, true, 'one question at a time');
     });
 });

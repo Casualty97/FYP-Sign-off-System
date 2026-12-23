@@ -493,8 +493,7 @@ async function mtCheckNow() {
     if (done) {
         Object.keys(MT_NODES).filter((id) => MT_NODES[id].steps).forEach((id) => { const el = mt.el.node[id]; el.classList.remove('is-lit'); void el.offsetWidth; el.classList.add('is-lit'); });
         // the timeline's health checks, the disk prediction and the run count come with the overview only. An overview
-        // request that is still out is older than this check, so it loses its turn and a new one goes out
-        mt.asks.overview = (mt.asks.overview || 0) + 1;
+        // request that is still out is older than this check, so a new one takes its turn
         mt.busy.overview = false;
         mtLoad('overview');
     }
