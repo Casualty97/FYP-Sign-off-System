@@ -67,7 +67,7 @@ const RANK = { under: 0, slow: 1, failed: 2 };
 // clock: 'ok', 'changed' or 'unknown'. When it is not 'ok' the result stays, because the answers are timed on the steady
 // clock, but nothing may be said that puts times of day in order.
 function compare(before, after, clockJumpMs) {
-    const usable = (r) => Boolean(r) && (r.failed === true || (r.failed === false && number(r.ms) !== null));
+    const usable = (r) => Boolean(r) && (r.failed === true || number(r.ms) !== null);
     const both = usable(before) && usable(after);
     const same = both && number(before.pid) !== null && before.pid === after.pid && number(before.started) !== null && before.started === after.started;
     const steady = same && number(before.steady) !== null && number(after.steady) !== null;
@@ -93,7 +93,7 @@ function compare(before, after, clockJumpMs) {
 // used: no list, or times that run backwards, because the PC's clock was set back and they cannot be put in order then.
 function answersOf(runs, everySeconds) {
     const times = Array.isArray(runs) ? runs.map((run) => timeOf(run && run.at)) : [null];
-    if (times.some((time, i) => time === null || (i > 0 && time < times[i - 1]))) return null;
+    if (times.some((time, i) => time === null || time < times[i - 1])) return null;
     return markRounds(runs, everySeconds).flatMap((run) => run.results.filter((r) => r && r.key === 'database')
         .map((r) => ({ at: run.at, ms: r.status === 'down' ? null : number(r.latencyMs), wake: run.wake })));
 }
@@ -125,10 +125,10 @@ function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs
     if (!known) return { firstSlow: null, lastNormal: null, exact: false, over: null, from: null, exportsFrom: null, to: null, reason };
     const during = answers.filter((c) => c.at >= firstSlow && c.at <= to);
     const lastSlow = during.filter(slow).pop();
-    const over = lastSlow ? during.find((c) => c.at > lastSlow.at) : null;
+    const over = lastSlow && during.find((c) => c.at > lastSlow.at);
     const from = lastNormal === null ? firstSlow : lastNormal;
     return {
-        firstSlow, lastNormal, exact: lastNormal !== null && within(firstSlow - lastNormal, maxAgeMs), over: over ? over.at : null,
+        firstSlow, lastNormal, exact: within(firstSlow - lastNormal, maxAgeMs), over: over ? over.at : null,
         from, exportsFrom: from - BEFORE_MS, to, reason
     };
 }
@@ -141,8 +141,10 @@ const slowUntil = (asked) => (asked.over === null ? asked.to : asked.over);
 // whether rows of that time may already be deleted. keptFrom: the oldest time still kept, and none given counts as deleted
 const gone = (keptFrom, from) => timeOf(keptFrom) === null || timeOf(keptFrom) > from;
 const MAX_ROWS = 4; // a saved step stays small: the rows nearest to the first slow check, beside how many there were
-const nearest = (list, asked, timeIn) => [...list].sort((a, b) => Math.abs(a[timeIn] - asked.firstSlow) - Math.abs(b[timeIn] - asked.firstSlow))
-    .slice(0, MAX_ROWS).sort((a, b) => a[timeIn] - b[timeIn]);
+const nearest = (list, asked, timeIn) => {
+    const distance = (row) => Math.abs(row[timeIn] - asked.firstSlow);
+    return [...list].sort((a, b) => distance(a) - distance(b)).slice(0, MAX_ROWS).sort((a, b) => a[timeIn] - b[timeIn]);
+};
 
 // Where a job lies against the slow answers. end: null when it is still running or not recorded.
 //   'before':    started before the last normal check, and not over by the first slow one
@@ -154,7 +156,7 @@ function orderOf(start, end, asked) {
     if (asked.over !== null && start > asked.over) return 'after-end';
     if (start > asked.firstSlow) return 'after';
     if (end !== null && end < asked.firstSlow - ROUND_MS) return 'ended';
-    return asked.lastNormal !== null && start <= asked.lastNormal - ROUND_MS && (end === null || end >= asked.firstSlow) ? 'before' : 'unclear';
+    return start <= asked.lastNormal - ROUND_MS && (end === null || end >= asked.firstSlow) ? 'before' : 'unclear';
 }
 
 // one archive run held against the time asked about, or null when it does not touch it
@@ -162,9 +164,9 @@ function archiveRun(row, asked, busy, now) {
     const [start, finished] = [timeOf(row && row.startedAt), timeOf(row && row.finishedAt)];
     if (start === null) return { start, end: null, ended: 'not-known', order: null };
     // a recorded end is never earlier than the real one, so a run recorded as ended before that time did not touch it
-    if (start > asked.to || (finished !== null && finished >= start && finished < asked.from)) return null;
+    if (start > asked.to || (finished >= start && finished < asked.from)) return null;
     // after a restart the recovery writes its own time as the end, and only the recovery writes 'interrupted'
-    const usable = finished !== null && finished >= start && finished <= now && row.restarted !== true && row.status !== 'interrupted';
+    const usable = finished >= start && finished <= now && row.restarted !== true && row.status !== 'interrupted';
     const ended = usable ? (row.restarted === false ? 'known' : 'record') : finished !== null ? 'not-known' : busy && row.live === true ? 'running' : 'not-saved';
     const end = usable ? finished : null;
     return { start, end, ended, order: usable || ended === 'running' ? orderOf(start, end, asked) : null };
@@ -253,9 +255,9 @@ function pcOutcome({ asked, rows, lines, stepSeconds, keptFrom }) {
     const amber = { cpu: percent(lines && lines.cpu), memory: percent(lines && lines.memory) };
     const readable = Array.isArray(rows) && amber.cpu !== null && amber.memory !== null;
     const to = slowUntil(asked);
-    const samples = (readable ? rows : []).map((row) => ({ at: timeOf(row && row.at), cpu: percent(row && row.cpu), memory: percent(row && row.memory) }))
+    const samples = (readable ? rows.filter(Boolean) : []).map((row) => ({ at: timeOf(row.at), cpu: percent(row.cpu), memory: percent(row.memory) }))
         .filter((s) => s.at !== null && s.at >= asked.from && s.at <= to).sort((a, b) => a.at - b.at);
-    const highestOf = (part) => samples.reduce((most, s) => (s[part] !== null && (most === null || s[part] > most) ? s[part] : most), null);
+    const highestOf = (part) => samples.reduce((most, s) => (most === null || s[part] > most ? s[part] : most), null);
     const highest = { cpu: highestOf('cpu'), memory: highestOf('memory') };
     const over = ['cpu', 'memory'].filter((part) => highest[part] !== null && highest[part] >= amber[part]);
     // no gap may be longer than three steps, the ends included
@@ -386,10 +388,10 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
     const { start, end } = found.reduce((last, run) => (run.end > last.end ? run : last));
     if (newest.at <= end + ROUND_MS) return null;
     // an answer from just after a wake up can be slow for that reason alone, and compare() does not judge one either
-    const slow = (c) => c.ms !== null && !c.wake && c.ms >= newest.line;
-    const under = (c) => c.ms !== null && !c.wake && c.ms < newest.line;
+    const usable = (c) => c.ms !== null && !c.wake;
+    const slow = (c) => usable(c) && c.ms >= newest.line;
     const rounds = answersOf(runs, everySeconds);
-    const checks = [...(rounds || []), ...readings.map((r) => ({ at: r.at, ms: r.failed ? null : r.ms, wake: r.rounds !== 'ok' }))]
+    const checks = [...(rounds || []), ...readings.map((r) => ({ at: r.at, ms: r.ms, wake: r.rounds !== 'ok' }))]
         .sort((a, b) => a.at - b.at);
     const after = checks.filter((c) => c.at > end + ROUND_MS);
     const late = after.filter(slow).pop();
@@ -400,9 +402,10 @@ function archiveThen({ asked, archive, runs, unread, readings, everySeconds, max
     const upTo = first ? checks.filter((c) => c.at >= first.at && c.at <= end + ROUND_MS) : [];
     if (!upTo.length) return { code: 'not-known', at: null };
     const lastSlow = upTo.filter(slow).pop();
-    const early = upTo.find((c) => under(c) && c.at > lastSlow.at && c.at >= start + ROUND_MS && c.at <= end);
+    // every usable answer after the last slow one was under the line
+    const early = upTo.find((c) => usable(c) && c.at > lastSlow.at && c.at >= start + ROUND_MS && c.at <= end);
     if (early) return { code: 'against', at: early.at };
-    const fits = upTo.every(slow) && under(after[0]) && within(end - upTo[upTo.length - 1].at, maxAgeMs) && within(after[0].at - end, maxAgeMs);
+    const fits = upTo.every(slow) && usable(after[0]) && within(end - upTo[upTo.length - 1].at, maxAgeMs) && within(after[0].at - end, maxAgeMs);
     return fits ? { code: 'fits', at: after[0].at } : { code: 'not-known', at: null };
 }
 
