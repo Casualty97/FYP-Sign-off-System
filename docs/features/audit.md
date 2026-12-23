@@ -6,11 +6,38 @@
 
 - routes inside backend/features/admin/routes.js; table audit_logs
 - backend/core/audit.js: the same logAudit for feature routers (the Visitor Data Archive writes VISITOR_ARCHIVE_SETTINGS, _RUN, _AUTO, _UNLOCK, _UNLOCK_FAILED, _DOWNLOAD, _DECRYPT, _DELETE_FILE and _EXPIRE)
+- backend/core/pendingAudit.js: keeps the entries of backend/core/audit.js in files on the PC until the database has them (see "While the database is down"); table audit_receipts (migration 025); tests in tests/unit/pendingAudit.test.js
 - frontend/admin/js/audit.js
 
 **What it does**
 
 Every admin action is logged and listed with filters and CSV export (since 31 Oct logAudit records every action; text target ids go into target_type).
+
+**While the database is down**
+
+Six settings are kept in files and still save while MySQL is down: the AI settings, the detection settings, Undo and Keep of an Operating Hours change, the sign out after no activity, the hardware alert lines and the health settings. Their audit entries used to be lost then, because the audit log is in the database. Since 23 Dec 2026 every entry that goes through backend/core/audit.js is kept on the PC until the database has it:
+
+1. Before the admin gets the answer, the entry is written as one small file in backend/data/pending-audit. The file name is the time of the action and an id.
+2. Right after that the server sends the entry to the database on a connection of its own. It waits at most 2 seconds for the connection and 5 seconds for each answer, so a database that hangs holds up neither the page nor the other connections.
+3. The file is deleted once the database has the entry. Until then it is tried again every minute, and once when a server starts. Both servers do this, so the entries also arrive while the admin server is stopped.
+
+The row in Audit Logs shows the time of the action, not the time it was sent. For example, a switch changed at 10:05 during an outage that ends at 10:40 is listed at 10:05.
+
+An entry that is sent twice is written once. Its id goes into the table audit_receipts in the same transaction as its row in audit_logs. When the answer of the database is lost, a server stops in the middle, or both servers send the same file, the second try meets the id and only deletes the file. The ids are deleted after 30 days, and never while an entry still waits. Until migration 025 has run there are no ids: the entries still arrive, the server prints one warning, and an entry that is sent twice gives two rows.
+
+Limits, all in LIMITS at the top of backend/core/pendingAudit.js:
+
+- At most 1000 entries wait. After that, or when no file can be written, an entry is sent straight to the database as before, and the server counts it and prints one line.
+- An entry of a request without a sign in (only the password reset has those) is kept while fewer than 100 entries wait, so a stranger cannot take the places of the admins. While the database is down those routes write no entry at all, because each of them reads the database first.
+- A file that holds no whole entry, or an entry the database refuses because of its values, gets the ending .damaged and is not sent. At most the 100 newest stay, for 30 days, and the server prints one line for each file it deletes.
+- The console never shows more of an entry than its action, for example AI_SETTING_OFF.
+- Only a started server uses the folder. Tests and scripts that load backend/core/audit.js write straight to the database.
+
+What can still be lost:
+
+- Entries of the two older copies of logAudit, in backend/features/admin/routes.js and backend/features/archive/exportRoutes.js. They go straight to the database. Three settings that are kept in files use them, so these still save during an outage without a line: the start screen (form-ui.json), the parameters and the badge email texts.
+- An entry whose file was written in the same second as a power cut.
+- The right time, when the clock of the PC is wrong at the moment of the action.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
