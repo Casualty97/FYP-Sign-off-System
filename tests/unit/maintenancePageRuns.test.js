@@ -239,8 +239,11 @@ test('a status that was asked before the newest overview changes nothing', QUICK
         await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t, 'db') });
         const said = [p.head(), p.button().join()];
         assert.deepEqual([said[0], p.button()[0]], ['The database does not answer.', 'fault']);
+        // also when the page was left again before the old answer came
+        p.leave();
         await end(p);
-        p.run('mtPaint()');
+        assert.equal(p.button().join(), said[1], String(end));
+        await p.open();
         assert.deepEqual([p.head(), p.button().join()], said, String(end));
     }
 });
