@@ -287,18 +287,22 @@ test('an export, a download or a clean up is a lead with what its audit row stan
 });
 
 test('no export or clean up has an audit entry that can still wait on this PC while the table is read', () => {
-    const source = (name) => fs.readFileSync(path.join(__dirname, '../../backend/features', name), 'utf8');
     const asked = { firstSlow: at(14), lastNormal: at(9), over: null, from: at(9), exportsFrom: at(-21), to: NOW, archiveTo: NOW, reason: null };
-    const counted = (text) => [...text.matchAll(/logAudit\('(\w+)'/g)].map((m) => m[1]).filter((action) => exportsOutcome({ asked, rows: [{ at: at(12), action }], keptFrom: 0 }).count);
-    // the actions of admin/routes.js that go through core/audit.js, and exportRoutes.js with a logAudit of its own. When one
-    // of these starts to wait, the check may not say "clear" while core/pendingAudit.js still holds an entry from that time
-    const [admin, exported] = [source('admin/routes.js'), source('archive/exportRoutes.js')];
-    const waits = new RegExp(/const WITHOUT_DATABASE = \/(.+)\/;/.exec(admin)[1]);
-    assert.equal(waits.test('LOGOUT'), true);
-    assert.deepEqual([new Set(counted(admin)).size, counted(admin).filter((action) => waits.test(action))], [7, []]);
-    assert.equal(counted(exported).length, 9);
-    assert.match(exported, /^function logAudit\(/m);
-    assert.doesNotMatch(exported, /core\/audit'|pendingAudit/);
+    const counted = (action) => exportsOutcome({ asked, rows: [{ at: at(12), action }], keptFrom: 0 }).count === 1;
+    const [waiting, straight] = [[], []];
+    for (const dir of ['core', 'features'].map((name) => path.join(__dirname, '../../backend', name))) {
+        for (const name of fs.readdirSync(dir, { recursive: true }).filter((file) => file.endsWith('.js'))) {
+            const text = fs.readFileSync(path.join(dir, name), 'utf8');
+            // a file without a logAudit of its own has the one of core/audit.js. The one in admin/routes.js hands some actions over
+            const [own] = /^function logAudit\([^]*?^\}/m.exec(text) || ['core/audit'];
+            const [, some = ''] = /const WITHOUT_DATABASE = \/(.+)\/;/.exec(text) || [];
+            for (const [, action] of text.matchAll(/\blogAudit\(\s*'(\w+)'/g)) {
+                if (counted(action)) (/core\/audit|pendingAudit/.test(own) && new RegExp(some).test(action) ? waiting : straight).push(action);
+            }
+        }
+    }
+    assert.deepEqual(waiting, [], 'guideRecords.js must ask core/pendingAudit.js whether such an entry still waits before the second check says "clear"');
+    for (const action of ['DOWNLOAD_EXCEL', 'DATA_EXPORT_AUDIT_LOG']) assert.ok(straight.includes(action), `${action} was not found, so this test looked at the wrong files`);
 });
 
 test('an archive or a delete that wrote its row after the alarm counts up to the first normal check, and nothing from days later', async () => {

@@ -40,7 +40,8 @@ const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_ar
     WHERE (started_at <= ? AND (finished_at >= ? OR (started_at >= ? AND finished_at < started_at)))
     OR status IN (?) ORDER BY started_at DESC LIMIT ?`;
 // The exports, downloads, clean ups and deletes that the second check counts all write their row straight into the table.
-// None of them goes through core/audit.js, whose entries wait in files on this PC while the database does not answer
+// None of them goes through core/audit.js, whose entries wait in files on this PC while the database does not answer. A
+// row that the database did not take is lost, so an empty list only says that none is recorded
 const AUDIT_SQL = 'SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ? ORDER BY created_at LIMIT ?';
 const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';
 
@@ -156,7 +157,7 @@ function createRecords(given) {
         // set back after it, or the rounds from before that would be in doubt as well. They also end a day after it: the
         // table is read up to there, and memory can go on days later without showing what lies in between
         const own = (rounds) => {
-            const next = until === null ? -1 : rounds.findIndex((run, i) => run.at > until + DAY_MS || (i > 0 && rounds[i - 1].at > until && run.at < rounds[i - 1].at));
+            const next = until === null ? -1 : rounds.findIndex((run, i) => run.at > until + DAY_MS || (rounds[i - 1]?.at > until && run.at < rounds[i - 1].at));
             return next < 0 ? rounds : rounds.slice(0, next);
         };
 
