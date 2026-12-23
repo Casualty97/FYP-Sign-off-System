@@ -1,0 +1,239 @@
+// Owner: Role 3, Jun Kai.
+// The reads behind the first four checks of a "Database slow" incident: did an archive run, did an export or a clean up
+// start near it, were requests held up inside the kiosk's servers, and was the whole PC busy. What is read becomes facts
+// here, and the rules in guideRules.js say what the facts mean. Nothing here saves, starts or changes anything.
+// The database may be slow at that moment, so each question asks for a short time by an indexed time column, has a row
+// limit, waits at most READ_WAIT_MS and has a place in a small pool of its own. A read that failed or came too late is
+// handed on as not read, never as an empty list. The unit tests are in tests/unit/guideRecords.test.js.
+// <Jun Kai start>
+const { timeOf } = require('../aiops/episodes');
+const { isTest } = require('../aiops/fixes');
+const { readWindow, KEEP_DAYS } = require('../aiops/serverReadings');
+const { forIncident: diagnose, coverOf } = require('./serverDiagnosis');
+const { forIncident: savedCopies, shownFor } = require('./incidentEvidence');
+const { createOneRead } = require('./oneRead');
+const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, RECORDS } = require('./guideRules');
+
+const READ_WAIT_MS = 1500;
+// One place for each question that can be out at once: the rounds, the archives, the audit rows and the PC samples. With
+// no place free a question is refused at once. It must not wait for one, because serverReadings.js would count that as a
+// request that had to wait for a connection, which is what the third check looks for.
+const POOL = ['guide-records', 4, { connectTimeout: 5000, keepAliveInitialDelay: 10000, waitForConnections: false }];
+const MOST = 3000; // rows of one question: more than a day of rounds or of PC samples with the default settings
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const AUDIT_KEEP_DAYS = 365; // archive/retention.js deletes audit rows after 1 year
+// the server readings are read from this long before the time asked about. An archive that began even earlier is not
+// covered by them, so its end is only "by its record"
+const LINES_BEFORE_MS = 3 * HOUR_MS;
+const WARM_UP_MS = 4.5 * 60 * 1000; // as in aiops/detectors.js: how long answers after a start can be slow for that alone
+const ROUNDING_MS = 500; // MySQL rounds the times that this app fills in to the nearest second
+
+// All times are whole seconds in UTC, and each question goes by the index on its time column:
+// idx_health_results_key_time, idx_visitor_archives_started_at, idx_created_at and idx_hardware_samples_sampled_at
+const ROUNDS_SQL = `SELECT id, checked_at, check_key, status, latency_ms FROM health_check_results
+    WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? AND checked_at <= ? ORDER BY checked_at DESC LIMIT ?`;
+// A run without a usable end (none, or one before its start because the clock was set back) counts for a day. An active
+// one always comes along, because it tells which archive this server is working on
+const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_archives
+    WHERE (started_at <= ? AND (finished_at >= ? OR (started_at >= ? AND (finished_at IS NULL OR finished_at < started_at))))
+    OR status IN (?) ORDER BY started_at DESC LIMIT ?`;
+const AUDIT_SQL = 'SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ? ORDER BY created_at LIMIT ?';
+const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';
+
+// Why an incident gets no guide, or null. The guide is only for a real slow database incident, and its steps are kept
+// under the start of an opening, so that start must be known. events: null when they could not be read
+function refusalOf(incident, events) {
+    if (isTest(incident)) return 'test';
+    const { detector, kind, subject, verdict } = incident || {};
+    if (detector !== 'services' || kind !== 'slow' || subject !== 'database') return 'other-kind';
+    if (verdict === 'false-alarm') return 'false-alarm';
+    if (!Array.isArray(events)) return 'unreadable';
+    return openingOf(incident, events).start === null ? 'no-opening' : null;
+}
+
+// The rounds of healthRecorder.runs() with their database answer alone: the mail check keeps an address in its detail
+const roundsInMemory = (runs) => runs.map((run) => ({
+    at: timeOf(run.at), followUp: run.followUp === true,
+    results: run.results.filter((r) => r.key === 'database').map(({ key, status, latencyMs }) => ({ key, status, latencyMs }))
+}));
+
+// The rounds of the table in the order they were written. Their times run backwards where the clock was set back, and
+// the rules use none of them then. A follow up has no mark in the table, but it is a round without the kiosk check
+function roundsInTable(rows) {
+    const rounds = [];
+    for (const row of [...rows].sort((a, b) => a.id - b.id)) {
+        const at = timeOf(row.checked_at);
+        if (!rounds.length || rounds[rounds.length - 1].at !== at) rounds.push({ at, followUp: true, results: [] });
+        const round = rounds[rounds.length - 1];
+        if (row.check_key === 'database') round.results.push({ key: 'database', status: row.status, latencyMs: row.latency_ms });
+        else round.followUp = false;
+    }
+    return rounds;
+}
+
+// Memory has the rounds of this server since its start, the table those from before it. The table has the first ones
+// as well, rounded to the second, so only its rounds from before the first one in memory are added
+function joinRounds(table, memory) {
+    const backwards = table.some((run, i) => i > 0 && run.at < table[i - 1].at);
+    const first = memory.length ? memory[0].at - ROUNDING_MS : Infinity;
+    return backwards ? table : [...table.filter((run) => run.at < first), ...memory];
+}
+
+const percentOf = (value) => (value === null || value === undefined ? null : Number(value)); // DECIMAL comes as text
+
+// given can replace every reader, the clock, the pool and the time limit (the unit tests)
+function createRecords(given) {
+    const d = {
+        waitMs: READ_WAIT_MS, now: () => Date.now(), pid: process.pid, upMs: () => process.uptime() * 1000,
+        // loaded on first use, so the unit tests run without a database
+        pool: () => require('../../core/db').sidePool(...POOL),
+        recorder: () => require('../aiops/healthRecorder'),
+        archive: () => require('../archive/visitorRunner'),
+        hardware: () => require('../hardware/settings'),
+        readings: readWindow, diagnose, saved: savedCopies, ...given
+    };
+    const oneRead = createOneRead({ waitMs: d.waitMs });
+    const query = (sql, params) => new Promise((resolve, reject) => {
+        d.pool().query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
+    });
+    // one row more than is used is asked for, so that a list that was cut is known to be cut
+    async function ask(sql, params, factOf) {
+        const rows = await query(sql, [...params.map((p) => (Array.isArray(p) ? p : new Date(p))), MOST + 1]);
+        return { cut: rows.length > MOST, rows: rows.slice(0, MOST).map(factOf) };
+    }
+
+    // What the admin server's readings show between two times. holes: the times they do not cover. restarted: whether the
+    // server started again in between, null when they cannot tell
+    function coverIn(lines, from, to) {
+        const now = d.now();
+        const near = (lines || []).filter((l) => timeOf(l.at) >= from && timeOf(l.at) - (l.spanMs || 0) < to);
+        const cover = coverOf(near, from, to, now);
+        const last = near[near.length - 1];
+        // the reading for the last seconds may still be to come. Nothing started since a reading of this very process
+        const own = Boolean(last) && last.pid === d.pid && now - timeOf(last.at) <= d.upMs();
+        const holes = cover.missing.filter((hole) => !(own && hole[2] === 'pending'));
+        return { holes, restarted: cover.restarts.some((r) => !r.edge) || (holes.length || cover.restarts.length ? null : false) };
+    }
+
+    // The checks in keys for the newest opening of the incident, read now. incident and events: as the store gives them.
+    // Gives { refused } when the incident gets no guide, and nothing is read then, else
+    // { refused: null, opening, asked, checks, serverOnly }:
+    //   opening:    the start of the opening (openingOf()), under which a step is saved
+    //   asked:      the time asked about (timeAsked())
+    //   checks:     the outcomes of the rules in the order of RECORDS, each with readAt, the time it was asked. cut is true
+    //               when there were too many rows, so its count is "at least"
+    //   serverOnly: what archiveThen() and waitsSince() need of the same moment, { runs, unread, lines }. It is never saved
+    //               and never sent to a page
+    async function recordsFor(incident, events, keys = RECORDS) {
+        const refused = refusalOf(incident, events);
+        if (refused) return { refused };
+        const { start: opening, end } = openingOf(incident, events);
+        const closed = incident.status === 'resolved';
+        // two calls for one opening at the same moment share a read. Nothing is kept once it has ended
+        const once = (kind, read) => oneRead(`${incident.id} ${opening} ${kind}`, () => read().catch((error) => {
+            console.debug(`[maintenance] guide: ${kind} could not be read: ${error.code || error.message}`);
+            throw error;
+        }));
+
+        // 1. The time asked about. The table is only read when memory does not show the last normal check
+        const recorder = d.recorder();
+        const askedOf = (rounds, unread) => timeAsked({
+            runs: rounds, unread, openedAt: opening, since: incident.evidence && incident.evidence.since, closed,
+            lastSeenAt: incident.last_seen_at, maxAgeMs: recorder.maxAgeMs('database'), now: d.now()
+        });
+        let runs = roundsInMemory(recorder.runs());
+        let asked = askedOf(runs, false);
+        if (asked.lastNormal === null) {
+            // from a day before the opening, because the alarm compares with that day too. A round dated later than now is
+            // read as well: it shows that the clock was set back
+            const table = await once('rounds', () => ask(ROUNDS_SQL, [opening - DAY_MS, closed ? end : d.now() + DAY_MS], (row) => row));
+            if (table) runs = joinRounds(roundsInTable(table.rows), runs);
+            asked = askedOf(runs, !table || table.cut);
+        }
+
+        // 2. The facts of each check, all read at the same time and each with its own time limit
+        const { from, to, over, exportsFrom } = asked;
+        const readAt = d.now();
+        // without a time to ask about there is nothing to read
+        const inTime = (...question) => (from === null ? { cut: false, rows: [] } : ask(...question));
+        const factsOf = {
+            async archive() {
+                const runner = d.archive();
+                const before = runner.isBusy();
+                const { cut, rows } = await inTime(ARCHIVES_SQL, [to, from, from - DAY_MS, runner.ACTIVE_STATUSES], (row) => ({
+                    // an open incident: rounded up, or written while it was read. A run that is seen now had begun by now
+                    startedAt: !closed && timeOf(row.started_at) > to ? to : timeOf(row.started_at),
+                    finishedAt: timeOf(row.finished_at), status: row.status, live: Boolean(runner.progressFor(row.id))
+                }));
+                // busy before or after: an archive can end, or begin, while its row is read. Then the check is asked again
+                return { cut, rows, busy: before || runner.isBusy(), now: d.now() + ROUNDING_MS };
+            },
+            async exports() {
+                const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, to], (row) => ({ at: timeOf(row.created_at), action: row.action }));
+                return { cut, rows, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
+            },
+            async servers() {
+                const [servers, saved] = await Promise.all([d.diagnose(incident, readAt, undefined, async () => events), d.saved(incident)]);
+                // a copy of this opening that is there but could not be read may hold what the readings no longer show
+                const copyUnread = !saved || saved.episodes.some((e) => e.unreadable && timeOf(e.episodeStart) === opening);
+                return { copyUnread, diagnosis: shownFor(servers, saved), keptFrom: readAt - KEEP_DAYS * DAY_MS };
+            },
+            async pc() {
+                const { readAlerts, read } = d.hardware();
+                const { cpu, memory } = readAlerts();
+                const { intervalSeconds, retentionDays } = read();
+                const { cut, rows } = await inTime(SAMPLES_SQL, [from, over === null ? to : over], (row) => ({
+                    at: timeOf(row.sampled_at), cpu: percentOf(row.cpu_percent), memory: percentOf(row.memory_percent)
+                }));
+                return { cut, rows, lines: { cpu: cpu.warn, memory: memory.warn }, stepSeconds: intervalSeconds, keptFrom: readAt - retentionDays * DAY_MS };
+            }
+        };
+        const wanted = RECORDS.filter((key) => keys.includes(key));
+        const linesFrom = (from === null ? opening : from) - LINES_BEFORE_MS;
+        const linesTo = closed ? Math.min(end + LINES_BEFORE_MS, readAt) : readAt;
+        const [lines, ...facts] = await Promise.all([
+            // no day file is older than the days they are kept and the one that is running
+            once('lines', () => d.readings(Math.max(linesFrom, readAt - (KEEP_DAYS + 1) * DAY_MS), linesTo)),
+            // a call that shares a read gets the time it was read for with it, so it never says more than was read
+            ...wanted.map((key) => once(key, async () => ({ asked, readAt, ...await factsOf[key]() })))
+        ]);
+        const admin = lines && lines.admin;
+
+        // 3. What the rules say about them. This is the only place where facts are handed to a rule
+        const rules = {
+            // the recovery after a restart writes its own time as the end of a run (visitorRunner.js)
+            archive: ({ rows, ...more }) => archiveOutcome({
+                ...more, rows: rows && rows.map((row) => ({ ...row, restarted: row.finishedAt === null ? null : coverIn(admin, row.startedAt, row.finishedAt).restarted }))
+            }),
+            exports: exportsOutcome, servers: serversOutcome, pc: pcOutcome
+        };
+        const checks = wanted.map((key, i) => {
+            const { cut, copyUnread, ...read } = { asked, readAt, ...facts[i] };
+            const say = (more) => ({ ...rules[key]({ asked: read.asked, openedAt: opening, now: read.readAt, ...more }), readAt: read.readAt });
+            const out = say(read);
+            // the row that is missing, or the copy, could be the one that shows something. Without facts a rule says
+            // that the check could not be read
+            if (cut ? out.outcome !== 'lead' : copyUnread && ['not-recorded', 'too-old'].includes(out.reason)) return say({});
+            return cut ? { ...out, cut } : out;
+        });
+
+        // archiveThen() knows the newest start of the admin server only. An older one lies in a hole of its readings, and
+        // the first answers after it are often slow for that alone. So a round from a hole, or from soon after one, stays
+        // in the list as a check without an answer: leaving it out would hide that something was not known then
+        const { holes } = coverIn(admin, linesFrom, closed ? end : d.now());
+        const unsure = (at) => holes.some(([a, b]) => at >= a && at <= b + WARM_UP_MS);
+        return {
+            refused: null, opening, asked, checks,
+            serverOnly: {
+                runs: runs.filter((run) => !closed || run.at <= end)
+                    .map((run) => (unsure(run.at) ? { ...run, results: run.results.map((r) => ({ ...r, latencyMs: null })) } : run)),
+                unread: asked.reason === 'unreadable', lines
+            }
+        };
+    }
+    return { recordsFor };
+}
+
+module.exports = { ...createRecords(), createRecords, refusalOf, READ_WAIT_MS, MOST };
+// <Jun Kai end>
