@@ -409,6 +409,12 @@ function mtAsk(url, waitMs, options) {
     return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 }
 
+// The state of the kiosk could not be read, and the page says so instead of the last state
+function mtLost(err) {
+    mt.failed = true; mt.failStatus = err.status || null;
+    mt.failText = err.status ? err.message : err.late ? 'The Maintenance overview could not be read in time. The page tries again every 10 seconds.' : 'Cannot reach the server. The page tries again every 10 seconds.';
+}
+
 async function mtLoad(source) {
     if (mt.busy[source]) return;
     mt.busy[source] = true;
@@ -437,8 +443,8 @@ async function mtLoad(source) {
         if (!mine() || err.status === 401) return;
         // no answer in time is not an answer: the overview counts as not read, never as read and empty
         if (source === 'overview') {
-            mt.failed = true; mt.overviewStale = true; mt.failStatus = err.status || null; mt.overviewFrom = from;
-            mt.failText = err.status ? err.message : err.late ? 'The Maintenance overview could not be read in time. The page tries again every 10 seconds.' : 'Cannot reach the server. The page tries again every 10 seconds.';
+            mtLost(err);
+            mt.overviewStale = true; mt.overviewFrom = from;
         } else if (source === 'health') mt.health = null;
         else mt.live = null;
     } finally {
@@ -521,12 +527,21 @@ async function refreshMaintenanceDot(force, land) {
     // while the page is open, its own poll keeps the dot up to date
     const page = document.getElementById('maintenance-page');
     if (force !== true && page && page.classList.contains('active')) return;
+    const from = mtNow();
+    // an overview that was asked later knows more than this answer
+    const old = () => mt.overviewFrom !== null && mt.overviewFrom > from;
     try {
-        const data = await incidentsFetch('/api/admin/maintenance/status');
-        mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+        const data = await mtAsk('/api/admin/maintenance/status', 8000);
+        if (!old()) {
+            mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+            // the page opens with the overview it kept: a click on a red button must not show the old green one first
+            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; }
+        }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
-        if (err.status !== 401) mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
+        if (err.status === 401 || old()) return;
+        mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
+        mtLost(err);
     }
 }
 

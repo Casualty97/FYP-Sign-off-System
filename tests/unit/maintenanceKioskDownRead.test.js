@@ -84,25 +84,19 @@ test('requests that share a look all get its answer, and a look that fails gives
     assert.equal(f.asked, 3);
 });
 
-test('a look that never ends, for example on a connection that died without a word, is asked again after 5 minutes', { timeout: 20000 }, async (t) => {
+test('a hang of two hours still holds one look and one database connection', { timeout: 20000 }, async (t) => {
     const f = routes(), pass = clock(t);
-    const dead = f.ask('/status');
-    await pass(1500);
-    assert.equal(await dead, null);
-    await pass(298400);
-    assert.equal(await state(f.ask('/status')), null);
-    assert.equal(f.asked, 1);
-    await pass(100);
-    const again = f.ask('/status');
+    for (let minute = 0; minute < 120; minute++) {
+        const answer = f.ask('/status');
+        await pass(60000);
+        assert.equal(await answer, null);
+    }
+    assert.deepEqual([f.asked, f.waiting.length], [1, 1]);
+    f.waiting.shift().reject(new Error('Connection lost'));
     await turn();
-    assert.equal(f.asked, 2, 'a kiosk server that is down is not hidden until a restart');
-    // the dead look ends now: it does not free the place of the newer one
-    f.waiting.shift().resolve([]);
+    const after = f.ask('/status');
     await turn();
-    const shared = f.ask('/overview');
-    await turn();
-    assert.equal(f.asked, 2);
     f.waiting.shift().resolve([OPEN]);
-    assert.deepEqual([await again, await shared], [FOUND, FOUND]);
+    assert.deepEqual(await after, FOUND);
 });
 // <Jun Kai end>

@@ -35,10 +35,9 @@ const router = express.Router();
 // incident, or when the incidents cannot be read within KIOSK_DOWN_WAIT_MS (the status must never wait on a database
 // that hangs).
 // One look at a time, shared by the requests that come while it is out: during a hang every new one would hold one more
-// connection of the main pool. A look that never ended is asked again after KIOSK_DOWN_KEEP_MS, so a connection that died
-// without a word does not hide a kiosk server that is down.
-const KIOSK_DOWN_WAIT_MS = 1500, KIOSK_DOWN_KEEP_MS = 5 * 60 * 1000;
-const oneRead = createOneRead({ waitMs: KIOSK_DOWN_WAIT_MS, keepMs: KIOSK_DOWN_KEEP_MS });
+// connection of the main pool.
+const KIOSK_DOWN_WAIT_MS = 1500;
+const oneRead = createOneRead({ waitMs: KIOSK_DOWN_WAIT_MS });
 const kioskDown = () => oneRead('kiosk down', async () => {
     const engine = require('../aiops/engine');
     const { isTest } = require('../aiops/fixes');

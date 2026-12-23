@@ -193,6 +193,45 @@ test('a request that ends while another page is open never changes the button in
     assert.deepEqual(changed, []);
 });
 
+test('a click on a button that is not green never opens an old green page first', QUICK, async () => {
+    const p = await goodPage();
+    const red = await leaveAndFail(p);
+    await p.open();
+    assert.deepEqual([p.head(), p.button()], ['The database does not answer.', red], 'before the overview has answered');
+    await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
+    assert.equal(p.head(), FINE);
+    // the same when the status could not be read at all, or in time
+    for (const end of [() => p.last(STATUS).fail(), () => p.last(STATUS).answer({ error: 'x' }, 500), () => p.pass(8000)]) {
+        p.leave();
+        p.run('refreshMaintenanceDot(true)');
+        await p.flush();
+        await end();
+        const said = p.button();
+        assert.notEqual(said[0], 'ok');
+        await p.open();
+        assert.notEqual(p.head(), FINE, String(end));
+        assert.deepEqual(p.button(), said, String(end));
+        await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
+        assert.equal(p.head(), FINE);
+    }
+});
+
+test('a status that was asked before the newest overview changes nothing', QUICK, async () => {
+    for (const end of [(p) => p.last(STATUS).answer({ success: true, status: status(p.t - 60000) }), (p) => p.last(STATUS).fail()]) {
+        const p = await goodPage();
+        p.leave();
+        p.run('refreshMaintenanceDot(true)');
+        await p.pass(1000);
+        await p.open();
+        await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t, 'db') });
+        const said = [p.head(), p.button().join()];
+        assert.deepEqual([said[0], p.button()[0]], ['The database does not answer.', 'fault']);
+        await end(p);
+        p.run('mtPaint()');
+        assert.deepEqual([p.head(), p.button().join()], said, String(end));
+    }
+});
+
 test('a hardware reading that comes while another page is open is painted when the page is opened', QUICK, async () => {
     const p = await goodPage(), cpu = () => p.run('mt.el.hw.cpu.b.dataset.v');
     await p.last('/hardware/live').answer({ success: true, live: { cpu: 12 } });
@@ -227,6 +266,7 @@ test('the result of Check now is not replaced by an older overview request', QUI
         const old = p.last(OVERVIEW);
         p.run('mtCheckNow()');
         await p.pass(3000);
+        assert.equal(p.last(CHECK).options.method, 'POST');
         await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
         const found = p.head();
         assert.equal(found, 'The database does not answer.');

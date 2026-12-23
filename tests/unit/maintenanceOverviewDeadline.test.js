@@ -57,7 +57,7 @@ function pageAt({ abort = true, aborts = true } = {}) {
     });
     if (abort) ctx.AbortController = AbortController;
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtLocalPaint', 'mtAsk', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling', 'mtCheckNow'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtLocalPaint', 'mtAsk', 'mtLost', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling', 'mtCheckNow'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.ctx = ctx;
     page.box = box;
     page.mt = ctx.mt;

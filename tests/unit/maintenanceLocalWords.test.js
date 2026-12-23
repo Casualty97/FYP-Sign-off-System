@@ -1419,7 +1419,7 @@ function pageThatPolls() {
         mtPaint: () => { page.paints += 1; }, mtLocalPaint: () => { page.panelPaints += 1; }
     });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtAsk', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtAsk', 'mtLost', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.run = (code) => vm.runInContext(code, ctx);
     page.asks = (url) => page.asked.filter((asked) => asked === url).length;
