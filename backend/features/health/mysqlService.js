@@ -21,7 +21,7 @@ const TIMEOUT_MS = 30 * 1000;
 const KEEP_MS = 60 * 60 * 1000;
 const RETRY_MS = 4 * 60 * 1000;
 const UNKNOWN = { kind: 'unknown' };
-const state = { answer: UNKNOWN, at: 0, running: false };
+const state = { answer: UNKNOWN, at: 0 };
 
 // Stop makes a failed query end with an error; without it PowerShell prints empty lists and the failure reads as "none"
 const scriptFor = (port) => "$ErrorActionPreference = 'Stop'; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }; "
@@ -62,20 +62,13 @@ function mysqldOf(pathName) {
     return /(^|[\\/])mysqld\.exe$/.test(program) ? program : null;
 }
 
-// the PowerShell answer -> { services, listeners, programs }, or null when any of the three lists is missing or broken
+// the PowerShell answer -> { services, listeners, programs }; throws when any of the three lists is missing or broken
 function parse(stdout) {
-    try {
-        const parsed = JSON.parse(String(stdout || '').trim());
-        const [services, listeners, programs] = ['services', 'listeners', 'programs'].map((key) => {
-            const list = parsed[key];
-            return Array.isArray(list) && list.every((row) => row && typeof row === 'object') ? list : null;
-        });
-        if (!services || !listeners || !programs) return null;
-        const own = services.map((s) => ({ name: clean(s.Name), display: clean(s.DisplayName) || clean(s.Name), program: mysqldOf(s.PathName), pid: s.ProcessId })).filter((s) => s.program);
-        return own.every((s) => s.name) ? { services: own, listeners, programs } : null;
-    } catch {
-        return null;
-    }
+    const { services, listeners, programs } = JSON.parse(stdout.trim()); // trim also takes a byte order mark away
+    const whole = [services, listeners, programs].every((list) => Array.isArray(list) && list.every((row) => row && typeof row === 'object'));
+    const own = whole && services.map((s) => ({ name: clean(s.Name), display: clean(s.DisplayName) || clean(s.Name), program: mysqldOf(s.PathName), pid: s.ProcessId })).filter((s) => s.program);
+    if (!whole || !own.every((s) => s.name)) throw new Error('the lists of the MySQL lookup are not whole');
+    return { services: own, listeners, programs };
 }
 
 // The service whose mysqld.exe is the one program that listens for the kiosk's address and port, or null. On Windows a
@@ -97,10 +90,9 @@ const runPowerShell = (script, done) => execFile('powershell.exe', ['-NoProfile'
 // One lookup. stillAnswers asks the kiosk's database again; it is only given after a good database check, and without it,
 // or when it fails, nothing is proven. exec, platform and db are for tests, so no test runs a real PowerShell
 async function lookup({ stillAnswers = null, exec = runPowerShell, platform = process.platform, db = target() } = {}) {
-    if (!db || !db.addresses || platform !== 'win32') return UNKNOWN;
+    if (!db?.addresses || platform !== 'win32') return UNKNOWN;
     try {
         const facts = parse(await new Promise((resolve, reject) => exec(scriptFor(db.port), (error, stdout) => (error ? reject(error) : resolve(stdout)))));
-        if (!facts) return UNKNOWN;
         const plain = ({ name, display, program }) => ({ name, display, program });
         const service = stillAnswers ? listening(facts, db.addresses) : null;
         if (service && await stillAnswers().then(() => true, () => false)) return { kind: 'service', ...plain(service) };
@@ -113,7 +105,7 @@ async function lookup({ stillAnswers = null, exec = runPowerShell, platform = pr
 // A proven service stays until another one is proven, or until the services were read and none has its name and program
 // any more. Its display name follows the newest list
 function next(before, answer) {
-    if (before.kind !== 'service' || answer.kind === 'service') return answer;
+    if (before.kind !== 'service') return answer;
     if (answer.kind === 'unknown') return before;
     const same = (answer.services || []).find((s) => s.name === before.name && s.program === before.program);
     return same ? { ...before, display: same.display } : answer;
@@ -127,9 +119,9 @@ function refresh(stillAnswers = null, { now = Date.now, live = isServer(), exec,
     const age = now() - state.at;
     // a clock that was set back gives a negative age, which counts as due
     const due = age < 0 || age >= (stillAnswers && state.answer.kind === 'service' ? KEEP_MS : RETRY_MS);
-    if (!live || !due || state.running) return;
-    Object.assign(state, { at: now(), running: true });
-    lookup({ stillAnswers, exec, platform, db }).then((answer) => Object.assign(state, { answer: next(state.answer, answer), running: false }));
+    if (!live || !due) return;
+    state.at = now(); // a lookup ends long before the next one is due
+    lookup({ stillAnswers, exec, platform, db }).then((answer) => { state.answer = next(state.answer, answer); });
 }
 
 function current(db = target()) {

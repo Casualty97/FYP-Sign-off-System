@@ -37,7 +37,7 @@ const DEV = { kind: 'service', name: 'MySQL84', display: 'MySQL84', program: 'c:
 const ELSEWHERE = { kind: 'elsewhere', host: '192.168.1.9' };
 const incident = (kind) => ({ detector: 'services', kind, subject: 'database', title: 't', detail: {} });
 const steps = (kind, mysql) => playbooks.helpFor(incident(kind), null, { mysql }).steps.map((s) => s.text);
-const reset = (values = {}) => Object.assign(mysqlService._state, { answer: { kind: 'unknown' }, at: 0, running: false }, values);
+const reset = (values = {}) => Object.assign(mysqlService._state, { answer: { kind: 'unknown' }, at: 0 }, values);
 
 test('the kiosk\'s service is the one whose mysqld.exe listens on the kiosk\'s port, whatever it is called', async () => {
     assert.deepEqual(await answerOf(out([MYSQL84, KIOSK], [on(901)])), SERVICE, 'the second mysqld.exe that the service starts');
@@ -101,10 +101,10 @@ test('only a service that runs mysqld.exe itself counts', () => {
 test('a failed, odd or non Windows lookup says unknown, and the lookup never throws', async () => {
     const usable = out([KIOSK], [on(901)]);
     assert.deepEqual(await answerOf(usable, new Error('timed out')), { kind: 'unknown' });
+    assert.deepEqual(await answerOf(`\uFEFF${usable}\r\n`), SERVICE, 'PowerShell may put a byte order mark in front');
     const one = JSON.parse(usable);
     for (const odd of ['', 'not json', 'null', '[]', '5', JSON.stringify({ ...one, listeners: undefined }), JSON.stringify({ ...one, programs: null }), JSON.stringify({ ...one, services: 'x' }),
         JSON.stringify({ ...one, services: [null] }), JSON.stringify({ ...one, listeners: [null] }), JSON.stringify({ ...one, programs: [5] }), JSON.stringify({ ...one, services: [{ ...KIOSK, Name: '' }] })]) {
-        assert.equal(mysqlService.parse(odd), null, odd.slice(0, 60));
         assert.deepEqual(await answerOf(odd), { kind: 'unknown' }, odd.slice(0, 60));
     }
     let ran = 0;
@@ -153,7 +153,7 @@ test('the kiosk\'s host and port are read the way the database connection reads 
     assert.deepEqual(mysqlService.target({}, broken).addresses, local);
 });
 
-test('the database check starts the lookups in the background, one at a time and only when one is due', async () => {
+test('the database check starts the lookups in the background, only when one is due', async () => {
     let clock = T0, calls = 0, finish;
     const exec = (script, done) => { calls++; finish = done; };
     const check = (stillAnswers, live = true) => mysqlService.refresh(stillAnswers, { now: () => clock, live, exec, platform: 'win32', db: HERE });
@@ -163,7 +163,7 @@ test('the database check starts the lookups in the background, one at a time and
     mysqlService.refresh(good, { exec, platform: 'win32', db: HERE });
     assert.equal(calls, 0, 'tests and scripts never look up for real');
     check(good); check(good);
-    assert.equal(calls, 1, 'one lookup at a time');
+    assert.equal(calls, 1, 'not again while the first one runs');
     assert.deepEqual(mysqlService.current(HERE), { kind: 'unknown' }, 'nothing waits for it');
     assert.deepEqual(await answer(null, out([KIOSK], [on(901)])), SERVICE);
     // proven and the database answers: looked up again after exactly an hour
@@ -203,6 +203,8 @@ test('what a later lookup may change about a proven service', () => {
     assert.deepEqual(mysqlService.next(SERVICE, found({ ...KIOSK, DisplayName: 'Kiosk data' })), { ...SERVICE, display: 'Kiosk data' });
     const moved = found({ ...KIOSK, PathName: 'D:\\test\\mysqld.exe RPXKioskMySQL' });
     assert.equal(mysqlService.next(SERVICE, moved), moved);
+    const copy = found({ ...KIOSK, Name: 'KioskCopy' });
+    assert.equal(mysqlService.next(SERVICE, copy), copy, 'another service of the same program');
     for (const later of [none, unknown, SERVICE]) assert.equal(mysqlService.next(found(MYSQL84), later), later, 'nothing was proven before');
 });
 
