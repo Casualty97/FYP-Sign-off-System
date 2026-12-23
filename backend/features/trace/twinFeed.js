@@ -31,8 +31,10 @@ async function pageQuery(sql, params) {
     out += 1;
     const answer = query(sql, params).finally(() => { out -= 1; });
     let timer;
+    // when the PC slept, the answer can have come in as well: it is read first, and only then the wait ends
+    const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer), READ_MS); });
     try {
-        return await Promise.race([answer, new Promise((resolve, reject) => { timer = setTimeout(reject, READ_MS, noAnswer); })]);
+        return await Promise.race([answer, waited]);
     } finally {
         clearTimeout(timer);
     }

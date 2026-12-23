@@ -241,6 +241,7 @@ test('a page that cannot be written to any more is dropped', async () => {
 async function serve() {
     const app = express();
     app.use((req, res, next) => {
+        res.set('Connection', 'close'); // no connection, and no timer of one, is left for the next test
         req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: 'staff' } } : {};
         next();
     });
@@ -291,10 +292,20 @@ test('a signed in page gets the recent submissions, and a clear error when the d
 
 test('a page never waits for ever on a database that hangs, and gets the submissions again after it', async (t) => {
     const site = await serve();
-    const get = (path) => fetch(site.base + path, { headers: { 'x-test-user': '1' } }).then((response) => response.status);
-    const asked = async (count) => { while (queries.length < count) await new Promise((resolve) => setImmediate(resolve)); };
+    // the real clock ends every wait of the test itself, so a missing limit fails it and does not hold it up
+    const realTimeout = setTimeout;
+    const soon = (job) => Promise.race([job, new Promise((resolve) => { realTimeout(resolve, 3000, 'still waiting').unref(); })]);
+    const get = (path) => soon(fetch(site.base + path, { headers: { 'x-test-user': '1' } }).then((response) => response.status));
+    const asked = async (count) => {
+        for (const end = performance.now() + 3000; queries.length < count && performance.now() < end;) await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(queries.length, count);
+    };
     const waiting = [];
     try {
+        const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+        const before = timers();
+        await twinFeed.between(0, 1);
+        assert.equal(timers(), before, 'a read that was answered leaves no timer');
         queries.length = 0;
         answer = () => new Promise((resolve, reject) => waiting.push(waiting.length % 2 ? resolve : reject));
         t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -307,9 +318,14 @@ test('a page never waits for ever on a database that hangs, and gets the submiss
             t.mock.timers.tick(1);
             assert.equal(await status, 500, path);
         }
-        const playback = assert.rejects(twinFeed.between(0, 1), { code: 'ETIMEDOUT' });
+        // the PC slept: the wait is over and the answer has come in too, so the page gets its rows
+        const slept = soon(twinFeed.between(0, 1));
         t.mock.timers.tick(8000);
-        await playback;
+        waiting[3]([]);
+        assert.deepEqual(await slept, []);
+        const playback = soon(twinFeed.between(0, 1).catch((error) => error.code));
+        t.mock.timers.tick(8000);
+        assert.equal(await playback, 'ETIMEDOUT');
         // 4 queries are out now. From 100 on no new one is sent, so they do not pile up in the pool
         queries.length = 0;
         const more = Array.from({ length: 96 }, () => get('/usual'));
