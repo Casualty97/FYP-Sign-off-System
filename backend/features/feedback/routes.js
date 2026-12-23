@@ -75,7 +75,7 @@ const emailService = require('../email/service');
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
-const { plainName } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -87,6 +87,7 @@ const { isVipTabletSubmission } = require('./vipTablet');
 const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 const emailLookup = require('./emailLookup'); // only the rows whose email hash matches are decrypted (migration 019)
+const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
 // <Jun Kai end>
 
 function normalizeRetentionSelection(retention) {
@@ -459,7 +460,7 @@ router.get('/questions', (req, res) => {
 // Upload and save raw photo
 router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
     try {
-        const { photo, userName, device } = req.body;
+        const { photo, userName, device } = formInput.cleanPhotoForm(req.body); // <Jun Kai/>
         // Enforce capture feature flags and photo size validation before saving raw photos (DONE BY CAEDEN)
         const { featureFlags, validationRules } = parametersConfigStore.readParametersConfig();
         const captureEnabled = device === 'mobile'
@@ -489,7 +490,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const safeDevice = String(device || 'device').replace(/[^a-zA-Z0-9_-]/g, '_');
         const filename = `${safeUserName}_${safeDevice}_${timestamp}.${parsedPhoto.extension}`;
         // <Jun Kai end>
-        const filepath = path.join(uploadsDir, filename);
+        const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
         // Save the file
         fs.writeFileSync(filepath, buffer);
@@ -514,7 +515,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
 // Save processed photo with overlay
 router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) => {
     try {
-        const { photo, boomerangFrames, boomerangFrameDelayMs, userName, device, theme, captureMode, expectedFormat } = req.body;
+        const { photo, boomerangFrames, boomerangFrameDelayMs, userName, device, theme, captureMode, expectedFormat } = formInput.cleanPhotoForm(req.body); // <Jun Kai/>
         // Enforce capture feature flags and photo size validation before saving processed photos (DONE BY CAEDEN)
         const { featureFlags, validationRules } = parametersConfigStore.readParametersConfig();
         const captureEnabled = device === 'mobile'
@@ -529,6 +530,9 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         if (!photo && !requiresGif) {
             return res.status(400).json({ error: 'No processed photo data provided' });
         }
+        // <Jun Kai start> a boomerang without frames and without a picture was saved as an empty file
+        if (!photo && !boomerangFrames) return res.status(400).json({ error: 'No processed photo data provided' });
+        // <Jun Kai end>
 
         const configuredMaxBytes = (Number(validationRules.maxPhotoFileSizeMb) || 5) * 1024 * 1024;
         let buffer;
@@ -576,7 +580,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         const safeTheme = String(theme || 'theme').replace(/[^a-zA-Z0-9_-]/g, '_');
         const filename = `${safeUserName}_${safeDevice}_${safeTheme}_processed_${timestamp}.${extension}`;
         // <Jun Kai end>
-        const filepath = path.join(processedDir, filename);
+        const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
         // Save the processed file
         fs.writeFileSync(filepath, buffer);
@@ -604,6 +608,10 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
 router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
     const body = req.body || {};
     const report = body.report || body;
+    // <Jun Kai start>
+    const problem = formInput.lostFoundProblem(report, body.feedbackProgress);
+    if (problem) return res.status(400).json({ success: false, error: problem });
+    // <Jun Kai end>
 
     let itemPhoto = {};
     try {
@@ -651,13 +659,12 @@ router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
 router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     const startTime = Date.now();
     const requestBody = req.body || {};
-    const userData = requestBody.userData || {};
-    // <Jun Kai start> an email longer than any real one (254 characters) is refused before a pattern looks at it: a very
-    // long made-up address makes the email pattern slow enough to hold up the whole server
-    if (typeof userData.email === 'string' && userData.email.length > 254) {
-        return res.status(400).json({ success: false, message: 'Feedback validation failed', errors: [{ field: 'email', message: 'Email format is invalid.' }] });
-    }
+    // <Jun Kai start> before anything else looks at a value: a list or an object where text is expected could end the whole
+    // server later, inside a database callback, and a very long email makes the email pattern slow enough to hold it up
+    const refused = formInput.cleanSignOff(requestBody);
+    if (refused.length > 0) return res.status(400).json({ success: false, message: 'Feedback validation failed', errors: refused });
     // <Jun Kai end>
+    const userData = requestBody.userData || {};
     const device = requestBody.device || 'unknown';
     const theme = requestBody.theme || 'unknown';
     requestBody.retention = 'longterm';
@@ -1032,7 +1039,7 @@ router.get('/email-status', async (req, res) => {
 
 // Visitor-facing passport mapped by submitted email address.
 router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
-    const email = String(req.body?.email || '').trim().toLowerCase();
+    const email = formInput.text(req.body?.email).trim().toLowerCase(); // <Jun Kai/> anything that is not text is no email
 
     if (!isValidEmail(email)) {
         return res.status(400).json({ success: false, error: 'Valid email is required' });
@@ -1409,7 +1416,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
                     if (error) return callback(error);
                     console.debug(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
-                    console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.substring(0, 50)) + '...' : 'None'}`); // <Jun Kai/>
+                    console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge).slice(0, 50) + '...' : 'None'}`); // <Jun Kai/>
                     console.debug(`📅 Retention: ${retention}`);
                     callback(null, { userId, feedbackId });
                 });
@@ -1430,6 +1437,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
             
             const insertPromises = questions.map(question => {
                 let answerValue = userData.answers?.[question.id] ?? userData[`q${question.id}`];
+                answerValue = formInput.answerText(answerValue); // <Jun Kai/>
                 
                 if (answerValue !== undefined && answerValue !== null && answerValue !== '') {
                     return new Promise((resolve, reject) => {
