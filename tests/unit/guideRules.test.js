@@ -748,8 +748,9 @@ test('an answer from just after the PC woke up or the server started shows nothi
         assert.deepEqual(after({ runs: roundsWith(...STILL, [44, 1150]), readings }), { code: 'still-slow', at: at(44) }, 'a normal round was slow after the end');
     }
     // the server started again at 2:50 pm, and only its first answer or another one was slow. The rounds before that start still count
-    const again = (before, later) => after({ runs: roundsWith(...STILL, [44, before], [50.5, 640], [55.5, later]), readings: [reading(57, 14, { started: at(50) })] });
-    assert.deepEqual([again(14, 12), again(1100, 12), again(14, 900)], [{ code: 'fits', at: at(44) }, { code: 'still-slow', at: at(44) }, { code: 'still-slow', at: at(55.5) }]);
+    const again = (before, later) => after({ runs: [...before, round(at(50.5), 640), round(at(55.5), later)], readings: [reading(57, 14, { started: at(50) })] });
+    const [all, two] = [roundsWith(...STILL, [44, 14]), [round(at(39), 1210), round(at(44), 1100)]];
+    assert.deepEqual([again(all, 12), again(two, 12), again(all, 900)], [{ code: 'fits', at: at(44) }, { code: 'still-slow', at: at(44) }, { code: 'still-slow', at: at(55.5) }]);
 });
 
 test('whether the slow answers stopped before or after the end is not known without a check near it', () => {
