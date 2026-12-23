@@ -352,6 +352,14 @@ test('two servers that send the same entries at the same moment write each of th
     assert.deepEqual(s.my.rows.map((r) => r.created).sort(), Array.from({ length: 20 }, (_, n) => Math.floor(T / 1000) + n));
     assert.deepEqual([s.files(), s.my.receipts.size, s.my.inUse, s.my.badRelease], [[], 20, 0, 0]);
     assert.deepEqual(s.said, [], 'nothing of it is a fault');
+    // the database is down for one run of the admin server, and the kiosk server is the one that sends the entry
+    s.my.connect = 'refuse';
+    s.put(nameOf(30), fileOf(30));
+    await admin.run();
+    s.my.connect = 'ok';
+    await kiosk.run();
+    await admin.run();
+    assert.deepEqual([s.my.rows.length, admin.counts().stopped, s.said.length], [21, null, 1], 'the admin server does not say that it sent something');
 });
 
 test('a server that waits for the id the other one is still writing gives up in time, and one row comes out', async (t) => {
@@ -425,6 +433,10 @@ test('an error of the database that is not about the entry keeps every file', as
     for (const [code, sqlState] of errors) {
         const s = setup(t);
         const box = s.make();
+        for (const n of [1, 2]) s.put(nameOf(n), fileOf(n));
+        await box.run();
+        assert.deepEqual([s.my.rows.splice(0).length, s.said], [2, []], 'two entries on a good day');
+        s.my.receipts.clear();
         box.keep(ENTRY);
         s.my.fault = (sql) => (sql.startsWith('INSERT INTO audit_logs') ? { error: s.my.error(code, sqlState) } : null);
         await box.run();
@@ -626,7 +638,7 @@ test('the ids are forgotten after 30 days, once a day, and never while an entry 
     s.my.fault = (sql) => (sql.startsWith('DELETE') ? { hang: true } : null);
     box.keep(ENTRY);
     await box.run();
-    assert.deepEqual([deletes(), s.my.inUse, box.counts().stopped], [2, 0, null], 'a delete that hangs is no trouble of the entries');
+    assert.deepEqual([deletes(), s.my.inUse, box.counts().stopped, s.said], [2, 0, null, []], 'a delete that hangs is no trouble of the entries');
 });
 
 test('nothing that goes wrong with a file or the pool gets out of the module', async (t) => {
