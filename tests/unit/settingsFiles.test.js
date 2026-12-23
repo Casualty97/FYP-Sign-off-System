@@ -527,10 +527,11 @@ test('a mail account the mail service refuses is taken back, and one that could 
     assert.deepEqual([copiesOf(MAIL.name), audits()], [[], 0], 'the damaged file is back, so no copy of it is needed');
     await quiet(() => MAIL.save('kiosk@example.com'));
     const real = fs.renameSync;
-    let saves = 0;
+    let saved = false; // a virus scanner can really hold the file for a moment: that try is not the save yet
     t.mock.method(fs, 'renameSync', (from, to) => {
-        if (++saves > 1) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${to}'`), { code: 'EPERM', syscall: 'rename' });
+        if (saved) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${to}'`), { code: 'EPERM', syscall: 'rename' });
         real(from, to);
+        saved = true;
     });
     const stays = await put();
     assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved. The server uses the old ones until the next save or restart.']);
