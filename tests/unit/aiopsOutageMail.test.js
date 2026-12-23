@@ -70,7 +70,6 @@ function kiosk({ conf: changes = {}, services = true } = {}) {
                     if (w.held && subject.startsWith(w.held.word)) await w.held.released;
                     if (w.refuse) return { success: false };
                     w.sent.push({ at: w.now, subject, lines: text.split('\n\n').slice(0, -1) });
-                    if (w.onSend) w.onSend();
                     return { success: true };
                 }
             });
@@ -236,17 +235,21 @@ test('a slow mail server: no email goes out twice, and never an older "answering
 test('an outage that ends while an older last email is on its way gets its own, 10 minutes later, also when the older one fails', async () => {
     await play({}, async (k) => {
         await k.down(60); // 9:09 to 10:08
-        const release = k.hold('Fixed');
+        let release = k.hold('Fixed');
         await k.run(12); // on its way since 10:19
-        await k.down(3); // from 10:21, mailed at 10:22
+        await k.down(3); // from 10:21
         await k.run(1);
         k.w.refuse = true; // the older one does not reach anybody
         await release();
+        await k.run(15);
         k.w.refuse = false;
-        await k.run(1);
-        assert.deepEqual(k.backs().map((m) => m.subject), [`${back('9:09 am')} (sent late)`]);
+        release = k.hold('Fixed');
+        await k.run(1); // both are due now, and a third outage ends while the older one is on its way
+        await k.down(3); // from 10:41
+        await release();
+        assert.equal(k.backs().length, 1, 'the newer one does not go out in it');
         await k.run(12);
-        assert.deepEqual(k.backs().map((m) => m.subject), [`${back('9:09 am')} (sent late)`, back('10:21 am')]);
+        assert.deepEqual(k.backs().map((m) => m.subject), [`${back('9:09 am')} (sent late)`, `${BACK} (it was down 2 times since ${day('10:21 am')})`]);
     });
     // the older one goes out before the checks know that the newer outage is over
     await play({}, async (k) => {
@@ -391,9 +394,6 @@ test('damaged emails in the state file are left out, and switching the fault ema
             await k.run(1);
             assert.deepEqual(k.w.sent, [], `primed: ${primed}`);
         }
-        // switched off while the first of two goes out: the second one is not sent
-        k.w.onSend = () => { k.conf.faultEmails = false; };
-        assert.deepEqual(await load([good, { ...good, since: START }]), [counted]);
     });
 });
 

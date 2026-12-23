@@ -309,7 +309,7 @@ function createFaultMail(overrides = {}) {
             return { sent: 0 };
         }
         // it can wait for a day, so a failure here never holds the other fault emails
-        await sendBacks().catch((error) => console.warn(`[fault emails] ${error.message}`));
+        await sendBack().catch((error) => console.warn(`[fault emails] ${error.message}`));
         const store = d.store;
         const openRows = await store.listOpen();
         const open = openRows.filter(isFault);
@@ -463,24 +463,23 @@ function createFaultMail(overrides = {}) {
         save();
     }
 
-    // the last emails that are due (the sweep calls this)
-    async function sendBacks() {
+    // the last email that is due (the sweep calls this), one at each check, so the database was asked right before it
+    async function sendBack() {
         const nowMs = d.now().getTime();
         // the PC clock was set back: the 10 minutes start again
         for (const back of state.backs) back.dueAt = Math.min(back.dueAt, nowMs + FIXED_AFTER_MS);
-        if (busy || !state.backs.some((back) => back.dueAt <= nowMs)) return;
+        const due = () => (busy ? null : state.backs.find((back) => back.dueAt <= nowMs));
+        if (!due()) return;
         // the address list is read from the database, so this query shows whether it really answers now
         const list = await addresses(true);
-        if (!list) return;
-        for (const back of state.backs.filter((one) => one.dueAt <= nowMs)) {
-            if (!on()) return;
-            const down = back.times > 1 ? `it was down ${back.times} times since ${sgtTime(back.first)}` : `it was down from ${sgtTime(back.since)}`;
-            const dropped = nowMs - back.dueAt > DROP_AFTER_MS;
-            if (!dropped && !await deliverDatabase(back, 'database-back', `Fixed: Database answering again (${down})${lateWord(back.dueAt, nowMs)}`, backLines(back), list)) continue;
-            state.backs = state.backs.filter((other) => other !== back);
-            if (state.outage && state.outage.since === back.since) state.outage.back = true;
-            save();
-        }
+        const back = due(); // read again, because an outage can join it while the database answers
+        if (!list || !back) return;
+        const down = back.times > 1 ? `it was down ${back.times} times since ${sgtTime(back.first)}` : `it was down from ${sgtTime(back.since)}`;
+        const dropped = nowMs - back.dueAt > DROP_AFTER_MS;
+        if (!dropped && !await deliverDatabase(back, 'database-back', `Fixed: Database answering again (${down})${lateWord(back.dueAt, nowMs)}`, backLines(back), list)) return;
+        state.backs = state.backs.filter((other) => other !== back);
+        if (state.outage && state.outage.since === back.since) state.outage.back = true;
+        save();
     }
 
     function backLines(back) {
