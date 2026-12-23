@@ -602,12 +602,13 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
 
 # The backup folders that an update deletes. Each one holds the whole database of its day, so also visitors who were
 # deleted since. The folder of this update always stays, and with it the four newest others that are not older than 90
-# days. The age is read from the name, because a copied folder has new file dates. Other folders are left alone.
+# days. The age is read from the name, because a copied folder has new file dates. Other folders are left alone, also
+# one that a person made from a backup ("... - Copy").
 function Get-OldBackups([string]$Folder, [string]$OfThisUpdate) {
     $limit = (Get-Date).AddDays(-90)
     $kept = 1
     foreach ($d in @(Get-ChildItem -LiteralPath $Folder -Directory | Sort-Object Name -Descending)) {
-        if ($d.Name -eq $OfThisUpdate -or $d.Name -notmatch '^(\d{8}-\d{6})-build') { continue }
+        if ($d.Name -eq $OfThisUpdate -or $d.Name -notmatch '^(\d{8}-\d{6})-build\d+$') { continue }
         $made = [datetime]::MinValue
         if (-not [datetime]::TryParseExact($Matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::CurrentCulture, [Globalization.DateTimeStyles]::None, [ref]$made)) { continue }
         if ($kept -lt 5 -and $made -ge $limit) { $kept++ } else { $d.FullName }
@@ -622,7 +623,9 @@ function Install-Update($Plan, $Pkg, $Info) {
     $mode = $Info.mode
     $swapped = $false
     $migrated = $false
+    $backup = $null
     $backupSql = $null
+    $backupWhole = $false
     $before = @()
     $bluetoothBefore = $null
     $checkFrom = $Info.build
@@ -654,6 +657,7 @@ function Install-Update($Plan, $Pkg, $Info) {
             if ($code -ge 8) { throw "the settings could not be copied into the backup (robocopy exit code $code)" }
         }
         $before = @(Get-AppliedMigrations $root $app)
+        $backupWhole = $true
         Write-Ok "backup of the database and settings in $backup"
         # only now: this backup is whole, and it can be the only one that is left
         foreach ($d in @(Get-OldBackups (Join-Path $root 'data\backups') (Split-Path $backup -Leaf))) {
@@ -720,6 +724,8 @@ function Install-Update($Plan, $Pkg, $Info) {
         $err = $_
         if ("$($err.Exception.Message)" -notmatch '^STOP:') { Write-Bad $err.Exception.Message }
         Write-Step 'The update failed: putting the previous version back'
+        # half a backup cannot be put back, and the next updates would keep it in the place of a whole one
+        if ($backup -and -not $backupWhole) { [void](Remove-Tree $backup) }
         try {
             Stop-KioskServers $root | Out-Null
             if ($swapped) { Move-Folder $app $new; Move-Folder $old $app }

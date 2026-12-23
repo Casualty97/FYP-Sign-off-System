@@ -171,7 +171,7 @@ try {
             $names = @{}
             foreach ($d in $case.Days) { $names["$d"] = (Get-Date).AddDays(-$d).ToString('yyyyMMdd-HHmmss') + '-build1' }
             # names the installer does not give are left alone
-            foreach ($n in @($names.Values) + @('copy for the visit', '20200101-120000-mine', '20260230-120000-build1', '20200101-build1')) { New-Item -ItemType Directory -Path (Join-Path $folder $n) -Force | Out-Null }
+            foreach ($n in @($names.Values) + @('copy for the visit', '20200101-120000-mine', '20200101-120000-build1 - Copy', '20260230-120000-build1', '20200101-build1')) { New-Item -ItemType Directory -Path (Join-Path $folder $n) -Force | Out-Null }
             $gone = @(Get-OldBackups $folder $names['0'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) -join ', '
             $expected = @($case.Gone | ForEach-Object { $names["$_"] } | Sort-Object) -join ', '
             Test-That "backups an update deletes: $($case.Name)" ($gone -eq $expected) "deletes $gone, expected $expected"
@@ -187,10 +187,12 @@ try {
         $functions = @{}
         foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $functions[$f.Name] = $f }
         . ([scriptblock]::Create($functions['Get-OldBackups'].Extent.Text))
-        $lines = @($functions['Install-Update'].Find({ param($n) $n -is [Management.Automation.Language.TryStatementAst] }, $true).Body.Statements | ForEach-Object { $_.Extent.Text })
+        $try = $functions['Install-Update'].Find({ param($n) $n -is [Management.Automation.Language.TryStatementAst] }, $true)
+        $lines = @($try.Body.Statements | ForEach-Object { $_.Extent.Text })
         $from = 0..($lines.Count - 1) | Where-Object { $lines[$_].StartsWith('$stamp = ') }
         $to = 0..($lines.Count - 1) | Where-Object { $lines[$_].StartsWith('if ((Compare-MySqlVersion') }
         $step = [scriptblock]::Create($lines[$from..($to - 1)] -join "`r`n")
+        $undo = [scriptblock]::Create((@($try.CatchClauses[0].Body.Statements | ForEach-Object { $_.Extent.Text } | Where-Object { $_.StartsWith('if ($backup ') }) -join "`r`n"))
         $Info = [pscustomobject]@{ build = 7 }
         foreach ($held in @('', 'the database', 'backend\.env', 'backend\data\settings.json')) {
             $root = Join-Path $work ([guid]::NewGuid().ToString('N'))
@@ -202,11 +204,21 @@ try {
             if ($held -eq 'backend\.env') { [IO.File]::Delete((Join-Path $app $held)) }
             if ($held -like 'backend\data*') { $lock = [IO.File]::Open((Join-Path $app $held), 'Open', 'ReadWrite', 'None') }
             $stopped = $false
+            $backup = $null
+            $backupWhole = $false
             try { . $step } catch { $stopped = $true } finally { if ($lock) { $lock.Dispose() } }
             $stays = Test-Path -LiteralPath $older
             $whole = (Test-Path -LiteralPath (Join-Path $backup 'database.sql')) -and (Test-Path -LiteralPath (Join-Path $backup 'env.txt')) -and (Test-Path -LiteralPath (Join-Path $backup 'backend-data\settings.json'))
-            if ($held) { Test-That "an update stops when $held cannot be copied into the backup, and the older backup stays" ($stopped -and $stays -and -not $whole) "stopped $stopped, the older one stays $stays, whole $whole" }
-            else { Test-That 'an update deletes a backup of years ago once the new one is whole' (-not $stopped -and -not $stays -and $whole) "stopped $stopped, the older one stays $stays, whole $whole" }
+            . $undo # also after a whole backup: a later step of the update can fail
+            $left = @(Get-ChildItem -LiteralPath (Join-Path $root 'data\backups') -Directory | ForEach-Object { $_.Name }) -join ', '
+            if ($held) {
+                Test-That "an update stops when $held cannot be copied into the backup, and the older backup stays" ($stopped -and $stays -and -not $whole) "stopped $stopped, the older one stays $stays, whole $whole"
+                Test-That "half a backup is deleted again ($held was missing in it)" ($left -eq (Split-Path $older -Leaf)) "left: $left"
+            }
+            else {
+                Test-That 'an update deletes a backup of years ago once the new one is whole' (-not $stopped -and -not $stays -and $whole) "stopped $stopped, the older one stays $stays, whole $whole"
+                Test-That 'a whole backup stays when a later step of the update fails' ($left -eq (Split-Path $backup -Leaf)) "left: $left"
+            }
         }
     }
 

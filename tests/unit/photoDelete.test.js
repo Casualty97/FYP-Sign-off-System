@@ -34,7 +34,9 @@ test('a photo that another program holds for a moment is tried again and goes', 
     const real = fs.promises.unlink;
     const answers = ['EBUSY', 'EPERM'];
     const unlink = t.mock.method(fs.promises, 'unlink', (target) => (answers.length ? Promise.reject(failing(answers.shift())) : real.call(fs.promises, target)));
+    const start = performance.now();
     assert.equal(await deletePhoto(file), null);
+    assert.ok(performance.now() - start > 150, 'the other program gets time to finish between the tries');
     assert.equal(unlink.mock.callCount(), 3);
     assert.equal(fs.existsSync(file), false);
 });

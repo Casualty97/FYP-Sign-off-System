@@ -555,7 +555,8 @@ name, the comment and the email address, which the key in `env.txt` can open. Th
 Only an update deletes them, so a kiosk that gets no update keeps them for longer than 90 days. When a visitor has to
 be gone everywhere at once, delete every folder that is older than the deletion by hand. After that there is no copy
 to go back to until the next update makes one. Loading an old copy back also brings back every visitor who was
-deleted after it was made.
+deleted after it was made. MySQL keeps one more trace: its own log of every change (the `binlog` files in its data
+folder) holds the rows as they were for 30 days, the default of MySQL 8. After that MySQL deletes them itself.
 
 The update itself restores over the live database. This drill never does that. It loads `database.sql` into a
 second database with another name, counts, and removes that second database again.

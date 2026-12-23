@@ -396,6 +396,20 @@ test('a photo that another sign off still shows is not deleted, and goes when th
     }
 });
 
+test('one other sign off that is not expired is enough to keep a photo, also when it stores the photo in another way', async () => {
+    const row = signOff(1);
+    signOff(2, { photo_path: row.photo_path, processed_photo_path: null }); // expired too
+    const other = signOff(3, { photo_path: null, processed_photo_path: null, data_retention: 'longterm' });
+    for (const stored of [row.photo_path, path.basename(row.photo_path), `uploads/${row.photo_path}`]) {
+        for (const column of ['photo_path', 'processed_photo_path']) {
+            db.exec(`UPDATE feedback SET photo_path = NULL, processed_photo_path = NULL WHERE id = ${other.id}`);
+            db.exec(`UPDATE feedback SET ${column} = '${stored}' WHERE id = ${other.id}`);
+            await clean();
+            assert.equal(isThere(row.photo_path), true, `${stored} in ${column}`);
+        }
+    }
+});
+
 test('a photo that cannot be looked at first is still not deleted when another sign off shows it', async (t) => {
     const row = signOff(1);
     signOff(2, { photo_path: row.photo_path, processed_photo_path: null, data_retention: 'longterm' });
@@ -559,7 +573,8 @@ test('the manual clean up starts at once and looks at the audit log 2 seconds la
     const row = signOff(1);
     retention.runManualCleanup();
     assert.deepEqual(await runsSince(), ['feedback']);
-    for (let i = 0; i < 200 && isThere(row.photo_path); i++) await new Promise((resolve) => setImmediate(resolve));
+    const end = performance.now() + 5000; // a real clock: the timers are made up here, the disk is not
+    while (isThere(row.photo_path) && performance.now() < end) await new Promise((resolve) => setImmediate(resolve));
     assert.equal(isThere(row.photo_path), false);
     t.mock.timers.tick(1999);
     await db.quiet();
