@@ -449,4 +449,6 @@ console.log(emailInitialized ? '📧 Email service initialized successfully' : '
 startServer();
 // <Jun Kai start> this server's own CPU, memory, delays and database waits every 30 s, for the admin incident file
 require('./features/aiops/serverReadings').start({ server: 'kiosk', pools: db.pools, onNewPool: db.onNewPool });
+// sends the audit entries that wait on this PC too, for example while the admin server is stopped (core/pendingAudit.js)
+require('./core/pendingAudit').start();
 // <Jun Kai end>

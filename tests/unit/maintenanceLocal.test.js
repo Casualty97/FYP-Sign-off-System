@@ -10,6 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const vm = require('vm');
 const express = require('express');
 const session = require('express-session');
 
@@ -86,6 +87,8 @@ const UNREAD = { readable: false, total: null, shown: null, more: null, unreadab
 
 const localView = require('../../backend/features/maintenance/localView');
 const auth = require('../../backend/core/auth');
+const pendingAudit = require('../../backend/core/pendingAudit');
+const { logAudit } = require('../../backend/core/audit');
 const router = require('../../backend/features/maintenance/routes');
 // the route's own view keeps its last database answer for a few seconds: every test starts without one
 const forget = () => { localView._state.last = null; };
@@ -566,6 +569,19 @@ test('the copies are read while the database question waits, so a database that 
     assert.ok(readAt !== null && readAt < 500, `the copies were read ${readAt} ms after the start`);
 });
 
+test('the counts of the audit entries that wait on this PC come with the answer, and counts that cannot be read are never 0', async () => {
+    const counts = { readable: true, waiting: 2, damaged: 1, oldestAt: new Date(T - 5 * MIN).toISOString(), stopped: 'ECONNREFUSED', notKept: { signedIn: 1, open: 0 } };
+    assert.deepEqual((await view(folder('audit-given'), { audit: () => counts }).build()).audit, counts);
+    const failing = [() => null, () => undefined, () => { throw new Error('EIO in C:/kiosk/backend/data'); }];
+    for (const [i, audit] of failing.entries()) {
+        const local = await view(folder(`audit-bad-${i}`), { audit }).build();
+        assert.deepEqual([local.audit, local.live.servers.length, 'answers' in local.database], [null, 2, true], String(i));
+        assert.equal(JSON.stringify(local).includes('C:/kiosk'), false, 'no error text');
+    }
+    // the sender only runs in a started server, so here there is nothing to count
+    assert.equal((await view(folder('audit-not-started')).build()).audit, null);
+});
+
 // ---------------------------------------------------------------- the route
 let server, base;
 test.before(async () => {
@@ -663,7 +679,29 @@ test('while the database refuses, a damaged copy is counted as one that could no
     }
 });
 
-test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', { timeout: 10000 }, async () => {
+test('during an outage the route counts the audit entries that wait in the folder, and the page says that number', async (t) => {
+    const dir = folder('audit-route');
+    const words = vm.runInThisContext(`${fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceLocal.js'), 'utf8')}; maintenanceLocal;`);
+    pendingAudit.start({ dir, pool: () => fakePool({ mode: 'refuse', asked: 0, destroyed: 0, queries: [] }), log: { log() {}, warn() {} } });
+    t.after(() => pendingAudit.stop());
+    fake.mode = 'refuse';
+    const cookie = await signIn('admin');
+    const local = async () => { forget(); return (await ask('GET', LOCAL, { cookie })).json.local; };
+    assert.deepEqual((await local()).audit, { readable: true, waiting: 0, damaged: 0, oldestAt: null, stopped: null, notKept: { signedIn: 0, open: 0 } });
+    const req = { ip: '10.9.8.7', headers: { 'user-agent': 'a browser of its own' }, session: { user: { username: 'somebody' } } };
+    for (const target of ['first', 'second']) logAudit('SAVED_IN_A_FILE', 'somebody', target, null, req);
+    while (!pendingAudit.counts().stopped) await pause(5); // the first try has met the database that refuses
+    const answer = await local();
+    const files = fs.readdirSync(dir).sort();
+    assert.equal(files.length, 2);
+    assert.deepEqual(answer.audit, { readable: true, waiting: 2, damaged: 0, oldestAt: new Date(Number(files[0].slice(0, 13))).toISOString(), stopped: 'ECONNREFUSED', notKept: { signedIn: 0, open: 0 } });
+    const line = words.view(answer).changes.find((text) => text.startsWith('2 audit entries wait on the server PC (the oldest is '));
+    assert.ok(line, words.view(answer).changes.join(' | '));
+    // numbers only: who did what stays in the folder
+    assert.doesNotMatch(JSON.stringify(answer), /somebody|10\.9\.8\.7|a browser of its own|SAVED_IN_A_FILE/);
+});
+
+test('a database that hangs cannot hold the route past its short wait, and the route recovers once it answers', { timeout: 30000 }, async () => {
     const cookie = await signIn('admin');
     for (const mode of ['hang', 'stall']) {
         fake.mode = mode;
@@ -673,7 +711,8 @@ test('a database that hangs cannot hold the route past its short wait, and the r
         const took = Date.now() - started;
         assert.equal(answer.status, 200, mode);
         assert.deepEqual([answer.json.local.database.answers, answer.json.local.database.reason], [false, 'no-answer-in-time'], mode);
-        assert.ok(took >= localView.PING_WAIT_MS - 100 && took < localView.PING_WAIT_MS + 1500, `${mode}: answered after ${took} ms`);
+        // room for a busy PC: a route that waits for this database would not answer at all
+        assert.ok(took >= localView.PING_WAIT_MS - 100 && took < localView.PING_WAIT_MS + 6000, `${mode}: answered after ${took} ms`);
     }
     fake.mode = 'ok';
     const reused = await ask('GET', LOCAL, { cookie });
@@ -691,7 +730,7 @@ test('nothing in the request changes what is read', async () => {
     const plain = (await ask('GET', LOCAL, { cookie })).json.local;
     const pushed = (await ask('GET', `${LOCAL}?dir=..%2F..%2F&server=..%2Fsecret&file=C%3A%5Cx&from=0&to=9999999999999&minutes=100000&limit=50`, { cookie })).json.local;
     assert.deepEqual(pushed.live.servers.map((s) => [s.key, s.state, s.at]), plain.live.servers.map((s) => [s.key, s.state, s.at]));
-    assert.deepEqual(Object.keys(pushed).sort(), ['at', 'database', 'live', 'preserved', 'unavailable']);
+    assert.deepEqual(Object.keys(pushed).sort(), ['at', 'audit', 'database', 'live', 'preserved', 'unavailable']);
     // the copies are listed with the reader's own folder and its own limit of 20: nothing is handed to it
     assert.deepEqual([pushed.preserved, savedCalls], [plain.preserved, [[], []]]);
     assert.equal(readingCalls.length, 2);

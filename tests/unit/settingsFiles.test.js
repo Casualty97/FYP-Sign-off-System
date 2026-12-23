@@ -47,11 +47,11 @@ function send(router, method, url, body = {}) {
     return new Promise((resolve, reject) => {
         const req = {
             method, url, originalUrl: url, body, query: {}, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {},
-            session: { user: { id: 1, username: 'tester', role: 'system_admin' }, data_export_unlocked: true, data_export_unlock_time: Date.now() }, get() { return undefined; }
+            session: { user: { id: 1, username: 'tester', role: 'system_admin' }, destroy(done) { done(null); }, data_export_unlocked: true, data_export_unlock_time: Date.now() }, get() { return undefined; }
         };
         const res = {
             statusCode: 200, headersSent: false,
-            set() { return res; }, setHeader() {}, getHeader() {},
+            set() { return res; }, setHeader() {}, getHeader() {}, clearCookie() {},
             status(code) { res.statusCode = code; return res; },
             json(value) { resolve({ status: res.statusCode, body: value }); return res; },
             send(value) { return res.json(value); }
@@ -1230,5 +1230,25 @@ test('Tree Settings never saves or resets with the built in settings while the r
         await press();
         assert.deepEqual([did(), run('bar'), run('treeAdjSaving'), note()], ['', 'Nothing was saved, because the server did not answer. Try again in a minute.', false, true]);
     }
+});
+
+test('while the database is down the entries of settings in files wait on this PC, and no entry claims work that needs the database', async (t) => {
+    clear();
+    const pendingAudit = require('../../backend/core/pendingAudit');
+    const down = () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    pendingAudit.start({ dir: at('pending-audit'), pool: () => ({ getConnection: (done) => setImmediate(done, down()) }), log: { log() {}, warn() {} } });
+    outcome.error = down();
+    t.after(() => { pendingAudit.stop(); outcome.error = null; });
+    asked.length = 0;
+    const waiting = () => fs.readdirSync(at('pending-audit')).map((file) => JSON.parse(fs.readFileSync(path.join(at('pending-audit'), file), 'utf8'))).map((e) => `${e.action} ${e.username}`).sort();
+    const sent = () => asked.filter(({ sql }) => /INTO audit_logs/.test(sql)).length;
+    const saves = [['PUT', '/form-ui', { ...FORM, landingTitle: 'Ours' }], ['PUT', '/parameters/feedbackMessages', { thankYouTitle: 'Ours' }],
+        ['PUT', '/badge-email-templates', { templates: templates.getBadgeEmailTemplates() }], ['PUT', '/email-config', { provider: 'gmail', gmail: { user: 'u', pass: 'made-up' } }], ['POST', '/logout-audit', {}]];
+    for (const [method, url, body] of saves) assert.equal((await quiet(() => send(adminRoutes, method, url, body))).status, 200, url);
+    assert.deepEqual(waiting(), ['BADGE_EMAIL_TEMPLATES_UPDATED tester', 'EMAIL_CONFIG_UPDATED tester', 'FORM_UI_UPDATED tester', 'LOGOUT tester', 'PARAMETERS_UPDATED tester']);
+    assert.equal(sent(), 0, 'none of them is sent only once');
+    // these write their entry before the work, and the work needs the database
+    for (const [method, url] of [['DELETE', '/users/7'], ['DELETE', '/questions/7'], ['DELETE', '/overlays/7']]) assert.ok((await quiet(() => send(adminRoutes, method, url))).status >= 500, url);
+    assert.deepEqual([waiting().length, sent()], [saves.length, 3], 'nothing was deleted, so no entry may say so later');
 });
 // <Jun Kai end>
