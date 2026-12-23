@@ -49,8 +49,8 @@ const goesOn = (handle) => handle === policyChanges || String(handle) === "(req,
 
 // ---------------------------------------------------------------- reading the routes
 // /api/admin/... and the admin part of another feature, such as /api/pledgeboard/admin/topics. Express takes capitals as
-// the same address. An address that starts with a part for any text could be an admin address too
-const isAdmin = (address) => /^\/api\/([^/]+\/)?admin(\/|$)/i.test(address) || /^\/(api\/)?[^/]*[:*{(]/.test(address);
+// the same address. An address with a part for any text in one of these places could be an admin address too
+const isAdmin = (address) => /^\/api\/([^/]+\/)?admin(\/|$)/i.test(address) || /^\/(api\/([^/]+\/)?)?[^/]*[:*{(]/.test(address);
 
 // the routes of one router: { routes: [{ name, asks }], odd: [what cannot be read] }
 function routesOf(router, address) {
@@ -172,6 +172,12 @@ for (const [name, write, says] of [
         assert.ok(found.some((line) => line.includes(says)), `found: ${found.join('; ') || 'nothing'}`);
     });
 }
+
+test('an address counts as an admin address when Express could answer one with it', () => {
+    for (const address of ['/api/admin', '/api/Admin/new', '/api/pulse/admin/list', '/:any', '/api/:area/list', '/api/*rest', '/api/pulse/:part/list',
+        '/api/pulse/*rest', '/api/pulse{/:part}/list']) assert.equal(isAdmin(address), true, address);
+    for (const address of ['/api/pulse', '/api/pulse/list/:id', '/api/pulse/administration', '/admin', '/assets/:name']) assert.equal(isAdmin(address), false, address);
+});
 
 test('a router: every right way to ask for the sign-in is accepted', () => {
     for (const write of [
