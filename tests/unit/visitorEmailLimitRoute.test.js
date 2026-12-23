@@ -56,4 +56,15 @@ test('an email that the limit stopped is kept as a warning, so a busy day opens 
     assert.deepEqual(found(stopped), [['new', 'info']], '100 stopped emails in 5 minutes: one low note about a new warning');
     assert.deepEqual(found(failed.at(-1))[0], ['burst', 'critical'], '100 failed emails in 5 minutes');
 });
+
+test('a real error is never kept as a warning because it holds the text of the limit', () => {
+    const { STOPPED } = require('../../backend/features/email/visitorLimit');
+    const kiosk = create({});
+    test.after(() => kiosk.remove());
+    const capture = require('../../backend/core/log').captureEvents('unit', { dir: kiosk.folder });
+    for (const parts of [[STOPPED], [new Error(STOPPED)], ['Sending failed:', new Error(STOPPED)], [`${STOPPED}, and the disk is full`], [[STOPPED]], [{ error: STOPPED }]]) console.error(...parts);
+    capture.stop();
+    const levels = fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => JSON.parse(line).level);
+    assert.deepEqual(levels, ['warn', 'error', 'error', 'error', 'error', 'error']);
+});
 // <Jun Kai end>

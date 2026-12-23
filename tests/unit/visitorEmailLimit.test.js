@@ -170,6 +170,18 @@ test('a count that fails lets the email go, and one line says so until a count w
     assert.equal((await visitor(5)).success, true);
 });
 
+test('while counts fail now and then, the last count and the emails after it decide, for an hour', async () => {
+    earlier(MAX - 3);
+    assert.equal((await visitor(1)).success, true, 'the count says 447');
+    clock += 60 * SECOND;
+    answer = (callback) => setImmediate(() => callback(new Error('Too many connections')));
+    assert.deepEqual([(await visitor(2)).success, (await visitor(3)).success, (await visitor(4)).success], [true, true, false], 'two places are left, not 449');
+    clock += HOUR + SECOND;
+    assert.equal((await visitor(5)).success, true, 'a count of more than an hour ago says nothing any more');
+    answer = null;
+    assert.equal((await visitor(6)).success, false);
+});
+
 test('an email that ends with an error gives its place back', async () => {
     const { send } = require('../../backend/features/email/visitorLimit');
     for (let i = 0; i < MAX; i++) await assert.rejects(send(async () => { throw new Error('made up'); }), /made up/);

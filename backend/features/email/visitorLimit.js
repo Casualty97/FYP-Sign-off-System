@@ -26,10 +26,13 @@ require('../../core/log').onPurpose.add(STOPPED);
 const onTheWay = []; // the emails this server is sending now, in the order they came; the other server does not see them
 const sent = []; // when each email of this server went out in the last 24 hours, oldest first
 const reports = []; // the same for the emails about Lost & Found reports
+let counted = { n: 0, at: -Infinity }; // the last count of the database that worked, and when
+const KEPT_MS = 60 * 60 * 1000; // for so long it stands in for counts that fail
 let countFails = false;
 const saidAt = {}; // when the terminal last said that the emails of one kind are paused
 
-// the visitor emails of the last 24 hours in the database, or 0 when it does not say: then the list above decides
+// Counts the visitor emails of the last 24 hours in the database. When it does not say, the last count stays, or 0 when
+// that is too old: then the list above decides
 async function countInDatabase() {
     let timer;
     try {
@@ -40,28 +43,27 @@ async function countInDatabase() {
         const n = Number.parseInt(row.n, 10);
         if (Number.isNaN(n)) throw new Error('the answer is not a number');
         countFails = false;
-        return n;
+        counted = { n, at: performance.now() };
     } catch (error) {
-        if (!countFails) console.warn(`⚠️ The visitor emails of the last 24 hours could not be counted (${error.message}). Until a count works again, the limit of ${MAX_EMAILS} counts only the emails this server sent since its start`);
+        if (!countFails) console.warn(`⚠️ The visitor emails of the last 24 hours could not be counted (${error.message}). Until a count works again, the limit of ${MAX_EMAILS} goes by the last count of the past hour and the emails this server sent`);
         countFails = true;
-        return 0;
+        if (performance.now() - counted.at > KEPT_MS) counted = { n: 0, at: -Infinity };
     } finally {
         clearTimeout(timer);
     }
 }
 
 // All visitor emails of the last 24 hours. The list of this server fills the gaps of the database: a sign off that was
-// deleted, and one whose row does not say yet that its email went out a moment ago.
-function sentInADay(inDatabase) {
+// deleted, and one whose row did not say yet that its email went out when the database counted.
+function sentInADay() {
     const now = performance.now(); // a change of the PC's clock does not touch it
     while (sent.length && now - sent[0] >= DAY_MS) sent.shift();
-    const justNow = sent.filter((at) => now - at < DATABASE_MS).length;
-    return Math.max(sent.length, inDatabase + justNow);
+    return Math.max(sent.length, counted.n + sent.filter((at) => at > counted.at - DATABASE_MS).length);
 }
 
 function sayPaused(kind, text) {
     const now = performance.now();
-    if (kind in saidAt && now - saidAt[kind] < DAY_MS) return; // one line a day, not one per email
+    if (now - saidAt[kind] < DAY_MS) return; // one line a day, not one per email
     saidAt[kind] = now;
     console.log(`⚠️ ${text}`);
 }
@@ -85,9 +87,9 @@ async function send(sendEmail) {
     const place = {};
     onTheWay.push(place); // before the first wait, so emails of the same moment see each other
     try {
-        const inDatabase = await countInDatabase();
+        await countInDatabase();
         // both numbers in one step: an email that ends between two steps would be in neither
-        if (sentInADay(inDatabase) + onTheWay.indexOf(place) >= MAX_EMAILS) {
+        if (sentInADay() + onTheWay.indexOf(place) >= MAX_EMAILS) {
             sayPaused('visitors', `Emails to visitors are paused: the kiosk reached its own limit of ${MAX_EMAILS} in 24 hours. Sign offs are still saved, and emails to admins still go out. If the centre did not have that many visitors, someone may be using the form to send emails: look at the newest sign offs`);
             return { success: false, error: STOPPED };
         }
