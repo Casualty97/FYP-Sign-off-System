@@ -119,8 +119,9 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
 - The full date stays the same until a new reading comes (25 Dec 2026). `forecast.disk` carries `measuredAt` (the hour of
   the newest reading) and `fullAt`, and `daysUntilFull` is counted from now to `fullAt` at each request. When the newest
   reading is 26 hours old or older, `stale` is true and the page and the dashboard card say from which day the estimate
-  is. Before this, days were counted from the last reading and shown as days from today, and after two days without a
-  sample the page said that 0 of 6 days were recorded. A forecast more than 2 days ahead now takes the disk reading of
+  is. Before this, days were counted from the last reading and shown as days from today. Up to 2 days ahead, the page
+  also said that 0 of 6 days were recorded once the samples had stopped for longer than it looks back (2 days for a
+  forecast of 24 hours). A forecast more than 2 days ahead now takes the disk reading of
   the newest day from its first sample on, not only after an hour of samples.
 - The page asks for `GET /series?range=<half the length in hours>&horizon=<hours>`. `horizon` (1 to 8760) is new; when
   it is left out the saved `forecastHours` is used, which is how the first visit picks up the length saved before. The

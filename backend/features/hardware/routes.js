@@ -93,7 +93,7 @@ async function stepForecast(current) {
     const history = forecast.unbrokenRun(buckets, FORECAST_BUCKET_SECONDS * 1000); // <Jun Kai/> shared with the replay check
     const lastT = history.length ? history[history.length - 1].t : null;
     const stamp = (series) => series && { ...series, points: series.points.map((p, i) => ({ t: lastT + (i + 1) * FORECAST_BUCKET_SECONDS * 1000, ...p })) };
-    // the disk size too, because the short run above is empty after two days without samples
+    // the disk size too, because the short run above is empty when the samples stopped before its window
     const { points: diskPoints, totalGb: diskTotal } = await hourlyDisk();
     // <Jun Kai start>
     const replay = await replayChecks(current, horizonHours);
