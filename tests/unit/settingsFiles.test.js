@@ -576,7 +576,7 @@ test('two saves of the mail account at the same moment: the later one does not u
     await quiet(() => MAIL.save('kiosk@example.com'));
     const waiting = [];
     mailServer = () => new Promise((resolve) => waiting.push(resolve));
-    const until = async (n) => { while (waiting.length < n) await new Promise(setImmediate); };
+    const until = async (n) => { for (let i = 0; i < 1000 && waiting.length < n; i++) await new Promise(setImmediate); assert.equal(waiting.length, n, 'both logins are checked'); };
     const both = async (a, b) => { waiting.length = 0; const saves = [put(a), put(b)]; await until(2); waiting[1](); const second = await saves[1]; waiting[0](); return [await saves[0], second]; };
     const [slow, quick] = await both(gmail('made-up-1', 'one@example.com'), gmail('made-up-2', 'two@example.com'));
     assert.deepEqual([quick.status, slow.status], [200, 409]);
