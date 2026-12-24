@@ -9,6 +9,7 @@
 // restart forgets it. The unit tests are in tests/unit/guide.test.js.
 // <Jun Kai start>
 const { performance } = require('perf_hooks');
+const { isDeepStrictEqual } = require('util');
 const { timeOf } = require('../aiops/episodes');
 const { FOLLOW_UP_MS } = require('../aiops/healthRecorder');
 const learning = require('../aiops/learning');
@@ -43,6 +44,7 @@ const REFUSALS = {
     closed: [409, 'This incident is closed, so the database is not checked again for it.'],
     'not-started': [409, 'Start the checks first.'],
     wait: [409, 'The database cannot be checked right now. Try again in a minute.'],
+    'nothing-new': [409, 'The records gave the same as the last time, so no new step was saved.'],
     failed: [500, 'The step could not be done. Nothing was saved. Try again.']
 };
 const refuse = (code, more) => ({ status: REFUSALS[code][0], body: { success: false, code, error: REFUSALS[code][1], ...more } });
@@ -58,6 +60,14 @@ function bodyOk(route, body) {
 const guideEvent = (event) => Boolean(event) && event.type === 'guide';
 // how many more steps can be saved. The steps of this opening that cannot be read count too, or they could be made without end
 const stepsLeft = (state, events) => Math.max(0, Math.min(MAX_STEPS - state.steps.length - state.unread, MAX_INCIDENT_STEPS - events.filter(guideEvent).length));
+
+// The newest saved look at a record check. It is not always the one that counts: a look that failed after a lead is saved
+// but does not undo the lead
+const lookOf = (state, key) => state.steps.flatMap((step) => step.checks).filter((check) => check.key === key).pop();
+// Whether a look found what the saved one found. The time asked about and the time of the look are left out, because
+// they move with the clock
+const found = (check) => ({ ...check, from: null, to: null, readAt: null });
+const same = (check, look) => Boolean(look) && isDeepStrictEqual(found(check), found(look));
 
 // given can replace every reader, the clock, the process and the time limits (the unit tests)
 function createGuide(given) {
@@ -242,6 +252,9 @@ function createGuide(given) {
 
         // as it is read back from the table
         const detail = JSON.parse(JSON.stringify({ v: RULES_VERSION, opening, did, asked, checks, reading, result, archive, waits }));
+        // A second try that took no reading and found for each check what its newest saved look found brings nothing new.
+        // It is not saved: tries on records that stay unreadable would use up the steps of this opening
+        if (did === 'retry' && !detail.reading && detail.checks.every((check) => same(check, lookOf(state, check.key)))) return back('nothing-new');
         const { saved, eventId } = await save(id, detail, now, own);
         const kept = saved === 'yes' ? [...events, { id: eventId, type: 'guide', at: new Date(now).toISOString(), detail }] : events;
         const step = { at: now, did, checks: detail.checks, reading: detail.reading, result: detail.result, archive: detail.archive, waits: detail.waits };

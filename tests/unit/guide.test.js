@@ -16,6 +16,8 @@ const none = (sql, params, done) => done(new Error('no database in this test'));
 const db = { get: none, all: none, run: none };
 require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: { get: (...q) => db.get(...q), all: (...q) => db.all(...q), run: (...q) => db.run(...q), sidePool: () => ({ query: none }) } };
 
+// how long this process ran before guide.js was loaded, which works out the start of the process once
+const UP_AT_LOAD_MS = process.uptime() * 1000;
 const { createGuide, REFUSALS, MAX_BYTES, MAX_STEPS, MAX_INCIDENT_STEPS, MAX_READS, READ_WAIT_MS, SAVE_WAIT_MS } = require('../../backend/features/maintenance/guide');
 const { memoryStore } = require('../../backend/features/aiops/incidents');
 const healthRecorder = require('../../backend/features/aiops/healthRecorder');
@@ -123,6 +125,8 @@ test('the first press times the database before it reads a record, and saves one
     // the step is dated after its reads, so never before its reading
     assert.deepEqual(body.step, { at: NOW + 1240, did: 'start', checks: event.detail.checks, reading: event.detail.reading, result: null, archive: null, waits: null });
     assert.equal(Date.parse(event.at), body.step.at);
+    // the store gets the time of the step as a date, which is what the table of the events takes
+    assert.deepEqual([w.saves.length, w.saves[0].slice(0, 2), w.saves[0][3] instanceof Date && w.saves[0][3].getTime()], [1, [w.id, 'guide'], body.step.at]);
     const after = await w.load();
     assert.deepEqual(body.guide, after.guide, 'the answer of a press and the page load give the same guide');
     assert.deepEqual(after.guide.summary.steps, [body.step]);
@@ -213,6 +217,16 @@ test('a wait that a clock change made longer than a minute is dropped', async ()
     assert.deepEqual(said(await w.press('recheck')), [409, 'wait']);
     w.k.now -= HOUR;
     assert.deepEqual([(await w.load()).guide.readingAt, said(await w.press('recheck'))], [null, [200, 'yes']]);
+});
+
+test('a reading carries the start of this process when no other start is given', async () => {
+    const w = await world();
+    const readers = w.readers();
+    delete readers.started;
+    const { body } = await createGuide(readers).press('checks', w.id, { opening: OPENED });
+    // the same start at every press: the time now less the time this process has run
+    const off = Math.abs(Date.now() - process.uptime() * 1000 - body.step.reading.started);
+    assert.ok(off < Math.min(50, UP_AT_LOAD_MS), `${off} ms off, ${UP_AT_LOAD_MS} ms at the load`);
 });
 
 test('a step is never dated before its own reading', async () => {
@@ -408,8 +422,8 @@ test('the fullest press that the records can make is saved whole', async (t) => 
     const unreadable = records.map((key) => `${key} unknown unreadable`);
     const start = await w.press('checks');
     assert.deepEqual([said(start), outcomes(start.body.step.checks), start.body.guide.next.again], [[200, 'yes'], unreadable, records]);
-    const retry = await w.press('checks');
-    assert.deepEqual([retry.body.step.did, outcomes(retry.body.step.checks), retry.body.step.reading], ['retry', unreadable, null]);
+    // a second try that reads nothing either is not saved
+    assert.deepEqual([said(await w.press('checks')), (await w.steps()).length], [[409, 'nothing-new'], 1]);
     w.k = kiosk({ ...full(at(25)), rounds: [...NORMAL, ...SLOW, round(at(24), 1150)] });
     w.ms = 1500;
     const recheck = await w.press('recheck');
@@ -422,7 +436,7 @@ test('the fullest press that the records can make is saved whole', async (t) => 
     const moved = await w.press('recheck');
     assert.deepEqual([moved.body.step.result.clock, moved.body.step.waits], ['changed', { code: 'not-known', from: null, to: null }]);
     const bytes = (await w.steps()).map((e) => Buffer.byteLength(JSON.stringify(e.detail)));
-    assert.ok(bytes[2] > 2000 && bytes[2] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
+    assert.ok(bytes.length === 3 && bytes[1] > 2000 && bytes[1] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
 });
 
 test('no more than 40 steps for one opening and 200 for one incident, counting the ones that cannot be read', async () => {
@@ -537,6 +551,69 @@ test('a second try of an open incident reads only what gave no answer, takes no 
     assert.deepEqual(said(await w.press('checks')), [409, 'nothing-to-check']);
 });
 
+test('a second try that reads no record either is not saved, 45 times in a row, and the first one that reads them is', async (t) => {
+    t.mock.method(console, 'debug', () => {});
+    const w = await world({ samples: minutes(-60, 30), how: { visitor_archives: 'fail', audit_logs: 'fail', hardware_samples: 'fail' } });
+    const start = await w.press('checks');
+    const unreadable = ['archive unknown unreadable', 'exports unknown unreadable', 'servers clear', 'pc unknown unreadable'];
+    assert.deepEqual([said(start), outcomes(start.body.step.checks), start.body.guide.next.again], [[200, 'yes'], unreadable, ['archive', 'exports', 'pc']]);
+    for (let i = 0; i < 45; i++) {
+        w.k.now += 7000;
+        const { status, body } = await w.press('checks');
+        assert.deepEqual([status, body], [409, { success: false, code: 'nothing-new', error: REFUSALS['nothing-new'][1], guide: (await w.load()).guide }], `try ${i + 1}`);
+    }
+    assert.deepEqual([(await w.steps()).length, w.calls.save, w.calls.records.length, w.calls.check], [1, 1, 46, 1]);
+    const { guide } = await w.load();
+    assert.deepEqual([guide.stepsLeft, guide.next.next, guide.next.again, guide.next.recheck, guide.pressing], [MAX_STEPS - 1, 'backup', ['archive', 'exports', 'pc'], true, false]);
+    // the records can be read again: that try is saved, and the other steps were never closed
+    w.k.how = {};
+    const retry = await w.press('checks');
+    assert.deepEqual([said(retry), retry.body.step.did, outcomes(retry.body.step.checks), (await w.steps()).length], [[200, 'yes'], 'retry', ['archive clear', 'exports clear', 'pc clear'], 2]);
+    assert.deepEqual([said(await w.press('checks')), said(await w.press('answer', BACKUP)), said(await w.press('recheck'))], [[409, 'nothing-to-check'], [200, 'yes'], [200, 'yes']]);
+});
+
+test('a second try is saved as soon as one of its checks came out differently, and only then', async (t) => {
+    t.mock.method(console, 'debug', () => {});
+    const w = await world({ how: { visitor_archives: Array(3).fill('fail'), audit_logs: Array(4).fill('fail'), hardware_samples: ['fail'] } });
+    await w.press('checks');
+    const tries = [];
+    for (let i = 0; i < 5; i++) {
+        w.k.now += 7000;
+        const { status, body } = await w.press('checks');
+        tries.push([status, status === 200 ? outcomes(body.step.checks).join(', ') : body.code, (await w.steps()).length]);
+    }
+    assert.deepEqual(tries, [
+        [200, 'archive unknown unreadable, exports unknown unreadable, pc clear', 2],
+        [409, 'nothing-new', 2],
+        [200, 'archive clear, exports unknown unreadable', 3],
+        [200, 'exports clear', 4],
+        [409, 'nothing-to-check', 4]
+    ]);
+    assert.deepEqual(w.calls.records.slice(1), [['archive', 'exports', 'pc'], ['archive', 'exports'], ['archive', 'exports'], ['exports']]);
+});
+
+test('an archive that is still running is not saved again at each try, but its end is, and so is the one look that could not read it', async (t) => {
+    t.mock.method(console, 'debug', () => {});
+    const w = await world({ archives: [{ id: 31, started_at: at(12), finished_at: null, status: 'running' }], busy: () => true, live: 31 });
+    const start = await w.press('checks');
+    assert.deepEqual([outcomes(start.body.step.checks)[0], start.body.step.checks[0].runs.map((run) => run.ended), start.body.guide.next.again], ['archive lead', ['running'], ['archive']]);
+    for (let i = 0; i < 3; i++) {
+        w.k.now += 30000;
+        assert.deepEqual(said(await w.press('checks')), [409, 'nothing-new']);
+    }
+    // one look cannot read the table. That is new, the next look like it is not, and the lead stays
+    w.k.how.visitor_archives = ['fail', 'fail'];
+    const failed = await w.press('checks');
+    assert.deepEqual([said(failed), outcomes(failed.body.step.checks), failed.body.guide.summary.leads.map((c) => c.key)], [[200, 'yes'], ['archive unknown unreadable'], ['archive']]);
+    assert.deepEqual([said(await w.press('checks')), (await w.steps()).length], [[409, 'nothing-new'], 2]);
+    // the archive has ended. Its outcome is a lead as before and its reason is the same, but its end is new
+    w.k = kiosk({ now: at(26), archives: [{ id: 31, started_at: at(12), finished_at: at(25), status: 'done' }], admin: series(ADMIN, at(-60, 10), at(26)), wall: series(4300, at(-60, 10), at(26)) });
+    const ended = await w.press('checks');
+    const [archive] = ended.body.step.checks;
+    assert.deepEqual([said(ended), archive.outcome, archive.reason, archive.runs.map((run) => [run.end, run.ended]), ended.body.guide.next.again], [[200, 'yes'], 'lead', null, [[at(25), 'known']], []]);
+    assert.deepEqual([said(await w.press('checks')), (await w.steps()).length], [[409, 'nothing-to-check'], 3]);
+});
+
 test('a closed incident is never timed: the newest regular round stands in once, while no reading is saved, and a second look takes none', async () => {
     const closed = { status: 'resolved', last_seen_at: iso(at(16)), resolved_at: iso(at(27)) };
     const rounds = [...NORMAL, ...SLOW.slice(0, 3), round(at(19), 12), round(at(24), 12)];
@@ -574,6 +651,20 @@ test('a closed incident is never timed: the newest regular round stands in once,
     early.k.rounds.push(round(at(29), 13));
     const second = await early.press('checks');
     assert.deepEqual([second.body.step.did, second.body.step.reading, second.body.step.result], ['retry', { ...regular, ms: 13, at: at(29) }, null]);
+
+    // and that try is saved for its reading alone, also when its checks say what they said before. The next one is not
+    const same = await world({ one: { ...closed, last_seen_at: iso(at(26)) }, events: ended, now: at(28), rounds: [...rounds], how: { audit_logs: 'fail' } });
+    assert.deepEqual([(await same.press('checks')).body.step.reading, said(await same.press('checks'))], [null, [409, 'nothing-new']]);
+    same.k.now = at(30);
+    same.k.rounds.push(round(at(29), 13));
+    const taken = await same.press('checks');
+    assert.deepEqual([said(taken), taken.body.step.did, outcomes(taken.body.step.checks), taken.body.step.reading], [[200, 'yes'], 'retry', ['exports unknown unreadable'], { ...regular, ms: 13, at: at(29) }]);
+    assert.deepEqual([said(await same.press('checks')), (await same.steps()).length], [[409, 'nothing-new'], 2]);
+
+    // The round in which the alarm was last seen is not one after it: it has the time of the alarm to the millisecond
+    const exact = await world({ one: { ...closed, last_seen_at: iso(at(24)) }, events: ended, now: at(28), rounds: [...rounds] });
+    const before = await world({ one: { ...closed, last_seen_at: iso(at(24) - 1) }, events: ended, now: at(28), rounds: [...rounds] });
+    assert.deepEqual([(await exact.press('checks')).body.step.reading, (await before.press('checks')).body.step.reading], [null, regular]);
 
     // no round after the alarm was last seen, a newest round without a database answer, or no such time: no reading
     const quiet = { at: iso(at(27, 30)), results: [{ key: 'kiosk', status: 'ok', latencyMs: 4 }] };
@@ -698,9 +789,9 @@ test('the page load gets the guide and the other events as they are, and null ev
 });
 
 test('no sentence of a refusal says what caused the slowdown or that it is over', () => {
-    const codes = ['bad-request', 'not-found', 'busy', 'unreadable', 'no-guide', 'other-opening', 'full', 'nothing-to-check', 'answered', 'not-offered', 'closed', 'not-started', 'wait', 'failed'];
+    const codes = ['bad-request', 'not-found', 'busy', 'unreadable', 'no-guide', 'other-opening', 'full', 'nothing-to-check', 'answered', 'not-offered', 'closed', 'not-started', 'wait', 'nothing-new', 'failed'];
     assert.deepEqual(Object.keys(REFUSALS), codes);
-    assert.deepEqual(codes.map((code) => REFUSALS[code][0]), [400, 404, 409, 503, 409, 409, 409, 409, 409, 409, 409, 409, 409, 500]);
+    assert.deepEqual(codes.map((code) => REFUSALS[code][0]), [400, 404, 409, 503, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409, 500]);
     for (const [, sentence] of Object.values(REFUSALS)) assert.doesNotMatch(sentence, /caused by|fixed|solved|back to normal/i);
     assert.deepEqual([READ_WAIT_MS, SAVE_WAIT_MS, MAX_BYTES, MAX_STEPS, MAX_INCIDENT_STEPS], [5000, 5000, 4096, 40, 200]);
 });
