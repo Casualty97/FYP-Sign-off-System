@@ -224,7 +224,7 @@ test('writes that never end, with nothing else wrong: the health round ends, the
         assert.equal(recorder.getStatus().lastError, null, 'the INSERT is still waited for');
         await s.advance(1);
         const entry = await round;
-        assert.equal(entry.at, new Date(roundAt).toISOString(), 'the round is dated at its start, not 20 seconds later');
+        assert.equal(entry.at, new Date(roundAt).toISOString(), 'the round is dated when it measured, not 20 seconds later when its INSERT was given up');
         assert.equal(recorder.runs().length, 1, 'the results stay in memory');
         assert.equal(recorder.getStatus().lastError, 'The database did not answer within 20 seconds');
         assert.equal(s.w.held.length, 1);

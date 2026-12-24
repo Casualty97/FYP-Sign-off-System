@@ -124,8 +124,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
                 results.push(toResult(email));
                 retryEmail(results[results.length - 1], startedAt);
             }
-            // dated at its start: a check that waits for the database ends seconds later, and the others measured before that
-            const at = new Date(startedAt).toISOString();
+            const at = Number.isNaN(Date.parse(all.checkedAt)) ? new Date(now()).toISOString() : all.checkedAt;
             const entry = { at, results };
             state.runs.push(entry);
             trim();
