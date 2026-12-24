@@ -56,8 +56,8 @@ function slotOut(start, end) {
 // archiveRuns: Date[] of the next automatic runs, null when they could not be read; archiveOn: automatic archive is
 // switched on. disk: the disk forecast (predict.diskOutlook) or null. list: the policies in force, or null when they do not
 // set the opening hours (openState.policiesInForce). evidence: evidenceByHour, or null when the open state could not
-// be read. tickMs: how late after its time a due run can start (the archive scheduler's tick).
-function recommend({ now, hours, list, evidence, archiveRuns, archiveOn = true, disk, tickMs = 0 }) {
+// be read. hoursKnown: false when the mode or the policies could not be read. tickMs: how late after its time a due run can start (the archive scheduler's tick).
+function recommend({ now, hours, list, hoursKnown = true, evidence, archiveRuns, archiveOn = true, disk, tickMs = 0 }) {
     const size = SIZES.includes(Number(hours)) ? Number(hours) : 2;
     const next = new Date(now);
     next.setMinutes(0, 0, 0); // whole hours on this machine's clock, as the policies are written
@@ -67,7 +67,7 @@ function recommend({ now, hours, list, evidence, archiveRuns, archiveOn = true, 
         archive: archiveRuns === null || archiveRuns === undefined ? 'unknown' : archiveOn ? 'checked' : 'off',
         disk: !disk ? 'unknown' : disk.state === 'learning' ? 'learning' : 'checked',
         openState: evidence ? 'checked' : 'unknown',
-        policies: list ? 'in-force' : 'not-set'
+        policies: !hoursKnown ? 'unknown' : list ? 'in-force' : 'not-set'
     };
     let fullAt = null;
     if (disk && Number.isFinite(disk.days)) fullAt = now + (Number.isFinite(disk.daysLow) ? disk.daysLow : disk.days) * DAY_MS;

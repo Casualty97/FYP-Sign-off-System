@@ -9,7 +9,8 @@
 //  - Automatic mode, the automation is on on this machine (KIOSK_AUTOMATION), at least one policy is enabled, and the
 //    policies say the kiosk is off now.
 // Manual mode without Close kiosk, automation off or dry-run in Automatic mode, or no enabled policy at all: open, so
-// a PC that does not use the policies never shows a closed kiosk.
+// a PC that does not use the policies never shows a closed kiosk. While one of the two files cannot be read, the server goes
+// on with what it read last; a server that never read it leaves the kiosk open (control.js: mode 'unknown', unknown: true).
 const control = require('./control');
 const policies = require('./policies');
 
@@ -27,6 +28,13 @@ function policiesInForce({ env = process.env, readMode = () => control.readModeC
     return list.some(policies.isEnabled) ? list : null;
 }
 
+// False while the mode, or in automatic mode the policies, are not known. The kiosk is open then, but nothing may be said
+// or started because of that
+function hoursKnown() {
+    const { mode } = control.readModeConfig();
+    return mode !== 'unknown' && !(mode === 'auto' && control.readSchedulesConfig().unknown);
+}
+
 function work({ now = new Date(), env = process.env, readMode = () => control.readModeConfig().mode,
     readPolicies = () => control.readSchedulesConfig().schedules, readClosed = () => control.readModeConfig().kioskClosed } = {}) {
     if (readMode() !== 'auto') return readClosed() ? { open: false, opensAt: null, closedBy: null, byAdmin: true } : { open: true };
@@ -41,7 +49,7 @@ function work({ now = new Date(), env = process.env, readMode = () => control.re
     };
 }
 
-// the answer for now, worked out again every few seconds. A file that cannot be read leaves the kiosk open
+// the answer for now, worked out again every few seconds
 function current(nowMs = Date.now()) {
     if (cached && nowMs - cached.at < CACHE_MS) return cached.state;
     let state;
@@ -55,5 +63,5 @@ function reset() {
     cached = null;
 }
 
-module.exports = { work, policiesInForce, current, reset, CACHE_MS };
+module.exports = { work, policiesInForce, hoursKnown, current, reset, CACHE_MS };
 // <Jun Kai end>

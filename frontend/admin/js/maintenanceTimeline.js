@@ -644,7 +644,7 @@ function mtlWindow() {
         const by = c.closedBy ? `by the policy &quot;${miEsc(c.closedBy)}&quot;` : 'because no Active policy covers that time';
         parts.push(`<p class="mt-why"><b>Already closed: ${span(c)}.</b> The Operating Hours keep the kiosk closed to visitors then, ${by}, so no change is needed. The kiosk server and the admin page keep running.</p>`);
     } else {
-        parts.push(`<p class="mt-why">${ck.policies === 'in-force' ? 'The Operating Hours keep the kiosk closed for this long at no time in the next 7 days.' : 'The Operating Hours do not set opening hours now, so the kiosk is never closed by them.'}</p>`);
+        parts.push(`<p class="mt-why">${ck.policies === 'in-force' ? 'The Operating Hours keep the kiosk closed for this long at no time in the next 7 days.' : ck.policies === 'unknown' ? 'The Operating Hours could not be read, so when they close the kiosk is not known.' : 'The Operating Hours do not set opening hours now, so the kiosk is never closed by them.'}</p>`);
     }
     const quiet = Array.isArray(w.quiet) ? w.quiet : [];
     const usual = (s) => Math.round(mtlNum(s.score) || 0);

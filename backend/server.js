@@ -771,6 +771,7 @@ function kioskPageLine() {
             const setting = String(process.env.KIOSK_AUTOMATION || 'on').toLowerCase();
             const why = setting === 'off' ? 'automation is off on this machine'
                 : setting === 'dry-run' ? 'automation only logs on this machine'
+                : !kioskOpenState.hoursKnown() ? 'the mode or the policies could not be read'
                 : require('./features/serverControl/control').readModeConfig().mode !== 'auto' ? 'Manual mode' : 'Automatic mode';
             return `🚪 Kiosk page: open now (${why})`;
         }

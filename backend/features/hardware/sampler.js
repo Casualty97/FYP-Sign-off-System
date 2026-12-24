@@ -68,6 +68,9 @@ async function store(sample) {
 
 async function prune() {
     if (Date.now() - state.lastPrune < PRUNE_EVERY_MS) return;
+    const current = settings.read();
+    if (settings.note().problem) return; // the file with the saved number of days cannot be used now: nothing is deleted
+    applySettings(current); // a server that started while the file could not be read has other ones
     state.lastPrune = Date.now();
     await run('DELETE FROM hardware_samples WHERE sampled_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [state.retentionDays]);
 }
@@ -121,10 +124,7 @@ function start() {
     if (state.started) return;
     state.started = true;
     state.meter = new collect.CpuMeter();
-    let current;
-    try { current = settings.read(); }
-    catch (error) { logOnce(`settings file unreadable (${error.message}); using the defaults`); current = { ...settings.DEFAULTS }; }
-    applySettings(current);
+    applySettings(settings.read());
     collect.detectGpu().then((gpu) => { state.gpu = gpu; }).catch(() => { state.gpu = { source: 'none', name: null }; });
     schedule(FIRST_SAMPLE_DELAY_MS);
     console.log(`📈 Hardware sampler on: every ${state.intervalSeconds} s, kept ${state.retentionDays} days`);

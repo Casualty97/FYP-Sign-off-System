@@ -1,10 +1,10 @@
 // Owner: Role 3, Jun Kai.
 // System Health settings for every admin (a System Admin changes them): how long a tablet may stay quiet before the
 // Tablets list calls it offline. Incidents have their own minutes (Incidents > Settings, Named tablets offline).
-// Kept in backend/data/health-settings.json (seeded from backend/config/defaults).
+// Kept in backend/data/health-settings.json (seeded from backend/config/defaults). While that file cannot be used, a running
+// server goes on with the minutes it read last (backend/core/settingsFile.js).
 // <Jun Kai start>
-const paths = require('../../core/paths');
-const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
+const settingsFiles = require('../../core/settingsFile');
 
 const FILE_NAME = 'health-settings.json';
 const DEFAULTS = { tabletOfflineMinutes: 3 };
@@ -13,8 +13,10 @@ const LIMITS = { tabletOfflineMinutes: [2, 30] };
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
+const file = settingsFiles.open(FILE_NAME, (stored) => Object.keys(DEFAULTS).filter((key) => !settingsFiles.isNumber(stored[key])), DEFAULTS);
+
 // The stored settings, every key repaired (clamped, or the default when it is not a number)
-function read(stored = readJson(paths.dataFile(FILE_NAME), {})) {
+function read(stored = file.lastGood()) {
     const s = isObject(stored) ? stored : {};
     const settings = {};
     for (const key of Object.keys(DEFAULTS)) {
@@ -40,9 +42,9 @@ function validate(body, previous = read()) {
 }
 
 function write(settings) {
-    writeJsonAtomic(paths.dataFile(FILE_NAME), settings);
+    file.save(settings);
     return settings;
 }
 
-module.exports = { read, validate, write, FILE_NAME, DEFAULTS, LIMITS };
+module.exports = { note: file.note, read, validate, write, FILE_NAME, DEFAULTS, LIMITS };
 // <Jun Kai end>

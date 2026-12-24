@@ -27,7 +27,8 @@ function automationSetting() {
 
 function tick(now = new Date()) {
     state.lastTick = now.toISOString();
-    const list = control.readSchedulesConfig().schedules;
+    const { schedules: list, unknown } = control.readSchedulesConfig();
+    if (unknown) return; // policies that are not known switch nothing on or off
     // worked out in manual mode too, so switching back to automatic at night is not mistaken for a switch-off
     const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn });
     // lastOn is null on the first tick after a start: that is not a switch
@@ -79,7 +80,7 @@ function start() {
 // limit: how many History lines to send, newest first
 function getStatus(callback, { limit = 10 } = {}) {
     const now = new Date();
-    const list = control.readSchedulesConfig().schedules;
+    const { schedules: list, unknown } = control.readSchedulesConfig();
     const enabledList = list.filter(policies.isEnabled);
     const current = policies.status(list, now);
     const automation = control.readAutomation();
@@ -96,6 +97,7 @@ function getStatus(callback, { limit = 10 } = {}) {
         enabled: state.enabled,
         dryRun: state.dryRun,
         mode: control.readModeConfig().mode,
+        policiesUnknown: Boolean(unknown),
         lastTick: state.lastTick,
         activeSchedules: enabledList.length,
         stopPolicies: enabledList.filter((p) => policies.actionOf(p) === 'stop').length,

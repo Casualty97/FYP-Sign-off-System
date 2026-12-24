@@ -32,6 +32,7 @@ let longCache = { key: null, at: 0, value: null };
 const NUMBER_KEYS = ['cpu', 'memory', 'disk', 'gpu', 'diskUsedGb', 'diskTotalGb', 'memoryUsedMb', 'gpuMemoryUsedMb'];
 
 function fail(res, error, what) {
+    if (error.forStaff) return res.status(error.status || 500).json({ success: false, error: error.forStaff }); // a save that was refused
     if (error.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ success: false, error: 'A hardware table is missing: run npm run db:migrate' });
     console.error(`❌ Hardware ${what} failed:`, error);
     return res.status(500).json({ success: false, error: `Hardware ${what} failed: ${error.message}` });
@@ -217,7 +218,7 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         const counts = await all('SELECT COUNT(*) AS total, SUM(sampled_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY) AS day, UNIX_TIMESTAMP(MIN(sampled_at)) * 1000 AS oldest FROM hardware_samples', []);
         const oldest = counts[0].oldest === null || counts[0].oldest === undefined ? null : new Date(Number(counts[0].oldest)).toISOString();
         const days = await dailyStore.summary();
-        res.json({ success: true, overview: { latest, sampler: { ...status, lastSample: undefined }, machine: { cpu: cpuInfo() }, settings: settings.read(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS, stored: { total: Number(counts[0].total), last24h: Number(counts[0].day || 0), oldestAt: oldest, daily: days }, serverTime: new Date().toISOString() } });
+        res.json({ success: true, overview: { latest, sampler: { ...status, lastSample: undefined }, machine: { cpu: cpuInfo() }, settings: settings.read(), ...settings.note(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS, stored: { total: Number(counts[0].total), last24h: Number(counts[0].day || 0), oldestAt: oldest, daily: days }, serverTime: new Date().toISOString() } });
     } catch (error) { fail(res, error, 'overview'); }
 });
 
@@ -246,16 +247,20 @@ router.get('/series', auth.requireAuth, async (req, res) => {
 });
 
 router.get('/settings', auth.requireAuth, (req, res) => {
-    res.json({ success: true, settings: settings.read(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS });
+    res.json({ success: true, settings: settings.read(), ...settings.note(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS });
 });
 
+// { intervalSeconds, retentionDays, forecastHours }, and with alerts (as below) the whole file, which also repairs a broken one
 router.put('/settings', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     const result = settings.validate(req.body);
     if (result.error) return res.status(400).json({ success: false, error: result.error });
+    const lines = req.body.alerts === undefined ? { alerts: null } : settings.validateAlerts(req.body.alerts);
+    if (lines.error) return res.status(400).json({ success: false, error: lines.error, field: lines.field });
     try {
-        settings.write(result.settings);
+        settings.write(result.settings, lines.alerts);
         sampler.applySettings(result.settings);
-        res.json({ success: true, settings: result.settings });
+        if (lines.alerts) logAudit('HARDWARE_ALERT_LINES_UPDATE', req.session.user.username, 'hardware', null, req);
+        res.json({ success: true, settings: result.settings, alerts: settings.readAlerts() });
     } catch (error) { fail(res, error, 'settings save'); }
 });
 

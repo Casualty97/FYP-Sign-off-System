@@ -73,7 +73,7 @@ router.put('/layout', auth.requireAuth, (req, res) => {
 
 // GET /api/admin/health/settings  the System Health settings every admin works with: when a tablet counts as offline
 router.get('/settings', auth.requireAuth, (req, res) => {
-    res.json({ success: true, settings: healthSettings.read(), limits: healthSettings.LIMITS, defaults: healthSettings.DEFAULTS });
+    res.json({ success: true, settings: healthSettings.read(), ...healthSettings.note(), limits: healthSettings.LIMITS, defaults: healthSettings.DEFAULTS });
 });
 
 // PUT /api/admin/health/settings  (System Admin) { tabletOfflineMinutes }; out of range is refused with the field
@@ -86,7 +86,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         res.json({ success: true, settings: result.settings });
     } catch (error) {
         console.error('❌ Could not save the health settings:', error);
-        res.status(500).json({ success: false, error: 'Could not save the settings' });
+        res.status(500).json({ success: false, error: error.forStaff || 'Could not save the settings' });
     }
 });
 

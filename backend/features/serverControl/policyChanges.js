@@ -4,11 +4,12 @@
 // Diagnostics. The policy routes stay as they are: a middleware in front of them copies the list before each save and
 // records the change after it, only when the list really changed. Kept in a file, so it also works while MySQL is down.
 // The kiosk cannot know whether a close was meant, so it changes nothing by itself: a System Admin decides.
+const fs = require('fs');
 const control = require('./control');
 const openState = require('./openState');
 const policies = require('./policies');
 const paths = require('../../core/paths');
-const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
+const { readBytes, parseJson, writeJsonAtomic } = require('../../core/jsonFile');
 
 const FILE = process.env.POLICY_CHANGES_PATH || paths.dataFile('policy-changes.json');
 const KEEP_MS = 30 * 86400000;
@@ -17,9 +18,21 @@ const KEEP_MAX = 100;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const copy = (value) => JSON.parse(JSON.stringify(value === undefined ? null : value));
 
+// null: the list is damaged. Throws while another program holds it
+function load(file) {
+    let bytes;
+    try { bytes = readBytes(file); } catch (error) {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    }
+    try {
+        const { changes } = parseJson(bytes);
+        return Array.isArray(changes) ? changes : null;
+    } catch { return null; }
+}
+
 function readAll(file = FILE) {
-    const data = readJson(file, null);
-    return data && Array.isArray(data.changes) ? data.changes : [];
+    try { return load(file) || []; } catch { return []; }
 }
 
 function writeAll(list, file = FILE) {
@@ -48,6 +61,7 @@ function summary(before, after) {
 // one save -> one entry; an Undo is a change too, so an Undo can be undone the same way
 function record({ who, before, after, at = Date.now(), undoOf = null, file = FILE }) {
     if (!Array.isArray(before) || !Array.isArray(after) || same(before, after)) return null;
+    if (!load(file)) fs.renameSync(file, `${file}.damaged-${Date.now()}`); // a damaged list is not written over
     const list = readAll(file).filter((c) => at - Date.parse(c.at) < KEEP_MS);
     const entry = {
         id: list.reduce((top, c) => Math.max(top, c.id), 0) + 1,
@@ -91,9 +105,13 @@ function undo(id, who, { file = FILE, at = Date.now() } = {}) {
     if (!change) return { status: 404, error: 'That Operating Hours change is no longer kept.' };
     if (change.undoneBy) return { status: 409, error: 'That change was already undone.' };
     if (list[list.length - 1] !== change) return { status: 409, error: 'A newer Operating Hours change exists. Undo that one first.' };
-    const config = control.readSchedulesConfig();
-    if (!same(config.schedules, change.after)) return { status: 409, error: 'Operating Hours changed since this save, so Undo would lose that change.' };
-    if (!control.writeSchedulesConfig({ ...config, schedules: copy(change.before) })) return { status: 500, error: 'The policies could not be saved.' };
+    try {
+        const config = control.policiesToChange();
+        if (!same(config.schedules, change.after)) return { status: 409, error: 'Operating Hours changed since this save, so Undo would lose that change.' };
+        control.writeSchedulesConfig({ ...config, schedules: copy(change.before) });
+    } catch (error) {
+        return { status: error.status || 500, error: error.forStaff || 'The policies could not be saved.' };
+    }
     openState.reset();
     const entry = record({ who, before: change.after, after: change.before, at, undoOf: change.id, file });
     return { status: 200, change: entry };
@@ -111,11 +129,27 @@ function keep(id, who, { file = FILE, at = Date.now() } = {}) {
     return { status: 200, kept: change.kept };
 }
 
+// What a System Admin can save while the policy file is damaged or gone, for the button under its note: { label, ask,
+// schedules }, or null. The policies this server read last, or after a restart the ones after the newest change here
+function saveAgain({ file = FILE } = {}) {
+    const { problem, held } = control.fileNotes().policies;
+    if (!problem || held) return null;
+    const { schedules, unknown } = control.readSchedulesConfig();
+    if (!unknown) return { label: 'Save these policies again', ask: null, schedules };
+    let last;
+    try { last = (load(file) || []).pop(); } catch { return null; } // held: it can be read in a moment
+    if (!last || !Array.isArray(last.after)) return { label: 'Start with an empty list', ask: 'No earlier policies are kept on this PC, so every policy has to be added again.', schedules: [] };
+    const count = `${last.after.length} polic${last.after.length === 1 ? 'y' : 'ies'}`;
+    const when = new Date(last.at).toLocaleString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return { label: `Put ${count} back`, ask: `This is the list after the last change on ${when} by ${last.who}${last.after.length ? `: ${last.after.map((p) => p.schedule_name).join(', ')}` : ''}. In automatic mode the kiosk follows it at once, so it may close now.`, schedules: last.after };
+}
+
 // in front of the policy routes: the list before, and the change once the save answered with success
 function middleware(req, res, next) {
     if (req.method === 'GET') return next();
-    let before;
-    try { before = copy(control.readSchedulesConfig().schedules); } catch { return next(); }
+    const { schedules, unknown } = control.readSchedulesConfig();
+    if (unknown) return next(); // putting the policies back is no change of them
+    const before = copy(schedules);
     res.on('finish', () => {
         if (res.statusCode < 200 || res.statusCode >= 300) return;
         try {
@@ -128,5 +162,5 @@ function middleware(req, res, next) {
     next();
 }
 
-module.exports = { record, pending, lastUndo, undo, keep, middleware, summary, readAll, FILE };
+module.exports = { record, pending, lastUndo, undo, keep, saveAgain, middleware, summary, readAll, FILE };
 // <Jun Kai end>

@@ -7,11 +7,16 @@ const path = require('path');
 const http = require('http');
 const { exec, spawn } = require('child_process');
 const paths = require('../../core/paths');
-const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
+const settingsFiles = require('../../core/settingsFile');
 
-const SCHEDULE_CONFIG_PATH = process.env.SCHEDULE_CONFIG_PATH || paths.dataFile('kiosk-schedules.json');
-const MODE_FILE = paths.dataFile('server-control-mode.json');
-const AUTOMATION_FILE = paths.dataFile('server-automation.json');
+// <Jun Kai start>
+// While one of these files cannot be read, this server goes on with what it read last. A server that never read it gives
+// unknown: true with an empty list of policies, and the mode 'unknown': the kiosk stays open then, and nothing is started,
+// recorded or saved over the file, until a person saves the policies or the mode again
+const policyFile = settingsFiles.open('kiosk-schedules.json', () => []);
+const modeFile = settingsFiles.open('server-control-mode.json', () => []);
+const historyFile = settingsFiles.open('server-automation.json', () => []);
+// <Jun Kai end>
 const MAX_EVENTS = 500; // <Jun Kai/> starts, stops and their causes are kept here too, so the list is longer than 50
 
 const kioskControlConfig = {
@@ -24,33 +29,29 @@ const localStamp = () => new Date().toLocaleString('sv-SE');
 const scheduleListeners = [];
 
 // ---------------------------------------------------------------- schedule + mode files
+// <Jun Kai start>
 function readSchedulesConfig() {
-    if (!fs.existsSync(SCHEDULE_CONFIG_PATH)) {
-        const empty = { schedules: [], last_updated: localStamp() };
-        try { writeJsonAtomic(SCHEDULE_CONFIG_PATH, empty); } catch (error) { console.error('❌ Could not create the schedules file:', error.message); }
-        return empty;
-    }
-    const config = readJson(SCHEDULE_CONFIG_PATH, null);
-    if (!config || !Array.isArray(config.schedules)) {
-        console.error('❌ Schedules file is not valid JSON; treating it as empty until it is saved again');
-        return { schedules: [], last_updated: null };
-    }
-    return config;
+    const config = policyFile.lastGood();
+    if (config) return config;
+    const empty = { schedules: [], last_updated: null };
+    return policyFile.state() === 'missing' ? empty : { ...empty, unknown: true }; // missing: a new kiosk, it has no policies yet
 }
 
+// The list for a change, which writes all of it back. Throws while the policies are not known
+function policiesToChange() {
+    policyFile.needAll();
+    return readSchedulesConfig();
+}
+
+// Throws the reason in staff words (error.forStaff) when nothing was saved
 function writeSchedulesConfig(config) {
-    try {
-        config.last_updated = localStamp();
-        writeJsonAtomic(SCHEDULE_CONFIG_PATH, config);
-    } catch (error) {
-        console.error('❌ Error writing schedules config:', error);
-        return false;
-    }
+    config.last_updated = localStamp();
+    policyFile.save(config);
     for (const listener of scheduleListeners) {
         try { listener(config.schedules); } catch (error) { console.error('⚠️ Schedule listener failed:', error.message); }
     }
-    return true;
 }
+// <Jun Kai end>
 
 // Called after every schedule save (the scheduler uses it to refresh the Windows wake timer)
 function onSchedulesChanged(listener) {
@@ -59,54 +60,70 @@ function onSchedulesChanged(listener) {
 
 // Manual is the safe default: in auto mode the policies run the kiosk
 function readModeConfig() {
-    const config = readJson(MODE_FILE, null);
-    if (config && ['auto', 'manual'].includes(config.mode)) return config;
-    return { mode: 'manual', last_updated: new Date().toISOString(), updated_by: 'system' };
+    // <Jun Kai start>
+    const config = modeFile.lastGood();
+    if (config) return config;
+    return { mode: modeFile.state() === 'missing' ? 'manual' : 'unknown', last_updated: new Date().toISOString(), updated_by: 'system' };
 }
 
+// Throws the reason in staff words (error.forStaff) when nothing was saved
 function writeModeConfig(config) {
-    try {
-        config.last_updated = new Date().toISOString();
-        writeJsonAtomic(MODE_FILE, config);
-        console.debug(`✅ Mode file updated: ${config.mode}`);
-        return true;
-    } catch (error) {
-        console.error('❌ Error writing mode file:', error);
-        return false;
-    }
+    config.last_updated = new Date().toISOString();
+    modeFile.save(config);
+    console.debug(`✅ Mode file updated: ${config.mode}`);
+    // <Jun Kai end>
 }
 
 // <Jun Kai start>
 // Close kiosk (Server Schedule, manual mode) is a mark in the mode file: the kiosk page stays closed until Start kiosk
 // clears it (by = null) or the mode is saved again, which drops it, and it lasts through a restart (openState.js)
 function setKioskClosed(by) {
+    modeFile.needAll(); // the mark goes into the file beside the mode, so the mode must be known
     const config = readModeConfig();
     if (by) config.kioskClosed = { by, at: new Date().toISOString() };
     else delete config.kioskClosed;
-    return writeModeConfig(config);
+    writeModeConfig(config);
 }
+
+// For the page: what is wrong with the two files, in staff words
+const fileNotes = () => {
+    readSchedulesConfig();
+    readModeConfig();
+    return { policies: policyFile.note(), mode: modeFile.note() };
+};
 // <Jun Kai end>
 
 // ---------------------------------------------------------------- automation log
-function readAutomation() {
-    const data = readJson(AUTOMATION_FILE, null);
-    return data && Array.isArray(data.events) ? data : { events: [], lastHibernateKey: null };
-}
-
-function saveAutomation(data) {
-    try { writeJsonAtomic(AUTOMATION_FILE, data); } catch (error) { console.error('⚠️ Could not write the automation log:', error.message); }
-}
-
 // <Jun Kai start>
+// It is a log, so a damaged one is copied and written new, with every line this server still knows. What cannot be written
+// now waits here for the next save
+const waiting = { events: [] }; // and lastHibernateKey, once one was set
+
+function readAutomation() {
+    const data = historyFile.lastGood() || { events: [], lastHibernateKey: null };
+    return { ...data, ...waiting, events: waiting.events.length ? byTime([...data.events, ...waiting.events]).slice(-MAX_EVENTS) : data.events };
+}
+
+function saveAutomation() {
+    const data = readAutomation();
+    if (historyFile.state() === 'damaged' && historyFile.note().builtIn) {
+        data.events.unshift({ at: data.events[0] ? data.events[0].at : new Date().toISOString(), type: 'history', dryRun: false,
+            detail: 'The older History could not be read. The file with it was kept in the data folder of the kiosk (server-automation.damaged).' });
+    }
+    try {
+        historyFile.save(data);
+        waiting.events = [];
+        delete waiting.lastHibernateKey;
+    } catch (error) { console.error('⚠️ Could not write the automation log:', error.message); }
+}
+
 // extra.at: when it happened, for something that is only known later (a stop is written down at the next start);
 // extra.cause: a short key the page uses for its label, for example 'power-lost'
 function recordEvent(type, detail, dryRun = false, extra = {}) {
-    const data = readAutomation();
     const event = { at: extra.at || new Date().toISOString(), type, detail, dryRun: !!dryRun };
     if (extra.cause) event.cause = extra.cause;
-    data.events.push(event);
-    data.events = byTime(data.events).slice(-MAX_EVENTS);
-    saveAutomation(data);
+    waiting.events = [...waiting.events, event].slice(-MAX_EVENTS);
+    saveAutomation();
     console.log(`🤖 Automation ${dryRun ? '[dry run] ' : ''}${type}: ${detail}`);
 }
 
@@ -118,9 +135,8 @@ function byTime(events) {
 // <Jun Kai end>
 
 function setLastHibernateKey(key) {
-    const data = readAutomation();
-    data.lastHibernateKey = key;
-    saveAutomation(data);
+    waiting.lastHibernateKey = key; // <Jun Kai/>
+    saveAutomation(); // <Jun Kai/>
 }
 
 // ---------------------------------------------------------------- kiosk status
@@ -284,7 +300,7 @@ function sharedStart(run) {
 const startKiosk = sharedStart(startKioskOnce);
 
 module.exports = {
-    SCHEDULE_CONFIG_PATH, MODE_FILE, AUTOMATION_FILE, kioskControlConfig,
+    kioskControlConfig, fileNotes, policiesToChange,
     readSchedulesConfig, writeSchedulesConfig, onSchedulesChanged, readModeConfig, writeModeConfig, setKioskClosed, // <Jun Kai/> setKioskClosed
     readAutomation, recordEvent, byTime, MAX_EVENTS, setLastHibernateKey,
     resolveKioskStatus, logKioskStatusIfNeeded, startKiosk, hibernateNow, noteStartAttempt, lastStartAttempt, START_GAP_MS, sharedStart

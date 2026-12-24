@@ -244,7 +244,7 @@ function miNext(fix) {
     if (fix.automation !== 'on' || !['auto', 'delayed'].includes(fix.mode) || fix.test) return { self: false, say: (it) => it + ' waits for a System Admin to approve it.' };
     if (!lim) return { self: null, say: (it) => 'Whether ' + it + ' still runs by itself could not be read.' + ask };
     if (lim.stop === 'tries') return { self: false, say: (it) => it + ' ran by itself ' + lim.used + ' times and the incident is still open, so it waits for a System Admin now.' };
-    const held = { acknowledged: 'now, because the incident was acknowledged', off: 'while anomaly detection is switched off', closed: 'while Operating Hours keep the kiosk closed' }[lim.stop];
+    const held = { acknowledged: 'now, because the incident was acknowledged', off: 'while anomaly detection is switched off', closed: 'while Operating Hours keep the kiosk closed or cannot be read' }[lim.stop];
     if (held) return { self: false, say: (it) => it + ' does not run by itself ' + held + '.' + ask };
     const next = miMs(lim.notBefore);
     return { self: true, say: (it) => (next === null || next <= Date.now() ? it + ' runs by itself at the next check, if the kiosk server still does not answer.'

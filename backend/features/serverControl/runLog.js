@@ -188,9 +188,11 @@ function describeStart({ stop, summary = null, startedBy = '', restart = null, s
 }
 
 // What to do once the PC is back. automation: 'on' | 'off' | 'dry-run'; mode: 'auto' | 'manual'; schedule:
-// policies.status now; kioskWasUp: whether the kiosk server answered before the stop (null = not known).
-function recoveryPlan({ automation, mode, schedule, kioskWasUp }) {
+// policies.status now; kioskWasUp: whether the kiosk server answered before the stop (null = not known); hoursKnown: false
+// when the mode or the policies could not be read (openState.js).
+function recoveryPlan({ automation, mode, schedule, kioskWasUp, hoursKnown = true }) {
     if (automation === 'off') return { act: false, reason: 'automation is switched off on this machine (KIOSK_AUTOMATION=off)' };
+    if (!hoursKnown) return { act: false, reason: 'the mode or the policies could not be read (see Operating Hours)' };
     if (mode === 'auto') {
         const name = schedule && schedule.policy ? schedule.policy.schedule_name : null;
         if (schedule && schedule.on && name) return { act: true, reason: `the policy "${name}" says the kiosk runs now` };
@@ -241,7 +243,8 @@ function recover({ url, openTarget = (page) => page, deps, kioskWasUp, env = pro
         automation,
         mode: deps.readMode(),
         schedule: policies.status(deps.readPolicies(), deps.now()),
-        kioskWasUp
+        kioskWasUp,
+        hoursKnown: deps.hoursKnown ? deps.hoursKnown() : true
     });
     if (!plan.act) {
         // in off hours the kiosk page shows its closed screen by itself (openState.js): the line says so
@@ -346,6 +349,7 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
         record: control.recordEvent,
         readMode: () => control.readModeConfig().mode,
         readPolicies: () => control.readSchedulesConfig().schedules,
+        hoursKnown: openState.hoursKnown,
         openUrl,
         kioskOpen: () => openState.work({ env }).open,
         bootMs: () => Date.now() - os.uptime() * 1000, // when Windows started, by its uptime

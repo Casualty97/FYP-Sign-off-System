@@ -102,15 +102,17 @@ function createRunner(overrides = {}) {
 
     // true while a policy keeps the kiosk closed, from the answer the kiosk page itself shows (openState.js): no enabled
     // policy, or the automation off or in dry run on this PC, means open. Close kiosk in manual mode is an admin's
-    // closed screen, not a policy. Throws when the mode file cannot be read.
+    // closed screen, not a policy. Throws while the mode or the policies are not known (serverControl/control.js).
     function closedByPolicy(now) {
         const mode = d.control().readModeConfig();
+        const { schedules, unknown } = d.control().readSchedulesConfig();
+        if (mode.mode === 'unknown' || (mode.mode === 'auto' && unknown)) throw new Error('the operating hours are not known');
         const state = d.openState().work({
             now,
             env: d.env(),
             readMode: () => mode.mode,
             readClosed: () => mode.kioskClosed,
-            readPolicies: () => d.control().readSchedulesConfig().schedules
+            readPolicies: () => schedules
         });
         return !state.open && !state.byAdmin;
     }
