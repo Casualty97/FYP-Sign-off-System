@@ -62,9 +62,14 @@ test('an email that the limit stopped is kept as a warning, so a busy day opens 
     assert.deepEqual(found(failed.at(-1))[0], ['burst', 'critical'], '100 failed emails in 5 minutes');
 });
 
-test('one phone gets half of the emails through the sign off route, and every sign off is saved', async () => {
-    const kiosk = create({ answer: (sql) => (COUNT.test(sql) ? [{ n: 0 }] : undefined) });
+// a kiosk with these names of tablets, where dev-tablet-1 reported from 192.168.50.20
+function kioskWithHalf(names) {
+    const kiosk = create({ answer: (sql, params) => {
+        if (/FROM device_heartbeats/.test(sql)) return params.includes('dev-tablet-1') ? [{ ip: '192.168.50.20' }] : [];
+        return COUNT.test(sql) ? [{ n: 0 }] : undefined;
+    } });
     test.after(() => kiosk.remove());
+    fs.writeFileSync(path.join(kiosk.folder, 'data', 'tablet-names.json'), JSON.stringify({ names }));
     const [preset] = kiosk.config.contentSettings.pledgePresets;
     const { watch } = require('../../backend/core/requestAddress');
     const { send } = require('../../backend/features/email/visitorLimit');
@@ -82,6 +87,11 @@ test('one phone gets half of the emails through the sign off route, and every si
         }
         return [answers.filter((status) => status === 200).length, kiosk.mails.length - already];
     };
+    return { kiosk, before, from };
+}
+
+test('one phone gets half of the emails through the sign off route, and every sign off is saved', async () => {
+    const { kiosk, before, from } = kioskWithHalf({ 'dev-tablet-1': 'Tablet 1' });
     await before('192.168.50.77');
     assert.deepEqual(await from('192.168.50.77', 5), [5, 5]);
     assert.deepEqual(await from('192.168.50.77', 15, '/api/feedback/Submit-Feedback/'), [15, 15], 'another way to write the address of the form');
@@ -91,6 +101,14 @@ test('one phone gets half of the emails through the sign off route, and every si
     const levels = fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => JSON.parse(line).level);
     assert.deepEqual([levels.length, levels.filter((level) => level === 'error')], [20, []], 'two lines for each held back email, and no server error');
     assert.equal(savedFeedback(kiosk).length, 35);
+});
+
+test('a tablet gets more than half through the sign off route once it has a name', async () => {
+    for (const [names, emails] of [[{}, 25], [{ 'dev-tablet-1': 'Tablet 1' }, 30]]) {
+        const { before, from } = kioskWithHalf(names);
+        await before('192.168.50.20');
+        assert.deepEqual(await from('192.168.50.20', 30), [30, emails]);
+    }
 });
 
 test('both servers keep the address of a sign off after they read its body and before the sign off route', () => {
