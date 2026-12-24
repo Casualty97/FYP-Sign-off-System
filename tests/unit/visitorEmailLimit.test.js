@@ -341,12 +341,13 @@ test('many unknown addresses together get 300 emails, and the last 150 stay for 
     oneTablet();
     assert.equal(await sentFrom(TABLET, 60), 60);
     let went = 0;
-    for (let i = 1; i <= 20; i++) went += await sentFrom(`10.0.0.${i}`, 20);
-    assert.equal(went, 300, 'the 60 of the tablet do not count');
+    for (let i = 1; i <= 14; i++) went += await sentFrom(`10.0.0.${i}`, 20);
+    assert.equal(went, 280, 'the 60 of the tablet do not count');
+    devices[0][2] = 5 * 60 * 60; // the tablet was switched off: the emails it sent are still not those of a phone
+    for (let i = 15; i <= 20; i++) went += await sentFrom(`10.0.0.${i}`, 20);
+    assert.equal(went, 300);
     assert.match((await from('10.0.0.99')).error, /not known as the centre's own reached their share/);
     assert.equal(held.at(-1), 'reserve');
-    devices[0][2] = 5 * 60 * 60; // the tablet was switched off: the emails it sent are still not those of a phone
-    assert.equal((await from('10.0.0.98')).success, false);
     devices[0][2] = 30;
     assert.equal(await sentFrom(TABLET, 100), 90, 'the tablet goes on up to the 450');
     assert.equal(held.at(-1), 'limit');
@@ -377,14 +378,21 @@ test('the tablets are only looked up when a share is reached, and when they cann
     assert.equal(await sentFrom(PHONE, 50), 50);
     assert.equal(lookups, 0);
     const wrong = [(callback) => callback(new Error('connect ECONNREFUSED')), (callback) => callback(Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' })), () => {}];
+    const started = Date.now();
     for (const list of wrong) { tabletList = list; assert.equal(await sentFrom(PHONE, 1), 1); }
+    assert.ok(Date.now() - started < 8000, 'a list that never comes holds the email up for a short time only');
     assert.equal(lookups, 3);
     // 50 phones reported after the tablet, and the list ends after 50: whether this address is the tablet is not known
     tabletList = listWorks;
     devices = Array.from({ length: 50 }, (_, i) => [`dev-phone-${i}`, `10.0.1.${i}`, 20]);
     assert.equal(await sentFrom(TABLET, 55), 55);
+    const stops = async () => assert.equal(await sentFrom(TABLET, 1), 0);
     devices[49][2] = 601; // the list goes back far enough, so the tablet did not report
-    assert.equal(await sentFrom(TABLET, 1), 0);
+    await stops();
+    devices = devices.slice(0, 49); // a list that is not full holds every device
+    await stops();
+    devices = [['dev-tablet-1', '192.168.50.21', 10], ...devices]; // full, but the tablet is in it, at another address now
+    await stops();
     assert.match(fs.readFileSync(path.join(__dirname, '../../backend/features/health/checks.js'), 'utf8'), /FROM device_heartbeats\s+ORDER BY last_seen DESC\s+LIMIT 50`/);
 });
 
@@ -413,5 +421,6 @@ test('a sign off pays for one email, and its address is forgotten right after th
     for (const req of [{ ...signOffs(PHONE), method: 'GET' }, { ...signOffs(PHONE), path: '/lost-found' }]) requestAddress.watch(req, {}, () => seen.push(requestAddress.take()));
     for (const variant of ['/Submit-Feedback', '/submit-feedback/']) requestAddress.watch({ ...signOffs(PHONE), path: variant }, { end() {} }, () => seen.push(requestAddress.take()));
     assert.deepEqual(seen, [PHONE, null, null, null, null, PHONE, PHONE]);
+    assert.deepEqual(['fe80::1%12', '::FFFF:10.0.0.1', '::ffff:0:1', undefined].map(requestAddress.plain), ['fe80::1', '10.0.0.1', '::ffff:0:1', '']);
 });
 // <Jun Kai end>

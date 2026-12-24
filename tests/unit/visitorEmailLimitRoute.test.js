@@ -79,9 +79,21 @@ test('one phone gets 50 emails through the sign off route, and every sign off is
     };
     assert.deepEqual(await from('192.168.50.77', 30), [30, 30]);
     assert.deepEqual(await from('192.168.50.77', 15, '/api/feedback/Submit-Feedback/'), [15, 15], 'another way to write the address of the form');
+    const capture = require('../../backend/core/log').captureEvents('unit', { dir: kiosk.folder });
     assert.deepEqual(await from('192.168.50.77', 15), [15, 5]);
+    capture.stop();
+    const levels = fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => JSON.parse(line).level);
+    assert.deepEqual([levels.length, levels.filter((level) => level === 'error')], [20, []], 'two lines for each held back email, and no server error');
     assert.equal(savedFeedback(kiosk).length, 60);
     assert.deepEqual(await from('192.168.50.20', 60), [60, 60], 'the named tablet');
+});
+
+test('both servers keep the address of a sign off after they read its body and before the sign off route', () => {
+    for (const file of ['server.js', 'kioskServer.js']) {
+        const text = fs.readFileSync(path.join(__dirname, '../../backend', file), 'utf8');
+        const places = ["require('./core/bodyLimit').apply(app);", "\napp.use('/api/feedback', require('./core/requestAddress').watch);", "\napp.use('/api/feedback', feedbackRoutes);"].map((line) => text.replaceAll('\r', '').indexOf(line));
+        assert.ok(places[0] > 0 && places[0] < places[1] && places[1] < places[2], `${file}: ${places}`);
+    }
 });
 
 test('a real error is never kept as a warning because it holds the text of the limit', () => {

@@ -814,14 +814,19 @@ test('a copy the other server made under the same name is never written over', a
 
 test('the Email page says that the saved account cannot be read before it says that no account is set up', async () => {
     const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/email.js'), 'utf8');
+    let held;
     const shown = async (status) => {
-        const page = vm.createContext({ document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHealth: (...args) => { page.said = args; }, setEmailHeld() {},
+        const page = vm.createContext({ document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHealth: (...args) => { page.said = args; }, setEmailHeld: (held) => { page.held = held; },
             fetch: async () => ({ ok: true, json: async () => ({ success: true, status }) }), console });
         await vm.runInContext(`${/async function loadEmailHealth[\s\S]*?\n\}/.exec(source)[0]}\nloadEmailHealth();`, page);
+        held = page.held;
         return page.said.slice(0, 3);
     };
     assert.deepEqual(await shown({ configured: false, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
     assert.equal((await shown({ configured: false, problem: null }))[1], 'No mail account set up');
+    const { status } = (await quiet(() => send(emailRoutes, 'GET', '/status'))).body;
+    assert.equal(typeof status.heldBack.known, 'boolean', 'the server says how many visitor emails were held back, or that it does not know');
+    assert.deepEqual((await shown(status), held), status.heldBack, 'and the page is given it');
 });
 
 test('the data export skips every copy of an old file and every temp file, by the names they really get', async () => {

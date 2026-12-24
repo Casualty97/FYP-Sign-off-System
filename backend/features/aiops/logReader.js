@@ -97,7 +97,6 @@ function readBack(file, sinceMs) {
             const stat = fs.statSync(name);
             const { size, mtimeMs } = stat;
             if (!stat.isFile()) return null;
-            fs.closeSync(fs.openSync(name, 'r'));
             const from = Math.max(0, size - TAIL_BYTES);
             const { events } = readLines(name, from, size, from > 0);
             if (size > 0 && !events.length) return null;
