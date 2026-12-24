@@ -385,6 +385,22 @@ test('a reading taken while a round waits for the mail login stays: only a time 
     });
 });
 
+test('the PC clock is set back while a round waits for the mail login: that round is kept, and the next one replaces it', async () => {
+    let clock = START;
+    const recorder = createRecorder({
+        checks: () => ({
+            runAll: async () => ({ checkedAt: new Date(clock).toISOString(), checks: [{ key: 'kiosk', status: 'ok', summary: '', latencyMs: null }] }),
+            checkEmail: async () => { await new Promise((resolve) => setImmediate(resolve)); clock -= 60 * 60 * 1000; return EMAIL_OK; }
+        }),
+        db: () => ({ run: (sql, params, callback) => callback(null) }), now: () => clock
+    });
+    await recorder.runNow();
+    assert.equal(recorder.latest('kiosk').status, 'ok', 'the page has the newest result');
+    clock += 5 * 60 * 1000;
+    await recorder.runNow();
+    assert.deepEqual(recorder.runs().map((r) => r.at), [new Date(START - 55 * 60 * 1000).toISOString()]);
+});
+
 test('the prune runs once an hour', async () => {
     const { recorder, calls, advance } = fakes();
     const prunes = () => calls.sql.filter((c) => c.sql.startsWith('DELETE FROM')).length;
