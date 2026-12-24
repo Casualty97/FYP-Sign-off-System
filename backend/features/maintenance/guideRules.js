@@ -432,9 +432,10 @@ function follow({ steps, checks, newest }, { open, busy, now, maxAgeMs }) {
     return band === 'slow' && newest.rounds === 'ok' ? say('restart') : say('to-it', 'not-seen-slow');
 }
 
-// What comes next, or null without a state. closed: whether the incident is closed, and closedAt: since when. busy: isBusy() at this moment,
-// because an archive can start after the archive check was answered for good. now: this moment too, so never earlier than
-// the newest reading. maxAgeMs: while the incident is open, an older reading says nothing about now.
+// What comes next, or null without a state. closed: whether the incident is closed, and closedAt: since when. busy:
+// isBusy() at this moment, because an archive can start after the archive check was answered for good. now: this moment
+// too, so never earlier than the newest reading. maxAgeMs: while the incident is open, an older reading says nothing
+// about now.
 // Gives { next, again, leftOut, askFirst, answers, recheck }:
 //   next:     'start', the question 'disk', 'backup' or 'restart', or
 //             'database-panel': the database does not answer. 'wait-archive': an archive runs. 'recheck': it has ended

@@ -363,11 +363,15 @@ const maintenanceGuide = (() => {
             soft(servers && servers.outcome !== 'clear' && servers.reason !== 'not-asked' ? WORDS.note.timed : '') + '</div>';
     }
 
-    // more: what else is said about a check, by its key
-    const listHtml = (checks, g, view, more = {}) => (checks.length ? '<ul class="mt-inv-list mt-walk-list">' + checks.map((c) => {
-        const line = checkLine(c, g, view);
-        return '<li data-v="' + line.v + '"><span class="mt-inv-here">' + miEsc(line.tag) + '</span>' + miEsc(line.text) + [...line.small, own(more, c.key) ? more[c.key] : ''].filter(Boolean).map((text) => '<small>' + miEsc(text) + '</small>').join('') + '</li>';
-    }).join('') + '</ul>' : '');
+    // more: what else is said about a check, by its key. What holds for two checks of the list stands at the first one
+    const listHtml = (checks, g, view, more = {}) => {
+        const told = new Set(['']);
+        return checks.length ? '<ul class="mt-inv-list mt-walk-list">' + checks.map((c) => {
+            const line = checkLine(c, g, view);
+            const small = [...line.small, own(more, c.key) ? more[c.key] : ''].filter((text) => text && !told.has(text) && told.add(text));
+            return '<li data-v="' + line.v + '"><span class="mt-inv-here">' + miEsc(line.tag) + '</span>' + miEsc(line.text) + small.map((text) => '<small>' + miEsc(text) + '</small>').join('') + '</li>';
+        }).join('') + '</ul>' : '';
+    };
 
     const serversOf = (checks) => arr(checks).find((c) => c.key === 'servers');
     // what a step says about the archive and about waiting requests, under its reading

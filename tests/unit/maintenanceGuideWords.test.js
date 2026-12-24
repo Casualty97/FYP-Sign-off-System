@@ -227,6 +227,14 @@ test('a closed incident says how it closed, and its checks only look in the reco
     hasNot(say(after), 'does not show that it will last');
 });
 
+test('what holds for two leads stands once, at the first one', () => {
+    const two = guideOf([opened(), started(1240, { archive: archive([run(at(12), at(18))]), exports: exported([job(at(13), 'DATA_EXPORT_STARTED')]) })]);
+    const text = say(two);
+    has(text, '2 leads so far.', 'Which came first cannot be told. The database is only checked every 5 minutes', 'Whether that was before or after the slow answers began cannot be told.');
+    assert.equal(count(text, 'do not show the order more exactly.'), 1);
+    has(text.slice(text.indexOf('An export was started')), 'cannot be told.');
+});
+
 test('an archive that still runs is a lead that is not proven, and the next step is to let it finish', () => {
     const g = guideOf([opened(), started(1240, RUNNING)], {}, {}, { busy: true });
     const [out, text] = [html(g), say(g)];

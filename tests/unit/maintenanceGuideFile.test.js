@@ -118,9 +118,9 @@ test('part 7 says what the panel says: each check, the same newest check, and th
     const asFile = (text) => now.reduce((left, part) => left.split(part).join(''), text).split("ms with today's setting.").join('ms with the setting of that time.');
     const seen = new Set();
     for (const [name, g] of Object.entries(states)) {
-        const out = html(g), file = words(out), panel = words(guide.panel(g, { ...VIEW, now: at(60) }));
+        const out = html(g), file = words(out), panel = words(guide.panel(g, { ...VIEW, now: at(60) })), told = new Set();
         for (const c of [...g.summary.leads, ...g.summary.notKnown, ...g.summary.clear]) {
-            const line = guide.checkLine(c, { every: EVERY }, VIEW), said = words([line.tag, line.text, ...line.small].join(' '));
+            const line = guide.checkLine(c, { every: EVERY }, VIEW), small = line.small.filter((text) => !told.has(text) && told.add(text)), said = words([line.tag, line.text, ...small].join(' '));
             // the panel has the checks that found nothing in one line, and the ones that could not be read in another
             const name = guide.WORDS.check[c.key], record = rules.RECORDS.includes(c.key);
             if (record && c.outcome === 'clear' && !(c.runs || c.jobs || []).length) has(panel, `${name} (${clock(c.from)} to ${clock(c.to)})`);
