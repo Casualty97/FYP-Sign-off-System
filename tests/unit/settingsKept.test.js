@@ -1,0 +1,584 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what the centre saved while a settings file is broken: the kiosk settings, the archive settings, the
+// detection settings and the sign in time. A running server goes on with the settings it read last, a word is never read as
+// on or off, no archive runs with settings that nobody saved, and the page of each setting says what is wrong. The real
+// stores and routes on a temp folder, with a stand-in database. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+const { spawnSync } = require('child_process');
+
+const BACKEND = path.join(__dirname, '../../backend');
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-kept-'));
+test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+const at = (name) => path.join(DIR, name);
+const stub = (relative, exports) => {
+    const file = require.resolve(relative);
+    require.cache[file] = { id: file, filename: file, loaded: true, exports };
+};
+const asked = [];
+const answer = (sql, params, done) => {
+    asked.push(String(sql));
+    if (typeof params === 'function') done = params;
+    if (done) done.call({ changes: 1 }, null, []);
+};
+const rows = async (sql) => { asked.push(String(sql)); return [/COUNT\(/.test(sql) ? [{ n: 0, visitors: 0 }] : []]; };
+stub('../../backend/core/db', { all: answer, get: answer, run: answer, query: answer, pool: { query: answer, promise: () => ({ query: rows }), on() {} }, sidePool: () => ({ promise: () => ({ query: rows }) }), onNewPool() {} });
+stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
+Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
+
+const settingsFile = require('../../backend/core/settingsFile');
+const parameters = require('../../backend/features/parameters/store');
+const archive = require('../../backend/features/archive/visitorSettings');
+const aiops = require('../../backend/features/aiops/settings');
+const idle = require('../../backend/core/idleSignOut');
+const runner = require('../../backend/features/archive/visitorRunner');
+const scheduler = require('../../backend/features/archive/visitorScheduler');
+const archiveRoutes = require('../../backend/features/archive/visitorRoutes');
+const aiopsRoutes = require('../../backend/features/aiops/routes');
+const adminRoutes = require('../../backend/features/admin/routes');
+
+const copy = (value) => JSON.parse(JSON.stringify(value));
+const KINDS = { empty: '', 'cut in half': null, 'not JSON': 'hello', 'a list': '[1, 2]', null: 'null', zeros: '\0'.repeat(200) };
+const ARCHIVE = { ...copy(archive.DEFAULTS), feedback: { enabled: true, keep: { amount: 36, unit: 'months' } }, deleteAfterArchive: false, includePhotos: false };
+const DETECTION = { ...copy(aiops.DEFAULTS), enabled: false, offerFixes: false, faultEmails: true, quietHours: false, retentionDays: 77 };
+// each file: ours is what the centre saved, read() what the server goes by, and page() what the admin page is told
+const STORES = [
+    {
+        name: 'parametersConfig.json', ours: { featureFlags: { thankYouEmailEnabled: false, badgeEmailEnabled: false, photoUploadEnabled: false }, validationRules: { nameMaxLength: 40 } },
+        read: () => { const p = parameters.readParametersConfig(); return [p.featureFlags.thankYouEmailEnabled, p.featureFlags.badgeEmailEnabled, p.featureFlags.photoUploadEnabled, p.validationRules.nameMaxLength]; },
+        saved: [false, false, false, 40], builtIn: [true, true, true, 80], page: () => send(adminRoutes, 'GET', '/parameters'),
+        put: () => send(adminRoutes, 'PUT', '/parameters/validationRules', { nameMaxLength: 41 })
+    },
+    {
+        name: archive.FILE_NAME, ours: ARCHIVE, read: () => archive.read(), saved: ARCHIVE, builtIn: archive.DEFAULTS,
+        page: () => send(archiveRoutes, 'GET', '/overview'), put: () => send(archiveRoutes, 'PUT', '/settings', { includePhotos: true })
+    },
+    {
+        name: aiops.FILE_NAME, ours: DETECTION, read: () => aiops.read(), saved: DETECTION, builtIn: aiops.DEFAULTS,
+        page: () => send(aiopsRoutes, 'GET', '/settings'), put: () => send(aiopsRoutes, 'PUT', '/settings', { retentionDays: 78 })
+    },
+    {
+        name: idle.FILE_NAME, ours: { idleMinutes: 5 }, read: () => idle.read().idleMinutes, saved: 5, builtIn: 30,
+        page: () => send(idle.router, 'GET', '/'), put: () => send(idle.router, 'PUT', '/', { idleMinutes: 10 })
+    }
+];
+const [PARAMS, VISITORS, DETECT, IDLE] = STORES;
+const entryOf = (name) => settingsFile.open(name).entry;
+// a server that has just started: it has read nothing yet
+const restart = () => { for (const { name } of STORES) Object.assign(entryOf(name), { last: null, told: null, seen: false, guessed: false, kept: null, stale: false }); };
+const clear = () => { for (const file of fs.readdirSync(DIR)) fs.rmSync(at(file), { recursive: true, force: true }); restart(); };
+const put = (store, value = store.ours) => fs.writeFileSync(at(store.name), typeof value === 'string' ? value : JSON.stringify(value));
+const copies = () => fs.readdirSync(DIR).filter((name) => /\.(damaged|good)-/.test(name));
+
+const session = { user: { id: 1, username: 'tester', role: 'system_admin' } };
+function send(router, method, url, body = {}) {
+    return new Promise((resolve, reject) => {
+        const req = { method, url, originalUrl: url, body, query: {}, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {}, sessionID: 'one', session, get() { return undefined; } };
+        const res = {
+            statusCode: 200, headersSent: false, set() { return res; }, setHeader() {}, getHeader() {},
+            status(code) { res.statusCode = code; return res; },
+            json(value) { resolve({ status: res.statusCode, body: copy(value) }); return res; },
+            send(value) { return res.json(value); }
+        };
+        router.handle(req, res, (error) => reject(error || new Error(`no route for ${method} ${url}`)));
+    });
+}
+let lines = [];
+for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = (...args) => lines.push(args.map(String).join(' '));
+// another program holds this file from now on; gives the function that lets it go
+function hold(t, store) {
+    const real = fs.readFileSync;
+    const holding = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (String(file) === at(store.name)) throw Object.assign(new Error('EBUSY: made up'), { code: 'EBUSY' });
+        return real(file, ...rest);
+    });
+    return () => holding.mock.restore();
+}
+const LAST = 'The kiosk goes on with the settings it read last';
+
+for (const store of STORES) {
+    test(`${store.name}: a running server goes on with what the centre saved, and the page says what is wrong`, async (t) => {
+        for (const [kind, text] of Object.entries(KINDS)) {
+            clear();
+            put(store);
+            assert.deepEqual(store.read(), store.saved, 'the good file');
+            assert.deepEqual([(await store.page()).body.problem, (await store.page()).body.held], [null, false], 'no note for a good file');
+            const good = fs.readFileSync(at(store.name), 'utf8');
+            put(store, text ?? good.slice(0, Math.floor(good.length / 2)));
+            for (let i = 0; i < 3; i++) assert.deepEqual(store.read(), store.saved, kind);
+            const { status, body } = await store.page();
+            assert.equal(status, 200);
+            assert.ok(body.problem.includes(`(${store.name}) could not be read: it is cut off or damaged. ${LAST}. After a restart it uses the built in ones.`), body.problem);
+            put(store);
+            assert.equal((await store.page()).body.problem, null, 'the note goes when the file is good again');
+        }
+        fs.rmSync(at(store.name));
+        assert.deepEqual(store.read(), store.saved, 'removed');
+        assert.ok((await store.page()).body.problem.includes(`is not there any more. ${LAST}.`));
+        put(store);
+        store.read();
+        const letGo = hold(t, store);
+        assert.deepEqual(store.read(), store.saved, 'held by another program');
+        const { problem, held } = (await store.page()).body;
+        letGo();
+        assert.equal(held, true);
+        assert.ok(problem.includes(`could not be opened just now. ${LAST} until it opens again.`), problem);
+        assert.deepEqual(copies(), [], 'reading makes no copy');
+    });
+
+    test(`${store.name}: after a restart with a broken file the built in settings are used, and the page says so`, async (t) => {
+        for (const [kind, text] of Object.entries(KINDS)) {
+            clear();
+            put(store, text ?? '{"cut": ');
+            assert.deepEqual(store.read(), store.builtIn, kind);
+            const { problem } = (await store.page()).body;
+            assert.match(problem, /could not be read: it is cut off or damaged\. The built in .* (is|are) (in use|shown)\./);
+            assert.ok(!problem.includes('read last'), problem);
+        }
+        clear();
+        put(store);
+        const letGo = hold(t, store);
+        assert.deepEqual(store.read(), store.builtIn, 'held');
+        assert.match((await store.page()).body.problem, /The built in .* (is|are) (in use|shown) until it opens again\./);
+        letGo();
+        assert.deepEqual(store.read(), store.saved, 'read as soon as it opens');
+    });
+
+    test(`${store.name}: a save over a held file is refused with the reason, and one over a damaged file keeps a copy`, async (t) => {
+        clear();
+        put(store);
+        store.read();
+        const old = fs.readFileSync(at(store.name));
+        const letGo = hold(t, store);
+        const refused = await store.put();
+        letGo();
+        assert.equal(refused.status, 500);
+        assert.match(refused.body.error, /^The .* file could not be saved, because another program has it open\. Try again in a minute\.$/);
+        assert.deepEqual(fs.readFileSync(at(store.name)), old);
+        put(store, '{"cut');
+        assert.equal((await store.put()).status, 200);
+        assert.equal(copies().length, 1);
+        assert.equal(fs.readFileSync(at(copies()[0]), 'utf8'), '{"cut');
+        assert.equal((await store.page()).body.problem, null, 'the new file is good');
+        put(store, '{"cut again');
+        const after = store.read();
+        assert.notDeepEqual(after, store.saved);
+        assert.notDeepEqual(after, store.builtIn, 'what was saved last, also when nothing read the file in between');
+    });
+}
+
+test('a file that breaks before anything used it still has settings to go on with: it is read when the server starts', () => {
+    const code = `const fs = require('fs'); const [, backend, dir] = process.argv;
+        Object.assign(require(backend + '/core/paths'), { dataFile: (name) => dir + '/' + name, DATA: dir });
+        console.error = console.warn = () => {};
+        const readers = { 'parametersConfig.json': ['/features/parameters/store', (m) => m.readParametersConfig().validationRules.nameMaxLength], 'visitor-archive-settings.json': ['/features/archive/visitorSettings', (m) => m.read().feedback.keep.amount],
+            'aiops-settings.json': ['/features/aiops/settings', (m) => m.read().retentionDays], 'sign-in-settings.json': ['/core/idleSignOut', (m) => m.read().idleMinutes] };
+        const out = {};
+        for (const [name, [file, show]] of Object.entries(readers)) {
+            const loaded = require(backend + file);
+            fs.writeFileSync(dir + '/' + name, '{"cut');
+            out[name] = show(loaded);
+        }
+        process.stdout.write(JSON.stringify(out)); process.reallyExit(0);`;
+    const start = () => JSON.parse(spawnSync(process.execPath, ['-e', code, BACKEND, DIR], { encoding: 'utf8', env: { ...process.env, DB_HOST: '127.0.0.1', DB_PORT: '1', DB_NAME: 'dp_kiosk_db_citest' } }).stdout);
+    clear();
+    for (const store of STORES) put(store);
+    assert.deepEqual(Object.values(start()), [40, 36, 77, 5]);
+    // a word in every place where a switch belongs: the server starts, and the rest of the file counts
+    const words = (value) => (typeof value === 'boolean' ? String(value) : value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, words(v)])) : value);
+    for (const store of STORES) put(store, words(store.ours));
+    assert.deepEqual(Object.values(start()), [40, 36, 77, 5]);
+});
+
+// every switch of a file: the places where these settings hold true or false
+const switchesOf = (value, before = '') => Object.entries(value).flatMap(([key, part]) => (typeof part === 'boolean' ? [before + key] : part && typeof part === 'object' && !Array.isArray(part) ? switchesOf(part, `${before}${key}.`) : []));
+
+test('a switch is on only for true and off only for false; anything else is told, and never read as on or off', () => {
+    const cases = [[PARAMS, () => parameters.readParametersConfig()], [VISITORS, () => archive.read()], [DETECT, () => aiops.read()]];
+    let checked = 0;
+    for (const [store, read] of cases) {
+        clear();
+        put(store, '{"cut');
+        const base = copy(read()); // the built in settings
+        for (const place of switchesOf(base)) {
+            const keys = place.split('.');
+            const last = keys.pop();
+            const holder = (value) => keys.reduce((part, key) => part[key], value);
+            const builtIn = holder(base)[last];
+            for (const wrong of ['true', 'false', 'on', '', 0, 1, null, [], {}]) {
+                clear();
+                const saved = copy(base);
+                holder(saved)[last] = !builtIn;
+                put(store, saved);
+                read();
+                const broken = copy(saved);
+                holder(broken)[last] = wrong;
+                put(store, broken);
+                assert.equal(holder(read())[last], !builtIn, `${store.name} ${place} ${JSON.stringify(wrong)}: the one read last`);
+                assert.equal(settingsFile.open(store.name).state(), 'wrong');
+                assert.ok(settingsFile.open(store.name).trouble().includes(`has no usable value for ${place}. The kiosk goes on with the value it read last. After a restart it uses the built in one.`), settingsFile.open(store.name).trouble());
+                restart();
+                assert.equal(holder(read())[last], builtIn, `${store.name} ${place} ${JSON.stringify(wrong)}: the built in one after a restart`);
+                assert.ok(settingsFile.open(store.name).trouble().includes(`has no usable value for ${place}. The built in value is used for it.`));
+                checked++;
+            }
+            clear();
+            for (const value of [true, false]) {
+                const good = copy(base);
+                holder(good)[last] = value;
+                put(store, good);
+                assert.equal(holder(read())[last], value);
+                assert.equal(settingsFile.open(store.name).state(), 'ok');
+            }
+        }
+    }
+    assert.ok(checked >= 9 * 35, `${checked} wrong values were tried`);
+});
+
+test('only the value that cannot be used is replaced: the rest of the file counts as it was saved', () => {
+    clear();
+    put(PARAMS, { ...PARAMS.ours, featureFlags: { ...PARAMS.ours.featureFlags, photoUploadEnabled: 'false' }, treeParameters: { treeStage: 3 } });
+    const read = parameters.readParametersConfig();
+    assert.deepEqual([read.featureFlags.thankYouEmailEnabled, read.validationRules.nameMaxLength, read.treeParameters.treeStage, read.featureFlags.photoUploadEnabled], [false, 40, 3, true]);
+    // a whole group that is no group
+    put(PARAMS, { ...PARAMS.ours, featureFlags: 'off' });
+    assert.deepEqual(parameters.readParametersConfig().featureFlags.thankYouEmailEnabled, false, 'the group read last');
+    restart();
+    assert.equal(parameters.readParametersConfig().validationRules.nameMaxLength, 40);
+    assert.match(parameters.readNote().problem, /has no usable value for featureFlags\. The built in value is used for it\./);
+});
+
+test('the log and System Health name the value, never what the file holds, and say it once', () => {
+    clear();
+    put(VISITORS, { ...ARCHIVE, deleteAfterArchive: 'geheim', includePhotos: 'geheim', leaves: 'geheim', folder: 'geheim' });
+    lines = [];
+    for (let i = 0; i < 4; i++) archive.read();
+    assert.deepEqual(lines, ['⚠️ visitor-archive-settings.json has no usable value for includePhotos, deleteAfterArchive, leaves and 1 more. The built in values are used for them, or the ones read last. No visitor archive starts, and no archive file is deleted for its age, before the file can be used again.']);
+    const [problem, ...others] = settingsFile.problems();
+    assert.deepEqual([problem.name, others], [VISITORS.name, []]);
+    for (const text of [...lines, problem.text]) assert.doesNotMatch(text, /geheim|undefined|\bnull\b|[‐-―]/);
+    archive.write({ ...ARCHIVE });
+    assert.match(settingsFile.problems()[0].text, /was damaged\. A copy of it was kept on .* Check the settings on the Visitor Data Archive page/);
+});
+
+test('a keep time that cannot be used is never read as a shorter one, and an amount never goes with another unit', () => {
+    for (const keep of [{ amount: 36, unit: 'yeers' }, { amount: '3 years', unit: 'months' }, { amount: 999, unit: 'months' }, { amount: null, unit: 'years' }, { unit: 'years' }, { amount: 5 }, 'forever', null]) {
+        clear();
+        put(VISITORS);
+        archive.read();
+        put(VISITORS, { ...ARCHIVE, feedback: { enabled: true, keep } });
+        assert.deepEqual(archive.read().feedback.keep, { amount: 36, unit: 'months' }, JSON.stringify(keep));
+        assert.match(archive.note().problem, /has no usable value for feedback\.keep\./);
+        assert.ok(archive.forRun().problem);
+    }
+    // a key that is gone is told too, except leaves, which the first saved files did not have
+    const { keepFiles, ...gone } = ARCHIVE;
+    put(VISITORS, gone);
+    archive.read();
+    assert.ok(archive.forRun().problem, keepFiles.unit);
+    const { leaves, ...older } = ARCHIVE;
+    put(VISITORS, older);
+    assert.deepEqual([archive.forRun().problem, archive.read().leaves], [null, leaves]);
+});
+
+test('a time before the sign out that is no number never reads as 0, which means never', () => {
+    for (const wrong of [null, '', ' ', false, true, [], [0], {}, 'never', undefined]) {
+        clear();
+        put(IDLE, { idleMinutes: 15 });
+        idle.read();
+        put(IDLE, { idleMinutes: wrong });
+        assert.equal(idle.read().idleMinutes, 15, JSON.stringify(wrong));
+        restart();
+        assert.equal(idle.read().idleMinutes, 30, JSON.stringify(wrong));
+        assert.match(settingsFile.open(IDLE.name).trouble(), /has no usable value for idleMinutes/);
+    }
+    for (const [good, minutes] of [[0, 0], ['20', 20], [7, 7]]) {
+        put(IDLE, { idleMinutes: good });
+        assert.deepEqual([idle.read().idleMinutes, settingsFile.open(IDLE.name).state()], [minutes, 'ok']);
+    }
+});
+
+// what an archive run and the timer do with the settings file as it is now
+const BROKEN = [
+    ['damaged', () => put(VISITORS, '{"cut'), /could not be read, so no archive was started and nothing was deleted\. Check the settings on the Visitor Data Archive page and save them/],
+    ['removed', () => fs.rmSync(at(VISITORS.name)), /could not be read, so no archive was started/],
+    ['with a word for a switch', () => put(VISITORS, { ...ARCHIVE, deleteAfterArchive: 'false' }), /holds a value that cannot be used, so no archive was started and nothing was deleted\./],
+    ['held', (t) => hold(t, VISITORS), /could not be opened just now, so no archive was started and nothing was deleted\. Try again in a minute\./]
+];
+const CRITERIA = { types: ['feedback'], feedbackBefore: new Date('2020-01-01'), lostFoundBefore: null, onlyResolved: false, includePhotos: true };
+
+test('an archive started by hand is refused while its settings cannot be used, before the password and before any record is read', async (t) => {
+    const body = { types: ['feedback'], feedbackBefore: '2020-01-01', password: 'made-up', deleteAfter: true };
+    for (const readBefore of [true, false]) {
+        for (const [kind, broken, words] of BROKEN) {
+            clear();
+            put(VISITORS);
+            if (readBefore) archive.read();
+            const letGo = broken(t);
+            if (!readBefore) restart();
+            asked.length = 0;
+            const run = await send(archiveRoutes, 'POST', '/runs', body);
+            assert.deepEqual([run.status, run.body.success], [503, false], kind);
+            assert.match(run.body.error, words, kind);
+            await assert.rejects(runner.startRun({ trigger: 'manual', criteria: CRITERIA, deleteAfter: true, folder: DIR }), (error) => error.status === 503 && words.test(error.message));
+            assert.deepEqual([asked, runner.isBusy()], [[], false], `${kind}: no question to the database, and the next run is free to start`);
+            if (letGo) letGo();
+        }
+    }
+    clear();
+    put(VISITORS);
+    await assert.rejects(runner.startRun({ trigger: 'manual', criteria: CRITERIA, deleteAfter: true, folder: DIR }), { status: 400 }, 'with a good file the run goes on to look for records');
+    assert.ok(asked.length > 0);
+    assert.equal((await send(archiveRoutes, 'POST', '/runs', body)).status, 403, 'and the page is asked for the password');
+});
+
+test('the timer archives nothing and deletes no old archive file while the settings cannot be used, and goes on after that', async (t) => {
+    const due = { ...copy(archive.DEFAULTS), keepFiles: { amount: 1, unit: 'months' }, automatic: { ...archive.DEFAULTS.automatic, enabled: true, frequency: 'daily', enabledAt: '2026-01-01T00:00:00.000Z' } };
+    const did = [];
+    t.mock.method(runner, 'ensureRecovered', async () => {});
+    t.mock.method(runner, 'expireFiles', async (keep) => { did.push(`expire ${keep.amount} ${keep.unit}`); });
+    t.mock.method(runner, 'preview', async () => { did.push('preview'); return { counts: { feedback: 1, lostFound: 0, visitors: 1 } }; });
+    t.mock.method(runner, 'startRun', async () => { did.push('run'); });
+    for (const readBefore of [true, false]) {
+        for (const [kind, broken] of BROKEN) {
+            clear();
+            put(VISITORS, due);
+            if (readBefore) archive.read();
+            const letGo = broken(t);
+            if (!readBefore) restart();
+            did.length = 0;
+            await scheduler.tick(new Date('2026-12-24T04:00:00.000Z'));
+            assert.deepEqual([did, runner.readAutomationState().lastAutomaticResult], [[], undefined], kind);
+            if (letGo) letGo();
+            put(VISITORS, due);
+            await scheduler.tick(new Date('2026-12-24T04:00:00.000Z'));
+            assert.deepEqual(did, ['expire 1 months', 'preview', 'run'], `${kind}: the next tick after it`);
+        }
+    }
+});
+
+test('the Maintenance page never plans with archive settings that nobody saved', async () => {
+    const maintenance = require('../../backend/features/maintenance/routes');
+    const checks = async () => (await send(maintenance, 'GET', '/windows')).body.windows;
+    clear();
+    put(VISITORS);
+    assert.match(JSON.stringify(await checks()), /"archive":"off"/);
+    put(VISITORS, '{"cut');
+    const planned = JSON.stringify(await checks());
+    assert.match(planned, /"archive":"unknown"/);
+    assert.doesNotMatch(planned, /"archive":"off"/);
+    const read = [];
+    const room = require('../../backend/features/maintenance/archiveRoom').reader({ runPreview: async () => { read.push('preview'); return null; }, diskNow: async () => null, uploads: async () => null, busy: () => false });
+    assert.equal(await room(), null);
+    assert.deepEqual(read, []);
+});
+
+test('a file that was held keeps its settings through a save, without a copy; one that was changed meanwhile is never saved over unseen', async (t) => {
+    clear();
+    put(DETECT);
+    aiops.read();
+    const letGo = hold(t, DETECT);
+    const shown = aiops.read();
+    letGo();
+    aiops.write({ ...shown, retentionDays: 78 });
+    assert.deepEqual([aiops.read(), copies()], [{ ...DETECTION, retentionDays: 78 }, []]);
+    // somebody puts another good file there while the page shows the settings read last
+    put(DETECT, '{"cut');
+    const older = aiops.read();
+    put(DETECT, { ...DETECTION, retentionDays: 200 });
+    assert.throws(() => aiops.write({ ...older, quietHours: true }), { forStaff: 'The detection settings file can be read again only now, so nothing was saved over it. Load the page again and check the settings, then save.' });
+    assert.equal(aiops.read().retentionDays, 200);
+    aiops.write({ ...older, quietHours: true });
+    assert.equal(copies().filter((name) => name.includes('.good-')).length, 1, 'a page opened before that can still be saved, so the file it replaces is kept');
+    assert.match(settingsFile.problems()[0].text, /could not be read for a while, so a page may have shown other settings\./);
+});
+
+test('after a restart with a held file, a save from the page of that moment is refused although one value of the file is wrong', (t) => {
+    clear();
+    put(DETECT, { ...DETECTION, enabled: 'false' });
+    const letGo = hold(t, DETECT);
+    const shown = aiops.read();
+    assert.equal(shown.retentionDays, 30, 'the built in ones');
+    letGo();
+    assert.throws(() => aiops.write(shown), /can be read again only now/);
+    assert.equal(aiops.read().retentionDays, 77);
+    aiops.write(aiops.read());
+    assert.equal(copies().filter((name) => name.includes('.damaged-')).length, 1, 'the file with the wrong value is kept');
+    assert.deepEqual([aiops.read().enabled, settingsFile.open(DETECT.name).state()], [true, 'ok']);
+});
+
+test('a save never makes a file the next read cannot use', async () => {
+    clear();
+    put(PARAMS);
+    const old = fs.readFileSync(at(PARAMS.name));
+    for (const url of ['/parameters/featureFlags', '/parameters']) {
+        const flags = { thankYouEmailEnabled: 'false' };
+        const { status, body } = await send(adminRoutes, 'PUT', url, url.endsWith('Flags') ? flags : { featureFlags: flags });
+        assert.deepEqual([status, body.error], [500, 'The kiosk settings file could not be saved, because featureFlags.thankYouEmailEnabled would have no usable value.']);
+    }
+    assert.deepEqual([fs.readFileSync(at(PARAMS.name)), copies()], [old, []]);
+});
+
+test('a save that is taken back also takes back what the server goes on with', () => {
+    clear();
+    put(IDLE);
+    idle.read();
+    const undo = settingsFile.open(IDLE.name).save({ idleMinutes: 60 });
+    undo();
+    put(IDLE, '{"cut');
+    assert.equal(idle.read().idleMinutes, 5);
+});
+
+test('a detection save that cannot also reset what was learned saves nothing', async (t) => {
+    clear();
+    put(DETECT);
+    const learning = require('../../backend/features/aiops/learning');
+    t.mock.method(learning, 'resetFor', () => { throw new Error('made up'); });
+    const { status } = await send(aiopsRoutes, 'PUT', '/settings', { detectors: { spike: { sensitivity: 5 } } });
+    assert.deepEqual([status, aiops.read().detectors.spike.sensitivity], [500, 3]);
+});
+
+test('no thank you email goes out from a kiosk that switched them off, also while its settings file is damaged', async () => {
+    const { create, request, settle, savedFeedback } = require('./helpers/kioskRoutes');
+    const signOff = async (flags, breakIt) => {
+        const kiosk = create();
+        const file = path.join(kiosk.folder, 'data', 'parametersConfig.json');
+        const store = require('../../backend/features/parameters/store');
+        store.updateCategory('featureFlags', flags);
+        store.readParametersConfig = store.readPublicParametersConfig; // the real reader again: the helper hands out one fixed copy
+        if (breakIt) fs.writeFileSync(file, '{"cut');
+        const [preset] = kiosk.config.contentSettings.pledgePresets;
+        const userData = { name: 'Ann', email: 'ann@example.com', pledge: preset.text, pledgeTopic: preset.topic, photoSkipped: true };
+        const { status } = await request(kiosk, 'POST', '/api/feedback/submit-feedback', { body: { userData } });
+        await settle();
+        kiosk.remove();
+        return [status, savedFeedback(kiosk).length, kiosk.mails.length];
+    };
+    const off = { thankYouEmailEnabled: false, badgeEmailEnabled: false };
+    assert.deepEqual(await signOff({ thankYouEmailEnabled: true }, true), [200, 1, 1], 'a kiosk that sends them still does');
+    assert.deepEqual(await signOff(off, false), [200, 1, 0]);
+    assert.deepEqual(await signOff(off, true), [200, 1, 0]);
+});
+
+// The page code itself: the functions of these files with a stand-in for the page, against the real routes
+function openPage() {
+    const js = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8').replace(/\r\n/g, '\n');
+    const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
+    const elements = {};
+    const element = () => ({ value: '', textContent: '', hidden: true, checked: false, disabled: false, dataset: {}, options: [], classList: { add() {}, remove() {}, toggle() {} }, add() {}, focus() {}, setAttribute() {}, querySelectorAll: () => [] });
+    const seen = { sent: [], windows: [], toasts: [] };
+    const routers = { '/api/admin/sign-in-settings': idle.router, '/api/admin/aiops': aiopsRoutes, '/api/admin/visitor-archive': archiveRoutes };
+    const page = vm.createContext({
+        console: { error() {}, warn() {}, log() {}, debug() {} }, uiAlert: async (options) => { seen.windows.push(options.title); }, showNotification: (text) => seen.toasts.push(text),
+        sessionStorage: { getItem: () => 'system_admin' }, Option: function () {},
+        document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= element()) : null), querySelectorAll: () => [] },
+        fetch: async (url, options = {}) => {
+            if (options.method === 'PUT') seen.sent.push(url);
+            const [mount, router] = Object.entries(routers).find(([start]) => url.startsWith(start));
+            const { status, body } = await send(router, options.method || 'GET', url.slice(mount.length) || '/', options.body ? JSON.parse(options.body) : {});
+            return { ok: status < 400, status, json: async () => body };
+        }
+    });
+    const parts = (file, ...names) => names.map((name) => new RegExp(`^(?:async )?(?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;)$`, 'm').exec(js(file))[0]).join('\n');
+    vm.runInContext(parts('uiKit.js', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack'), page);
+    return { elements, seen, parts, run: (code) => vm.runInContext(code, page) };
+}
+const noteOf = (elements, id) => (elements[id].hidden ? null : elements[id].textContent);
+
+test('User Management tells that the sign in file is broken, and a time chosen from other settings is not saved over the real one', async () => {
+    const { elements, seen, parts, run } = openPage();
+    run(`let adminIdleMs = 0; ${parts('core.js', 'adminIdleWords', 'loadIdleSignOutCard', 'saveIdleSignOut')}`);
+    clear();
+    put(IDLE);
+    await run('loadIdleSignOutCard()');
+    assert.deepEqual([noteOf(elements, 'idle-problem'), elements['idle-minutes'].value], [null, '5']);
+    restart();
+    put(IDLE, '{"cut');
+    await run('loadIdleSignOutCard()');
+    assert.match(noteOf(elements, 'idle-problem'), /^The sign in settings file \(sign-in-settings\.json\) could not be read: it is cut off or damaged\. The built in time before an admin is signed out is in use\./);
+    assert.equal(elements['idle-minutes'].value, '30');
+    put(IDLE);
+    elements['idle-minutes'].value = '60';
+    await run('saveIdleSignOut()');
+    assert.deepEqual([seen.sent, elements['idle-minutes'].value, noteOf(elements, 'idle-problem'), idle.read().idleMinutes], [[], '5', null, 5]);
+    put(IDLE, '{"cut');
+    await run('loadIdleSignOutCard()');
+    elements['idle-minutes'].value = '60';
+    await run('saveIdleSignOut()');
+    assert.deepEqual([seen.sent.length, noteOf(elements, 'idle-problem'), idle.read().idleMinutes], [1, null, 60], 'a save over a damaged file works and takes the note away');
+});
+
+test('the detection settings tell that their file is broken, and never save other settings over the real ones', async () => {
+    const { elements, seen, parts, run } = openPage();
+    run(`let incidentsSettingsBusy = false; let incidentsSettingsData = null; let incidentsDrawerDirty = false; let incidentsDrawerSnapshot = ''; let said = ''; let form = null; const INCIDENT_ADVANCED = [];
+        function incidentsIsAdmin() { return true; } async function incidentsLoadAiAll() {} function renderIncidentFixes() {} function renderIncidentDetectors() {} function incidentsSelectValue() {} function incidentDuration() {} function escapeHtmlSafe(x) { return x; }
+        function readIncidentSettings() { return form; } function incidentsApplyFixesState() {} function incidentsAdvancedTexts() {} function incidentsAiState() {} function renderIncidentTestBox() {} function incidentsSaveButtonState() {} async function fillIncidentAdvisorModels() {}
+        function incidentsSettingsStatus(text) { said = text; } function incidentsSavedText() { return 'Saved'; } async function incidentsConfirmRisk() { return true; } function incidentsFieldControl() { return null; } function loadIncidents() {}
+        async function incidentsFetch(url, options) { const response = await fetch(url, options); const data = await response.json(); if (!response.ok) throw new Error(data.error); return data; }
+        ${parts('incidents.js', 'fillIncidentSettings', 'saveIncidentSettings')}`);
+    const open = async () => { await run('fillIncidentSettings()'); run('form = JSON.parse(JSON.stringify(incidentsSettingsData.settings))'); };
+    clear();
+    put(DETECT);
+    await open();
+    assert.equal(noteOf(elements, 'incidents-problem'), null);
+    restart();
+    put(DETECT, '{"cut');
+    await open();
+    assert.match(noteOf(elements, 'incidents-problem'), /^The detection settings file \(aiops-settings\.json\) could not be read: it is cut off or damaged\. The built in detection settings are in use\./);
+    put(DETECT);
+    await run('saveIncidentSettings()');
+    assert.deepEqual([seen.sent, seen.windows, run('said'), noteOf(elements, 'incidents-problem')], [[], ['Nothing was saved'], 'Nothing was saved. This page now shows the saved settings, so make your change again.', null]);
+    assert.deepEqual(aiops.read(), DETECTION);
+    put(DETECT, '{"cut');
+    await open();
+    await run('saveIncidentSettings()');
+    assert.deepEqual([seen.sent.length, run('said'), noteOf(elements, 'incidents-problem')], [1, 'Saved', null]);
+});
+
+test('the Visitor Data Archive page tells that its file is broken, and never saves other settings over the real ones', async () => {
+    const { elements, seen, parts, run } = openPage();
+    run(`let vaData = null; let vaSaveConfirm = null; let vaFilledJson = ''; let vaFormSnapshot = ''; let form = null; let dirty = false;
+        function vaIsDirty() { return dirty; } function vaClearErrors() {} function vaReadForm() { return { settings: form }; } async function vaConfirmRisk() { return true; }
+        function vaFillForm(s) { form = JSON.parse(JSON.stringify(s)); vaFilledJson = JSON.stringify(s); vaFormSnapshot = 'filled'; dirty = false; }
+        function vaSyncForm() { if (!vaFormSnapshot || (JSON.stringify(vaData.settings) !== vaFilledJson && !dirty)) vaFillForm(vaData.settings); }
+        async function vaRequest(url, method, body) { const response = await fetch(url, { method, body: body && JSON.stringify(body) }); const data = await response.json(); if (!response.ok) throw new Error(data.error); return data; }
+        async function vaLoad() { vaData = await vaRequest('/api/admin/visitor-archive/overview'); vaFileNote(); vaSyncForm(); }
+        async function vaPutSettings(settings) { const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', settings); vaData.settings = data.settings; vaFillForm(data.settings); await vaLoad(); }
+        ${parts('visitorArchive.js', 'vaFileNote', 'vaSaveSettings')}`);
+    const type = () => run('dirty = true; form.includePhotos = true');
+    clear();
+    put(VISITORS);
+    await run('vaLoad()');
+    assert.equal(noteOf(elements, 'va-problem'), null);
+    // the page is opened while nobody knows the settings, something is changed, and the file is good again before the save
+    for (const pollFirst of [false, true]) {
+        run("vaFormSnapshot = ''; dirty = false");
+        restart();
+        put(VISITORS, '{"cut');
+        await run('vaLoad()');
+        assert.match(noteOf(elements, 'va-problem'), /could not be read: it is cut off or damaged\. The built in archive settings are shown\. No visitor archive starts, and no archive file is deleted for its age, before the file can be used again\./);
+        assert.equal(run('form.feedback.keep.amount'), 12);
+        type();
+        put(VISITORS);
+        seen.toasts.length = 0;
+        if (pollFirst) await run('vaLoad()');
+        await run('vaSaveSettings()');
+        assert.deepEqual([seen.sent, noteOf(elements, 'va-problem'), run('form.feedback.keep.amount'), run('dirty')], [[], null, 36, false], 'the form holds the real settings now');
+        assert.match(seen.toasts[0], /This page now shows the saved settings, so make your change again\./);
+        assert.deepEqual(archive.read(), ARCHIVE);
+    }
+    type();
+    await run('vaSaveSettings()');
+    assert.deepEqual([seen.sent.length, archive.read()], [1, { ...ARCHIVE, includePhotos: true }]);
+    put(VISITORS, '{"cut');
+    await run('vaLoad()');
+    type();
+    await run('vaSaveSettings()');
+    assert.deepEqual([seen.sent.length, noteOf(elements, 'va-problem'), archive.forRun().problem], [2, null, null], 'a save over a damaged file works, and archives can run again');
+});
+// <Jun Kai end>
