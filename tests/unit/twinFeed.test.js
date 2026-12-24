@@ -241,6 +241,7 @@ test('a page that cannot be written to any more is dropped', async () => {
 async function serve() {
     const app = express();
     app.use((req, res, next) => {
+        res.set('Connection', 'close'); // no connection, and no timer of one, is left for the next test
         req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: 'staff' } } : {};
         next();
     });
@@ -283,6 +284,65 @@ test('a signed in page gets the recent submissions, and a clear error when the d
         const failed = await fetch(`${site.base}/traces`, { headers: { 'x-test-user': '1' } });
         assert.equal(failed.status, 500);
         assert.deepEqual(await failed.json(), { success: false, error: 'The recent feedback could not be loaded. Try again.' });
+    } finally {
+        answer = () => [];
+        await site.close();
+    }
+});
+
+test('a page never waits for ever on a database that hangs, and gets the submissions again after it', async (t) => {
+    const site = await serve();
+    // the real clock ends every wait of the test itself, so a missing limit fails it and does not hold it up
+    const realTimeout = setTimeout;
+    const soon = (job) => Promise.race([job, new Promise((resolve) => { realTimeout(resolve, 3000, 'still waiting').unref(); })]);
+    const get = (path) => soon(fetch(site.base + path, { headers: { 'x-test-user': '1' } }).then((response) => response.status));
+    const asked = async (count) => {
+        for (const end = performance.now() + 3000; queries.length < count && performance.now() < end;) await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(queries.length, count);
+    };
+    const waiting = [];
+    try {
+        const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+        const before = timers();
+        await twinFeed.between(0, 1);
+        assert.equal(timers(), before, 'a read that was answered leaves no timer');
+        queries.length = 0;
+        answer = () => new Promise((resolve, reject) => waiting.push(waiting.length % 2 ? resolve : reject));
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        for (const path of ['/traces', '/usual']) {
+            queries.length = 0;
+            const status = get(path);
+            await asked(path === '/traces' ? 2 : 1); // the submissions and the wall screens
+            t.mock.timers.tick(7999);
+            assert.equal(await Promise.race([status, new Promise((resolve) => setImmediate(resolve, 'waits'))]), 'waits', path);
+            t.mock.timers.tick(1);
+            assert.equal(await status, 500, path);
+        }
+        // the PC slept: the wait is over and the answer has come in too, so the page gets its rows
+        const slept = soon(twinFeed.between(0, 1));
+        t.mock.timers.tick(8000);
+        waiting[3]([]);
+        assert.deepEqual(await slept, []);
+        const playback = soon(twinFeed.between(0, 1).catch((error) => error.code));
+        t.mock.timers.tick(8000);
+        assert.equal(await playback, 'ETIMEDOUT');
+        // 4 queries are out now. From 100 on no new one is sent, so they do not pile up in the pool
+        queries.length = 0;
+        const more = Array.from({ length: 96 }, () => get('/usual'));
+        await asked(96);
+        assert.equal(await get('/usual'), 500);
+        assert.equal(queries.length, 96);
+        t.mock.timers.tick(8000);
+        assert.deepEqual(new Set(await Promise.all(more)), new Set([500]));
+        // the late answers and errors go nowhere, and make room for new reads
+        answer = () => [];
+        waiting.forEach((end) => end([]));
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(await get('/traces'), 200);
+        assert.equal(await get('/usual'), 200);
+        queries.length = 0;
+        assert.equal(await get('/usual'), 200);
+        assert.equal(queries.length, 0, 'the usual times of now are kept for a minute');
     } finally {
         answer = () => [];
         await site.close();

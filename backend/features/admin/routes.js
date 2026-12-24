@@ -5072,9 +5072,9 @@ router.get('/audit-logs', auth.requireAuth, auth.requireAdmin, (req, res) => { /
     
     const query = `
         SELECT * FROM audit_logs 
-        ORDER BY created_at DESC 
+        ORDER BY created_at DESC, id DESC 
         LIMIT ? OFFSET ?
-    `;
+    `; // <Jun Kai/> by id too: a delete can start and end in the same second
     
     db.all(query, [parseInt(limit), parseInt(offset)], (err, logs) => {
         if (err) {
