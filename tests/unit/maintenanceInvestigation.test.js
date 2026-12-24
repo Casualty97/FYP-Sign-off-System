@@ -53,6 +53,11 @@ test('not enough history names what is missing, and still shows what was measure
     assert.equal(r.findings.length, 0);
     assert.equal(r.quality, '');
     assert.match(r.measured[0], /after a pause of 27 hours\. That was stored just after the incident opened, so the counts do not include it$/);
+    // only the days that are read were looked at, so the count says so
+    assert.match(mi.report(base({ state: 'not-enough-history', days: 90, episodes: 6, incidents: 7, normal: 3105 }), ctx).lead,
+        /^Not enough history yet in the last 90 days to compare this incident with earlier ones: 6 of the 8 episodes of this kind it needs/);
+    assert.match(mi.report(base({ state: 'not-enough-history', days: 1, episodes: 0, incidents: 0, normal: 90 }), ctx).lead, /^Not enough history yet in the last day to compare/);
+    assert.match(mi.report(base({ state: 'not-enough-history', days: null, episodes: 0, incidents: 0, normal: 0 }), ctx).lead, /^Not enough history yet to compare/);
     const few = mi.report(base({ state: 'not-enough-history', episodes: 9, normal: 12 }), ctx);
     assert.match(few.lead, /12 of the 30 normal moments it needs\.$/);
     assert.doesNotMatch(few.lead, /episodes of this kind it needs|count as one episode/);

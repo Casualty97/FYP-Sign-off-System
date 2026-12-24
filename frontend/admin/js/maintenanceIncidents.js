@@ -1332,14 +1332,31 @@ function miFileSteps(inc, data) {
     return out;
 }
 
-// under the list of changes: how many rows are not shown, and which records no longer reach back to those 30 minutes
+// what the list of changes never holds. Change this line when one of these gets its own audit row
+const MI_NOT_LISTED = 'This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
+
+// which log lines of those 30 minutes could not be read, '' when all of them were
+function miFileLogsNote(file) {
+    const logs = file.logs, missing = 'so its warnings and errors may be missing here.';
+    if (!logs) return 'It is not known which server log lines could be read, so warnings and errors may be missing here.';
+    return [
+        ...logs.unread.map((name) => 'The log file of the ' + name + ' server could not be read, ' + missing),
+        ...logs.missing.map((name) => 'The ' + name + ' server has no log file (it is made at its first warning), ' + missing),
+        ...(logs.from && !(file.notKept || {}).logs ? ['The server log lines that could be read start ' + miAt(logs.from) + ', so warnings and errors before that may be missing here.'] : []),
+        ...(logs.until ? ['The server log lines were last read ' + miAt(logs.until) + ', so warnings and errors after that may be missing here.'] : [])
+    ].join(' ');
+}
+
+// under the list of changes: how many rows are not shown, which records do not reach back to those 30 minutes, and what
+// the list never holds
 function miFileChangesNote(file) {
     const cut = file.leftOut || {}, kept = file.notKept || {}, some = (n, one, more) => (n ? [n + ' ' + (n === 1 ? one : more)] : []);
     const left = [...some(cut.actions, 'admin action', 'admin actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
     return [
         left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, admin actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
         kept.actions ? 'The admin actions are kept for ' + kept.actions + ' days, so older ones may be missing here.' : '',
-        kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : ''
+        kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : '',
+        miFileLogsNote(file), MI_NOT_LISTED
     ].filter(Boolean).join(' ');
 }
 
@@ -1350,8 +1367,9 @@ function miFileChanges(extra, inc) {
     else if (!Array.isArray(extra.file.changes)) body = '<p class="mt-soft">What changed could not be read.</p>';
     else {
         const { changes, notKept = {} } = extra.file, note = miFileChangesNote(extra.file);
-        const none = notKept.actions ? 'No record of a change is left.' : notKept.logs ? 'No admin action was recorded.' : 'Nothing changed: no admin action and no error in the server logs.';
-        if (!changes.length) body = '<p class="mt-soft">' + miEsc(note ? none + ' ' + note : none) + '</p>';
+        const none = notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
+            : 'No changed setting and no logged error was found in these 30 minutes.';
+        if (!changes.length) body = '<p class="mt-soft">' + miEsc(none + ' ' + note) + '</p>';
         else body = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>' + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
     }
     const causes = miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
@@ -1393,7 +1411,10 @@ function miFileProgrammes(data, extra) {
     if (!saved) {
         // reading the list takes some seconds, and only these incidents keep one (keptFor in processes.js)
         const kept = ['spike', 'timeOfDay', 'drift'].includes(inc.detector) && ['cpu', 'memory'].includes(inc.subject) && !inc.test;
-        return kept && to !== null && Date.now() - to >= 60000 ? '<p class="mt-soft mt-gap">No list of the busiest programmes was saved when it opened ' + miEsc(miAt(new Date(to).toISOString())) + ', so which ones were busy then is not known.</p>' : '';
+        if (!kept || to === null || Date.now() - to < 60000) return '';
+        const time = miAt(new Date(to).toISOString());
+        return '<p class="mt-soft mt-gap">' + miEsc(opening ? 'No list of the busiest programmes was saved when it opened ' + time + ', so which ones were busy then is not known.'
+            : 'The opening ' + time + ' is not in the history that this page has read, so the list of the busiest programmes of that moment could not be read yet.') + '</p>';
     }
     const d = saved.detail, when = ' This list was saved ' + miEsc(miAt(saved.at)) + '.';
     const list = Array.isArray(d.programmes) ? d.programmes : [];

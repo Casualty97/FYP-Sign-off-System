@@ -223,6 +223,9 @@ function kindOf(action) {
     return Object.hasOwn(JOBS, action) ? JOBS[action] : null;
 }
 
+// the actions with a name of their own, so that the query asks for no row that never counts
+const JOB_ACTIONS = Object.keys(JOBS);
+
 // 2. Did an export or a clean up start near it? rows: the audit rows from asked.exportsFrom to asked.archiveTo, { at, action }.
 // Gives jobs: [{ at, action, kind, order }], never who did it, and count. order is null for a job whose row was written
 // when it was done, because its start is not recorded.
@@ -577,6 +580,6 @@ const CODES = {
 
 module.exports = {
     alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
-    mayAsk, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, RULES_VERSION, ROUND_MS, CHECKS, RECORDS, CODES
+    mayAsk, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, RULES_VERSION, ROUND_MS, CHECKS, RECORDS, CODES, JOB_ACTIONS
 };
 // <Jun Kai end>

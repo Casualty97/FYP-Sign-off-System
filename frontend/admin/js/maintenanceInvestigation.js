@@ -138,7 +138,7 @@ const maintenanceInvestigation = (() => {
             const few = inv.episodes < need.episodes;
             if (few) parts.push(inv.episodes + ' of the ' + need.episodes + ' episodes of this kind it needs');
             if (inv.normal < need.normal) parts.push(inv.normal + ' of the ' + need.normal + ' normal moments it needs');
-            out.lead = 'Not enough history yet to compare this incident with earlier ones: ' + (parts.join(' and ') || 'too few incidents of this kind') + (few ? ' (' + grouping(inv) + ')' : '') + '.';
+            out.lead = 'Not enough history yet' + (inv.days ? ' in the last ' + (inv.days === 1 ? 'day' : inv.days + ' days') : '') + ' to compare this incident with earlier ones: ' + (parts.join(' and ') || 'too few incidents of this kind') + (few ? ' (' + grouping(inv) + ')' : '') + '.';
             return out;
         }
         const factors = Array.isArray(inv.factors) ? inv.factors : [];

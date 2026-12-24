@@ -97,7 +97,8 @@ function outageAnomaly(record) {
     const endKnown = record.endKnown !== false;
     const failures = count(record.failures);
     const pathFailures = count(record.pathFailures);
-    const minutes = Math.max(1, Math.round((until - since) / 60000));
+    // between the two times as they are shown, which are cut to the minute
+    const minutes = Math.max(1, Math.floor(until / 60000) - Math.floor(since / 60000));
     const message = String(record.message || '').trim().slice(0, 140);
     const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown

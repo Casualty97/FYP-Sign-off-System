@@ -193,8 +193,9 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   check of the database starts the lookup, and only when the database answers: with it down, another MySQL can have taken
   the port. A failed check only makes the next good one look at once. A proven service stays until another one is proven,
   until the services were read and none has its name any more, or until the database answered while one other program
-  listened on that port (then it is not confirmed any more, until a lookup proves a service again). A proven service, or a PC with no MySQL service, is
-  looked up again after an hour, anything else after 4 minutes. An answer is dropped when a check failed or a newer lookup
+  listened on that port in two lookups in a row (then it is not confirmed any more, until a lookup proves a service again).
+  One lookup is not enough, because a restart of the service between its lists looks the same. A proven service, or a PC
+  with no MySQL service, is looked up again after an hour, a service that one lookup ruled out and anything else after 4 minutes. An answer is dropped when a check failed or a newer lookup
   started before it was ready. The steps show the display name, because that is what the Services window lists, with the
   service name behind it. Without proof the step is the same text as the hint on the System Health card: the services
   found are named as not confirmed, and staff check with IT before they start or restart one. MySQL that runs without a
@@ -596,18 +597,51 @@ Saving the AI settings can write two files: backend/data/ai-settings.json (the s
 
 How it works now (backend/features/aiSettings/store.js and saveRoute.js, frontend/admin/js/aiSettings.js):
 
-- When a save switches "All AI features" on, the advisor switch is written first and the AI settings file last. Every other save writes the AI settings file first. So after a failed write, and in the moment between the two writes, a feature only works if it worked before the save or the save switches it on.
+- When a save switches "All AI features" on, the advisor switch is written first and the AI settings file last. Every other save writes the AI settings file first. So in the moment between the two writes a feature only works if it worked before the save or the save switches it on. What happens after a failed write changed on 24 Dec 2026, see the next section.
 - A save that does not change the advisor switch does not write aiops-settings.json. The one exception is the first save on a PC that has no AI settings file yet, because that save makes the file first (see below).
-- When a write fails, the server answers with an error and the switches as they are saved now: "Could not save the AI settings." when none of the asked switches was saved, or "Only part of the change was saved." when one of the two files was written. Each asked switch that did change gets its Audit Logs row, the same as in a full save.
+- When a write fails, the server answers with an error and the switches as they are saved now. Each asked switch that did change gets its Audit Logs row, the same as in a full save.
 - After an error, or when no answer comes back, the page reads the settings from the server again and shows what is saved. It says "All AI features is on now. The first answer of the server failed, so the page checked again." when the switch is at the asked value, and "Not saved." with the reason when it is not. When the page cannot read the settings either, it says that it could not check whether the change was saved, and asks to open the page again before changing a switch. An answer to a read that was sent before a save was answered is not used, so it cannot put the old switches back.
 - A PC without an AI settings file gets one the first time the server reads it, with every feature off, and the advisor switch in aiops-settings.json goes off with it. Audit Logs gets no row for that, because no admin asked for it. When the file cannot be made, every feature counts as off, the server logs it once and tries again at most once a minute, and no switch is saved until the file can be made. A request with an unknown switch is refused before this set up starts.
-- An AI settings file that is there but cannot be opened counts as every feature off too, and a save is refused, so nothing is written over switches that nobody can see. A file that can be opened but holds something else than settings is replaced by the next save, as before.
+- An AI settings file that is there but cannot be opened counts as every feature off too, and a save is refused, so nothing is written over switches that nobody can see. (Switching "All AI features" off is never refused, see the next section.) A file that can be opened but holds something else than settings is replaced by the next save, as before.
 
 tests/unit/aiSettings.test.js takes three switches, one of each kind: the switch for all AI, a feature kept in the AI settings file, and the advisor. It runs every request that sets one, two or three of them on or off, from each of their 8 starting states, with each of the two writes failing in turn (416 saves). Each run checks that no feature works afterwards unless it worked before or the save switched it on, and that a failed save reports exactly the switches that changed. Other tests run the save route with a store on temporary files (a full save, a half save, nothing saved, a refused request, an error after the save), and cover the write order, a new PC whose files cannot be made or read, the warning and the wait between two tries, a file that cannot be opened, and the page's words after each kind of answer (run in a small fake page).
 
-The save route was also run for real on a test copy with the test database, with the copy's incident settings file made read only so that its write failed. A request that switches all AI on and the advisor off answered "Could not save the AI settings." and left every switch as it was. A request that switches all AI off and the advisor on answered "Only part of the change was saved.", named the switch for all AI, and wrote its Audit Logs row. The same run on the code before this change left the advisor working after the first request, and wrote no Audit Logs row for the switch that changed in either request. The page was checked in a real browser on the same test copy: a lost answer, a save that never reached the server, and a save and a read that both failed.
+The save route was also run for real on 23 Dec on a test copy with the test database, with the copy's incident settings file made read only so that its write failed. The answers below are the words of that day. A request that switches all AI on and the advisor off answered "Could not save the AI settings." and left every switch as it was. A request that switches all AI off and the advisor on answered "Only part of the change was saved.", named the switch for all AI, and wrote its Audit Logs row. The same run on the code before this change left the advisor working after the first request, and wrote no Audit Logs row for the switch that changed in either request. The page was checked in a real browser on the same test copy: a lost answer, a save that never reached the server, and a save and a read that both failed.
 
 Limits and known gaps:
 
 - On a new PC the kiosk server (through the pledge check) and the admin server can both make the missing AI settings file in the same first seconds. The kiosk server's copy, with everything off, can then replace an admin's first save. The result is off, never on, and the code before this change had the same race.
 - The route and the page were checked only on a test copy with the test database, never on the real kiosk. The failed write was made with a read only file. A full disk or another kind of write failure was not made.
+
+## "All AI off" works when its file cannot be saved, and a failed save changes nothing, 24 Dec 2026
+
+Before this change the switch "All AI features" only worked when backend/data/ai-settings.json could be written. With a read only file, a file that another program held open or a full disk, the server answered "Could not save the AI settings.", every AI feature kept working, and Audit Logs had no row for the try. And a request that switched on several features kept in the two files, whose second write failed, left the first one on.
+
+Switching "All AI features" off (backend/features/aiSettings/store.js and saveRoute.js) now always works in the admin server. The server tries three places, and stops at the first that works:
+
+| Where "off" is kept | Other server and after a restart | Answer of the server | Audit Logs |
+|---|---|---|---|
+| The settings file, backend/data/ai-settings.json | Off | 200, as before | AI_SETTING_OFF |
+| A small file next to it, backend/data/ai-settings-off.json | Off. Both servers look for this file each time they ask for a switch | 200, with `held`, which says that the settings file could not be saved | AI_SETTING_OFF |
+| The memory of the admin server | Not off. The kiosk server (port 3003) and a restarted server follow the settings file | 500, "Every AI feature is off in this server now, but that could not be saved.", with `held` | AI_ALL_OFF_NOT_SAVED |
+
+- While AI is held off in one of the last two ways, a yellow note at the top of the AI Settings page says so, and says what a restart does. The switch shows off, and the page never says "Saved".
+- Held in memory only, the server tries to write the small file again when a switch is asked for, at most once a minute. Opening the AI Settings page asks for the switches, so opening it again after a minute shows whether it worked.
+- The next save on the page that works puts the switches into the settings file and removes the small file. Until then the small file wins, also over a settings file that somebody changed by hand. A small file that cannot be read, or that holds something else than a list of known switches, holds every AI feature off.
+- When the small file cannot be opened or removed, AI is not switched on: the save fails, nothing is changed, and the answer names that file. While it cannot be opened, every AI feature counts as off, and no other save is taken either, except all AI off.
+- Every press on "All AI features" that asks for off writes one Audit Logs row, also when AI was off already.
+
+A save of several switches is all or nothing. When a write fails, the server puts back what it had written, answers "Could not save the AI settings, so nothing was changed.", and writes no Audit Logs row. A request that switches all AI off and also changes other switches is handled as two saves: all off first, which always works, and then the others, all or nothing. When only the others fail, the answer is "Only part of the change was saved."
+
+The file can also fail to go back. A feature that the failed save had switched on is then held off in the same way as above (small file, or memory). A switch that it had switched off stays off. The answer names it, and it gets its Audit Logs row.
+
+tests/unit/aiSettings.test.js runs 6,240 saves with faults: every request for three switches from each of their 8 starting states, with nothing held, with all AI held off and with one feature held off, each time with one of the first five writes failing and with every write failing from one of them on. No run lets a feature work that was off and not asked for, no failed save leaves a feature on, and "All AI features" off always works. Other tests cover each of the three places, the retry once a minute, a locked file, a damaged small file, a small file that cannot be removed, the route's answers and Audit Logs rows, and the words of the page (in a small fake page). tests/unit/aiModes.test.js switches AI off while the incident advisor waits for a model, in each of the three ways: the answer is dropped and no new question is sent.
+
+Limits and known gaps:
+
+- Audit Logs entries wait in backend/data too while the database is down. When no file can be written there, the entry of the press goes straight to the database, and it is lost when the database is down in the same moment.
+- The third place covers one server only. The kiosk server runs the pledge check when a sign off is sent to it, and it cannot be told when no file can be written.
+- An older version of the kiosk does not know the small file. When an update is put back to a version from before this change while the small file holds AI off, the settings file decides again.
+- When the server is stopped between the two writes of a save, for example by a power cut, only the first one is saved, and Audit Logs has no row for it. No feature works then that was not asked for.
+- An online request or a model that was asked just before the press is not called back. The incident advisor and Feedback Reports drop an answer that comes after it. The pledge check, Translate to English and the separate Xenova sentiment page finish the request they were working on.
+- The unit tests make the faults with stand ins. A real read only file, a real file held open by another program and a real folder that refuses every write were tried with the store and the save route, without a server. A full disk was not tried. The page was opened in a browser with a stand in for the server's answers.

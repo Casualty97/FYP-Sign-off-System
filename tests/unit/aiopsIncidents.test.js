@@ -763,6 +763,12 @@ test('two times that are not on the same day in Singapore each get their date, a
         const since = START + 40 * 24 * HOUR + minutes * 24 * HOUR;
         assert.equal((await outage(since, since + minutes * MINUTE)).title, `Database down for ${text}`);
     }
+    // the times are cut to the minute, so the length is the one between the two times that are shown
+    for (const [from, seconds, text, shown] of [[0, 3576, '59 minutes', '10:00 to 10:59'], [0, 7236, '120 minutes', '10:00 to 12:00'], [50, 7230, '2 hours 1 minute', '10:00 to 12:01'], [50, 70, '2 minutes', '10:00 to 10:02'], [10, 30, '1 minute', '10:00 to 10:00']]) {
+        const since = START + 300 * DAY + seconds * DAY + from * 1000, row = await outage(since, since + seconds * 1000);
+        assert.deepEqual([row.title, row.evidence.minutes === Math.max(1, Math.floor((from + seconds) / 60))], [`Database down for ${text}`, true]);
+        assert.ok(row.explanation.includes(` from ${shown} Singapore time `), row.explanation);
+    }
     const back = await s.store.get(await s.engine.recordPutBack({ since: night, until: night + 12 * MINUTE, from: '7', to: '8', check: 'regression', summary: 'x', tried: true }));
     assert.match(back.explanation, /started at 23:54 on 18 Nov 2026 Singapore time\. .* so the installer put build 7 back at 00:06 on 19 Nov 2026\./);
 });

@@ -16,10 +16,11 @@ const MAX_ACTIONS = 500;
 const KEPT_DAYS = { logs: 7, actions: 365 };
 // a reading this long before the incident still counts as "at" it (the sampler takes one every few minutes)
 const READING_MS = 15 * 60 * 1000;
-// sign ins, views, downloads, refused tries and asking for a password code change nothing on the kiosk. Some need no
-// account, so the database leaves them out before it counts: a flood of them must not push a real change out of the list.
+// sign ins, views, downloads, unlocking or decrypting an archive to read it, refused tries and asking for a password
+// code change nothing on the kiosk. Some need no account, so the database leaves them out before it counts: a flood of
+// them must not push a real change out of the list.
 // NOISE: how the actions to leave out begin. Adding one here is enough, the query and listOf() both use this pattern
-const NOISE = ['LOGIN', 'LOGOUT', 'VIEW_', 'DOWNLOAD_', 'DATA_EXPORT_', 'PASSWORD_VERIFY', 'PASSWORD_RESET_REQUESTED', 'PASSWORD_RESET_LIMITED', 'PASSWORD_RESET_CODE_WRONG'];
+const NOISE = ['LOGIN', 'LOGOUT', 'VIEW_', 'DOWNLOAD_', 'DATA_EXPORT_', 'PASSWORD_VERIFY', 'PASSWORD_RESET_REQUESTED', 'PASSWORD_RESET_LIMITED', 'PASSWORD_RESET_CODE_WRONG', 'VISITOR_ARCHIVE_UNLOCK', 'VISITOR_ARCHIVE_DOWNLOAD', 'VISITOR_ARCHIVE_DECRYPT'];
 const NOISE_PATTERN = `^(${NOISE.join('|')})|_(DENIED|FAILED)$`;
 const isNoise = (action) => new RegExp(NOISE_PATTERN).test(action);
 
@@ -95,6 +96,16 @@ function readingOf(row) {
 
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 
+// what the log lines can miss of the time between fromMs and toMs: the servers whose file is missing or could not be read,
+// the time of the first line when older ones were left out (from), and of the last read when it was before toMs (until).
+// See reach() in aiops/logReader.js. null when that is not known
+function logsOf(reach, fromMs, toMs) {
+    if (!reach) return null;
+    const servers = (files) => files.map((file) => (/kiosk[^/\\]*$/.test(file) ? 'kiosk' : 'admin'));
+    const iso = (ms, counts) => (ms !== null && counts ? new Date(ms).toISOString() : null);
+    return { from: iso(reach.from, reach.from > fromMs), until: iso(reach.to, reach.to < toMs), missing: servers(reach.missing), unread: servers(reach.unread) };
+}
+
 // openedAt: when the incident opened; logEvents: the engine's saved warnings and errors. changes is null and readingFailed
 // true when that table cannot be read, so the page says so instead of "nothing changed" or "no reading was kept".
 // notKept: which of the two sources no longer reaches back to those 30 minutes, with the days it is kept
@@ -111,6 +122,7 @@ async function fileFor(openedAt, logEvents, now = Date.now()) {
         from: new Date(fromMs).toISOString(),
         to: new Date(toMs).toISOString(),
         ...(audit === null ? { changes: null, leftOut: null } : listOf(audit, logEvents, fromMs, toMs)),
+        logs: logsOf(logEvents && logEvents.reach, fromMs, toMs),
         atLeast: audit !== null && audit.length > MAX_ACTIONS,
         notKept: Object.fromEntries(Object.entries(KEPT_DAYS).filter(([, days]) => fromMs < now - days * DAY_MS)),
         reading: samples === null ? null : readingOf(samples[0]),

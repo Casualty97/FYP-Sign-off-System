@@ -35,6 +35,7 @@ const HELD_MS = BLOCKED_MS - 100;
 // see aiops/serverReadings.js), 50 ms with rounding: a longest delay this close under BLOCKED_MS cannot rule a block out
 const READ_SHORT_MS = 50;
 const ROUND_MS = 20 * 1000;   // a health round is saved when its slowest check is done (the mail login may take 15 s), so the database check ran up to this long before
+const CHECK_LIMIT_MS = 5000;  // the database check gives up after this long (checkDatabase in health/checks.js)
 const CORE_FULL = 90;         // CPU time over a reading, all the process's threads together, as a % of one core's worth
 const HEAP_NEAR = 0.9;        // 90% of the memory limit Node gave the server: close to running out
 const SHARE_FOR = 0.25;       // the two servers together held a quarter or more of the PC's memory or CPU
@@ -388,30 +389,53 @@ function cpuSecondsOf(lines, l) {
     return { used: (used + 0.5) / 1000, gap: span / 1000 };
 }
 
-// The admin server runs and times the database check, so a block during that check makes MySQL look slow. That only holds
-// for an incident about a slow answer, and for a block at the time of one of its slow checks. { word, since, slow }: the
-// time of the first check that opened the incident and of all the slow ones (ms), or null when the evidence is not of this opening
+// The admin server runs and times the database check, so a block during that check makes MySQL look slow, and one of 5 s or
+// more can make the check fail. That only holds for a block at the time of one of the incident's checks. { word, since,
+// slow, opened }: the time of the first check that opened the incident, of all the slow ones (only used for a slow
+// incident: a failed check after the first has no saved time) and of the opening (ms). ownReads: an outage that the anomaly
+// detection wrote afterwards (outageAnomaly in aiops/incidents.js) failed its own reads, not this check. null when the
+// evidence is not of this opening
 function dbChecksOf(incident, startMs) {
     if (String(incident.detector) !== 'services' || String(incident.subject) !== 'database') return null;
     const evidence = incident.evidence || {}, slow = String(incident.kind) === 'slow';
     const since = timeOf(evidence.since);
     if (!(since <= startMs)) return null;
-    const later = (slow && Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null);
-    return { word: slow ? 'slow' : 'failed', since, slow: slow ? [since, ...later] : [] };
+    const later = (Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null);
+    return { word: slow ? 'slow' : 'failed', since, slow: [since, ...later], opened: startMs, ownReads: evidence.endKnown !== undefined };
 }
+const fromOf = (l) => Date.parse(l.at) - (spanOf(l) || EVERY_MS + SLACK_MS);
 const isEarly = (l, checks, shift) => Date.parse(l.at) + shift < checks.since - ROUND_MS;
-function dbCheckLine(l, checks, shift) {
-    const at = Date.parse(l.at), from = at - (spanOf(l) || EVERY_MS + SLACK_MS);
+// heldMs: how long the admin server was held up in reading l
+function dbCheckLine(l, checks, shift, heldMs) {
+    const at = Date.parse(l.at), from = fromOf(l);
     if (isEarly(l, checks, shift)) return `That was before the first ${checks.word} database check of this incident (${clock(checks.since)}), so the block does not explain it.`;
-    const saved = checks.slow.find((t) => t > from - shift && t - ROUND_MS <= at + shift);
+    const fits = (t) => t > from - shift && t - ROUND_MS <= at + shift;
+    if (checks.word === 'failed') {
+        if (checks.ownReads || heldMs < CHECK_LIMIT_MS - READ_SHORT_MS || !(from - shift < checks.opened)) return null;
+        if (!fits(checks.since)) return `Only the first failed check of this incident (${clock(checks.since)}) has a saved time, so it is not known whether a later one ran during this block.`;
+        return `The failed database check saved at ${clock(checks.since)} ran at about that time. The admin server runs that check itself and gives up on it after ${CHECK_LIMIT_MS / 1000} seconds, ` +
+            'so if it was blocked then, the check may have failed even though the database was fine.';
+    }
+    const saved = checks.slow.find(fits);
     return saved === undefined ? null : `The slow database check saved at ${clock(saved)} ran at about that time. The admin server runs and times that check itself, ` +
         'so if it was blocked then, the check was slow even when MySQL was fine.';
 }
+// whether the admin server's readings show its delays all the time from the first of these checks to the opening
+function checksCovered(lines, cover, checks, shift) {
+    const lo = checks.since - ROUND_MS - shift, hi = checks.opened;
+    return Boolean(cover) && !cover.missing.some(([a, b]) => a < hi && b > lo) &&
+        lines.every((l) => has(l, 'loopMaxMs') || !(Date.parse(l.at) > lo && fromOf(l) < hi));
+}
 
-// dbChecks: the checks of an incident about the database, else null. early: every block seen was over before the first of
-// them, so staffGuidance.js does not send anyone after it
-function blockedCause(readings, dbChecks, win) {
+// dbChecks: the checks of an incident about the database, else null; cover: what the admin server's readings miss. early:
+// every block seen was over before the first of those checks and the readings leave no room for another one at the checks,
+// so staffGuidance.js does not send anyone after it
+function blockedCause(readings, dbChecks, win, cover) {
     const cause = { key: 'blocked', title: 'A server was blocked and could not answer', for: [], against: [], unknown: [] };
+    const shift = win.shift || 0;
+    // a reading from before the first of those checks cannot explain the incident
+    const tooEarly = (server, l) => server === 'admin' && dbChecks !== null && isEarly(l, dbChecks, shift);
+    const about = (server, l, ms) => (server === 'admin' && dbChecks ? dbCheckLine(l, dbChecks, shift, ms) : null);
     let others = 0;
     const values = valuesOf(readings, 'loopMaxMs');
     for (const [server, l, v] of values) {
@@ -434,29 +458,32 @@ function blockedCause(readings, dbChecks, win) {
                 `For at least ${(idleT / 10).toFixed(1)} s${idleT * 200 > v ? ', more than half of it,' : ''} it was waiting, not running: ` +
                 'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
         }
-        const checked = server === 'admin' && dbChecks;
-        const about = checked ? dbCheckLine(l, dbChecks, win.shift || 0) : null;
-        if (about) cause.for.push(about);
-        if (!checked || !isEarly(l, dbChecks, win.shift || 0)) others += 1;
+        const line = about(server, l, v);
+        if (line) cause.for.push(line);
+        if (!tooEarly(server, l)) others += 1;
     }
-    if (cause.for.length && !others) cause.early = true;
-    const top = highest(values);
-    if (!cause.for.length && top && top[2] < BLOCKED_MS) {
+    const allEarly = cause.for.length > 0 && !others;
+    // with only early blocks, what may hide one at the checks is still told, from the readings that can be of that time
+    const top = highest(allEarly ? values.filter(([server, l]) => !tooEarly(server, l)) : values);
+    if ((!cause.for.length || allEarly) && top && top[2] < BLOCKED_MS) {
         if (top[2] >= BLOCKED_MS - READ_SHORT_MS) {
             cause.unknown.push(`The longest delay was ${seconds(top[2])} (${NAMES[top[0]]}). The delay figure can read a block up to ${READ_SHORT_MS} ms short, ` +
                 `so a block of ${seconds(BLOCKED_MS)} is not ruled out.`);
-        } else cause.against.push(`The longest delay was ${seconds(top[2])} (${NAMES[top[0]]}). A blocked server shows ${seconds(BLOCKED_MS)} or more.`);
+        } else if (!allEarly) cause.against.push(`The longest delay was ${seconds(top[2])} (${NAMES[top[0]]}). A blocked server shows ${seconds(BLOCKED_MS)} or more.`);
     }
     // a reading taken late: the delay figure misses a block that starts just before a reading, so it cannot rule one out
-    if (!cause.for.length) {
+    if (!cause.for.length || allEarly) {
         for (const server of SERVERS) for (const l of readings[server] || []) {
             const late = spanOf(l) - EVERY_MS;
-            if (spanOf(l) !== null && late >= HELD_MS) {
+            if (spanOf(l) !== null && late >= HELD_MS && !(allEarly && tooEarly(server, l))) {
                 cause.unknown.push(`The ${NAMES[server]}'s reading up to ${clock(Date.parse(l.at))} came ${seconds(late)} later than its usual ${EVERY_MS / 1000} s, ` +
                     'so something held the server up for about that long around then. A block that starts just before a reading can be missed by the delay figure, so a block is not ruled out.');
+                const line = tooEarly(server, l) ? null : about(server, l, late);
+                if (line) cause.unknown.push(line);
             }
         }
     }
+    if (allEarly && !cause.unknown.length && checksCovered(readings.admin, cover, dbChecks, shift)) cause.early = true;
     return cause;
 }
 
@@ -591,9 +618,27 @@ function seenShare(readings, memory, win, drift = null) {
     return { seen, near };
 }
 
+// How one server's memory went over the window. rose: from the first reading to the last. flat: no reading after the first
+// third was above the ones in it, and the last third as a whole was not higher either, so a climb with ups and downs in it
+// is not called flat, and neither are readings of which one has no figure. The figures are whole MB, so 1 MB is no rise.
+// null without a reading
+function memoryTrend(readings, server, win) {
+    const lines = (readings[server] || []).filter((l) => inside(l, win, true));
+    const own = valuesOf({ [server]: lines }, 'rssMb');
+    if (!own.length) return null;
+    const list = own.map(([, , v]) => v), third = Math.ceil(list.length / 3);
+    const middle = (part) => part.slice().sort((a, b) => a - b)[part.length >> 1];
+    const [first, last, start] = [own[0], own[own.length - 1], list.slice(0, third)];
+    const rose = last[2] - first[2] > 1;
+    return {
+        server, first, last, rose, n: list.length, low: Math.min(...list), high: Math.max(...list),
+        flat: !rose && own.length === lines.length && Math.max(...list) - Math.max(...start) <= 1 && middle(list.slice(-third)) - middle(start) <= 1
+    };
+}
+
 // the two servers' share of the PC's memory or CPU. Each server's highest reading added up is only the most the two can
 // have used together, because those readings may come from different moments: it can rule a share out, never show one.
-function shareCause(readings, kind, covers, win) {
+function shareCause(readings, kind, covers, win, detector) {
     const memory = kind === 'memory';
     const cause = memory
         ? { key: 'memoryShare', title: "The kiosk servers held a quarter or more of the PC's memory", for: [], against: [], unknown: [] }
@@ -612,11 +657,19 @@ function shareCause(readings, kind, covers, win) {
     const { seen, near } = seenShare(readings, memory, win, drift);
     if (seen && seen.share >= SHARE_FOR) {
         cause.for.push(seen.line);
-        // a large share that was there all the time is not what changed. Under one whole % of the PC no alarm would see it
-        const own = memory ? valuesOf({ [seen.server]: readings[seen.server] }, 'rssMb').filter(([, l]) => inside(l, win, true)).map(([, , v]) => v) : [];
-        const [low, high] = [Math.min(...own), Math.max(...own)];
-        if (own.length > 1 && (high - low) / least < 0.01) {
-            cause.for.push(`Its ${own.length} readings in these minutes were ${low === high ? 'all ' : `${low} to `}${high} MB, so they do not show it rising.`);
+        if (!memory) return cause;
+        // a large share that was there all the time is not what changed, so say which server went up, or that neither did.
+        // Neither is only said when no reading is missing, and never for a slow climb: 12 minutes cannot show one
+        const trends = SERVERS.map((s) => memoryTrend(readings, s, win));
+        for (const t of trends.filter((x) => x && x.rose)) {
+            // the step only sends staff after a rise of a whole % of the PC: a few MB more is no reason to look at a server
+            if ((t.last[2] - t.first[2]) / least >= 0.01) cause.trend = 'rose';
+            cause.for.push(`The ${NAMES[t.server]}'s memory went up in these minutes, from ${t.first[2]} MB at ${clock(Date.parse(t.first[1].at))} to ${t.last[2]} MB at ${clock(Date.parse(t.last[1].at))}.`);
+        }
+        const own = trends.find((t) => t && t.server === seen.server);
+        if (detector !== 'drift' && complete(covers) && trends.every((t) => t && t.flat && (t.high - t.low) / least < 0.01)) {
+            cause.trend = 'flat';
+            cause.for.push(`Its ${own.n} readings in these minutes were ${own.low === own.high ? 'all ' : `${own.low} to `}${own.high} MB, so they do not show it rising.`);
         }
         return cause;
     }
@@ -760,10 +813,10 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null, read =
     // memory is read at the moment of each reading, so one saved after the window says nothing about it
     const points = Object.fromEntries(SERVERS.map((s) => [s, kept[s].filter((l) => Date.parse(l.at) <= toMs + win.shift)]));
     let causes;
-    if (group === 'memory') causes = [shareCause(points, 'memory', covers, win), heapCause(points, win)];
+    if (group === 'memory') causes = [shareCause(points, 'memory', covers, win, String(incident.detector)), heapCause(points, win)];
     else if (group === 'cpu') causes = [shareCause(kept, 'cpu', covers, win), busyCause(kept, win)];
     else {
-        causes = [poolCause(kept, win), blockedCause(kept, dbChecksOf(incident, start.at), win), busyCause(kept, win), restartCause(covers, kept, win, fixStartsOf(events))];
+        causes = [poolCause(kept, win), blockedCause(kept, dbChecksOf(incident, start.at), win, covers.admin), busyCause(kept, win), restartCause(covers, kept, win, fixStartsOf(events))];
     }
     // readings on time can still lack the numbers a cause reads: that cause cannot be "not seen", and nothing is complete
     const whole = complete(covers);
