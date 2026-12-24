@@ -35,10 +35,11 @@ stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false })
 // answers when a login is checked: an error is a login that did not work, and the accounts that were asked are kept
 let mailServer = async () => true;
 const loginsAsked = [];
+let closed = 0;
 require('nodemailer').createTransport = (options) => ({
     verify: () => { loginsAsked.push(options); return mailServer(options); },
     sendMail: async () => { throw new Error('no email leaves a test'); },
-    close() {}
+    close() { closed++; }
 });
 // the real paths, with the settings files and the uploads in the temp folder
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
@@ -535,12 +536,13 @@ test('a login the mail server does not accept is not saved, and the page says wh
         [failure('EPROTOCOL'), ANSWERED], [failure('made-up-typo'), ANSWERED], [failure(undefined), ANSWERED]
     ]) {
         mailServer = answer;
-        loginsAsked.length = 0;
+        loginsAsked.length = closed = 0;
         const { status, body } = await put(gmail('made-up-typo'));
         assert.deepEqual([status, body.success], [400, false]);
         assert.match(body.error, words);
         assert.doesNotMatch(body.error, /made-up|535/);
         assert.deepEqual(loginsAsked.map((options) => options.auth), [{ user: 'made-up-login', pass: 'made-up-typo' }], 'the new login was tried');
+        assert.equal(closed, 1, 'and its connection is closed');
         assert.ok(fs.readFileSync(at(MAIL.name)).equals(ours), 'the old account is still in the file');
     }
     assert.equal(asked.filter((q) => /INSERT INTO audit_logs/.test(q.sql)).length, 0);
