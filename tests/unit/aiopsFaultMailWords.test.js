@@ -252,8 +252,8 @@ for (const [name, options, play, subject, story] of ENDINGS) {
 }
 
 // The same histories on the Maintenance page, which the email links to: how it calls the ending, and its sentence. It
-// says "Closed after a fix" only when the checks after that fix passed, and else that nobody knows what ended the fault.
-// After a fix that worked and a kiosk server that fell over again it says less than the email: only the times tell it.
+// says "Closed after a fix" only when the email leaves out "The app cannot say that the fix ended the fault" (one rule
+// for both, quietEnd in fixRuns.js), and else that nobody knows what ended the fault.
 const RAN = 'The kiosk ran the fix by itself at 9:10 am';
 const APPROVED = 'jane approved the fix at 9:10 am';
 const GOOD = ', and the checks right after it found the kiosk server working. ';
@@ -274,7 +274,7 @@ const PAGE = {
     'a start that failed': ['Closed after 14 min', `${RAN}, but the start is recorded as failed. ${OFF}${CAUSE}`],
     'a start that never answered, because the admin server stopped in the middle of it': ['Closed after 14 min', `${RAN}, but no clear result is recorded, so it is not known whether it helped. ${OFF}${CAUSE}`],
     'a start that found the kiosk server running already': ['Closed after 14 min', `${APPROVED}, but the kiosk server was already running, so nothing was started. ${OFF}${CAUSE}`],
-    'a fix that worked, but the kiosk server fell over again and somebody started it on the PC': ['Closed after a fix, open for 64 min', APPROVED + GOOD + off('10:04 am', '10:14 am')],
+    'a fix that worked, but the kiosk server fell over again and somebody started it on the PC': ['Closed after 64 min', APPROVED + GOOD + off('10:04 am', '10:14 am') + CAUSE],
     'no fix, the kiosk server': ['Closed by itself after 14 min', OFF + NO_FIX],
     'no fix, a visitor path step': ['Closed by itself after 14 min', OFF + NO_FIX],
     'a dry run is not a fix that ran': ['Closed by itself after 14 min', OFF + NO_FIX],
@@ -294,6 +294,7 @@ for (const [name, options, play] of ENDINGS) {
         const k = kiosk(options);
         await play(k);
         const { id } = await k.row();
+        routes.engine.conf = options.conf || {}; // the page gets the settings of this kiosk, like its emails
         const row = (await routes.list(k.store)).find((i) => i.id === id), card = await routes.card(k.store, id);
         const page = incidentPage(k.w.t);
         const said = page.show(row, card);

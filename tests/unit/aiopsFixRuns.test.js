@@ -67,11 +67,26 @@ test('why an incident closed is only told when it is recorded for this closing',
         ['person', jane, null, 'nobody ever marked it, so it was closed by hand'],
         ['false-alarm', { ...jane, verdict: 'false-alarm', verdict_at: at(20) }, null, 'marked in the moment it closed'],
         [null, { ...jane, verdict: 'false-alarm', verdict_at: at(25) }, null, 'marked later: the first mark or a closing by hand, both can be'],
-        [null, { ...jane, resolved_by: null }, null, 'a row that does not say who']
+        [null, { ...jane, resolved_by: null }, null, 'a row that does not say who'],
+        ['person', { ...jane, verdict: 'false-alarm', verdict_at: at(25) }, end({ by: 'jane' }), 'the event says jane closed it by hand, also after another admin marked it as a false alarm later']
     ]) assert.equal(closingOf({ ...row, ...more }, { resolved }).reason, wanted, why);
-    assert.deepEqual(closingOf(row, { resolved: end({ auto: true }) }), { reason: 'quiet', from: at(0) });
-    assert.deepEqual(closingOf(row, { resolved: end({ auto: true }), reopened: reopened(6, 12) }), { reason: 'quiet', from: at(12) }, 'the opening that ended, not the first one');
+    assert.deepEqual(closingOf(row, { resolved: end({ auto: true }) }), { reason: 'quiet', from: at(0), byFix: false });
+    assert.deepEqual(closingOf(row, { resolved: end({ auto: true }), reopened: reopened(6, 12) }), { reason: 'quiet', from: at(12), byFix: false }, 'the opening that ended, not the first one');
     for (const status of ['open', 'acknowledged']) assert.equal(closingOf({ ...row, status }, { resolved: end({ auto: true }) }), null);
+    // the newest fix is told as what ended the fault only when it really ran since the incident last opened, its check
+    // passed, the times fit and the incident closed because its alarm was off
+    const good = { fix: fix(2, 8, 'a'), done: done(3, 8, 'a'), verified: check(4, 9, 'a'), resolved: end({ auto: true }) };
+    for (const [wanted, more, events, why] of [
+        [true, {}, {}, 'it passed 2 minutes before the alarm was last on'],
+        [false, {}, { reopened: reopened(6, 12) }, 'it ran before the incident came back'],
+        [false, {}, { verified: check(4, 9, 'a', false) }, 'its checks failed'],
+        [false, {}, { done: done(3, 8, 'a', { message: 'Server is already running' }) }, 'nothing was started'],
+        [false, {}, { fix: fix(2, 8, 'a', { dryRun: true }) }, 'a dry run'],
+        [false, {}, { fix: fix(2, 8, 'a', { test: true }) }, 'a test'],
+        [false, { last_seen_at: at(14) }, {}, 'the alarm was still on a health check later'],
+        [false, jane, { resolved: end({ by: 'jane' }) }, 'an admin closed it'],
+        [false, {}, { resolved: end({ auto: true, reason: 'detector-off' }) }, 'its check was switched off']
+    ]) assert.equal(closingOf({ ...row, last_seen_at: at(10), ...more }, { ...good, ...events }).byFix, wanted, why);
 });
 
 test('proof is passed only when the check after the run passed, and the last fault email tells the run the same way', () => {

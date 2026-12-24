@@ -7,6 +7,7 @@ const fixes = require('./fixes');
 
 const detailOf = (event) => (event && event.detail) || {};
 const ms = (value) => (value ? new Date(value).getTime() : NaN);
+const secondsOr = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback) * 1000;
 
 // the events in the order they were written: the ids only go up, so a changed PC clock cannot move them
 const inOrder = (events) => events.slice().sort((a, b) => a.id - b.id);
@@ -49,6 +50,28 @@ function allRuns(mine) {
 // the real runs: a test or a dry run started nothing
 const fixRuns = (mine) => allRuns(mine).filter((run) => !run.test && !run.dryRun);
 
+// the run of the newest 'fix' event, with the answer and the check that belong to it
+const newestRun = (fix, done, verified) => allRuns(inOrder([fix, done, verified].filter(Boolean)))[0] || null;
+
+// An incident that closed because its alarm stayed quiet. The app sees that the alarm stopped, but never why it stopped: a
+// start from Operating Hours or by hand on the PC is not on the incident. So a fix is only told as what ended the fault
+// (byFix) when the check after it passed, it started something, the alarm stopped within one health check of it, and the
+// incident closed as soon as it could: quietMs after the alarm was last on (clearAfterMinutes, two checks and a minute).
+// late: it closed later than that, so nothing looked at the alarm in between, for example in closed hours.
+// run: the newest real run since the incident last opened (allRuns), or null. gone: from the last alarm to the closing.
+// The last fault email and the Maintenance page both ask here, so one never says more than the other.
+function quietEnd(row, closedAt, run, conf = {}) {
+    const everyMs = secondsOr(conf.intervalSeconds, 60);
+    const healthMs = secondsOr(conf.healthEverySeconds, 300);
+    const quietMs = secondsOr(conf.clearAfterMinutes * 60, 600) + 2 * everyMs + 60000;
+    const seenAt = ms(row.last_seen_at);
+    const gone = ms(closedAt) - seenAt;
+    const after = ms(closedAt) - ms(run && run.at);
+    const seenAfter = seenAt - ms(run && run.at);
+    const byFix = !!run && run.check === 'passed' && !run.nothing && gone >= 0 && after <= healthMs + quietMs && seenAfter >= -2 * everyMs && seenAfter < healthMs;
+    return { gone, late: gone > quietMs, byFix };
+}
+
 // The newest fix of an incident for the page, from its newest 'fix', 'fix-done', 'fix-verified' and 'reopened' events, or
 // null when none was started.
 // began    when it began, the time the fault emails name
@@ -63,7 +86,7 @@ const fixRuns = (mine) => allRuns(mine).filter((run) => !run.test && !run.dryRun
 function fixRun({ fix = null, done = null, verified = null, reopened = null } = {}) {
     const began = fix || done;
     if (!began) return null;
-    const run = allRuns(inOrder([fix, done, verified].filter(Boolean)))[0];
+    const run = newestRun(fix, done, verified);
     // the newest answer can still be the one of an older run
     const answer = run ? run.done : done;
     const { label, by, automatic, test, dryRun } = run || { label: null, by: null, automatic: false, test: !!detailOf(done).test, dryRun: !!detailOf(done).dryRun };
@@ -86,15 +109,19 @@ const closedAsFalseAlarm = (row, closing) => detailOf(closing).reason === 'false
 //          marked it as fixed), 'false-alarm', the reason on the event ('detector-off', 'database-back' and so on), or null
 //          when it is not recorded for this closing. The event of an earlier closing has another time than the row.
 // from     when the opening that ended there began
-function closingOf(row, { resolved = null, reopened = null } = {}) {
+// byFix    its newest fix ran since it last opened and is told as what ended the fault (quietEnd). conf: the incident settings
+function closingOf(row, { fix = null, done = null, verified = null, resolved = null, reopened = null } = {}, conf = {}) {
     if (!row || row.status !== 'resolved') return null;
     const closing = resolved && ms(resolved.at) === ms(row.resolved_at) ? resolved : null;
     const { auto, by, reason } = detailOf(closing);
     const person = !!row.resolved_by && row.resolved_by !== 'auto';
     // without the event only an incident that was never marked was closed by hand for sure
     const plain = person ? (by || !row.verdict ? 'person' : null) : !auto ? null : fixes.isTest(row) ? 'test' : 'quiet';
-    return { reason: closedAsFalseAlarm(row, closing) ? 'false-alarm' : reason || plain, from: reopened ? reopened.at : row.opened_at };
+    const why = closedAsFalseAlarm(row, closing) ? 'false-alarm' : reason || plain;
+    const run = newestRun(fix, done, verified);
+    const mine = run && !run.test && !run.dryRun && !(reopened && Number(fix.id) < Number(reopened.id)) ? run : null;
+    return { reason: why, from: reopened ? reopened.at : row.opened_at, byFix: why === 'quiet' && quietEnd(row, row.resolved_at, mine, conf || {}).byFix };
 }
 
-module.exports = { fixRuns, fixRun, closedAsFalseAlarm, closingOf, inOrder, detailOf };
+module.exports = { fixRuns, fixRun, quietEnd, closedAsFalseAlarm, closingOf, inOrder, detailOf };
 // <Jun Kai end>

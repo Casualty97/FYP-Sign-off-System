@@ -243,8 +243,8 @@ function miQuietWords(inc) {
         : 'The alarm was off, so the incident closed by itself.';
 }
 
-// the one ending that names the fix: its checks passed, and then the app closed the incident
-const miFixEnded = (inc) => miDone(inc) && !!inc.closing && inc.closing.reason === 'quiet' && miFound(miRun(inc)) === 'passed';
+// the one ending that names the fix: the server tells it as what ended the fault, by the rule of the fault emails (closing.byFix)
+const miFixEnded = (inc) => miDone(inc) && !!inc.closing && inc.closing.byFix === true && miFound(miRun(inc)) === 'passed';
 
 // how an incident ended: [kind, short label, sentence]
 function miEnding(inc) {

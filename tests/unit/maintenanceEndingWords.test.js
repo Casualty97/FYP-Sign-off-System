@@ -45,6 +45,8 @@ const RUNNING = [2, 'fix-done', { ...STARTED[2], message: 'Server is already run
 const PASSED = [3, 'fix-verified', { fix: 'start-kiosk', ok: true, action: true, service: true, wall: true, rounds: [1, 2, 3], wanted: 3 }];
 const FAILED = [3, 'fix-verified', { ...PASSED[2], ok: false, service: false, wall: false }];
 const QUIET = [20, 'resolved', { auto: true }];
+const ran = (minute) => [AUTO, STARTED, PASSED].map(([, ...event]) => [minute, ...event]); // a fix by itself that passed its checks
+const GOOD = ', and the checks right after it found the kiosk server working. ';
 const TEST = { fingerprint: 'test:services:down:kiosk' };
 const OFF = 'The alarm was last on at 9:10 am. At 9:20 am it was off, so the incident closed by itself.';
 const CAUSE = ' The app cannot say what ended the fault.';
@@ -72,10 +74,18 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
     ['after two runs, with a clock that was set back between them: the run that was written last counts', [[21, ...JANE.slice(1)], [22, ...STARTED.slice(1)], [23, ...PASSED.slice(1)], [6, ...AUTO.slice(1)], [7, ...STARTED.slice(1)], [8, ...FAILED.slice(1)], QUIET], {}, 'Closed after 20 min',
         `The kiosk ran the fix by itself at 9:06 am, but the checks right after it failed. ${OFF}${CAUSE}`, ['(its checks failed)'], ['Closed', '0 fixes passed their checks', 'red', 'person', '']],
     ['whose alarm has no usable time', [QUIET], { last_seen_at: at(25) }, 'Closed by itself after 20 min', `The alarm was off, so the incident closed by itself. No fix was run from this incident.${CAUSE}`],
-    ['of a fix that passed, marked as a false alarm later', [AUTO, STARTED, PASSED, QUIET], { verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(25) }, 'False alarm',
-        `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${OFF} omar marked it as a false alarm at 9:25 am.`, [], ['False alarm', '0 fixes passed their checks', 'green', 'person', '']],
-    ['of a fix that passed more than a week ago', [AUTO, STARTED, PASSED, QUIET], { now: 8 * 1440 }, 'Closed after a fix, open for 20 min',
-        'The kiosk ran the fix by itself on 23 Dec, 9:01 am, and the checks right after it found the kiosk server working. The alarm was last on 23 Dec, 9:10 am. On 23 Dec, 9:20 am it was off, so the incident closed by itself.', [], ['Fix ran, checks passed', '0 fixes passed their checks', 'green', 'itself', 'done']]
+    ['of a fix that passed, marked as a false alarm later', [...ran(8), QUIET], { verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(25) }, 'False alarm',
+        `The kiosk ran the fix by itself at 9:08 am${GOOD}${OFF} omar marked it as a false alarm at 9:25 am.`, [], ['False alarm', '0 fixes passed their checks', 'green', 'person', '']],
+    ['of a fix that passed more than a week ago', [...ran(8), QUIET], { now: 8 * 1440 }, 'Closed after a fix, open for 20 min',
+        `The kiosk ran the fix by itself on 23 Dec, 9:08 am${GOOD}The alarm was last on 23 Dec, 9:10 am. On 23 Dec, 9:20 am it was off, so the incident closed by itself.`, [], ['Fix ran, checks passed', '0 fixes passed their checks', 'green', 'itself', 'done']],
+    // the fix is only told as what ended the fault when the times fit, by the rule of the fault emails (quietEnd in fixRuns.js)
+    ['of a fix that passed 9 minutes before the alarm was last on', [AUTO, STARTED, PASSED, QUIET], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am${GOOD}${OFF}${CAUSE}`, [], ['Closed', '0 fixes passed their checks', 'green', 'itself', 'done']],
+    ['of a fix that passed 18 minutes before the closing, the longest that still counts', [...ran(5), [23, 'resolved', { auto: true }]], { closed: 23, last_seen_at: at(6) }, 'Closed after a fix, open for 23 min',
+        `The kiosk ran the fix by itself at 9:05 am${GOOD}The alarm was last on at 9:06 am. At 9:23 am it was off, so the incident closed by itself.`, [], ['Fix ran, checks passed', '1 fix passed its checks', 'green', 'itself', 'done']],
+    ['of a fix that passed half a minute longer before the closing', [...ran(5), [23.5, 'resolved', { auto: true }]], { closed: 23.5, last_seen_at: at(6) }, 'Closed after 24 min',
+        `The kiosk ran the fix by itself at 9:05 am${GOOD}The alarm was last on at 9:06 am. At 9:23 am it was off, so the incident closed by itself.${CAUSE}`, [], ['Closed', '0 fixes passed their checks', 'green', 'itself', 'done']],
+    ['of a fix that passed an hour before the closing, with slower checks in the settings', [...ran(5), [60, 'resolved', { auto: true }]], { closed: 60, now: 70, last_seen_at: at(6), conf: { healthEverySeconds: 1800, clearAfterMinutes: 30 } }, 'Closed after a fix, open for 60 min',
+        `The kiosk ran the fix by itself at 9:05 am${GOOD}The alarm was last on at 9:06 am. At 10:00 am it was off, so the incident closed by itself.`, [], ['Fix ran, checks passed', '1 fix passed its checks', 'green', 'itself', 'done']]
 ]) {
     test(`a closed incident ${name}`, async () => {
         const said = await shown(events, more);
