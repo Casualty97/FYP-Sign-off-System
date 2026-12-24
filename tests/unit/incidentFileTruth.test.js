@@ -139,7 +139,10 @@ test('the busiest programmes are the ones saved for the opening the file is abou
     // the clock was set back after the list was asked for: the order they were written in decides, not the time
     assert.equal(part([...twice, list(5, T - 60 * MIN, 'Blender')], OPEN2), shows('Blender', '09:00'));
     // the opening itself is not in the history: the time decides
-    assert.equal(part(twice.slice(0, 3), OPEN2), none('10:20'));
+    const unread = 'The opening at 10:20 is not in the history that this page has read, so the list of the busiest programmes of that moment could not be read yet.';
+    assert.equal(part(twice.slice(0, 3), OPEN2), unread);
+    assert.equal(part(twice.slice(0, 3), OPEN2, { now: OPEN2 + 59000 }), '');
+    assert.equal(part(twice.slice(0, 3), OPEN2, { incident: { subject: 'gpu' } }), '');
     assert.equal(part([...twice.slice(0, 3), list(5, OPEN2 + 3000, 'Blender')], OPEN2), shows('Blender', '10:20'));
     // the read takes some seconds, so nothing is said in the first minute
     assert.equal(part(twice, OPEN2, { now: OPEN2 + 59000 }), '');

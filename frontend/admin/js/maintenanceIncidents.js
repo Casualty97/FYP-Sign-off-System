@@ -1358,7 +1358,10 @@ function miFileProgrammes(data, extra) {
     if (!saved) {
         // reading the list takes some seconds, and only these incidents keep one (keptFor in processes.js)
         const kept = ['spike', 'timeOfDay', 'drift'].includes(inc.detector) && ['cpu', 'memory'].includes(inc.subject) && !inc.test;
-        return kept && to !== null && Date.now() - to >= 60000 ? '<p class="mt-soft mt-gap">No list of the busiest programmes was saved when it opened ' + miEsc(miAt(new Date(to).toISOString())) + ', so which ones were busy then is not known.</p>' : '';
+        if (!kept || to === null || Date.now() - to < 60000) return '';
+        const time = miAt(new Date(to).toISOString());
+        return '<p class="mt-soft mt-gap">' + miEsc(opening ? 'No list of the busiest programmes was saved when it opened ' + time + ', so which ones were busy then is not known.'
+            : 'The opening ' + time + ' is not in the history that this page has read, so the list of the busiest programmes of that moment could not be read yet.') + '</p>';
     }
     const d = saved.detail, when = ' This list was saved ' + miEsc(miAt(saved.at)) + '.';
     const list = Array.isArray(d.programmes) ? d.programmes : [];
