@@ -147,6 +147,12 @@ test('a step is told as it was at its time, and the list above it with the resul
     const alarm = guideOf([opened(), started(), rechecked(reading(46, 14), reading(31, 1240), { archive: { code: 'fits', at: at(46) }, waits: { code: 'none-since', from: at(31), to: at(46) } })], { last_seen_at: iso(at(75)) });
     has(part(alarm), 'The alarm was still seen at 07:15, long after the newest check, so that check does not show how it went on.');
     hasNot(part(alarm), 'That fits the lead', 'No request has waited');
+    // each step is held against the reading that stood before it, here a regular health check, and not against the newest one
+    const [regular, first, last] = [reading(31, 900, { pid: null, started: null }), reading(46, 900), reading(50, 880)];
+    const mixed = stepsOf(html(guideOf([opened(), startedWith(regular), rechecked(first, regular), step(50, 'recheck', { reading: last, result: rules.compare(first, last, 5000) })])));
+    has(mixed[0][2], 'The regular check at 06:31: 900 ms.');
+    has(mixed[1][2], "Can't tell: one of the two is a regular health check, which this guide did not take itself, so the two are not compared.");
+    has(mixed[2][2], 'The same: slow both times.');
     // a reading of a check that found the PC just woken up says so in its step
     has(stepsOf(html(guideOf([opened(), startedWith(reading(31, 900, { rounds: 'woke-up' }))])))[0][2], '900 ms. The server PC has just woken up');
 });
@@ -236,6 +242,8 @@ test('part 7 stands last in the incident file, over its full width, and only for
     has(words((await wholeFile(CLOSED, { guide: g }, { now: at(9 * 24 * 60) })).html()), '17 Dec, 2:31 pm Started the checks');
     // an earlier opening of the same day has its time too
     has(words((await wholeFile(CLOSED, { guide: { ...g, summary: { ...g.summary, others: { [at(-120)]: 2 } } } })).html()), 'An earlier opening on 17 December at 12:00 pm also has 2 saved steps.');
+    // a start that is a number and no date is left out
+    has(words((await wholeFile(CLOSED, { guide: { ...g, summary: { ...g.summary, others: { 9e15: 1 } } } })).html()), 'An earlier opening also has 1 saved step.');
     has(words((await wholeFile({}, { guide: guideOf([opened()]) })).html()), '7 What staff checked with the guide Nobody worked through this incident with the guide. Print the report');
     // no guide, a story that is still being read, and a page without the script
     const bare = await wholeFile({}, { guide: null }), old = await wholeFile({}, {}), other = await wholeFile({}, { guide: g }, { without: true });
