@@ -12,7 +12,7 @@ const MAX_ROWS = 12;
 // a reading this long before the incident still counts as "at" it (the sampler takes one every few minutes)
 const READING_MS = 15 * 60 * 1000;
 // sign ins, views, downloads and refused tries change nothing on the kiosk
-const NOISE = /^(LOGIN|LOGOUT|VIEW_|DOWNLOAD_|DATA_EXPORT_|PASSWORD_VERIFY)|_(DENIED|FAILED)$/;
+const NOISE = /^(LOGIN|LOGOUT|VIEW_|DOWNLOAD_|DATA_EXPORT_|PASSWORD_VERIFY|AIOPS_INCIDENT_GUIDE_)|_(DENIED|FAILED)$/;
 
 // the admin actions of this page in plain words; any other action keeps its own name
 const PLAIN = {
