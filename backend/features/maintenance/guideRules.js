@@ -157,7 +157,7 @@ function timeAsked({ runs, unread, openedAt, since, closed, closedAt, lastSeenAt
 const outcomeOf = (key, lead, reason, facts) => ({ key, outcome: lead ? 'lead' : reason ? 'unknown' : 'clear', reason: lead ? null : reason, ...facts });
 // such a reason for every check: without the last normal one nothing shows how far back to look
 const noStart = (asked) => ([asked.firstSlow, asked.lastNormal, asked.archiveTo].some((time) => number(time) === null) ? asked.reason || 'not-recorded' : null);
-const slowUntil = (asked) => (asked.over === null ? asked.to : Math.min(asked.over, asked.to));
+const slowUntil = (asked) => (asked.over === null ? asked.to : asked.over);
 // whether rows of that time may already be deleted. keptFrom: the oldest time still kept, and none given counts as deleted
 const gone = (keptFrom, from) => timeOf(keptFrom) === null || timeOf(keptFrom) > from;
 const MAX_ROWS = 4; // a saved step stays small: the rows nearest to the first slow check, beside how many there were
@@ -279,7 +279,7 @@ function serversOutcome({ asked, diagnosis, openedAt, keptFrom, now }) {
         });
 }
 
-// 4. Was the whole server PC busy? rows: the hardware samples from asked.from to asked.to, { at, cpu, memory } in % as
+// 4. Was the whole server PC busy? rows: the hardware samples from asked.from to slowUntil(asked), { at, cpu, memory } in % as
 // numbers. lines: the amber lines { cpu, memory }. stepSeconds: the time between two samples.
 // Gives over (what was at its amber line or over it), highest, highestAt (the time of the first sample that high), lines,
 // and samples (how many)

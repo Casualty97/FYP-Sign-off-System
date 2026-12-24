@@ -225,7 +225,7 @@ function createRecords(given) {
                 const { readAlerts, read } = d.hardware();
                 const { cpu, memory } = readAlerts();
                 const { intervalSeconds, retentionDays } = read();
-                const { cut, rows } = await inTime(SAMPLES_SQL, [from, to], (row) => ({
+                const { cut, rows } = await inTime(SAMPLES_SQL, [from, Math.max(to, asked.over)], (row) => ({
                     at: timeOf(row.sampled_at), cpu: percentOf(row.cpu_percent), memory: percentOf(row.memory_percent)
                 }));
                 return { cut, rows, lines: { cpu: cpu.warn, memory: memory.warn }, stepSeconds: stepOf(rows, intervalSeconds), keptFrom: readAt - retentionDays * DAY_MS };

@@ -362,13 +362,15 @@ test('an archive that began after the first normal check gives the same while th
     // up to the closing, and a row from after it belongs to nothing here
     const last = async (start) => (await look({ started_at: start, finished_at: start + MIN }, at(61), shut)).outcome;
     assert.deepEqual([await last(at(47, 15)), await last(at(47, 16))], ['lead', 'clear']);
-    // a delete is written when it is done, so the same holds for it. An export and the PC samples count while it was slow
+    // a delete is written when it is done, so the same holds for it. An export and the PC samples count up to the first check
+    // that was normal again: here an export and a busy PC 2 minutes after the alarm was last seen, and an export after that
     const others = async (now, more) => {
-        const k = kiosk({ rounds: rounds.filter((r) => Date.parse(r.at) <= now), now, samples: minutes(-60, 60), audit: [{ created_at: at(25), action: 'DELETE_ARCHIVE_BY_DATE' }, { created_at: at(26), action: 'DOWNLOAD_EXCEL' }] });
+        const samples = minutes(-60, 60).map((s) => (s.sampled_at === at(18, 30) ? { ...s, cpu_percent: '95.0' } : s));
+        const k = kiosk({ rounds: rounds.filter((r) => Date.parse(r.at) <= now), now, samples, audit: [[at(18), 'DOWNLOAD_EXCEL'], [at(25), 'DELETE_ARCHIVE_BY_DATE'], [at(26), 'DOWNLOAD_EXCEL']].map(([created_at, action]) => ({ created_at, action })) });
         const [exports, pc] = (await k.ask(['exports', 'pc'], incident(more))).checks;
-        return [exports.outcome, exports.jobs.map((job) => job.at), exports.to, pc.to];
+        return [exports.outcome, exports.jobs.map((job) => job.at).sort(), exports.to, pc.outcome, pc.reason, pc.highestAt.cpu, pc.to];
     };
-    assert.deepEqual([await others(at(46), seen), await others(at(61), shut)], [['lead', [at(25)], at(19), at(19)], ['lead', [at(25)], at(16, 5), at(16, 5)]]);
+    for (const [now, more] of [[at(46), seen], [at(61), shut]]) assert.deepEqual(await others(now, more), ['lead', [at(18), at(25)], at(19), 'lead', null, at(18, 30), at(19)], more.status);
 });
 
 test('the check of the servers is about the newest opening, and says when it is too early for it', async () => {
