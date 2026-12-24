@@ -57,18 +57,19 @@ async function mustBeFolder(folder) {
 async function rename(from, to) {
     for (let attempt = 1; ; attempt++) {
         try { await fs.promises.rename(from, to); return null; } catch (error) {
-            if (error.code === 'ENOENT' || attempt === TRIES) return codeOf(error);
+            if (attempt === TRIES) return codeOf(error);
         }
         await new Promise((resolve) => setTimeout(resolve, 100)); // a virus scanner may be reading it
     }
 }
 
 // The own name of a photo that was set aside by a server that stopped in the middle of a delete: it gets that name back and
-// counts like the others. null while a delete is busy with it, and when it cannot be renamed
+// counts like the others. null while a delete is busy with it
 async function ownNameBack(folder, name) {
     if (!readName(folder, name) || going.has(name)) return null;
     const file = fileOf({ folder, name });
-    return await rename(file + ASIDE, file) === null ? name : null;
+    await rename(file + ASIDE, file); // still held: then no file has this name, so it does not count this time
+    return name;
 }
 
 // Every photo that was made more than 7 days ago, by the time in its name
