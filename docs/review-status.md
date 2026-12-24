@@ -73,7 +73,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | email | initEmailService always reports success | email/service.js 1085 | |
 | open | email | transport reloads only in the server.js process; the kiosk server keeps stale credentials; custom provider insists on user and password | email/service.js | |
 | fixed | email | the visitor name was inserted raw into the thank-you HTML. It is escaped since the email was redone on 12 Nov 2026 (confirmed on 19 Nov 2026 by building the email with a name full of tags) | email/service.js 1266 | 12 Nov 2026 |
-| fixed | parameters | settings files were written straight over the old file; a corrupt parametersConfig.json was silently replaced by the defaults. The kiosk settings, mail account, badge emails, form texts and pledge topics are swapped in whole now, and a damaged file is copied first and named on System Health (docs/features/parameters.md) | core/settingsFile.js | 23 Dec 2026 |
+| fixed | parameters | settings files were written straight over the old file; a corrupt parametersConfig.json was silently replaced by the defaults. The kiosk settings, mail account, badge emails, form texts and pledge topics are swapped in whole now, and a damaged file is copied first and named on System Health (docs/features/parameters.md). Since 24 Dec 2026 a running server also goes on with the settings it read last, for the kiosk, archive, detection and sign in settings, and no archive starts while its settings cannot be used | core/settingsFile.js | 23 and 24 Dec 2026 |
 | open | assets, analysis | the Bluetooth assets file and the cache settings file are still written straight over the old file | assets/store.js 15 and 54, analysis/cacheStore.js 189 | |
 | fixed | server control | schedules were CRUD only; nothing executed them on Windows. Now: scheduler + Windows wake timer (feature A) | backend/features/serverControl/ | hibernation feature, 31 Oct |
 | fixed | server control | the page rejected overnight schedules (stop before start now means the next day) | serverControl.js | hibernation feature, 31 Oct |
@@ -118,7 +118,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | the keepsake shows the raw unframed capture | old 3880, 5146 | |
 | open | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | |
 | open | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | |
-| open | kiosk page | photoRequired is never enforced (Skip Photo always offered, server accepts photoSkipped) | old 2968 | |
+| open | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | |
 | open | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails | old 1018 | |
 | open | kiosk page | camera has no in-flight guard; Back during getUserMedia leaves the camera on | old 3648 | |
 | open | kiosk page | capture countdown is never cancelled on navigation | old 3740 | |
@@ -135,15 +135,15 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | no touch-reachable language switcher | feedback.html 147 | |
 | open | kiosk page | with pledge disabled, Back from the photo choice reaches the disabled pledge page | old 5783 | |
 | open | kiosk page | Lost and Found openers are inside HTML comments | feedback.html 155, 944 | |
-| open | kiosk page | overlaySettings and photoSettings.supportedFormats are saved by the admin but read by nothing | parameters.js | |
-| open | feedback routes | submit-feedback answers "success" before anything is saved; DB failures only logged | old 718 | |
+| open | kiosk page | overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are in the settings file but read by nothing (the Upload limits card of Kiosk Settings is gone) | parameters.js | |
+| fixed | feedback routes | submit-feedback answered "success" before anything was saved; DB failures were only logged | old 718 | 586b308 |
 | open | feedback routes | the "Photo Thank You Email" toggle cannot stop the email; photo attached unconditionally | old 706, 743 | |
-| open | feedback routes | device and theme go unsanitised into filenames (path traversal); non-string userName is a 500 | old 474, 556 | |
+| fixed | feedback routes | device and theme went unsanitised into filenames (path traversal); a userName that is not text was a 500 | old 474, 556 | 18a6f41, 87b5907 |
 | open | feedback routes | school-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal | old 409 | |
 | fixed | feedback routes | GET /api/feedback/test-db never answered; /languages/languages.json served a missing file | old 1510, 1594 | both routes removed, 23 Dec 2026 |
-| open | feedback routes | POST /send-email with an empty photoFilename marks every feedback row email_sent=1 | old 1386 | |
+| fixed | feedback routes | POST /send-email with an empty photoFilename marked every feedback row email_sent=1 | old 1386 | cc53715 |
 | open | feedback routes | visitors are told the email is on its way before the transporter is known to work; failures leave no trace | old 706 | |
-| open | feedback routes | retention hard-coded to long-term on both ends; temporaryRetentionDays never applies | old 634 | |
+| open | feedback routes | every new sign off is saved as long term, so temporaryRetentionDays only counts for older temporary ones, and nothing removes a new sign off by itself while the automatic archive is off (the default) | old 634 | |
 | open | feedback routes | required questions are enforced client-side only | validationRules.js | |
 | open | feedback routes | unmatched data URLs decoded as garbage and saved as .png; allowedPhotoFormats never enforced server-side | old 282 | |
 | open | overlays | the required Display Order field is discarded on save | overlays.js 723 | |

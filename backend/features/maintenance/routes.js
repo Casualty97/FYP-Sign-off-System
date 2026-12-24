@@ -103,7 +103,9 @@ router.get('/windows', auth.requireAuth, async (req, res) => {
     let archiveOn = false;
     try {
         const settingsReview = require('../archive/settingsReview');
-        const auto = require('../archive/visitorSettings').read().automatic;
+        const { settings, problem } = require('../archive/visitorSettings').forRun();
+        if (problem) throw new Error(problem); // the runs are not known then
+        const auto = settings.automatic;
         archiveOn = !!(auto && auto.enabled);
         archiveRuns = archiveOn ? settingsReview.nextRuns(auto, require('../archive/visitorRunner').readAutomationState(), new Date(now)) : [];
     } catch { archiveRuns = null; }

@@ -350,7 +350,25 @@ function vaDueAgeText(settings, fb, lf) {
     return `Feedback older than ${fbKeep}, lost & found older than ${lfKeep}`;
 }
 
+// The note while the settings file cannot be used. Once the server can read other settings than the form was filled with, the
+// form is filled again (vaSyncForm), also when something was changed in it, or a save would put the old ones over the real ones.
+// Never with built in ones: a form filled before the trouble may be the only place that still has the saved settings
+function vaFileNote() {
+    const noted = !document.getElementById('va-problem').hidden;
+    uiFileProblem('va-problem', vaData.problem);
+    if (!noted || vaData.builtIn || JSON.stringify(vaData.settings) === vaFilledJson) return;
+    if (vaIsDirty()) showNotification(vaData.problem ? 'The server has other archive settings now. Read the note, check the settings, then make your change again.' : 'The archive settings file was read again. This page now shows the saved settings, so make your change again.', 'info');
+    vaFormSnapshot = '';
+}
+
+// Only a save makes a file good that cannot be used, so Save is there without a change too. Not while the file is held:
+// that save is refused
+function vaFileNeedsSave() {
+    return !!(vaData && vaData.problem && !vaData.held);
+}
+
 function vaRenderSummary() {
+    vaFileNote();
     const d = vaData;
     const due = d.due || {};
     const fb = due.feedback || {};
@@ -602,9 +620,10 @@ function vaSyncForm() {
     const s = vaData.settings;
     if (!s) return;
     const form = document.getElementById('va-settings-form');
-    const editing = vaIsDirty() || form.contains(document.activeElement);
+    const editing = vaIsDirty() || form.contains(document.activeElement) || vaData.builtIn; // built in: see vaFileNote
     if (!vaFormSnapshot || (JSON.stringify(s) !== vaFilledJson && !editing)) vaFillForm(s);
     document.getElementById('va-settings-fields').disabled = false;
+    vaUpdateDirty(); // the note can come and go without a change in the form
 }
 
 // only the settings fields count: the password and user name boxes in the save bar are not settings
@@ -620,13 +639,17 @@ function vaIsDirty() {
 function vaUpdateDirty() {
     const bar = document.getElementById('va-savebar');
     const dirty = vaIsDirty();
-    if (bar.hidden === dirty) {
-        // the focused Save or Discard button is about to disappear, so the focus moves to a place that stays
-        if (!dirty && bar.contains(document.activeElement)) document.getElementById('va-settings-title').focus({ preventScroll: true });
-        bar.hidden = !dirty;
+    const open = dirty || vaFileNeedsSave();
+    const discard = document.getElementById('va-discard-btn'); // nothing to discard while only the file needs a save
+    vaSetText('va-savebar-text', dirty ? 'Unsaved changes' : 'Save these settings to make the settings file good again');
+    // the focused Save or Discard button is about to disappear, so the focus moves to a place that stays
+    if (open ? !dirty && document.activeElement === discard : bar.contains(document.activeElement)) document.getElementById('va-settings-title').focus({ preventScroll: true });
+    discard.hidden = !dirty;
+    if (bar.hidden === open) {
+        bar.hidden = !open;
         if (dirty) vaAnnounce('Unsaved changes.');
     }
-    if (!dirty && vaSaveConfirm) vaEndConfirm();
+    if (!open && vaSaveConfirm) vaEndConfirm();
     vaRenderNextRun();
     vaRenderExpiring();
 }
@@ -814,11 +837,19 @@ async function vaSaveSettings(event) {
         await vaPutSettings(vaSaveConfirm.settings, input.value);
         return;
     }
-    if (!vaIsDirty()) return;
+    if (!vaIsDirty() && !vaFileNeedsSave()) return;
     vaClearErrors();
     const result = vaReadForm();
     if (result.error) {
         vaShowError(result.target, result.error);
+        return;
+    }
+    const note = document.getElementById('va-problem');
+    const before = note.textContent;
+    const back = await uiFileIsBack('va-problem', '/api/admin/visitor-archive/overview', vaLoad);
+    if (back) {
+        if (note.textContent !== before && !vaData.builtIn) vaFillForm(vaData.settings); // the page says that it shows the saved ones
+        showNotification(back, 'error');
         return;
     }
     if (!(await vaConfirmRisk(result.settings))) return; // <Jun Kai/>
@@ -960,7 +991,7 @@ function vaCancelConfirm() {
 
 function vaDiscardSettings() {
     if (!vaData || !vaData.settings) return;
-    vaFillForm(vaData.settings);
+    vaFillForm(vaData.builtIn ? JSON.parse(vaFilledJson) : vaData.settings);
     vaRenderFormMeta();
 }
 
@@ -1231,6 +1262,12 @@ function vaStartDownload(runId) {
     showNotification('The download has started', 'info');
 }
 
+// A run the server stopped in the middle of its delete step, without a good zip afterwards (recoverRow in
+// visitorRunner.js): nobody knows whether its records were deleted, whatever its status is
+function vaDeleteUnknown(run) {
+    return String(run.error || '').startsWith('The server stopped during the delete step');
+}
+
 function vaCheckWatched() {
     if (!vaWatchRunId || (vaData.running && vaData.running.runId === vaWatchRunId)) return;
     const run = vaRuns.find((r) => r.id === vaWatchRunId);
@@ -1238,8 +1275,9 @@ function vaCheckWatched() {
     vaWatchRunId = null;
     if (document.getElementById('va-archive-dialog').open && vaLiveRunId === run.id) return;
     const [kind, text] = { done: ['success', 'Archive complete'], saved: ['info', 'Archive saved, the records were kept'], failed: ['error', 'Archive failed'], interrupted: ['warning', 'Archive interrupted'] }[run.status];
-    const message = run.error && run.status !== 'done' ? `${text}: ${run.error}` : text;
-    showNotification(message, kind);
+    const unknown = vaDeleteUnknown(run);
+    const message = unknown ? run.error : run.error && run.status !== 'done' ? `${text}: ${run.error}` : text;
+    showNotification(message, unknown ? 'error' : kind);
     vaAnnounce(vaSentence(message));
 }
 
@@ -1741,6 +1779,7 @@ function vaShowResult(run) {
     const titles = { done: 'Archive complete', saved: 'Archive saved', failed: 'Archive failed', interrupted: 'Archive interrupted' };
     let lead = 'The server stopped before the file was checked. Nothing was deleted. You can start the archive again.';
     if (run.status === 'done') lead = `${total.text} ${total.n === 1 ? 'was' : 'were'} saved to the zip file, checked, and deleted from the database.`;
+    else if (vaDeleteUnknown(run)) lead = 'It is not known whether the records were deleted.';
     else if (run.status === 'saved') lead = run.deleteRecords === false ? 'The archive was saved and checked. The records are still in the database, as chosen.' : 'The archive was saved and checked, but the records are still in the database.';
     else if (run.status === 'failed') lead = 'The archive could not be made. Nothing was deleted.';
     const rows = [];
