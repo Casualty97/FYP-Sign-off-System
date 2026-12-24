@@ -231,8 +231,6 @@ test('a rise of fewer than seven averages says from what to what and between whi
     // a jump looks the same until enough averages came after it, also when the level was unsteady for hours before
     for (let n = 1; n < 7; n++) short.push(memory([...flat(144 - n, 50), 86, ...Array.from({ length: n - 1 }, (_, i) => 86.6 + i * 0.5)]));
     short.push(memory([...Array.from({ length: 142 }, (_, i) => 52 + 2 * wob(i * 7 % 5)), 86, 87]));
-    // the jump is the newest part of a longer rise
-    short.push(memory([...flat(72, 50), ...ramp(70, 50, 62), 84, 84.5]));
     for (const { found, advice, help, all } of short) {
         assert.equal(found.evidence.shape, 'unsure', found.title);
         assert.match(found.title, /^Memory went up from \d\d % to 8\d % between 1[01]:\d\d and 12:00 on 17 Dec$/);
@@ -314,12 +312,10 @@ test('a climb keeps its words, and its advice takes the time from the incident',
     const long = memory([...flat(72, 60), ...ramp(72, 60, 84)]);
     assert.equal(long.found.evidence.shape, 'climb');
     assert.match(long.found.title, /^Memory creeping up: 84 %, about 2 % per hour for 12 hours$/);
-    assert.match(long.found.explanation, /^Memory has risen about 2 % per hour for 12 hours, from about 60 % to 84 % in the average from 12:00 on 17 Dec, Singapore time\. No sudden rise makes up most of it\.$/);
+    assert.match(long.found.explanation, /^Memory has risen about 2 % per hour for 12 hours, from about 61 % to 84 % in the average from 12:00 on 17 Dec, Singapore time\. No sudden rise makes up most of it\. In the 6 hours before 12:00 on 17 Dec it went from 72 % to 84 %\.$/);
+    assert.equal(long.found.evidence.baseline, 61, 'the page shows the level the text starts from');
     assert.equal(long.advice.summary, 'At 12:00 on 17 Dec, memory use had been rising for 12 hours.');
     assert.equal(long.help.action, 'restart-kiosk-server');
-    // one jump in it, but most of the rise came bit by bit
-    const mixed = memory([...flat(72, 50), ...ramp(30, 50, 62), 72, ...ramp(41, 72, 86)]);
-    assert.equal(mixed.found.evidence.shape, 'climb');
     // a peak that fell back is no part of the climb that came after it
     const peak = memory([...flat(72, 50), 88, 88, 88, ...ramp(69, 50, 86)]);
     assert.equal(peak.found.evidence.shape, 'climb');
@@ -327,7 +323,7 @@ test('a climb keeps its words, and its advice takes the time from the incident',
     // the PC slept for two hours in the middle of a long climb: said, but the climb itself was measured
     const slept = drift('memory', series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE).map((p, i) => (i < 100 ? { ...p, t: p.t - 2 * HOUR } : p)));
     assert.equal(slept.found.evidence.shape, 'climb');
-    assert.match(slept.found.explanation, /No sudden rise makes up most of it\. There are no readings for part of that time\.$/);
+    assert.match(slept.found.explanation, /No sudden rise makes up most of it\. There are no readings for part of that time\. In the 6 hours before 12:00 on 17 Dec it went from 72 % to 84 %\.$/);
     // about an hour is not "hours"
     const short = memory([...flat(137, 50), 56, 62, 68, 74, 80, 86, 92]);
     assert.equal(short.advice.summary, 'At 12:00 on 17 Dec, memory use had been rising for about an hour.');
@@ -348,20 +344,102 @@ test('a climb never gets "Nothing to do yet", and nor does a rise that may be on
     }
 });
 
-test('most of the rise in one jump is a sudden rise, also when the level climbs a little before or after it', () => {
-    const one = memory([...flat(72, 50), ...ramp(30, 50, 55), 80, ...ramp(41, 80, 88)]);
+test('nearly all of the rise in one jump is a sudden rise, also when the level climbs a little before or after it', () => {
+    const one = memory([...flat(72, 50), ...ramp(30, 50, 52), 84, ...ramp(41, 84, 86)]);
     assert.equal(one.found.evidence.shape, 'step');
-    assert.match(one.found.explanation, /from about 55 % \(average from 05:00\) to about 80 % \(average from 05:10\)/);
-    assert.match(one.found.explanation, /The newest average, from 12:00 on 17 Dec, is 88 %\. The rise between those two averages was sudden\. The level also went up at other times\.$/);
-    assert.equal(one.found.title, 'Memory went up suddenly from about 55 % to 80 %, 88 % at 12:00 on 17 Dec', 'the title does not call all of it sudden');
-    assert.doesNotMatch(one.all, /restart/i);
-    // two jumps, and the bigger one holds more than half: it is named, and the text says that there was more
-    const two = memory([...flat(72, 50), ...Array(40).fill(73), ...Array(32).fill(90)]);
-    assert.equal(two.found.title, 'Memory went up suddenly from about 50 % to 73 %, 90 % at 12:00 on 17 Dec');
-    // the climb came before the jump, so the title is about the jump and the text about both
-    const late = memory([...flat(72, 50), ...ramp(60, 50, 62), ...Array(12).fill(80)]);
-    assert.equal(late.found.title, 'Memory went up suddenly from about 62 % to 80 %');
-    assert.match(late.found.explanation, /The level also went up at other times\.$/);
+    assert.equal(one.found.title, 'Memory went up suddenly from about 52 % to 84 %, 86 % at 12:00 on 17 Dec');
+    assert.match(one.found.explanation, /from about 52 % \(average from 05:00\) to about 84 % \(average from 05:10\).*This is a sudden rise, not a steady one\. In the 6 hours before 12:00 on 17 Dec it went from 84 % to 86 %\.$/);
+    // in a row of rising averages it is the gap, or the two gaps, that hold nearly all of it
+    assert.match(memory([...Array(80).fill(50), 51.5, 80, 81.5, ...Array(30).fill(81.5)]).found.explanation, /^Memory went up from about 52 % \(average from 06:40\) to about 80 % \(average from 06:50\)/);
+    assert.match(memory([...Array(80).fill(50), 52, 66, 80, 82, ...Array(30).fill(82)]).found.explanation, /^Memory went up from about 52 % \(average from 06:30\) to about 80 % \(average from 06:50\)/);
+    // the alarm counts from an average in the middle of the jump: the level before that one counts too
+    const half = memory([...flat(20, 60), 73, ...after(123, 86)]);
+    assert.match(half.found.title, /^Memory went up suddenly from about 60 % to 86 %/);
+});
+
+test('a rise that came partly at once is told over its whole time, with help for a jump and for a climb', () => {
+    const cases = {
+        'a climb, a jump and a climb': [[...flat(72, 50), ...ramp(30, 50, 55), 80, ...ramp(41, 80, 88)], '52 % to 87 % between 01:30 and 11:20'],
+        'a jump that goes on as a climb': [[...flat(72, 50), 72, ...ramp(71, 72, 86)], '50 % to 85 % between 00:00 and 11:20'],
+        'two jumps, the first one bigger': [[...flat(72, 50), ...Array(40).fill(73), ...Array(32).fill(90)], '50 % to 90 % between 00:00 and 07:00'],
+        'two jumps, the second one bigger': [[...Array(60).fill(82), ...Array(20).fill(87), ...Array(20).fill(98)], '82 % to 98 % between 05:20 and 09:00'],
+        'a jump, and another one just now': [[...flat(72, 50), ...Array(69).fill(76), ...Array(3).fill(88)], '50 % to 88 % between 00:00 and 11:50'],
+        'a climb and then a jump': [[...flat(72, 50), ...ramp(60, 50, 62), ...Array(12).fill(80)], '51 % to 80 % between 01:00 and 10:20'],
+        'two jumps and a climb': [[...Array(60).fill(60), ...Array(12).fill(68), ...Array(12).fill(76), ...ramp(40, 76, 90)], '60 % to 89 % between 01:20 and 11:50']
+    };
+    for (const [name, [values, words]] of Object.entries(cases)) {
+        const one = memory(values);
+        assert.equal(one.found.evidence.shape, 'unsure', name);
+        assert.equal(one.found.title, `Memory went up from ${words} on 17 Dec`, name);
+        assert.match(one.found.explanation, / Part of it came at once and part of it at other times\. The newest average/, name);
+        assert.doesNotMatch(one.all, /sudden|do not show/i, name);
+        assert.doesNotMatch(one.all, CLIMB, name);
+        assert.doesNotMatch(texts(playbooks.helpFor(one.found, { action: 'none' })), IDLE, name);
+        assert.equal(one.advice.causes.length, 3, name);
+    }
+    // the disk step names a time that has the newest jump in it
+    const files = disk([...flat(60, 60).map((v) => 60 + (v - 60) / 4), ...Array(80).fill(75), 88, 88]);
+    assert.match(texts(files.help), /Disk use went up between about \*\*02:00 on 14 Dec\*\* and \*\*12:00 on 17 Dec\*\*/);
+});
+
+test('"at once" is only said of a jump that was measured and stayed, else the rise did not go up evenly', () => {
+    const cases = {
+        'a jump of a few averages ago can be a climb that got faster': [...flat(72, 50), ...ramp(70, 50, 62), 84, 84.5],
+        'three averages of rise are no jump': [...flat(60, 60), ...ramp(3, 60, 78), ...ramp(30, 78, 88)],
+        'the level stood still in the middle': [...flat(60, 60), ...ramp(20, 60, 72), ...flat(40, 72), ...ramp(20, 72, 84)],
+        'a quarter of it in one jump inside a climb': [...flat(60, 60).map((v) => 60 + (v - 60) / 4), ...ramp(30, 60, 69), 78, ...ramp(30, 78, 87)],
+        'readings in whole percent': [...Array(100).fill(80), ...Array(10).fill(81), ...Array(10).fill(82), 83, 83, 83]
+    };
+    for (const [name, values] of Object.entries(cases)) {
+        const one = memory(values);
+        assert.equal(one.found.evidence.shape, 'unsure', `${name}: ${one.found.title}`);
+        assert.match(one.found.explanation, / It did not go up evenly\. The newest average/, name);
+        assert.doesNotMatch(one.all, /at once|sudden|do not show/i, name);
+        assert.doesNotMatch(one.all, CLIMB, name);
+    }
+    // smaller jumps and shorter stops are part of a climb, and so is a slow start before it
+    for (const values of [
+        [...flat(60, 60).map((v) => 60 + (v - 60) / 4), ...ramp(30, 60, 70), 74.5, ...ramp(30, 74.5, 84.5)],
+        [...flat(60, 60), ...ramp(20, 60, 72), ...flat(12, 72), ...ramp(20, 72, 84)],
+        [...flat(40, 60), ...ramp(52, 60, 61.5), ...ramp(52, 61.5, 84)],
+        Array.from({ length: 140 }, (_, i) => Math.round(i < 60 ? 70 : 70 + (i - 59) / 4))
+    ]) assert.equal(memory(values).found.evidence.shape, 'climb', memory(values).found.title);
+});
+
+test('after a restart or a clean up a rise is told from there, with the rate and the hours of that time', () => {
+    const app = memory([...flat(20, 62), ...ramp(60, 62, 84), ...ramp(48, 64, 80)]);
+    assert.equal(app.found.title, 'Memory creeping up: 80 %, about 2 % per hour for 8 hours');
+    assert.equal(app.advice.summary, 'At 12:00 on 17 Dec, memory use had been rising for 8 hours.');
+    const cleaned = disk([...flat(60, 65).map((v) => 65 + (v - 65) / 4), ...ramp(20, 65, 75), ...ramp(30, 66, 81)]);
+    assert.match(cleaned.found.title, /^Disk creeping up: 81 %, about 0\.5 % per hour for \d+ hours$/);
+    assert.ok(cleaned.found.evidence.hours <= 29, `${cleaned.found.evidence.hours} hours`);
+    // a fall of less than half is no restart, and one that nearly nothing came after is no new rise
+    assert.match(memory([...flat(60, 60), ...ramp(40, 60, 90), ...ramp(30, 78, 95)]).found.title, /for 12 hours$/);
+    for (const values of [[...flat(60, 60), ...ramp(40, 60, 98), ...flat(30, 82)], [...flat(60, 60), ...ramp(40, 60, 98), ...ramp(24, 80, 84)]]) {
+        const one = memory(values);
+        assert.equal(one.found.evidence.shape, 'level');
+        assert.match(one.found.title, /^Memory went up to 98 % from about 60 % earlier, 8[24] % at 12:00 on 17 Dec$/);
+        assert.equal(one.advice.summary, 'Memory use went up earlier.');
+    }
+});
+
+test('one sentence says what the last 6 hours did, from the averages of those hours only', () => {
+    const last = (one) => (/ In the 6 hours before .*$/.exec(one.explanation) || [''])[0];
+    const climb = series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE);
+    const at = (points) => detectors.detectDrift({ series: points, metric: 'memory', now: NOW, sensitivity: 3 });
+    assert.equal(last(at(climb)), ' In the 6 hours before 12:00 on 17 Dec it went from 72 % to 84 %.');
+    assert.equal(last(disk([...flat(100, 60).map((v) => 60 + (v - 60) / 4), 75, ...Array(27).fill(75.2)]).found), ' In the 6 hours before 12:00 on 17 Dec it stayed at about 75 %.');
+    // both ends are the same, and it was higher in between
+    assert.equal(last(memory([...Array(90).fill(60), 86, ...Array.from({ length: 53 }, (_, i) => (i > 30 && i < 40 ? 92 : 86 + i * 0.01))]).found), ' In the 6 hours before 12:00 on 17 Dec it was between 86 % and 92 %.');
+    // no sentence when an average of those hours is missing, the first one too, and one from before them does not matter
+    assert.equal(last(at(climb.filter((p, i) => i !== 130))), '');
+    assert.equal(last(at(climb.filter((p, i) => i !== 107))), '');
+    assert.notEqual(last(at(climb.filter((p, i) => i !== 106))), '');
+    // nor when the text has the numbers already: the whole rise came in those hours, or a slow climb gives its rate
+    assert.equal(last(memory([...flat(120, 50), 86, ...after(23, 86)]).found), '');
+    assert.equal(last(disk([...flat(60, 70), ...ramp(108, 70, 75)]).found), '');
+    // the readings do not reach back that far
+    assert.equal(last(at(climb.slice(-30))), '');
 });
 
 test('noise, and the end of a climb from before, are no jump; the biggest jump is the one that is named', () => {
@@ -374,12 +452,9 @@ test('noise, and the end of a climb from before, are no jump; the biggest jump i
     assert.equal(late.found.title, 'Memory went up from 81 % to 99 % between 11:00 and 12:00 on 17 Dec');
     // the readings only reach back to the last part of a fast climb
     const tail = memory([...Array(10).fill(55), ...ramp(6, 55, 85), ...ramp(60, 85, 86)]);
-    assert.equal(tail.found.evidence.shape, 'unsure', tail.found.title);
+    assert.equal(tail.found.title, 'Memory went up to 86 % from about 55 % earlier');
     const slow = memory([...rough(10, 82, 82, 0.25), ...rough(20, 82, 98, 0.25, 10), ...rough(40, 98, 98, 0.25, 30)]);
-    assert.equal(slow.found.evidence.shape, 'unsure', slow.found.title);
-    // two jumps, the second one bigger
-    const bigger = memory([...Array(60).fill(82), ...Array(20).fill(87), ...Array(20).fill(98)]);
-    assert.equal(bigger.found.title, 'Memory went up suddenly from about 87 % to 98 %');
+    assert.equal(slow.found.title, 'Memory went up to 98 % from about 82 % earlier');
     // a small rise right before a jump is no part of it
     const tight = memory([...Array(10).fill(70), 71.5, 73, ...Array(12).fill(98)]);
     assert.match(tight.found.explanation, /^Memory went up from about 73 % \(average from 10:00\) to about 98 % \(average from 10:10\)/);
@@ -404,10 +479,13 @@ test('a rise across a time without readings is not called sudden, because nobody
     // two jumps that make up most of the rise, and nobody measured the second one
     const half = drift('memory', slept([...flat(40, 50), 62, ...after(19, 62), 73.5, ...ramp(40, 73.5, 86)], 60));
     assert.equal(half.found.evidence.shape, 'unsure');
-    assert.match(half.found.explanation, /There are no readings for part of that time/);
-    // it names the time without readings, not the slow rise after it
-    const named = drift('memory', slept([...flat(60, 50), 80, ...ramp(30, 80, 88)], 60));
-    assert.match(named.found.title, /^Memory went up from 50 % to 80 % between/);
+    assert.match(half.found.explanation, /Part of it came at once and part of it at other times\. There are no readings for part of that time\. The newest/);
+    // it names the time without readings when nearly all of the rise came in it, else the whole time of the rise
+    const named = drift('memory', slept([...flat(60, 50), 80, ...ramp(30, 80, 83)], 60));
+    assert.match(named.found.title, /^Memory went up from 50 % to 80 % between 21:50 on 16 Dec and 07:10 on 17 Dec$/);
+    const wider = drift('memory', slept([...flat(60, 50), 80, ...ramp(30, 80, 88)], 60));
+    assert.match(wider.found.title, /^Memory went up from 50 % to 87 % between 21:50 on 16 Dec and 11:30 on 17 Dec$/);
+    assert.match(wider.found.explanation, /nobody can tell how fast it went up/);
 });
 
 test('a rise that ended hours ago, and a level that is falling back, are not told as a climb that goes on', () => {
@@ -462,7 +540,7 @@ test('the alarm goes on long after the level went flat, and the steps say so', (
 test('the numbers in the words fit each other: the rate, the hours and the two levels', () => {
     // the rate comes from the two levels, not from a line through a curve
     const curved = memory([...flat(72, 50), ...ramp(20, 50, 65), ...ramp(20, 65, 66), ...ramp(32, 66, 90)]);
-    assert.match(curved.found.explanation, /has risen about 3\.3 % per hour for 12 hours, from about 50 % to 90 %/);
+    assert.match(curved.found.explanation, /has risen about 3\.3 % per hour for 12 hours, from about 51 % to 90 %/);
     assert.equal(curved.found.evidence.slopePerHour, 3.3, 'the page shows the same rate');
     const from = (one) => Number(/from about ([\d.]+) %/.exec(one.found.explanation)[1]);
     // a climb is told from its lowest average, so a dip before it cannot hide a part of the rise
@@ -473,8 +551,13 @@ test('the numbers in the words fit each other: the rate, the hours and the two l
     assert.match(slow.found.title, /^Disk creeping up: 75 %, under 0\.1 % per hour for \d+ hours$/);
     assert.equal(slow.found.evidence.slopePerHour, undefined);
     // two levels that round to the same number keep a decimal
-    const small = memory([...Array(120).fill(81.6), ...Array(23).fill(82.4), 82.45]);
-    assert.match(small.found.explanation, /from about 81\.6 % .* to about 82\.4 % /);
+    assert.deepEqual(detectors.levelsText(81.6, 82.4), ['81.6 %', '82.4 %']);
+    // the title rounds the number the evidence keeps, as the advice does: 84.46 is saved as 84.5
+    const both = memory([...flat(143, 50), 84.46]);
+    assert.match(both.found.title, /to 85 % between/);
+    assert.match(both.advice.summary, /to 85 % between/);
+    // hours that are few keep a decimal, so the rate times the hours gives the rise
+    assert.match(memory([...flat(100, 60), ...ramp(10, 60, 82)]).found.title, /^Memory creeping up: 82 %, about 13 % per hour for 1\.7 hours$/);
 });
 
 test('the words never say "now", and a title names the time of its newest average when that is old', () => {
