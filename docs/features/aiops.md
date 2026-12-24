@@ -632,6 +632,7 @@ tests/unit/aiSettings.test.js runs 6,240 saves with faults: every request for th
 Limits and known gaps:
 
 - The third place covers one server only. The kiosk server runs the pledge check when a sign off is sent to it, and it cannot be told when no file can be written.
+- An older version of the kiosk does not know the small file. When an update is put back to a version from before this change while the small file holds AI off, the settings file decides again.
 - When the server is stopped between the two writes of a save, for example by a power cut, only the first one is saved, and Audit Logs has no row for it. No feature works then that was not asked for.
 - An online request or a model that was asked just before the press is not called back. The incident advisor and Feedback Reports drop an answer that comes after it. The pledge check, Translate to English and the separate Xenova sentiment page finish the request they were working on.
 - The unit tests make the faults with stand ins. A real read only file, a real file held open by another program and a real folder that refuses every write were tried with the store and the save route, without a server. A full disk was not tried. The page was opened in a browser with a stand in for the server's answers.
