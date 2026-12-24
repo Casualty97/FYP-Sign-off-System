@@ -77,9 +77,13 @@ const words = (answer) => openPage().ctx.vaUnusedText(answer);
 test('the line says how many, how large, since when and why', () => {
     assert.equal(words(SOME), '12 photos (34 MB) belong to no submission, the oldest from 3 Nov 2026. Usually the photo was saved, but the submission after it did not go through.');
     assert.equal(words({ ...SOME, count: 1, bytes: 1100000 }), '1 photo (1.0 MB) from 3 Nov 2026 belongs to no submission. Usually the photo was saved, but the submission after it did not go through.');
-    assert.equal(words({ state: 'tooMany', count: 1400, older: 2000 }), '1,400 of 2,000 photos older than 7 days belong to no submission. That is more than half, so they cannot be deleted here: either the submissions were cleared, this is a wrong or older database, '
-        + 'or there are only a few older photos yet. After the submissions were cleared on purpose, delete the photos by hand in the uploads folder of the kiosk (photos and processed).');
-    assert.match(words({ state: 'tooMany', count: 1, older: 1 }), /^1 of 1 photo older than 7 days belongs to no submission\. That is more than half, so it cannot be deleted here: /);
+    assert.equal(words({ state: 'tooMany', count: 1400, older: 2000 }), '1,400 of 2,000 photos older than 7 days belong to no submission. That is more than half, so nothing can be deleted here: '
+        + 'the kiosk may be using a wrong or older database. Check first that the Feedback page shows the submissions you expect, the newest ones too. If it does, or if the submissions were cleared on purpose, '
+        + 'ask the person who looks after the kiosk PC. Do not delete files in the uploads folder yourself.');
+    // a new kiosk: nothing is wrong, there is only little to compare with
+    assert.equal(words({ state: 'tooMany', count: 1, older: 1 }), '1 of 1 photo older than 7 days belongs to no submission. There are too few photos yet to be sure, so nothing can be deleted here for now.');
+    assert.match(words({ state: 'tooMany', count: 9, older: 9 }), /too few photos yet/);
+    assert.match(words({ state: 'tooMany', count: 6, older: 10 }), /wrong or older database/);
     assert.equal(words({ state: 'busy' }), 'Photos that belong to no submission are counted after the archive has finished.');
     assert.equal(words({ state: 'none', count: 0 }), '');
 });
