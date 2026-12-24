@@ -18,6 +18,7 @@ const { createRunner } = require('../../backend/features/aiops/engine');
 const { createOutage } = require('../../backend/features/aiops/outage');
 const { createRecorder } = require('../../backend/features/aiops/healthRecorder');
 const { createReadGuard } = require('../../backend/core/readGuard');
+const vm = require('vm');
 
 const START = Date.parse('2026-12-23T01:00:00Z'); // 09:00 in Singapore
 const MINUTE = 60 * 1000;
@@ -571,5 +572,17 @@ test('the services rule: database checks that got no answer in time are not call
     const kiosk = (minute) => ({ at: new Date(START + minute * MINUTE).toISOString(), results: [{ key: 'kiosk', status: 'down', latencyMs: 3, summary: 'Not reachable', detail: { noAnswer: true } }] });
     const [other] = detectors.detectServices({ runs: [kiosk(0), kiosk(5)], now: START + 30 * MINUTE, sensitivity: 3, quiet: false, everySeconds: 300 });
     assert.equal(other.title, 'Kiosk server down (2 checks in a row)');
+});
+
+test('the facts of an incident on the admin page say "No answer" for a time limit, and "Down" only for a failed connection', () => {
+    const page = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'incidents.js'), 'utf8');
+    const incidentFacts = vm.runInContext(`${page}\nincidentFacts;`, vm.createContext({ document: { addEventListener() {} }, window: {}, console }));
+    const base = { since: START, until: START + 6 * MINUTE, lastFailedAt: START + 5 * MINUTE, failures: 6, message: 'x', endKnown: true, pathFailures: 0 };
+    const facts = (anomaly) => incidentFacts({ ...anomaly, status: 'resolved' }).slice(0, 2).map((tile) => `${tile.label}: ${tile.value}`).join(', ');
+    assert.equal(facts(incidents.outageAnomaly({ ...base, timedOut: 2 })), 'Database: No answer, No answer for: 6 min');
+    assert.equal(facts(incidents.outageAnomaly(base)), 'Database: Down, Down for: 6 min');
+    const rule = { detector: 'services', kind: 'down', subject: 'database', evidence: { status: 'down', runs: 2 } };
+    assert.equal(facts({ ...rule, evidence: { ...rule.evidence, noAnswer: 1 } }), 'Database: No answer, Failed checks: 2 in a row');
+    assert.equal(facts(rule), 'Database: Down, Failed checks: 2 in a row');
 });
 // <Jun Kai end>
