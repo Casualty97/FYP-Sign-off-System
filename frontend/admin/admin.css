@@ -7807,6 +7807,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-facts .is-problem .ui-fact-value { color: #b91c1c; }
 .va-facts .is-problem .va-fact-path { white-space: normal; }
 .va-alert { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; padding: 10px 12px 10px 16px; border: 1px solid #fecaca; border-radius: 10px; background: #fef2f2; font-size: 13px; line-height: 1.5; color: #991b1b; }
+.va-alert-note { border-color: #fde68a; background: #fffbeb; color: #78350f; }
 
 .va-link { padding: 0; border: 0; border-radius: 3px; background: none; font: inherit; font-weight: 600; color: var(--l3-link, var(--theme-btn-primary-bg)); cursor: pointer; }
 .va-link:hover { text-decoration: underline; text-underline-offset: 3px; }
