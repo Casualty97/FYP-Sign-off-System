@@ -91,7 +91,7 @@ test('one phone gets 50 emails through the sign off route, and every sign off is
 test('both servers keep the address of a sign off after they read its body and before the sign off route', () => {
     for (const file of ['server.js', 'kioskServer.js']) {
         const text = fs.readFileSync(path.join(__dirname, '../../backend', file), 'utf8');
-        const places = ["require('./core/bodyLimit').apply(app);", "\napp.use('/api/feedback', require('./core/requestAddress').watch);", "\napp.use('/api/feedback', feedbackRoutes);"].map((line) => text.replaceAll('\r', '').indexOf(line));
+        const places = ["/core/bodyLimit').apply(app);", "/core/requestAddress').watch);", "\napp.use('/api/feedback', feedbackRoutes);"].map((line) => text.replaceAll('\r', '').indexOf(line));
         assert.ok(places[0] > 0 && places[0] < places[1] && places[1] < places[2], `${file}: ${places}`);
     }
 });

@@ -45,7 +45,8 @@ const exportRoutes = require('../../backend/features/archive/exportRoutes');
 const isGuard = (router, handle) => GUARDS.includes(handle) || (router === exportRoutes && handle.name === 'requireDataExportUnlocked');
 // put in front of the routes of a file, and they answer nothing themselves
 const { middleware: policyChanges } = require('../../backend/features/serverControl/policyChanges');
-const goesOn = (handle) => handle === policyChanges || String(handle) === "(req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }";
+const { watch: signOffs } = require('../../backend/features/feedback/recentSignOff');
+const goesOn = (handle) => [policyChanges, signOffs].includes(handle) || String(handle) === "(req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }";
 
 // ---------------------------------------------------------------- reading the routes
 // /api/admin/... and the admin part of another feature, such as /api/pledgeboard/admin/topics. Express takes capitals as
