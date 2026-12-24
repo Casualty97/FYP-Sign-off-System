@@ -1262,6 +1262,12 @@ function vaStartDownload(runId) {
     showNotification('The download has started', 'info');
 }
 
+// A run the server stopped in the middle of its delete step, without a good zip afterwards (recoverRow in
+// visitorRunner.js): nobody knows whether its records were deleted, whatever its status is
+function vaDeleteUnknown(run) {
+    return String(run.error || '').startsWith('The server stopped during the delete step');
+}
+
 function vaCheckWatched() {
     if (!vaWatchRunId || (vaData.running && vaData.running.runId === vaWatchRunId)) return;
     const run = vaRuns.find((r) => r.id === vaWatchRunId);
@@ -1269,8 +1275,9 @@ function vaCheckWatched() {
     vaWatchRunId = null;
     if (document.getElementById('va-archive-dialog').open && vaLiveRunId === run.id) return;
     const [kind, text] = { done: ['success', 'Archive complete'], saved: ['info', 'Archive saved, the records were kept'], failed: ['error', 'Archive failed'], interrupted: ['warning', 'Archive interrupted'] }[run.status];
-    const message = run.error && run.status !== 'done' ? `${text}: ${run.error}` : text;
-    showNotification(message, kind);
+    const unknown = vaDeleteUnknown(run);
+    const message = unknown ? run.error : run.error && run.status !== 'done' ? `${text}: ${run.error}` : text;
+    showNotification(message, unknown ? 'error' : kind);
     vaAnnounce(vaSentence(message));
 }
 
@@ -1772,6 +1779,7 @@ function vaShowResult(run) {
     const titles = { done: 'Archive complete', saved: 'Archive saved', failed: 'Archive failed', interrupted: 'Archive interrupted' };
     let lead = 'The server stopped before the file was checked. Nothing was deleted. You can start the archive again.';
     if (run.status === 'done') lead = `${total.text} ${total.n === 1 ? 'was' : 'were'} saved to the zip file, checked, and deleted from the database.`;
+    else if (vaDeleteUnknown(run)) lead = 'It is not known whether the records were deleted.';
     else if (run.status === 'saved') lead = run.deleteRecords === false ? 'The archive was saved and checked. The records are still in the database, as chosen.' : 'The archive was saved and checked, but the records are still in the database.';
     else if (run.status === 'failed') lead = 'The archive could not be made. Nothing was deleted.';
     const rows = [];

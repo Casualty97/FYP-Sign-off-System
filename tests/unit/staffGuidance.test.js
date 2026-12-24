@@ -172,8 +172,9 @@ test('part 1 and the findings are both about the last time the incident opened, 
 test('a server close to its memory limit: the step names the real restart button and says this advice does not press it', () => {
     const text = stepFor(guidanceFor(found('memory', { heap: 'seen' })), 'heap');
     assert.match(text, /^The server named in that finding was close to its own memory limit\. This advice restarts nothing by itself\. If it keeps happening/);
-    // the way to restart is the one the adviser gives (RESTART_APP in playbooks.js), with the switch back to Automatic
-    const way = sourceOf('backend/features/aiops/playbooks.js').match(/const RESTART_APP = 'restart the app at a quiet time: ([^']+)';/)[1].split('**').join('');
+    // the way to restart is the one the adviser gives (RESTART_APP in playbooks.js), with the switch back to Automatic.
+    // This sentence names the System Admin itself, so it leaves out the mark behind the page
+    const way = sourceOf('backend/features/aiops/playbooks.js').match(/const RESTART_APP = 'restart the app at a quiet time: ([^']+)';/)[1].split('**').join('').replace(' (System Admin only)', '');
     assert.equal(way, 'Operating Hours in the sidebar, switch to Manual, press Restart application, then switch back to Automatic');
     assert.equal(text.includes(`A System Admin can do it by hand: ${way}.`), true, text);
     assert.match(text, /It restarts the whole kiosk application, so choose a time when no visitor is using the kiosk/);
