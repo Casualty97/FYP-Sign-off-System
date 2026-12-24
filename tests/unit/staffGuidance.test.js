@@ -299,7 +299,7 @@ test('the saved line of the busiest programmes is named the way the incident fil
     assert.equal(page.includes("const by = d.by === 'memory' ? 'by memory' : 'by CPU';"), true);
     assert.equal(page.includes("'<p class=\"mt-gap mt-inv-progs\"><b>Busiest programmes ' + by + ' when it opened:</b> '"), true);
     // the line comes before the findings and the advice in the readings part
-    assert.equal(page.includes('body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra)'), true);
+    assert.equal(page.includes('body + miFileProgrammes(data, extra) + miFileServers(extra) + miFileGuidance(extra)'), true);
     // processes.js names the kiosk's own programmes like this in that line
     const names = sourceOf('backend/features/aiops/processes.js');
     for (const part of ["NODE_KIOSK = 'Node.js (the kiosk)'", "NODE_OTHER = 'Node.js (not identified as the kiosk)'", "node: 'Node.js'", "mysqld: 'MySQL'", "ollama: 'Ollama'", "ollama: 'the local AI'"]) assert.equal(names.includes(part), true, part);

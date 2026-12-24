@@ -218,7 +218,8 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   `programmes` event on the incident's timeline: `{ by, programmes: [{ name, cpu, memoryMb, keep?, kiosk? }] }`. A
   list saved before the process id check has `keep: 'the kiosk'` on plain `Node.js` and no `kiosk` field. The incident
   file (`miFileProgrammes`) shows only the names and amounts of a saved list, so an old one shows `Node.js` with no
-  claim. `incidentBusiestList` draws only the list of right now, where a Node.js entry says "leave it running" only
+  claim. It shows the list saved for the opening the file is about, with the time it was saved, never the list of another
+  opening. When none was saved for that opening (the read failed) it says so. `incidentBusiestList` draws only the list of right now, where a Node.js entry says "leave it running" only
   with `kiosk: true`. The busy
   programme may be closed by the time an admin opens the incident, so the list from the moment it was found is kept.
   Only names and amounts are saved, never command lines. The check does not wait for the reading, and a failed reading

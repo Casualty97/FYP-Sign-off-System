@@ -35,7 +35,7 @@ const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
 function filePage(now = T + 20 * MIN) {
     const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', `${name}.js`), 'utf8');
     const page = vm.createContext({ clock: { now }, escapeHtml: String, incidentText: String, incidentAiNote: () => '', uiIcon: () => '', maintenanceVerdict: { when: (ms) => iso(ms + 8 * 60 * MIN).slice(11, 16) } });
-    vm.runInContext('Date.now = () => clock.now;', page);
+    vm.runInContext('Date = class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } };', page);
     vm.runInContext(read('maintenanceIncidents').split(/\r?\n/).filter((line) => line !== 'miBind();').join('\n'), page);
     return page;
 }
@@ -89,6 +89,36 @@ test('records that no longer reach back to those minutes never read as "nothing 
     assert.equal(await part1([], T + 400 * DAY), `No record of a change is left. The admin actions are kept for 365 days, so older ones may be missing here. ${LOGS}`);
     tables.audit = [audit('AIOPS_SETTINGS_UPDATE', 20)];
     assert.ok((await part1([], T + 8 * DAY)).endsWith(`Detection settings were saved by staff1 Admin actions ${LOGS}`));
+});
+
+test('the busiest programmes are the ones saved for the opening the file is about, with their time', () => {
+    const OPEN2 = T + 20 * MIN, OPEN3 = T + 60 * MIN;
+    const event = (id, type, ms, detail = {}) => ({ id, type, at: iso(ms), detail });
+    const list = (id, ms, name, by = 'cpu') => event(id, 'programmes', ms, { by, programmes: [{ name, cpu: 85, memoryMb: 900 }] });
+    const twice = [event(1, 'opened', T), list(2, T + 2000, 'Google Chrome'), event(3, 'resolved', T + 13 * MIN), event(4, 'reopened', OPEN2)];
+    const part = (events, to, { now = OPEN2 + 5 * MIN, incident = {} } = {}) => words(filePage(now).miFileProgrammes({ events, incident: { detector: 'spike', subject: 'cpu', ...incident } }, { file: { to: iso(to) } }));
+    const shows = (name, time) => `Busiest programmes by CPU when it opened: ${name} (85% CPU, 900 MB). This list was saved at ${time}.`;
+    const none = (time) => `No list of the busiest programmes was saved when it opened at ${time}, so which ones were busy then is not known.`;
+    // the read failed when it opened again: the list of 10:00 is not the list of 10:20
+    assert.equal(part(twice, OPEN2), none('10:20'));
+    assert.equal(part(twice, T), shows('Google Chrome', '10:00'));
+    const both = [...twice, list(5, OPEN2 + 3000, 'Blender')];
+    assert.equal(part(both, OPEN2), shows('Blender', '10:20'));
+    assert.equal(part(both, T), shows('Google Chrome', '10:00'));
+    // a third opening while the file is still about the second
+    assert.equal(part([...both, event(6, 'resolved', T + 30 * MIN), event(7, 'reopened', OPEN3), list(8, OPEN3 + 1000, 'Zoom')], OPEN2, { now: OPEN3 + MIN }), shows('Blender', '10:20'));
+    // the clock was set back after the list was asked for: the order they were written in decides, not the time
+    assert.equal(part([...twice, list(5, T - 60 * MIN, 'Blender')], OPEN2), shows('Blender', '09:00'));
+    // the opening itself is not in the history: the time decides
+    assert.equal(part(twice.slice(0, 3), OPEN2), none('10:20'));
+    assert.equal(part([...twice.slice(0, 3), list(5, OPEN2 + 3000, 'Blender')], OPEN2), shows('Blender', '10:20'));
+    // the read takes some seconds, so nothing is said in the first minute
+    assert.equal(part(twice, OPEN2, { now: OPEN2 + 59000 }), '');
+    assert.equal(part(twice, OPEN2, { now: OPEN2 + 60000 }), none('10:20'));
+    // only a CPU or memory incident of a reading keeps a list, and never a test
+    for (const incident of [{ subject: 'gpu' }, { detector: 'services', subject: 'database' }, { test: true }]) assert.equal(part(twice.slice(3), OPEN2, { incident }), '', JSON.stringify(incident));
+    for (const incident of [{ detector: 'drift', subject: 'memory' }, { detector: 'timeOfDay' }]) assert.equal(part(twice.slice(3), OPEN2, { incident }), none('10:20'), JSON.stringify(incident));
+    assert.equal(words(filePage().miFileProgrammes({ events: null, incident: { detector: 'spike', subject: 'cpu' } }, { file: { to: iso(T) } })), '', 'a history that could not be read');
 });
 
 test('a failed read of the PC reading is said as that, and never as a reading that was not kept', async () => {

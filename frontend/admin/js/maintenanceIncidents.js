@@ -1321,19 +1321,34 @@ function miFileReads(extra, data) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
+    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data, extra) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
 }
 
-// the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not now
-function miFileProgrammes(data) {
-    const events = data && Array.isArray(data.events) ? data.events.filter((ev) => ev && ev.type === 'programmes' && ev.detail) : [];
-    if (!events.length) return '';
-    const d = events[events.length - 1].detail;
+// the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not
+// now. An incident that opened more than once can have a list for each opening, so only the one of the opening this file is
+// about counts: the ids only go up, so it is the list written after that opening and before the next one. When that opening
+// is not in the history, the times decide
+function miFileProgrammes(data, extra) {
+    if (!data || !Array.isArray(data.events)) return '';
+    const to = extra && extra.file ? miMs(extra.file.to) : miMs(data.started);
+    const events = data.events.filter((ev) => ev && ev.detail).slice().sort((a, b) => a.id - b.id);
+    const isOpening = (ev) => ev.type === 'opened' || ev.type === 'reopened';
+    const opening = events.findLast((ev) => isOpening(ev) && miMs(ev.at) === to);
+    const after = events.filter((ev) => (opening ? ev.id > opening.id : miMs(ev.at) >= to));
+    const next = after.findIndex(isOpening);
+    const saved = (next < 0 ? after : after.slice(0, next)).findLast((ev) => ev.type === 'programmes');
+    const inc = data.incident || {};
+    if (!saved) {
+        // reading the list takes some seconds, and only these incidents keep one (keptFor in processes.js)
+        const kept = ['spike', 'timeOfDay', 'drift'].includes(inc.detector) && ['cpu', 'memory'].includes(inc.subject) && !inc.test;
+        return kept && to !== null && Date.now() - to >= 60000 ? '<p class="mt-soft mt-gap">No list of the busiest programmes was saved when it opened ' + miEsc(miAt(new Date(to).toISOString())) + ', so which ones were busy then is not known.</p>' : '';
+    }
+    const d = saved.detail, when = ' This list was saved ' + miEsc(miAt(saved.at)) + '.';
     const list = Array.isArray(d.programmes) ? d.programmes : [];
     const by = d.by === 'memory' ? 'by memory' : 'by CPU';
-    if (!list.length) return '<p class="mt-soft mt-gap">No programme stood out ' + by + ' when it opened.</p>';
+    if (!list.length) return '<p class="mt-soft mt-gap">No programme stood out ' + by + ' when it opened.' + when + '</p>';
     const one = (p) => miEsc(p.name) + ' (' + (Number.isFinite(Number(p.cpu)) ? Math.round(Number(p.cpu)) + '% CPU, ' : '') + (Number.isFinite(Number(p.memoryMb)) ? Math.round(Number(p.memoryMb)) + ' MB' : 'memory not read') + ')';
-    return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.</p>';
+    return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.' + when + '</p>';
 }
 
 // under the readings: what the readings from inside the admin and kiosk servers say (serverDiagnosis.js on the server)
