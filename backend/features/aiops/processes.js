@@ -66,6 +66,19 @@ function kioskRows(nodeRows, kiosk) {
     return { rows: new Set([...servers, ...starters]), both: found.every((list) => list.length > 0) };
 }
 
+// Which MySQL install each mysqld row belongs to: the first mysqld process of its line of parents, because on Windows one
+// install runs as two processes. An empty map when a process id or a parent is not known: then they cannot be told apart
+function mysqlInstalls(rows) {
+    const byPid = new Map(rows.map((row) => [row.pid, row])), out = new Map();
+    if (!rows.every((row) => isPid(row.pid) && isPid(row.ppid))) return out;
+    for (const row of rows) {
+        let top = row;
+        for (let i = 0; i < rows.length && byPid.has(top.ppid); i++) top = byPid.get(top.ppid);
+        out.set(row, top.pid);
+    }
+    return out;
+}
+
 // rows: [{ name, cpu (percent of one core), memoryBytes, pid?, ppid?, startFrom?, startTo? }] -> one entry per programme,
 // cpu as a percent of the whole PC, the busiest first, at most `limit`; MySQL and Ollama carry keep: what they are.
 // kiosk is what kioskFromReadings gives, or null when no reading could be used
@@ -74,15 +87,19 @@ function summarise(rows, by = 'cpu', cores = (os.cpus() || []).length || 1, limi
     const list = (Array.isArray(rows) ? rows : []).filter((row) => row && typeof row === 'object');
     const nodeRows = list.filter((row) => baseName(row.name).toLowerCase() === 'node');
     const mine = kioskRows(nodeRows, kiosk || {});
+    const installs = mysqlInstalls(list.filter((row) => baseName(row.name).toLowerCase() === 'mysqld'));
+    const servers = new Set(installs.values()).size;
     for (const row of list) {
         const base = baseName(row.name);
         if (!base || HIDDEN.has(base.toLowerCase())) continue;
         const isNode = nodeRows.includes(row);
         const isKiosk = mine.rows.has(row);
-        const keep = isKiosk ? 'the kiosk' : own(KEEP, base.toLowerCase());
+        // with more than one MySQL this list cannot say which one the kiosk uses
+        const install = servers > 1 ? installs.get(row) : undefined;
+        const keep = isKiosk ? 'the kiosk' : install !== undefined ? `one of ${servers} MySQL servers on this PC, so it may be the kiosk's database` : own(KEEP, base.toLowerCase());
         const name = isKiosk ? NODE_KIOSK : isNode && mine.both && isPid(row.pid) ? NODE_OTHER : friendly(base);
         // Ollama and its runner are one programme; the prefix keeps another programme with the same name apart
-        const group = isNode || keep ? `own:${name}` : `other:${base.toLowerCase()}`;
+        const group = isNode || keep ? `own:${name}${install === undefined ? '' : `:${install}`}` : `other:${base.toLowerCase()}`;
         const entry = groups.get(group) || { name, cpu: 0, memoryMb: 0, ...(keep ? { keep } : {}), ...(isKiosk ? { kiosk: true } : {}) };
         entry.cpu += Math.max(0, Number(row.cpu) || 0) / Math.max(1, cores);
         entry.memoryMb += Math.max(0, Number(row.memoryBytes) || 0) / (1024 * 1024);

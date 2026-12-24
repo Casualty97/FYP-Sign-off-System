@@ -203,7 +203,8 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   Kiosk database` (`RPXKioskMySQL`) on an installed kiosk, `MySQL84` on a development PC. Only the admin server runs the
   lookup, in the background, so the help and the System Health check never wait for it.
 - `processes.js` (`GET /processes?by=cpu|memory`): the busiest programmes, one PowerShell read kept 15 s (ps on Linux);
-  MySQL and Ollama come back marked keep, Windows' own processes, the antivirus and the reading's own PowerShell are
+  MySQL and Ollama come back marked keep. When more than one MySQL runs on the PC (told apart by process id and parent),
+  each is an entry of its own whose keep says that it is one of them and may be the kiosk's database. Windows' own processes, the antivirus and the reading's own PowerShell are
   never listed. A Node.js process is listed as `Node.js (the kiosk)` (keep, `kiosk: true`) only when its process id
   and start time match a kiosk server in the server readings of the last 90 s, or when it is the Node.js process that
   started that server. The start time may be 3 s off, on top of the time the process list took. Another Node.js process
