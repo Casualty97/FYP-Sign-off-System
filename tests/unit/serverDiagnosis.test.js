@@ -93,6 +93,13 @@ test('a block of the admin server explains a database incident only when a slow 
     // before it can still fit, one that ended 30 s before it was saved cannot, and one that came after it cannot
     assert.equal(words(slow(), -330), before('slow'));
     assert.equal(words(slow({ since: at(-290), points: [] }), -300), fits('11:55 am'));
+    // early: every block seen was over before the first slow or failed check, so none of them is a cause to look into
+    const early = (incident, blocks, kiosk = []) => {
+        const blocked = (list) => (s) => (list.includes(s) ? { loopMaxMs: 1800, cpu: 0 } : {});
+        return causeOf(diagnose(incident, { admin: series({ change: blocked(blocks) }), kiosk: series({ pid: 20, change: blocked(kiosk) }) }, NOW), 'blocked').early;
+    };
+    assert.deepEqual([early(down, [-540]), early(slow(), [-540, -330])], [true, true]);
+    assert.deepEqual([early(down, [-540, -150]), early(down, [-540], [0]), early(down, [0]), early(down, []), early({ ...slow(), evidence: null }, [-540])], [undefined, undefined, undefined, undefined, undefined]);
     // between the two checks: neither can be said
     for (const s of [-270, -150, -30]) assert.equal(words(slow(), s), '', `slow, blocked at ${s} s`);
     // the answers of another opening, or none that can be read, say nothing about this one

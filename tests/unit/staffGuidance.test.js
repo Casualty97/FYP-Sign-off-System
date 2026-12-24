@@ -93,6 +93,10 @@ test('each cause that is seen gets the step written for it', () => {
     const byFix = (value) => { const servers = found('requests', { restart: 'seen' }); servers.causes.find((c) => c.key === 'restart').byFix = value; return stepFor(guidanceFor(servers), 'restart'); };
     assert.equal(byFix(true), 'The kiosk server started again because the fix of this incident started it. Find out why it had stopped before that: a crash, an update, or a person stopping it.');
     for (const other of [false, 'yes', 1, null]) assert.equal(byFix(other), step('requests', 'restart'), String(other));
+    // and a block that was over before the first bad database check is no work either
+    const early = (value) => { const servers = found('requests', { blocked: 'seen' }); servers.causes.find((c) => c.key === 'blocked').early = value; return stepFor(guidanceFor(servers), 'blocked'); };
+    assert.equal(early(true), 'The server had stopped answering and was back before the first slow or failed database check of this incident, so that finding does not explain it. Look at the possible explanations listed here.');
+    for (const other of [false, 'yes', 1, null]) assert.equal(early(other), step('requests', 'blocked'), String(other));
     assert.match(step('cpu', 'cpuShare'), /the kiosk's own work added to the load. Find out what the kiosk was doing at that time/);
     assert.match(step('memory', 'memoryShare'), /the kiosk's own work added to the load. Find out what the kiosk was doing at that time/);
 });

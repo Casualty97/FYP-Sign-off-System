@@ -93,6 +93,8 @@ const STEPS = {
     byFix: 'The kiosk server started again because the fix of this incident started it. Find out why it had stopped before that: a crash, an update, or a person stopping it.',
     blocked: 'A server stopped answering for a moment. Find out what the server named in that finding was doing at the time it gives, ' +
         'for example an archive run, a data export or a large upload.',
+    early: 'The server had stopped answering and was back before the first slow or failed database check of this incident, so that finding does not explain it. ' +
+        'Look at the possible explanations listed here.',
     pool: 'Requests had to queue for the database. Find out what used the database at that time: an archive run, a large data export, or many visitors saving at once. ' +
         'If a database incident opened at about the same time, read the advice in the panel of the database incident too.',
     // the same way as RESTART_APP in aiops/playbooks.js, back to Automatic included
@@ -244,7 +246,8 @@ function read(diagnosis) {
         if (!is(key, 'seen')) continue;
         // a full core and a large share of the CPU lead to the same step, so it is given once
         if (key === 'busy' && is('cpuShare', 'seen')) continue;
-        out.steps.push({ key, text: key === 'restart' && causes.some((c) => c.key === key && c.byFix === true) ? STEPS.byFix : STEPS[key] });
+        const [cause] = causes.filter((c) => c.key === key);
+        out.steps.push({ key, text: key === 'restart' && cause.byFix === true ? STEPS.byFix : key === 'blocked' && cause.early === true ? STEPS.early : STEPS[key] });
     }
     // where to look for what those steps ask is given once, however many causes share it
     if (is('restart', 'seen')) out.steps.push({ key: 'log', text: LOG });

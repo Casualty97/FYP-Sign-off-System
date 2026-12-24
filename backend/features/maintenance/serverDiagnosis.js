@@ -399,17 +399,20 @@ function dbChecksOf(incident, startMs) {
     const later = (slow && Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null && t > since);
     return { word: slow ? 'slow' : 'failed', since, slow: slow ? [since, ...later] : [] };
 }
+const isEarly = (l, checks, shift) => Date.parse(l.at) + shift < checks.since - ROUND_MS;
 function dbCheckLine(l, checks, shift) {
     const at = Date.parse(l.at), from = at - (spanOf(l) || EVERY_MS + SLACK_MS);
-    if (at + shift < checks.since - ROUND_MS) return `That was before the first ${checks.word} database check of this incident (${clock(checks.since)}), so the block does not explain it.`;
+    if (isEarly(l, checks, shift)) return `That was before the first ${checks.word} database check of this incident (${clock(checks.since)}), so the block does not explain it.`;
     const saved = checks.slow.find((t) => t > from - shift && t - ROUND_MS <= at + shift);
     return saved === undefined ? null : `The slow database check saved at ${clock(saved)} ran at about that time. The admin server runs and times that check itself, ` +
         'so if it was blocked then, the check was slow even when MySQL was fine.';
 }
 
-// dbChecks: the checks of an incident about the database, else null
+// dbChecks: the checks of an incident about the database, else null. early: every block seen was over before the first of
+// them, so staffGuidance.js does not send anyone after it
 function blockedCause(readings, dbChecks, win) {
     const cause = { key: 'blocked', title: 'A server was blocked and could not answer', for: [], against: [], unknown: [] };
+    let others = 0;
     const values = valuesOf(readings, 'loopMaxMs');
     for (const [server, l, v] of values) {
         if (v < BLOCKED_MS) continue;
@@ -431,9 +434,12 @@ function blockedCause(readings, dbChecks, win) {
                 `For at least ${(idleT / 10).toFixed(1)} s${idleT * 200 > v ? ', more than half of it,' : ''} it was waiting, not running: ` +
                 'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
         }
-        const about = server === 'admin' && dbChecks ? dbCheckLine(l, dbChecks, win.shift || 0) : null;
+        const checked = server === 'admin' && dbChecks;
+        const about = checked ? dbCheckLine(l, dbChecks, win.shift || 0) : null;
         if (about) cause.for.push(about);
+        if (!checked || !isEarly(l, dbChecks, win.shift || 0)) others += 1;
     }
+    if (cause.for.length && !others) cause.early = true;
     const top = highest(values);
     if (!cause.for.length && top && top[2] < BLOCKED_MS) {
         if (top[2] >= BLOCKED_MS - READ_SHORT_MS) {
