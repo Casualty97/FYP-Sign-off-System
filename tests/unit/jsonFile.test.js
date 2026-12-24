@@ -57,15 +57,17 @@ test('a default that takes the place of a lost settings file is told in the log,
     });
     const others = (made) => {
         clear();
-        Object.assign(ages, { 'b.json': undefined, 'b.json.4711.tmp': undefined }, made);
+        Object.assign(ages, Object.fromEntries(Object.keys(ages).map((name) => [name, undefined])), made);
         for (const name of Object.keys(made)) fs.writeFileSync(path.join(path.dirname(FILE), name), '{}');
         lines.length = 0;
         paths.dataFile('a.json');
         assert.equal(fs.readFileSync(FILE, 'utf8'), '{"from":"the default"}');
         return [...lines];
     };
-    for (const made of [{}, { 'b.json': 0.5 }, { 'b.json': -5 }, { 'b.json.4711.tmp': 60 }]) assert.deepEqual(others(made), [], JSON.stringify(made));
-    assert.deepEqual(others({ 'b.json': 2 }), ['⚠️ a.json was not in the data folder of the kiosk, so the built in one was copied there. When the kiosk had this file before, its settings are lost: check them on the admin page and save them again, or put the file back from a backup.']);
+    // a new kiosk: its first hour, and what the installer and an update make before the first start
+    for (const made of [{}, { 'form-ui.json': 59 }, { 'form-ui.json': -5 }, { 'form-ui.json.4711.tmp': 6000 }, { 'bluetoothAssets.json': 6000, 'update-checks.json': 6000 }]) assert.deepEqual(others(made), [], JSON.stringify(made));
+    for (const name of ['parametersConfig.json', 'pledge-topics.json']) assert.equal(others({ [name]: 61 }).length, 1, name);
+    assert.deepEqual(others({ 'form-ui.json': 61, 'bluetoothAssets.json': 1 }), ['⚠️ a.json was not in the data folder of the kiosk, so the built in one was copied there. When the kiosk had this file before, its settings are lost: check them on the admin page and save them again, or put the file back from a backup.']);
     paths.dataFile('a.json');
     assert.equal(lines.length, 1, 'once');
     // the other server was first: it says so

@@ -14,14 +14,16 @@ const DEFAULTS = path.join(BACKEND, 'config', 'defaults'); // committed starting
 // <Jun Kai start>
 // The files that every kiosk only gets when their page is opened for the first time
 const MADE_LATER = ['dashboard-layout.json', 'tablet-names.json'];
+// The files that both servers make as soon as they start, and that no install step makes
+const MADE_AT_START = ['parametersConfig.json', 'form-ui.json', 'pledge-topics.json'];
 // Said when a default took the place of a settings file on a kiosk that ran before: it was deleted, or an update brought a
-// new one. A new kiosk makes all its files in its first run, so there none is older than this server
+// new one. A kiosk is new until one of the files above was there an hour before this server started
 function tellCopied(name) {
   const started = Date.now() - process.uptime() * 1000;
   const wasThere = (other) => {
-    try { return other.endsWith('.json') && fs.statSync(path.join(DATA, other)).birthtimeMs < started - 60 * 1000; } catch { return false; }
+    try { return fs.statSync(path.join(DATA, other)).birthtimeMs < started - 60 * 60 * 1000; } catch { return false; }
   };
-  if (MADE_LATER.includes(name) || !fs.readdirSync(DATA).some(wasThere)) return;
+  if (MADE_LATER.includes(name) || !MADE_AT_START.some(wasThere)) return;
   console.warn(`⚠️ ${name} was not in the data folder of the kiosk, so the built in one was copied there. When the kiosk had this file before, its settings are lost: check them on the admin page and save them again, or put the file back from a backup.`);
 }
 // <Jun Kai end>
