@@ -1,0 +1,184 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what the real routes print and keep about a visitor: a made up visitor goes through every route that can log
+// one while files, mail and the database fail, and no line may hold the name, the address or the photo. The three delete
+// routes also say when a photo stays. Everything lies in a temporary folder. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const util = require('util');
+const { create, request, settle } = require('./helpers/kioskRoutes');
+
+const printed = []; // debug lines too: LOG_LEVEL=debug shows them
+for (const name of ['debug', 'log', 'info', 'warn', 'error']) console[name] = (...parts) => { printed.push(util.format(...parts)); };
+
+const NAME = 'Zebraquokka Tan';
+const EMAIL = 'Zebraquokka.TAN@example.org';
+const PNG = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a00000000', 'hex').toString('base64')}`;
+const down = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' });
+
+// the feedback table: enough for the routes that delete from it
+const table = new Map();
+let fails = null; // the statements that get an error
+const has = (value, list) => list.flat().some((other) => String(other).toLowerCase() === String(value).toLowerCase());
+function answer(sql, params) {
+    const s = sql.trim();
+    if (fails && fails.test(s)) return fails.error || down();
+    if (/FROM admin_users/i.test(s)) return [{ id: 1, role: 'system_admin', is_active: 1 }];
+    if (/^SELECT\s+f\.id,\s+f\.user_id,\s+f\.photo_path/.test(s)) return [...table.values()].filter((row) => /created_at <|AND f.created_at/.test(s) || has(row.id, params));
+    if (/^SELECT id(, created_at, is_active, comment)? FROM feedback WHERE/.test(s)) return [...table.values()].filter((row) => has(row.id, params));
+    if (/^DELETE FROM feedback WHERE id IN/.test(s)) return { affectedRows: params.flat().filter((id) => table.delete(id)).length };
+    const asked = s.match(/^SELECT (\w+) AS path FROM feedback /);
+    if (asked) return [...table.values()].filter((row) => has(row[asked[1]], params)).map((row) => ({ path: row[asked[1]] }));
+    return undefined;
+}
+
+const kiosk = create({ answer });
+const paths = require('../../backend/core/paths');
+paths.DATA = path.join(kiosk.folder, 'data');
+const log = require('../../backend/core/log');
+const auth = require('../../backend/core/auth');
+const db = require('../../backend/core/db');
+const { tryAgain } = require('../../backend/features/archive/photoDelete');
+kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
+auth.loginUser = (username, password, done) => done(null, { id: 1, username, role: 'system_admin' });
+const events = log.captureEvents('test', { dir: path.join(kiosk.folder, 'logs') });
+test.after(async () => { await settle(); events.stop(); kiosk.remove(); });
+
+const kept = () => fs.readFileSync(events.file, { encoding: 'utf8', flag: 'a+' }).split('\n').filter(Boolean).map((line) => JSON.parse(line).message);
+const upload = (stored) => path.join(kiosk.uploads, stored);
+const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
+const notes = () => fs.readdirSync(path.join(paths.DATA, 'photos-to-delete'));
+const ADMIN = { user: { id: 1, username: 'admin7', role: 'system_admin' } };
+// what was printed and kept since the last call; none of it may show the visitor
+function lines() {
+    const all = printed.splice(0);
+    for (const line of [...all, ...kept()]) assert.doesNotMatch(line, /quokka/i);
+    return all.join('\n');
+}
+
+test.beforeEach(() => {
+    fails = null;
+    table.clear();
+    for (const name of ['photos', 'processed']) {
+        fs.rmSync(upload(name), { recursive: true, force: true });
+        fs.mkdirSync(upload(name), { recursive: true });
+    }
+});
+
+test('a sign off with failing files, mail and database statements leaves no line with the visitor', async () => {
+    const session = {};
+    const ask = (url, body) => request(kiosk, 'POST', `/api/feedback/${url}`, { session, body, waitMs: 8000 });
+    const photo = { photo: PNG, userName: NAME, device: 'mobile', theme: 'nature' };
+    const raw = await ask('save-photo', photo);
+    const done = await ask('save-processed-photo', photo);
+    assert.deepEqual([raw.status, done.status], [200, 200], raw.text + done.text);
+    assert.match(raw.body.photoId, /^Zebraquokka_Tan_mobile_/);
+    const [preset] = kiosk.config.contentSettings.pledgePresets;
+    const signOff = {
+        device: 'mobile', theme: 'nature',
+        userData: { name: NAME, email: EMAIL, pledge: preset.text, pledgeTopic: preset.topic, photoId: raw.body.photoId, processedPhotoId: done.body.processedPhotoId, answers: { 1: '5' }, retention: 'longterm' }
+    };
+    lines();
+    kiosk.mails.push = (mail) => { // what a mail server answers names the address, and nodemailer adds the attachment
+        throw Object.assign(new Error(`550 5.1.1 <${mail.to}>: user unknown`), { rejected: [mail.to], path: upload(`photos/${raw.body.photoId}`) });
+    };
+    const sent = await ask('submit-feedback', signOff);
+    assert.equal(sent.status, 200, sent.text);
+    await settle(200);
+    assert.match(lines(), /550 5\.1\.1 <<email>>: user unknown/, 'the mail failed and was told');
+
+    for (const statement of [/FROM users/, /^INSERT INTO users/, /^INSERT INTO feedback \(/, /^INSERT INTO feedback_answers/, /^UPDATE/, /./]) {
+        fails = statement;
+        await ask('submit-feedback', signOff);
+        await settle(200);
+        lines();
+    }
+    fails = null;
+    for (const name of ['photos', 'processed', 'lost-found']) { // a file in the place of the folder: every write fails
+        fs.rmSync(upload(name), { recursive: true, force: true });
+        fs.writeFileSync(upload(name), '');
+    }
+    assert.equal((await ask('save-photo', photo)).status, 500);
+    assert.equal((await ask('save-processed-photo', photo)).status, 500);
+    await ask('submit-feedback', signOff);
+    await ask('lost-found', { name: NAME, email: EMAIL, itemDescription: 'keys', photo: PNG });
+    await ask('visitor-passport', { email: EMAIL });
+    await settle(200);
+    assert.match(lines(), /Error saving photo: Error: E[A-Z]+: .*open '.*photo-of-a-visitor'/);
+    for (const name of ['photos', 'processed', 'lost-found']) fs.rmSync(upload(name));
+});
+
+test('an admin who sends, looks up or removes something of a visitor leaves no line with the visitor', async () => {
+    const ask = (method, url, body) => request(kiosk, method, url, { session: structuredClone(ADMIN), body, waitMs: 8000 });
+    for (fails of [null, /./]) {
+        await ask('POST', '/api/feedback/send-email', { email: EMAIL, userName: NAME, photoPath: `photos/${NAME}.png` });
+        await ask('POST', '/api/feedback/test-email', { email: EMAIL });
+        await ask('POST', '/api/feedback/feedback/7/retry-email', {});
+        for (const url of ['feedback', 'archive', 'vips', 'users']) await ask('GET', `/api/admin/${url}?search=${encodeURIComponent(EMAIL)}`);
+        await ask('POST', '/api/admin/vips', { name: NAME });
+        await ask('DELETE', `/api/admin/vips/${encodeURIComponent(NAME)}`);
+        await settle(200);
+    }
+    assert.match(lines(), /ECONNREFUSED/);
+});
+
+const ROUTES = {
+    'one sign off': () => ['DELETE', '/api/admin/feedback/7', undefined],
+    'the chosen archived ones': () => ['POST', '/api/admin/archive/delete-selected', { feedbackIds: [7, 8], password: 'made up' }],
+    'the archived ones before a day': () => ['POST', '/api/admin/archive/delete-by-date', { beforeDate: '2026-12-01', password: 'made up' }]
+};
+const RAW = 'photos/Zebraquokka_Tan_mobile_2026-11-24T12-25-54-178Z_f57285e4b7ee1bc8.png';
+const DONE = 'processed/Zebraquokka_Tan_mobile_nature_processed_2026-11-24T12-25-55-178Z_f57285e4b7ee1bc9.png';
+for (const [what, route] of Object.entries(ROUTES)) {
+    const send = () => {
+        const [method, url, body] = route();
+        return request(kiosk, method, url, { session: structuredClone(ADMIN), body, waitMs: 8000 });
+    };
+    const signOff = () => {
+        table.set(7, { id: 7, user_id: 3, photo_path: RAW, processed_photo_path: DONE, name: NAME, is_active: 1, created_at: new Date('2026-11-24') });
+        for (const stored of [RAW, DONE]) fs.writeFileSync(upload(stored), 'photo');
+    };
+
+    test(`the delete of ${what}: a photo that stays is told to the admin and goes later`, async () => {
+        signOff();
+        fs.rmSync(upload(RAW));
+        fs.mkdirSync(upload(RAW)); // a folder: no program can delete it as a file
+        lines();
+        const stuck = await send();
+        await settle();
+        assert.equal(stuck.status, 200, stuck.text);
+        assert.deepEqual([stuck.body.success, stuck.body.photosLeft, table.size], [true, 1, 0]);
+        if (what.includes('day')) assert.equal(stuck.body.photosDeleted, 1);
+        assert.match(stuck.body.photoNote, /^1 photo could not be deleted yet \(E[A-Z]+\)\./);
+        assert.ok(stuck.body.message.endsWith(stuck.body.photoNote), stuck.body.message);
+        assert.doesNotMatch(stuck.text, /quokka|uploads/i);
+        assert.match(lines(), /⚠️ Photos of deleted records: 1 photo could not be deleted yet .* Record id 7/);
+        assert.equal(fs.existsSync(upload(DONE)), false);
+
+        fs.rmdirSync(upload(RAW));
+        fs.writeFileSync(upload(RAW), 'photo');
+        assert.deepEqual(await tryAgain(query), { deleted: 1, left: 0 });
+        assert.deepEqual([fs.existsSync(upload(RAW)), notes()], [false, []]);
+    });
+
+    test(`the delete of ${what}: nothing is told when both photos went, and a delete that failed keeps them`, async () => {
+        for (const error of [Object.assign(new Error("Table 'x' doesn't exist"), { code: 'ER_NO_SUCH_TABLE' }), down()]) {
+            signOff();
+            fails = Object.assign(/^DELETE FROM feedback WHERE id IN/, { error });
+            const refused = await send();
+            assert.equal(refused.status, error.code === 'ECONNREFUSED' ? 500 : 503);
+            fails = null;
+            if (refused.status === 503) assert.deepEqual(notes(), [], 'the record is surely still there');
+            assert.deepEqual(await tryAgain(query), { deleted: 0, left: 0 });
+            assert.ok(fs.existsSync(upload(RAW)) && fs.existsSync(upload(DONE)) && table.size === 1);
+        }
+        const gone = await send();
+        assert.deepEqual([gone.status, gone.body.photosLeft, gone.body.photoNote, notes().length], [200, 0, '', 0]);
+        assert.doesNotMatch(gone.body.message, /photo/);
+        assert.deepEqual([fs.existsSync(upload(RAW)), fs.existsSync(upload(DONE))], [false, false]);
+        lines();
+    });
+}
+// <Jun Kai end>

@@ -60,12 +60,12 @@ function fileOf({ column, path: stored }) {
     return moved && fs.existsSync(moved) ? moved : null;
 }
 
-// Which of these files a record still shows, for example because the form was sent twice
-async function stillShown(query, files) {
-    const names = files.flatMap((file) => {
+// Which of these files a record still shows, for example because the form was sent twice. Asked in every way a path is stored
+async function stillShown(query, wanted) {
+    const names = [...new Set(wanted.flatMap(({ photo, file }) => {
         const inside = path.relative(paths.UPLOADS, file).split(path.sep).join('/');
-        return [inside, `/uploads/${inside}`, path.basename(file)];
-    });
+        return [photo.path, inside, `uploads/${inside}`, `/uploads/${inside}`, path.basename(file)];
+    }))];
     const shown = new Set();
     for (let i = 0; i < names.length; i += IN_ONE_QUESTION) {
         for (const [column, [table]] of Object.entries(COLUMNS)) {
@@ -100,7 +100,7 @@ async function deleteAll(query, note, photos) {
     let shown = null;
     let noAnswer = '';
     // without an answer nobody knows whether a record shows it, so nothing goes
-    try { shown = await stillShown(query, wanted.map(({ file }) => file)); } catch (error) { noAnswer = error.code || 'no answer from the database'; }
+    try { shown = await stillShown(query, wanted); } catch (error) { noAnswer = error.code || 'no answer from the database'; }
     let deleted = 0;
     for (let i = 0; i < wanted.length; i += AT_ONCE) {
         await Promise.all(wanted.slice(i, i + AT_ONCE).map(async ({ photo, file }) => {
@@ -167,5 +167,5 @@ async function tryAgain(query) {
     return total;
 }
 
-module.exports = { deletePhoto, photosOfDeleted, tryAgain, photosOf };
+module.exports = { deletePhoto, photosOfDeleted, tryAgain };
 // <Jun Kai end>
