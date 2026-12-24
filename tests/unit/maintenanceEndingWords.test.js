@@ -190,6 +190,7 @@ test('a database outage that came back is timed from then, and one whose end nob
     assert.ok(dark.panel.includes('Last failed check at 10:02 am.'), dark.panel);
     for (const text of [dark.file, dark.feed, dark.tip, dark.band]) assert.match(text, /losed, end time not known\./);
     assert.doesNotMatch([dark.file, dark.feed, dark.tip, dark.band, dark.panel].join(' '), /Working again|59 min|so the incident closed|Closed at/);
+    assert.ok((await shown([QUIET], { evidence: { endKnown: false } })).panel.includes('Closed at 9:20 am.'), 'another closing of such an incident has a known time');
     // only the outage whose end nobody saw is told that way
     assert.equal(await outage(63, 70, false), id);
     assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last check that failed.'));

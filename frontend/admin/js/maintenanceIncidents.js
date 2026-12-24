@@ -248,7 +248,7 @@ const miFixEnded = (inc) => miDone(inc) && !!inc.closing && inc.closing.byFix ==
 
 // A database outage whose end nobody saw: the PC was off or asleep when the database answered again, so the closing time
 // of its incident is the last check that failed. No place gives it a length or calls that time its end
-const miEndUnknown = (inc) => miEv(inc).endKnown === false;
+const miEndUnknown = (inc) => !!inc.closing && inc.closing.reason === 'database-back' && miEv(inc).endKnown === false;
 
 // how an incident ended: [kind, short label, sentence]
 function miEnding(inc) {
@@ -275,8 +275,8 @@ function miClosed(inc) {
     }
     // the installer's own account: the step that failed, the database, and whether the nightly update tries it again
     if (miIsPutBack(inc)) return ['itself', 'Previous version back' + after, inc.explanation ? String(inc.explanation) : 'The installer put the previous version back.'];
-    if (reason === 'database-back') return miEndUnknown(inc) ? ['itself', 'Closed, end time not known', 'The last check that failed was ' + at + '. The database answered again later, and when is not known. No fix was run.']
-        : ['itself', 'Working again' + after, 'The database answered again, so the incident closed by itself. No fix was run.'];
+    if (miEndUnknown(inc)) return ['itself', 'Closed, end time not known', 'The last check that failed was ' + at + '. The database answered again later, and when is not known. No fix was run.'];
+    if (reason === 'database-back') return ['itself', 'Working again' + after, 'The database answered again, so the incident closed by itself. No fix was run.'];
     if (reason === 'detector-off') return ['person', 'Closed' + after, ran + 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'];
     if (by) {
         const did = reason === 'false-alarm' ? ' marked it as a false alarm ' + at + ', so the incident closed.' + (inc.verdict === 'false-alarm' ? '' : ' That mark was changed later.')
