@@ -135,6 +135,8 @@ test('every code of the rules and of the routes has words of its own, and an unk
     assert.equal(guide.say('ended', 'known', { start: at(11), end: null }, VIEW), 'An archive ran from 06:11 to a time that is not recorded.');
     assert.equal(guide.say('ended', 'known', { start: at(11), end: at(20) }, { clock: () => '' }), 'An archive ran from a time that is not recorded to a time that is not recorded.');
     assert.equal(guide.say('ended', 'running', { start: at(11) }, VIEW), 'An archive run started at 06:11 and was still running when this was read.');
+    // a sentence that is made from facts is still a sentence without them
+    assert.equal(guide.say('next', 'restart'), 'This is the last step.');
     // a question, a reason and a button for every answer of the rules, for each step that a person does
     for (const key of ['backup', 'disk', 'restart']) {
         assert.deepEqual(Object.keys(guide.WORDS.button[key]), rules.CODES[key], key);
@@ -158,7 +160,9 @@ test('a code that this page does not know is a sentence in every place a code is
         [lead, (g) => { g.summary.archive.code = 'new-code'; }], [lead, (g) => { g.summary.waits.code = 'new-code'; }], [lead, (g) => { g.next.next = 'new-code'; }],
         [lead, (g) => { g.next.leftOut[0].reason = 'new-code'; }], [lead, (g) => { g.next.leftOut[0].key = 'new-code'; }], [lead, (g) => { g.summary.blindSpots[0] = 'new-code'; }],
         [unread, (g) => { g.summary.notKnown[0].reason = 'new-code'; }], [shut, (g) => { g.summary.closing = 'new-code'; }], [shut, (g) => { g.summary.clear.find((c) => c.key === 'backup').answer = 'new-code'; }],
-        [shut, (g) => { g.summary.clear.find((c) => c.key === 'backup').outcome = 'new-code'; }]
+        [shut, (g) => { g.summary.clear.find((c) => c.key === 'backup').outcome = 'new-code'; }],
+        // the rows of a check this page does not know are not worded as exports
+        [lead, (g) => { g.summary.leads[1].key = 'new-code'; }]
     ];
     places.forEach(([base, change], i) => {
         const g = JSON.parse(JSON.stringify(base));
@@ -174,7 +178,11 @@ test('a code that this page does not know is a sentence in every place a code is
         Object.assign(g.next, { next: name, again: [name], leftOut: [{ key: name, reason: name }] });
         Object.assign(g.summary, { closing: name, blindSpots: [name] });
         Object.assign(g.summary.clear[0], { key: name, reason: name });
+        g.summary.steps[0].reading.rounds = name;
         hasNot(html(g), 'native code', 'function', '[object', name);
+        const compared = JSON.parse(JSON.stringify(lead));
+        compared.summary.steps[1].result.clock = name;
+        hasNot(html(compared), 'native code', 'function', '[object', name);
     }
     // a hole in a list is passed over
     const holes = JSON.parse(JSON.stringify(lead));
@@ -573,7 +581,7 @@ test('saved steps that cannot be read are counted, and the incident file has its
     const earlier = (...given) => [...guide.earlier(...given)];
     assert.deepEqual(earlier(twice, { day: (ms) => new Date(ms).toISOString().slice(0, 10) }), ['An earlier opening on 2026-12-10 also has 2 saved steps.']);
     assert.deepEqual(earlier({ summary: { others: { [before]: 1, [before - MIN]: 3, [before + 1]: 0, 'new-code': 4, NaN: 2, Infinity: 5 } } }), ['An earlier opening also has 3 saved steps.', 'An earlier opening also has 1 saved step.']);
-    assert.deepEqual([earlier(null), earlier(g), earlier({ summary: { others: null } })], [[], [], []]);
+    assert.deepEqual([earlier(null), earlier(g), earlier({ summary: { others: null } }), earlier({ summary: { others: '12' } })], [[], [], [], []]);
     assert.equal(guide.say('note', 'unused'), 'Nobody worked through this incident with the guide.');
 });
 

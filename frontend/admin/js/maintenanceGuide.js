@@ -360,21 +360,20 @@ const maintenanceGuide = (() => {
         if (closed) html += p(say('closing', s.closing, { closedAt: s.closedAt, clearAfter: guide.clearAfter }, view));
         const slow = num(s.slowInRow) && s.slowInRow > 0 ? 'Confirmed: at least ' + count(s.slowInRow, 'database check') + ' in a row ' + (s.slowInRow === 1 ? 'was' : 'were') + ' slow' : 'How many database checks in a row were slow is not recorded';
         html += p(slow + (used ? '.' : ', and the incident opened at ' + t(guide.opening) + '. ' + WORDS.note.cause));
-        if (used) {
-            const a = s.asked;
-            if (a && !num(a.firstSlow)) html += soft('When the slow answers began is not known: ' + (a.reason === 'unreadable' ? 'the saved checks could not be read completely.' : 'the checks that are kept do not show it.'));
-            else if (a && num(a.lastNormal) && a.exact === true) html += soft('The slow answers began between ' + t(a.lastNormal) + ' and ' + t(a.firstSlow) + '.');
-            else if (a) {
-                html += soft('The first slow check that is known was at ' + t(a.firstSlow) + '. ' + (num(a.lastNormal) ? 'The last check that was not slow was at ' + t(a.lastNormal) + ', and checks are missing in between'
-                    : a.reason === 'unreadable' ? 'Older checks could not be read' : 'The checks that are kept do not show the last check before it that was not slow') + ', so the start is not known more exactly.');
-            }
-            // "The records do not explain it" only when each of the four record checks was made and found nothing
-            const without = all.filter((c) => RECORDS.includes(c.key) && c.reason !== 'not-asked').length;
-            const sum = [leads.length ? count(leads.length, 'lead') + ' so far. A lead is not proof.' : '',
-                without ? count(without, 'check of the records', 'checks of the records') + ' gave no result. This does not mean that nothing ran.' : '',
-                !leads.length && RECORDS.every((key) => clear.some((c) => c.key === key)) ? 'The records do not explain it.' : ''].filter(Boolean).join(' ');
-            if (sum) html += p(sum);
+        // when the slow answers began, as the first press found it. Before that press there is nothing to say here
+        const a = s.asked;
+        if (a && !num(a.firstSlow)) html += soft('When the slow answers began is not known: ' + (a.reason === 'unreadable' ? 'the saved checks could not be read completely.' : 'the checks that are kept do not show it.'));
+        else if (a && num(a.lastNormal) && a.exact === true) html += soft('The slow answers began between ' + t(a.lastNormal) + ' and ' + t(a.firstSlow) + '.');
+        else if (a) {
+            html += soft('The first slow check that is known was at ' + t(a.firstSlow) + '. ' + (num(a.lastNormal) ? 'The last check that was not slow was at ' + t(a.lastNormal) + ', and checks are missing in between'
+                : a.reason === 'unreadable' ? 'Older checks could not be read' : 'The checks that are kept do not show the last check before it that was not slow') + ', so the start is not known more exactly.');
         }
+        // "The records do not explain it" only when each of the four record checks was made and found nothing
+        const without = all.filter((c) => RECORDS.includes(c.key) && c.reason !== 'not-asked').length;
+        const sum = [leads.length ? count(leads.length, 'lead') + ' so far. A lead is not proof.' : '',
+            without ? count(without, 'check of the records', 'checks of the records') + ' gave no result. This does not mean that nothing ran.' : '',
+            !leads.length && RECORDS.every((key) => clear.some((c) => c.key === key)) ? 'The records do not explain it.' : ''].filter(Boolean).join(' ');
+        if (sum) html += p(sum);
         html += listHtml(leads, guide, view);
 
         const read = lastRead(steps);
