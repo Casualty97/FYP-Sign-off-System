@@ -147,6 +147,7 @@ function setEmailHealth(tone, line, sub, counts, time) {
   if (box) box.innerHTML = (counts || []).map(([n, word]) => `<span><b>${escapeHtmlSafe(String(n))}</b>${escapeHtmlSafe(word)}</span>`).join('');
 }
 
+// <Jun Kai start>
 // The line about visitor emails that a limit held back (backend/features/email/heldBack.js), or '' when there were none
 function emailHeldText(held) {
   if (!held) return '';
@@ -166,6 +167,7 @@ function setEmailHeld(held) {
   el.textContent = emailHeldText(held);
   el.hidden = !el.textContent;
 }
+// <Jun Kai end>
 
 async function loadEmailHealth(refresh) {
   const button = document.getElementById('email-health-check');
