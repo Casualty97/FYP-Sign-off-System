@@ -144,5 +144,5 @@ function getStatus() {
     };
 }
 
-module.exports = { start, applySettings, getStatus };
+module.exports = { start, applySettings, getStatus, prune }; // prune: for the tests
 // <Jun Kai end>

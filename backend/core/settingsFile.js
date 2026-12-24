@@ -29,7 +29,7 @@ const isNumber = (value) => (typeof value === 'number' || (typeof value === 'str
 // it waits for, when a wrong value somewhere else does not stop it; page: where staff see and save every setting of it, for a
 // file that other pages save as well; things and after: other words than "settings" and "it uses the built in ones" for what
 // is read last and for what comes after a restart; partly: other words for why a change of only a part of the file is refused;
-// env: the variable that can name another path; log: true for a list the server writes itself, which is no settings file: it is
+// elsewhere: another path for the file, when one is set; log: true for a list the server writes itself, which is no settings file: it is
 // not on System Health, and a good one is never copied
 const FILES = {
     'parametersConfig.json': {
@@ -60,16 +60,16 @@ const FILES = {
         keeps: true
     },
     'kiosk-schedules.json': {
-        what: 'policy file', valid: (data) => isSettings(data) && Array.isArray(data.schedules) && data.schedules.every(isSettings), env: 'SCHEDULE_CONFIG_PATH',
+        what: 'policy file', valid: (data) => isSettings(data) && Array.isArray(data.schedules) && data.schedules.every(isSettings), elsewhere: () => process.env.SCHEDULE_CONFIG_PATH,
         now: 'The policies are not known, so the kiosk stays open', things: 'policies', after: 'they are not known and the kiosk stays open',
-        check: 'Check the policies on Operating Hours.', repair: 'Save the policies again on Operating Hours. A damaged file is copied first.',
+        check: 'Check the policies on Operating Hours.', repair: 'Save the policies again on Operating Hours to make a new file.',
         partly: 'A change now would save a list without the policies in it. Save the policies again on Operating Hours first.',
         keeps: true
     },
     'server-control-mode.json': {
         what: 'mode file', valid: (data) => isSettings(data) && ['auto', 'manual'].includes(data.mode) && (!data.kioskClosed || isSettings(data.kioskClosed)),
         now: 'The mode is not known, so the kiosk stays open and no policy runs', things: 'mode', after: 'the mode is not known and the kiosk stays open',
-        check: 'Check the mode on Operating Hours.', repair: 'Save the mode again on Operating Hours. A damaged file is copied first.',
+        check: 'Check the mode on Operating Hours.', repair: 'Save the mode again on Operating Hours to make a new file.',
         partly: 'The mode is not known. Choose it again on Operating Hours first.',
         keeps: true
     },
@@ -88,7 +88,7 @@ const FILES = {
     'health-settings.json': {
         what: 'System Health settings file', valid: isSettings,
         now: 'The built in time before a quiet tablet counts as offline is in use',
-        check: 'Check "Offline after" beside the tablets on System Health.', repair: 'Choose the time again under "Offline after" beside the tablets on System Health. A damaged file is copied first.',
+        check: 'Check "Offline after" beside the tablets on System Health.', repair: 'Choose the time again under "Offline after" beside the tablets on System Health to make a new file.',
         keeps: true
     },
     'emailConfig.json': {
@@ -393,7 +393,7 @@ function lately(entry, now) {
 function open(name, wrongIn = null, builtIn = {}) {
     let file = opened.get(name);
     if (!file) {
-        const entry = { ...FILES[name], name, file: process.env[FILES[name].env] || paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
+        const entry = { ...FILES[name], name, file: (FILES[name].elsewhere && FILES[name].elsewhere()) || paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
         dropLeftovers(entry.file);
         file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry), needAll: () => needAll(entry),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable', builtIn: Boolean(HOW[entry.last]) && !entry.kept }) };

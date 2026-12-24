@@ -1,0 +1,459 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the operating hours while one of their files cannot be read: the policies, the mode with the Close kiosk
+// mark, and the History. A running server goes on with what it read last. A server that never read them leaves the kiosk
+// open, starts and records nothing because of that, and saves nothing over them. The real modules, routes and page code on
+// a temp folder; everything that could start a program or ask the network is a stand-in. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+const childProcess = require('child_process');
+
+// first of all, and for as long as this file runs: no program is started and the kiosk's port is never asked
+const touched = [];
+for (const name of ['exec', 'spawn', 'execFile', 'fork', 'execSync', 'spawnSync', 'execFileSync']) childProcess[name] = (...args) => { touched.push(`${name} ${args[0]}`); throw new Error('a test started a program'); };
+require('http').get = (url) => { touched.push(`get ${url}`); throw new Error('a test asked the network'); };
+
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hours-kept-'));
+test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+const at = (name) => path.join(DIR, name);
+Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
+process.env.KIOSK_AUTOMATION = 'on';
+delete process.env.SCHEDULE_CONFIG_PATH;
+delete process.env.POLICY_CHANGES_PATH;
+const none = (sql, params, done) => { const back = typeof params === 'function' ? params : done; if (back) back(null, []); };
+const dbFile = require.resolve('../../backend/core/db');
+require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: { all: none, get: none, run: none, query: none, pool: { query: none, promise: () => ({ query: async () => [[]] }), on() {} }, sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }), onNewPool() {}, withTransaction: async () => {} } };
+
+const settingsFile = require('../../backend/core/settingsFile');
+const control = require('../../backend/features/serverControl/control');
+const openState = require('../../backend/features/serverControl/openState');
+const changes = require('../../backend/features/serverControl/policyChanges');
+const runLog = require('../../backend/features/serverControl/runLog');
+const adminRoutes = require('../../backend/features/admin/routes');
+const { createRunner } = require('../../backend/features/aiops/engine');
+
+let started = 0;
+control.resolveKioskStatus = (done) => done({ running: false, status: 'stand-in' });
+control.startKiosk = (done) => { started++; done({ success: true, message: 'started' }); };
+control.hibernateNow = () => { touched.push('hibernate'); };
+let lines = [];
+for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = (...args) => lines.push(args.map(String).join(' '));
+
+const POLICIES = 'kiosk-schedules.json';
+const MODE = 'server-control-mode.json';
+const HISTORY = 'server-automation.json';
+const CHANGES = 'policy-changes.json';
+const copy = (value) => JSON.parse(JSON.stringify(value));
+const policy = (id, name, over = {}) => ({ id, schedule_name: name, action: 'active', schedule_type: 'daily', start_time: '08:00', end_time: '18:00', is_active: true, ...over });
+const LIST = [policy(1, 'Lunch', { action: 'stop', start_time: '12:00', end_time: '13:00' }), policy(2, 'Day')];
+const at10pm = new Date(2026, 11, 28, 22, 0);
+const at10am = new Date(2026, 11, 28, 10, 0);
+const BROKEN = { empty: '', 'cut off': '{"sched', 'not JSON': 'hello', 'a list': '[1, 2]', null: 'null', zeros: '\0'.repeat(200), words: '{"schedules": "none", "mode": "on", "events": "none"}', 'a hole in the list': '{"schedules": [null], "mode": null, "events": [null]}' };
+
+const put = (name, value) => fs.writeFileSync(at(name), typeof value === 'string' ? value : JSON.stringify(value));
+const text = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null);
+const data = (name) => JSON.parse(text(name));
+const names = () => data(POLICIES).schedules.map((p) => p.schedule_name);
+const copies = (name) => fs.readdirSync(DIR).filter((other) => other.startsWith(`${name.replace('.json', '')}.damaged-`));
+const mode = (value, over = {}) => put(MODE, { mode: value, updated_by: 'boss', ...over });
+// a server that has just started: it has read nothing yet
+const restart = () => {
+    for (const name of [POLICIES, MODE, HISTORY]) Object.assign(settingsFile.open(name).entry, { last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false });
+    openState.reset();
+};
+function scene() {
+    for (const file of fs.readdirSync(DIR)) fs.rmSync(at(file), { recursive: true, force: true });
+    restart();
+    put(POLICIES, { schedules: LIST });
+    mode('auto');
+    put(HISTORY, { events: [{ at: '2026-12-01T10:00:00.000Z', type: 'mode', detail: 'old line' }], lastHibernateKey: null });
+    control.readSchedulesConfig();
+    control.readModeConfig();
+    control.readAutomation();
+    started = 0;
+    lines = [];
+}
+function hold(t, name) {
+    const real = fs.readFileSync;
+    const holding = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (String(file) === at(name)) throw Object.assign(new Error('EBUSY: made up'), { code: 'EBUSY' });
+        return real(file, ...rest);
+    });
+    return () => holding.mock.restore();
+}
+// the scheduler of a server that has just started
+function newScheduler() {
+    const file = require.resolve('../../backend/features/serverControl/scheduler');
+    delete require.cache[file];
+    return require(file);
+}
+const session = { user: { id: 1, username: 'tester', role: 'system_admin' } };
+function send(method, url, body = {}, query = {}) {
+    return new Promise((resolve, reject) => {
+        const finished = [];
+        const req = { method, url, originalUrl: url, body, query, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {}, sessionID: 'one', session, get() { return undefined; } };
+        const res = {
+            statusCode: 200, headersSent: false, set() { return res; }, setHeader() {}, getHeader() {}, on(kind, done) { if (kind === 'finish') finished.push(done); return res; },
+            status(code) { res.statusCode = code; return res; },
+            json(value) { finished.forEach((done) => done()); resolve({ status: res.statusCode, body: copy(value) }); return res; }
+        };
+        adminRoutes.handle(req, res, (error) => reject(error || new Error(`no route for ${method} ${url}`)));
+    });
+}
+const NEW = { schedule_name: 'New', action: 'active', schedule_type: 'daily', start_time: '09:00', end_time: '10:00' };
+const WRITERS = {
+    'a new policy': ['POST', '/server-schedules', NEW], 'an edit': ['PUT', '/server-schedules/2', { schedule_name: 'Day 2' }], 'a new order': ['POST', '/server-schedules/reorder', { order: 'default' }],
+    'a delete': ['DELETE', '/server-schedules/2'], 'a switch': ['PUT', '/server-schedules/2/toggle', { is_active: false }], 'enable all': ['POST', '/server-schedules/enable-all'], 'disable all': ['POST', '/server-schedules/disable-all']
+};
+const openAt = (now) => openState.work({ now }).open;
+const events = () => control.readAutomation().events.map((e) => e.type);
+// what a server that has just started can find: each gives the function that ends it
+const COLD = {
+    'cut off': (name) => { put(name, '{"cut'); return () => {}; }, held: (name, t) => hold(t, name),
+    deleted: (name) => { put(name, '{"cut'); control.readSchedulesConfig(); control.readModeConfig(); fs.rmSync(at(name)); return () => {}; }
+};
+
+test('a running server keeps its opening hours, and a new policy never loses the others', async (t) => {
+    for (const [kind, broken] of Object.entries(BROKEN)) {
+        scene();
+        put(POLICIES, broken);
+        assert.deepEqual([openAt(at10am), openAt(at10pm)], [true, false], kind);
+        assert.equal(openState.hoursKnown(), true);
+        const { problem, held, builtIn } = control.fileNotes().policies;
+        assert.match(problem, /^The policy file \(kiosk-schedules\.json\) could not be read: it is cut off or damaged\. The kiosk goes on with the policies it read last\. After a restart they are not known and the kiosk stays open\. Save the policies again on Operating Hours to make a new file\.$/);
+        assert.deepEqual([held, builtIn], [false, false]);
+        assert.equal((await send('POST', '/server-schedules', NEW)).status, 200);
+        assert.deepEqual([names().sort(), copies(POLICIES).length, control.fileNotes().policies.problem], [['Day', 'Lunch', 'New'], 1, null], kind);
+        assert.equal(fs.readFileSync(at(copies(POLICIES)[0]), 'utf8'), broken);
+    }
+    scene();
+    fs.rmSync(at(POLICIES));
+    assert.deepEqual([openAt(at10pm), text(POLICIES)], [false, null], 'a read writes no empty list');
+    for (const [kind, [method, url, body]] of Object.entries(WRITERS)) {
+        scene();
+        const before = text(POLICIES);
+        const letGo = hold(t, POLICIES);
+        const refused = await send(method, url, body);
+        assert.equal(openAt(at10pm), false);
+        letGo();
+        assert.deepEqual([refused.status, refused.body.error, text(POLICIES)], [500, 'The policy file could not be saved, because another program has it open. Try again in a minute.', before], kind);
+        assert.equal((await send(method, url, body)).status, 200, `${kind}, a moment later`);
+    }
+});
+
+test('a server that never read the policies leaves the kiosk open, switches nothing and refuses every change with the reason', async (t) => {
+    for (const [kind, start] of Object.entries(COLD)) {
+        scene();
+        restart();
+        const letGo = start(POLICIES, t);
+        const scheduler = newScheduler();
+        for (const now of [at10am, at10pm, new Date(2026, 11, 28, 18, 0, 10), at10pm]) scheduler.tick(now);
+        assert.deepEqual([openAt(at10pm), openState.hoursKnown(), events(), started], [true, false, ['mode'], 0], kind);
+        for (const [writer, [method, url, body]] of Object.entries(WRITERS)) {
+            const { status, body: answer } = await send(method, url, body);
+            assert.equal(status, 409, `${kind}: ${writer}`);
+            assert.match(answer.error, kind === 'held' ? /^The policy file .* could not be opened just now\. Try again in a minute\.$/ : /A change now would save a list without the policies in it\. Save the policies again on Operating Hours first\.$/);
+        }
+        assert.deepEqual([(await send('GET', '/server-schedules')).body.unknown, (await send('GET', '/server-schedules/preview')).status], [true, 503]);
+        letGo();
+        assert.deepEqual([text(POLICIES), copies(POLICIES)], [{ 'cut off': '{"cut', held: JSON.stringify({ schedules: LIST }), deleted: null }[kind], []]);
+        put(POLICIES, { schedules: LIST });
+        assert.deepEqual([openAt(at10pm), openState.hoursKnown()], [false, true], 'known again as soon as the file is good');
+    }
+    scene();
+    fs.rmSync(at(POLICIES));
+    restart();
+    assert.deepEqual([(await send('GET', '/server-schedules')).body.unknown, openState.hoursKnown()], [false, true], 'a new kiosk has no policies, and knows it');
+    assert.equal((await send('POST', '/server-schedules', NEW)).status, 200);
+});
+
+test('the policies are saved again with one button: the ones read last, or after a restart the ones after the last change', async (t) => {
+    const file = async () => (await send('GET', '/server/automation')).body.files;
+    scene();
+    assert.equal((await file()).again, null);
+    assert.equal((await send('POST', '/server-schedules/again')).status, 409, 'nothing to repair');
+    await send('POST', '/server-schedules', NEW);
+    const saved = names();
+    const recorded = data(CHANGES).changes.length;
+    put(POLICIES, '{"cut');
+    assert.deepEqual((await file()).again, { label: 'Save these policies again', ask: null });
+    assert.equal((await send('POST', '/server-schedules/again')).status, 200);
+    assert.deepEqual([names(), (await file()).again], [saved, null]);
+
+    put(POLICIES, '{"cut');
+    restart();
+    const { label, ask } = (await file()).again;
+    assert.equal(label, 'Put 3 policies back');
+    assert.match(ask, /^This is the list after the last change on .* by tester: .*New.*\. In automatic mode the kiosk follows it at once, so it may close now\.$/);
+    assert.equal(openAt(at10pm), true);
+    assert.equal((await send('POST', '/server-schedules/again')).status, 200);
+    assert.deepEqual([names(), openAt(at10pm), data(CHANGES).changes.length, copies(POLICIES).length > 0], [saved, false, recorded, true], 'putting them back is no change that could be undone');
+
+    put(POLICIES, '{"cut');
+    restart();
+    const letGo = hold(t, CHANGES);
+    assert.equal((await file()).again, null, 'the last change can be read in a moment');
+    letGo();
+    const heldFile = hold(t, POLICIES);
+    assert.equal((await file()).again, null, 'a held file is not saved over');
+    heldFile();
+    for (const lost of ['{"cut', '{"changes": [{"id": 1}]}', null]) {
+        if (lost) put(CHANGES, lost); else fs.rmSync(at(CHANGES));
+        assert.equal((await file()).again.label, 'Start with an empty list');
+    }
+    assert.equal((await send('POST', '/server-schedules/again')).status, 200);
+    assert.deepEqual([names(), openState.hoursKnown()], [[], true]);
+});
+
+test('an Undo never writes over policies that are not known, and a damaged list of changes is put aside', async (t) => {
+    scene();
+    await send('POST', '/server-schedules', NEW);
+    const { id } = data(CHANGES).changes[0];
+    put(POLICIES, '{"cut');
+    restart();
+    assert.deepEqual([changes.undo(id, 'tester').status, text(POLICIES)], [409, '{"cut']);
+    scene();
+    await send('POST', '/server-schedules', NEW);
+    const letGo = hold(t, POLICIES);
+    const refused = changes.undo(data(CHANGES).changes[0].id, 'tester');
+    letGo();
+    assert.deepEqual([refused.status, refused.error, names().length], [500, 'The policy file could not be saved, because another program has it open. Try again in a minute.', 3]);
+    put(POLICIES, '{"cut');
+    assert.deepEqual([changes.undo(data(CHANGES).changes[0].id, 'tester').status, names()], [200, ['Lunch', 'Day']], 'a running server knows the list');
+    const all = text(CHANGES);
+    const letChanges = hold(t, CHANGES);
+    await send('PUT', '/server-schedules/2/toggle', { is_active: false });
+    letChanges();
+    assert.equal(text(CHANGES), all, 'held: the older changes stay');
+    put(CHANGES, all.slice(0, 100));
+    await send('PUT', '/server-schedules/2/toggle', { is_active: true });
+    const aside = fs.readdirSync(DIR).filter((name) => name.startsWith(`${CHANGES}.damaged-`));
+    assert.deepEqual([aside.length, text(aside[0]), data(CHANGES).changes.length], [1, all.slice(0, 100), 1]);
+});
+
+test('a running server keeps the mode and the Close kiosk mark', async (t) => {
+    for (const [kind, broken] of [...Object.entries(BROKEN), ['a mark that is a word', '{"mode": "manual", "kioskClosed": "false"}']]) {
+        scene();
+        put(MODE, broken);
+        assert.deepEqual([control.readModeConfig().mode, openAt(at10pm)], ['auto', false], kind);
+        assert.match(control.fileNotes().mode.problem, /^The mode file \(server-control-mode\.json\) could not be read: it is cut off or damaged\. The kiosk goes on with the mode it read last\. After a restart the mode is not known and the kiosk stays open\. Save the mode again on Operating Hours to make a new file\.$/);
+        mode('manual', { kioskClosed: { by: 'boss' } });
+        assert.equal(openAt(at10am), false);
+        put(MODE, broken);
+        assert.deepEqual([openAt(at10am), openState.work({ now: at10am }).byAdmin], [false, true], `${kind}: closed by an admin`);
+    }
+    scene();
+    let letGo = hold(t, MODE);
+    assert.equal((await send('POST', '/server/close')).status, 409, 'automatic mode, as before');
+    letGo();
+    assert.equal(data(MODE).mode, 'auto');
+    scene();
+    mode('manual');
+    control.readModeConfig();
+    letGo = hold(t, MODE);
+    const held = await send('POST', '/server/close');
+    letGo();
+    assert.deepEqual([held.status, held.body.error, data(MODE).kioskClosed], [500, 'The mode file could not be saved, because another program has it open. Try again in a minute.', undefined]);
+    put(MODE, '{"cut');
+    assert.equal((await send('POST', '/server/close')).status, 200);
+    assert.deepEqual([data(MODE).mode, data(MODE).kioskClosed.by, copies(MODE).length], ['manual', 'tester', 1]);
+
+    const before = events();
+    letGo = hold(t, MODE);
+    const start = await send('POST', '/server/start');
+    letGo();
+    assert.deepEqual([start.status, start.body.error, events(), started], [500, 'The mode file could not be saved, because another program has it open. Try again in a minute.', before, 0], 'the kiosk page would stay closed');
+    const again = await send('POST', '/server/start');
+    assert.deepEqual([again.status, again.body.opened, data(MODE).kioskClosed, events().slice(before.length), started], [200, true, undefined, ['start', 'opened', 'start-ok'], 1]);
+});
+
+test('a mode that is not known is never saved as manual: the kiosk stays open until a person chooses', async (t) => {
+    for (const [kind, start] of Object.entries(COLD)) {
+        for (const choice of ['auto', 'manual']) {
+            scene();
+            restart();
+            const letGo = start(MODE, t);
+            const scheduler = newScheduler();
+            for (const now of [at10am, at10pm]) scheduler.tick(now);
+            assert.deepEqual([control.readModeConfig().mode, openAt(at10pm), events(), started], ['unknown', true, ['mode'], 0], kind);
+            assert.equal(openState.hoursKnown(), false);
+            const { status, body } = await send('POST', '/server/close');
+            assert.equal(status, 409);
+            assert.match(body.error, kind === 'held' ? /could not be opened just now\. Try again in a minute\.$/ : /The mode is not known\. Choose it again on Operating Hours first\.$/);
+            const { preview } = (await send('GET', '/server-schedules/preview')).body;
+            assert.deepEqual([preview.manual, preview.mode], [true, 'unknown']);
+            letGo();
+            assert.equal(text(MODE), { 'cut off': '{"cut', held: JSON.stringify({ mode: 'auto', updated_by: 'boss' }), deleted: null }[kind]);
+            const chosen = await send('POST', '/server/mode', { mode: choice });
+            assert.deepEqual([chosen.status, data(MODE).mode, copies(MODE).length, openAt(at10pm)], [200, choice, kind === 'cut off' ? 1 : 0, choice === 'manual'], kind);
+        }
+    }
+    scene();
+    fs.rmSync(at(MODE));
+    restart();
+    assert.deepEqual([control.readModeConfig().mode, openState.hoursKnown()], ['manual', true], 'a new kiosk');
+});
+
+test('the same mode saved again keeps Close kiosk and writes no History line; a switch of the mode takes the mark away', async () => {
+    scene();
+    mode('manual', { kioskClosed: { by: 'boss' } });
+    control.readModeConfig();
+    put(MODE, '{"cut');
+    assert.equal((await send('POST', '/server/mode', { mode: 'manual' })).status, 200);
+    assert.deepEqual([data(MODE).kioskClosed, events()], [{ by: 'boss' }, ['mode']]);
+    for (const next of ['auto', 'manual']) assert.equal((await send('POST', '/server/mode', { mode: next })).status, 200);
+    assert.deepEqual([data(MODE).kioskClosed, events()], [undefined, ['mode', 'mode', 'mode']]);
+});
+
+test('the History keeps its lines, and off hours are written down once, whatever happens to its file', async (t) => {
+    const SIX = new Date(2026, 11, 28, 18, 0, 10);
+    for (const [kind, broken] of Object.entries(BROKEN)) {
+        scene();
+        control.noteStartAttempt();
+        const scheduler = newScheduler();
+        scheduler.tick(at10am);
+        scheduler.tick(SIX);
+        assert.deepEqual(events(), ['mode', 'off']);
+        put(HISTORY, broken);
+        scheduler.tick(new Date(SIX.getTime() + 60000));
+        assert.deepEqual(events(), ['mode', 'off'], kind);
+        control.recordEvent('mode', 'after it');
+        assert.deepEqual([data(HISTORY).events.map((e) => e.detail).filter((d) => !d.startsWith('off')), copies(HISTORY).length], [['old line', 'after it'], 1], kind);
+    }
+    scene();
+    control.noteStartAttempt();
+    const scheduler = newScheduler();
+    scheduler.tick(at10am);
+    const letGo = hold(t, HISTORY);
+    scheduler.tick(SIX);
+    scheduler.tick(new Date(SIX.getTime() + 60000));
+    control.recordEvent('mode', 'while it is held');
+    assert.deepEqual(events(), ['mode', 'off', 'mode'], 'the lines wait in memory');
+    letGo();
+    assert.equal(data(HISTORY).events.length, 1);
+    control.recordEvent('mode', 'after it');
+    assert.deepEqual([data(HISTORY).events.map((e) => e.type), data(HISTORY).lastHibernateKey, copies(HISTORY)], [['mode', 'off', 'mode', 'mode'], `off|${new Date(2026, 11, 28, 18, 0).toISOString()}`, []]);
+    put(HISTORY, '{"cut');
+    restart();
+    control.recordEvent('mode', 'first line');
+    control.recordEvent('mode', 'second line');
+    assert.deepEqual(data(HISTORY).events.map((e) => e.type), ['history', 'mode', 'mode'], 'a server that never read it says so in the new one');
+    assert.match(data(HISTORY).events[0].detail, /^The older History could not be read\. The file with it was kept/);
+    restart();
+    const heldAtStart = hold(t, HISTORY);
+    control.recordEvent('mode', 'third line');
+    heldAtStart();
+    control.recordEvent('mode', 'fourth line');
+    assert.deepEqual([data(HISTORY).events.length, fs.readdirSync(DIR).filter((name) => name.includes('.good-'))], [5, []]);
+    assert.deepEqual(settingsFile.problems().filter((p) => p.name === HISTORY), [], 'a log is no settings file');
+});
+
+test('nothing is started, muted or planned from operating hours that are not known', async () => {
+    const runner = createRunner({ now: () => at10pm, env: () => ({}) });
+    const { plan, health, archive, windows } = {
+        plan: () => new Promise((done) => runLog.recover({ url: 'x', deps: { now: () => at10am, readMode: () => control.readModeConfig().mode, readPolicies: () => control.readSchedulesConfig().schedules, hoursKnown: openState.hoursKnown, record: control.recordEvent, noteStartAttempt() {}, probe: (back) => back({ running: true }), openUrl: () => { started++; return true; } }, env: {}, done })),
+        health: async () => (await require('../../backend/features/health/checks').runAll({ skip: ['database', 'kiosk', 'disk', 'server', 'ollama', 'email', 'tablets'] })).checks[0],
+        archive: () => require('../../backend/features/archive/settingsReview').review({}, { automatic: { enabled: true, time: '14:00', repeat: 'daily' } }, { now: at10am }).warnings.map((w) => w.text).join(' '),
+        windows: () => new Promise((done) => { require('../../backend/features/maintenance/routes').handle({ method: 'GET', url: '/windows', query: {}, headers: {}, session }, { json: (body) => done(body.windows.checks.policies), status() { return this; } }, done); })
+    };
+    scene();
+    assert.deepEqual([(await plan()).act, runner.kioskWanted(), await windows()], [true, false, 'in-force']);
+    for (const name of [POLICIES, MODE]) {
+        for (const broken of ['{"cut', null]) {
+            scene();
+            restart();
+            put(name, '{"cut');
+            control.readSchedulesConfig();
+            control.readModeConfig();
+            if (!broken) fs.rmSync(at(name));
+            const { act, reason } = await plan();
+            assert.deepEqual([act, reason, started], [false, 'the mode or the policies could not be read (see Operating Hours)', 0], name);
+            assert.equal(runner.kioskWanted(), false, 'no fix starts the kiosk server by itself');
+            const { status, summary } = await health();
+            assert.deepEqual([status, summary], ['warn', `The ${name === MODE ? 'mode is' : 'policies are'} not known (the file could not be read), so the kiosk page stays open`]);
+            assert.match(archive(), /^Could not check the automatic archive time against Operating Hours, because the policies could not be read\.$/);
+            assert.equal(await windows(), 'unknown');
+        }
+    }
+    scene();
+    mode('manual');
+    put(POLICIES, '{"cut');
+    restart();
+    assert.deepEqual([openState.hoursKnown(), runner.kioskWanted(), await windows()], [true, true, 'not-set'], 'manual mode does not ask the policies');
+});
+
+test('the Operating Hours page says what is not known, offers the buttons, and loads the list again when that is over', async (t) => {
+    const read = (file) => fs.readFileSync(path.join(__dirname, '../../frontend/admin', file), 'utf8').replace(/\r\n/g, '\n');
+    const html = read('admin.html');
+    const js = read('js/serverControl.js');
+    const elements = {};
+    const seen = { toasts: [], asked: [] };
+    const element = (id) => ({ get children() { return this.innerHTML ? [1] : []; }, textContent: '', innerHTML: '', hidden: new RegExp(`id="${id}"[^>]* hidden`).test(html), checked: true, disabled: false, dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false });
+    const page = vm.createContext({
+        console: { log() {}, warn() {}, error() {} }, setTimeout() {}, setInterval() {}, clearInterval() {}, window: {}, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => 'tester' },
+        document: { addEventListener() {}, getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= element(id)) : null), querySelectorAll: () => [], querySelector: () => null },
+        uiConfirm: async (options) => { seen.asked.push(options.message); return true; }, uiPill: (tone, words) => words, uiIcon: () => '', escapeHtmlSafe: String, uiFileProblem: null,
+        fetch: async (url, options = {}) => {
+            const [route, search] = url.replace('/api/admin', '').split('?');
+            const { status, body } = await send(options.method || 'GET', route, options.body ? JSON.parse(options.body) : {}, Object.fromEntries(new URLSearchParams(search)));
+            return { ok: status < 400, status, json: async () => body };
+        }
+    });
+    page.window = page;
+    vm.runInContext(`${/^function uiFileProblem[\s\S]*?\n\}$/m.exec(read('js/uiKit.js'))[0]}\n${read('js/historyLines.js')}\n${js}`, page);
+    page.showNotification = (words) => seen.toasts.push(words);
+    page.checkServerStatus = () => {}; // it asks whether the kiosk server answers
+    const settle = async () => { for (let i = 0; i < 60; i++) await new Promise(setImmediate); };
+    const open = async () => { page.loadServerMode(); page.loadSchedules(); await settle(); };
+    const show = (...ids) => ids.map((id) => (elements[id].hidden ? null : elements[id].textContent || elements[id].innerHTML));
+    const NOTES = ['policies-problem', 'policies-again', 'mode-problem', 'mode-again'];
+
+    scene();
+    await send('POST', '/server-schedules', NEW);
+    await open();
+    assert.deepEqual([show('policies-problem', 'policies-again', 'mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].checked, elements['mode-status'].textContent], [[null, null, null], true, true, 'Automatic mode']);
+    assert.match(elements['policy-list'].innerHTML, /Lunch/);
+
+    put(POLICIES, '{"cut');
+    await open();
+    assert.deepEqual([show('policies-again'), elements['policy-new'].disabled], [['Save these policies again'], false]);
+    restart();
+    await open();
+    assert.match(show('policies-problem')[0], /The policies are not known, so the kiosk stays open\. Save the policies again/);
+    assert.deepEqual([show('policies-again'), elements['policy-new'].disabled, elements['policy-mode'].textContent, elements['automation-next-stop-hint'].textContent, elements['policy-now-hint'].textContent, elements['automation-state'].innerHTML],
+        [['Put 3 policies back'], true, 'Automatic', 'The policies are not known', 'The policies are not known', '<span class="ui-dot"></span>Not known']);
+    assert.match(elements['policy-list'].innerHTML, /The policies are not known/);
+    assert.match(elements['policy-calendar'].innerHTML, /there is no plan to show/);
+    assert.ok(!seen.toasts.some((words) => /Off hours have started/.test(words)), 'the kiosk did not close');
+    page.savePoliciesAgain();
+    await settle();
+    assert.match(seen.asked[0], /by tester: .*New/);
+    assert.deepEqual([show('policies-problem', 'policies-again'), names().length, elements['policy-new'].disabled], [[null, null], 3, false]);
+    assert.match(elements['policy-list'].innerHTML, /Lunch/);
+    assert.match(elements['policy-calendar'].innerHTML, /policy-cal-head/);
+
+    put(MODE, '{"cut');
+    restart();
+    await open();
+    assert.match(show('mode-problem')[0], /The mode is not known, so the kiosk stays open and no policy runs\./);
+    assert.deepEqual([elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden, elements['policy-mode'].textContent], [false, true, 'Mode not known', true, 'Not known']);
+    assert.match(elements['policy-calendar'].innerHTML, /The mode is not known, so no policy runs now/);
+    page.saveModeAgain('manual');
+    await settle();
+    assert.deepEqual([data(MODE).mode, show('mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden], ['manual', [null], true, false, 'Manual mode', false]);
+    restart();
+    const letGo = hold(t, MODE);
+    await open();
+    letGo();
+    assert.deepEqual([elements['mode-problem'].hidden, elements['mode-again'].hidden], [false, true], 'a held file cannot be saved');
+    assert.ok(NOTES.every((id) => html.includes(`id="${id}"`)));
+});
+
+test('no test here started a program or asked the network', () => {
+    assert.deepEqual(touched, []);
+});
+// <Jun Kai end>

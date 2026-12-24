@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for what the centre saved while a settings file is broken: the kiosk settings, the archive settings, the
-// detection settings and the sign in time. A running server goes on with the settings it read last, a word is never read as
+// detection settings, the sign in time, the hardware settings and the minutes until a tablet counts as offline. A running server goes on with the settings it read last, a word is never read as
 // on or off, no archive runs with settings that nobody saved, and the page of each setting says what is wrong. The real
 // stores and routes on a temp folder, with a stand-in database. Run: npm run test:unit
 // <Jun Kai start>
@@ -43,6 +43,12 @@ const archiveRoutes = require('../../backend/features/archive/visitorRoutes');
 const aiopsRoutes = require('../../backend/features/aiops/routes');
 const adminRoutes = require('../../backend/features/admin/routes');
 const engine = require('../../backend/features/aiops/engine');
+const hardware = require('../../backend/features/hardware/settings');
+const sampler = require('../../backend/features/hardware/sampler');
+const samplerDb = require('../../backend/core/db');
+const hardwareRoutes = require('../../backend/features/hardware/routes');
+const health = require('../../backend/features/health/settings');
+const healthRoutes = require('../../backend/features/health/routes');
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const KINDS = { empty: '', 'cut in half': null, 'not JSON': 'hello', 'a list': '[1, 2]', null: 'null', zeros: '\0'.repeat(200) };
@@ -67,9 +73,18 @@ const STORES = [
     {
         name: idle.FILE_NAME, ours: { idleMinutes: 5 }, read: () => idle.read().idleMinutes, saved: 5, builtIn: 30,
         page: () => send(idle.router, 'GET', '/'), put: () => send(idle.router, 'PUT', '/', { idleMinutes: 10 })
+    },
+    {
+        name: hardware.FILE_NAME, ours: { intervalSeconds: 60, retentionDays: 90, forecastHours: 24, alerts: { disk: { warn: 70, critical: 80 } } },
+        read: () => [hardware.read().retentionDays, hardware.readAlerts().disk.warn, hardware.readAlerts().cpu.warn], saved: [90, 70, 85], builtIn: [30, 85, 85],
+        page: () => send(hardwareRoutes, 'GET', '/settings'), put: () => send(hardwareRoutes, 'PUT', '/settings', { intervalSeconds: 60, retentionDays: 91, forecastHours: 24, alerts: { disk: { warn: 70, critical: 80 } } })
+    },
+    {
+        name: health.FILE_NAME, ours: { tabletOfflineMinutes: 15 }, read: () => health.read().tabletOfflineMinutes, saved: 15, builtIn: 3,
+        page: () => send(healthRoutes, 'GET', '/settings'), put: () => send(healthRoutes, 'PUT', '/settings', { tabletOfflineMinutes: 10 })
     }
 ];
-const [PARAMS, VISITORS, DETECT, IDLE] = STORES;
+const [PARAMS, VISITORS, DETECT, IDLE, HARD, HEALTH] = STORES;
 const entryOf = (name) => settingsFile.open(name).entry;
 // a server that has just started: it has read nothing yet
 const restart = () => { for (const { name } of STORES) Object.assign(entryOf(name), { last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false }); };
@@ -168,7 +183,7 @@ for (const store of STORES) {
             fs.rmSync(at(store.name));
             for (let i = 0; i < 2; i++) {
                 assert.deepEqual(store.read(), store.builtIn);
-                assert.match((await store.page()).body.problem, /is not there any more\. The .*built in .* Save .* to make a new file\.$/, broken);
+                assert.match((await store.page()).body.problem, /is not there any more\. The .*built in .* (Save|Choose) .* to make a new file\.$/, broken);
             }
             if (store === VISITORS) assert.ok(archive.forRun().problem);
         }
@@ -761,7 +776,7 @@ function openPage() {
     const elements = {};
     const element = () => ({ value: '', textContent: '', hidden: true, checked: false, disabled: false, dataset: {}, options: [], classList: { add() {}, remove() {}, toggle() {} }, add() {}, focus() {}, contains: () => false, setAttribute() {}, querySelectorAll: () => [] });
     const seen = { sent: [], windows: [], toasts: [], said: '' };
-    const routers = { '/api/admin/sign-in-settings': idle.router, '/api/admin/aiops': aiopsRoutes, '/api/admin/visitor-archive': archiveRoutes };
+    const routers = { '/api/admin/sign-in-settings': idle.router, '/api/admin/aiops': aiopsRoutes, '/api/admin/visitor-archive': archiveRoutes, '/api/admin/hardware': hardwareRoutes };
     const page = vm.createContext({
         console: { error() {}, warn() {}, log() {}, debug() {} }, uiAlert: async (options) => { seen.windows.push(options.title); seen.said = options.message; }, showNotification: (text) => seen.toasts.push(text),
         sessionStorage: { getItem: () => 'system_admin' }, Option: function () {},
@@ -988,5 +1003,117 @@ test('the Visitor Data Archive page tells that its file is broken, and never sav
     await run('vaLoad()');
     letGo();
     assert.deepEqual([elements['va-problem'].hidden, elements['va-savebar'].hidden], [false, true], 'a held file cannot be saved');
+});
+
+const LINES = { cpu: { warn: 80, critical: 90 } };
+test('a save of the sampling or of the alert lines never writes the other half with values that nobody saved', async (t) => {
+    const sampling = { intervalSeconds: 120, retentionDays: 60, forecastHours: 24 };
+    const halves = [['/settings', sampling], ['/alert-lines', { alerts: LINES }]];
+    for (const [kind, start] of Object.entries(COLD)) {
+        if (kind === 'one wrong value') continue;
+        for (const [url, body] of halves) {
+            clear();
+            const letGo = start(HARD, t);
+            const refused = await send(hardwareRoutes, 'PUT', url, body);
+            if (letGo) letGo();
+            assert.deepEqual([refused.status, bytesOf(HARD.name), copies()], [409, { 'cut off': '{"cut', held: JSON.stringify(HARD.ours), deleted: null }[kind], []], `${kind} ${url}`);
+            assert.match(refused.body.error, kind === 'held' ? /nobody chose\. Try again in a minute\.$/ : /nobody chose\. Open Settings on the Hardware page, check every setting and save there first\.$/);
+        }
+    }
+    clear();
+    put(HARD, '{"cut');
+    const saved = await send(hardwareRoutes, 'PUT', '/settings', { ...sampling, alerts: LINES });
+    assert.deepEqual([saved.status, saved.body.alerts.cpu, saved.body.alerts.disk, copies().length], [200, LINES.cpu, { warn: 85, critical: 95 }, 1], 'both together are the whole file');
+    assert.equal((await send(hardwareRoutes, 'PUT', '/settings', { ...sampling, alerts: { cpu: { warn: 95, critical: 90 } } })).body.field, 'cpu.critical');
+    for (const [url, body] of halves) {
+        clear();
+        put(HARD);
+        hardware.read();
+        put(HARD, '{"cut');
+        assert.equal((await send(hardwareRoutes, 'PUT', url, body)).status, 200);
+        assert.deepEqual([hardware.read().retentionDays, hardware.readAlerts().disk], [url === '/settings' ? 60 : 90, { warn: 70, critical: 80 }], 'a running server knows the other half');
+    }
+});
+
+test('no hardware sample is deleted while the saved number of days cannot be read, and the saved one counts after that', async (t) => {
+    let clock = Date.parse('2026-12-24T04:00:00.000Z');
+    t.mock.method(Date, 'now', () => clock);
+    const days = async () => {
+        clock += 61 * 60 * 1000;
+        const deleted = [];
+        const run = t.mock.method(samplerDb, 'run', (sql, params, done) => { deleted.push([sql.slice(0, 28), ...params]); done(null, {}); });
+        await sampler.prune();
+        run.mock.restore();
+        return deleted;
+    };
+    const DELETED = [['DELETE FROM hardware_samples', 90]];
+    for (const [kind, broken] of [['damaged', () => put(HARD, '{"cut')], ['deleted', () => fs.rmSync(at(HARD.name))], ['held', () => hold(t, HARD)], ['a word', () => put(HARD, { ...HARD.ours, retentionDays: 'all' })],
+        ['no days', () => put(HARD, { ...HARD.ours, retentionDays: 0 })], ['no number of days', () => put(HARD, { alerts: LINES })]]) {
+        for (const warm of [true, false]) {
+            clear();
+            put(HARD);
+            hardware.read();
+            if (!warm) restart();
+            if (!warm && kind === 'deleted') entryOf(HARD.name).seen = true;
+            const letGo = broken();
+            sampler.applySettings(hardware.read());
+            assert.deepEqual(await days(), [], `${kind} ${warm}`);
+            if (letGo) letGo();
+            put(HARD);
+            assert.deepEqual(await days(), DELETED, `${kind} ${warm}: the next clean up after it`);
+            assert.equal(sampler.getStatus().retentionDays, 90);
+        }
+    }
+    put(HARD, { ...HARD.ours, retentionDays: 45 });
+    sampler.prune();
+    assert.deepEqual(await days(), [['DELETE FROM hardware_samples', 45]]);
+});
+
+test('the Hardware page tells that its file is broken, and its Settings never save other settings over the real ones', async (t) => {
+    const { elements, seen, parts, run } = openPage();
+    run(`let hardwareSaved = null; let hardwareProblem = null; let hardwareAlerts = null; let hardwareDrawerBusy = false; let hardwareDrawerWaiting = false; let said = ''; let form = null; let formAlerts = null; let filled = 0; let closed = 0;
+        const hardwareLastOverview = null; const hardwareCharts = {}; const HARDWARE_SETTING_FIELDS = { interval: { key: 'intervalSeconds' }, retention: { key: 'retentionDays' } };
+        function hardwareIsSystemAdmin() { return true; } function hardwareDrawerStatus(text) { said = text; } function closeHardwareSettings() { closed++; } function loadHardware() {} function hardwarePartWords() {} function fillHardwareAlertRows() {}
+        function hardwareFieldError() {} function readHardwareField(name) { return { value: form[HARDWARE_SETTING_FIELDS[name].key] }; } function readHardwareAlerts() { return { alerts: formAlerts }; } function hardwareAlertsDirty() { return JSON.stringify(formAlerts) !== JSON.stringify(hardwareAlerts); }
+        function fillHardwareDrawer() { filled++; form = { ...hardwareSaved }; formAlerts = JSON.parse(JSON.stringify(hardwareAlerts)); uiFileProblem('hardware-drawer-problem', hardwareProblem); }
+        ${parts('hardware.js', 'refillHardwareDrawer', 'saveHardwareSettings', 'hardwarePut', 'hardwareSaveAll')}`);
+    clear();
+    put(HARD);
+    await run('refillHardwareDrawer()');
+    await run('saveHardwareSettings()');
+    assert.deepEqual([noteOf(elements, 'hardware-drawer-problem'), seen.sent, run('closed')], [null, [], 1], 'nothing to save');
+    for (const warm of [true, false]) {
+        seen.sent.length = seen.windows.length = 0;
+        if (!warm) restart();
+        put(HARD, '{"cut');
+        await run('refillHardwareDrawer()');
+        assert.match(noteOf(elements, 'hardware-drawer-problem'), /^The hardware settings file \(hardware-settings\.json\) could not be read: .* No hardware samples are deleted meanwhile\./);
+        put(HARD);
+        await run('saveHardwareSettings()');
+        assert.deepEqual([seen.sent, seen.windows, run('said'), run('form.retentionDays')], [[], ['Nothing was saved'], 'Nothing was saved. This page now shows the saved settings, so make your change again.', 90]);
+        put(HARD, '{"cut');
+        await run('refillHardwareDrawer()');
+        await run('saveHardwareSettings()');
+        assert.deepEqual([seen.sent, HARD.read(), noteOf(elements, 'hardware-drawer-problem') === null, run('hardwareProblem')], [['/api/admin/hardware/settings'], HARD.saved, false, null], 'nothing was changed, but a save makes the file good again');
+        assert.equal(hardware.note().problem, null);
+    }
+    restart();
+    const letGo = hold(t, HARD);
+    await run('refillHardwareDrawer()');
+    await run('saveHardwareSettings()');
+    letGo();
+    assert.deepEqual([seen.sent.length, run('said')], [1, 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.']);
+});
+
+test('the same minutes before a tablet counts as offline can be chosen again while their file is broken', () => {
+    const js = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/health.js'), 'utf8').replace(/\r\n/g, '\n');
+    const options = ['2', '3', '15'].map((value) => ({ value, text: `${value} min` }));
+    const select = { dataset: {}, options, value: '3', add(option, place) { option.remove = () => options.splice(options.indexOf(option), 1); options.splice(place ?? options.length, 0, option); } };
+    const page = vm.createContext({ document: { getElementById: () => select }, sessionStorage: { getItem: () => 'system_admin' }, Option: function (text, value) { Object.assign(this, { text, value }); }, healthLast: null, healthOfflineBusy: false, healthIsSystemAdmin: () => true });
+    vm.runInContext(/^function renderHealthOfflineAfter[\s\S]*?\n\}$/m.exec(js)[0], page);
+    const show = (offlineAfterBroken) => { Object.assign(page, { healthLast: { offlineAfterBroken } }); page.renderHealthOfflineAfter({ detail: { onlineWindowSeconds: 900 } }); return [select.value, options.map((o) => o.text).join(', ')]; };
+    assert.deepEqual(show(false), ['15', '2 min, 3 min, 15 min']);
+    for (let i = 0; i < 2; i++) assert.deepEqual(show(true), ['', '15 min, choose again, 2 min, 3 min, 15 min']);
+    assert.deepEqual(show(false), ['15', '2 min, 3 min, 15 min']);
 });
 // <Jun Kai end>

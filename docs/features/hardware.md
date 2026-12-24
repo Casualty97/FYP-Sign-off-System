@@ -71,6 +71,12 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
   `backend/data/hardware-settings.json` (`settings.readAlerts`, `validateAlerts`, `writeAlerts`); a Sampling save keeps
   them and an alert save keeps the sampling. A file without them, or with a broken part, gives 85 / 95: nothing changes
   until someone sets them.
+- While the file cannot be read (25 Dec 2026, docs/features/parameters.md), a running server goes on with the settings it
+  read last, and the page and the Settings drawer show a note. No samples are deleted meanwhile, because the saved number
+  of days is not known for sure; the same goes for a file with no number of days, or with fewer than 1. After a restart the
+  built in settings are in use. A save of only the sampling or only the alert lines would write built in values for the
+  other half then, so it is refused; the drawer sends both together (`PUT /api/admin/hardware/settings` with `alerts`),
+  which makes the file good again.
 - They decide each part card's Normal / High / Critical (`hardwareTone(percent, part)`) and the dashed lines: a part's
   graph draws its own two; the graph with every part draws only a line all the parts on it share and then says the lines
   differ (`hardwareLinesFor`, `hardwareLegendLimits`), so no line is drawn that is not every shown part's real limit.

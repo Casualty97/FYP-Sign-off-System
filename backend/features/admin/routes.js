@@ -8352,7 +8352,9 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
 router.get('/server/automation', auth.requireAuth, (req, res) => {
     // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it)
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 10));
-    scheduler.getStatus((automation) => res.json({ success: true, automation }), { limit });
+    const again = policyChanges.saveAgain();
+    const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask } };
+    scheduler.getStatus((automation) => res.json({ success: true, automation, files }), { limit });
     // <Jun Kai end>
 });
 

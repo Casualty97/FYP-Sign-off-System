@@ -54,6 +54,7 @@ const HARDWARE_RANGE_SAME = { '1d': '24h', '1w': '7d' };
 let hardwareRetentionDays = 30;
 let hardwareIntervalSeconds = 60;
 let hardwareSaved = null; // the settings as last loaded, to tell what a save changes
+let hardwareProblem = null; // <Jun Kai/> why the settings file cannot be used, or null
 // <Jun Kai start> the graph's Past / Forecast switch (17 Nov 2026). Past shows what was measured over hardwareRange;
 // Forecast shows half the forecast length before now, then hardwareHorizon hours ahead. The chips are the same buttons
 // in both modes. The view is kept in this browser (localStorage) and starts as Past, 24 hours.
@@ -1042,6 +1043,8 @@ function renderHardwareSettings(overview) {
     hardwareRetentionDays = settings.retentionDays || 30;
     hardwareIntervalSeconds = settings.intervalSeconds || 60;
     hardwareSaved = { ...settings };
+    hardwareProblem = overview.problem || null; // <Jun Kai/>
+    uiFileProblem('hardware-problem', hardwareProblem); // <Jun Kai/>
     set('hardware-interval-text', hardwareSpell('interval', settings.intervalSeconds || 60));
     set('hardware-retention-text', hardwareSpell('retention', settings.retentionDays || 30));
     // <Jun Kai/> the fields are filled when the Settings drawer opens (openHardwareSettings), never under someone's typing
@@ -1482,6 +1485,7 @@ function fillHardwareDrawer() {
         if (hardwareSaved[field.key] !== undefined) fillHardwareField(name, hardwareSaved[field.key]);
     }
     fillHardwareAlertRows(hardwareAlerts);
+    uiFileProblem('hardware-drawer-problem', hardwareProblem); // <Jun Kai/> belongs to the values just filled in
     const admin = hardwareIsSystemAdmin();
     document.querySelectorAll('#hardware-alerts-rows input').forEach((input) => { input.disabled = !admin; });
     const note = document.getElementById('hardware-alerts-admin');
@@ -1521,8 +1525,24 @@ function closeHardwareSettings() {
     setTimeout(() => { if (drawer.open) drawer.close(); }, 180);
 }
 
+// the settings the server has now, into the drawer
+async function refillHardwareDrawer() {
+    const data = await fetch('/api/admin/hardware/settings').then((response) => response.json());
+    if (!data.success) return;
+    hardwareSaved = { ...data.settings };
+    hardwareAlerts = data.alerts;
+    hardwareProblem = data.problem;
+    fillHardwareDrawer();
+}
+
 async function saveHardwareSettings() {
     if (hardwareDrawerBusy || hardwareDrawerWaiting) return;
+    const back = await uiFileIsBack('hardware-drawer-problem', '/api/admin/hardware/settings', refillHardwareDrawer);
+    if (back) {
+        hardwareDrawerStatus(back, 'error');
+        return;
+    }
+    const whole = Boolean(hardwareProblem); // a broken file is written new, with every setting in the drawer
     // the forecast length is picked on the graph now (17 Nov 2026): the saved one goes back unchanged
     const sampling = { forecastHours: hardwareSaved.forecastHours };
     for (const [name, field] of Object.entries(HARDWARE_SETTING_FIELDS)) {
@@ -1535,7 +1555,7 @@ async function saveHardwareSettings() {
         sampling[field.key] = result.value;
     }
     let alerts = null;
-    if (hardwareIsSystemAdmin() && hardwareAlertsDirty()) {
+    if (hardwareIsSystemAdmin() && (whole || hardwareAlertsDirty())) {
         const read = readHardwareAlerts();
         if (read.error) {
             hardwareDrawerStatus(read.error, 'error');
@@ -1549,7 +1569,7 @@ async function saveHardwareSettings() {
         closeHardwareSettings();
         return;
     }
-    await hardwareSaveAll({ sampling: samplingChanged ? sampling : null, alerts });
+    await hardwareSaveAll(whole ? { sampling: { ...sampling, alerts }, alerts: null } : { sampling: samplingChanged ? sampling : null, alerts });
 }
 
 // PUT one part; a refused alert line is marked in the drawer
@@ -1573,9 +1593,14 @@ async function hardwareSaveAll(pending) {
     const saved = [];
     try {
         if (pending.sampling) {
-            await hardwarePut('/api/admin/hardware/settings', pending.sampling);
-            hardwareSaved = { ...hardwareSaved, ...pending.sampling };
+            const data = await hardwarePut('/api/admin/hardware/settings', pending.sampling);
+            hardwareSaved = data.settings;
             saved.push('sampling');
+            if (pending.sampling.alerts) {
+                hardwareAlerts = data.alerts;
+                hardwareProblem = null;
+                saved.push('alerts');
+            }
         }
         if (pending.alerts) {
             const data = await hardwarePut('/api/admin/hardware/alert-lines', { alerts: pending.alerts });

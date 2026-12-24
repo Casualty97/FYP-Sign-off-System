@@ -54,6 +54,7 @@ When the server starts and the PC was off since its last run (a power cut or a n
 - Automatic mode and a policy says the kiosk runs now: it waits up to 90 seconds for the kiosk server (startAll.js starts it at the same moment), starts it if it still does not answer, and opens the History in the default browser of the person signed in to Windows (`https://<the PC's network address>:<PORT>/admin/recovery.html`; on Windows through `rundll32 url.dll,FileProtocolHandler`). Since 19 Nov 2026 the page opens at the PC's network address, the same one the QR code shows, and no longer at `localhost` (chosen on purpose). The address is asked for when the browser is opened, not when the server starts: right after a power cut the network can come up after the server, and then the address picked at the start is `localhost` or that of a virtual adapter. So the address is picked again each time, the way the server picks it at its start. With no network address at that moment the page opens at `localhost`, which always works on the PC itself. The costs of the network address: a browser keeps its certificate exception and its "Keep me signed in" per address, so a browser that only ever used the desktop link (`https://localhost:<PORT>/admin`) shows the certificate warning once for the new address, and again when the PC gets another address.
 - Automatic mode and off hours (a Stop policy, or no policy): nothing is started or opened; the scheduler starts the kiosk when the next policy begins. startAll.js has started the kiosk server anyway, so it runs, but the kiosk page shows its closed screen (next section), and the History line says so.
 - Manual mode: the policies are paused, so the kiosk comes back the way it was: checked and opened if the kiosk server answered before the stop, left alone if it did not.
+- The mode or the policies could not be read (see below): nothing is started or opened, and the line says why.
 - `KIOSK_AUTOMATION=off` (laptops, CI): nothing is started or opened. `dry-run`: only written down.
 
 One History line says what was decided and done ("PC back on: kiosk checked" or "PC back on: nothing started"). A start that did not follow the PC being off (a restart of the programs, a sign-out and sign-in) opens nothing.
@@ -67,6 +68,16 @@ The kiosk should be "off" when the policies say so, also after a power cut. Noth
 - The kiosk page asks every 10 seconds (`frontend/feedback/js/heartbeat.js`) and covers itself with "The kiosk is closed. It opens again at 9:00 am." It is loaded again when the kiosk opens. On the start page nobody has begun a visit, so the closed screen comes at once, and the start page stays hidden until the first answer, so it never shows for a moment before the closed screen. A visitor in the middle of the form (or in the Lost & Found form) is not cut off: there the closed screen waits until nobody has used the screen for 75 seconds (every event the page's own idle timer counts, and a visit that is being sent).
 - No program is stopped and nothing is refused on the server: the closed screen is the kiosk page covering itself. The tree, pledgeboard and pulse pages are not covered.
 - After the PC was off, nothing extra is needed: the state comes from the policies, so a kiosk page that is opened in off hours closes by itself.
+
+**When one of the files cannot be read (25 Dec 2026)**
+
+The policies (kiosk-schedules.json), the mode with the Close kiosk mark (server-control-mode.json) and the History (server-automation.json) can be cut off by a power cut, damaged, deleted, or held open by another program for a moment. backend/core/settingsFile.js looks after them, the same as for the kiosk settings (docs/features/parameters.md).
+
+- A running server goes on with the policies and the mode it read last. The kiosk opens and closes on time, a kiosk closed with Close kiosk stays closed, and a save writes the whole list with the change in it. The damaged file is copied first (kiosk-schedules.damaged-20261225-091500.json). While another program holds the file, a save is refused with the reason. The admin server and the kiosk server each go on with what they read themselves.
+- A server that starts while the file is broken does not know them. Then the kiosk page stays open, the scheduler starts and records nothing, no fix starts the kiosk server by itself, and the page says "Not known" instead of "Manual". A change of a policy and Close kiosk are refused, because they would write a list without the other policies, or manual mode over automatic mode. System Health, the Maintenance page and the check of the archive time say that the operating hours are not known.
+- A note at the top of the page says what is wrong, with buttons that make the file good again. For the policies (`POST /api/admin/server-schedules/again`, System Admin) that is "Save these policies again", or after a restart "Put 5 policies back": the list after the last change on this page, which policy-changes.json keeps. Only when that file has none is it "Start with an empty list". For the mode it is "Save as automatic mode" and "Save as manual mode". The same mode saved again keeps the Close kiosk mark and writes no History line.
+- The History is a log, so it has no note. A damaged one is copied (server-automation.damaged-...) and written new with every line the server still knows. A server that never read it starts a new list with one line that says so. While another program holds the file, new lines wait in memory. The mark that off hours were already written down (`lastHibernateKey`) stays with them, so a switch is written down once.
+- A policy with a time or a day that cannot be used, typed into the file by hand, never applies, as before. The rest of the list still counts.
 
 **Close kiosk, and a hibernate button that says what it does (1 Dec 2026)**
 
@@ -144,6 +155,7 @@ Limits:
 | POST | `/api/admin/server-schedules/enable-all` | backend/features/admin/routes.js |
 | GET | `/api/admin/server-schedules/preview` | backend/features/admin/routes.js |
 | POST | `/api/admin/server-schedules/reorder` | backend/features/admin/routes.js |
+| POST | `/api/admin/server-schedules/again` | backend/features/admin/routes.js |
 | GET | `/api/admin/server/automation` | backend/features/admin/routes.js |
 | GET | `/api/admin/server/mode` | backend/features/admin/routes.js |
 | POST | `/api/admin/server/mode` | backend/features/admin/routes.js |

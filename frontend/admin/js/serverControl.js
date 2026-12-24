@@ -100,12 +100,14 @@ function policyHoursText(p) {
 }
 
 // ---------------------------------------------------------------- list
+let policiesUnknown = false; // <Jun Kai/> the policy file could not be read since the server started
 function loadSchedules(highlightId) {
     return fetch('/api/admin/server-schedules', { cache: 'no-store' })
         .then((response) => response.json().then((data) => ({ response, data })))
         .then(({ response, data }) => {
             if (!response.ok || !data.success) throw new Error(data.error || 'Could not load the policies');
             schedulesData = data.schedules;
+            policiesUnknown = Boolean(data.unknown); // <Jun Kai/>
             renderPolicies(schedulesData);
             if (highlightId) flashPolicy(highlightId);
         })
@@ -130,6 +132,14 @@ function renderPolicies(list) {
     initPolicyDrag(ol);
     // Default order, Enable all and Disable all have nothing to act on in an empty list
     document.querySelectorAll('#policies-card .ui-card-header .ui-btn').forEach((btn) => { btn.disabled = !list || !list.length; });
+    // <Jun Kai start>
+    const add = document.getElementById('policy-new');
+    if (add) add.disabled = policiesUnknown;
+    if (policiesUnknown) {
+        ol.innerHTML = '<li class="policy-empty"><p>The policies are not known, so nothing switches the kiosk on or off by itself. The note at the top of this page says what to do.</p></li>';
+        return;
+    }
+    // <Jun Kai end>
     if (!list || !list.length) {
         ol.innerHTML = '<li class="policy-empty"><p>No policies yet, so nothing switches the kiosk on or off by itself.</p><button type="button" class="ui-btn ui-btn-secondary" onclick="showAddScheduleModal()">New policy</button></li>';
         return;
@@ -749,6 +759,9 @@ function policyCalendarDay(day, preview) {
         </button>`;
 }
 
+const policyPausedNote = (preview) => (!preview.manual ? '' : `<p class="policy-preview-note">${preview.mode === 'unknown' ? 'The mode is not known, so no policy runs now. The note at the top of this page says what to do.'
+    : 'Manual mode is on, so the policies are paused and nothing runs on its own. Switch back to automatic mode under Controls to see their plan.'}</p>`);
+
 function renderPolicyMonth(preview, first) {
     const box = document.getElementById('policy-calendar');
     if (!box || !preview) return;
@@ -763,15 +776,14 @@ function renderPolicyMonth(preview, first) {
     if (today) today.disabled = !policyMonth;
     renderPolicyLegend(preview);
     // the 60 s refresh redraws only when a day changed
-    const key = JSON.stringify([preview.start, preview.today, preview.manual, preview.days]);
+    const key = JSON.stringify([preview.start, preview.today, preview.mode, preview.days]);
     if (key === policyMonthKey && box.children.length) return;
     policyMonthKey = key;
     const blank = '<div class="policy-cal-day is-out" aria-hidden="true"></div>';
     const cells = [...Array(first.getDay()).fill(blank), ...preview.days.map((day) => policyCalendarDay(day, preview))];
     while (cells.length % 7) cells.push(blank);
     const head = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name) => `<span>${name}</span>`).join('');
-    const note = preview.manual ? '<p class="policy-preview-note">Manual mode is on, so the policies are paused and nothing runs on its own. Switch back to automatic mode under Controls to see their plan.</p>' : '';
-    box.innerHTML = `${note}<div class="policy-cal-head" aria-hidden="true">${head}</div><div class="policy-cal-grid">${cells.join('')}</div>`;
+    box.innerHTML = `${policyPausedNote(preview)}<div class="policy-cal-head" aria-hidden="true">${head}</div><div class="policy-cal-grid">${cells.join('')}</div>`;
 }
 
 // Month: the policies on the calendar with their colours. 7 days: what the bars mean.
@@ -855,7 +867,7 @@ function renderPolicyPreview(preview) {
     if (!box || !preview) return;
     renderPolicyPreviewNav(preview);
     // the 60 s refresh only moves the "now" line when the bars did not change, so keyboard focus stays put
-    const key = JSON.stringify([preview.start, preview.manual, preview.days]);
+    const key = JSON.stringify([preview.start, preview.mode, preview.days]); // <Jun Kai/>
     const nowLine = box.querySelector('.policy-now');
     if (key === policyPreviewKey && nowLine) {
         nowLine.style.left = `${(preview.nowMin / 14.4).toFixed(3)}%`;
@@ -879,8 +891,7 @@ function renderPolicyPreview(preview) {
         const now = isToday ? `<span class="policy-now" style="left:${(preview.nowMin / 14.4).toFixed(3)}%"></span>` : '';
         return `<div class="policy-day"><span class="policy-day-label${isToday ? ' is-today' : ''}">${escapeHtmlSafe(label)}</span><div class="policy-track">${segments}${now}</div></div>`;
     }).join('');
-    const note = preview.manual ? '<p class="policy-preview-note">Manual mode is on, so the policies are paused and nothing runs on its own. Switch back to automatic mode under Controls to see their plan.</p>' : '';
-    box.innerHTML = `${note}<div class="policy-axis"><span></span><div class="policy-axis-track">${axis}</div></div>${rows}`;
+    box.innerHTML = `${policyPausedNote(preview)}<div class="policy-axis"><span></span><div class="policy-axis-track">${axis}</div></div>${rows}`;
     bindPolicyTips(box);
     if (focused) {
         const again = box.querySelector(`[data-slot="${focused}"]`);
@@ -931,7 +942,10 @@ async function loadServerMode() {
             const toggle = document.getElementById('auto-mode-toggle');
             if (toggle) {
                 toggle.checked = isAuto;
-                updateModeUI(isAuto);
+                // <Jun Kai start> a mode that is not known is chosen with the buttons under its note
+                toggle.disabled = data.mode === 'unknown';
+                updateModeUI(isAuto, !toggle.disabled);
+                // <Jun Kai end>
             }
             
             console.log(`✅ Loaded server mode: ${data.mode.toUpperCase()}`);
@@ -953,7 +967,7 @@ async function toggleServerMode() {
     // <Jun Kai start>
     // automatic mode hands the kiosk to the policies within a minute, so it is confirmed first
     if (isAuto && !(await uiConfirm({ title: 'Switch to automatic mode?', message: 'The policies take over within a minute: they decide when the kiosk runs, and start the kiosk server when one of them needs it.', confirmText: 'Switch to automatic' }))) { // <Jun Kai/> a kit window instead of the browser's box
-        toggle.checked = false;
+        loadServerMode();
         return;
     }
     // <Jun Kai end>
@@ -982,20 +996,18 @@ async function toggleServerMode() {
             
         } else {
             showNotification(data.error || 'Failed to change mode', 'error');
-            // Revert toggle
-            toggle.checked = !isAuto;
+            loadServerMode(); // <Jun Kai/> back to the mode the server has
         }
         
     } catch (error) {
         console.error('❌ Error changing mode:', error);
         showNotification('Error changing mode', 'error');
-        // Revert toggle
-        toggle.checked = !isAuto;
+        toggle.checked = !isAuto; // the server does not answer
     }
 }
 
 // Update UI based on current mode
-function updateModeUI(isAuto) {
+function updateModeUI(isAuto, known = true) { // <Jun Kai/> known: false while the mode file could not be read
     const modeStatus = document.getElementById('mode-status');
     const modeDesc = document.getElementById('mode-description');
     const modeHint = document.getElementById('mode-hint');
@@ -1004,9 +1016,10 @@ function updateModeUI(isAuto) {
     const stopBtn = document.getElementById('stop-btn');
     if (!modeStatus || !modeDesc) return;
 
-    modeStatus.textContent = isAuto ? 'Automatic mode' : 'Manual mode';
     // <Jun Kai start>
-    modeDesc.textContent = isAuto
+    modeStatus.textContent = !known ? 'Mode not known' : isAuto ? 'Automatic mode' : 'Manual mode';
+    modeDesc.textContent = !known ? 'The kiosk stays open and no policy runs. The note at the top of this page says what to do'
+        : isAuto
         ? 'Policies decide when the kiosk runs'
         : 'Policies are paused; use the controls to start or stop the kiosk';
     if (modeHint) {
@@ -1020,7 +1033,7 @@ function updateModeUI(isAuto) {
     // <Jun Kai start>
     // the manual buttons only show in manual mode, where they work
     const manualControls = document.getElementById('manual-controls');
-    if (manualControls) manualControls.hidden = isAuto;
+    if (manualControls) manualControls.hidden = isAuto || !known;
     // in manual mode the line under the switch already says the policies are paused
     if (modeHint) modeHint.hidden = !isAuto;
     // <Jun Kai end>
@@ -1436,12 +1449,13 @@ async function loadAutomationStatus() {
         // <Jun Kai start>
         const a = data.automation;
         const acting = a.enabled && !a.dryRun && a.mode === 'auto';
-        if (acting && lastAutomationStatus && lastAutomationStatus.currentWindow && !a.currentWindow) {
+        if (acting && !a.policiesUnknown && lastAutomationStatus && lastAutomationStatus.currentWindow && !a.currentWindow) {
             showNotification('Off hours have started. The kiosk page shows the closed screen; the kiosk server keeps running.', 'info');
         }
         lastAutomationStatus = a;
         // <Jun Kai end>
         renderAutomationStatus(data.automation);
+        if (data.files) renderScheduleFiles(data.files); // <Jun Kai/>
     } catch (error) {
         console.error('❌ Error loading automation status:', error);
         setAutomationText('automation-summary', 'Automation status is not available right now.');
@@ -1452,12 +1466,60 @@ async function loadAutomationStatus() {
     }
 }
 
+// <Jun Kai start>
+// The notes while the policy file or the mode file cannot be used, with the buttons that save them again. The list and the
+// switch are loaded again when a note comes or goes, because they were filled before that
+let policiesAgain = null; // { label, ask } from the server
+function renderScheduleFiles(files) {
+    const changed = (id, problem) => {
+        const note = document.getElementById(id);
+        if (!note || note.textContent === (problem || '')) return false;
+        uiFileProblem(id, problem);
+        return true;
+    };
+    policiesAgain = files.again;
+    const again = document.getElementById('policies-again');
+    if (again) {
+        again.hidden = !policiesAgain;
+        again.textContent = policiesAgain ? policiesAgain.label : '';
+    }
+    const mode = document.getElementById('mode-again');
+    if (mode) mode.hidden = !files.mode.problem || files.mode.held;
+    const policiesChanged = changed('policies-problem', files.policies.problem);
+    if (changed('mode-problem', files.mode.problem)) loadServerMode();
+    if (!policiesChanged) return;
+    ['policy-calendar', 'policy-preview'].forEach((id) => { const box = document.getElementById(id); if (box) box.innerHTML = ''; });
+    loadSchedules();
+}
+
+async function savePoliciesAgain() {
+    if (!policiesAgain) return;
+    const { label, ask } = policiesAgain;
+    if (ask && !(await uiConfirm({ title: `${label}?`, message: ask, confirmText: label }))) return;
+    policyRequest('/api/admin/server-schedules/again', { method: 'POST' }, 'Could not save the policies')
+        .then(() => showNotification('The policies are saved again', 'success'))
+        .catch((error) => showNotification(error.message, 'error'))
+        .finally(() => { loadSchedules(); checkServerStatus(); });
+}
+
+function saveModeAgain(mode) {
+    const toggle = document.getElementById('auto-mode-toggle');
+    if (!toggle) return;
+    toggle.checked = mode === 'auto';
+    toggleServerMode();
+}
+// <Jun Kai end>
+
 function renderAutomationStatus(a) {
     const isAuto = a.mode === 'auto';
+    const lost = a.mode === 'unknown' ? 'The mode is not known' : isAuto && a.policiesUnknown ? 'The policies are not known' : null; // <Jun Kai/>
     if (!a.enabled) {
         setAutomationState('Off on this machine', 'muted');
         // <Jun Kai start>
         setAutomationText('automation-summary', 'Automation is switched off here (KIOSK_AUTOMATION=off). Policies are saved but nothing runs them.');
+    } else if (lost) {
+        setAutomationState('Not known', 'warn');
+        setAutomationText('automation-summary', `${lost}, because the file could not be read. The kiosk stays open and nothing runs by itself.`);
         // <Jun Kai end>
     } else if (!isAuto) {
         setAutomationState('Paused', 'warn');
@@ -1501,14 +1563,14 @@ function renderAutomationStatus(a) {
     setAutomationText('automation-next-stop', isAuto && a.enabled ? formatPlannedTime(a.nextStop) : '–');
     setAutomationText('automation-next-start', isAuto && a.enabled ? formatPlannedTime(a.nextStart) : '–');
     // <Jun Kai start>
-    const planned = isAuto && a.enabled;
-    const off = !a.enabled ? 'Automation is off on this machine' : !isAuto ? 'Manual mode: the policies are paused' : null;
+    const planned = isAuto && a.enabled && !lost;
+    const off = !a.enabled ? 'Automation is off on this machine' : lost ? lost : !isAuto ? 'Manual mode: the policies are paused' : null;
     setAutomationText('automation-next-stop-hint', off || (a.nextStop ? `Off hours begin. ${policyIn(a.nextStop)}.` : 'No policy stops the kiosk soon'));
     setAutomationText('automation-next-start-hint', off || (a.nextStart ? 'The kiosk server starts if needed.' : 'No policy starts the kiosk soon'));
-    setAutomationText('policy-mode', isAuto ? 'Automatic' : 'Manual');
+    setAutomationText('policy-mode', a.mode === 'unknown' ? 'Not known' : isAuto ? 'Automatic' : 'Manual');
     // a dry run is said here as well, since the History drawer that also says it is closed most of the time
-    setAutomationText('policy-mode-hint', !a.enabled ? 'Automation is switched off on this machine, so nothing runs the policies.' : !isAuto ? 'Policies are paused. Switch back under Controls.' : a.dryRun ? 'Dry run: the policies are followed, but their actions are only logged.' : 'Policies are followed.');
-    setAutomationText('policy-now-hint', !planned ? (a.kiosk && a.kiosk.byAdmin && !isAuto ? 'Closed with Close kiosk: Start kiosk opens it' : !a.enabled ? 'Automation is off on this machine' : 'You start and stop it under Controls')
+    setAutomationText('policy-mode-hint', !a.enabled ? 'Automation is switched off on this machine, so nothing runs the policies.' : lost ? 'The note at the top of this page says what to do.' : !isAuto ? 'Policies are paused. Switch back under Controls.' : a.dryRun ? 'Dry run: the policies are followed, but their actions are only logged.' : 'Policies are followed.');
+    setAutomationText('policy-now-hint', !planned ? (a.kiosk && a.kiosk.byAdmin && !isAuto ? 'Closed with Close kiosk: Start kiosk opens it' : off && (lost || !a.enabled) ? off : 'You start and stop it under Controls')
         : a.currentWindow ? `By the policy "${a.currentWindow.schedule}"` : a.stoppedBy ? `Off hours: "${a.stoppedBy.schedule}"`
             : a.kiosk && a.kiosk.open === false ? (a.kiosk.opensAt ? 'Off hours: the kiosk page shows the closed screen' : 'Closed screen: no policy opens the kiosk again')
             : 'No policy covers this moment');
@@ -1516,7 +1578,7 @@ function renderAutomationStatus(a) {
 
     setAutomationText('automation-last-tick', a.lastTick ? `Checked ${formatPlannedTime(a.lastTick)}` : (a.enabled ? 'Starting' : 'Off'));
     // <Jun Kai start>
-    setAutomationText('automation-mode-hint', isAuto ? 'Automatic mode: policies apply' : 'Manual mode: policies paused');
+    setAutomationText('automation-mode-hint', lost ? lost : isAuto ? 'Automatic mode: policies apply' : 'Manual mode: policies paused');
     // <Jun Kai end>
 
     // <Jun Kai start>
