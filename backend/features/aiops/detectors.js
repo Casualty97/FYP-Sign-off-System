@@ -396,7 +396,6 @@ function riseText(metric, rise, { points, start, now }) {
     const at = (p) => sgtStamp(p.t, now);
     const newestAt = sgtStamp(newest.t, 0);
     const newestText = (text = saidPct(newest.v)) => `The newest average, from ${newestAt}, is ${text}.`;
-    let lastHours = rise.shape === 'level' ? '' : lastHoursText(points, rise.from);
     if (rise.shape === 'level') {
         const top = Math.max(...points.slice(start).map((p) => p.v));
         const [low, high] = levelsText(rise.base, top);
@@ -408,6 +407,7 @@ function riseText(metric, rise, { points, start, now }) {
         };
     }
     const [low, high] = levelsText(rise.from.v, rise.to.v);
+    let lastHours = lastHoursText(points, rise.from);
     if (rise.shape === 'climb') {
         const hours = (newest.t - rise.from.t) / HOUR;
         // from the two levels the text names, so the three numbers always fit each other
