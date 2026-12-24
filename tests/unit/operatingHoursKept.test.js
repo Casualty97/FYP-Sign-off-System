@@ -163,6 +163,8 @@ test('a server that never read the policies leaves the kiosk open, switches noth
         assert.deepEqual([text(POLICIES), copies(POLICIES)], [{ 'cut off': '{"cut', held: JSON.stringify({ schedules: LIST }), deleted: null }[kind], []]);
         put(POLICIES, { schedules: LIST });
         assert.deepEqual([openAt(at10pm), openState.hoursKnown()], [false, true], 'known again as soon as the file is good');
+        scheduler.tick(at10am);
+        assert.ok(!events().includes('on'), 'on hours did not begin at that moment');
     }
     scene();
     fs.rmSync(at(POLICIES));
@@ -207,6 +209,12 @@ test('the policies are saved again with one button: the ones read last, or after
     }
     assert.equal((await send('POST', '/server-schedules/again')).status, 200);
     assert.deepEqual([names(), openState.hoursKnown()], [[], true]);
+    put(CHANGES, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', after: [policy(9, 'Shut', { action: 'stop', start_time: '00:00', end_time: '00:00' })] }] });
+    put(POLICIES, '{"cut');
+    restart();
+    const before = openState.current().open;
+    await send('POST', '/server-schedules/again');
+    assert.deepEqual([before, openState.current().open], [true, false], 'the kiosk page hears of it at once');
 });
 
 test('an Undo never writes over policies that are not known, and a damaged list of changes is put aside', async (t) => {
@@ -215,7 +223,9 @@ test('an Undo never writes over policies that are not known, and a damaged list 
     const { id } = data(CHANGES).changes[0];
     put(POLICIES, '{"cut');
     restart();
-    assert.deepEqual([changes.undo(id, 'tester').status, text(POLICIES)], [409, '{"cut']);
+    const cold = changes.undo(id, 'tester');
+    assert.deepEqual([cold.status, text(POLICIES)], [409, '{"cut']);
+    assert.match(cold.error, /Save the policies again on Operating Hours first\.$/);
     scene();
     await send('POST', '/server-schedules', NEW);
     const letGo = hold(t, POLICIES);
@@ -230,6 +240,7 @@ test('an Undo never writes over policies that are not known, and a damaged list 
     letChanges();
     assert.equal(text(CHANGES), all, 'held: the older changes stay');
     put(CHANGES, all.slice(0, 100));
+    assert.deepEqual([changes.readAll(), changes.pending()], [[], null]);
     await send('PUT', '/server-schedules/2/toggle', { is_active: true });
     const aside = fs.readdirSync(DIR).filter((name) => name.startsWith(`${CHANGES}.damaged-`));
     assert.deepEqual([aside.length, text(aside[0]), data(CHANGES).changes.length], [1, all.slice(0, 100), 1]);
@@ -349,7 +360,19 @@ test('the History keeps its lines, and off hours are written down once, whatever
     heldAtStart();
     control.recordEvent('mode', 'fourth line');
     assert.deepEqual([data(HISTORY).events.length, fs.readdirSync(DIR).filter((name) => name.includes('.good-'))], [5, []]);
+    put(HISTORY, '{"cut');
+    restart();
+    control.readAutomation();
+    fs.rmSync(at(HISTORY));
+    control.recordEvent('mode', 'no copy to name');
+    assert.deepEqual(data(HISTORY).events.map((e) => e.type), ['mode'], 'a line about a copy only when there is one');
     assert.deepEqual(settingsFile.problems().filter((p) => p.name === HISTORY), [], 'a log is no settings file');
+    scene();
+    control.recordEvent('stopped', 'found out later', false, { at: '2026-11-30T10:00:00.000Z' });
+    assert.deepEqual(data(HISTORY).events.map((e) => e.detail), ['found out later', 'old line'], 'in the order of time');
+    put(HISTORY, { events: Array.from({ length: 500 }, (_, i) => ({ at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), type: 'mode', detail: String(i) })), lastHibernateKey: null });
+    control.recordEvent('mode', 'the newest');
+    assert.deepEqual([data(HISTORY).events.length, data(HISTORY).events[0].detail, data(HISTORY).events[499].detail], [500, '1', 'the newest']);
 });
 
 test('nothing is started, muted or planned from operating hours that are not known', async () => {
@@ -458,6 +481,21 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     letGo();
     assert.deepEqual([elements['mode-problem'].hidden, elements['mode-again'].hidden], [false, true], 'a held file cannot be saved');
     assert.ok(NOTES.every((id) => html.includes(`id="${id}"`)));
+});
+
+test('the policy file can be kept at another path (SCHEDULE_CONFIG_PATH)', () => {
+    const file = require.resolve('../../backend/core/settingsFile');
+    const kept = require.cache[file];
+    delete require.cache[file];
+    process.env.SCHEDULE_CONFIG_PATH = at('elsewhere.json');
+    try {
+        assert.equal(require(file).open(POLICIES).entry.file, at('elsewhere.json'));
+        delete process.env.SCHEDULE_CONFIG_PATH;
+        delete require.cache[file];
+        assert.equal(require(file).open(POLICIES).entry.file, at(POLICIES));
+    } finally {
+        require.cache[file] = kept;
+    }
 });
 
 test('no test here started a program or asked the network', () => {

@@ -46,5 +46,7 @@ function write(settings) {
     return settings;
 }
 
-module.exports = { note: file.note, read, validate, write, FILE_NAME, DEFAULTS, LIMITS };
+const note = () => { read(); return file.note(); };
+
+module.exports = { note, read, validate, write, FILE_NAME, DEFAULTS, LIMITS };
 // <Jun Kai end>

@@ -122,7 +122,7 @@ function saveAutomation() {
 function recordEvent(type, detail, dryRun = false, extra = {}) {
     const event = { at: extra.at || new Date().toISOString(), type, detail, dryRun: !!dryRun };
     if (extra.cause) event.cause = extra.cause;
-    waiting.events = [...waiting.events, event].slice(-MAX_EVENTS);
+    waiting.events.push(event);
     saveAutomation();
     console.log(`🤖 Automation ${dryRun ? '[dry run] ' : ''}${type}: ${detail}`);
 }

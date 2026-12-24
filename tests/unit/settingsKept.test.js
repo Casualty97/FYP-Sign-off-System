@@ -49,6 +49,7 @@ const samplerDb = require('../../backend/core/db');
 const hardwareRoutes = require('../../backend/features/hardware/routes');
 const health = require('../../backend/features/health/settings');
 const healthRoutes = require('../../backend/features/health/routes');
+const healthChecks = require('../../backend/features/health/checks');
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const KINDS = { empty: '', 'cut in half': null, 'not JSON': 'hello', 'a list': '[1, 2]', null: 'null', zeros: '\0'.repeat(200) };
@@ -1022,7 +1023,9 @@ test('a save of the sampling or of the alert lines never writes the other half w
     }
     clear();
     put(HARD, '{"cut');
+    asked.length = 0;
     const saved = await send(hardwareRoutes, 'PUT', '/settings', { ...sampling, alerts: LINES });
+    assert.equal(asked.filter((sql) => /INTO audit_logs/.test(sql)).length, 1, 'Audit Logs tell of the alert lines');
     assert.deepEqual([saved.status, saved.body.alerts.cpu, saved.body.alerts.disk, copies().length], [200, LINES.cpu, { warn: 85, critical: 95 }, 1], 'both together are the whole file');
     assert.equal((await send(hardwareRoutes, 'PUT', '/settings', { ...sampling, alerts: { cpu: { warn: 95, critical: 90 } } })).body.field, 'cpu.critical');
     for (const [url, body] of halves) {
@@ -1033,6 +1036,12 @@ test('a save of the sampling or of the alert lines never writes the other half w
         assert.equal((await send(hardwareRoutes, 'PUT', url, body)).status, 200);
         assert.deepEqual([hardware.read().retentionDays, hardware.readAlerts().disk], [url === '/settings' ? 60 : 90, { warn: 70, critical: 80 }], 'a running server knows the other half');
     }
+    clear();
+    put(HARD);
+    hardware.read();
+    put(HARD, { ...HARD.ours, retentionDays: 60, alerts: { disk: { warn: 'x', critical: 80 } } });
+    assert.deepEqual([hardware.read().retentionDays, hardware.readAlerts().disk.warn], [60, 70], 'one line that cannot be used');
+    assert.match(hardware.note().problem, /has no usable value for alerts\.disk\./);
 });
 
 test('no hardware sample is deleted while the saved number of days cannot be read, and the saved one counts after that', async (t) => {
@@ -1105,7 +1114,13 @@ test('the Hardware page tells that its file is broken, and its Settings never sa
     assert.deepEqual([seen.sent.length, run('said')], [1, 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.']);
 });
 
-test('the same minutes before a tablet counts as offline can be chosen again while their file is broken', () => {
+test('the same minutes before a tablet counts as offline can be chosen again while their file is broken', async (t) => {
+    t.mock.method(healthChecks, 'runAll', async () => ({ checks: [] }));
+    const broken = async () => (await send(healthRoutes, 'GET', '/')).body.health.offlineAfterBroken;
+    fs.writeFileSync(at('health-settings.json'), '{"tabletOfflineMinutes": 15}');
+    const fine = await broken();
+    fs.writeFileSync(at('health-settings.json'), '{"cut');
+    assert.deepEqual([fine, await broken()], [false, true]);
     const js = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/health.js'), 'utf8').replace(/\r\n/g, '\n');
     const options = ['2', '3', '15'].map((value) => ({ value, text: `${value} min` }));
     const select = { dataset: {}, options, value: '3', add(option, place) { option.remove = () => options.splice(options.indexOf(option), 1); options.splice(place ?? options.length, 0, option); } };
