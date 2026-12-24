@@ -427,7 +427,7 @@ Tests: tests/unit/aiopsFixes.test.js (2 tries then one stop event and audit line
 
 ## What the last fault email says, 23 Dec 2026
 
-With "Email every admin about faults" on, a fault sends up to three emails: when it is found, a reminder after 30 minutes if it is still open and nobody acknowledged it, and one more once its incident has stayed closed for 10 minutes (backend/features/aiops/faultMail.js). The database not answering has its own emails, described below.
+With "Email every admin about faults" on, a fault sends up to three emails: when it is found, a reminder after 30 minutes if it is still open and nobody acknowledged it, and one more once its incident has stayed closed for 10 minutes (backend/features/aiops/faultMail.js). The last email can wait longer, see "When the fault emails go out" below. The database not answering has its own emails, described below.
 
 Before this change the last email looked only at the result of the start command. A kiosk server that was started, fell over again and was repaired by an admin an hour later was still mailed as "The app fixed it by itself", and the admin's name and note were left out. Every closing with no fix ended with "It fixed itself ... nobody had to step in", which the app cannot know: a start from Operating Hours or by hand on the PC leaves nothing on the incident.
 
@@ -443,7 +443,7 @@ What it says about each fix that ran:
 | The start failed, or its result was never recorded | "the start is recorded as failed" with the reason, or "no clear result of the start is recorded" |
 | The kiosk server was already running | "nothing was started" |
 
-What it says about the closing, which also decides the first word of the subject:
+What it says about the closing, which also decides the first word of the subject. "Fixed" is only used when the newest check also found the fault gone:
 
 | What closed the incident | What the email says | Subject |
 |---|---|---|
@@ -456,18 +456,34 @@ What it says about the closing, which also decides the first word of the subject
 
 - When a fix is followed by a quiet closing, the email says when the alarm was last on and how long after the fix the incident closed. It adds "The app cannot say that the fix ended the fault" unless the times fit a start that worked: the check after the last run passed, the alarm was last on less than one health check interval after the fix (and not more than two checks before it), and the incident closed within one health check interval, the quiet time of "Close an incident once it has been normal for", two checks and one minute (18 minutes at the defaults).
 - When the incident closed later than that quiet time after the alarm was last on, nothing looked at the alarm in between, for example in closed hours. The email then says so and does not call those hours quiet.
-- The time line says when the incident closed, not when the fault was fixed, because an incident closes some minutes after the last alarm. A fault that closed and came back inside the 10 minutes is told from its last opening, and the email says how often it came back.
+- The time line says when the incident closed, not when the fault was fixed, because an incident closes some minutes after the last alarm. A fault that closed and came back before its last email is told from its last opening, and the email says how often it came back.
 - A dry run and a test incident start nothing, so they are not told as a fix.
 - The events of one run belong together by their attempt id, and they are read in the order they were written, so a changed PC clock does not move a fix out of its incident.
 - The last email about the database says when it did not answer and that the app has no fix for it. When the PC slept or the server was off in between, it says that the end is not known and gives no length. When the PC's clock went back in between, it says so and gives no length.
 
 The emails about the database:
 
-- "Fault: Database not answering" goes out when an outage counts, at most once an hour, like every other fault. An outage that starts within the hour waits. When it still lasts at the end of the hour its email goes out then, and when it is over before that it gets no email of its own.
-- "Fixed: Database answering again" goes out about 10 minutes after the outage ended, and only while the database really answers. While it waits, another outage that counts joins it and starts the 10 minutes again. The email then says how many outages the checks counted and since when, and gives the times of the last one. Every outage whose Fault email went out is covered by a last email, unless that one had to wait for more than a day.
+- "Fault: Database not answering" goes out when an outage counts, at most once an hour, like every other fault. After an email that said the database answers again, it goes out at once. While no such email went out, an outage that starts within the hour waits. When it still lasts at the end of the hour its email goes out then, and when it is over before that it gets no email of its own.
+- "Fixed: Database answering again" goes out about 10 minutes after the outage ended, and only while the database really answers. When the outage began within an hour of the last such email, it waits for an hour instead. While it waits, another outage that counts joins it and starts the wait again. The email then says how many outages the checks counted and since when, and gives the times of the last one. Every outage whose Fault email went out is covered by a last email, unless that one had to wait for more than a day.
 - When the last email cannot go out (no answer, or the mail account does not work), it waits like the other fault emails: it is tried again at every check, says "sent late" after 5 minutes and is dropped after a day. The wait is kept in `backend/data/fault-mail.json` (`backs`), so a restart of the admin server does not lose it.
 - One outage is not always two emails. When the PC sleeps or the admin server is off for more than 5 minutes during it, the checks count the time before and the time after as two outages. One long outage can then give more than one Fault email, and its last email can say that there were 2 outages.
 - With the Services down or slow detector switched off, the engine used to call an outage over without asking the database, so one outage of 40 minutes gave an email at nearly every check. With Anomaly detection switched off no new Fault email goes out, but an outage that was already mailed still gets its last email.
+
+### When the fault emails go out, 24 Dec 2026
+
+Staff act on the newest email about a fault, so it should fit what the app measures. Before this change a "Fault" email went out at most once an hour, also right after a "Fixed" one. A kiosk server that went down again 13 minutes after it came back was never mailed again, and the newest email said "It has stayed closed since then". With a kiosk server that is down for 12 minutes and up for 18, for 48 hours, "Fixed" was the newest email during 833 of the 1152 minutes in which it was down. It is 6 of 1152 now. These are played hours with stand ins for the kiosk, the database and the mail service.
+
+- A "Fault" email goes out at the check that opens the incident, or that counts the outage. It only waits when a "Fault" email about the same fault went out less than an hour before and no last email followed it. In that case the newest email already says that the fault is there.
+- One fault gets at most 3 emails an hour. The last email leaves one place free: it waits until at most one email about the fault went out in the past hour, so the "Fault" email that may have to follow it never waits. When a reminder went out, the last email can therefore come later than 10 minutes after the closing. A reminder waits when 3 emails went out in the hour.
+- When a fault comes back within an hour of its last email, the next last email waits until the incident has stayed closed for an hour, or the database has answered for an hour. A fault that keeps coming back gets one "Fault" email an hour until then, which says how often it came back.
+- "Fixed" needs a check that found the fault gone: the newest health round for the kiosk server, or the newest visitor path run for a step, no older than two rounds and a minute. The email gives the time of that check and says nothing about the time after it. When the newest check still finds the fault, or there is none, the email waits. After an hour it goes out as "Closed" and says that the app cannot say the fault is gone.
+- "Fault" and "Still open" are not sent while Anomaly detection is off or while the newest check finds the fault gone. The reminder counts its 30 minutes from the "Fault" email or from the last opening, whichever is later.
+- When the same fault comes back as a new incident (a short cooldown) before the last email of the old one, the new incident takes over, so one last email speaks for both.
+- With "Email every admin about faults" off, nothing goes out. A fault whose "Fault" email went out before still gets its last email when the setting is on again within a day. A fault that is open when the setting is switched on is only recorded, as before, unless the newest email about it said that it was over.
+
+What was sent is kept in `backend/data/fault-mail.json`: `lastFound` (the last "Fault" email of each fault), `ended` (its last email, until the next "Fault" one) and `sentAt` (its emails of the last hour), so a restart of the admin server forgets nothing.
+
+The newest email can still say "Fixed" for the few minutes until an outage counts: an incident needs 2 failed health rounds, and the database 2 failed checks. While the database is down no incident can be saved, so a kiosk server that goes down at the same time is mailed once the database answers again.
 
 What the emails cannot tell: whether the schedule, the Start kiosk button or a person on the PC started the kiosk server, because none of these is written on the incident. A check that passed means that the kiosk server answered and served the wall page and its data three times in about 40 seconds, not that a wall screen showed it.
 
@@ -479,7 +495,7 @@ The other places that name how an incident ended:
 - The incident file words the audit line AIOPS_INCIDENT_FIX_AUTO as "An automatic fix was due on an incident". That line is written before the start, and also for a dry run, which starts nothing. It is never written for a test incident: a fix never runs by itself on a test incident, only after an approval.
 - A run that found the kiosk server running started nothing (the start answers "Server is already running"), so no place tells it as a fix that ran or passed. GET /api/admin/aiops/incidents/:id marks the `fix`, `fix-done` and `fix-verified` events of such a run with `nothing: true` (`shownEvents` in fixRuns.js), and the incident file then says "The checks after that passed" under the heading "What the checks found", the step "Due by itself: start the kiosk server (it was already running, nothing was started)", "No approval needed: the fix was due by itself" and the badge "By itself, nothing started". The last fault email says "14 minutes after it was found running" and leaves out the sentence about the fix. The audit lines of an approval and of the checks do not know whether something was started, so their words are true for both cases: "approved a fix for incident #5" and "asked for the fix on incident #5, and the checks after that passed" in Audit Logs and the Dashboard's audit widget, and "A fix was asked for on an incident, and the checks after that passed" under "What changed" in an incident file.
 
-Tests: tests/unit/aiopsOutageMail.test.js (the emails of one outage, from the failed checks to the mail), tests/unit/aiopsFixRuns.test.js and tests/unit/dashboardIncidentsWidget.test.js. tests/unit/aiopsFaultMailWords.test.js plays a kiosk minute by minute with the real incident engine, detectors, fixer and checks after a fix, with one test per ending. The kiosk start and the mail service are fakes, so no real email was sent and no real kiosk server was started.
+Tests: tests/unit/aiopsFaultMail.test.js (when each email goes out, with a check every minute), tests/unit/aiopsOutageMail.test.js (the emails of one outage, from the failed checks to the mail), tests/unit/aiopsFixRuns.test.js and tests/unit/dashboardIncidentsWidget.test.js. tests/unit/aiopsFaultMailWords.test.js plays a kiosk minute by minute with the real incident engine, detectors, fixer and checks after a fix, with one test per ending. The kiosk start and the mail service are fakes, so no real email was sent and no real kiosk server was started.
 
 ## Uptime, time to detect and time to recover for each day, 15 Dec 2026
 

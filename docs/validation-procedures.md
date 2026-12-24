@@ -1237,8 +1237,10 @@ What the kiosk does by itself depends on six things. Write all six down before e
    automatic" waits for an approval for".
 5. The same drawer: "Email every admin about faults". If it is on, drill A sends a real email to every active
    admin who has an email address, a reminder 30 minutes later if it is still open, and one more once its incident
-   has stayed closed for 10 minutes (`backend/features/aiops/faultMail.js`). Tell every admin before the drill, or
-   ask the owner whether the drill should be done at all. Do not switch the setting off for the drill.
+   has stayed closed for at least 10 minutes (`backend/features/aiops/faultMail.js`). A second drill within an hour
+   of that last email sends a new Fault email at once, and its last email comes after an hour. Tell every admin
+   before the drill, or ask the owner whether the drill should be done at all. Do not switch the setting off for the
+   drill.
 6. "System Health": the value of "Offline after" for the tablets.
 
 ### The timings
@@ -1472,8 +1474,9 @@ What should show:
   outage counts. That is after 2 failed checks, about 1 to 2 minutes after step 1 with the default "Check every" of
   60 seconds. It goes to the list of admin addresses that the kiosk saved while the database still answered. A
   second email with a subject that starts with "Fixed: Database answering again" follows about 10 minutes after the
-  database answered again (`outageDown` and `outageBack` in `backend/features/aiops/faultMail.js`). There is at most
-  one Fault email an hour, so wait an hour before you repeat this test, or the second try may send no Fault email.
+  database answered again (`outageDown` and `outageBack` in `backend/features/aiops/faultMail.js`). Wait for that
+  email before you repeat this test, or the second try may send no Fault email of its own. When you repeat it within
+  an hour of that email, the last email of the second try comes an hour after the database answered again.
 - To confirm on the VM: whether the two admin pages can still show these words while the database is stopped,
   because the pages themselves read from the database.
 
