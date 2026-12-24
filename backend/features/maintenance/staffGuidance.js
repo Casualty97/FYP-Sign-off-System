@@ -21,8 +21,8 @@ const TITLES = {
     blocked: 'A server was blocked and could not answer',
     busy: "A server used a full core's worth of CPU over a reading",
     restart: 'A server started or restarted',
-    memoryShare: 'The kiosk servers used the memory',
-    cpuShare: 'The kiosk servers used the CPU',
+    memoryShare: "The kiosk servers held a quarter or more of the PC's memory",
+    cpuShare: "The kiosk servers used a quarter or more of the PC's CPU in a reading",
     heap: 'A server was close to its own memory limit'
 };
 
@@ -90,8 +90,11 @@ const POSSIBLE = {
 // Where to look for it (the server log, the list of changes) is a step of its own, given once after these.
 const STEPS = {
     restart: 'A server started again at the time that finding gives. Find out why: a crash, an update, or a person restarting it.',
+    byFix: 'The kiosk server started again because the fix of this incident started it. Find out why it had stopped before that: a crash, an update, or a person stopping it.',
     blocked: 'A server stopped answering for a moment. Find out what the server named in that finding was doing at the time it gives, ' +
         'for example an archive run, a data export or a large upload.',
+    early: 'The server had stopped answering and was back before the first slow or failed database check of this incident, so that finding does not explain it. ' +
+        'Look at the possible explanations listed here.',
     pool: 'Requests had to queue for the database. Find out what used the database at that time: an archive run, a large data export, or many visitors saving at once. ' +
         'If a database incident opened at about the same time, read the advice in the panel of the database incident too.',
     // the same way as RESTART_APP in aiops/playbooks.js, back to Automatic included
@@ -108,6 +111,12 @@ const STEPS = {
         "Node.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores. " +
         'The reading alone does not show how busy the whole PC was, or that this caused the incident. ' +
         'Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
+};
+
+// what the memory step adds: other programs are only named when neither server's memory went up
+const TREND = {
+    flat: " Neither server's memory went up in these readings, so look for another program that took more memory at that time too.",
+    rose: ' Start with the server whose memory that finding says went up the most.'
 };
 
 // the other programs can be the kiosk's own database or local AI, which are not the two kiosk servers
@@ -242,7 +251,9 @@ function read(diagnosis) {
         if (!is(key, 'seen')) continue;
         // a full core and a large share of the CPU lead to the same step, so it is given once
         if (key === 'busy' && is('cpuShare', 'seen')) continue;
-        out.steps.push({ key, text: STEPS[key] });
+        const [cause] = causes.filter((c) => c.key === key);
+        const text = key === 'restart' && cause.byFix === true ? STEPS.byFix : key === 'blocked' && cause.early === true ? STEPS.early : STEPS[key];
+        out.steps.push({ key, text: text + (Object.hasOwn(TREND, String(cause.trend)) ? TREND[cause.trend] : '') });
     }
     // where to look for what those steps ask is given once, however many causes share it
     if (is('restart', 'seen')) out.steps.push({ key: 'log', text: LOG });

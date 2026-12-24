@@ -8,11 +8,21 @@ const { firstLine } = require('../aiops/detectors');
 const db = () => require('../../core/db');
 
 const BEFORE_MS = 30 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ROWS = 12;
+// more admin actions than this in half an hour are counted as "at least" this many
+const MAX_ACTIONS = 500;
+// how long the servers' log lines (aiops/logReader.js) and the audit rows (archive/retention.js) are kept
+const KEPT_DAYS = { logs: 7, actions: 365 };
 // a reading this long before the incident still counts as "at" it (the sampler takes one every few minutes)
 const READING_MS = 15 * 60 * 1000;
-// sign ins, views, downloads and refused tries change nothing on the kiosk
-const NOISE = /^(LOGIN|LOGOUT|VIEW_|DOWNLOAD_|DATA_EXPORT_|PASSWORD_VERIFY)|_(DENIED|FAILED)$/;
+// sign ins, views, downloads, unlocking or decrypting an archive to read it, refused tries and asking for a password
+// code change nothing on the kiosk. Some need no account, so the database leaves them out before it counts: a flood of
+// them must not push a real change out of the list.
+// NOISE: how the actions to leave out begin. Adding one here is enough, the query and listOf() both use this pattern
+const NOISE = ['LOGIN', 'LOGOUT', 'VIEW_', 'DOWNLOAD_', 'DATA_EXPORT_', 'PASSWORD_VERIFY', 'PASSWORD_RESET_REQUESTED', 'PASSWORD_RESET_LIMITED', 'PASSWORD_RESET_CODE_WRONG', 'VISITOR_ARCHIVE_UNLOCK', 'VISITOR_ARCHIVE_DOWNLOAD', 'VISITOR_ARCHIVE_DECRYPT'];
+const NOISE_PATTERN = `^(${NOISE.join('|')})|_(DENIED|FAILED)$`;
+const isNoise = (action) => new RegExp(NOISE_PATTERN).test(action);
 
 // the admin actions of this page in plain words; any other action keeps its own name
 const PLAIN = {
@@ -44,14 +54,16 @@ function words(action) {
     return text ? text[0].toUpperCase() + text.slice(1) : 'An admin action';
 }
 
-// audit rows and log entries inside [fromMs, toMs], oldest first. Of a log entry only the first line is shown, never the
-// rest of an error that was printed whole; the same line many times is one row with its count
-function changesOf(auditRows, logEvents, fromMs, toMs) {
+// audit rows and log entries inside [fromMs, toMs]. Of a log entry only the first line is shown, never the rest of an
+// error that was printed whole; the same line many times is one row with its count. At most MAX_ROWS, oldest first: the
+// newest admin actions, then the newest log lines while there is room, because the servers can log a flood of lines.
+// leftOut counts the older rows that are not shown
+function listOf(auditRows, logEvents, fromMs, toMs) {
     const inside = (ms) => Number.isFinite(ms) && ms >= fromMs && ms <= toMs;
     const rows = [];
     for (const row of auditRows || []) {
         const ms = new Date(row.created_at).getTime();
-        if (!inside(ms) || NOISE.test(String(row.action || ''))) continue;
+        if (!inside(ms) || isNoise(String(row.action || ''))) continue;
         // a fix the kiosk ran by itself, and the checks after a fix, have no admin behind them
         const by = /^AIOPS_INCIDENT_FIX_(AUTO|VERIFIED|NOT_VERIFIED)$/.test(String(row.action)) ? '' : ` by ${row.admin_username || 'an admin'}`;
         rows.push({ ms, text: words(row.action) + by, tag: 'Admin actions', times: 1 });
@@ -64,10 +76,16 @@ function changesOf(auditRows, logEvents, fromMs, toMs) {
         const seen = lines.get(text);
         if (seen) { seen.times++; seen.ms = Math.max(seen.ms, ms); } else lines.set(text, { ms, text, tag: 'Server logs', times: 1 });
     }
-    rows.push(...lines.values());
-    return rows.sort((a, b) => a.ms - b.ms).slice(-MAX_ROWS)
-        .map((r) => ({ at: new Date(r.ms).toISOString(), text: r.times > 1 ? `${r.text} (${r.times} times)` : r.text, tag: r.tag }));
+    const newest = (list, max) => list.sort((a, b) => b.ms - a.ms).slice(0, max);
+    const actions = newest(rows, MAX_ROWS);
+    const logged = newest([...lines.values()], MAX_ROWS - actions.length);
+    return {
+        changes: [...actions, ...logged].sort((a, b) => a.ms - b.ms)
+            .map((r) => ({ at: new Date(r.ms).toISOString(), text: r.times > 1 ? `${r.text} (${r.times} times)` : r.text, tag: r.tag })),
+        leftOut: { actions: rows.length - actions.length, logs: lines.size - logged.length }
+    };
 }
+const changesOf = (...args) => listOf(...args).changes;
 
 // a hardware_samples row -> whole percentages, null for a part that was not read
 function readingOf(row) {
@@ -78,23 +96,39 @@ function readingOf(row) {
 
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 
-// openedAt: when the incident opened; logEvents: the engine's saved warnings and errors. A table that cannot be read
-// gives null for its part, so the page says it could not be read instead of "nothing changed".
-async function fileFor(openedAt, logEvents) {
+// what the log lines can miss of the time between fromMs and toMs: the servers whose file is missing or could not be read,
+// the time of the first line when older ones were left out (from), and of the last read when it was before toMs (until).
+// See reach() in aiops/logReader.js. null when that is not known
+function logsOf(reach, fromMs, toMs) {
+    if (!reach) return null;
+    const servers = (files) => files.map((file) => (/kiosk[^/\\]*$/.test(file) ? 'kiosk' : 'admin'));
+    const iso = (ms, counts) => (ms !== null && counts ? new Date(ms).toISOString() : null);
+    return { from: iso(reach.from, reach.from > fromMs), until: iso(reach.to, reach.to < toMs), missing: servers(reach.missing), unread: servers(reach.unread) };
+}
+
+// openedAt: when the incident opened; logEvents: the engine's saved warnings and errors. changes is null and readingFailed
+// true when that table cannot be read, so the page says so instead of "nothing changed" or "no reading was kept".
+// notKept: which of the two sources no longer reaches back to those 30 minutes, with the days it is kept
+async function fileFor(openedAt, logEvents, now = Date.now()) {
     const toMs = new Date(openedAt).getTime();
     if (!Number.isFinite(toMs)) throw new Error('the incident has no start time');
     const fromMs = toMs - BEFORE_MS;
     const [audit, samples] = await Promise.all([
-        all('SELECT action, admin_username, created_at FROM audit_logs WHERE created_at >= ? AND created_at <= ? ORDER BY created_at DESC LIMIT 60', [new Date(fromMs), new Date(toMs)]).catch(() => null),
+        all('SELECT action, admin_username, created_at FROM audit_logs WHERE created_at >= ? AND created_at <= ? AND action NOT REGEXP ? ORDER BY created_at DESC LIMIT ?',
+            [new Date(fromMs), new Date(toMs), NOISE_PATTERN, MAX_ACTIONS + 1]).catch(() => null),
         all('SELECT sampled_at, cpu_percent, memory_percent, gpu_percent, disk_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at DESC LIMIT 1', [new Date(toMs - READING_MS), new Date(toMs + 60 * 1000)]).catch(() => null)
     ]);
     return {
         from: new Date(fromMs).toISOString(),
         to: new Date(toMs).toISOString(),
-        changes: audit === null ? null : changesOf(audit, logEvents, fromMs, toMs),
-        reading: samples === null ? null : readingOf(samples[0])
+        ...(audit === null ? { changes: null, leftOut: null } : listOf(audit, logEvents, fromMs, toMs)),
+        logs: logsOf(logEvents && logEvents.reach, fromMs, toMs),
+        atLeast: audit !== null && audit.length > MAX_ACTIONS,
+        notKept: Object.fromEntries(Object.entries(KEPT_DAYS).filter(([, days]) => fromMs < now - days * DAY_MS)),
+        reading: samples === null ? null : readingOf(samples[0]),
+        readingFailed: samples === null
     };
 }
 
-module.exports = { fileFor, changesOf, readingOf, BEFORE_MS };
+module.exports = { fileFor, changesOf, readingOf, NOISE, BEFORE_MS };
 // <Jun Kai end>
