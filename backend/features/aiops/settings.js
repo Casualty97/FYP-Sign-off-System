@@ -114,7 +114,8 @@ function wrongIn(stored) {
     const wrong = [];
     const check = (holder, key, place, fine) => { if (has(holder, key) && !fine(holder[key])) wrong.push(place); };
     const isOnOff = (value) => typeof value === 'boolean';
-    for (const key of Object.keys(DEFAULTS)) check(stored, key, key, NESTED.includes(key) ? isObject : isSwitch(key) ? isOnOff : isNumber);
+    const isDays = (value) => isNumber(value) && Number(value) > 0; // 0 would be raised to 1, and older results deleted
+    for (const key of Object.keys(DEFAULTS)) check(stored, key, key, NESTED.includes(key) ? isObject : isSwitch(key) ? isOnOff : key.endsWith('Days') ? isDays : isNumber);
     const part = (holder, key) => (isObject(holder[key]) ? holder[key] : {});
     const detectors = part(stored, 'detectors');
     for (const { key } of DETECTORS) {

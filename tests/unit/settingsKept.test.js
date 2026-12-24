@@ -70,7 +70,7 @@ const STORES = [
 const [PARAMS, VISITORS, DETECT, IDLE] = STORES;
 const entryOf = (name) => settingsFile.open(name).entry;
 // a server that has just started: it has read nothing yet
-const restart = () => { for (const { name } of STORES) Object.assign(entryOf(name), { last: null, told: null, seen: false, guessed: false, kept: null, stale: false }); };
+const restart = () => { for (const { name } of STORES) Object.assign(entryOf(name), { last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false }); };
 const clear = () => { for (const file of fs.readdirSync(DIR)) fs.rmSync(at(file), { recursive: true, force: true }); restart(); };
 const put = (store, value = store.ours) => fs.writeFileSync(at(store.name), typeof value === 'string' ? value : JSON.stringify(value));
 const copies = () => fs.readdirSync(DIR).filter((name) => /\.(damaged|good)-/.test(name));
@@ -223,7 +223,7 @@ test('a switch is on only for true and off only for false; anything else is told
                 assert.equal(settingsFile.open(store.name).state(), 'wrong');
                 assert.ok(settingsFile.open(store.name).trouble().includes(`has no usable value for ${place}. The kiosk goes on with the value it read last. After a restart it uses the built in one.`), settingsFile.open(store.name).trouble());
                 restart();
-                assert.equal(holder(read())[last], builtIn, `${store.name} ${place} ${JSON.stringify(wrong)}: the built in one after a restart`);
+                for (let i = 0; i < 3; i++) assert.equal(holder(read())[last], builtIn, `${store.name} ${place} ${JSON.stringify(wrong)}: the built in one after a restart`);
                 assert.ok(settingsFile.open(store.name).trouble().includes(`has no usable value for ${place}. The built in value is used for it.`));
                 checked++;
             }
@@ -383,7 +383,8 @@ test('no health result and no old incident is deleted while the saved number of 
     });
     const hourLater = async () => { clock += HOUR; deleted.length = 0; await recorder.runNow(); await runner.runNow(); return [...deleted]; };
     const saved = { ...DETECTION, retentionDays: 300, keepIncidentsDays: 365 };
-    for (const [kind, broken] of [['damaged', () => put(DETECT, '{"cut')], ['a word for the days', () => put(DETECT, { ...saved, retentionDays: 'all', keepIncidentsDays: 'all' })], ['held', () => hold(t, DETECT)]]) {
+    for (const [kind, broken] of [['damaged', () => put(DETECT, '{"cut')], ['a word for the days', () => put(DETECT, { ...saved, retentionDays: 'all', keepIncidentsDays: 'all' })],
+        ['no days', () => put(DETECT, { ...saved, retentionDays: 0, keepIncidentsDays: -1 })], ['held', () => hold(t, DETECT)]]) {
         clear();
         put(DETECT, saved);
         assert.deepEqual(await hourLater(), [['health', 300], ['incidents', 365]], 'a good file');

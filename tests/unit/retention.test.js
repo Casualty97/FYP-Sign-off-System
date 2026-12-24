@@ -21,7 +21,7 @@ paths.dataFile = (name) => path.join(paths.DATA, name);
 const settingsFile = path.join(paths.DATA, 'parametersConfig.json');
 const retention = require('../../backend/features/archive/retention');
 const { entry } = require('../../backend/core/settingsFile').open('parametersConfig.json');
-const newServer = () => Object.assign(entry, { last: null, told: null, seen: false, guessed: false, kept: null, stale: false }); // it knows no earlier file
+const newServer = () => Object.assign(entry, { last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false }); // it knows no earlier file
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-12-23T04:00:00.000Z'); // 12:00 noon in Singapore

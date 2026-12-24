@@ -112,7 +112,7 @@ const goodCopies = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(name
 const clear = () => {
     fs.mkdirSync(DIR, { recursive: true });
     for (const f of fs.readdirSync(DIR)) fs.rmSync(at(f), { recursive: true, force: true });
-    for (const { name } of STORES) Object.assign(settingsFile.open(name).entry, { last: null, told: null, seen: false, guessed: false, kept: null, stale: false });
+    for (const { name } of STORES) Object.assign(settingsFile.open(name).entry, { last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false });
 };
 // what a server reads while the file is broken: the text it read last, or the built in one
 const whileBroken = (store, last) => (store.keeps ? last : store.builtIn);

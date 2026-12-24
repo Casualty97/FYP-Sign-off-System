@@ -114,17 +114,18 @@ function mend(entry, data) {
     const places = entry.wrongIn ? entry.wrongIn(data) : [];
     if (!places.length) return null;
     const last = entry.kept ? parseJson(entry.kept) : {};
-    for (const place of places) putAt(data, place, valueAt(last, place));
-    const still = [...entry.wrongIn(data), ...places.filter((place) => valueAt(data, place) === undefined)];
-    for (const place of still) putAt(data, place, structuredClone(valueAt(entry.builtIn, place)));
-    return { places, fromLast: !still.length };
+    const neverRead = (place) => entry.filled.some((filled) => place === filled || place.startsWith(`${filled}.`));
+    for (const place of places) putAt(data, place, neverRead(place) ? undefined : valueAt(last, place));
+    const filled = [...new Set([...entry.wrongIn(data), ...places.filter((place) => valueAt(data, place) === undefined)])];
+    for (const place of filled) putAt(data, place, structuredClone(valueAt(entry.builtIn, place)));
+    return { places, filled };
 }
 
 // The settings just read from the file become the ones to go on with. When something else was given out in the meantime,
 // a page may still show that and save it
-function keep(entry, bytes) {
+function keep(entry, bytes, filled) {
     if (entry.stale && !entry.kept.equals(bytes)) entry.guessed = true;
-    Object.assign(entry, { kept: bytes, stale: false });
+    Object.assign(entry, { kept: bytes, filled, stale: false }); // filled: the places in it that are only the built in values
 }
 
 // { state: 'ok', data, bytes }, { state: 'wrong', data, bytes } when single values cannot be used (entry.wrong names them),
@@ -147,7 +148,7 @@ function look(entry) {
     entry.seen = true;
     const wrong = mend(entry, data);
     if (wrong) entry.wrong = wrong;
-    if (entry.keeps) keep(entry, wrong ? Buffer.from(JSON.stringify(data)) : bytes);
+    if (entry.keeps) keep(entry, wrong ? Buffer.from(JSON.stringify(data)) : bytes, wrong ? wrong.filled : []);
     return { state: wrong ? 'wrong' : 'ok', data, bytes };
 }
 
@@ -158,7 +159,7 @@ const howText = (entry, state) => (state === 'wrong' ? `has no usable value for 
 function nowText(entry, state) {
     if (state === 'wrong') {
         const one = entry.wrong.places.length === 1;
-        if (!entry.wrong.fromLast) return `The built in ${one ? 'value is used for it' : 'values are used for them, or the ones read last'}.`;
+        if (entry.wrong.filled.length) return `The built in ${one ? 'value is used for it' : 'values are used for them, or the ones read last'}.`;
         return `The kiosk goes on with the ${one ? 'value' : 'values'} it read last. After a restart it uses the built in ${one ? 'one' : 'ones'}.`;
     }
     if (entry.kept) return `The kiosk goes on with the settings it read last${state === 'unreadable' ? ' until it opens again' : '. After a restart it uses the built in ones'}.`;
@@ -292,14 +293,14 @@ function save(entry, data) {
         console.warn(`⚠️ The ${kind} ${entry.name} was copied to ${copy} before the new settings were saved.`);
         try { dropOlder(entry, copy, found.bytes, kind); } catch { /* the save went through: the next copy tries again */ }
     }
-    const { guessed, stale, kept } = entry;
-    Object.assign(entry, { last: 'ok', seen: true, guessed: false, stale: false, kept: entry.keeps ? bytes : null });
+    const { guessed, stale, kept, filled } = entry;
+    Object.assign(entry, { last: 'ok', seen: true, guessed: false, stale: false, kept: entry.keeps ? bytes : null, filled: [] });
     return () => {
         try {
             if (found.bytes) writeAtomic(entry.file, found.bytes, { flush: true }); else fs.unlinkSync(entry.file);
         } catch (error) { refuse(entry, error, `${file} could not be put back to the one from before, because ${reason(error)}. The new settings stay saved.`); }
         dropCopy();
-        Object.assign(entry, { guessed, stale, kept });
+        Object.assign(entry, { guessed, stale, kept, filled });
         if (found.state === 'missing') entry.seen = false;
     };
 }
@@ -333,7 +334,7 @@ function lately(entry, now) {
 function open(name, wrongIn = null, builtIn = {}) {
     let file = opened.get(name);
     if (!file) {
-        const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, stale: false, wrong: null };
+        const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
         dropLeftovers(entry.file);
         file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable' }) };
