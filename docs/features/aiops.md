@@ -142,7 +142,8 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   settings below); `learning.ruleOf` reads them and `learning.clampOffset` caps older steps when the limit is lowered.
 - The detectors run with the learned levels (`learning.apply` in engine.js); the saved settings keep the admin's levels.
   The steps are kept in `backend/data/aiops-learning.json`. Saving a new level for a detector in Settings forgets what
-  was learned for it. Switch: "Learn from verdicts" (`learnFromVerdicts`, on by default).
+  was learned for it. When that fails, the save is taken back too: the settings file gets the exact bytes it had. When the
+  file cannot be put back either, the answer says that the new settings stay saved. Switch: "Learn from verdicts" (`learnFromVerdicts`, on by default).
 - The page shows it: "Tuned to Low by your verdicts: 3 incidents in a row were marked False alarm or Not useful" under
   the detector in Settings, and "1 tuned by your verdicts" in the summary line (`tuned` on each detector in
   `GET /api/admin/aiops/status`, `learned` in `GET /api/admin/aiops/settings`).
@@ -593,6 +594,7 @@ How it works now (backend/features/aiSettings/store.js and saveRoute.js, fronten
 
 - When a save switches "All AI features" on, the advisor switch is written first and the AI settings file last. Every other save writes the AI settings file first. So in the moment between the two writes a feature only works if it worked before the save or the save switches it on. What happens after a failed write changed on 24 Dec 2026, see the next section.
 - A save that does not change the advisor switch does not write aiops-settings.json. The one exception is the first save on a PC that has no AI settings file yet, because that save makes the file first (see below).
+- While aiops-settings.json cannot be used and the server never read a good one, nothing is written over it from here: the file would hold built in detection settings that nobody chose. The switch is refused, and the answer names the file and says to save Detection settings first. A missing AI settings file is not made in that time either, so every AI feature counts as off.
 - When a write fails, the server answers with an error and the switches as they are saved now. Each asked switch that did change gets its Audit Logs row, the same as in a full save.
 - After an error, or when no answer comes back, the page reads the settings from the server again and shows what is saved. It says "All AI features is on now. The first answer of the server failed, so the page checked again." when the switch is at the asked value, and "Not saved." with the reason when it is not. When the page cannot read the settings either, it says that it could not check whether the change was saved, and asks to open the page again before changing a switch. An answer to a read that was sent before a save was answered is not used, so it cannot put the old switches back.
 - A PC without an AI settings file gets one the first time the server reads it, with every feature off, and the advisor switch in aiops-settings.json goes off with it. Audit Logs gets no row for that, because no admin asked for it. When the file cannot be made, every feature counts as off, the server logs it once and tries again at most once a minute, and no switch is saved until the file can be made. A request with an unknown switch is refused before this set up starts.
