@@ -83,6 +83,9 @@ function cleanBacks(saved) {
         .filter((back) => ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])) && areTimes(back.pauses));
 }
 
+// a record in the state file: an object. Anything else there is damaged and left out
+const isRecord = (saved) => !!saved && typeof saved === 'object' && !Array.isArray(saved);
+const cleanEpisodes = (saved) => Object.fromEntries(Object.entries(saved || {}).filter(([, rec]) => isRecord(rec)));
 // the times in the state file, without the ones that are damaged
 const cleanTimes = (saved) => Object.fromEntries(Object.entries(saved || {}).filter(([, at]) => Number.isFinite(at)));
 const cleanSent = (saved) => Object.fromEntries(Object.entries(saved || {}).map(([fault, list]) => [fault, (Array.isArray(list) ? list : []).filter(Number.isFinite)]));
@@ -314,7 +317,7 @@ function createFaultMail(overrides = {}) {
         const saved = readJson(d.stateFile(), null);
         // no file or an unreadable one: the faults open now are only recorded, never mailed (no burst of old faults)
         state = saved && typeof saved === 'object' && saved.version === 1
-            ? { version: 1, primed: saved.primed === true, episodes: saved.episodes || {}, lastFound: cleanTimes(saved.lastFound), ended: cleanTimes(saved.ended), sentAt: cleanSent(saved.sentAt), outage: saved.outage || null, backs: cleanBacks(saved.backs) }
+            ? { version: 1, primed: saved.primed === true, episodes: cleanEpisodes(saved.episodes), lastFound: cleanTimes(saved.lastFound), ended: cleanTimes(saved.ended), sentAt: cleanSent(saved.sentAt), outage: isRecord(saved.outage) ? saved.outage : null, backs: cleanBacks(saved.backs) }
             : { version: 1, primed: false, episodes: {}, lastFound: {}, ended: {}, sentAt: {}, outage: null, backs: [] };
         return state;
     }
@@ -478,9 +481,9 @@ function createFaultMail(overrides = {}) {
                     const first = rec.first || rec.found || new Date(nowMs).toISOString();
                     Object.assign(rec, { found: new Date(nowMs).toISOString(), first, reminder: null, back: false, again: again || !!rec.again });
                     countFound(fault);
+                    save(); // at once, so a stop or an error after this never sends it again
                     await note(row.id, 'found', admins, late);
                     sent++;
-                    changed = true;
                 }
                 continue;
             }
@@ -497,9 +500,9 @@ function createFaultMail(overrides = {}) {
                     rec.reminder = new Date(nowMs).toISOString();
                     rec.back = false;
                     count(fault, d.now().getTime(), false);
+                    save();
                     await note(row.id, 'reminder', admins, false);
                     sent++;
-                    changed = true;
                 }
             }
         }
@@ -534,6 +537,15 @@ function createFaultMail(overrides = {}) {
             // with a short cooldown the same fault opens as a new incident instead of coming back on this one, and it
             // can be a warning now (questions that load but are empty)
             const again = openRows.find((other) => other.fingerprint === fault);
+            const newer = again && state.episodes[again.id];
+            // The new incident is a fault that no email named yet: it takes over, as if the old one had come back. So its
+            // closing sends the one last email, and while it lasts it gets the emails of a fault that came back
+            if (newer && (!newer.found || newer.found === 'skipped')) {
+                takeOver(newer, { id, old: rec, before: back + 1 });
+                newer.back = true;
+                changed = true;
+                continue;
+            }
             const check = newestCheck(row);
             const gone = !!check && check.ok;
             // the newest check still finds the fault, or there is none: it waits, and after an hour of checks it goes out as "Closed"
@@ -541,16 +553,16 @@ function createFaultMail(overrides = {}) {
             const lines = [
                 `${row.title}: the incident is closed.`,
                 back ? `It closed and came back ${back === 1 ? 'once' : `${back} times`} after the first email. This email is about the last time.` : '',
-                `It ${back ? 'came back' : 'was found'} at ${sgtTime(at)} and the incident closed at ${sgtTime(row.resolved_at)} (Singapore time)${span ? `, ${span} later` : ''}. ${again ? `The same fault is open again now, as incident ${again.id}.` : checkText(row, check)}`,
+                `It ${back ? 'came back' : 'was found'} at ${sgtTime(at)} and the incident closed at ${sgtTime(row.resolved_at)} (Singapore time)${span ? `, ${span} later` : ''}. ${!again ? checkText(row, check) : isFault(again) ? `The same fault is open again now, as incident ${again.id}.` : `The same check found something again: incident ${again.id} is open now, as a warning. There is no email about a warning.`}`,
                 ...ending.lines
             ].filter(Boolean);
             const admins = await deliver('fixed', `${ending.fixed && !again && gone ? 'Fixed' : 'Closed'}: ${row.title}${late}`, lines, await who(), row.id);
             if (admins) {
                 rec.fixed = new Date(nowMs).toISOString();
                 count(fault, d.now().getTime(), true);
+                save();
                 await note(row.id, 'fixed', admins, late);
                 sent++;
-                changed = true;
             }
         }
         if (!state.primed) { state.primed = true; changed = true; }

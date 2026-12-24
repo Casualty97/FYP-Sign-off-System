@@ -425,11 +425,15 @@ test('the times of the last email, for a fault that closed once and for one that
     assert.match(b.said().times[0], /^It closed and came back once/);
 });
 
-test('the same fault open again as a new incident: the email says so and does not call it fixed', async () => {
+test('the same fault open again as a new incident: one last email for both, and a warning is told as a warning', async () => {
     const k = kiosk({ conf: { cooldownMinutes: 0 } }); // no cooldown: a fault that comes back opens a new incident
     await k.engine.resolve(await k.down(), 'jane', 'restarted the PC'); // but it is still down
     await k.run(12);
-    // also when it came back as a warning: the questions load again, but there are none
+    assert.equal(k.w.sent.length, 1, 'nothing says that it is closed');
+    await k.approve((await k.store.listOpen())[0].id);
+    await k.run(60);
+    assert.deepEqual([k.w.sent.length, k.said().subject, k.said().times.length], [2, 'Fixed', 2]);
+    // it came back as a warning: the questions load again, but there are none
     const p = kiosk({ conf: { cooldownMinutes: 0 } });
     await p.run(3);
     p.w.pathDown = 'questions';
@@ -438,11 +442,9 @@ test('the same fault open again as a new incident: the email says so and does no
     await p.run(5);
     await p.engine.resolve((await p.row()).id, 'jane', null);
     await p.run(12);
-    for (const [one, severity] of [[k, 'critical'], [p, 'warn']]) {
-        const [open] = await one.store.listOpen();
-        assert.deepEqual([open.severity, one.said().subject], [severity, 'Closed']);
-        assert.ok(one.said().times[0].endsWith(`The same fault is open again now, as incident ${open.id}.`), one.said().times[0]);
-    }
+    const [open] = await p.store.listOpen();
+    assert.deepEqual([open.severity, p.said().subject], ['warn', 'Closed']);
+    assert.ok(p.said().times[0].endsWith(`found something again: incident ${open.id} is open now, as a warning. There is no email about a warning.`), p.said().times[0]);
 });
 
 test('a last email that waits for the mail account is dropped after a day, and not one check sooner', async () => {

@@ -298,12 +298,27 @@ test('a restart sends nothing twice: what was sent is kept in the state file', a
     const s = setup({ emails: ['a@example.com'] });
     await primed(s);
     await s.open();
-    await s.mail.sweep();
+    await Promise.all([s.mail.sweep(), s.mail.sweep()]); // a second check while the first one still sends
     const again = s.make();
     await again.sweep();
     s.later(1);
     await again.sweep();
     assert.equal(s.world.sent.length, 1);
+
+    // the server stops right after an email went out, before that is on the timeline: the next one knows of it
+    const t = await playing();
+    const id = await t.open();
+    const { addEvent } = t.store;
+    t.store.addEvent = (row, type, ...rest) => (type === 'email' ? new Promise(() => {}) : addEvent(row, type, ...rest));
+    const twoServers = async (minutes) => {
+        t.later(minutes);
+        for (const server of [t.make(), t.make()]) { server.sweep(); for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve)); }
+    };
+    await twoServers(0);
+    await twoServers(30);
+    await t.resolve(id);
+    await twoServers(30);
+    assert.deepEqual(t.words(), ['Fault', 'Still open', 'Fixed']);
 });
 
 test('the test outbox: emails go into the file and never to the mail server, even when the file cannot be written', async () => {
@@ -697,38 +712,74 @@ test('the fault comes back as a new incident before the last email of the old on
     assert.equal(t.words()[4], 'Fixed');
 });
 
-test('a new incident while the old one tells its closing: "Closed" names it, and its own "Fault" email follows at the next check', async () => {
+test('a new incident of the same fault that no email named yet takes over the last email that is due', async () => {
+    // it closes before its own "Fault" email
     const s = await playing();
     const first = await s.open();
     await s.mail.sweep();
-    await s.resolve(first, { by: 'jane' });
-    const second = await s.open();
-    await s.run(10);
-    assert.deepEqual(s.words(), ['Fault', 'Closed']);
-    assert.match(s.last().text, new RegExp(`The same fault is open again now, as incident ${second}\\.`));
-    s.world.ready = false;
-    await s.run(6);
-    s.world.ready = true;
-    await s.run(1);
-    assert.deepEqual(s.words(), ['Fault', 'Closed', 'Fault']);
-    assert.match(s.last().subject, / \(sent late\)$/, 'it was due right after the "Closed" email');
+    await s.run(44); // "Still open" at minute 30
+    await s.resolve(first);
+    await s.run(11);
+    const second = await s.open(); // minute 55
+    s.world.check = 'ok'; // the kiosk server works again, and its incident closes some minutes later
+    await s.run(14); // the last email of the first one was due at minute 60
+    assert.deepEqual(s.words(), ['Fault', 'Still open'], 'no email says that it is closed while it is open');
     await s.resolve(second);
-    await s.run(59);
-    assert.equal(s.world.sent.length, 3);
-    await s.run(1);
-    assert.equal(s.words()[3], 'Fixed');
+    await s.run(130);
+    assert.deepEqual(s.words(), ['Fault', 'Still open', 'Fixed']);
+    assert.match(s.last().text, /It closed and came back once after the first email\. This email is about the last time\./);
+    assert.match(s.last().text, new RegExp(`#incident=${second}`));
 
-    // the new one is only a warning before its own email was due: the old one does not wait for it
+    // it is still there when the hour of the last "Fault" email is over: it is mailed then, and that is not late
     const t = await playing();
-    const old = await t.open(START_STEP);
+    const old = await t.open();
     await t.mail.sweep();
+    await t.run(31);
     await t.resolve(old);
-    const warning = await t.open(START_STEP);
+    await t.open();
+    await t.run(28);
+    assert.equal(t.world.sent.length, 2);
     await t.run(1);
-    await t.store.update(warning, { severity: 'warn' });
-    await t.run(9);
-    assert.deepEqual(t.words(), ['Fault', 'Closed']);
-    assert.match(t.last().text, new RegExp(`The same fault is open again now, as incident ${warning}\\.`));
+    assert.equal(t.subjects()[2], 'Fault: Kiosk server down (2 checks in a row)');
+    assert.match(t.last().text, /It closed and came back once since the first email about it\./);
+
+    // it opened while the emails were switched off
+    const u = await playing();
+    const mailed = await u.open();
+    await u.run(1);
+    await u.resolve(mailed);
+    u.world.on = false;
+    await u.run(1);
+    const unseen = await u.open();
+    await u.run(20);
+    u.world.on = true;
+    u.world.check = 'ok';
+    await u.run(1);
+    await u.resolve(unseen);
+    await u.run(10);
+    assert.deepEqual(u.words(), ['Fault', 'Fixed']);
+});
+
+test('the last email while the same fault is open again: never "Fixed", and a warning is not called the same fault', async () => {
+    for (const warning of [true, false]) {
+        const s = await playing();
+        const old = await s.open(START_STEP);
+        await s.mail.sweep();
+        await s.resolve(old);
+        const newer = await s.open(START_STEP);
+        await s.run(1);
+        if (warning) await s.store.update(newer, { severity: 'warn' }); // before its own email was due
+        else { // each has a "Fault" email of its own, in a file from before one took over from the other
+            const saved = s.saved();
+            saved.episodes[newer].found = saved.episodes[old].found;
+            fs.writeFileSync(path.join(s.folder, 'fault-mail.json'), JSON.stringify(saved));
+            s.mail.sweep = s.make().sweep;
+        }
+        s.world.check = 'ok';
+        await s.run(9);
+        assert.deepEqual(s.words(), ['Fault', 'Closed']);
+        assert.ok(s.last().text.includes(warning ? `The same check found something again: incident ${newer} is open now, as a warning. There is no email about a warning.` : `The same fault is open again now, as incident ${newer}.`), s.last().text);
+    }
 });
 
 test('Anomaly detection off: no "Fault" email and no reminder, because nobody looks whether the fault is still there', async () => {
@@ -847,5 +898,15 @@ test('damaged times in the state file are left out, and a file from before these
     s.world.check = 'down';
     await s.run(20);
     assert.deepEqual(s.words(), []);
+    // records that are no objects are left out, and the good one still gets its last email
+    const t = await playing();
+    const good = await t.open();
+    await t.run(1);
+    await t.resolve(good);
+    const saved = t.saved();
+    fs.writeFileSync(path.join(t.folder, 'fault-mail.json'), JSON.stringify({ ...saved, episodes: { ...saved.episodes, 12: null, 13: 'x', 14: 5, 15: [good] }, outage: 'x' }));
+    t.mail.sweep = t.make().sweep;
+    await t.run(10);
+    assert.deepEqual([t.words(), Object.keys(t.saved().episodes), t.saved().outage], [['Fault', 'Fixed'], [String(good)], null]);
 });
 // <Jun Kai end>
