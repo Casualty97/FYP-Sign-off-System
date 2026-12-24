@@ -28,8 +28,11 @@ function createConnections(given) {
         pool: () => require('../../core/db').sidePool(...POOL), ...given
     };
     const open = new Set();
+    const waiting = []; // the questions that wait for a connection that prepare() is making
     let pool = null;
+    let busy = 0; // how many of the open ones are in use
     let making = 0;
+    let coming = 0; // how many of those prepare() is making
     let notBefore = -Infinity;
     let closing = null;
 
@@ -39,6 +42,10 @@ function createConnections(given) {
         connection.destroy();
         connection.stream.destroy();
     }
+    function giveBack(connection) {
+        busy -= 1;
+        connection.release();
+    }
 
     // They are kept from now on for keepMs. By then no question is out: each one is over long before
     function keep() {
@@ -47,8 +54,8 @@ function createConnections(given) {
         closing.unref();
     }
 
-    // a connection that is free, or a new one. It goes back with release()
-    function take(done) {
+    // A connection that is free, or a new one. It goes back with giveBack(). early: prepare() asks, not a question
+    function take(done, early = false) {
         keep();
         if (!pool) {
             pool = d.pool();
@@ -57,12 +64,29 @@ function createConnections(given) {
                 for (const sign of ['end', 'error']) connection.on(sign, () => open.delete(connection));
             });
         }
-        making += 1;
-        pool.getConnection((error, connection) => {
-            making -= 1;
+        const free = open.size > busy;
+        // a press can come right after the box was opened. Its questions take the connections that are on their way: new
+        // ones beside them would be more than the pool may have, and a question would be refused
+        if (!free && !early && waiting.length < coming) return waiting.push(done);
+        const made = free ? 0 : 1;
+        busy += 1 - made;
+        making += made;
+        if (early) coming += made;
+        const came = (error, connection) => {
+            making -= made;
+            if (early) coming -= made;
+            busy += made - (error ? 1 : 0);
             if (error) notBefore = d.steady() + d.retryMs;
             done(error, connection);
-        });
+        };
+        // also when the driver throws: a question must never wait for a connection that nobody makes
+        try { pool.getConnection(came); } catch (error) { came(error); }
+    }
+    // one that prepare() asked for goes to the question that waits longest. An error does only when no other one is coming
+    function arrived(error, connection) {
+        const next = (connection || waiting.length > coming) && waiting.shift();
+        if (next) next(error, connection);
+        else if (connection) giveBack(connection);
     }
 
     // Opens the connections that a press needs, without a question. Never waits and never throws
@@ -71,7 +95,7 @@ function createConnections(given) {
         if (open.size + making >= READY || d.steady() < notBefore) return;
         try {
             // the ones that are free come back at once, and the rest is new
-            for (let i = 0; i < READY; i++) take((error, connection) => connection && connection.release());
+            for (let i = READY - busy - making; i > 0; i--) take(arrived, true);
         } catch (error) {
             console.debug(`[maintenance] guide: no connection could be prepared: ${error.code || error.message}`);
         }
@@ -91,8 +115,10 @@ function createConnections(given) {
             clearTimeout(timer);
             // an error with a state came from MySQL itself, so its connection still works. After any other one an answer
             // could still be on its way, and it would pass for the answer of the next question
-            if (mine && error && !error.sqlState) throwAway(mine);
-            else if (mine) mine.release();
+            if (mine && error && !error.sqlState) {
+                busy -= 1;
+                throwAway(mine);
+            } else if (mine) giveBack(mine);
             if (error) reject(error);
             else resolve(rows);
         };
@@ -101,7 +127,7 @@ function createConnections(given) {
         take((error, connection) => {
             if (error) return end(error);
             // it came too late for this question, and is ready for the next press
-            if (over || !enough()) { connection.release(); return end(tooLate()); }
+            if (over || !enough()) { giveBack(connection); return end(tooLate()); }
             mine = connection;
             // the driver counts timeout from the moment it sends the question, so not while the time zone is still being set
             connection.query({ sql: `SELECT /*+ MAX_EXECUTION_TIME(${d.questionMs}) */${sql.slice('SELECT'.length)}`, values: params, timeout: d.questionMs }, end);

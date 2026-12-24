@@ -62,6 +62,51 @@ test('looking at the box for a long time opens three connections once and asks n
     await until(() => s.made === 6 && s.open === 3);
 });
 
+test('a press right after the box was opened uses the connections that are on their way, and opens no other ones', async (t) => {
+    const { s, c, took } = await line(t, { roundTripMs: 100 });
+    // the box, and then the press with its three questions, before one of the connections is ready
+    for (const later of [0, 50, 150]) {
+        s.kill();
+        await until(() => s.open === 0);
+        await wait(20);
+        [s.made, s.statements.length] = [0, 0];
+        c.prepare();
+        await wait(later);
+        const all = await Promise.all([took('SELECT a'), took('SELECT b'), took('SELECT c')]);
+        assert.deepEqual([all.map(([said]) => said), s.made, s.selects()], [['a', 'b', 'c'], 3, 3], `${later} ms after the look`);
+        for (const [, ms] of all) assert.ok(ms >= 290 - later && ms < 440 - later, `${ms} ms`);
+    }
+    // one is free and two are on their way: a question takes the free one and waits for nothing
+    s.kill();
+    await until(() => s.open === 0);
+    await wait(20);
+    s.made = 0;
+    await took();
+    c.prepare();
+    await wait(20);
+    const [, ms] = await took();
+    assert.ok(ms >= 90 && ms < 190, `${ms} ms`);
+    assert.equal(s.made, 3);
+    // a question that is over before its connection came leaves it to the next one
+    s.kill();
+    await until(() => s.open === 0);
+    await wait(20);
+    s.made = 0;
+    c.prepare();
+    const gone = took('SELECT a', performance.now() + 60);
+    assert.deepEqual([(await gone)[0], (await took('SELECT b'))[0], s.made], ['GUIDE_TOO_LATE', 'b', 3]);
+    // the ones that are on their way fail: each question that waits for one gets the error, and none waits for ever
+    s.kill();
+    await until(() => s.open === 0);
+    await wait(20);
+    s.hang = 'connect';
+    c.prepare();
+    const lost = [took(), took(), took()];
+    await wait(50);
+    s.kill();
+    assert.deepEqual((await Promise.all(lost)).map(([said]) => said), Array(3).fill('PROTOCOL_CONNECTION_LOST'));
+});
+
 test('at most five connections are open, and a question that finds none free is refused at once and never waits', async (t) => {
     const { s, took } = await line(t, { roundTripMs: 100 });
     const all = await Promise.all(Array.from({ length: 8 }, () => took()));
@@ -159,6 +204,9 @@ test('with too little time left nothing is sent, and a connection that came too 
     t.mock.method(console, 'debug', () => {});
     broken.prepare();
     await assert.rejects(broken.query('SELECT 1', []), /no database/);
+    const throws = createConnections({ ...LIMITS, pool: () => ({ on() {}, getConnection() { throw new Error('no connection'); } }) });
+    throws.prepare();
+    await assert.rejects(throws.query('SELECT 1', []), /no connection/);
     c.prepare();
 });
 // <Jun Kai end>
