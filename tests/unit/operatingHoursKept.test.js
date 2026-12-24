@@ -188,7 +188,7 @@ test('the policies are saved again with one button: the ones read last, or after
     restart();
     const { label, ask } = (await file()).again;
     assert.equal(label, 'Put 3 policies back');
-    assert.match(ask, /^This is the list after the last change on .* by tester: .*New.*\. In automatic mode the kiosk follows it at once, so it may close now\.$/);
+    assert.match(ask, /^This is the list after the last change kept on this PC, from .* by tester: .*New.*\. In automatic mode the kiosk follows it at once, so it may close now\.$/);
     assert.equal(openAt(at10pm), true);
     assert.equal((await send('POST', '/server-schedules/again')).status, 200);
     assert.deepEqual([names(), openAt(at10pm), data(CHANGES).changes.length, copies(POLICIES).length > 0], [saved, false, recorded, true], 'putting them back is no change that could be undone');

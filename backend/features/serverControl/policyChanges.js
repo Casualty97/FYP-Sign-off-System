@@ -141,7 +141,7 @@ function saveAgain({ file = FILE } = {}) {
     if (!last || !Array.isArray(last.after)) return { label: 'Start with an empty list', ask: 'No earlier policies are kept on this PC, so every policy has to be added again.', schedules: [] };
     const count = `${last.after.length} polic${last.after.length === 1 ? 'y' : 'ies'}`;
     const when = new Date(last.at).toLocaleString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-    return { label: `Put ${count} back`, ask: `This is the list after the last change on ${when} by ${last.who}${last.after.length ? `: ${last.after.map((p) => p.schedule_name).join(', ')}` : ''}. In automatic mode the kiosk follows it at once, so it may close now.`, schedules: last.after };
+    return { label: `Put ${count} back`, ask: `This is the list after the last change kept on this PC, from ${when} by ${last.who}${last.after.length ? `: ${last.after.map((p) => p.schedule_name).join(', ')}` : ''}. In automatic mode the kiosk follows it at once, so it may close now.`, schedules: last.after };
 }
 
 // in front of the policy routes: the list before, and the change once the save answered with success
