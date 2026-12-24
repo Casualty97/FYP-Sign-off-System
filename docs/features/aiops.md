@@ -339,12 +339,12 @@ Tests: tests/unit/starterRestarts.test.js (the file: cleaning, held, oldest firs
 - Since 23 Dec 2026 the file is only opened when its time or its size has changed, or when it is another file. Every sign
   off asks for the pledge check switch, and opening a file that was just saved can hold the whole server up. A saved
   switch still works at once in both servers.
-- Anything the store cannot trust counts as off: a file that cannot be read or is not a JSON object (the page then says
-  "The AI settings file on the server could not be read, so every AI feature counts as off", and the server logs it
-  once), a switch whose value is not true or false, a switch the file does not mention, and a feature name the store
-  does not know. Such a file is left as it is until an admin saves a switch, which writes a new one.
-- A read error other than "file not found" (for example the file being replaced at that moment) also counts as off for
-  that one read. That is the safe direction: AI is off for a moment, never on by mistake.
+- Anything the store cannot trust counts as off: a file that cannot be read or is not a JSON object (a yellow note on
+  the page then says so, and the server logs it once), a switch whose value is not true or false, a switch the file does
+  not mention, and a feature name the store does not know. Such a file is left as it is until an admin saves a switch, which writes a new one.
+- A read error other than "file not found" (for example while another program holds the file) also counts as off, until
+  the file can be read again. That is the safe direction: AI is off for a moment, never on by mistake. Since 25 Dec 2026
+  a server that read the file before goes on with those switches, as long as the time and the size of the file are the same.
 - Switching AI on only lets the AI features run. It does not let any fix run by itself; automatic fixes have their own
   setting, chosen once per fix (ask, delayed or automatic) in aiops-settings.json, which the AI switches never read.
 - Tests: tests/unit/aiSettings.test.js (no file, the old Local AI models switch, an existing file left as it is, a
@@ -602,9 +602,9 @@ How it works now (backend/features/aiSettings/store.js and saveRoute.js, fronten
 - A save that does not change the advisor switch does not write aiops-settings.json. The one exception is the first save on a PC that has no AI settings file yet, because that save makes the file first (see below).
 - While aiops-settings.json cannot be used and the server never read a good one, nothing is written over it from here: the file would hold built in detection settings that nobody chose. The switch is refused, and the answer names the file and says to save Detection settings first. A missing AI settings file is not made in that time either, so every AI feature counts as off.
 - When a write fails, the server answers with an error and the switches as they are saved now. Each asked switch that did change gets its Audit Logs row, the same as in a full save.
-- After an error, or when no answer comes back, the page reads the settings from the server again and shows what is saved. It says "All AI features is on now. The first answer of the server failed, so the page checked again." when the switch is at the asked value, and "Not saved." with the reason when it is not. When the page cannot read the settings either, it says that it could not check whether the change was saved, and asks to open the page again before changing a switch. An answer to a read that was sent before a save was answered is not used, so it cannot put the old switches back.
+- After an error, or when no answer comes back, the page reads the settings from the server again and shows what is saved. It says "All AI features are on now. The first answer of the server failed, so the page checked again." when the switch is at the asked value, and "Not saved." with the reason when it is not. When the page cannot read the settings either, it says that it could not check whether the change was saved, and asks to open the page again before changing a switch. When the failed answer itself carries the switches and says that the asked one did not change, the page says "Not saved." with the reason and does not read again (since 25 Dec 2026). An answer to a read that was sent before a save was answered is not used, so it cannot put the old switches back.
 - A PC without an AI settings file gets one the first time the server reads it, with every feature off, and the advisor switch in aiops-settings.json goes off with it. Audit Logs gets no row for that, because no admin asked for it. When the file cannot be made, every feature counts as off, the server logs it once and tries again at most once a minute, and no switch is saved until the file can be made. A request with an unknown switch is refused before this set up starts.
-- An AI settings file that is there but cannot be opened counts as every feature off too, and a save is refused, so nothing is written over switches that nobody can see. (Switching "All AI features" off is never refused, see the next section.) A file that can be opened but holds something else than settings is replaced by the next save, as before.
+- An AI settings file that is there but cannot be opened counts as every feature off too on a server that has not read it yet, and a save is refused in both cases, so nothing is written over switches that nobody can see. (Switching "All AI features" off is never refused, see the next section.) A file that can be opened but holds something else than settings is replaced by the next save, as before.
 
 tests/unit/aiSettings.test.js takes three switches, one of each kind: the switch for all AI, a feature kept in the AI settings file, and the advisor. It runs every request that sets one, two or three of them on or off, from each of their 8 starting states, with each of the two writes failing in turn (416 saves). Each run checks that no feature works afterwards unless it worked before or the save switched it on, and that a failed save reports exactly the switches that changed. Other tests run the save route with a store on temporary files (a full save, a half save, nothing saved, a refused request, an error after the save), and cover the write order, a new PC whose files cannot be made or read, the warning and the wait between two tries, a file that cannot be opened, and the page's words after each kind of answer (run in a small fake page).
 
@@ -647,3 +647,29 @@ Limits and known gaps:
 - When the server is stopped between the two writes of a save, for example by a power cut, only the first one is saved, and Audit Logs has no row for it. No feature works then that was not asked for.
 - An online request or a model that was asked just before the press is not called back. The incident advisor and Feedback Reports drop an answer that comes after it. The pledge check, Translate to English and the separate Xenova sentiment page finish the request they were working on.
 - The unit tests make the faults with stand ins. A real read only file, a real file held open by another program and a real folder that refuses every write were tried with the store and the save route, without a server. A full disk was not tried. The page was opened in a browser with a stand in for the server's answers.
+
+## The AI Settings page while one of its files cannot be read, 25 Dec 2026
+
+The switches of the AI Settings page are in two files in backend/data: ai-settings.json (all AI and three features) and aiops-settings.json (the detection settings, with the switch of the incident advisor). Another program, for example a virus scanner or a backup, can hold such a file for a moment, and a file can be damaged. This section says what the page and the server do then.
+
+ai-settings.json cannot be opened (backend/features/aiSettings/store.js):
+
+- A server that read the file before goes on with those switches, as long as the time and the size of the file are the same. A server that has not read it yet counts every AI feature as off.
+- A save is refused, except all AI off (see the section above). The answer is "Could not save the AI settings, so nothing was changed.", with the name of the file and "Try again in a minute." The page then says "Not saved.", also when the switches it shows happen to match what was asked.
+- When the server does not know the switches, a yellow note says that the page cannot show them, that nothing in the file was changed, and that the saved switches count again once the file can be opened.
+- The main switch shows off then, so a click on it could only ask for on. That is why a button "Turn all AI off" stands under the note, for a System Admin only. It sends the same request as the switch. The button is there whenever AI only counts as off for the moment: also when the file is damaged, when only the memory of the server holds AI off, and when the small file that holds AI off cannot be read. It goes away once a file makes sure that AI stays off.
+
+aiops-settings.json cannot be used:
+
+- The page shows the same note about the file as Maintenance & Diagnostics, with one more sentence: the switch of the Incident advisor is in that file.
+- While the server has only the built in detection settings to go by, nobody knows how the switch is saved. Every request that names the advisor is then refused, also one that asks for the value the page shows. The answer names the file and says what to do. Nothing is written, so the built in settings never land in the file from this page.
+- All AI cannot be switched on while that file cannot be opened and the server never read it, because the advisor could start with it. With a file that is damaged or gone it can: the advisor then stays off until somebody saves Detection settings.
+- Switching all AI off always works, also then.
+- A PC without ai-settings.json gets that file only once the detection settings file can be used, because the switch of the advisor is written off first. Until then every AI feature is off, and the note names the detection settings file.
+
+What the answers and Audit Logs say:
+
+- When a save fails, cannot be taken back and only the memory of the admin server holds the switch off, the kiosk server goes by the file, which says on. The answer is then "The change could not be saved in full, and could not be taken back.", and Audit Logs gets an AI_SETTING_ON row for that switch.
+- The small file that holds AI off, ai-settings-off.json, has a note of its own while it cannot be read. It names the file and says that AI can be on again as soon as the file can be read.
+
+tests/unit/aiSettingsLocks.test.js runs the real stores and the save route on a temporary folder while a second process really holds one of the two files. On Windows that process opens the file without sharing it. On other systems it takes the right to read the file away, and the tests are skipped for an account that may open every file. The words and the button of the page are in tests/unit/aiSettings.test.js.
