@@ -13,16 +13,16 @@ const topic = (label, n) => ({ label, count: n });
 
 test('the tone counts neutral answers, and a tie is not neutral', () => {
     const cases = [
-        [split(1, 99, 0), 'neutral', 'Most answers are neutral (99 of 100).'],
-        [split(50, 0, 50), 'mixed', 'The answers are mixed: 50 positive, 0 neutral and 50 negative.'],
-        [split(6, 4, 0), 'positive', 'Most answers are positive (6 of 10).'],
-        [split(5, 5, 0), 'mixed', 'The answers are mixed: 5 positive, 5 neutral and 0 negative.'],
-        [split(4, 3, 3), 'mixed', 'The answers are mixed: 4 positive, 3 neutral and 3 negative.'],
-        [split(2, 1, 4), 'negative', 'Most answers are negative (4 of 7).'],
-        [split(0, 0, 12), 'negative', 'All 12 answers are negative.'],
-        [split(4, 0, 0), 'few', 'Only 4 answers, too few to speak of an overall tone.'],
-        [split(5, 0, 0), 'positive', 'All 5 answers are positive.'],
-        [split(0, 1, 0), 'few', 'Only 1 answer, too few to speak of an overall tone.']
+        [split(1, 99, 0), 'neutral', 'Most responses are neutral (99 of 100).'],
+        [split(50, 0, 50), 'mixed', 'The responses are mixed: 50 positive, 0 neutral and 50 negative.'],
+        [split(6, 4, 0), 'positive', 'Most responses are positive (6 of 10).'],
+        [split(5, 5, 0), 'mixed', 'The responses are mixed: 5 positive, 5 neutral and 0 negative.'],
+        [split(4, 3, 3), 'mixed', 'The responses are mixed: 4 positive, 3 neutral and 3 negative.'],
+        [split(2, 1, 4), 'negative', 'Most responses are negative (4 of 7).'],
+        [split(0, 0, 12), 'negative', 'All 12 responses are negative.'],
+        [split(4, 0, 0), 'few', 'Only 4 responses, too few to speak of an overall tone.'],
+        [split(5, 0, 0), 'positive', 'All 5 responses are positive.'],
+        [split(0, 1, 0), 'few', 'Only 1 response, too few to speak of an overall tone.']
     ];
     for (const [sentiment, tone, text] of cases) {
         const got = summary(sentiment);
@@ -33,17 +33,17 @@ test('the tone counts neutral answers, and a tie is not neutral', () => {
 
 test('without answers there is one sentence and no word about topics', () => {
     for (const nothing of [split(0, 0, 0), {}, null, undefined]) {
-        assert.deepEqual([summary(nothing).tone, summary(nothing).text], ['none', 'There are no written answers to analyse yet.']);
+        assert.deepEqual([summary(nothing).tone, summary(nothing).text], ['none', 'There are no written responses to analyse yet.']);
     }
 });
 
 test('a topic is common when two answers name it, and a tie names all of them', () => {
-    const text = (concerns, compliments) => summary(split(0, 20, 0), { concerns, compliments }).text.replace('All 20 answers are neutral. ', '');
+    const text = (concerns, compliments) => summary(split(0, 20, 0), { concerns, compliments }).text.replace('All 20 responses are neutral. ', '');
     assert.equal(text([topic('Content clarity', 1)], []), 'No common concern was found. No common compliment was found.');
     assert.equal(text([topic('Content clarity', 2), topic('Experience engagement', 1)], [topic('Clear and useful content', 12)]),
-        'Named most often as a concern: content clarity (2 answers). Praised most often: clear and useful content (12 answers).');
+        'Named most often as a concern: content clarity (2 responses). Praised most often: clear and useful content (12 responses).');
     assert.equal(text([topic('Content clarity', 3), topic('Experience engagement', 3), topic('Facilities', 3), topic('Other', 2)], []),
-        'Named most often as a concern: content clarity, experience engagement and facilities (3 answers each). No common compliment was found.');
+        'Named most often as a concern: content clarity, experience engagement and facilities (3 responses each). No common compliment was found.');
 });
 
 test('the period is the one of the answers that were read, in Singapore days', () => {
@@ -70,7 +70,7 @@ test('many negative answers: from 35 in 100, and never for a handful', () => {
 test('the page shows the sentences of the server and works out no tone of its own', async () => {
     const elements = {};
     const element = (id) => (elements[id] ||= { id, style: {}, dataset: {}, textContent: '', innerHTML: '', value: 'rule-based', selectedIndex: 0, options: [{ text: 'Rule-based', textContent: 'Rule-based' }], selectedOptions: [{ textContent: 'Rule-based' }], addEventListener() {}, classList: { add() {}, remove() {}, toggle() {} } });
-    const answer = { success: true, sentiment: split(1, 99, 0), analyzedItems: [], insights: { summary: { tone: 'neutral', text: 'Most answers are <neutral> (99 of 100).', period: '12 Nov 2026 to 25 Dec 2026, without archived feedback', pledgeMentions: 7 }, topConcerns: [], topCompliments: [], suggestedActions: [] } };
+    const answer = { success: true, sentiment: split(1, 99, 0), analyzedItems: [], insights: { summary: { tone: 'neutral', text: 'Most responses are <neutral> (99 of 100).', period: '12 Nov 2026 to 25 Dec 2026, without archived feedback', pledgeMentions: 7 }, topConcerns: [], topCompliments: [], suggestedActions: [] } };
     const page = vm.createContext({
         console: { log() {}, error() {}, warn() {} }, AbortController, setTimeout: () => 0, clearTimeout() {}, encodeURIComponent,
         sessionStorage: { getItem: () => '' }, localStorage: { getItem: () => null },
@@ -83,7 +83,7 @@ test('the page shows the sentences of the server and works out no tone of its ow
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/analysis.js'), 'utf8'), page, { filename: 'analysis.js' });
     await page.analyzeFeedbackData();
     const html = elements['feedback-analysis-output'].innerHTML;
-    assert.match(html, /Most answers are &lt;neutral&gt; \(99 of 100\)\./);
+    assert.match(html, /Most responses are &lt;neutral&gt; \(99 of 100\)\./);
     assert.match(html, /<strong>Period:<\/strong> 12 Nov 2026 to 25 Dec 2026, without archived feedback/);
     assert.match(html, /<strong>Pledge mentions:<\/strong> 7</);
     assert.match(html, /<h4>Summary<\/h4>/);

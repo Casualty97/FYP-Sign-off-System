@@ -2134,7 +2134,7 @@ function buildSuggestedActions(concerns, sentiment) {
     if (manyNegative(sentiment)) { // <Jun Kai/> says how many, there is no normal value to compare with
         actions.unshift({
             title: 'Many negative answers',
-            action: `${sentiment.negative} of ${total} answers are negative. Read the newest ones and repair what they name most often.`,
+            action: `${sentiment.negative} of ${total} responses are negative. Read the newest ones and repair what they name most often.`,
             priority: 'High'
         });
     }
@@ -2142,7 +2142,7 @@ function buildSuggestedActions(concerns, sentiment) {
     if (actions.length === 0) {
         actions.push({
             title: 'Nothing to act on yet',
-            action: 'No common concern was found in the negative answers.',
+            action: 'No common concern was found in the negative responses.',
             priority: 'Low'
         });
     }
