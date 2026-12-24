@@ -27,7 +27,7 @@ const EMAIL_CACHE_MS = 5 * 60 * 1000; // an SMTP verify talks to Gmail, so keep 
 const query = (fn, sql, params) => new Promise((resolve, reject) => db[fn](sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
 const withTimeout = (promise, ms, label) => Promise.race([
     promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms))
+    new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms} ms`), { timedOut: true })), ms))
 ]);
 async function timed(fn) {
     const started = process.hrtime.bigint();
@@ -79,7 +79,12 @@ async function checkDatabase() {
         // <Jun Kai start> the hint uses the last lookup; no new one starts now, but the next good check looks at once
         const mysql = require('./mysqlService');
         mysql.refresh();
-        return { ...base, status: 'down', summary: 'Not reachable', detail: { error: error.message, hint: mysql.hint() }, latencyMs: null };
+        // The summary says what was measured. The 5 seconds of this check ran out, or the read guard had already found
+        // that the database does not answer (core/readGuard.js): both are no answer in time, and the database may
+        // still be running. Only a connection that failed is "not reachable".
+        const noAnswer = error.timedOut === true || error.code === 'ETIMEDOUT';
+        const summary = error.timedOut === true ? 'No answer within 5 seconds' : noAnswer ? 'No answer' : 'Not reachable';
+        return { ...base, status: 'down', summary, detail: { error: error.message, hint: mysql.hint(), ...(noAnswer ? { noAnswer: true } : {}) }, latencyMs: null };
         // <Jun Kai end>
     }
 }

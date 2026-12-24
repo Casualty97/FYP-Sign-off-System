@@ -410,9 +410,15 @@ function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
         const latest = history[history.length - 1].result;
         const summary = cut(String(latest.summary || ''), 140);
         const service = SERVICES[key];
-        out.push(anomaly('services', 'down', key, service.severity, `${service.title} (${n} checks in a row)`,
-            `The health check could not reach ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time.${summary ? ` Last message: ${summary}` : ''}`,
-            { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary, ...(service.afterWake === true ? { rule: 2 } : {}) }));
+        // A database check that got no answer in time (checks.js marks it) proves no more than that: the database may be
+        // running and too slow. With one of those in the row the words hold for both, and say neither down nor reach.
+        const late = key === 'database' ? failed.all.filter((entry) => entry.result.detail && entry.result.detail.noAnswer === true).length : 0;
+        const found = late
+            ? `The health check got no answer from ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time: ${late === n ? 'each time' : `in ${late} of them`} no answer came in time${late === n ? '' : ', in the others the connection failed'}.`
+            : `The health check could not reach ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time.`;
+        out.push(anomaly('services', 'down', key, service.severity, `${late ? 'Database not answering' : service.title} (${n} checks in a row)`,
+            `${found}${summary ? ` Last message: ${summary}` : ''}`,
+            { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary, ...(late ? { noAnswer: late } : {}), ...(service.afterWake === true ? { rule: 2 } : {}) }));
     }
     // A check that found the database down has no answer time, so it is left out here; while the newest check says
     // down, the down rule above speaks for the database

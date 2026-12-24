@@ -33,6 +33,10 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set()
     };
     const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
+    // A round runs as a round of the read guard (core/readGuard.js): every statement of it, also the ones the checks
+    // send, is given up when the database does not answer it in time. So a round always ends, and the next one is
+    // planned on time. A stand in database of a test has no round() and runs as before.
+    const inRound = (fn) => { const database = db(); return typeof database.round === 'function' ? database.round(fn) : fn(); };
     const current = () => {
         try { return state.getSettings() || {}; }
         catch { return {}; }
@@ -120,7 +124,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
                 results.push(toResult(email));
                 retryEmail(results[results.length - 1], startedAt);
             }
-            const at = Number.isNaN(Date.parse(all.checkedAt)) ? new Date(now()).toISOString() : all.checkedAt;
+            // dated at its start: a check that waits for the database ends seconds later, and the others measured before that
+            const at = new Date(startedAt).toISOString();
             const entry = { at, results };
             state.runs.push(entry);
             trim();
@@ -146,7 +151,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
 
     // a run that is still going is handed back instead of started again
     function runNow() {
-        if (!state.inFlight) state.inFlight = doRun().finally(() => { state.inFlight = null; });
+        if (!state.inFlight) state.inFlight = inRound(doRun).finally(() => { state.inFlight = null; });
         return state.inFlight;
     }
 
@@ -190,7 +195,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     function followUp() {
         if (now() >= state.nextRunAt) tick();
         else if (state.inFlight) plan(null);
-        else doFollowUp().then(plan, () => plan(null));
+        else inRound(doFollowUp).then(plan, () => plan(null));
     }
 
     // the interval is read again after every round

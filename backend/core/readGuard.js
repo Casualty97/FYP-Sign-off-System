@@ -11,8 +11,12 @@
 //    table that someone locked waits as it did before.
 //  - Nothing within 3 s: the read ends with an error. Until anything comes from the database again, the reads of
 //    pages are not sent at all and end with the same error at once.
-// Everything else goes straight through: other requests, background jobs, writes, transactions, and the side pools of
-// db.js. db.js makes the guard, and only server.js switches it on, for what the admin page asks.
+// The rounds of the monitoring (the anomaly check and the health round in features/aiops) run inside round(). Every
+// statement they send to the main pool, a write too, is given up in the same way, so a round always ends and the next
+// one starts on time. A round's statement is also given up after 20 s while the database still answers the question,
+// for example when writes are stuck. While a write that was given up is still out, no other write of a round is sent.
+// Everything else goes straight through: other requests, other background jobs, writes, transactions, and the side
+// pools of db.js. db.js makes the guard. server.js switches it on for what the admin page asks.
 const { AsyncLocalStorage } = require('async_hooks');
 const { NOT_ANSWERING } = require('./dbErrors');
 
@@ -23,6 +27,8 @@ const EVERY_MS = 3000; // while the database is silent: at most one question in 
 // a question that has been out this long makes room for a new one when a page reads: its connection can be dead
 // without a word, when MySQL is on another PC that lost its power
 const RENEW_MS = 10 * 60 * 1000;
+// a statement of a round waits at most this many times, 20 s, so it ends before the shortest check interval (30 s)
+const ROUND_WAITS = 4;
 
 // Quoted text, quoted names and comments are taken out first, because words in them do nothing. A piece that is never
 // closed goes up to the end of the text, so a long statement is looked through only once.
@@ -41,18 +47,26 @@ function isPlainRead(sql) {
 
 // the code is one the rest of the app already knows as "the database does not answer" (dbErrors.js)
 const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
+// For a round: waitedMs is how long its statement had no answer. The words hold no time that changes from check to
+// check, because the anomaly detection logs each different error text once.
+const notInTime = (waitedMs) => Object.assign(new Error(`The database did not answer within ${Math.round(waitedMs / 1000)} seconds`), { code: 'ETIMEDOUT', waitedMs });
+const notYet = (waitedMs) => Object.assign(new Error('The database has not yet answered a statement of an earlier check'), { code: 'ETIMEDOUT', waitedMs });
 
 // An error with a state was sent by the server itself, for example "too many connections", so the database answers.
 // Any other error that is not in the list is a fault on this side and says nothing about the database.
 const verdictOf = (error) => (typeof error.sqlState === 'string' ? 'answers' : NOT_ANSWERING.includes(error.code) ? 'silent' : 'unknown');
 
 // pool: the main pool. connect() opens one more connection to the same database; its time limit is the steps below.
-// Returns the middleware that marks the GET requests. The times, the clock and the log are replaced in the tests.
+// Returns the middleware that marks the GET requests, with round() and late() on it for the monitoring. The times, the
+// clock and the log are replaced in the tests.
 function createReadGuard({
     pool, connect, waitMs = WAIT_MS, stepMs = STEP_MS, steps = STEPS, everyMs = EVERY_MS, renewMs = RENEW_MS,
+    roundWaits = ROUND_WAITS,
     now = () => performance.now(), timers = { setTimeout, clearTimeout, setImmediate }, log = console.log
 }) {
-    const requests = new AsyncLocalStorage(); // the response of the GET request being handled
+    const requests = new AsyncLocalStorage(); // the response of the GET request being handled, or ROUND inside a round
+    const ROUND = { round: true };
+    const out = new Set();   // the statements a round gave up that have not come back, oldest first: { since, write }
     let silent = false;      // the database is known not to answer
     let question = null;     // the question that is out
     let askedAt = -Infinity; // when the last question was asked
@@ -160,6 +174,72 @@ function createReadGuard({
         return undefined; // no command to hand back yet, as always with pool.execute()
     }
 
+    // The oldest statement a round gave up that is still out. A read that has been out for 10 minutes is forgotten, like
+    // the question: its connection can be dead without a word, and a read can be sent again. A write is never
+    // forgotten. Only its own answer or error ends it, because a second INSERT of the same row cannot be taken back.
+    function stillOut(writesOnly) {
+        for (const entry of out) {
+            if (!entry.write && now() - entry.since >= renewMs) out.delete(entry);
+            else if (entry.write || !writesOnly) return entry;
+        }
+        return null;
+    }
+
+    // A statement of a round, read or write. Nothing can take a statement back that MySQL has got, so one that is given
+    // up stays on its connection of the pool until MySQL answers it or the connection breaks. Its answer is then
+    // dropped, but a write still takes effect. So while a write is out, no other write of a round is sent: the same row
+    // would be saved a second time when the database goes on.
+    function watch(send, sql, callback) {
+        const write = !isPlainRead(sql);
+        let over = false;
+        let timer = null;
+        let waits = 0;
+        let sentAt = 0;
+        let given = null; // its entry in out, once it was given up
+        const end = (...answer) => {
+            if (over) return;
+            over = true;
+            timers.clearTimeout(timer);
+            requests.run(ROUND, callback, ...answer);
+        };
+        const back = (...answer) => {
+            if (given) out.delete(given);
+            end(...answer);
+        };
+        // the time is the one on the clock, but never more than the waits that ran, so the hours a PC slept do not count
+        const giveUp = (mostMs) => {
+            if (over) return;
+            given = { since: sentAt, write };
+            out.add(given);
+            end(notInTime(Math.min(now() - sentAt, mostMs)));
+        };
+        const wait = () => {
+            timer = later(async () => {
+                waits += 1;
+                const asks = !silent;
+                const verdict = asks ? await (question || ask()).verdict : 'silent';
+                if (verdict === 'silent') timers.setImmediate(giveUp, waits * waitMs + (asks ? steps * stepMs : 0));
+                else if (over) return;
+                else if (waits >= roundWaits) timers.setImmediate(giveUp, waits * waitMs);
+                else wait();
+            }, waitMs);
+        };
+        const start = () => {
+            const earlier = write ? stillOut(true) : null;
+            if (earlier) {
+                timers.setImmediate(end, notYet(now() - earlier.since));
+                return undefined;
+            }
+            sentAt = now();
+            const command = send(back);
+            if (!over) wait();
+            return command;
+        };
+        if (!silent) return start();
+        stillSilent().then((still) => timers.setImmediate(still ? () => end(noAnswer()) : start));
+        return undefined;
+    }
+
     for (const name of ['query', 'execute']) {
         const original = pool[name].bind(pool);
         pool[name] = (...args) => {
@@ -167,6 +247,7 @@ function createReadGuard({
             const callback = typeof args[1] === 'function' ? args[1] : args[2];
             if (!res || typeof callback !== 'function') return original(...args);
             const send = (done) => original(...args.map((arg) => (arg === callback ? done : arg)));
+            if (res === ROUND) return watch(send, args[0], callback);
             // A read made after the answer has started is not one the page waits for: a live stream, or work that goes on
             // after the answer. The callback is still handed back to its own request, so a read made in it is judged right.
             if (res.headersSent || !isPlainRead(args[0])) return send((...answer) => requests.run(res, callback, ...answer));
@@ -186,7 +267,17 @@ function createReadGuard({
     };
     pool.on('connection', (connection) => connection.stream.on('data', heard));
 
-    return (req, res, next) => (req.method === 'GET' ? requests.run(res, next) : next());
+    const page = (req, res, next) => (req.method === 'GET' ? requests.run(res, next) : next());
+    // round(fn) runs fn as a round of the monitoring: every statement it sends to the main pool, and every one sent by
+    // what it starts, is watched as above
+    page.round = (fn) => requests.run(ROUND, fn);
+    // the error of a statement that a round gave up and that is still out, or null: the next check counts as failed
+    // with it, instead of sending its statements after the one that waits
+    page.late = () => {
+        const earlier = stillOut(false);
+        return earlier ? notYet(now() - earlier.since) : null;
+    };
+    return page;
 }
 
 module.exports = { createReadGuard, isPlainRead };
