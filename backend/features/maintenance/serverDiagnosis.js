@@ -12,8 +12,9 @@ const { latestStart } = require('../aiops/episodes');
 // (incidentEvidence.js) says which rules made it. Version 1 is the rules of this file as they are now, with these
 // three among them: a reading saved twice with different figures is used by neither copy, a clock change that reaches
 // past the range the readings were read over (readRangeOf()) leaves an "unread" hole, and pastEdges() looks again at
-// both ends of the window. No diagnosis was saved under the rules before those three
-const RULES_VERSION = 1;
+// both ends of the window. No diagnosis was saved under the rules before those three.
+// Version 2: a block explains a slow database only when it fits the time of a slow check of this incident
+const RULES_VERSION = 2;
 
 const BEFORE_MS = 10 * 60 * 1000;
 const AFTER_MS = 2 * 60 * 1000;
@@ -31,6 +32,7 @@ const HELD_MS = BLOCKED_MS - 100;
 // the delay figure can read a block up to 40 ms short (a 20 ms sample step, 40 ms for the checks run after it is cleared,
 // see aiops/serverReadings.js), 50 ms with rounding: a longest delay this close under BLOCKED_MS cannot rule a block out
 const READ_SHORT_MS = 50;
+const ROUND_MS = 20 * 1000;   // a health round is saved when its slowest check is done (the mail login may take 15 s), so the database check ran up to this long before
 const CORE_FULL = 90;         // CPU time over a reading, all the process's threads together, as a % of one core's worth
 const HEAP_NEAR = 0.9;        // 90% of the memory limit Node gave the server: close to running out
 const SHARE_FOR = 0.25;       // the two servers together held a quarter or more of the PC's memory or CPU
@@ -384,11 +386,29 @@ function cpuSecondsOf(lines, l) {
     return { used: (used + 0.5) / 1000, gap: span / 1000 };
 }
 
-// dbCheck: the incident is the database check's own, which the admin server times
-function blockedCause(readings, dbCheck, win) {
+// The admin server runs and times the database check, so a block during that check makes MySQL look slow. That only holds
+// for an incident about a slow answer, and for a block at the time of one of its slow checks. { word, since, slow }: the
+// time of the first check that opened the incident and of all the slow ones (ms), or null when the evidence is not of this opening
+function dbChecksOf(incident, startMs) {
+    if (String(incident.detector) !== 'services' || String(incident.subject) !== 'database') return null;
+    const evidence = incident.evidence || {}, slow = String(incident.kind) === 'slow';
+    const since = timeOf(evidence.since);
+    if (!(since <= startMs)) return null;
+    const later = (slow && Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null && t > since);
+    return { word: slow ? 'slow' : 'failed', since, slow: slow ? [since, ...later] : [] };
+}
+function dbCheckLine(l, checks, shift) {
+    const at = Date.parse(l.at), from = at - (spanOf(l) || EVERY_MS + SLACK_MS);
+    if (at + shift < checks.since - ROUND_MS) return `That was before the first ${checks.word} database check of this incident (${clock(checks.since)}), so the block does not explain it.`;
+    const saved = checks.slow.find((t) => t > from - shift && t - ROUND_MS <= at + shift);
+    return saved === undefined ? null : `The slow database check saved at ${clock(saved)} ran at about that time. The admin server runs and times that check itself, ` +
+        'so if it was blocked then, the check was slow even when MySQL was fine.';
+}
+
+// dbChecks: the checks of an incident about the database, else null
+function blockedCause(readings, dbChecks, win) {
     const cause = { key: 'blocked', title: 'A server was blocked and could not answer', for: [], against: [], unknown: [] };
     const values = valuesOf(readings, 'loopMaxMs');
-    let adminBlocked = false;
     for (const [server, l, v] of values) {
         if (v < BLOCKED_MS) continue;
         if (!inside(l, win)) {
@@ -396,7 +416,6 @@ function blockedCause(readings, dbCheck, win) {
                 "but part of that reading's time lies outside this window, so the block may have come before or after it.");
             continue;
         }
-        if (server === 'admin') adminBlocked = true;
         cause.for.push(`The ${NAMES[server]} could not answer anything for ${seconds(v)} (${upTo(l)}).`);
         // the process's CPU time counts all its threads, so it is the most its JavaScript can have run during the block;
         // the rest of the block it was not running at all. Worked in whole tenths of a second, rounded against the claim,
@@ -410,9 +429,8 @@ function blockedCause(readings, dbCheck, win) {
                 `For at least ${(idleT / 10).toFixed(1)} s${idleT * 200 > v ? ', more than half of it,' : ''} it was waiting, not running: ` +
                 'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
         }
-    }
-    if (dbCheck && adminBlocked) {
-        cause.for.push('The admin server runs the database check itself and times it, so while the admin server is blocked the database looks slow even when MySQL is fine.');
+        const about = server === 'admin' && dbChecks ? dbCheckLine(l, dbChecks, win.shift || 0) : null;
+        if (about) cause.for.push(about);
     }
     const top = highest(values);
     if (!cause.for.length && top && top[2] < BLOCKED_MS) {
@@ -719,8 +737,7 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null, read =
     if (group === 'memory') causes = [shareCause(points, 'memory', covers, win), heapCause(points, win)];
     else if (group === 'cpu') causes = [shareCause(kept, 'cpu', covers, win), busyCause(kept, win)];
     else {
-        const dbCheck = String(incident.detector) === 'services' && String(incident.subject) === 'database';
-        causes = [poolCause(kept, win), blockedCause(kept, dbCheck, win), busyCause(kept, win), restartCause(covers, kept, win)];
+        causes = [poolCause(kept, win), blockedCause(kept, dbChecksOf(incident, start.at), win), busyCause(kept, win), restartCause(covers, kept, win)];
     }
     // readings on time can still lack the numbers a cause reads: that cause cannot be "not seen", and nothing is complete
     const whole = complete(covers);

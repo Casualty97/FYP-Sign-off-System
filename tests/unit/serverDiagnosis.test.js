@@ -71,10 +71,42 @@ test('a test incident never gets the real readings, even with a real detector an
     }
 });
 
+test('a block of the admin server explains a database incident only when a slow check fits its time', () => {
+    const at = (s) => new Date(O + s * 1000).toISOString();
+    // the health checks at 11:55 and 12:00 were slow and opened the incident; the admin server was blocked in the 30 s up to blockAt
+    const slow = (more = {}) => ({ ...slowDb, evidence: { since: at(-300), runs: 2, points: [{ t: O - 900000, v: 12 }, { t: O - 300000, v: 1900 }, { t: O, v: 1800 }], ...more } });
+    const words = (incident, blockAt, more = {}) => {
+        const result = diagnose(incident, { admin: series({ change: (s) => (s === blockAt ? { loopMaxMs: 1800, cpu: 0 } : {}) }), kiosk: series({ pid: 20 }), ...more }, NOW);
+        assert.equal(causeOf(result, 'blocked').verdict, 'seen');
+        return causeOf(result, 'blocked').for.slice(1).filter((line) => !line.startsWith('Its process used')).join(' ');
+    };
+    const fits = (time) => `The slow database check saved at ${time} ran at about that time. The admin server runs and times that check itself, so if it was blocked then, the check was slow even when MySQL was fine.`;
+    const before = (kind) => `That was before the first ${kind} database check of this incident (11:55 am), so the block does not explain it.`;
+    // a database that does not answer at all is never put down to the way it is timed
+    const down = { ...slowDb, kind: 'down', evidence: { since: at(-300), runs: 2 } };
+    for (const s of [0, -150, -300]) assert.equal(words(down, s), '', `down, blocked at ${s} s`);
+    assert.equal(words(down, -540), before('failed'));
+    assert.equal(words(slow(), -540), before('slow'));
+    assert.equal(words(slow(), 0), fits('12:00 pm'));
+    assert.equal(words(slow(), -300), fits('11:55 am'));
+    // a round is saved when its last check is done, up to 20 s after the database answered. So a block in the 30 s
+    // before it can still fit, one that ended 30 s before it was saved cannot, and one that came after it cannot
+    assert.equal(words(slow(), -330), before('slow'));
+    assert.equal(words(slow({ since: at(-290), points: [] }), -300), fits('11:55 am'));
+    // between the two checks: neither can be said
+    for (const s of [-270, -150, -30]) assert.equal(words(slow(), s), '', `slow, blocked at ${s} s`);
+    // the answers of another opening, or none that can be read, say nothing about this one
+    for (const evidence of [undefined, null, {}, { since: at(60) }, { since: 'x', points: [{ t: O, v: 1800 }] }, { since: null, points: 'x' }]) assert.equal(words({ ...slowDb, evidence }, 0), '', JSON.stringify(evidence));
+    assert.equal(words(slow({ points: [null, { t: 'x' }, { t: O }] }), 0), fits('12:00 pm'));
+    // another kind of incident and the kiosk server's own block say nothing about the check
+    assert.equal(words({ ...slow(), detector: 'logs', kind: 'new', subject: null }, 0), '');
+    assert.equal(words(slow(), 999, { kiosk: series({ pid: 20, change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) }) }), '');
+});
+
 test('a slow database with the admin server blocked for 1.8 s: blocked is seen, the rest is not seen', () => {
     const readings = quiet();
     readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) });
-    const result = diagnose(slowDb, readings, NOW);
+    const result = diagnose({ ...slowDb, evidence: { since: new Date(O - 300000).toISOString(), points: [{ t: O, v: 1900 }] } }, readings, NOW);
     assert.equal(result.complete, true);
     assert.deepEqual(result.unknown, []);
     assert.deepEqual(result.readings, { admin: 25, kiosk: 25 });
@@ -86,7 +118,7 @@ test('a slow database with the admin server blocked for 1.8 s: blocked is seen, 
     assert.equal(blocked.for[1], 'Its process used at most 0.1 s of CPU time in those 30 s (all its threads together), so of the 1.8 s it could not answer, ' +
         'its JavaScript ran for at most 0.1 s. For at least 1.6 s, more than half of it, it was waiting, not running: ' +
         'on a file or disk call that holds everything up, or for the PC to give it time (the PC busy, short of memory, saving power or asleep).');
-    assert.match(blocked.for[2], /runs the database check itself/);
+    assert.match(blocked.for[2], /runs and times that check itself/);
     assert.equal(blocked.for.length, 3);
     assert.equal(causeOf(result, 'busy').against[0], "The highest was 5% of one core's worth (admin server), averaged over a reading. " +
         'Full is 90% or more; a shorter burst inside one reading would not reach it.');
