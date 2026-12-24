@@ -88,6 +88,7 @@ const emailLookup = require('./emailLookup'); // only the rows whose email hash 
 const formUiFile = require('../../core/settingsFile').open('form-ui.json'); // the start screen texts
 const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
 const photoOwner = require('./photoOwner'); // a sign off may only name this visitor's own photos
+const recentSignOff = require('./recentSignOff'); // the visitor passport is only for the device of a recent sign off
 const boomerangLimits = require('./boomerangLimits'); // what a frame may be, and how many boomerangs are made at a time
 const crypto = require('crypto');
 const photoCode = () => crypto.randomBytes(8).toString('hex'); // so nobody can work out the name of a visitor's photo
@@ -142,20 +143,11 @@ function normalizePassportText(value) {
     return String(value || '').trim();
 }
 
-function maskEmailAddress(email) {
-    const normalized = String(email || '').trim();
-    const [local, domain] = normalized.split('@');
-    if (!local || !domain) return '';
-    const visibleLocal = local.length <= 2 ? local[0] : `${local.slice(0, 2)}***`;
-    return `${visibleLocal}@${domain}`;
-}
-
-function buildVisitorPassport(users, feedbackRows, email) {
+// <Jun Kai/> only what the thank you page shows (navigation.js, renderVisitorPassportHistory): no name, no email and
+// nothing the page does not use. Of the stamps the page only shows how many there are
+function buildVisitorPassport(users, feedbackRows) {
     const safeUsers = Array.isArray(users) ? users : [];
     const safeRows = Array.isArray(feedbackRows) ? feedbackRows : [];
-    const latestUser = safeUsers
-        .slice()
-        .sort((a, b) => new Date(b.last_visit || b.created_at || 0) - new Date(a.last_visit || a.created_at || 0))[0] || {};
     const badgeMap = new Map();
     const topics = new Set();
     let pledgeCount = 0;
@@ -171,11 +163,9 @@ function buildVisitorPassport(users, feedbackRows, email) {
         });
         const rowBadges = rowTopics.length > 0
             ? rowTopics.map(topic => ({
-                topic,
                 badge: emailService.getBadgeSummary({ pledge: pledgeText, pledgeTopic: topic })
             }))
             : [{
-                topic: '',
                 badge: emailService.getBadgeSummary({ pledge: pledgeText, pledgeTopic: '' })
             }];
 
@@ -184,15 +174,14 @@ function buildVisitorPassport(users, feedbackRows, email) {
         if (Number(row.email_sent || 0) > 0 || row.processed_photo_path) keepsakeCount += 1;
         rowTopics.forEach(topic => topics.add(topic));
 
-        rowBadges.forEach(({ topic, badge }) => {
+        rowBadges.forEach(({ badge }) => {
             if (!badgeMap.has(badge.badgeKey)) {
                 badgeMap.set(badge.badgeKey, {
                     key: badge.badgeKey,
                     name: badge.badgeName,
                     color: badge.badgeColor,
                     count: 0,
-                    latestAt: row.created_at,
-                    topics: new Set()
+                    latestAt: row.created_at
                 });
             }
 
@@ -201,7 +190,6 @@ function buildVisitorPassport(users, feedbackRows, email) {
             if (!badgeEntry.latestAt || new Date(row.created_at) > new Date(badgeEntry.latestAt)) {
                 badgeEntry.latestAt = row.created_at;
             }
-            if (topic && PASSPORT_TOPIC_LABELS[topic]) badgeEntry.topics.add(PASSPORT_TOPIC_LABELS[topic]);
         });
     });
 
@@ -210,42 +198,31 @@ function buildVisitorPassport(users, feedbackRows, email) {
         feedbackCount,
         safeUsers.reduce((sum, user) => sum + (Number(user.visit_count) || 0), 0)
     );
-    const firstSeen = safeRows[0]?.created_at || latestUser.created_at || null;
-    const lastSeen = safeRows[safeRows.length - 1]?.created_at || latestUser.last_visit || null;
     const stamps = [];
 
     if (feedbackCount > 0) {
-        stamps.push({ key: 'feedback', label: 'Feedback Submitted', detail: `${feedbackCount} feedback submission${feedbackCount === 1 ? '' : 's'}` });
+        stamps.push({ key: 'feedback' });
     }
     if (pledgeCount > 0) {
-        stamps.push({ key: 'pledge', label: 'Pledge Shared', detail: `${pledgeCount} pledge${pledgeCount === 1 ? '' : 's'} shared` });
+        stamps.push({ key: 'pledge' });
     }
     if (photoCount > 0 || keepsakeCount > 0) {
-        stamps.push({ key: 'keepsake', label: 'Keepsake Collected', detail: `${Math.max(photoCount, keepsakeCount)} photo keepsake${Math.max(photoCount, keepsakeCount) === 1 ? '' : 's'}` });
+        stamps.push({ key: 'keepsake' });
     }
     if (visitCount >= 2 || feedbackCount >= 2) {
-        stamps.push({ key: 'repeat', label: 'Repeat Visitor', detail: `${Math.max(visitCount, feedbackCount)} recorded visit${Math.max(visitCount, feedbackCount) === 1 ? '' : 's'}` });
+        stamps.push({ key: 'repeat' });
     }
     if (topics.size >= 2) {
-        stamps.push({ key: 'explorer', label: 'Topic Explorer', detail: `${topics.size} ESG topics explored` });
+        stamps.push({ key: 'explorer' });
     }
 
     return {
-        holderName: latestUser.name || safeRows[safeRows.length - 1]?.name || 'Visitor',
-        maskedEmail: maskEmailAddress(email),
         visitCount,
         feedbackCount,
-        pledgeCount,
-        photoCount,
-        firstSeen,
-        lastSeen,
         stamps,
         badges: Array.from(badgeMap.values())
-            .map((badge) => ({
-                ...badge,
-                topics: Array.from(badge.topics)
-            }))
-            .sort((a, b) => b.count - a.count || new Date(b.latestAt) - new Date(a.latestAt)),
+            .sort((a, b) => b.count - a.count || new Date(b.latestAt) - new Date(a.latestAt))
+            .map(({ latestAt, ...badge }) => badge),
         recentVisits: safeRows.slice(-5).reverse().map((row) => {
             const metadata = parseFeedbackMetadata(row.metadata);
             const pledgeText = normalizePassportText(row.comment || metadata.pledge);
@@ -267,10 +244,6 @@ function buildVisitorPassport(users, feedbackRows, email) {
                 createdAt: row.created_at,
                 badgeKey: primaryBadge.badgeKey,
                 badgeName: rowBadges.map(badge => badge.badgeName).join(', ') || primaryBadge.badgeName,
-                badgeColor: primaryBadge.badgeColor,
-                badges: rowBadges,
-                pledgeTopic: rowTopics[0] || metadata.pledgeTopic || '',
-                pledgeTopics: rowTopics,
                 topicLabel: topicLabels.join(', ') || 'General ESG feedback',
                 pledgeSnippet: pledgeText.length > 90 ? `${pledgeText.slice(0, 87)}...` : pledgeText
             };
@@ -655,6 +628,7 @@ router.post('/lost-found', requestLimit.kioskForms, async (req, res) => {
     });
 });
 
+router.use('/submit-feedback', recentSignOff.watch); // <Jun Kai/> who may see the visitor passport of this email
 // Submit complete feedback with retention and email
 router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     const startTime = Date.now();
@@ -1030,9 +1004,15 @@ router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
         return res.status(400).json({ success: false, error: 'Valid email is required' });
     }
 
+    // <Jun Kai start> only for the device that signed off with this email in the last 15 minutes, as the thank you page does.
+    // Everybody else gets the answer for an email without a passport, so it does not tell who has been here.
+    const noPassport = { success: true, passport: null, message: 'No previous passport records found for this email yet.' };
+    if (!recentSignOff.signedOffHere(req, email)) return res.json(noPassport);
+    // <Jun Kai end>
+
     const lookup = emailLookup.where(email); // <Jun Kai/>
     db.all(
-        `SELECT id, name, email_encrypted, visit_count, created_at, last_visit
+        `SELECT id, email_encrypted, visit_count
          FROM users
          WHERE email_encrypted IS NOT NULL
            AND email_encrypted != ''${lookup.sql}`,
@@ -1057,11 +1037,7 @@ router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
             });
 
             if (matchingUsers.length === 0) {
-                return res.json({
-                    success: true,
-                    passport: null,
-                    message: 'No previous passport records found for this email yet.'
-                });
+                return res.json(noPassport); // <Jun Kai/>
             }
 
             const userIds = matchingUsers.map(user => user.id);
@@ -1070,8 +1046,6 @@ router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
                 `
                 SELECT
                     f.id,
-                    f.user_id,
-                    u.name,
                     f.comment,
                     f.metadata,
                     f.photo_path,
@@ -1079,7 +1053,6 @@ router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
                     f.email_sent,
                     f.created_at
                 FROM feedback f
-                JOIN users u ON f.user_id = u.id
                 WHERE f.user_id IN (${placeholders})
                   AND f.is_active = 1
                   AND f.archive_status = 'not_archived'
@@ -1094,8 +1067,7 @@ router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
 
                     return res.json({
                         success: true,
-                        generatedAt: new Date().toISOString(),
-                        passport: buildVisitorPassport(matchingUsers, rows || [], email)
+                        passport: buildVisitorPassport(matchingUsers, rows || []) // <Jun Kai/>
                     });
                 }
             );
