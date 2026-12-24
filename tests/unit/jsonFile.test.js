@@ -46,6 +46,43 @@ test('the default file never takes the place of settings that are being saved', 
     assert.equal(fs.readFileSync(FILE, 'utf8'), '{"from":"the save"}');
 });
 
+test('a default that takes the place of a lost settings file is told in the log, and nothing is said on a new kiosk', (t) => {
+    const lines = [];
+    t.mock.method(console, 'warn', (...args) => lines.push(args.join(' ')));
+    const ages = {}; // minutes before this process started
+    const real = fs.statSync;
+    t.mock.method(fs, 'statSync', (file, ...rest) => {
+        const minutes = ages[path.basename(file)];
+        return minutes === undefined ? real(file, ...rest) : { birthtimeMs: Date.now() - process.uptime() * 1000 - minutes * 60000 };
+    });
+    const others = (made) => {
+        clear();
+        Object.assign(ages, { 'b.json': undefined, 'b.json.4711.tmp': undefined }, made);
+        for (const name of Object.keys(made)) fs.writeFileSync(path.join(path.dirname(FILE), name), '{}');
+        lines.length = 0;
+        paths.dataFile('a.json');
+        assert.equal(fs.readFileSync(FILE, 'utf8'), '{"from":"the default"}');
+        return [...lines];
+    };
+    for (const made of [{}, { 'b.json': 0.5 }, { 'b.json': -5 }, { 'b.json.4711.tmp': 60 }]) assert.deepEqual(others(made), [], JSON.stringify(made));
+    assert.deepEqual(others({ 'b.json': 2 }), ['⚠️ a.json was not in the data folder of the kiosk, so the built in one was copied there. When the kiosk had this file before, its settings are lost: check them on the admin page and save them again, or put the file back from a backup.']);
+    paths.dataFile('a.json');
+    assert.equal(lines.length, 1, 'once');
+    // the other server was first: it says so
+    fs.rmSync(FILE);
+    t.mock.method(fs, 'copyFileSync', () => { fs.writeFileSync(FILE, '{}'); throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' }); });
+    paths.dataFile('a.json');
+    assert.equal(lines.length, 1);
+    fs.copyFileSync.mock.restore();
+    // a new kiosk gets these two when their page is opened, maybe days later
+    for (const name of ['dashboard-layout.json', 'tablet-names.json']) {
+        fs.copyFileSync(path.join(__dirname, '../../backend/config/defaults', name), path.join(TOP, 'backend/config/defaults', name));
+        paths.dataFile(name);
+    }
+    assert.equal(lines.length, 1);
+    clear();
+});
+
 test('a save that ends between the look and the list of the folder is found too', (t) => {
     clear();
     fs.writeFileSync(TEMP, '{"from":"the save"}');
