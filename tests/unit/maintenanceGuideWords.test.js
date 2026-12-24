@@ -92,7 +92,7 @@ function guideOf(events, row = {}, outer = {}, when = {}) {
     const { start: opening, end: closedAt } = rules.openingOf(incident, events);
     const state = rules.stateOf(events, opening);
     return {
-        v: rules.RULES_VERSION, refused: null, opening, closed, pressing: false, stepsLeft: 40 - state.steps.length - state.unread, readingAt: null, every: EVERY, clearAfter: 10,
+        v: rules.RULES_VERSION, refused: null, opening, closed, pressing: false, stepsLeft: 40 - state.steps.length - state.unread, readingAt: null, waitMs: null, every: EVERY, clearAfter: 10,
         mysql: 'service', restartStep: RESTART_STEP, next: rules.nextStep(state, { closed, closedAt, busy, now, maxAgeMs: MAX_AGE }),
         summary: rules.summaryOf({ incident, events, busy, now, maxAgeMs: MAX_AGE }), ...outer
     };
@@ -100,7 +100,7 @@ function guideOf(events, row = {}, outer = {}, when = {}) {
 
 // everything that was drawn in this file is kept, for the test of the words that no sentence may hold
 const shown = [];
-const VIEW = { now: at(60), clock, sending: null, unsaved: null, notice: null, local: false };
+const VIEW = { shownFor: 0, clock, sending: null, unsaved: null, notice: null, local: false };
 const html = (g, view = {}) => { const out = guide.panel(g, { ...VIEW, ...view }); shown.push(out); return out; };
 // the words of a piece of the page, without its tags
 const words = (text) => String(text).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
@@ -527,21 +527,24 @@ test('no button is offered while a press is out, no step can be saved, the datab
     hasNot(say(g()), ...held.map(([, , why]) => why));
     // after a check that failed, only the presses that time the database wait
     const failed = (outer, view) => html(guideOf([opened(), started(null, { archive: archive(null) })], {}, outer), view);
-    assert.deepEqual(acts(failed({ readingAt: at(62) })), ['guide-checks']);
-    has(words(failed({ readingAt: at(62) })), 'The last check of the database failed. The next one can start at 07:02.');
-    assert.deepEqual(acts(failed({ readingAt: at(60) })), ['guide-recheck', 'guide-checks'], 'at that time the button is back');
-    hasNot(failed({ readingAt: at(60) }), 'The next one can start');
+    const wait = { readingAt: at(62), waitMs: 120000 };
+    assert.deepEqual(acts(failed(wait)), ['guide-checks']);
+    has(words(failed(wait)), 'The last check of the database failed. The next one can start at 07:02.');
+    // how long the wait still is comes from the server, and the page counts it down from when it got it
+    assert.deepEqual(acts(failed(wait, { shownFor: 119999 })), ['guide-checks']);
+    assert.deepEqual(acts(failed(wait, { shownFor: 120000 })), ['guide-recheck', 'guide-checks'], 'at that time the button is back');
+    hasNot(failed(wait, { shownFor: 120000 }), 'The next one can start');
     assert.deepEqual(acts(failed({ readingAt: undefined })), ['guide-recheck', 'guide-checks'], 'no time to wait for');
-    assert.deepEqual(acts(failed({ readingAt: at(62) }, { now: undefined })), ['guide-checks'], 'without the time now nothing shows that the wait is over');
-    assert.deepEqual(acts(html(guideOf([opened()], {}, { readingAt: at(62) }))), [], 'the first press of an open incident times the database too');
-    assert.deepEqual(acts(html(guideOf([opened(), closing()], CLOSED, { readingAt: at(62) }))), ['guide-checks'], 'a closed incident is never timed');
-    hasNot(say(guideOf([opened(), closing()], CLOSED, { readingAt: at(62) })), 'The next one can start');
+    assert.deepEqual(acts(failed(wait, { shownFor: undefined })), ['guide-checks'], 'without the time gone by nothing shows that the wait is over');
+    assert.deepEqual(acts(html(guideOf([opened()], {}, wait))), [], 'the first press of an open incident times the database too');
+    assert.deepEqual(acts(html(guideOf([opened(), closing()], CLOSED, wait))), ['guide-checks'], 'a closed incident is never timed');
+    hasNot(say(guideOf([opened(), closing()], CLOSED, wait)), 'The next one can start');
     // one press at a time: every button waits, and the pressed one says so
     const sent = html(g(), { sending: 'guide-recheck' });
     assert.equal(count(sent, ' aria-disabled="true">'), 6);
     has(sent, 'data-act="guide-recheck" aria-disabled="true">Checking</button>', 'data-act="guide-checks" aria-disabled="true">Try these again</button>');
-    // a press can take about 20 seconds at a slow database, so the wait is said, and an answer is saved and not checked
-    const WAIT = '<p class="mt-soft">This takes a few seconds, and up to half a minute while the database is slow. The result shows here by itself.</p>';
+    // a press can take 15 seconds at a slow database, so the wait is said, and an answer is saved and not checked
+    const WAIT = '<p class="mt-soft">This takes a few seconds, and up to 15 seconds while the database is slow. The result shows here by itself.</p>';
     assert.equal(count(sent, WAIT), 1);
     const other = html(g(), { sending: 'other' });
     assert.deepEqual([count(other, ' aria-disabled="true">'), count(other, 'A step for another incident is still being worked on. The buttons can be used when it has ended.')], [6, 1]);

@@ -236,6 +236,7 @@ test('part 7 has no button and no link, names nobody, takes nothing from the ser
 async function wholeFile(row, given, { now = at(60), without = false } = {}) {
     const page = filePage({ ...INCIDENT, severity: 'warn', occurrences: 1, test: false, fix: null, fixRun: null, advice: null, ...row, id: 7 });
     page.clock.now = now;
+    page.ctx.performance = performance;
     vm.runInContext(`${read('vips.js').match(/function escapeHtmlSafe\(value\) \{[\s\S]*?\n\}/)[0]} var window = globalThis;`, page.ctx);
     if (!without) vm.runInContext(read('maintenanceGuide.js'), page.ctx, { filename: 'maintenanceGuide.js' });
     page.story = { success: true, incident: page.ctx.incidentsList[0], started: iso(OPENED), events: FULL().slice(0, -1).map((e) => ({ ...e, incident_id: 7, detail: e.detail || {} })).filter((e) => e.type !== 'guide'), help: [], fix: null, fixKind: null, floor: null, ...given };

@@ -225,7 +225,7 @@ const maintenanceGuide = (() => {
             pressing: 'Another step for this incident is still being worked on or saved. The buttons come back when it has ended.',
             local: 'The database does not answer right now, so no step can be saved. The buttons come back when it answers.',
             // while a press is out. The server gives a press about 20 seconds at a slow database, and the page 30
-            sending: 'This takes a few seconds, and up to half a minute while the database is slow. The result shows here by itself.',
+            sending: 'This takes a few seconds, and up to 15 seconds while the database is slow. The result shows here by itself.',
             other: 'A step for another incident is still being worked on. The buttons can be used when it has ended.',
             none: 'This help has no further step for this incident right now.',
             toIt: 'Open the incident file and give it to IT.',
@@ -453,7 +453,7 @@ const maintenanceGuide = (() => {
         // check that failed only holds back the presses that time the database
         // a load in the middle of this page's own press of the incident also says pressing, and that is no other press
         const hold = guide.pressing === true && (!view.sending || view.sending === 'other') ? WORDS.note.pressing : full ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
-        const wait = !closed && num(guide.readingAt) && !(view.now >= guide.readingAt) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
+        const wait = !closed && num(guide.readingAt) && !(view.shownFor >= guide.waitMs) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
         // While a press is out the buttons stay in the tab order, so the reader keeps the place: they are only marked
         // as not available, and press() sends nothing
         const button = (act, label, main, reads, more) => (hold || (reads && wait) ? '' : '<button type="button" class="mt-btn' + (main ? ' is-main' : '') + '" data-act="' + act + '"' + (more || '') +
@@ -561,18 +561,20 @@ const maintenanceGuide = (() => {
     }
 
     // The presses. From here down the file asks the server and reads the clock, for the three routes of the guide only.
-    const LIMIT_MS = 30000; // for one press. The server may take about 20 seconds
+    // Every wait is counted on performance.now(): the clock of a PC can be set, and a press must not wait for hours then
+    const LIMIT_MS = 18000; // for one press. The server ends it after 15 seconds (PRESS_MS in guide.js)
     const QUIET_MS = 600; // after an answer was drawn: a double click must not answer the question that comes next
     const AGAIN_MS = 5000; // between two loads of the incident while a press or a save is still out
     // out: the press that is on its way, one at a time for the whole page. newest: the guide of the last answer to a press
-    const st = { out: null, unsaved: new Map(), notice: new Map(), newest: new Map(), quiet: 0, timer: 0 };
+    // shown: since when a guide is on this page
+    const st = { out: null, unsaved: new Map(), notice: new Map(), newest: new Map(), shown: new WeakMap(), quiet: 0, timer: 0 };
     // a refusal about something that is still running. It ends when the incident was loaded again and no press is out
     const running = (n) => Boolean(n) && (n.code === 'busy' || (n.code === 'wait' && !num(n.retryAt)));
 
     // a number that is no date gives no words, and the guide then says that the time is not recorded
     const clockText = (ms) => (Number.isNaN(new Date(ms).getTime()) ? '' : miClock(new Date(ms).toISOString()));
-    const viewOf = (key) => ({
-        now: Date.now(), clock: clockText,
+    const viewOf = (key, guide) => ({
+        shownFor: guide && st.shown.has(guide) ? performance.now() - st.shown.get(guide) : 0, clock: clockText,
         // an incident can open again within the hour, so an earlier opening has its time too
         day: (ms) => (clockText(ms) ? new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'long' }) + ' at ' + maintenanceVerdict.when(ms, ms) : ''),
         sending: st.out ? (st.out.key === key ? st.out.act : 'other') : null,
@@ -613,6 +615,7 @@ const maintenanceGuide = (() => {
     function newestGuide(key, data) {
         const kept = st.newest.get(key), g = data ? data.guide : null;
         if (g && kept && (g.opening < kept.opening || (g.opening === kept.opening && g.stepsLeft > kept.stepsLeft))) data.guide = kept;
+        if (g && !st.shown.has(data.guide)) st.shown.set(data.guide, performance.now());
         return data ? data.guide : null;
     }
 
@@ -631,7 +634,7 @@ const maintenanceGuide = (() => {
         if (u && isFull(guide) && guide.opening !== u.opening) st.unsaved.delete(key);
         if (running(n) && guide !== n.had && !(guide && guide.pressing === true)) st.notice.delete(key);
         if ((guide && guide.pressing === true) || running(st.notice.get(key))) again(key);
-        return panel(guide, viewOf(key));
+        return panel(guide, viewOf(key, guide));
     }
 
     // The answer of a press, for the incident it was asked for. got: { status, body }, or null when no answer came
@@ -651,7 +654,7 @@ const maintenanceGuide = (() => {
             st.notice.set(key, { code: 'no-answer' });
             loadIncidentDetail(key);
         }
-        st.quiet = Date.now() + QUIET_MS;
+        st.quiet = performance.now() + QUIET_MS;
         paint(true);
         speak(spoken(key));
     }
@@ -663,7 +666,7 @@ const maintenanceGuide = (() => {
         if (line) line.textContent = text;
     }
     function spoken(key) {
-        const { guide } = miData(key), view = viewOf(key);
+        const { guide } = miData(key), view = viewOf(key, guide);
         if (view.notice) return say('refusal', view.notice.code, view.notice, view);
         return !isFull(guide) ? '' : (view.unsaved && view.unsaved.saved !== 'yes' ? say('saved', view.unsaved.saved) + ' ' : '') + (guide.next.next === null ? '' : 'Next step: ') + nextText(guide, view);
     }
@@ -696,7 +699,7 @@ const maintenanceGuide = (() => {
         const act = el && el.dataset ? String(el.dataset.act) : '';
         if (act.indexOf('guide-') !== 0) return false;
         const key = String(id), data = miData(key), guide = data ? data.guide : null;
-        if (st.out || Date.now() < st.quiet || !panel(guide, viewOf(key)).includes(' data-act="' + act + '"')) return true;
+        if (st.out || performance.now() < st.quiet || !panel(guide, viewOf(key, guide)).includes(' data-act="' + act + '"')) return true;
         send(key, act, act.indexOf('guide-answer-') === 0 ? { opening: guide.opening, key: el.dataset.key, answer: el.dataset.answer } : { opening: guide.opening });
         return true;
     }

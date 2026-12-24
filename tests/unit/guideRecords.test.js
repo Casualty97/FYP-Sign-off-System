@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { format } = require('mysql2');
 const { createRecords, refusalOf, MOST, RECOVERY_MS } = require('../../backend/features/maintenance/guideRecords');
+const { createConnections } = require('../../backend/features/maintenance/guideConnections');
 const { archiveThen, exportsOutcome, readingOf, waitsSince } = require('../../backend/features/maintenance/guideRules');
 const serverDiagnosis = require('../../backend/features/maintenance/serverDiagnosis');
 const incidentEvidence = require('../../backend/features/maintenance/incidentEvidence');
@@ -74,7 +75,7 @@ const turn = () => new Promise((resolve) => setImmediate(resolve));
 function kiosk(more = {}) {
     const k = {
         now: NOW, rounds: [...NORMAL, ...SLOW], table: [], archives: [], audit: [], samples: minutes(-60, 21), admin: series(ADMIN), wall: series(4300),
-        every: 60, busy: () => false, live: null, how: {}, asked: [], read: {}, work: [], waitMs: 20000, pid: ADMIN, upMs: 400 * MIN, ...more
+        every: 60, busy: () => false, live: null, how: {}, asked: [], read: {}, work: [], thrown: 0, limits: { tableWaitMs: 20000, fileWaitMs: 20000 }, pid: ADMIN, upMs: 400 * MIN, ...more
     };
     const reader = (name, value) => {
         k.asked.push(name);
@@ -101,17 +102,23 @@ function kiosk(more = {}) {
     fill('hardware_samples', k.samples);
     // the driver gives a DATETIME as a Date and a DECIMAL as text
     const driven = (row) => Object.fromEntries(Object.entries(row).map(([c, v]) => [c, v !== null && /_at$/.test(c) ? new Date(`${v.replace(' ', 'T')}Z`) : v]));
-    const pool = {
-        query(sql, params, cb) {
+    // one connection that is always open and free. As the driver does, it gives a question up after its timeout
+    const connection = {
+        on() {}, release() {}, destroy() { k.thrown += 1; }, stream: { destroy() {} },
+        query({ sql, values, timeout }, cb) {
             const table = /FROM (\w+)/.exec(sql)[1];
             const rowsOf = () => {
-                const rows = db.prepare(format(sql, params, false, 'Z')).all();
+                const rows = db.prepare(format(sql, values, false, 'Z')).all();
                 k.read[table] = [...(k.read[table] || []), ...rows];
                 return rows.map(driven);
             };
-            reader(table, () => k.answer || rowsOf()).then((rows) => cb(null, rows), cb);
+            const timer = setTimeout(cb, timeout, new Error('Query inactivity timeout'));
+            const end = (...out) => { clearTimeout(timer); cb(...out); };
+            reader(table, () => k.answer || rowsOf()).then((rows) => end(null, rows), end);
         }
     };
+    const pool = { on() {}, getConnection: (done) => done(null, connection) };
+    const steady = () => (k.steady ? k.steady() : k.now);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-records-'));
     folders.push(dir);
     for (const [server, lines] of [['admin', k.admin], ['kiosk', k.wall]]) {
@@ -120,7 +127,7 @@ function kiosk(more = {}) {
         }
     }
     const { recordsFor } = createRecords({
-        ...(k.waitMs && { waitMs: k.waitMs }), now: () => k.now, pid: k.pid, upMs: () => k.upMs, pool: () => pool,
+        ...k.limits, now: () => k.now, steady, pid: k.pid, upMs: () => k.upMs, query: createConnections({ pool: () => pool, steady }).query,
         recorder: () => ({ runs: () => k.rounds, maxAgeMs: (key) => (key === 'database' ? 11 * MIN : 0) }),
         archive: () => ({ ACTIVE_STATUSES: ['running', 'deleting', 'cleaning'], isBusy: () => k.busy(), progressFor: (id) => (id === k.live ? { runId: id } : null) }),
         hardware: () => ({ readAlerts: () => ({ cpu: { warn: 85, critical: 95 }, memory: { warn: 80, critical: 95 } }), read: () => ({ intervalSeconds: k.every, retentionDays: 30 }) }),
@@ -128,7 +135,7 @@ function kiosk(more = {}) {
         diagnose: (one, now, none, events) => reader('servers', () => serverDiagnosis.forIncident(one, now, dir, events)),
         saved: (one) => reader('copies', () => (k.copies === undefined ? incidentEvidence.forIncident(one, path.join(dir, 'copies')) : k.copies))
     });
-    k.ask = (keys, one = incident(), events = EVENTS) => recordsFor(one, events, keys);
+    k.ask = (keys, one = incident(), events = EVENTS, endsAt = undefined) => recordsFor(one, events, keys, endsAt);
     // the outcome of one check, as [outcome, reason] unless the test reads more of it
     k.one = async (key, one, events) => (await k.ask([key], one, events)).checks[0];
     k.say = async (key, one, events) => { const { outcome, reason } = await k.one(key, one, events); return [outcome, reason]; };
@@ -139,7 +146,7 @@ const quiet = (t) => t.mock.method(console, 'debug', () => {});
 async function limited(t, k, answer) {
     await Promise.allSettled(k.work);
     for (let i = 0; i < 5; i++) await turn();
-    t.mock.timers.tick(1500);
+    t.mock.timers.tick(3000);
     return answer;
 }
 
@@ -536,11 +543,11 @@ test('a reader that fails, hangs or answers late makes its own check unreadable 
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const OWN = { visitor_archives: 'archive', audit_logs: 'exports', servers: 'servers', copies: 'servers', hardware_samples: 'pc', lines: null };
     const all = async (how, name) => {
-        const k = kiosk({ waitMs: null, how: Object.fromEntries((name ? [name] : Object.keys(OWN)).map((key) => [key, how])) });
+        const k = kiosk({ limits: {}, how: Object.fromEntries((name ? [name] : Object.keys(OWN)).map((key) => [key, how])) });
         const got = await limited(t, k, k.ask());
         return Object.fromEntries(got.checks.map((c) => [c.key, c.outcome === 'clear' ? 'clear' : c.reason]).concat([['lines', got.serverOnly.lines === null]]));
     };
-    for (const how of ['fail', 'hang', 1501]) {
+    for (const how of ['fail', 'hang', 3001]) {
         for (const [name, key] of Object.entries(OWN)) {
             const want = { archive: 'clear', exports: 'clear', servers: 'clear', pc: 'clear', lines: name === 'lines' };
             assert.deepEqual(await all(how, name), key ? { ...want, [key]: 'unreadable' } : want, `${name}: ${how}`);
@@ -555,20 +562,31 @@ test('a reader that fails, hangs or answers late makes its own check unreadable 
     assert.ok(log.mock.calls[0].arguments[0].startsWith('[maintenance] guide: archive could not be read: rows'), 'an error without a code');
 });
 
-test('each read is waited for at most 1.5 s', async (t) => {
+test('each read is waited for at most 3 s, and every read is over at the end of its press', async (t) => {
     quiet(t);
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const names = ['health_check_results', 'visitor_archives', 'audit_logs', 'hardware_samples', 'servers', 'copies', 'lines'];
-    let got = null;
-    kiosk({ waitMs: null, rounds: SLOW, how: Object.fromEntries(names.map((name) => [name, 'hang'])) }).ask().then((answer) => { got = answer; });
-    // first the rounds alone, then everything else at the same time
-    for (const [ms, done] of [[1499, false], [1, false], [1499, false], [1, true]]) {
-        await turn();
-        t.mock.timers.tick(ms);
-        await turn();
-        assert.equal(got !== null, done);
+    // endsAt: by when the press wants it. first: what it asks when little time is left
+    for (const [endsAt, steps, asked] of [
+        // first the rounds alone, then everything else at the same time
+        [undefined, [[2999, false], [1, false], [2999, false], [1, true]], 5],
+        [NOW + 5000, [[2999, false], [1, false], [1999, false], [1, true]], 5],
+        // with less than a second left no question is sent, and what comes from files is given up at the end
+        [NOW + 3999, [[2999, false], [1, false], [998, false], [1, true]], 2], [NOW + 999, [[998, false], [1, true]], 0], [NOW - 1, [[0, true]], 0]
+    ]) {
+        let got = null;
+        const k = kiosk({ limits: {}, rounds: SLOW, how: Object.fromEntries(names.map((name) => [name, 'hang'])) });
+        k.ask(undefined, undefined, undefined, endsAt).then((answer) => { got = answer; });
+        for (const [ms, done] of steps) {
+            await turn();
+            k.now += ms;
+            t.mock.timers.tick(ms);
+            for (let i = 0; i < 3; i++) await turn();
+            assert.equal(got !== null, done, `${endsAt} ${k.now}`);
+        }
+        assert.ok(got.checks.every((c) => c.outcome === 'unknown' && c.reason === 'unreadable'));
+        assert.deepEqual([k.asked.filter((name) => name.includes('_')).length, k.thrown], [asked, asked]);
     }
-    assert.ok(got.checks.every((c) => c.outcome === 'unknown' && c.reason === 'unreadable'));
 });
 
 test('two calls for one opening share each read, and never say more than that read covers', async () => {
@@ -594,16 +612,31 @@ test('two calls for one opening share each read, and never say more than that re
     assert.equal(k.asked.filter((name) => name === 'audit_logs').length, 1);
 });
 
-test('a question that hangs is not asked again while it is out, and its late rows are given to nobody', async (t) => {
+test('a question that hangs loses its connection, its late rows are given to nobody, and the next press asks again', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const k = kiosk({ waitMs: null, how: { audit_logs: 4000 } });
-    assert.deepEqual(await limited(t, k, k.say('exports')), ['unknown', 'unreadable']);
-    assert.deepEqual(await k.say('exports'), ['unknown', 'unreadable']);
-    assert.equal(k.asked.filter((name) => name === 'audit_logs').length, 1);
-    t.mock.timers.tick(2500);
+    const k = kiosk({ limits: {}, how: { audit_logs: [4000, 'hang'] }, audit: [{ created_at: at(12), action: 'DATA_EXPORT_FEEDBACK_FULL' }] });
+    const asked = () => k.asked.filter((name) => name === 'audit_logs').length;
+    assert.deepEqual([await limited(t, k, k.say('exports')), asked(), k.thrown], [['unknown', 'unreadable'], 1, 1]);
+    // the late rows of the first question come in while the second one is out
+    const second = k.say('exports');
+    t.mock.timers.tick(1500);
     await turn();
+    assert.deepEqual([await limited(t, k, second), asked(), k.thrown], [['unknown', 'unreadable'], 2, 2]);
+    assert.deepEqual([await k.say('exports'), asked(), k.thrown], [['lead', null], 3, 2]);
+});
+
+test('files that hang are read once at a time, and a press in that time gets no server readings', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const k = kiosk({ limits: {}, how: { servers: 4000 } });
+    assert.deepEqual(await limited(t, k, k.say('servers')), ['unknown', 'unreadable']);
+    assert.deepEqual(await k.say('servers'), ['unknown', 'unreadable']);
+    assert.equal(k.asked.filter((name) => name === 'servers').length, 1);
+    // the late read ends, which gives its place back
+    t.mock.timers.tick(2500);
     k.how = {};
-    assert.deepEqual(await k.say('exports'), ['clear', null]);
+    let said = null;
+    for (let i = 0; i < 200 && (said === null || said[1] === 'unreadable'); i++) { await turn(); said = await k.say('servers'); }
+    assert.deepEqual(said, ['clear', null]);
 });
 
 test('a list that was cut never says that nothing was found, and its count is only the least there were', async () => {
@@ -714,9 +747,10 @@ test('no name, address or file of a record comes along', async () => {
 });
 
 test('without stand ins it asks the files of the app, and has a small pool where nothing ever waits for a connection', async (t) => {
-    const pools = [];
+    const pools = [], questions = [];
+    const connection = { on() {}, release() {}, destroy() {}, stream: { destroy() {} }, query: (question, cb) => { questions.push(question); setImmediate(cb, null, []); } };
     const parts = {
-        'core/db': { sidePool: (...made) => { pools.push(made); return { query: (sql, params, cb) => setImmediate(cb, null, []) }; } },
+        'core/db': { sidePool: (...made) => { pools.push(made); return { on() {}, getConnection: (done) => setImmediate(done, null, connection) }; } },
         'features/aiops/healthRecorder': { runs: () => [], maxAgeMs: () => 11 * MIN },
         'features/archive/visitorRunner': { ACTIVE_STATUSES: ['running'], isBusy: () => false, progressFor: () => null },
         'features/hardware/settings': { readAlerts: () => ({ cpu: { warn: 85 }, memory: { warn: 85 } }), read: () => ({ intervalSeconds: 60, retentionDays: 30 }) }
@@ -731,7 +765,10 @@ test('without stand ins it asks the files of the app, and has a small pool where
     }
     const { recordsFor } = createRecords({ now: () => NOW, readings: async () => ({ admin: [], kiosk: [] }), diagnose: async () => null, saved: async () => null });
     assert.deepEqual((await recordsFor(incident(), EVENTS)).checks.map((c) => c.reason), ['not-recorded', 'not-recorded', 'unreadable', 'not-recorded']);
-    assert.equal(pools.length, 5, 'two for the rounds, then one for each table');
+    assert.equal(questions.length, 5, 'two for the rounds, then one for each table');
+    // MySQL ends each of them by itself too, so a question that was given up does not go on in there
+    for (const { sql, timeout } of questions) assert.deepEqual([sql.slice(0, 39), timeout], ['SELECT /*+ MAX_EXECUTION_TIME(3000) */ ', 3000]);
+    assert.equal(pools.length, 1);
     for (const made of pools) assert.deepEqual(made, ['guide-records', 5, { connectTimeout: 5000, keepAliveInitialDelay: 10000, waitForConnections: false }]);
 });
 // <Jun Kai end>
