@@ -544,21 +544,8 @@ async function analyzeFeedbackData() {
 
         const { positive = 0, neutral = 0, negative = 0, total = 0 } = data.sentiment || {};
         const insights = data.insights || {};
-        const weeklySummary = insights.weeklySummary || {};
+        const summary = insights.summary || {}; // <Jun Kai/> the sentences come from the server (analysis/summary.js)
         const analyzedItems = Array.isArray(data.analyzedItems) ? data.analyzedItems : [];
-
-        const totalResponses = total;
-        const dominantSentiment = (positive > negative) ? 'positive' : (negative > positive) ? 'negative' : 'neutral';
-
-        // Get the actual top concern/compliment from the arrays
-        const topConcern = (insights.topConcerns && insights.topConcerns.length > 0) 
-            ? insights.topConcerns[0].label : 'No repeated concern detected';
-        const topCompliment = (insights.topCompliments && insights.topCompliments.length > 0) 
-            ? insights.topCompliments[0].label : 'No repeated compliment detected';
-
-        const customSummaryText = totalResponses === 0
-            ? 'No visitor comments were available for analysis.' : `Overall, ${totalResponses} visitor text response(s) were analyzed. The overall tone is ${dominantSentiment}. The most repeated concern is ${topConcern.toLowerCase()}, while the strongest positive signal is ${topCompliment.toLowerCase()}.`;
-
 
         // Extract timeline data (expects data.timeline = array of { date, positive, neutral, negative })
         let timeline = Array.isArray(data.timeline) ? data.timeline : [];
@@ -578,7 +565,7 @@ async function analyzeFeedbackData() {
                 </div>
 
                 <div class="fr-summary">
-                    <h4>AI insight summary</h4>
+                    <h4>Summary</h4>
                     <div class="fr-sentiments">
                         <button type="button" class="is-positive" onclick="openFeedbackInsightsModal('positive')">Positive ${positive}</button>
                         <button type="button" class="is-neutral" onclick="openFeedbackInsightsModal('neutral')">Neutral ${neutral}</button>
@@ -597,7 +584,7 @@ async function analyzeFeedbackData() {
                         Analysis Engine: ${escapeHtml((data.mode || 'rule-based').toUpperCase())}
                     </div> -->
 
-                    <p class="fr-summary-text">${escapeHtml(customSummaryText)}</p>
+                    <p class="fr-summary-text">${escapeHtml(summary.text || '')}</p>
                     <div class="fr-shares">
                         <div><strong class="is-positive">Positive</strong> ${positive} (${total > 0 ? ((positive / total) * 100).toFixed(1) : 0}%)</div>
                         <div><strong class="is-neutral">Neutral</strong> ${neutral} (${total > 0 ? ((neutral / total) * 100).toFixed(1) : 0}%)</div>
@@ -605,15 +592,15 @@ async function analyzeFeedbackData() {
                     </div>
                     <div class="fr-facts">
                         <span><strong>Text responses analysed:</strong> ${total}</span>
-                        <span><strong>Window:</strong> All time</span>
-                        <span><strong>Pledge mentions:</strong> ${Number(weeklySummary.pledgeMentions || 0)}</span>
+                        <span><strong>Period:</strong> ${escapeHtml(summary.period || '')}</span>
+                        <span><strong>Pledge mentions:</strong> ${Number(summary.pledgeMentions || 0)}</span>
                     </div>
                 </div>
             </div>
 
             <div class="fr-panels">
-                ${renderInsightPanel('Top concerns', insights.topConcerns || [], 'is-negative', 'No repeated concern detected.')}
-                ${renderInsightPanel('Top compliments', insights.topCompliments || [], 'is-positive', 'No repeated compliment detected.')}
+                ${renderInsightPanel('Top concerns', insights.topConcerns || [], 'is-negative', 'No common concern was found.')}
+                ${renderInsightPanel('Top compliments', insights.topCompliments || [], 'is-positive', 'No common compliment was found.')}
                 ${renderActionPanel('Suggested admin actions', insights.suggestedActions || [])}
             </div>
 
