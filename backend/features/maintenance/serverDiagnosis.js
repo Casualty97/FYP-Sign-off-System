@@ -410,9 +410,9 @@ function dbCheckLine(l, checks, shift, heldMs) {
     const fits = (t) => t > from - shift && t - ROUND_MS <= at + shift;
     if (checks.word === 'failed') {
         if (heldMs < CHECK_LIMIT_MS - READ_SHORT_MS || !(from - shift < checks.opened)) return null;
-        const [which, that] = fits(checks.since) ? [`The failed database check saved at ${clock(checks.since)} ran at about that time.`, 'if it was blocked then, the check']
-            : [`This incident opened at ${clock(checks.opened)}, after more than one failed database check.`, 'one that ran during this block'];
-        return `${which} The admin server runs that check itself and gives up on it after ${CHECK_LIMIT_MS / 1000} seconds, so ${that} may have failed even though the database was fine.`;
+        if (!fits(checks.since)) return `Only the first failed check of this incident (${clock(checks.since)}) has a saved time, so it is not known whether a later one ran during this block.`;
+        return `The failed database check saved at ${clock(checks.since)} ran at about that time. The admin server runs that check itself and gives up on it after ${CHECK_LIMIT_MS / 1000} seconds, ` +
+            'so if it was blocked then, the check may have failed even though the database was fine.';
     }
     const saved = checks.slow.find(fits);
     return saved === undefined ? null : `The slow database check saved at ${clock(saved)} ran at about that time. The admin server runs and times that check itself, ` +
@@ -618,10 +618,10 @@ function seenShare(readings, memory, win, drift = null) {
 
 // How one server's memory went over the window. rose: from the first reading to the last. flat: no reading after the first
 // third was above the ones in it, and the last third as a whole was not higher either, so a climb with ups and downs in it
-// is not called flat. The figures are whole MB, so 1 MB is no rise. null with less than two readings
+// is not called flat. The figures are whole MB, so 1 MB is no rise. null without a reading
 function memoryTrend(readings, server, win) {
     const own = valuesOf({ [server]: readings[server] }, 'rssMb').filter(([, l]) => inside(l, win, true));
-    if (own.length < 2) return null;
+    if (!own.length) return null;
     const list = own.map(([, , v]) => v), third = Math.ceil(list.length / 3);
     const middle = (part) => part.slice().sort((a, b) => a - b)[part.length >> 1];
     const [first, last, start] = [own[0], own[own.length - 1], list.slice(0, third)];

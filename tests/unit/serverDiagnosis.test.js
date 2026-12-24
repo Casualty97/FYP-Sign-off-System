@@ -93,17 +93,26 @@ test('a block of the admin server explains a database incident only when a slow 
     // before it can still fit, one that ended 30 s before it was saved cannot, and one that came after it cannot
     assert.equal(words(slow(), -330), before('slow'));
     assert.equal(words(slow({ since: at(-290), points: [] }), -300), fits('11:55 am'));
+    // the evidence of an older incident can lack the list of points: the time of the first slow check is still known
+    for (const points of [undefined, 'x']) assert.deepEqual([words(slow({ points }), -300), words(slow({ points }), 0)], [fits('11:55 am'), ''], String(points));
+    // a reading that gives no span is taken as 35 s long, and a check saved up to 20 s after it can still be of that time
+    const noSpan = (since) => { const result = diagnose(slow({ since: at(since), points: [] }), { admin: series({ change: (s) => (s === -300 ? { loopMaxMs: 1800, cpu: 0, spanMs: null } : {}) }), kiosk: series({ pid: 20 }) }, NOW); return causeOf(result, 'blocked').for[1]; };
+    assert.deepEqual([noSpan(-334), noSpan(-335), noSpan(-280)], [fits('11:54 am'), undefined, fits('11:55 am')]);
+    assert.match(noSpan(-279), /^That was before the first slow database check/);
     // a check gives up after 5 s, so a block that long can make it fail while the database is fine. Only the first failed
-    // check has a saved time; of the ones up to the opening it is only known that they ran
+    // check has a saved time, so nothing is said to fit a later one
     const held = (incident, blocks, ms = 6000, more = {}) => causeOf(diagnose(incident, { admin: series({ change: (s) => (blocks.includes(s) ? { loopMaxMs: ms, cpu: 100, ...more } : {}) }), kiosk: series({ pid: 20 }) }, NOW), 'blocked');
     const GIVES_UP = 'The admin server runs that check itself and gives up on it after 5 seconds, so ';
     const first = `The failed database check saved at 11:55 am ran at about that time. ${GIVES_UP}if it was blocked then, the check may have failed even though the database was fine.`;
-    const others = `This incident opened at 12:00 pm, after more than one failed database check. ${GIVES_UP}one that ran during this block may have failed even though the database was fine.`;
+    const others = 'Only the first failed check of this incident (11:55 am) has a saved time, so it is not known whether a later one ran during this block.';
     const NOT_ANSWER = (time) => `The admin server could not answer anything for 6.0 s (in the 30 s up to ${time}).`;
     assert.deepEqual(held(down, [-300, 0]).for, [NOT_ANSWER('11:55 am'), first, NOT_ANSWER('12:00 pm'), others]);
     assert.deepEqual([held(down, [-150]).for[1], held(down, [-300], 4950).for[1], held(down, [-300], 4949).for[1], held(down, [30]).for[1], held(down, [60]).for[1]], [others, first, undefined, undefined, undefined]);
     assert.deepEqual([held(down, [-540]).for[1], held(down, [-330]).for[1]], [before('failed'), before('failed')]);
     assert.equal(held(slow(), [-300]).for[1], fits('11:55 am'));
+    // a clock that moved 40 s at the opening makes the times that far less certain
+    const shifted = (ms) => causeOf(diagnose(down, { admin: series({ from: -660, to: 180, change: (s) => ({ ...(s >= 0 ? { at: at(s + 40) } : {}), ...(s === -330 ? { loopMaxMs: ms, cpu: 100 } : {}) }) }), kiosk: series({ pid: 20, from: -660, to: 180 }) }, NOW), 'blocked').for[1];
+    assert.deepEqual([shifted(6000), shifted(1800)], [first, undefined]);
     // the same when only the late reading shows it: a block that starts just before a reading is missed by the delay figure
     const lateAt = (by) => (s) => (s < -300 ? {} : { at: at(s + by), mono: O + (s + by) * 1000 - Date.parse(STARTED), spanMs: s === -300 ? 30000 + by * 1000 : 30000 });
     const heldUp = (incident, by) => causeOf(diagnose(incident, { admin: series({ change: lateAt(by), to: 90 }), kiosk: series({ pid: 20 }) }, NOW), 'blocked').unknown.filter((line) => /check saved/.test(line));
@@ -178,6 +187,9 @@ test('a server that holds a large part of the memory all the time is said to be 
     }
     // the figures are whole MB, so one MB is no rise and two are
     assert.deepEqual([flat(up((i) => (i > 20 ? 1 : 0)))[0], flat(up((i) => (i > 20 ? 2 : 0)))[0]], ['flat', 'rose']);
+    // one reading has nothing to be compared with
+    const single = causeOf(diagnose(memorySpike, { admin: series({ from: 0, to: 0, change: () => ({ rssMb: 4300 }) }), kiosk: series({ pid: 20 }) }, NOW), 'memoryShare');
+    assert.deepEqual([single.verdict, single.trend, single.for.length], ['seen', undefined, 1]);
     // with a reading missing, or no reading of the other server, a rise may have gone unseen
     for (const readings of [{ admin: series({ skip: [[-300, -300]], change: () => ({ rssMb: 4300 }) }), kiosk: series({ pid: 20 }) }, { admin: series({ change: () => ({ rssMb: 4300 }) }), kiosk: [] }, { admin: series({ change: () => ({ rssMb: 4300 }) }), kiosk: series({ pid: 20, skip: [[-300, -240]] }) }]) {
         const c = causeOf(diagnose(memorySpike, readings, NOW), 'memoryShare');
