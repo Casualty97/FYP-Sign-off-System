@@ -345,7 +345,7 @@ test('the database outage: down from the saved address list while the database i
         await s.mail.sweep();
         assert.equal(s.world.sent.length, wait === 9 ? 1 : 2);
     }
-    assert.match(s.world.sent[1].subject, /^Fixed: Database answering again \(it was down from /);
+    assert.match(s.world.sent[1].subject, /^Database answering again \(it was down from /);
     assert.match(s.world.sent[1].text, /, 7 minutes\./);
 });
 

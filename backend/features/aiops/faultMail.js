@@ -77,7 +77,8 @@ function spanText(from, to) {
 
 // the last emails about the database that wait in the state file: one, or two when an outage ended while one was going out
 function cleanBacks(saved) {
-    return (Array.isArray(saved) ? saved : []).filter((back) => back && ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])));
+    const pauses = (list) => list === undefined || (Array.isArray(list) && list.every((pause) => Array.isArray(pause) && pause.length === 2 && pause.every(Number.isFinite)));
+    return (Array.isArray(saved) ? saved : []).filter((back) => back && ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])) && pauses(back.pauses));
 }
 
 // the times in the state file, without the ones that are damaged
@@ -411,6 +412,7 @@ function createFaultMail(overrides = {}) {
         await sendBack().catch((error) => console.warn(`[fault emails] ${error.message}`));
         const store = d.store;
         const openRows = await store.listOpen();
+        if (state.outage && !state.outage.answered) { state.outage.answered = true; save(); } // the next outage is another one
         const open = openRows.filter(isFault);
         let list = null;
         const who = async () => { if (!list) list = await addresses(); return list; };
@@ -563,23 +565,30 @@ function createFaultMail(overrides = {}) {
     // The database does not answer for long enough to count (outage.js). engine.js calls this at every failed check, so an
     // outage that starts within an hour of the last "Fault" email is mailed when the hour is over, if it still lasts then.
     // After an email that said the database answers again it is mailed at once. The addresses come from the saved list.
+    // When the checks pause during an outage (the PC slept, the admin server was off), outage.js counts the time after the
+    // pause as a new one. While the database has not answered since (answered), it is still the same outage.
     async function outageDown(outage) {
         if (!on() || !outage || !outage.since || busy) return;
         load();
         const nowMs = d.now().getTime();
+        if (!state.outage || state.outage.answered || state.outage.back) {
+            state.outage = { since: outage.since, down: false, back: false, again: false };
+            save();
+        }
+        const { since } = state.outage;
         // told already, unless a check failed after a newer email (about an earlier outage) said that the database answers
-        const told = !!state.outage && state.outage.since === outage.since && state.outage.down && !(outage.lastFailedAt > state.ended[DATABASE]);
+        const told = state.outage.down && !(outage.lastFailedAt > state.ended[DATABASE]);
         if (told || !foundMayGo(DATABASE, nowMs)) return;
-        const again = cameBackSoon(DATABASE, outage.since);
+        const again = cameBackSoon(DATABASE, since);
         const lines = [
             'The database is not answering.',
-            `The admin server has not reached the MySQL database since ${sgtTime(outage.since)} (Singapore time). While it is down, sign offs, the admin page and the checks cannot save anything.`,
+            `The admin server has not reached the MySQL database since ${sgtTime(since)} (Singapore time). While it is down, sign offs, the admin page and the checks cannot save anything.`,
             again ? `The email of ${sgtTime(state.ended[DATABASE])} said that the database was answering again. It has stopped again.` : '',
             `Check that MySQL is running on the kiosk PC. You will get another email once it has answered again for about ${again ? 'an hour' : '10 minutes'}.`
         ].filter(Boolean);
         const list = (readJson(d.recipientsFile(), null) || {}).emails || [];
         const ok = !!await deliverDatabase(outage, 'database-down', 'Fault: Database not answering', lines, Array.isArray(list) ? list : []);
-        state.outage = { since: outage.since, down: ok, back: false, again };
+        Object.assign(state.outage, { down: ok, again });
         if (ok) countFound(DATABASE);
         save();
     }
@@ -593,14 +602,19 @@ function createFaultMail(overrides = {}) {
     function outageBack(record) {
         if (!record || !record.since) return;
         load();
+        if (state.outage) state.outage.answered = true;
         const known = state.outage && state.outage.since === record.since ? state.outage : null;
         if ((known && known.back) || state.backs.some((back) => back.since === record.since)) return;
         const mailed = !!known && known.down;
         const waiting = state.backs[state.backs.length - 1];
         const joins = !!waiting && waiting !== busy;
         const quietMs = Math.max(known && known.again ? CAME_BACK_QUIET_MS : FIXED_AFTER_MS, joins ? quietOf(waiting) : 0);
-        const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: d.now().getTime() + quietMs, quietMs };
-        if (joins) Object.assign(waiting, newest, { times: waiting.times + 1 });
+        const heardAt = d.now().getTime();
+        const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: heardAt + quietMs, quietMs, heardAt, pauses: [] };
+        // The parts of an outage with a pause of the checks come together, at the first answer after the last of them. So a
+        // part that began before the one before it was handed in (heardAt) goes on with that outage: no answer was between
+        if (joins && !waiting.endKnown && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...(waiting.pauses || []), [waiting.until, record.since]] });
+        else if (joins) Object.assign(waiting, newest, { times: waiting.times + 1 });
         else if (mailed || on()) state.backs.push({ ...newest, first: record.since, times: 1 });
         save();
     }
@@ -609,7 +623,7 @@ function createFaultMail(overrides = {}) {
     async function sendBack() {
         const nowMs = d.now().getTime();
         // the PC clock was set back: the quiet time starts again
-        for (const back of state.backs) back.dueAt = Math.min(back.dueAt, nowMs + quietOf(back));
+        for (const back of state.backs) Object.assign(back, { dueAt: Math.min(back.dueAt, nowMs + quietOf(back)), heardAt: Math.min(back.heardAt, nowMs) });
         const due = () => (busy || !lastMayGo(DATABASE, nowMs) ? null : state.backs.find((back) => back.dueAt <= nowMs));
         if (!due()) return;
         // the address list is read from the database, so this query shows whether it really answers now
@@ -619,7 +633,7 @@ function createFaultMail(overrides = {}) {
         const down = back.times > 1 ? `it was down ${back.times} times since ${sgtTime(back.first)}` : `it was down from ${sgtTime(back.since)}`;
         const dueMs = Math.max(back.dueAt, freeSince(DATABASE, nowMs));
         const dropped = nowMs - dueMs > DROP_AFTER_MS;
-        if (!dropped && !await deliverDatabase(back, 'database-back', `Fixed: Database answering again (${down})${lateWord(dueMs, nowMs)}`, backLines(back), list)) return;
+        if (!dropped && !await deliverDatabase(back, 'database-back', `Database answering again (${down})${lateWord(dueMs, nowMs)}`, backLines(back), list)) return;
         if (!dropped) count(DATABASE, d.now().getTime(), true);
         state.backs = state.backs.filter((other) => other !== back);
         if (state.outage && state.outage.since === back.since) state.outage.back = true;
@@ -628,11 +642,19 @@ function createFaultMail(overrides = {}) {
 
     function backLines(back) {
         const from = sgtTime(back.since);
-        // not known when the PC slept or the server was off (until is then the last check that failed)
-        const when = !(back.until >= back.since)
+        const { pauses = [] } = back;
+        const [[pausedAt, wentOnAt] = []] = pauses;
+        const paused = pauses.length > 1
+            ? `The checks paused ${pauses.length} times after that (for example the PC slept or the admin server was off), and each time they went on it still did not answer.`
+            : `Between ${sgtTime(pausedAt)} and ${sgtTime(wentOnAt)} the checks paused (for example the PC slept or the admin server was off), and after that it still did not answer.`;
+        // not known when the PC slept or the server was off: until is then the last failed check on record. The failed checks
+        // of the first 5 minutes after a pause are not on record when the database answers or the checks pause again in them
+        const when = !(back.until >= back.since) || pauses.some(([a, b]) => !(b >= a))
             ? `The first check that failed was at ${from} (Singapore time). The PC's clock went back after that, so how long it was not answering is not known.`
+            : pauses.length
+                ? `The first check that failed was at ${from} (Singapore time). ${paused} ${back.endKnown ? `It answered again at ${sgtTime(back.until)}.` : `The last failed check on record was at ${sgtTime(back.until)}. When it came back after that is not known.`}`
             : !back.endKnown
-                ? `The first check that failed was at ${from} and the last one at ${sgtTime(back.until)} (Singapore time). When it came back after that is not known.`
+                ? `The first check that failed was at ${from} and the last one on record at ${sgtTime(back.until)} (Singapore time). When it came back after that is not known.`
                 : `It was not answering from ${from} to ${sgtTime(back.until)} (Singapore time), ${spanText(back.since, back.until)}.`;
         return [
             'The database is answering again.',
