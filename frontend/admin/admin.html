@@ -2993,6 +2993,7 @@
                         <div>
                             <div class="health-status-line" id="email-health-line">Checking the mail account</div>
                             <div class="health-status-sub" id="email-health-sub">The status of the account the kiosk sends from.</div>
+                            <div class="health-status-sub" id="email-health-held" hidden></div>
                         </div>
                         <div class="health-status-counts" id="email-health-counts"></div>
                         <div class="email-health-side">
@@ -3005,7 +3006,7 @@
                             <div class="ui-card">
                                 <div class="ui-card-header">
                                     <div>
-                                        <h3>Mail account<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: About the mail account" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="About the mail account"><ul><li>A saved password is never sent back to this page. It shows as ********, and leaving it like that keeps the stored one.</li><li>The sender address is what visitors see as From. Left empty, the mail login is used. Gmail shows its own address unless the sender address is a verified alias.</li><li>Save reloads the mail service at once, with no restart. Settings that the mail server rejects are not saved, and the ones that worked stay.</li></ul></template></span></h3>
+                                        <h3>Mail account<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: About the mail account" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="About the mail account"><ul><li>A saved password is never sent back to this page. It shows as ********, and leaving it like that keeps the stored one.</li><li>The sender address is what visitors see as From. Left empty, the mail login is used. Gmail shows its own address unless the sender address is a verified alias.</li><li>Save first signs in to the mail server, which can take 15 seconds. Settings it does not accept are not saved, and the ones that worked stay. The admin server uses new settings at once, the kiosk server after its next restart.</li></ul></template></span></h3>
                                         <p>The account the kiosk sends its emails from.</p>
                                     </div>
                                 </div>

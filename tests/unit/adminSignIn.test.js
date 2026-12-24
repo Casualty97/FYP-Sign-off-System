@@ -45,7 +45,8 @@ const exportRoutes = require('../../backend/features/archive/exportRoutes');
 const isGuard = (router, handle) => GUARDS.includes(handle) || (router === exportRoutes && handle.name === 'requireDataExportUnlocked');
 // put in front of the routes of a file, and they answer nothing themselves
 const { middleware: policyChanges } = require('../../backend/features/serverControl/policyChanges');
-const goesOn = (handle) => handle === policyChanges || String(handle) === "(req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }";
+const { watch: signOffs } = require('../../backend/features/feedback/recentSignOff');
+const goesOn = (handle) => [policyChanges, signOffs].includes(handle) || String(handle) === "(req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }";
 
 // ---------------------------------------------------------------- reading the routes
 // /api/admin/... and the admin part of another feature, such as /api/pledgeboard/admin/topics. Express takes capitals as
@@ -86,6 +87,7 @@ const KNOWN_LINES = [
     "app.use('/api/admin', rememberRestore);", "app.use('/api/pledgeboard/admin', rememberRestore);",
     "app.use('/api/feedback', submissionTrace.watchSubmissions('main'));",
     "app.use('/api/feedback', load('./features/trace/submissionTrace').watchSubmissions('kiosk'));",
+    "app.use('/api/feedback', load('./core/requestAddress').watch);",
     'server = https.createServer(sslOptions, app);', 'server = http.createServer(app);', 'const server = http.createServer(app);'
 ].map(asWritten);
 // what a server mounts: { mounts: [[address, router]], odd: [lines that cannot be read] }
