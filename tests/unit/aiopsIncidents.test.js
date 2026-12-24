@@ -704,6 +704,36 @@ test('a database outage is saved as one incident that is already over, with the 
     assert.equal(await s.engine.recordOutage(null), null);
 });
 
+test('two times that are not on the same day in Singapore each get their date, and a long outage is told in hours', async () => {
+    const HOUR = 60 * MINUTE, s = setup();
+    const outage = async (since, until, more = {}) => s.store.get(await s.engine.recordOutage({ since, until, lastFailedAt: until - MINUTE, failures: 9, endKnown: true, ...more }));
+    // START is 10:00 am on 11 Nov 2026 in Singapore, 2:00 am in UTC
+    const long = await outage(START, START + 26 * HOUR);
+    assert.match(long.explanation, / from 10:00 on 11 Nov 2026 to 12:00 on 12 Nov 2026 Singapore time \(9 failed checks\)\./);
+    assert.equal(long.title, 'Database down for 26 hours');
+    assert.equal(long.evidence.minutes, 1560);
+    // over midnight in Singapore: short, but not on one day
+    const night = START + 13.9 * HOUR + 7 * 24 * HOUR;
+    const over = await outage(night, night + 12 * MINUTE);
+    assert.equal(over.title, 'Database down for 12 minutes');
+    assert.match(over.explanation, / from 23:54 on 18 Nov 2026 to 00:06 on 19 Nov 2026 Singapore time /);
+    // the same day in Singapore over midnight in UTC, and 24 hours apart to the minute
+    const morning = START + 21.5 * HOUR + 9 * 24 * HOUR;
+    assert.match((await outage(morning, morning + HOUR)).explanation, / from 07:30 to 08:30 Singapore time /);
+    const day = await outage(START + 20 * 24 * HOUR, START + 21 * 24 * HOUR);
+    assert.match(day.explanation, / from 10:00 on 1 Dec 2026 to 10:00 on 2 Dec 2026 Singapore time /);
+    // the end is not known: the last failed check is the second time
+    const lost = await outage(START + 30 * 24 * HOUR, START + 32 * 24 * HOUR, { endKnown: false });
+    assert.equal(lost.title, 'Database down (last failed check 09:59 on 13 Dec 2026)');
+    assert.match(lost.explanation, / from 10:00 on 11 Dec 2026 Singapore time\. The last failed check was at 09:59 on 13 Dec 2026, then /);
+    for (const [minutes, text] of [[120, '120 minutes'], [121, '2 hours 1 minute'], [185, '3 hours 5 minutes'], [180, '3 hours']]) {
+        const since = START + 40 * 24 * HOUR + minutes * 24 * HOUR;
+        assert.equal((await outage(since, since + minutes * MINUTE)).title, `Database down for ${text}`);
+    }
+    const back = await s.store.get(await s.engine.recordPutBack({ since: night, until: night + 12 * MINUTE, from: '7', to: '8', check: 'regression', summary: 'x', tried: true }));
+    assert.match(back.explanation, /started at 23:54 on 18 Nov 2026 Singapore time\. .* so the installer put build 7 back at 00:06 on 19 Nov 2026\./);
+});
+
 test('an outage soon after another reopens it, an open one is closed, and the same outage is never saved twice', async () => {
     const s = setup();
     const first = { since: START, until: START + 4 * MINUTE, lastFailedAt: START + 3 * MINUTE, failures: 4, endKnown: true };

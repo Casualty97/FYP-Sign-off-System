@@ -80,7 +80,12 @@ const OUTAGE_FINGERPRINT = 'services:down:database';
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (value) => { const d = new Date(ms(value) + SGT_OFFSET); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+const dateOf = (value) => new Date(ms(value) + SGT_OFFSET).toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+// two times of one text; both get their date when they are not on the same day in Singapore
+const clocks = (a, b) => [a, b].map((value) => (dateOf(a) === dateOf(b) ? clock(value) : `${clock(value)} on ${dateOf(value)}`));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// over 2 hours, minutes are hard to read
+const lengthOf = (minutes) => (minutes <= 120 ? plural(minutes, 'minute') : plural(Math.floor(minutes / 60), 'hour') + (minutes % 60 ? ` ${plural(minutes % 60, 'minute')}` : ''));
 const count = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
 function outageAnomaly(record) {
@@ -90,15 +95,16 @@ function outageAnomaly(record) {
     const pathFailures = count(record.pathFailures);
     const minutes = Math.max(1, Math.round((until - since) / 60000));
     const message = String(record.message || '').trim().slice(0, 140);
+    const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown
-        ? `The anomaly detection could not reach the MySQL database from ${clock(since)} to ${clock(until)} Singapore time (${plural(failures, 'failed check')}).`
-        : `The anomaly detection could not reach the MySQL database from ${clock(since)} Singapore time. The last failed check was at ${clock(lastFailedAt)}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
+        ? `The anomaly detection could not reach the MySQL database from ${from} to ${to} Singapore time (${plural(failures, 'failed check')}).`
+        : `The anomaly detection could not reach the MySQL database from ${from} Singapore time. The last failed check was at ${to}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
     parts.push('Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
     if (pathFailures) parts.push(`The visitor path check could not save its test row ${pathFailures === 1 ? 'once' : plural(pathFailures, 'time')} in that time.`);
     if (message) parts.push(`Last error: ${message}`);
     return {
         detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
-        title: endKnown ? `Database down for ${plural(minutes, 'minute')}` : `Database down (last failed check ${clock(lastFailedAt)})`,
+        title: endKnown ? `Database down for ${lengthOf(minutes)}` : `Database down (last failed check ${to})`,
         explanation: parts.join(' '),
         evidence: {
             metric: 'database', status: 'down', runs: failures, since: iso(since), until: iso(until), minutes, value: minutes, unit: 'minutes',
@@ -157,11 +163,12 @@ function putBackAnomaly(record) {
     const restored = record.restored === true;
     const summary = String(record.summary || '').trim().replace(/\.$/, '').slice(0, 600);
     const reason = String(record.reason || '').trim().replace(/\.$/, '').slice(0, 300);
+    const [began, ended] = clocks(since, until);
     const parts = [
-        `An update from ${from} to ${to} started at ${clock(since)} Singapore time.`,
+        `An update from ${from} to ${to} started at ${began} Singapore time.`,
         regression
-            ? `The new version failed a visitor path step that worked before the update, so the installer put ${from} back at ${clock(until)}.`
-            : `The update did not finish, so the installer put ${from} back at ${clock(until)}.`
+            ? `The new version failed a visitor path step that worked before the update, so the installer put ${from} back at ${ended}.`
+            : `The update did not finish, so the installer put ${from} back at ${ended}.`
     ];
     if (regression && summary) parts.push(`${summary}.`);
     else if (!regression && reason) parts.push(`What stopped it: ${reason}.`);
