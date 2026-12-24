@@ -20,7 +20,8 @@
 //    this statement waits, for a locked table or for a free connection of the pool. That is no outage.
 // While a statement that was given up as held is still out, no other statement of a round is sent, and while a write
 // that was given up is still out, no other write of a round.
-// A round ends when its work ends: what it left running after that is no part of it and is never limited.
+// A round ends when its work ends: what is sent after that is no part of it and is never limited. A statement that was
+// sent before is still given up.
 // Everything else goes straight through: other requests, other background jobs, writes, transactions, and the side
 // pools of db.js. db.js makes the guard. server.js switches it on for what the admin page asks.
 const { AsyncLocalStorage } = require('async_hooks');

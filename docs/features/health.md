@@ -113,7 +113,7 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - Both now run as a round of the same read guard (`round()` in `backend/core/readGuard.js`, reached through `db.round`).
   While a round runs, every statement that it sends on the main pool is watched, reads and writes, also the ones that
   its checks and its fixes send.
-- A round ends when its work ends. What it leaves running after that is no part of it and is never limited, for example
+- A round ends when its work ends. What is sent after that is no part of it and is never limited, for example
   the result of a fix that is still starting the kiosk server, or a socket or a timer that was made in the round and
   calls back later. The fault emails that a check starts go on after the check, so each of them runs as a round of its
   own (`mailLater` in engine.js). A fault email job that waited for ever would hold back every later fault email.

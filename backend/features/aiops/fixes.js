@@ -208,7 +208,9 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
                 started = !!(result && result.success);
                 return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300), attempt, ...(result && result.joined ? { joined: true } : {}) }, iso());
             })
-            .catch((error) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300), attempt }, iso()))
+            // sent: the result itself was given up while the check still ran, and MySQL has got it, so it still lands. A
+            // second line would call a start that went through a failed one
+            .catch((error) => (error && error.sent === true ? null : store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300), attempt }, iso())))
             .catch((error) => console.warn(`[aiops] could not record the fix result of incident ${incident.id}: ${error.message}`))
             .finally(() => {
                 running.delete(incident.id);

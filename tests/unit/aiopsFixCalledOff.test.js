@@ -264,6 +264,20 @@ test('the "not started" line that was given up but saved is not written a second
     assert.deepEqual([await s.shape(id), s.calls.start], [['fix', 'fix-done:not-started', 'fix'], 1]);
 });
 
+test('the result of a start that was given up but saved is not written a second time, as a start that failed', async () => {
+    const s = setup();
+    const id = await s.store.insert(kioskDown());
+    assert.equal(await s.fixer.sweep(), 1);
+    await flush();
+    // the database freezes while the check that made the start still runs, and saves the result later
+    s.w.failDone = givenUp();
+    s.w.doneLands = true;
+    await s.answer({ success: true, message: 'The kiosk server was started' });
+    assert.deepEqual(await s.shape(id), ['fix', 'fix-done:ok']);
+    const [run] = fixRuns.fixRuns(fixRuns.inOrder(await s.base.events(id)));
+    assert.deepEqual([run.started, run.message], [true, 'The kiosk server was started'], 'the page and the emails say that the start went through');
+});
+
 test('a later run whose record could not be sent keeps its wait of 10 minutes when an older record lands after it', async () => {
     const s = setup();
     const id = await s.store.insert(kioskDown());
