@@ -5,12 +5,15 @@
 **Where the code is**
 
 - backend/features/analysis/cacheStore.js, flagged.js
+- backend/features/analysis/summary.js (the sentences on top of Feedback Reports)
 - analysis routes still inside backend/features/admin/routes.js (analysis_modes, classifySentiment, feedback-insight-summary)
 - frontend/admin/js/analysis.js
 
 **What it does**
 
 Classifies feedback as positive, neutral or negative with rules, the BERT model (@xenova/transformers, loaded on first use) or an Ollama model (phi3, qwen, gemma), caches results, flags inappropriate text and builds the insight report. When the Visitor Data Archive deletes feedback, cacheStore.purgeTexts removes the cached analyses of texts that no remaining feedback uses.
+
+The summary above the result comes from `summary.js`, with fixed rules and without AI: fewer than 5 answers have no overall tone, a tone needs more than half of all answers (neutral ones count too), everything else is called mixed with its three numbers. A concern or a compliment is named when at least two answers mention it. It covers all feedback that is not archived or deleted, and the period shows the day of the first and of the last answer.
 
 The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of the incident settings (`localAi` in backend/data/aiops-settings.json, 17 Nov 2026). Off: the page disables them with a note (refreshAnalysisModes in frontend/admin/js/analysis.js, run when Feedback Reports opens), and GET /feedback-insight-summary and GET /feedback-sentiment-analysis answer 409 before any analysis starts or any result is cached. Rule-Based Analysis always works.
 

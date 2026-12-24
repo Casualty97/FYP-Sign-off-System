@@ -308,6 +308,7 @@ const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings page
 const { saveRoute } = require('../aiSettings/saveRoute'); // <Jun Kai/> saving the AI Settings page
 const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
+const { feedbackSummary, manyNegative } = require('../analysis/summary'); // <Jun Kai/> its summary in plain sentences
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -2144,18 +2145,18 @@ function buildSuggestedActions(concerns, sentiment) {
             priority: concern.count >= 3 ? 'High' : 'Medium'
         }));
 
-    if (total > 0 && sentiment.negative / total >= 0.35) {
+    if (manyNegative(sentiment)) { // <Jun Kai/> says how many, there is no normal value to compare with
         actions.unshift({
-            title: 'Negative feedback above normal',
-            action: 'Run a quick review of recent visitor comments and fix the most repeated issue before the next kiosk session.',
+            title: 'Many negative answers',
+            action: `${sentiment.negative} of ${total} answers are negative. Read the newest ones and repair what they name most often.`,
             priority: 'High'
         });
     }
 
     if (actions.length === 0) {
         actions.push({
-            title: 'Maintain current visitor experience',
-            action: 'No repeated concern was detected. Continue monitoring next week and collect more free-text responses.',
+            title: 'Nothing to act on yet',
+            action: 'No common concern was found in the negative answers.',
             priority: 'Low'
         });
     }
@@ -2188,30 +2189,6 @@ function buildTimelineFromItems(items) {
         .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-
-function buildWeeklySummary(items, sentiment, concerns, compliments) {
-    const total = sentiment.total || 0;
-    const dominantSentiment = [
-        ['positive', sentiment.positive],
-        ['neutral', sentiment.neutral],
-        ['negative', sentiment.negative]
-    ].sort((a, b) => b[1] - a[1])[0][0];
-    const topConcern = concerns[0]?.label || 'No repeated concern detected';
-    const topCompliment = compliments[0]?.label || 'No repeated compliment detected';
-    const pledgeCount = items.filter(item => item.source === 'Pledge').length;
-
-    return {
-        responseWindow: 'last 7 days',
-        totalResponses: total,
-        pledgeMentions: pledgeCount,
-        dominantSentiment,
-        topConcern,
-        topCompliment,
-        summaryText: total === 0
-            ? 'No visitor comments were available for analysis in the last 7 days.'
-            : `In the last 7 days, ${total} visitor text response(s) were analyzed. The overall tone is ${dominantSentiment}. The most repeated concern is ${topConcern.toLowerCase()}, while the strongest positive signal is ${topCompliment.toLowerCase()}.`
-    };
-}
 
 function formatSgtDateKey(date) {
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -2581,19 +2558,14 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
                 sentiment
             );
 
-            const weeklySummary = buildWeeklySummary(
-                items,
-                sentiment,
-                topConcerns,
-                topCompliments
-            );
+            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments); // <Jun Kai/>
 
             return res.json({
                 success: true,
                 sentiment,
                 analyzedItems: items,
                 insights: {
-                    weeklySummary,
+                    summary,
                     topConcerns,
                     topCompliments,
                     suggestedActions,
