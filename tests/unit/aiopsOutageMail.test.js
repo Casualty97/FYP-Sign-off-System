@@ -428,4 +428,78 @@ test('one failed check is no outage, and an outage that ends while the address l
         assert.deepEqual([k.w.sent, k.outage()], [[], { current: null, finished: [] }]);
     });
 });
+
+test('an outage that comes back every 15 minutes: the newest email never says "Fixed" once a new outage counts, and at most 3 go out in an hour', async () => {
+    await play({}, async (k) => {
+        let wrong = 0;
+        for (let i = 0; i < 20; i++) {
+            await k.down(3);
+            if (k.w.sent[k.w.sent.length - 1].subject !== FAULT) wrong++;
+            await k.run(12);
+        }
+        assert.equal(wrong, 0, 'checks that failed while the newest email said "Fixed"');
+        const at = k.w.sent.map((m) => m.at);
+        assert.ok(at.every((from) => at.filter((t) => t >= from && t - from < HOUR).length <= 3), k.log().join(' | '));
+        await k.run(60);
+        const log = k.log();
+        assert.deepEqual([log.length, log.slice(0, 4)], [8, [`9:10 am ${FAULT}`, `9:22 am ${back('9:09 am')}`, `9:25 am ${FAULT}`, `10:25 am ${FAULT}`]]);
+        // 9:24 am to 1:54 pm: 19 outages, and every one is in the last email
+        assert.equal(log[7], `2:57 pm ${BACK} (it was down 19 times since ${day('9:24 am')})`);
+    });
+});
+
+test('fault emails switched off during an outage: its last email goes out once they are on again, and an outage nobody read about sends nothing', async () => {
+    for (const [name, mailedFirst, wanted] of [['mailed before', true, [FAULT, `${back('9:09 am')} (sent late)`]], ['not mailed', false, []]]) {
+        await play({}, async (k) => {
+            k.conf.faultEmails = mailedFirst;
+            await k.down(5);
+            k.conf.faultEmails = false;
+            await k.down(5);
+            await k.run(20);
+            await k.down(3); // while they are off, from 9:39
+            await k.run(20);
+            assert.equal(k.w.sent.length, mailedFirst ? 1 : 0, name);
+            k.restart();
+            k.conf.faultEmails = true;
+            await k.run(5);
+            const subjects = k.w.sent.map((m) => m.subject);
+            assert.deepEqual(subjects, mailedFirst ? [FAULT, `${BACK} (it was down 2 times since ${day('9:09 am')}) (sent late)`] : wanted, name);
+        });
+    }
+});
+
+test('an older last email that goes out while a newer outage still runs: the next failed check mails the outage again', async () => {
+    await play({}, async (k) => {
+        await k.down(60); // 9:09 to 10:08
+        await k.run(3);
+        await k.down(10); // from 10:12, mailed at 10:13
+        k.w.storeError = failed('something odd'); // proves nothing, but the address list can be read
+        await k.run(2);
+        assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT, FAULT, back('9:09 am')]);
+        k.w.storeError = null;
+        await k.down(5);
+        assert.deepEqual(k.w.sent.slice(3).map((m) => m.subject), [FAULT], 'the same outage, but the newest email said that the database answers');
+        assert.match(k.w.sent[3].lines[1], /has not reached the MySQL database since 23 Dec 2026, 10:12 am/);
+        await k.run(75);
+        assert.deepEqual(k.w.sent.slice(4).map((m) => m.subject), [back('10:12 am')]);
+    });
+});
+
+test('a quiet hour stays an hour when another outage joins it, when the clock is set back and over a restart', async () => {
+    for (const [name, change, wanted] of [
+        ['nothing else', async () => {}, '10:26 am'],
+        ['an outage that joins it, at 9:46 and 9:47', async (k) => { await k.down(2); k.restart(); }, '10:48 am'],
+        ['the clock goes back 3 hours, to 6:45', async (k) => { k.w.now -= 3 * HOUR; }, '7:46 am']
+    ]) {
+        await play({}, async (k) => {
+            await k.down(2);
+            await k.run(12); // the last email at 9:21
+            await k.down(3); // 9:23 to 9:25
+            await k.run(20); // 9:45
+            await change(k);
+            await k.run(70);
+            assert.deepEqual(k.backs().slice(1).map((m) => clock(m.at)), [wanted], name);
+        });
+    }
+});
 // <Jun Kai end>

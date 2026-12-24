@@ -373,4 +373,336 @@ test('titles and notes are escaped in the HTML email', async () => {
     assert.ok(!s.world.sent[0].html.includes('<b>down</b>'));
     assert.ok(s.world.sent[0].html.includes('&lt;b&gt;down&lt;/b&gt;'));
 });
+
+// one admin and a check every minute. words(): the first word of every email so far
+async function playing(options = {}) {
+    const s = setup({ emails: ['a@example.com'], ...options });
+    await primed(s);
+    s.words = () => s.subjects().map((x) => x.split(':')[0]);
+    s.run = async (minutes) => { for (let i = 0; i < minutes; i++) { s.later(1); await s.mail.sweep(); } };
+    s.last = () => s.world.sent[s.world.sent.length - 1];
+    s.saved = () => JSON.parse(fs.readFileSync(path.join(s.folder, 'fault-mail.json'), 'utf8'));
+    return s;
+}
+const START_STEP = { fingerprint: 'path:fault:start', detector: 'path', kind: 'fault', subject: 'start', title: 'Kiosk start screen not loading' };
+const CANNOT_SAY = 'so the app cannot say that the fault is gone.';
+
+test('"Fixed" goes out only when the newest check finds the fault gone; without one it waits an hour and then says "Closed"', async () => {
+    const kiosk = 'The newest check of the kiosk server, at';
+    const step = 'The newest visitor path check, at';
+    const none = (what) => `The app has no recent ${what}, so it cannot say whether the fault is gone.`;
+    for (const [name, fault, check, minutesOld, wanted] of [
+        ['the kiosk server answers', {}, 'ok', 0, ['Fixed', `${kiosk} 9 Dec 2026, 10:16 am, got an answer.`]],
+        ['a check that is 11 minutes old still counts', {}, 'ok', 11, ['Fixed', `${kiosk} 9 Dec 2026, 10:05 am, got an answer.`]],
+        ['an older one does not', {}, 'ok', 12, ['Closed', none('check of the kiosk server')]],
+        ['a check from before the PC clock was set back', {}, 'ok', -5, ['Closed', none('check of the kiosk server')]],
+        ['no check since the server started', {}, null, 0, ['Closed', none('check of the kiosk server')]],
+        ['it is down again', {}, 'down', 0, ['Closed', `${kiosk} 9 Dec 2026, 11:16 am, got no answer, ${CANNOT_SAY}`]],
+        ['the start screen loads', START_STEP, 'ok', 0, ['Fixed', `${step} 9 Dec 2026, 10:16 am, found this step working.`]],
+        ['a visitor path check that is too old', START_STEP, 'ok', 12, ['Closed', none('visitor path check of this step')]],
+        ['the start screen fails again', START_STEP, 'down', 0, ['Closed', `${step} 9 Dec 2026, 11:16 am, did not find this step working, ${CANNOT_SAY}`]],
+        ['a step that shows a warning', START_STEP, 'warn', 0, ['Closed', `${step} 9 Dec 2026, 11:16 am, did not find this step working, ${CANNOT_SAY}`]],
+        ['a step that was not checked, because an earlier one failed', START_STEP, 'skipped', 0, ['Closed', none('visitor path check of this step')]]
+    ]) {
+        const s = await playing();
+        const id = await s.open(fault);
+        await s.run(1); // 10:01
+        s.later(5);
+        await s.resolve(id); // 10:06
+        for (let i = 0; i < 80 && s.world.sent.length < 2; i++) {
+            s.world.check = check;
+            s.world.checkedAt = s.world.t + (1 - minutesOld) * MINUTE;
+            await s.run(1);
+        }
+        assert.deepEqual(s.words(), ['Fault', wanted[0]], name);
+        assert.equal(s.world.t - START, (wanted[0] === 'Fixed' ? 16 : 76) * MINUTE, name);
+        assert.ok(s.last().text.includes(wanted[1]), `${name}: ${s.last().text}`);
+        assert.equal(s.last().subject.endsWith('(sent late)'), wanted[0] === 'Closed', name);
+        assert.ok(!/stayed closed since/.test(s.last().text), 'nothing is claimed about the time after the check');
+    }
+    // the check says so again after a while: then it is "Fixed"
+    const s = await playing();
+    const id = await s.open();
+    await s.run(1);
+    await s.resolve(id);
+    s.world.check = 'down';
+    await s.run(30);
+    assert.deepEqual(s.words(), ['Fault']);
+    s.world.check = 'ok';
+    await s.run(1);
+    assert.equal(s.last().subject, 'Fixed: Kiosk server down (2 checks in a row) (sent late)');
+});
+
+test('a closing that is not told as fixed does not wait for a check: a false alarm, and a check that was switched off', async () => {
+    for (const [detail, fields] of [[{ by: 'jane', reason: 'false-alarm' }, { verdict: 'false-alarm', verdict_by: 'jane' }], [{ auto: true, reason: 'detector-off' }, {}]]) {
+        const s = await playing();
+        const id = await s.open();
+        await s.run(1);
+        await s.resolve(id, detail, fields.verdict ? { ...fields, verdict_at: iso(s.world.t) } : fields);
+        s.world.check = 'down';
+        await s.run(10);
+        assert.deepEqual(s.words(), ['Fault', 'Closed']);
+        assert.match(s.last().text, /got no answer, so the app cannot say that the fault is gone\./);
+    }
+});
+
+test('a fault that comes back soon after its last email: "Fault" at once, and "Fixed" only after it has stayed closed for an hour', async () => {
+    const s = await playing();
+    const id = await s.open();
+    await s.run(5);
+    await s.resolve(id);
+    await s.run(10); // minute 15
+    assert.deepEqual(s.words(), ['Fault', 'Fixed']);
+    const again = s.make(); // a restart in between forgets nothing
+    s.mail.sweep = again.sweep;
+    await s.run(59); // 59 minutes after it
+    await s.reopen(id);
+    await s.mail.sweep();
+    assert.deepEqual(s.words(), ['Fault', 'Fixed', 'Fault']);
+    assert.match(s.last().text, /You will get the next email about its end once it has stayed closed for an hour\./);
+    await s.run(3);
+    await s.resolve(id);
+    await s.run(59);
+    assert.equal(s.world.sent.length, 3);
+    await s.run(1);
+    assert.deepEqual(s.words(), ['Fault', 'Fixed', 'Fault', 'Fixed']);
+    assert.equal(s.last().subject, 'Fixed: Kiosk server down (2 checks in a row)', 'not late: this is when it was due');
+    // an hour or more after the last email it is a new fault, with the normal 10 minutes
+    await s.run(60);
+    await s.reopen(id);
+    await s.run(1);
+    assert.ok(!/The email of/.test(s.last().text), s.last().text);
+    await s.resolve(id);
+    await s.run(10);
+    assert.deepEqual(s.words().slice(4), ['Fault', 'Fixed']);
+});
+
+test('at most 3 emails an hour about one fault: the last email and the reminder wait, never the "Fault" email', async () => {
+    const s = await playing();
+    const id = await s.open();
+    await s.mail.sweep(); // minute 0
+    await s.run(30); // the reminder
+    await s.run(5);
+    await s.resolve(id); // minute 35, so the last email is due at 45
+    await s.run(24);
+    assert.deepEqual(s.words(), ['Fault', 'Still open'], 'a third email now would leave no place for a new "Fault" email');
+    await s.run(1); // minute 60: the first one is an hour old
+    assert.deepEqual(s.subjects().slice(2), ['Fixed: Kiosk server down (2 checks in a row)']);
+    await s.run(1);
+    await s.reopen(id); // minute 61
+    await s.mail.sweep();
+    assert.deepEqual(s.words(), ['Fault', 'Still open', 'Fixed', 'Fault']);
+    // three in the last hour, so a reminder has to wait. The first one was held back until minute 59 here
+    const t = await playing();
+    const other = await t.open();
+    await t.mail.sweep();
+    t.world.detection = false;
+    await t.run(58);
+    t.world.detection = true;
+    await t.run(1); // minute 59
+    await t.resolve(other);
+    await t.run(10); // minute 69
+    await t.reopen(other);
+    await t.mail.sweep();
+    assert.deepEqual(t.words(), ['Fault', 'Still open', 'Fixed', 'Fault']);
+    await t.run(30); // minute 99: due, but the emails of 59, 69 and 69 are in the hour
+    await t.run(19);
+    assert.equal(t.world.sent.length, 4);
+    await t.run(1); // minute 119
+    assert.deepEqual(t.words().slice(4), ['Still open']);
+    assert.match(t.last().text, /still open 50 minutes after it was found\./);
+});
+
+test('a fault that keeps coming back before its last email: one "Fault" email an hour, and a reminder only for an opening that lasts', async () => {
+    const s = await playing();
+    const id = await s.open();
+    await s.mail.sweep();
+    for (let i = 0; i < 4; i++) { // open for 6 minutes and closed for 8, so it is open at minute 30 and at minute 56
+        await s.run(6);
+        await s.resolve(id);
+        await s.run(8);
+        await s.reopen(id);
+        await s.mail.sweep();
+    }
+    await s.run(3); // minute 59
+    assert.deepEqual(s.words(), ['Fault'], 'open again for a few minutes is not "still open" for 30 minutes');
+    await s.run(1);
+    assert.deepEqual(s.words(), ['Fault', 'Fault']);
+    assert.match(s.last().text, /It closed and came back 4 times since the first email about it\./);
+    await s.run(10);
+    assert.equal(s.world.sent.length, 2);
+    await s.run(20); // it stays open now
+    assert.deepEqual(s.words(), ['Fault', 'Fault', 'Still open']);
+    assert.match(s.last().text, /still open 34 minutes after it was found\./);
+    await s.run(60);
+    assert.equal(s.world.sent.length, 3, 'the reminder named this opening, so there is no "Fault" email for it as well');
+    await s.resolve(id);
+    await s.run(10);
+    assert.equal(s.words()[3], 'Fixed');
+    assert.match(s.last().text, /It closed and came back 4 times after the first email\. This email is about the last time\./);
+});
+
+test('the fault comes back as a new incident before the last email of the old one: one last email speaks for both', async () => {
+    // the new one closed before its own email was due
+    const s = await playing();
+    const first = await s.open();
+    await s.mail.sweep();
+    await s.run(5);
+    await s.resolve(first);
+    await s.run(5);
+    const second = await s.open({ title: 'Kiosk server down (3 checks in a row)' }); // minute 10
+    await s.mail.sweep();
+    await s.run(2);
+    await s.resolve(second); // minute 12
+    await s.run(9);
+    assert.deepEqual(s.words(), ['Fault'], 'the older one does not say "Fixed" 9 minutes after the newer one closed');
+    await s.run(1);
+    assert.deepEqual(s.words(), ['Fault', 'Fixed']);
+    assert.match(s.last().text, /It closed and came back once after the first email\. This email is about the last time\./);
+    assert.match(s.last().text, new RegExp(`#incident=${second}`));
+    await s.run(120);
+    assert.equal(s.world.sent.length, 2, 'the older one gets no last email of its own');
+
+    // the new one is mailed, because the hour is over: the older one, which waits for a quiet hour, is not told as closed
+    const t = await playing();
+    const one = await t.open();
+    await t.mail.sweep();
+    await t.resolve(one);
+    await t.run(10); // "Fixed" at minute 10
+    await t.reopen(one);
+    await t.mail.sweep(); // "Fault" at once
+    await t.run(20);
+    await t.resolve(one); // minute 30, so its last email is due at minute 90
+    await t.run(45);
+    const two = await t.open(); // minute 75
+    await t.run(1);
+    assert.deepEqual(t.words(), ['Fault', 'Fixed', 'Fault', 'Fault']);
+    assert.match(t.last().text, /It closed and came back once since the first email about it\./);
+    await t.run(20);
+    assert.equal(t.world.sent.length, 4);
+    await t.resolve(two); // minute 96
+    await t.run(59);
+    assert.equal(t.world.sent.length, 4, 'the quiet hour of the fault still counts');
+    await t.run(1);
+    assert.equal(t.words()[4], 'Fixed');
+});
+
+test('a new incident while the old one tells its closing: "Closed" names it, and its own "Fault" email follows at the next check', async () => {
+    const s = await playing();
+    const first = await s.open();
+    await s.mail.sweep();
+    await s.resolve(first, { by: 'jane' });
+    const second = await s.open();
+    await s.run(10);
+    assert.deepEqual(s.words(), ['Fault', 'Closed']);
+    assert.match(s.last().text, new RegExp(`The same fault is open again now, as incident ${second}\\.`));
+    await s.run(1);
+    assert.deepEqual(s.words(), ['Fault', 'Closed', 'Fault']);
+    await s.resolve(second);
+    await s.run(59);
+    assert.equal(s.world.sent.length, 3);
+    await s.run(1);
+    assert.equal(s.words()[3], 'Fixed');
+});
+
+test('Anomaly detection off: no "Fault" email and no reminder, because nobody looks whether the fault is still there', async () => {
+    const s = await playing();
+    await s.open();
+    await s.mail.sweep();
+    s.world.detection = false;
+    await s.run(60);
+    assert.deepEqual(s.words(), ['Fault']);
+    s.world.detection = true;
+    await s.run(1);
+    assert.deepEqual(s.words(), ['Fault', 'Still open']);
+    const t = await playing();
+    t.world.ready = false;
+    await t.open();
+    await t.run(1);
+    t.world.detection = false;
+    t.world.ready = true;
+    await t.run(5);
+    assert.deepEqual(t.words(), []);
+    t.world.detection = true;
+    await t.run(1);
+    assert.deepEqual(t.subjects(), ['Fault: Kiosk server down (2 checks in a row) (sent late)']);
+});
+
+test('a check that found it working: no email says that the fault is there, while its incident waits to close', async () => {
+    const s = await playing();
+    await s.open();
+    await s.mail.sweep();
+    s.world.check = 'ok';
+    await s.run(40);
+    assert.deepEqual(s.words(), ['Fault']);
+    s.world.check = 'down';
+    await s.run(1);
+    assert.deepEqual(s.words(), ['Fault', 'Still open']);
+});
+
+test('switched off and on again: a mailed fault still gets its last email, and one that staff read as closed is mailed when it is back', async () => {
+    const s = await playing();
+    const id = await s.open();
+    const step = await s.open(START_STEP);
+    await s.run(1);
+    s.world.on = false;
+    await s.run(1);
+    await s.resolve(id);
+    await s.resolve(step);
+    await s.run(1);
+    const quiet = await s.open({ fingerprint: 'path:fault:save', detector: 'path', kind: 'fault', subject: 'save', title: 'Sign offs cannot be saved' });
+    await s.run(60);
+    assert.equal(s.world.sent.length, 2, 'nothing goes out while it is off');
+    s.world.on = true;
+    s.world.check = 'ok';
+    await s.run(1);
+    assert.deepEqual(s.subjects().slice(2), ['Fixed: Kiosk server down (2 checks in a row) (sent late)', 'Fixed: Kiosk start screen not loading (sent late)']);
+    await s.resolve(quiet);
+    await s.run(20);
+    assert.equal(s.world.sent.length, 4, 'a fault that opened while it was off was never mailed');
+    // off again, and the kiosk server is down when it is switched on: the newest email about it says "Fixed"
+    s.world.on = false;
+    await s.run(1);
+    await s.reopen(id);
+    await s.run(5);
+    s.world.on = true;
+    await s.run(1);
+    assert.equal(s.subjects()[4], 'Fault: Kiosk server down (2 checks in a row) (sent late)');
+    // a last email that is more than a day late is dropped, as always
+    s.world.on = false;
+    await s.resolve(id);
+    await s.run(1);
+    s.later(26 * 60);
+    s.world.on = true;
+    await s.run(2);
+    assert.equal(s.world.sent.length, 5);
+    assert.deepEqual(Object.values(s.saved().episodes).map((rec) => rec.fixed), ['dropped']);
+});
+
+test('damaged times in the state file are left out, and a file from before these times still holds the hour', async () => {
+    const s = await playing();
+    const id = await s.open();
+    await s.run(1);
+    await s.resolve(id);
+    const file = path.join(s.folder, 'fault-mail.json');
+    const fault = 'services:down:kiosk';
+    for (const damaged of [{ ended: { [fault]: 'x' }, lastFound: { [fault]: null }, sentAt: { [fault]: 'x', other: null } }, { ended: 'x', sentAt: [], lastFound: null }]) {
+        s.world.sent.length = 0;
+        fs.writeFileSync(file, JSON.stringify({ ...s.saved(), ...damaged }));
+        const again = s.make();
+        s.mail.sweep = again.sweep;
+        await s.reopen(id);
+        await s.run(1);
+        await s.resolve(id);
+        await s.run(10);
+        assert.deepEqual(s.words(), ['Fault', 'Fixed'], JSON.stringify(damaged));
+    }
+    fs.writeFileSync(file, JSON.stringify({ ...s.saved(), ended: undefined, sentAt: undefined })); // sent at 0 and 10 minutes
+    s.mail.sweep = s.make().sweep;
+    await s.reopen(id);
+    await s.run(49);
+    assert.equal(s.world.sent.length, 2);
+    await s.run(1);
+    assert.deepEqual(s.words(), ['Fault', 'Fixed', 'Fault']);
+});
 // <Jun Kai end>
