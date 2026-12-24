@@ -47,7 +47,8 @@ const maintenanceGuide = (() => {
             known: (f, t) => 'An archive ran from ' + t(f.start) + ' to ' + t(f.end) + '.',
             record: (f, t) => 'An archive ran from ' + t(f.start) + ' to ' + t(f.end) + ' by its record. Nothing else confirms that end.',
             'not-known': (f, t) => 'An archive run started at ' + t(f.start) + '. Its end is not known: the server restarted while it ran, or its recorded times do not fit together.',
-            'not-saved': (f, t) => 'An archive run started at ' + t(f.start) + ' and has no end saved yet.'
+            'not-saved': (f, t) => 'An archive run started at ' + t(f.start) + ' and has no end saved yet.',
+            'not-recorded': (f, t) => 'An archive run started at ' + t(f.start) + ' and no end is recorded for it. The app was not working on an archive any more when it looked.'
         },
         // where a run or a job lies against the slow answers. f.job: an export, a download or a clean up, which has one time only
         order: {

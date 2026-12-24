@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { format } = require('mysql2');
-const { createRecords, refusalOf, MOST } = require('../../backend/features/maintenance/guideRecords');
+const { createRecords, refusalOf, MOST, RECOVERY_MS } = require('../../backend/features/maintenance/guideRecords');
 const { archiveThen, exportsOutcome, readingOf, waitsSince } = require('../../backend/features/maintenance/guideRules');
 const serverDiagnosis = require('../../backend/features/maintenance/serverDiagnosis');
 const incidentEvidence = require('../../backend/features/maintenance/incidentEvidence');
@@ -250,7 +250,13 @@ test('an archive that is running, that is being prepared, or that ends while it 
     const running = { archives: [{ id: 31, started_at: at(12), finished_at: null, status: 'running' }] };
     const seen = async (more) => { const { outcome, reason, runs } = await kiosk(more).one('archive'); return [outcome, reason, runs.map((r) => [r.start, r.ended, r.order])]; };
     assert.deepEqual(await seen({ ...running, busy: () => true, live: 31 }), ['lead', null, [[at(12), 'running', 'unclear']]]);
-    assert.deepEqual(await seen(running), ['unknown', 'too-early', [[at(12), 'not-saved', null]]], 'the row says running, but this server is not working on it');
+    // the row says running, but this server is not working on it. The end can still come while another archive is worked on, and
+    // for 20 minutes after a start of the server, because its recovery writes one. After that nothing writes it any more
+    const [early, never] = [['unknown', 'too-early', [[at(12), 'not-saved', null]]], ['unknown', 'not-recorded', [[at(12), 'not-recorded', null]]]];
+    assert.deepEqual([await seen({ ...running, busy: () => true }), await seen({ ...running, upMs: 20 * MIN - 1 }), await seen({ ...running, upMs: 20 * MIN }), await seen(running)], [early, early, never, never]);
+    // a row of last week that never got its end says the same. Beside an archive that is running, that one is the lead
+    assert.deepEqual(await seen({ archives: [{ started_at: at(12) - 7 * DAY, finished_at: null, status: 'deleting' }] }), ['unknown', 'not-recorded', [[at(12) - 7 * DAY, 'not-recorded', null]]]);
+    assert.deepEqual((await seen({ archives: [{ started_at: at(2), finished_at: null, status: 'running' }, { ...running.archives[0] }], busy: () => true, live: 31 })).slice(0, 2), ['lead', null]);
     assert.deepEqual(await seen({ busy: () => true }), ['unknown', 'too-early', []], 'it has no row yet');
     // busy only at the start, or only at the end of the read
     for (const times of [[true, false], [false, true]]) assert.deepEqual(await seen({ busy: () => times.shift() }), ['unknown', 'too-early', []]);
@@ -268,6 +274,12 @@ test('an archive that is running, that is being prepared, or that ends while it 
     assert.deepEqual(await seen({ archives: [{ started_at: at(10), finished_at: at(3), status: 'done' }] }), ['unknown', 'not-recorded', [[at(10), 'not-known', null]]]);
     const back = (start) => seen({ archives: [{ started_at: start, finished_at: at(-3000), status: 'done' }] });
     assert.deepEqual([(await back(at(9) - DAY))[1], (await back(at(9) - DAY - 1000))[1]], ['not-recorded', null], 'it counts for a day');
+});
+
+test('the wait after a start of the server covers the second try of the recovery', () => {
+    const text = fs.readFileSync(path.join(__dirname, '../../backend/features/archive/visitorScheduler.js'), 'utf8');
+    const minutesOf = (name) => Number(new RegExp(`const ${name} = (\\d+) \\* 60 \\* 1000;`).exec(text)[1]);
+    assert.ok(RECOVERY_MS > (minutesOf('FIRST_TICK_MS') + minutesOf('TICK_MS')) * MIN, `${minutesOf('FIRST_TICK_MS')} and ${minutesOf('TICK_MS')} minutes`);
 });
 
 test('an export, a download or a clean up is a lead with what its audit row stands for', async () => {

@@ -27,6 +27,9 @@ const AUDIT_KEEP_DAYS = 365; // archive/retention.js deletes audit rows after 1 
 // covered by them, so its end is only "by its record"
 const LINES_BEFORE_MS = 3 * HOUR_MS;
 const WARM_UP_MS = 4.5 * 60 * 1000; // as in aiops/detectors.js: how long answers after a start can be slow for that alone
+// The recovery of visitorScheduler.js writes the end of an archive run that a restart cut off: at the start of the server,
+// and after a try that failed 2 and 17 minutes later. A row that has no end after that is one whose end was never saved
+const RECOVERY_MS = 20 * 60 * 1000;
 const ROUNDING_MS = 500; // MySQL rounds the times that this app fills in to the nearest second
 
 // All times are whole seconds in UTC. The rounds, the audit rows and the PC samples are found by the index on their time:
@@ -204,7 +207,7 @@ function createRecords(given) {
                     startedAt: timeOf(row.started_at), finishedAt: timeOf(row.finished_at), status: row.status, live: Boolean(runner.progressFor(row.id))
                 }));
                 // busy before or after: an archive can end, or begin, while its row is read. Then the check is asked again
-                return { cut, rows, busy: before || runner.isBusy(), now: d.now() };
+                return { cut, rows, busy: before || runner.isBusy(), starting: d.upMs() < RECOVERY_MS, now: d.now() };
             },
             async exports() {
                 const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action }));
@@ -278,5 +281,5 @@ function createRecords(given) {
     return { recordsFor };
 }
 
-module.exports = { ...createRecords(), createRecords, refusalOf, MOST };
+module.exports = { ...createRecords(), createRecords, refusalOf, MOST, RECOVERY_MS };
 // <Jun Kai end>
