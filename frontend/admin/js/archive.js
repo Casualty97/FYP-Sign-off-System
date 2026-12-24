@@ -186,7 +186,7 @@ const archiveView = makeSubmissionList({
 function updateArchiveCounts(total, filtered, activeFilters) { archiveView.showFilterState(activeFilters); }
 function renderArchivePage() { archiveView.render(); }
 function updateArchivePaginationControls(totalItems, totalPages) { archiveView.pager(totalItems, totalPages); }
-function archiveDeleted(feedbackId) { archiveView.deleted(feedbackId); } // called by feedbackDeletion.js after a delete
+function archiveDeleted(feedbackId, photoNote) { archiveView.deleted(feedbackId, photoNote); } // called by feedbackDeletion.js after a delete
 
 function clearArchiveSelection() {
     document.querySelectorAll('.archive-select-checkbox').forEach((box) => { box.checked = false; });

@@ -303,7 +303,9 @@ function auditSentence(log) {
         .replace(/ \{id\}/g, hasId ? ` #${log.target_id}` : '')
         .replace(/\{n\} /g, hasId ? `${log.target_id} ` : '')
         .replace(/\{name\}/g, AUDIT_NAMES[name] || name.replace(/[-_.]/g, ' ') || 'a setting');
-    return { text, known: true };
+    // a delete whose photo stayed: "feedback:1 photo not deleted (EBUSY)"
+    const photos = /^\d+ photos? not deleted /.test(name) ? `, ${name}` : '';
+    return { text: text + photos, known: true };
 }
 
 // tag colour: amber for refusals and failures, red for deletes, green for adds, purple for downloads, exports and
