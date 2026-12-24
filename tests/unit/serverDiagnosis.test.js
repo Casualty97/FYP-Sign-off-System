@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { diagnose, forIncident, groupOf, windowOf, readRangeOf } = require('../../backend/features/maintenance/serverDiagnosis');
+const { outageAnomaly } = require('../../backend/features/aiops/incidents');
 
 const OPENED = '2026-12-17T04:00:00.000Z'; // 12:00 pm in Singapore
 const O = Date.parse(OPENED);
@@ -117,6 +118,11 @@ test('a block of the admin server explains a database incident only when a slow 
     const lateAt = (by) => (s) => (s < -300 ? {} : { at: at(s + by), mono: O + (s + by) * 1000 - Date.parse(STARTED), spanMs: s === -300 ? 30000 + by * 1000 : 30000 });
     const heldUp = (incident, by) => causeOf(diagnose(incident, { admin: series({ change: lateAt(by), to: 90 }), kiosk: series({ pid: 20 }) }, NOW), 'blocked').unknown.filter((line) => /check saved/.test(line));
     assert.deepEqual([heldUp(down, 6), heldUp(down, 4), heldUp(slow(), 6)], [[first], [], [fits('11:55 am')]]);
+    // an outage that the anomaly detection wrote afterwards failed its own reads, which do not give up after 5 s
+    for (const endKnown of [true, false]) {
+        const outage = outageAnomaly({ since: O, until: O + 600000, lastFailedAt: O + 540000, failures: 10, message: 'x', endKnown });
+        assert.deepEqual(held({ ...outage, opened_at: OPENED }, [0]).for, [NOT_ANSWER('12:00 pm')]);
+    }
     // the 5 s are the ones of the check itself
     assert.match(fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'features', 'health', 'checks.js'), 'utf8'), /SELECT VERSION\(\) AS version[^\n]*, 5000, 'MySQL'\)/);
     // early: every block seen was over before the first slow or failed check, so none of them is a cause to look into
@@ -191,6 +197,9 @@ test('a server that holds a large part of the memory all the time is said to be 
         assert.deepEqual(flat(up(by)), [undefined], name);
         assert.deepEqual(flat(() => ({ rssMb: 4300 }), (s) => ({ rssMb: up(by)(s).rssMb - 4000 })), [undefined], `${name} of the other server`);
     }
+    // the other server gave memory back and took it again just before the opening: 163 MB is under a percent of the PC, 164 is not
+    const dip = (mb) => (s) => ({ rssMb: s > -420 && s < -60 ? 3900 - mb : 3900 });
+    assert.deepEqual([163, 164, 1300].map((mb) => flat(() => ({ rssMb: 4300 }), dip(mb))[0]), ['flat', undefined, undefined]);
     // the figures are whole MB, so one MB is no rise and two are
     assert.deepEqual([flat(up((i) => (i > 20 ? 1 : 0)))[0], flat(up((i) => (i > 20 ? 2 : 0)))], ['flat', [undefined, rose('admin', 4300, 4302)]]);
     // a reading without its memory figure can hide a rise

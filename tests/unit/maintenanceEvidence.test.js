@@ -617,6 +617,12 @@ test('the investigation reads the last 90 days of the four tables, and an incide
     const inside = await investigation.forIncident(at(edge), { now, reader, dbCheck: () => null });
     assert.deepEqual([inside.state, inside.days], ['not-enough-history', 90]);
     assert.equal(reads, 1);
+    // the days are the ones that were counted: incidents from before the first stored health round are not in the counts
+    for (const [back, days] of [[30 * DAY + HOUR, 30], [12 * HOUR, 1], [null, null]]) {
+        investigation.forget();
+        const rounds = (sql, params) => query(sql, params).then((rows) => (!/health_check_results/.test(sql) ? rows : back === null ? [] : rows.slice(0, 2).map((row) => ({ ...row, t: now - back }))));
+        assert.equal((await investigation.forIncident(at(edge), { now, reader: () => investigation.read(rounds, now), dbCheck: () => null })).days, days, String(back));
+    }
     investigation.forget();
 });
 

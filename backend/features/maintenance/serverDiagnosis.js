@@ -392,14 +392,16 @@ function cpuSecondsOf(lines, l) {
 // The admin server runs and times the database check, so a block during that check makes MySQL look slow, and one of 5 s or
 // more can make the check fail. That only holds for a block at the time of one of the incident's checks. { word, since,
 // slow, opened }: the time of the first check that opened the incident, of all the slow ones (only used for a slow
-// incident: a failed check after the first has no saved time) and of the opening (ms), or null when the evidence is not of this opening
+// incident: a failed check after the first has no saved time) and of the opening (ms). ownReads: an outage that the anomaly
+// detection wrote afterwards (outageAnomaly in aiops/incidents.js) failed its own reads, not this check. null when the
+// evidence is not of this opening
 function dbChecksOf(incident, startMs) {
     if (String(incident.detector) !== 'services' || String(incident.subject) !== 'database') return null;
     const evidence = incident.evidence || {}, slow = String(incident.kind) === 'slow';
     const since = timeOf(evidence.since);
     if (!(since <= startMs)) return null;
     const later = (Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null);
-    return { word: slow ? 'slow' : 'failed', since, slow: [since, ...later], opened: startMs };
+    return { word: slow ? 'slow' : 'failed', since, slow: [since, ...later], opened: startMs, ownReads: evidence.endKnown !== undefined };
 }
 const fromOf = (l) => Date.parse(l.at) - (spanOf(l) || EVERY_MS + SLACK_MS);
 const isEarly = (l, checks, shift) => Date.parse(l.at) + shift < checks.since - ROUND_MS;
@@ -409,7 +411,7 @@ function dbCheckLine(l, checks, shift, heldMs) {
     if (isEarly(l, checks, shift)) return `That was before the first ${checks.word} database check of this incident (${clock(checks.since)}), so the block does not explain it.`;
     const fits = (t) => t > from - shift && t - ROUND_MS <= at + shift;
     if (checks.word === 'failed') {
-        if (heldMs < CHECK_LIMIT_MS - READ_SHORT_MS || !(from - shift < checks.opened)) return null;
+        if (checks.ownReads || heldMs < CHECK_LIMIT_MS - READ_SHORT_MS || !(from - shift < checks.opened)) return null;
         if (!fits(checks.since)) return `Only the first failed check of this incident (${clock(checks.since)}) has a saved time, so it is not known whether a later one ran during this block.`;
         return `The failed database check saved at ${clock(checks.since)} ran at about that time. The admin server runs that check itself and gives up on it after ${CHECK_LIMIT_MS / 1000} seconds, ` +
             'so if it was blocked then, the check may have failed even though the database was fine.';
@@ -665,7 +667,7 @@ function shareCause(readings, kind, covers, win, detector) {
             cause.for.push(`The ${NAMES[t.server]}'s memory went up in these minutes, from ${t.first[2]} MB at ${clock(Date.parse(t.first[1].at))} to ${t.last[2]} MB at ${clock(Date.parse(t.last[1].at))}.`);
         }
         const own = trends.find((t) => t && t.server === seen.server);
-        if (detector !== 'drift' && complete(covers) && trends.every((t) => t && t.flat) && (own.high - own.low) / least < 0.01) {
+        if (detector !== 'drift' && complete(covers) && trends.every((t) => t && t.flat && (t.high - t.low) / least < 0.01)) {
             cause.trend = 'flat';
             cause.for.push(`Its ${own.n} readings in these minutes were ${own.low === own.high ? 'all ' : `${own.low} to `}${own.high} MB, so they do not show it rising.`);
         }
