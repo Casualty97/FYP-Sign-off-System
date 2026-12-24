@@ -277,7 +277,7 @@ test('what visitors prove after an outage whose end nobody saw is only that the 
     const file = async (rows, walks, now = 600, endKnown = false) => {
         const store = memoryStore(), engine = createEngine({ store, now: () => new Date(Date.parse(at(540))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30 }) });
         const id = await engine.recordOutage({ since: Date.parse(at(3)), until: Date.parse(at(62)), lastFailedAt: Date.parse(at(62)), failures: 60, endKnown });
-        const data = { walks: walks.map(([t, tested]) => ({ t: Date.parse(at(t)), state: 'ok', steps: [{ key: 'save', state: 'ok', testedAt: at(tested) }] })), snaps: [], health: [], incidents: [], journeysCut: null,
+        const data = { walks: walks.map(([t, tested]) => ({ t: Date.parse(at(t)), state: 'ok', steps: tested === null ? [{ key: 'db', state: 'unknown' }] : [{ key: 'save', state: 'ok', testedAt: at(tested) }] })), snaps: [], health: [], incidents: [], journeysCut: null,
             journeys: rows.map(([t, saved]) => ({ t: Date.parse(at(t)), outcome: 'saved', feedback_id: 1, server: 'main', email_state: 'sent', committed_at: saved ? at(saved) : null })) };
         const receipt = await impact.forIncident(await store.get(id), { load: async () => data, oldest: async () => START - 5 * 86400000, events: store.events, tracing: () => true, snapEvery: () => 300000, now: Date.parse(at(now)), timing: null });
         const clock = Date.now;
@@ -290,6 +290,7 @@ test('what visitors prove after an outage whose end nobody saw is only that the 
     };
     assert.equal(await file([[99, 100]], []), 'Proof from visitors A visitor sign off was saved at 10:40 am, so the database answered again by then. No passed visitor path check is recorded in the hour after the last failed check (10:02 am).');
     assert.equal(await file([[99, null]], [[105, 40]]), 'Proof from visitors A visitor sign off that came in at 10:39 am was saved, so the database answered again. The visitor path check passed at 10:45 am, so the database answered again by then.');
+    assert.equal(await file([], [[105, null]]), await file([], []), 'a check that could not tell about the database proves nothing');
     assert.equal(await file([], []), 'Proof from visitors No saved visitor sign off is recorded in the hour after the last failed check (10:02 am). No passed visitor path check is recorded in the hour after the last failed check (10:02 am). When the database answered again is not known.');
     assert.equal(await file([], [], 82), 'Proof from visitors No saved visitor sign off is recorded in the 20 min after the last failed check (10:02 am) so far. No passed visitor path check is recorded in the 20 min after the last failed check (10:02 am) so far. When the database answered again is not known.');
     // an end that a check saw keeps its words

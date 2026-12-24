@@ -239,7 +239,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave
-        const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t) : [];
+        // for an outage nobody saw end, only a check that reached the database counts
+        const reached = (w) => endKnown || (w.steps || []).some((s) => s && ['db', 'save'].includes(s.key) && s.state === 'ok');
+        const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok' && reached(w)).sort((a, b) => a.t - b.t) : [];
         const firstPass = walksKnown ? passes.find((w) => savedAfter(w, end)) || null : null;
         const oldSave = passes.find((w) => !savedAfter(w, end) && (!firstPass || w.t < firstPass.t)) || null;
         const saved = firstSaved ? msOf(firstSaved.row.committed_at) : null;
