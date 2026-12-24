@@ -150,9 +150,9 @@ test('no line shows the name of a photo or an address of a visitor, wherever it 
 test('every address that the form takes goes, and what stands around it stays', () => {
     for (const [line, clean] of [
         ['553 5.1.3 <Zebraquokka@gmail,com.sg>: rejected', '553 5.1.3 <<email>>: rejected'], ['<Zebraquokka@my_mail.example.org>', '<<email>>'], ['Zebraquokka@mail.123.', '<email>.'],
-        ['<Zebraquokka@(home).example.org>: rejected', '<<email>>: rejected'], ['(to Zebraquokka@example.org)', '(to <email>)'], ['Zebraquokka/Tan=1@example.org', '<email>'], ['Zebraquokka,(Tan)@example.org', '<email>'],
+        ['<Zebraquokka@(home).example.org>: rejected', '<<email>>: rejected'], ['(to Zebraquokka@mail.(home).org)', '(to <email>)'], ['Zebraquokka/Tan=1@example.org', '<email>'], ['"Zebraquokka":(Tan@example.org', '<email>'], ['"Zebraquokka":(@example).org', '<email>'],
         ['<a@b,com>: rejected', '<<email>>: rejected'], ['to a@b.com.', 'to <email>.'], ['a@b.com, c@d.com', '<email>, <email>'], ['a@b.com,Zebraquokka@d.com;e@f.com', '<email>,<email>;<email>'],
-        ['["a@b.com","Zebraquokka@d.com"]', '["<email>","<email>"]'], ["'Zebraquokka@x'y.com'", "'<email>'"], ['"Zebraquokka@x).com"', '"<email>"'],
+        ['["a@b.com","Zebraquokka@d.com"]', '["<email>","<email>"]'], ["'Zebraquokka@x'y.com'", "'<email>'"], ['Zebraquokka@x.y)z.com (kept)', '<email> (kept)'], ["to 'Zebraquokka'@'mail.org'", "to '<email>'"], ['/npm/Zebraquokka@10.0.0.5', '<email>'],
         [JSON.stringify({ email: 'Zebraquokka"Tan@example.org', n: 1 }), '{"email":"<email>","n":1}'], [`${'z'.repeat(300)}@example.org`, `${'z'.repeat(46)}<email>`]
     ]) assert.equal(withoutVisitor(line), clean);
     const start = performance.now();
@@ -169,7 +169,7 @@ test('a line without a visitor is printed and kept as it was, and the masked add
     const error = new Error('no name in it');
     const texts = [
         'Uploads folder: C:\\kiosk\\uploads\\photos', '[visitor email held back] the daily limit of the kiosk', `Email to ${emailForLog('jo.tan@example.org')} failed`, `(${emailForLog('jo@(home).gmail,com')})`,
-        "Access denied for user 'root'@'localhost'", "Access denied for user 'kiosk'@'192.168.1.5'", 'npm @xenova/transformers@2.1.0', 'https://cdn.example/npm/chart.js@4.4.0/dist/chart.umd.js',
+        "Access denied for user 'root'@'localhost'", "Access denied for user 'kiosk'@'192.168.1.5'", 'npm @xenova/transformers@2.1.0', '@xenova/x.js of root@localhost', 'at x (C:\\k\\node_modules\\@xenova\\x.js:1:2)', 'https://cdn.example/npm/chart.js@4.4.0/dist/chart.umd.js',
         'photos/lost-found/12.png does not match its checksum.', '/uploads/photos/12.jpg 404', 'settings.json.damaged-2026-12-24T12-25-54-178Z', 'POST /api/admin/data-export/photos/all: 500'
     ];
     const { printed, kept } = captured(() => { texts.forEach((text) => console.warn(text)); console.error(error); });

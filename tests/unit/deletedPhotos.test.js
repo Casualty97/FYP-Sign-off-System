@@ -250,7 +250,7 @@ test('when the note cannot be saved, only the answer names the photos that someb
     const { note } = await photos.finish(query);
     assert.equal(note, '5 photos could not be deleted, because another program may have them open (EBUSY). They will not be tried again, so somebody has to delete them by hand on the server PC.');
     assert.equal(photos.answer(), `${note.slice(0, -1)}: ${files.slice(0, 3).join(', ')} and 2 more`);
-    await gone('photos/Mei_1.png');
+    for (const stored of ['', 'photos/Mei_1.png']) await gone(stored); // a record without a photo does not start it again
     fs.rmSync(notesFolder);
     await gone('photos/Mei_1.png');
     fs.rmSync(notesFolder, { recursive: true });
