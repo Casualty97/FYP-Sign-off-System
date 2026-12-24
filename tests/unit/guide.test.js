@@ -615,6 +615,15 @@ test('an archive that is still running is not saved again at each try, but its e
     const [archive] = ended.body.step.checks;
     assert.deepEqual([said(ended), archive.outcome, archive.reason, archive.runs.map((run) => [run.end, run.ended]), ended.body.guide.next.again], [[200, 'yes'], 'lead', null, [[at(25), 'known']], []]);
     assert.deepEqual([said(await w.press('checks')), (await w.steps()).length], [[409, 'nothing-to-check'], 3]);
+
+    // the same end right after a look that saw it running: outcome and reason are the same in both, and it is saved
+    const other = await world({ archives: [{ id: 31, started_at: at(12), finished_at: null, status: 'running' }], busy: () => true, live: 31 });
+    await other.press('checks');
+    other.k.now += 30000;
+    assert.deepEqual(said(await other.press('checks')), [409, 'nothing-new']);
+    other.k = kiosk({ now: at(26), archives: [{ id: 31, started_at: at(12), finished_at: at(25), status: 'done' }], admin: series(ADMIN, at(-60, 10), at(26)), wall: series(4300, at(-60, 10), at(26)) });
+    const over = await other.press('checks');
+    assert.deepEqual([said(over), outcomes(over.body.step.checks), over.body.step.checks[0].runs.map((run) => run.ended), (await other.steps()).length], [[200, 'yes'], ['archive lead'], ['known'], 2]);
 });
 
 test('a closed incident is never timed: the newest regular round stands in once, while no reading is saved, and a second look takes none', async () => {
