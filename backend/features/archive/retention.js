@@ -45,7 +45,7 @@ const fs = require('fs');
 const path = require('path');
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json'); // <Jun Kai/> the number of days is in it
 const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
-const { deletePhoto } = require('./photoDelete'); // <Jun Kai/>
+const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
 const LONGTERM_RETENTION_VALUES = new Set(['longterm', 'indefinite']);
@@ -159,9 +159,12 @@ const idsOf = (rows) => {
 };
 
 // What this run did, and what it could not do. The lines name no visitor and no file, because a file name holds the name
-function printResult({ photos, emails, undated, stuck, failed }) {
+function printResult({ photos, emails, undated, stuck, failed, again }) {
     const cleared = [photos && count(photos, 'photo'), emails && count(emails, 'email address', 'email addresses')].filter(Boolean);
     if (cleared.length) console.log(`🧹 Retention cleanup: ${cleared.join(' and ')} of expired sign offs cleared`);
+    // the photos that still stay were told when their record was deleted, and not again at every run
+    if (again.deleted) console.log(`🧹 Retention cleanup: ${count(again.deleted, 'photo')} of deleted records, which could not be deleted before, ${again.deleted === 1 ? 'is' : 'are'} gone now`);
+    if (again.left) console.debug(`🧹 Retention cleanup: ${count(again.left, 'photo')} of deleted records still cannot be deleted`);
     if (stuck.length) {
         const reasons = [...new Set(stuck.map((photo) => photo.problem))].join(', ');
         console.warn(`⚠️ Retention cleanup: ${count(stuck.length, 'photo')} could not be deleted (${reasons}). The path stays in the record and the next run tries again. ${idsOf(stuck)}`);
@@ -172,7 +175,7 @@ function printResult({ photos, emails, undated, stuck, failed }) {
 
 // Main cleanup function removes expired emails and photos
 async function cleanupExpiredData() {
-    const result = { photos: 0, emails: 0, undated: [], stuck: [], failed: [] };
+    const result = { photos: 0, emails: 0, undated: [], stuck: [], failed: [], again: { deleted: 0, left: 0 } };
     // a photo or an email that fails never keeps the others from being cleaned
     const step = async (work) => { try { await work(); } catch (error) { result.failed.push(error.message); } };
 
@@ -201,6 +204,7 @@ async function cleanupExpiredData() {
             if (feedback.email_encrypted) await step(() => clearEmail(feedback, isOver, result));
         }
     });
+    await step(async () => { result.again = await tryAgain(ask); }); // needs no number of days, so the settings file does not matter
     printResult(result);
 }
 // <Jun Kai end>

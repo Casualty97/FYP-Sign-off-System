@@ -342,8 +342,9 @@ function makeSubmissionList(cfg) {
         view.render();
     };
 
-    // After a delete (feedbackDeletion.js): the list stays on its page, and an open panel moves on to the next submission
-    view.deleted = (feedbackId) => {
+    // After a delete (feedbackDeletion.js): the list stays on its page, and an open panel moves on to the next submission.
+    // photoNote: the server's sentence when a photo could not be deleted
+    view.deleted = (feedbackId, photoNote = '') => {
         const id = Number(feedbackId);
         const list = cfg.list();
         const index = list.findIndex((item) => Number(item.id) === id);
@@ -357,7 +358,7 @@ function makeSubmissionList(cfg) {
         if (panelWasOnIt && !neighbour) view.close(false);
         if (panelWasOnIt && neighbour) view.openId = Number(neighbour.id);
         view.render();
-        view.say(`Deleted the submission of ${gone && gone.name ? gone.name : 'the visitor'}.`);
+        view.say(`Deleted the submission of ${gone && gone.name ? gone.name : 'the visitor'}.${photoNote ? ` ${photoNote}` : ''}`);
         // the keyboard lands on the panel that moved on, or on the row that took the deleted row's place
         if (view.openId !== null) return el(`${cfg.key}-panel-title`)?.focus({ preventScroll: true });
         const rows = document.querySelectorAll(`#${cfg.key}-table-body tr[data-feedback-id]`);
@@ -371,7 +372,7 @@ function makeSubmissionList(cfg) {
         if (!status) return;
         status.textContent = text;
         clearTimeout(view.sayTimer);
-        view.sayTimer = setTimeout(() => { status.textContent = ''; }, 6000);
+        view.sayTimer = setTimeout(() => { status.textContent = ''; }, Math.max(6000, text.length * 80)); // time to read a longer one
     };
 
     document.addEventListener('DOMContentLoaded', () => {

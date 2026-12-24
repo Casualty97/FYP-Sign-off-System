@@ -8,6 +8,7 @@ const auth = require('../../core/auth');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { logAudit } = require('../../core/audit');
+const { withoutVisitor } = require('../../core/log');
 const cacheStore = require('../analysis/cacheStore');
 const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
@@ -15,6 +16,7 @@ const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
+const { photosOfDeleted } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const saveGate = require('./saveGate');
 
@@ -400,39 +402,20 @@ async function purgeAnalysisCache(feedbackRecords) {
     if (texts.size) await cacheStore.purgeTexts(texts);
 }
 
-// Unlinks the photo files of the deleted rows that no remaining row points at; returns a warning or null
+// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null
 async function cleanUp(photoSources, feedbackRecords) {
-    const dbPaths = [...new Set((photoSources || []).map((s) => s.path).filter(Boolean))];
-    const stillUsed = new Set();
-    for (const part of chunks(dbPaths)) {
-        const rows = await query(
-            `SELECT photo_path AS p FROM feedback WHERE photo_path IN (?)
-             UNION SELECT processed_photo_path FROM feedback WHERE processed_photo_path IN (?)
-             UNION SELECT item_photo_path FROM lost_found_reports WHERE item_photo_path IN (?)`, [part, part, part]);
-        for (const row of rows) stillUsed.add(String(row.p).toLowerCase());
-    }
-    const problems = [];
-    for (const dbPath of dbPaths) {
-        if (stillUsed.has(dbPath.toLowerCase())) continue;
-        const file = files.resolveUploadPath(dbPath);
-        if (!file) continue;
-        try {
-            await fs.promises.unlink(file);
-        } catch (error) {
-            if (error.code !== 'ENOENT') problems.push(error.code || error.message);
-        }
-    }
+    const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
+    const { note } = await photos.finish(query);
     try {
         await purgeAnalysisCache(feedbackRecords || []);
     } catch (error) {
         console.debug(`Visitor archive: analysis cache purge skipped (${error.message})`);
     }
-    if (!problems.length) return null;
-    return `The records were deleted, but ${problems.length} photo file${problems.length === 1 ? '' : 's'} could not be removed (${problems[0]}).`;
+    return note ? `The records were deleted, but ${note}` : null;
 }
 
 async function finishRun(job, status, message, extra = {}) {
-    const error = message ? String(message).slice(0, 500) : null;
+    const error = message ? withoutVisitor(message).slice(0, 500) : null; // the history and the page show it
     try {
         await updateRun(job.runId, { status, stage: 'finished', finished_at: new Date(), error_message: error, ...extra });
     } catch (updateError) {

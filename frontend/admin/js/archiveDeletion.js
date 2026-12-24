@@ -171,7 +171,7 @@ async function deleteSelectedArchive() {
             throw new Error(data.error || `The records were not deleted (server answer ${response.status})`); // <Jun Kai/>
         }
         // <Jun Kai start> the server's sentence when a VIP leaf was kept
-        archiveView.say(`Deleted ${data.deletedCount} record(s)${data.vipNote ? `. ${data.vipNote}` : ''}.`); // <Jun Kai/> a status line, not an alert box
+        archiveView.say(`Deleted ${data.deletedCount} record(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`); // <Jun Kai/> a status line, not an alert box
         // <Jun Kai end>
 
         // Uncheck select-all
@@ -224,7 +224,7 @@ async function bulkDeleteByDate() {
             throw new Error(data.error || `The records were not deleted (server answer ${response.status})`); // <Jun Kai/>
         }
         // <Jun Kai start> with the server's sentence when a VIP leaf was kept
-        archiveView.say(`Deleted ${data.deletedCount} record(s) and ${data.photosDeleted} photo(s)${data.vipNote ? `. ${data.vipNote}` : ''}.`); // <Jun Kai/>
+        archiveView.say(`Deleted ${data.deletedCount} record(s) and ${data.photosDeleted} photo(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`); // <Jun Kai/>
         closeArchiveDeletePanel(false); // <Jun Kai/> the window gives the focus back itself
         // <Jun Kai end>
 
