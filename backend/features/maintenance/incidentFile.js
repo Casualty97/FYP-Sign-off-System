@@ -23,10 +23,11 @@ const PLAIN = {
     AIOPS_LOCAL_AI_ON: 'The AI adviser was switched on',
     AIOPS_LOCAL_AI_OFF: 'The AI adviser was switched off',
     AIOPS_INCIDENT_FIX: 'A fix was approved on an incident',
-    // written before the start, and also for a dry run or a test incident, which start nothing
+    // written before the start, and also for a dry run, which starts nothing. A test incident never runs by itself
     AIOPS_INCIDENT_FIX_AUTO: 'An automatic fix was due on an incident',
-    AIOPS_INCIDENT_FIX_VERIFIED: 'The checks after a fix passed',
-    AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'The checks after a fix failed',
+    // the audit row does not say whether the fix started anything: the kiosk server can be running already
+    AIOPS_INCIDENT_FIX_VERIFIED: 'A fix was asked for on an incident, and the checks after that passed',
+    AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'A fix was asked for on an incident, but the checks after that failed',
     AIOPS_INCIDENT_FIX_STOPPED: 'A fix stopped running by itself after 2 tries',
     // the audit row does not say which answer it was
     AIOPS_INCIDENT_VERDICT: 'An incident was marked real or a false alarm',

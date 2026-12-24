@@ -33,11 +33,15 @@ const mtlPct = (ms) => (((ms - mtl.from) / MTL_SPAN) * 100).toFixed(3);
 const mtlLine = (o) => (o && o.line && typeof o.line.blocks === 'string' && miMs(o.line.from) !== null ? o.line : null);
 const mtlSaved = () => { try { return localStorage.getItem(MTL_KEY); } catch (err) { return null; } };
 const mtlDefault = () => { const s = mtlSaved(); return s === 'open' || s === 'shut' ? s === 'open' : window.innerHeight >= 820; };
-// a fix that really ran: tests and dry runs start nothing. A restart of the admin server by startAll.js counts as
-// one too (it worked when the admin server kept running), unless it was marked as a false alarm.
+// a fix that really ran: tests and dry runs start nothing, and neither does one that found the server running already. A
+// restart of the admin server by startAll.js counts as one too (it worked when the admin server kept running), unless it
+// was marked as a false alarm.
 const mtlRestart = (inc) => miIsRestart(inc) && inc.verdict !== 'false-alarm';
-const mtlRan = (inc) => !inc.test && !!((inc.fix && ['started', 'failed'].includes(inc.fix.state) && !inc.fix.dryRun) || (inc.fixRun && !inc.fixRun.test && !inc.fixRun.dryRun) || mtlRestart(inc));
-const mtlFailed = (inc) => (mtlRestart(inc) ? !miRestartHeld(inc) : !!((inc.fix && inc.fix.state === 'failed') || (inc.fixRun && inc.fixRun.ok === false)));
+const mtlRan = (inc) => !inc.test && (mtlRestart(inc) || (miRanFix(inc.fixRun) && !(inc.fix && inc.fix.state === 'running')));
+const mtlFailed = (inc) => (mtlRestart(inc) ? !miRestartHeld(inc) : !!inc.fixRun && inc.fixRun.proof === 'failed');
+// the dot of a fix on an incident's mark: red when it failed, green when its checks passed or the restart lasted, and
+// none while its result is not known, because green would say that it worked
+const mtlDot = (inc) => (!mtlRan(inc) || (!mtlRestart(inc) && inc.fixRun.proof === 'unknown') ? '' : mtlFailed(inc) ? 'failed' : 'started');
 const mtlEnd = (inc, now) => (miDone(inc) ? (miMs(inc.resolved_at) ?? miMs(inc.opened_at)) : now);
 
 // a fix that was still offered or waiting when the incident closed never ran
@@ -342,10 +346,10 @@ function mtlMarks() {
     });
     const top = Math.round(E.inc.offsetTop - E.marks.offsetTop + Math.max(0, (laneH - MTL_H) / 2));
     const html = put.map(({ inc, x, w, more }) => {
-        const fix = mtl.f !== 'faults' && mtlRan(inc);
+        const fix = mtl.f !== 'faults' ? mtlDot(inc) : '';
         const what = (inc.test ? 'Test: ' : '') + miNoStop(incidentText(miStr(inc.title)));
         const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + miNoStop(mtlFixWord(inc)) + '. Open its file.';
-        return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${mtlFailed(inc) ? 'failed' : 'started'}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${top}px;width:${((w / W) * 100).toFixed(3)}%" aria-label="${miEsc(label)}"></button>`;
+        return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${fix}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${top}px;width:${((w / W) * 100).toFixed(3)}%" aria-label="${miEsc(label)}"></button>`;
     }).join('');
     if (html === mtl.marks) return;
     // the mark that has the keyboard, and the one the incident file goes back to, survive the repaint
@@ -387,7 +391,7 @@ function mtlIncTip(m) {
     const seen = Number(inc.occurrences) || 1, more = Number(m.dataset.more) || 0;
     // the title of a restart already says how it ended, so the tip says how long the admin server was gone instead
     const gap = mtlRestart(inc) ? miRestartGap(inc) : '';
-    const how = mtlRestart(inc) ? (gap ? 'Gone for ' + gap : '') : miNoStop(miEnding(inc, null)[1]);
+    const how = mtlRestart(inc) ? (gap ? 'Gone for ' + gap : '') : miNoStop(miEnding(inc)[1]);
     mtlShowTip(m.getBoundingClientRect(), `<b>${miEsc(miStamp(inc.opened_at))}${seen > 1 ? ', seen ' + miTimes(seen) : ''}</b>` +
         `<span>${inc.test ? 'Test: ' : ''}${miEsc(miNoStop(incidentText(miStr(inc.title))))}.${how ? ' ' + miEsc(how) + '.' : ''}</span>` +
         `<span>${miEsc(miNoStop(mtlFixWord(inc)))}.</span>` +
@@ -487,7 +491,7 @@ function mtlHour(h) {
 const mtlOpenRows = new Set();
 
 // nothing while the outlook could not be read (null) or the server has none (undefined), so no made-up number shows.
-// One short row per forecast keeps the "Done by itself" list beside it in view; a click on a row shows its reasons.
+// One short row per forecast keeps the "What happened" list beside it in view; a click on a row shows its reasons.
 function mtlOutlook(a) {
     const got = !!a && typeof a === 'object';
     const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);

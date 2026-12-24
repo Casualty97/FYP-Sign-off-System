@@ -19,6 +19,27 @@ const LIST_MAX = 200;
 // Every query here runs on a small pool of its own, so the feed never takes a connection that a save is waiting for
 const query = async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0];
 
+// The same for a page that waits for the answer. core/readGuard.js does not watch this pool, so the wait ends here when
+// MySQL hangs, after about the same time. A query cannot be stopped, so it counts as out until it ends, and over MAX_OUT
+// no new one is sent (20 pages can be connected, and all of them read at the same moment when the feedback changes)
+const READ_MS = 8000;
+const MAX_OUT = 100;
+let out = 0;
+async function pageQuery(sql, params) {
+    const noAnswer = Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
+    if (out >= MAX_OUT) throw noAnswer;
+    out += 1;
+    const answer = query(sql, params).finally(() => { out -= 1; });
+    let timer;
+    // when the PC slept, the answer can have come in as well: it is read first, and only then the wait ends
+    const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer), READ_MS); });
+    try {
+        return await Promise.race([answer, waited]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 // The submissions of the past 7 days, newest first. Rows that only a wall screen wrote (their submission's own row has
 // not been written yet) have no received_at and are left out.
 const RECENT = `FROM submission_traces
@@ -38,7 +59,7 @@ const LIST_SQL = `SELECT ${COLUMNS} ${RECENT} LIMIT ?`;
 const BETWEEN_SQL = `SELECT ${COLUMNS} FROM submission_traces
     WHERE received_at >= ? AND received_at <= ? ORDER BY received_at, id LIMIT ?`;
 const BETWEEN_MAX = 2000;
-const between = (from, to, { run = query } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
+const between = (from, to, { run = pageQuery } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
 
 // One row that changes whenever one of the newest rows is added, removed or changed. Each column goes in as text, an
 // empty one as '', so a value moving from one column to the next still changes the checksum.
@@ -94,7 +115,7 @@ function readDisplay(read) {
 // The newest submissions, the wall screens' state, the tree the walls show and the server's time (the page works out
 // how long ago things were from it, not from the clock of the computer it runs on). run and display are swapped in by
 // the tests.
-async function recent(asked, { run = query, now = Date.now, display = chosenTree } = {}) {
+async function recent(asked, { run = pageQuery, now = Date.now, display = chosenTree } = {}) {
     const [traces, screens] = await Promise.all([run(LIST_SQL, [listLimit(asked)]), run(WALLS_SQL)]);
     const walls = { '2d': null, '3d': null };
     for (const screen of screens) {
@@ -196,7 +217,7 @@ function createTwinFeed({ read = readFingerprint, checkMs = CHECK_MS, heartbeatM
 }
 
 module.exports = {
-    createTwinFeed, recent, between, listLimit, formatEvent, fingerprintKey, reportOnce,
+    createTwinFeed, recent, between, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
     LIST_SQL, BETWEEN_SQL, BETWEEN_MAX, FINGERPRINT_SQL, CHECK_MS, LIFETIME_MS, MAX_CLIENTS, LIST_DEFAULT, LIST_MAX
 };
 // <Jun Kai end>
