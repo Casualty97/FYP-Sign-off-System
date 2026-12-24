@@ -152,12 +152,13 @@ function setEmailHealth(tone, line, sub, counts, time) {
 function emailHeldText(held) {
   if (!held) return '';
   if (!held.known) return 'Visitor emails held back in the last 24 hours: not known, because a log of the kiosk cannot be read.';
-  if (!held.n) return held.atLeast ? 'No visitor email was held back since the kiosk\'s log starts, which is less than 24 hours ago.' : '';
+  const first = held.firstAt ? `the first line in the kiosk's log (${emailAgo(held.firstAt)})` : 'the kiosk\'s log was made';
+  if (!held.n) return held.atLeast ? `No visitor email was held back since ${first}.` : '';
   const why = [];
   if (held.reasons.limit) why.push('The kiosk reached its limit of visitor emails for 24 hours.');
   if (held.reasons.share) why.push(`One device may use half of the visitor emails (${held.oneDevice} in 24 hours), and one reached that. A tablet of the centre with more sign offs needs a name under System Health, Tablets. Devices behind one router address count as one.`);
   const one = held.n === 1;
-  return `${held.atLeast ? 'At least' : 'In the last 24 hours'} ${held.n} visitor ${one ? 'email was' : 'emails were'} not sent${held.atLeast ? ' in the last 24 hours' : ''}, the last one ${emailAgo(held.lastAt)}. ${why.join(' ')} The sign offs are saved.`;
+  return `${held.atLeast ? 'At least' : 'In the last 24 hours'} ${held.n} visitor ${one ? 'email was' : 'emails were'} not sent${held.atLeast ? ' in the last 24 hours' : ''}, the last one ${emailAgo(held.lastAt)}. ${why.join(' ')} The sign offs are saved.${held.firstAt ? ` Nothing is known from before ${first}.` : ''}`;
 }
 
 function setEmailHeld(held) {

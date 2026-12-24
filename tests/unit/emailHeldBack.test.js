@@ -33,9 +33,9 @@ test('the held back emails of the last 24 hours are counted over the logs of bot
     const server = logFile(line(25, LINES.share) + line(5, LINES.share) + line(2, LINES.limit) + line(-1, LINES.limit));
     const kiosk = logFile(old + line(1, LINES.share) + line(0.5, 'a warning of something else', 'warn'));
     assert.deepEqual(day(server, kiosk), {
-        known: true, n: 3, atLeast: false, lastAt: new Date(NOW - HOUR).toISOString(), reasons: { limit: 1, share: 2 }
+        known: true, n: 3, atLeast: false, firstAt: null, lastAt: new Date(NOW - HOUR).toISOString(), reasons: { limit: 1, share: 2 }
     }, 'not the one of yesterday, and not one from a time when the clock was ahead');
-    assert.deepEqual(day(logFile(old), logFile('', 30)), { known: true, n: 0, atLeast: false, lastAt: null, reasons: { limit: 0, share: 0 } });
+    assert.deepEqual(day(logFile(old), logFile('', 30)), { known: true, n: 0, atLeast: false, firstAt: null, lastAt: null, reasons: { limit: 0, share: 0 } });
 });
 
 test('only a line that was written for the count is counted', () => {
@@ -57,7 +57,10 @@ test('a log that starts less than 24 hours ago gives a number that can be too lo
     const good = logFile(old);
     const young = logFile(line(3, LINES.share));
     assert.deepEqual([day(good, young).n, day(good, young).atLeast], [1, true]);
-    assert.equal(day(good, logFile('', 2)).atLeast, true, 'an empty log that was made 2 hours ago');
+    assert.equal(day(good, young).firstAt, new Date(NOW - 3 * HOUR).toISOString());
+    assert.equal(day(logFile(line(2, 'x') + line(1, 'y')), young).firstAt, new Date(NOW - 2 * HOUR).toISOString(), 'both logs are known from there on');
+    const empty = day(young, logFile('', 2));
+    assert.deepEqual([empty.atLeast, empty.firstAt], [true, null], 'an empty log that was made 2 hours ago');
     fs.writeFileSync(`${young}.1`, line(40, LINES.limit) + line(20, LINES.limit));
     assert.deepEqual([day(good, young).n, day(good, young).atLeast], [2, false], 'the older file goes on where the newer one starts');
     // a newer file that is longer than one look: what lies between the two looks is not known
@@ -100,13 +103,14 @@ test('the Email page says how many emails were held back, when and why, and neve
     const page = vm.createContext({ emailAgo: () => '5 min ago' });
     vm.runInContext(/function emailHeldText[\s\S]*?\n\}/.exec(source)[0], page);
     const said = (held) => vm.runInContext(`emailHeldText(${JSON.stringify(held)})`, page);
-    const held = (n, atLeast, reasons) => ({ known: true, n, atLeast, lastAt: 'x', oneDevice: 225, reasons: { limit: 0, share: 0, ...reasons } });
+    const held = (n, atLeast, reasons, firstAt = null) => ({ known: true, n, atLeast, firstAt, lastAt: 'x', oneDevice: 225, reasons: { limit: 0, share: 0, ...reasons } });
     assert.equal(said(held(0, false)), '');
     assert.equal(said({ known: false }), 'Visitor emails held back in the last 24 hours: not known, because a log of the kiosk cannot be read.');
-    assert.equal(said(held(0, true)), 'No visitor email was held back since the kiosk\'s log starts, which is less than 24 hours ago.');
+    assert.equal(said(held(0, true)), 'No visitor email was held back since the kiosk\'s log was made.');
+    assert.equal(said(held(0, true, {}, 'x')), 'No visitor email was held back since the first line in the kiosk\'s log (5 min ago).');
     assert.equal(said(held(1, false, { limit: 1 })), 'In the last 24 hours 1 visitor email was not sent, the last one 5 min ago. The kiosk reached its limit of visitor emails for 24 hours. The sign offs are saved.');
-    assert.equal(said(held(12, true, { share: 12 })), 'At least 12 visitor emails were not sent in the last 24 hours, the last one 5 min ago. One device may use half of the visitor emails (225 in 24 hours), and one reached that. '
-        + 'A tablet of the centre with more sign offs needs a name under System Health, Tablets. Devices behind one router address count as one. The sign offs are saved.');
+    assert.equal(said(held(12, true, { share: 12 }, 'x')), 'At least 12 visitor emails were not sent in the last 24 hours, the last one 5 min ago. One device may use half of the visitor emails (225 in 24 hours), and one reached that. '
+        + 'A tablet of the centre with more sign offs needs a name under System Health, Tablets. Devices behind one router address count as one. The sign offs are saved. Nothing is known from before the first line in the kiosk\'s log (5 min ago).');
     const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
     assert.match(html, /<div class="health-status-sub" id="email-health-held" hidden><\/div>/);
 });
