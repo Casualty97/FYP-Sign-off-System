@@ -245,13 +245,13 @@ test('writes that never end, with nothing else wrong: the health round ends, the
         // the next round is not blocked: it runs, and its INSERT is not sent after the one that waits
         const sentBefore = s.w.sent;
         const second = recorder.runNow();
-        await s.advance(20000);
+        await s.advance(40000); // time enough for two more writes to be given up, if they had been sent
         assert.ok((await second) && recorder.runs().length === 2, 'a second round ran while the first INSERT is still out');
         assert.equal(s.w.held.length, 1, 'no second INSERT waits in the pool');
         assert.equal(s.w.sent, sentBefore, 'nothing of the second round reached the pool');
 
         // the anomaly check counts as a failed database check, although every read would still answer
-        await s.advance(MINUTE - 40000 - 1000);
+        await s.advance(MINUTE - 1000);
         const first = await s.check();
         assert.equal(first.message, 'The database has not yet answered a statement of an earlier check');
         const firstAt = s.now() - 1000;
