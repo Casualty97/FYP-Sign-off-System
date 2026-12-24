@@ -353,7 +353,8 @@ const maintenanceGuide = (() => {
 
         // no button while another press is out, no step can be saved or the database does not answer. A wait after a
         // check that failed only holds back the presses that time the database
-        const hold = guide.pressing === true ? WORDS.note.pressing : !(guide.stepsLeft > 0) ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
+        // a load in the middle of this page's own press of the incident also says pressing, and that is no other press
+        const hold = guide.pressing === true && (!view.sending || view.sending === 'other') ? WORDS.note.pressing : !(guide.stepsLeft > 0) ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
         const wait = !closed && num(guide.readingAt) && !(view.now >= guide.readingAt) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
         // While a press is out the buttons stay in the tab order, so the reader keeps the place: they are only marked
         // as not available, and press() sends nothing
@@ -457,8 +458,7 @@ const maintenanceGuide = (() => {
         local: mt.localMode === 'down'
     });
 
-    // The guide of an answer takes the place of the old one in the detail of the incident, read the way the page reads
-    // it (miData), which keeps the same object in both places that hold the incident
+    // the guide of an answer goes into the detail of the incident, read as the page reads it (miData keeps one object in both stores)
     function put(key, guide) {
         miData(key).guide = guide;
         st.newest.set(key, guide);
@@ -466,7 +466,8 @@ const maintenanceGuide = (() => {
 
     // While a press of someone else or a save is still out, the incident is loaded again, so the buttons come back by themselves
     function again(key) {
-        if (!st.timer) st.timer = setTimeout(() => { st.timer = 0; loadIncidentDetail(key); }, AGAIN_MS);
+        // not in the middle of this page's own press: such a load would only show the lock of that press
+        if (!st.timer) st.timer = setTimeout(() => { st.timer = 0; if (!st.out) loadIncidentDetail(key); }, AGAIN_MS);
     }
 
     // Draws the page again, and nothing more for a reader who went elsewhere meanwhile. A reader whose button is gone
@@ -476,8 +477,7 @@ const maintenanceGuide = (() => {
         const was = document.activeElement, held = Boolean(was && was.dataset && String(was.dataset.act).indexOf('guide-') === 0), y = window.scrollY;
         mtIncidentsRepaint();
         if (!held) return;
-        // a narrow window scrolls as a whole, and the browser moves it when the line about the wait comes in under the
-        // button. The button that was just pressed keeps its place
+        // a narrow window scrolls as a whole, and the browser moves it when the line about the wait comes in: the pressed button keeps its place
         if (!answered && window.scrollY !== y) window.scrollTo(window.scrollX, y);
         const is = document.activeElement, box = document.querySelector('.mt-walk'), rows = box ? box.querySelectorAll('.mt-btns') : [];
         if (box && !(is && is.dataset && is.dataset.act)) box.focus({ preventScroll: true });
@@ -485,8 +485,7 @@ const maintenanceGuide = (() => {
         if (show) show.scrollIntoView({ block: 'nearest' });
     }
 
-    // The guide of an incident for the fault panel, with what this page knows about its presses. data: the detail of
-    // the incident as miData() gives it
+    // the guide of an incident for the fault panel, with what this page knows about its presses. data: its detail from miData()
     function html(id, data) {
         const key = String(id);
         // A load that was asked before the answer of a press can arrive after it, with an older guide: one of an

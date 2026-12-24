@@ -178,9 +178,11 @@ test('no second request goes out while one is on its way, right after an answer,
     p.click('guide-checks');
     p.click('guide-checks');
     p.stale({ act: 'guide-recheck' });
-    // the guide of another incident says that the page is busy, and none of its buttons says Checking
+    // The guide of another incident says that the page is busy, and none of its buttons says Checking. A load in the
+    // middle of the press says pressing, which is the lock of this very press: the button stays as it is
     const other = p.run("maintenanceGuide.html('2', mi.seen.get(id))");
-    assert.deepEqual([p.posts().length, count(other, 'A step for another incident is still being worked on.'), count(other, ' aria-disabled="true">'), count(other, '>Checking<')], [1, 1, 1, 0]);
+    p.run('mi.seen.get(id).guide.pressing = true; mtIncidentsRepaint()');
+    assert.deepEqual([p.posts().length, count(other, 'A step for another incident is still being worked on.'), count(other, ' aria-disabled="true">'), count(other, '>Checking<'), count(p.body(), 'aria-disabled="true">Checking</button>'), p.text().includes(PRESSING), p.run("maintenanceGuide.html('2', mi.seen.get(id))").includes(PRESSING)], [1, 1, 1, 0, 1, false, true]);
     await p.release();
     // the second click of a double click lands on the question that came with the answer, and an answer is final
     p.click('guide-answer-backup-yes');
@@ -288,12 +290,17 @@ test('a press that the server refused says why, and the page shows the state tha
     const shown = p.acts();
     await p.go('guide-recheck');
     assert.deepEqual([note(), p.acts(), p.gets(), count(p.body(), 'role="status"')], ['The saved steps could not be read, so nothing was done and nothing was saved. Try again.', shown, 0, 1]);
-    // a press of another admin is still out: the page looks again by itself until that press has ended
+    // a press of another admin is still out: the page looks again by itself until that press has ended, but not in the middle of a press of its own
     w.how.check = [8000];
     const other = w.press('recheck');
     await until(() => w.calls.check === 2);
     await p.go('guide-recheck');
     assert.deepEqual([note(), p.acts(), p.timers.map((timer) => timer.ms)], ['Another check for this incident is still running. Wait until it has finished.', shown, [5000]]);
+    p.next.POST.push('late');
+    await p.pass(600);
+    p.click('guide-recheck');
+    await p.pass(4400);
+    await p.release();
     await tick(5000);
     await p.pass(0);
     assert.deepEqual([p.gets(), p.acts(), note()], [1, [], 'Another check for this incident is still running. Wait until it has finished.']);
