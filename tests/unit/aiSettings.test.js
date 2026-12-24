@@ -1736,4 +1736,82 @@ test('a refresh fills the AI Settings page and every other admin page the way it
     assert.match(show, /pageName === 'ai-settings'\) \{\s+loadAiSettingsPage\(\);/);
     assert.match(read('admin.html'), /id="ai-settings-all" aria-label="All AI features" disabled>/, 'locked until the page knows');
 });
+// what stands on the page when the switches are not known
+const shown = (t) => ({
+    text: /<p class="ui-empty">(.*)<\/p>/.exec(t.rows.innerHTML)?.[1], state: t.elements['ai-settings-all-state'].innerHTML, on: t.master.checked, locked: t.master.disabled,
+    offOffered: !t.elements['ai-settings-off-again'].hidden, offWorks: t.elements['ai-settings-off-btn'].disabled === false
+});
+const NOT_KNOWN = { text: 'Could not read the AI settings.', state: 'Not known', on: false, locked: true, offOffered: true, offWorks: true };
+const drawnPage = (options) => { const t = pageSetup({ drawn: true, ...options }); t.page.uiPill = (tone, words) => words; return t; };
+
+test('switches that could not be read are not known, never off, and a System Admin can still ask for off', async () => {
+    const t = drawnPage({ put: null, get: { status: 500, body: { success: false, error: 'Could not read the AI settings.' } } });
+    await t.page.load();
+    assert.deepEqual(shown(t), NOT_KNOWN, 'and the sentence of the server is not said twice');
+    const other = drawnPage({ put: null, get: { status: 500, body: { success: false, error: 'The disk is full.' } }, role: 'admin' });
+    await other.page.load();
+    assert.deepEqual(shown(other), { ...NOT_KNOWN, text: 'Could not read the AI settings: The disk is full.', offOffered: false, offWorks: false });
+});
+
+test('when a press on off and the read after it both fail, the page still says that the switches are not known', async () => {
+    const t = drawnPage({ put: new TypeError('Failed to fetch'), get: { status: 500, body: { success: false } } });
+    await t.page.load();
+    await t.page.saveAiSetting('all', false);
+    assert.deepEqual(t.calls, ['GET', 'PUT', 'GET']);
+    assert.equal(t.page.state().data, null);
+    assert.deepEqual(shown(t), NOT_KNOWN);
+    assert.match(t.status.textContent, /^Could not check whether this was saved\./);
+    // the same after the page was opened again in between, and the button works a second time
+    await t.page.load();
+    assert.equal(t.status.textContent, '', 'the line of the last visit is gone');
+    await t.page.saveAiSetting('all', false);
+    assert.deepEqual([shown(t), t.calls.filter((method) => method === 'PUT').length], [NOT_KNOWN, 2]);
+});
+
+test('two presses at once save once', async () => {
+    const answer = { ...pageAnswer(ALL_OFF), changed: ['all'] };
+    const t = drawnPage({ put: { status: 200, body: answer }, get: new Error('not asked') });
+    t.page.setData(pageAnswer({ ...ALL_OFF, all: true }));
+    await Promise.all([t.page.saveAiSetting('all', false), t.page.saveAiSetting('all', false), t.page.saveAiSetting('translate', true)]);
+    assert.deepEqual([t.calls, t.status.textContent], [['PUT'], 'Saved: All AI features are off.']);
+    await t.page.saveAiSetting('all', false);
+    assert.deepEqual(t.calls, ['PUT', 'PUT'], 'a later press is a save of its own');
+});
+
+test('opening the page again clears the line of the last visit, but not while a save runs', async () => {
+    const answer = { ...pageAnswer(ALL_OFF), changed: ['all'] };
+    const t = drawnPage({ put: { status: 200, body: answer }, get: { status: 200, body: pageAnswer(ALL_OFF) } });
+    t.page.setData(pageAnswer({ ...ALL_OFF, all: true }));
+    const real = t.page.fetch;
+    let go;
+    t.page.fetch = async (url, options) => { if (options && options.method === 'PUT') await new Promise((resolve) => { go = resolve; }); return real(url, options); };
+    const save = t.page.saveAiSetting('all', false);
+    await t.page.load();
+    assert.equal(t.status.textContent, 'Saving: All AI features off');
+    go();
+    await save;
+    assert.equal(t.status.textContent, 'Saved: All AI features are off.');
+    await t.page.load();
+    assert.equal(t.status.textContent, '');
+});
+
+test('a page opened again while a save runs never stays at loading when the save and its check fail', async () => {
+    const t = drawnPage({ put: null, get: { status: 500, body: { success: false } } });
+    await t.page.load();
+    let putFails, firstRead, reads = 0;
+    t.page.fetch = async (url, options = {}) => {
+        if (options.method === 'PUT') return new Promise((resolve, reject) => { putFails = () => reject(new TypeError('Failed to fetch')); });
+        reads += 1;
+        if (reads === 1) await new Promise((resolve) => { firstRead = resolve; });
+        return { ok: false, status: 500, json: async () => ({ success: false }) };
+    };
+    const save = t.page.saveAiSetting('all', false);
+    const opened = t.page.load();
+    assert.equal(shown(t).text, 'Loading the AI settings');
+    putFails();
+    await save;
+    firstRead(); // the read of the page answers last, and its answer is older than the save
+    await opened;
+    assert.deepEqual([shown(t), reads], [NOT_KNOWN, 2]);
+});
 // <Jun Kai end>
