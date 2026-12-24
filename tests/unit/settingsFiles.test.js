@@ -31,6 +31,15 @@ const ask = function (sql, params, done) {
 };
 stub('../../backend/core/db', { all: ask, get: ask, run: ask, query: ask, pool: { query: ask, promise: () => ({ query: async () => [[]] }), on() {} }, sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }), onNewPool() {} });
 stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
+// no test may reach a real mail server, so the mail library only makes these stand-ins. mailServer is what the server
+// answers when a login is checked: an error is a login that did not work, and the accounts that were asked are kept
+let mailServer = async () => true;
+const loginsAsked = [];
+require('nodemailer').createTransport = (options) => ({
+    verify: () => { loginsAsked.push(options); return mailServer(options); },
+    sendMail: async () => { throw new Error('no email leaves a test'); },
+    close() {}
+});
 // the real paths, with the settings files and the uploads in the temp folder
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
 
