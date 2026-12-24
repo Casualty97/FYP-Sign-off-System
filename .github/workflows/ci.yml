@@ -148,7 +148,7 @@ jobs:
         run: node tests/contracts/run.js
       # <Jun Kai start>
       - name: Unit tests
-        run: node --test "tests/unit/**/*.test.js"
+        run: npm run test:unit
       # <Jun Kai end>
 
   # ------------------------------------------------------------------ boot + endpoints, Linux and Windows
