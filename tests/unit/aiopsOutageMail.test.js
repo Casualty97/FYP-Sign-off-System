@@ -130,16 +130,20 @@ test('90 minutes without the database: one email when it stops and one when it h
     assert.equal(Object.values(FIXES).some((fix) => fix.appliesTo({ detector: 'services', kind: 'down', subject: 'database' })), false, 'there is still no fix for the database');
 });
 
-test('an outage within the hour is only mailed when it still lasts at the end of the hour', async () => {
+test('an outage soon after the last email is mailed as soon as it counts, and its own last email waits for a quiet hour', async () => {
     const first = [`9:10 am ${FAULT}`, `9:21 am ${back('9:09 am')}`];
-    for (const [minutes, more] of [[20, []], [21, [`10:10 am ${FAULT}`, `10:21 am ${back('9:50 am')}`]]]) {
+    // a restart keeps what was sent. After one an outage counts from its 5th minute on
+    for (const [restart, minutes, counted, over] of [[false, 2, '9:51 am', '10:52 am'], [false, 20, '9:51 am', '11:10 am'], [true, 20, '9:54 am', '11:10 am']]) {
         await play({}, async (k) => {
             await k.down(2);
             await k.run(39);
-            k.restart(); // the hour is kept over a restart
+            if (restart) k.restart();
             await k.down(minutes); // from 9:50
             await k.run(90);
-            assert.deepEqual(k.log(), [...first, ...more], `${minutes} minutes`);
+            assert.deepEqual(k.log(), [...first, `${counted} ${FAULT}`, `${over} ${back('9:50 am')}`], `${minutes} minutes`);
+            assert.equal(k.w.sent[2].lines[2], `The email of ${day('9:21 am')} said that the database was answering again. It has stopped again.`);
+            assert.match(k.w.sent[2].lines[3], /once it has answered again for about an hour\.$/);
+            assert.match(k.w.sent[0].lines[2], /once it has answered again for about 10 minutes\.$/);
         });
     }
 });
@@ -228,7 +232,7 @@ test('a slow mail server: no email goes out twice, and never an older "answering
         k.w.dbError = refused();
         await release();
         await k.down(1);
-        await k.run(12);
+        await k.run(62); // it stopped again before the older email arrived, so the next last one waits for an hour
         assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT, back('9:09 am'), FAULT, back('10:21 am')]);
     });
 });
@@ -263,7 +267,9 @@ test('an outage that ends while an older last email is on its way gets its own, 
         await k.run(5);
         assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am')]);
         k.w.storeError = null;
-        await k.run(12);
+        await k.run(46);
+        assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am')], 'two emails in this hour, and the third is kept for a new outage');
+        await k.run(2); // the first of them went out at 10:13
         assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am'), back('10:12 am')]);
     });
 });
@@ -374,7 +380,7 @@ test('a last email that cannot be tried never holds the email of another fault, 
     });
 });
 
-test('damaged emails in the state file are left out, and switching the fault emails off forgets the ones that wait', async () => {
+test('damaged emails in the state file are left out, and the ones that wait go out after the fault emails are switched on again', async () => {
     await play({}, async (k) => {
         const saved = k.saved();
         const good = { since: START - HOUR, until: START - HOUR + 5 * MINUTE, endKnown: true, dueAt: START, first: START - 2 * HOUR, times: 3 };
@@ -398,9 +404,10 @@ test('damaged emails in the state file are left out, and switching the fault ema
         for (const primed of [true, false]) {
             k.conf.faultEmails = false;
             await load([good], { primed });
+            assert.deepEqual(k.w.sent, [], `primed: ${primed}`);
             k.conf.faultEmails = true;
             await k.run(1);
-            assert.deepEqual(k.w.sent, [], `primed: ${primed}`);
+            assert.deepEqual(k.w.sent.map((m) => m.subject), [counted], `primed: ${primed}`);
         }
     });
 });

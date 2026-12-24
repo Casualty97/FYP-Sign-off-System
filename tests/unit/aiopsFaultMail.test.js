@@ -20,14 +20,19 @@ const kioskDown = (over = {}) => ({
     title: 'Kiosk server down (2 checks in a row)', explanation: 'The kiosk server did not answer.', ...over
 });
 
+// world.check: what the newest health round and visitor path check found, null for none at all. They ran just now, or at
+// world.checkedAt. A fault that opens is found by them, and one that closes is gone
 function setup({ on = true, ready = true, emails = ['a@example.com', 'b@example.com'], dir } = {}) {
-    const world = { t: START, on, ready, emails, sent: [], dbDown: false };
+    const world = { t: START, on, detection: true, ready, emails, sent: [], dbDown: false, check: 'ok', checkedAt: null };
     const folder = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'faultmail-'));
     const store = incidents.memoryStore();
+    const checkedAt = () => iso(world.checkedAt || world.t);
     const make = () => createFaultMail({
         store,
-        settings: () => ({ faultEmails: world.on }),
+        settings: () => ({ faultEmails: world.on, enabled: world.detection }),
         now: () => new Date(world.t),
+        health: () => ({ latest: () => (world.check ? { status: world.check, at: checkedAt() } : null), maxAgeMs: () => 11 * MINUTE }),
+        pathRuns: () => ({ runs: world.check ? [{ at: checkedAt(), steps: [{ key: 'start', state: world.check }] }] : [], intervalSeconds: 300 }),
         stateFile: () => path.join(folder, 'fault-mail.json'),
         recipientsFile: () => path.join(folder, 'fault-mail-recipients.json'),
         recipients: async () => { if (world.dbDown) throw new Error('ECONNREFUSED'); return world.emails; },
@@ -38,15 +43,18 @@ function setup({ on = true, ready = true, emails = ['a@example.com', 'b@example.
     const mail = make();
     // a fault that opens now; returns its id
     async function open(over = {}) {
+        world.check = 'down';
         const id = await store.insert({ ...kioskDown(over), opened_at: iso(world.t), last_seen_at: iso(world.t) });
         await store.addEvent(id, 'opened', { severity: 'critical' }, iso(world.t));
         return id;
     }
     async function resolve(id, detail = { auto: true }, fields = {}) {
+        world.check = 'ok';
         await store.update(id, { status: 'resolved', resolved_at: iso(world.t), resolved_by: detail.by || 'auto', resolve_note: detail.note || null, ...fields });
         await store.addEvent(id, 'resolved', detail, iso(world.t));
     }
     async function reopen(id) {
+        world.check = 'down';
         await store.update(id, { status: 'open', resolved_at: null, resolved_by: null, acknowledged_at: null });
         await store.addEvent(id, 'reopened', { severity: 'critical' }, iso(world.t));
     }
@@ -201,7 +209,7 @@ test('fixed: the minutes it was down match the two times printed in the email', 
     assert.match(s.world.sent[1].text, / 3 minutes later\./);
 });
 
-test('back after the fixed email: a new fault, mailed again, but not sooner than an hour after the last found email', async () => {
+test('back after the fixed email: a new fault, mailed at once, also within an hour of the last found email', async () => {
     const s = setup({ emails: ['a@example.com'] });
     await primed(s);
     const id = await s.open();
@@ -213,12 +221,8 @@ test('back after the fixed email: a new fault, mailed again, but not sooner than
     s.later(3);
     await s.reopen(id); // minute 15: a new episode
     await s.mail.sweep();
-    s.later(40);
-    await s.mail.sweep(); // minute 55: still waiting for the hour
-    assert.equal(s.subjects().filter((x) => x.startsWith('Fault')).length, 1);
-    s.later(6);
-    await s.mail.sweep(); // minute 61: it is still open, so it is mailed now (delayed, not dropped)
-    assert.equal(s.subjects().filter((x) => x.startsWith('Fault')).length, 2);
+    assert.deepEqual(s.subjects().map((x) => x.split(':')[0]), ['Fault', 'Fixed', 'Fault']);
+    assert.match(s.world.sent[2].text, /The email of 9 Dec 2026, 10:12 am said that the incident of this fault was closed\. The fault is open again\./);
 });
 
 test('who fixed it: an approved fix names the admin and the fix; a test or dry run fix does not count', async () => {

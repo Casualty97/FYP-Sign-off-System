@@ -63,6 +63,9 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {} } = {}) {
         store, now, settings: current,
         stateFile: () => path.join(folder, 'fault-mail.json'), recipientsFile: () => path.join(folder, 'fault-mail-recipients.json'),
         recipients: async () => ['a@example.com'], ready: async () => w.mailReady,
+        // the newest round with the kiosk server in it, and the runs of the visitor path check, as the app hands them in
+        health: () => ({ latest: (key) => { const run = w.runs[w.runs.length - 1]; const found = run && run.results.find((r) => r.key === key); return found ? { ...found, at: iso(run.at) } : null; }, maxAgeMs: () => 11 * MINUTE }),
+        pathRuns: () => ({ runs: w.pathRuns, intervalSeconds: 300 }),
         send: async (message) => { w.sent.push(message); return { success: true }; }, linkBase: () => ''
     });
     // one minute of the server: a health check and a path check every 5 minutes, then the check of the detection, the
@@ -333,8 +336,8 @@ test('an incident that came back: the page shows when it first opened, so its le
         assert.deepEqual([said.title, said.sentence.slice(0, how.length)], [title, how]);
         for (const text of [said.file, said.tip]) assert.ok(text.includes('23 Dec 2026, 9:10 am'), text);
         for (const text of [said.file, said.feed, said.tip, said.band.replace('Incident closed', 'Closed')]) assert.ok(text.includes(`${title}.`), text);
-        // it came back within an hour of its first email, so no email was sent about the second time
-        assert.deepEqual([k.mails('Fault').length, k.mails('Fixed').length], [1, 1]);
+        // it came back after its last email, so it was mailed again. The next last email waits until it has stayed closed for an hour
+        assert.deepEqual([k.mails('Fault').length, k.mails('Fixed').length], [2, 1]);
     }
 }));
 
@@ -365,7 +368,7 @@ test('the times of the last email, for a fault that closed once and for one that
     assert.deepEqual([(await k.row()).id, k.mails('Fault').length], [id, 1]);
     const { times, story } = k.said();
     assert.equal(times[0], 'It closed and came back once after the first email. This email is about the last time.');
-    assert.match(times[1], /^It came back at 23 Dec 2026, 9:30 am and the incident closed at .* later\. It has stayed closed since then\.$/);
+    assert.match(times[1], /^It came back at 23 Dec 2026, 9:30 am and the incident closed at .* later\. The newest check of the kiosk server, at 23 Dec 2026, 9:50 am, got an answer\.$/);
     assert.ok(!story.join(' ').includes('9:10 am'), 'the fix of the first time is not told as the fix of the last one');
 
     // back after the closing email: a new fault, so it was found and did not come back
@@ -373,11 +376,11 @@ test('the times of the last email, for a fault that closed once and for one that
     await n.down();
     n.w.up = true;
     await n.run(34); // closed at 9:24, mailed at 9:34
-    assert.deepEqual(n.said().times, ['It was found at 23 Dec 2026, 9:10 am and the incident closed at 23 Dec 2026, 9:24 am (Singapore time), 14 minutes later. It has stayed closed since then.']);
+    assert.deepEqual(n.said().times, ['It was found at 23 Dec 2026, 9:10 am and the incident closed at 23 Dec 2026, 9:24 am (Singapore time), 14 minutes later. The newest check of the kiosk server, at 23 Dec 2026, 9:30 am, got an answer.']);
     n.w.up = false;
     await n.run(40);
     n.w.up = true;
-    await n.run(30);
+    await n.run(75); // it came back soon after the last email, so the next one waits until it has stayed closed for an hour
     assert.deepEqual([n.mails('Fault').length, n.mails('Fixed').length, n.said().times.length], [2, 2, 1]);
     assert.match(n.said().times[0], /^It was found at 23 Dec 2026, 9:50 am and /);
     assert.match(n.said().story[0], /No fix was run from this incident since it came back\./);
@@ -428,6 +431,7 @@ test('a last email that waits for the mail account is dropped after a day, and n
         k.w.mailReady = false;
         await k.run(1); // due at 9:34
         k.w.minute += minutes - 1;
+        k.w.runs.push({ at: START + k.w.minute * MINUTE, results: [{ key: 'kiosk', status: 'ok' }] }); // the health rounds went on
         k.w.mailReady = true;
         await k.run(1);
         assert.equal(k.mails('Fixed').length, wanted, `${minutes} minutes after it was due`);
