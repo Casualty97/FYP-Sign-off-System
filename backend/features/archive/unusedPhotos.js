@@ -27,6 +27,11 @@ const USED_IN = {
     lost_found_reports: ['item_photo_path', 'feedback_progress']
 };
 
+// Behind the name of a photo while the records are asked about it for the last time. going: the ones of a delete that runs now
+const ASIDE = '.removing';
+const going = new Set();
+const TRIES = 3;
+
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 const codeOf = (error) => error.code || error.name; // never the message: it can hold a path with the visitor's name
 const folderOf = (photo) => path.join(paths.UPLOADS, photo.folder);
@@ -48,14 +53,35 @@ async function mustBeFolder(folder) {
     if (!stat.isDirectory()) throw Object.assign(new Error('not a normal folder'), { code: 'NOT_A_FOLDER' });
 }
 
+// null when the file has its new name, otherwise the code of the error
+async function rename(from, to) {
+    for (let attempt = 1; ; attempt++) {
+        try { await fs.promises.rename(from, to); return null; } catch (error) {
+            if (attempt === TRIES) return codeOf(error);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100)); // a virus scanner may be reading it
+    }
+}
+
+// The own name of a photo that was set aside by a server that stopped in the middle of a delete: it gets that name back and
+// counts like the others. null while a delete is busy with it
+async function ownNameBack(folder, name) {
+    if (!readName(folder, name) || going.has(name)) return null;
+    const file = fileOf({ folder, name });
+    await rename(file + ASIDE, file); // still held: then no file has this name, so it does not count this time
+    return name;
+}
+
 // Every photo that was made more than 7 days ago, by the time in its name
 async function olderPhotos(now) {
     const older = [];
     for (const folder of Object.keys(FRONT)) {
         await mustBeFolder(folderOf({ folder }));
         for (const entry of await fs.promises.readdir(folderOf({ folder }), { withFileTypes: true })) {
-            const read = entry.isFile() ? readName(folder, entry.name) : null;
-            if (read && now - read.at > WAIT_MS) older.push({ folder, name: entry.name, ...read });
+            if (!entry.isFile()) continue;
+            const name = entry.name.endsWith(ASIDE) ? await ownNameBack(folder, entry.name.slice(0, -ASIDE.length)) : entry.name;
+            const read = name && readName(folder, name);
+            if (read && now - read.at > WAIT_MS) older.push({ folder, name, ...read });
         }
     }
     return older;
@@ -133,7 +159,7 @@ async function count(query) {
 }
 
 // null when it is gone, 'kept' when it may not go any more, otherwise the code of the error. Throws when the database does not answer
-async function removeOne(query, photo) {
+async function removeOne(query, askAgain, photo) {
     if (await isUsed(query, photo)) return 'kept';
     try {
         await mustBeFolder(folderOf(photo));
@@ -141,10 +167,28 @@ async function removeOne(query, photo) {
     } catch (error) {
         if (error.code !== 'ENOENT') return codeOf(error);
     }
-    return deletePhoto(fileOf(photo));
+    going.add(photo.name);
+    try { return await setAsideAndDelete(askAgain, photo); } finally { going.delete(photo.name); }
 }
 
-async function removeNow(query, shown, begin) {
+// A record can name the photo right after the question about it. So the photo gets another name first, and the records are
+// asked again. A record that was written before that is found, and the photo gets its own name back. A record that comes later
+// finds no photo, the same as if it came a day later
+async function setAsideAndDelete(askAgain, photo) {
+    const file = fileOf(photo);
+    const held = await rename(file, file + ASIDE);
+    if (held) return held === 'ENOENT' && fs.existsSync(folderOf(photo)) ? null : held; // gone already, when its folder is there
+    let outcome = 'kept';
+    let back = null;
+    try {
+        if (!await isUsed(askAgain, photo)) outcome = await deletePhoto(file + ASIDE);
+    } finally {
+        if (outcome !== null) back = await rename(file + ASIDE, file); // when this fails too, the next count gives it its name back
+    }
+    return back || outcome;
+}
+
+async function removeNow(query, askAgain, shown, begin) {
     let found;
     try { found = await scan(query); } catch (error) {
         throw refuse(503, `It could not be checked which photos belong to a submission (${codeOf(error)}). Nothing was deleted. Try again later.`);
@@ -157,7 +201,7 @@ async function removeNow(query, shown, begin) {
     const result = { total: found.count, deleted: 0, failed: 0, code: null, kept: 0, left: 0, stopped: null };
     for (const [index, photo] of found.photos.entries()) {
         let outcome;
-        try { outcome = await removeOne(query, photo); } catch (error) {
+        try { outcome = await removeOne(query, askAgain, photo); } catch (error) {
             // without an answer about this photo nothing more may go
             result.left = found.count - index;
             result.stopped = codeOf(error);
@@ -174,11 +218,12 @@ async function removeNow(query, shown, begin) {
 
 let removing = false;
 
-// shown: the number the administrator saw and agreed to. begin(count) runs right before the first photo goes
-async function remove(query, shown, begin = () => {}) {
+// shown: the number the administrator saw and agreed to. begin(count) runs right before the first photo goes. askAgain is the
+// query for the last question about a photo: it should see the rows of a save that is still open too
+async function remove(query, shown, begin = () => {}, askAgain = query) {
     if (removing) throw refuse(409, 'These photos are being deleted already. Wait until that has finished.');
     removing = true;
-    try { return await removeNow(query, shown, begin); } finally { removing = false; }
+    try { return await removeNow(query, askAgain, shown, begin); } finally { removing = false; }
 }
 
 module.exports = { count, remove, USED_IN };
