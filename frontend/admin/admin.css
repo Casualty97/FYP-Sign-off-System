@@ -8682,6 +8682,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 /* <Jun Kai end> */
 
 /* <Jun Kai start> AI Settings page: a row per feature with what it runs on and what happens when it is off */
+.ai-off-again { margin: 0 0 16px; }
 .ai-card { margin-bottom: 18px; }
 .ai-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 6px; }
 .ai-card-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--theme-text-color); }
