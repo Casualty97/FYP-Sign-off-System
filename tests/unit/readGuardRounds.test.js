@@ -396,6 +396,34 @@ test('after a question whose connection was refused, a statement of a round ends
     assert.equal(after.length, 1);
 });
 
+test('the error of a statement that was given up says that MySQL has got it, and the error of one that was not sent does not', async () => {
+    // given up with no answer to the question, then two that are not sent while the database is silent
+    const silent = bench();
+    const first = silent.inRound(INSERT);
+    await silent.clock.advance(8000);
+    assert.equal(ended(first, 'The database did not answer within 8 seconds').sent, true);
+    const next = silent.inRound(INSERT);
+    await silent.clock.advance(500);
+    assert.equal('sent' in ended(next, 'The database does not answer'), false);
+    assert.equal(silent.sent.length, 1);
+
+    // given up as held, then one that is not sent because the first is still out
+    const held = bench({ answers: true });
+    const write = held.inRound(INSERT);
+    await held.clock.advance(20000);
+    assert.equal(endedHeld(write).sent, true);
+    const after = held.inRound(INSERT);
+    await settle();
+    assert.equal('sent' in endedHeld(after), false);
+    assert.equal(held.sent.length, 1);
+
+    // an error of MySQL itself is handed on as it came
+    const plain = bench({ answers: true });
+    const back = plain.inRound(INSERT);
+    plain.sent[0].answer(Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }));
+    assert.equal('sent' in back[0][0], false);
+});
+
 test('the callback of a statement of a round runs inside the round, while the round goes on', async () => {
     const b = bench();
     const back = [];

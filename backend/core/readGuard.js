@@ -234,12 +234,13 @@ function createReadGuard({
             end(...answer);
         };
         // the time is the one on the clock, but never more than the waits that ran, so the hours a PC slept do not count.
-        // answered: the question was answered, so the reason is held
+        // answered: the question was answered, so the reason is held. sent: true on the error says that MySQL has got
+        // this statement, so a write can still take effect later (an error of a statement that was not sent has none)
         const giveUp = (mostMs, answered) => {
             if (over) return;
             given = { since: sentAt, write, held: answered };
             out.add(given);
-            end(answered ? held() : notInTime(Math.min(now() - sentAt, mostMs)));
+            end(Object.assign(answered ? held() : notInTime(Math.min(now() - sentAt, mostMs)), { sent: true }));
         };
         const wait = () => {
             timer = later(async () => {
