@@ -3,7 +3,7 @@
 // turns the findings into incidents (detector 'path' in aiops/detectors.js) and the Maintenance page lists them.
 // Pure functions with no clock, database or network, unit-tested in tests/unit/maintenanceDetector.test.js.
 // <Jun Kai start>
-const { MISSING_TABLE } = require('./probes');
+const { MISSING_TABLE, NO_QUESTIONS } = require('./probes');
 
 // failed runs in a row, and seconds from the first to the last of them, per sensitivity level. High (4) takes 2 runs
 // with any gap, so a Check again right after a failed run confirms the fault; Very high (5) alarms at the first one
@@ -26,7 +26,7 @@ const RULES = {
         title: 'Feedback questions not loading',
         what: 'The feedback questions',
         means: 'Visitors cannot answer the feedback form.',
-        warn: { states: ['warn', 'down'], title: 'Feedback questions not showing', means: 'The form opens but has no questions to answer.' }
+        warn: { states: ['warn', 'down'], only: NO_QUESTIONS, title: 'Feedback questions not showing', means: 'The form opens but has no questions to answer.' }
     },
     db: {
         title: 'Feedback cannot be saved',
@@ -117,7 +117,10 @@ function detectPath({ path, health, now, sensitivity } = {}) {
         for (const run of runs) {
             const step = run && Array.isArray(run.steps) ? run.steps.find((x) => x && x.key === key) : null;
             const at = run ? toMs(run.at) : NaN;
-            if (step && Number.isFinite(at)) list.push({ at, state: step.state, summary: step.summary });
+            if (!step || !Number.isFinite(at)) continue;
+            // a warning about something else (the server's own certificate) does not say how this step is
+            const other = rule.warn && step.state === 'warn' && step.summary !== rule.warn.only;
+            list.push({ at, state: other ? 'other' : step.state, summary: step.summary });
         }
         if (!list.length) continue;
         const real = list.filter((x) => x.state !== 'skipped');
@@ -125,9 +128,9 @@ function detectPath({ path, health, now, sensitivity } = {}) {
         if (!last) continue;
         // the database is already an incident of the health check when it is down; one problem, one incident
         if (key === 'db' && healthDbDown(health, last.at)) continue;
-        const bad = last.state === 'down' || (rule.warn && rule.warn.states.includes(last.state));
-        // not checked this time because an earlier step failed: keep what is open, decide on the next real run
-        if (list[list.length - 1].state === 'skipped') {
+        const bad = ['down', 'other'].includes(last.state) || (rule.warn && rule.warn.states.includes(last.state));
+        // not known this time, for example because an earlier step failed: keep what is open, decide on the next real run
+        if (list[list.length - 1].state === 'skipped' || last.state === 'other') {
             if (bad) held.push(`path:fault:${key}`);
             continue;
         }
@@ -137,7 +140,7 @@ function detectPath({ path, health, now, sensitivity } = {}) {
             findings.push(finding(key, 'critical', rule.title, rule.means, down, last));
             continue;
         }
-        if (!rule.warn || (rule.warn.only && last.summary !== rule.warn.only)) continue;
+        if (!rule.warn) continue;
         const warn = streakOf(real, rule.warn.states);
         if (enough(warn)) findings.push(finding(key, 'warn', rule.warn.title, rule.warn.means, warn, last));
     }

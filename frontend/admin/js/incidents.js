@@ -274,9 +274,9 @@ function incidentFacts(incident) {
             break;
         case 'drift':
             if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
-            if (incidentIsNumber(e.slopePerHour)) add('Rising', `${incidentWithUnit(e.slopePerHour, unit)} an hour`);
+            if (incidentIsNumber(e.slopePerHour)) add('Rose', `${e.slopePerHour} ${unit} an hour`); // a slow rise has two decimals
             if (incidentIsNumber(e.hours)) add('For', incidentShort(e.hours * 3600));
-            // the detector's baseline is the level of the first third of the window, before the climb began
+            // the level the climb started from, not the usual one
             if (incidentIsNumber(e.baseline)) add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);
             break;
         case 'disk':
