@@ -42,6 +42,7 @@ const scheduler = require('../../backend/features/archive/visitorScheduler');
 const archiveRoutes = require('../../backend/features/archive/visitorRoutes');
 const aiopsRoutes = require('../../backend/features/aiops/routes');
 const adminRoutes = require('../../backend/features/admin/routes');
+const engine = require('../../backend/features/aiops/engine');
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const KINDS = { empty: '', 'cut in half': null, 'not JSON': 'hello', 'a list': '[1, 2]', null: 'null', zeros: '\0'.repeat(200) };
@@ -625,6 +626,9 @@ test('a save that is taken back also takes back what the server goes on with', (
     undo();
     put(IDLE, '{"cut');
     assert.equal(idle.read().idleMinutes, 5);
+    const told = settingsFile.open(IDLE.name).trouble();
+    settingsFile.open(IDLE.name).save({ idleMinutes: 60 })();
+    assert.deepEqual([settingsFile.open(IDLE.name).trouble(), bytesOf(IDLE.name), copies()], [told, '{"cut', []], 'the file is broken again, and the note is there at once');
     // the same for the settings a page may still show: a file that was put there meanwhile is copied before they are saved
     settingsFile.open(IDLE.name).save({ idleMinutes: 60 })();
     put(IDLE, { idleMinutes: 45 });
@@ -648,8 +652,33 @@ test('a detection save that cannot also reset what was learned saves nothing', a
     put(DETECT);
     const learning = require('../../backend/features/aiops/learning');
     t.mock.method(learning, 'resetFor', () => { throw new Error('made up'); });
-    const { status } = await send(aiopsRoutes, 'PUT', '/settings', { detectors: { spike: { sensitivity: 5 } } });
-    assert.deepEqual([status, aiops.read().detectors.spike.sensitivity], [500, 3]);
+    const level5 = () => send(aiopsRoutes, 'PUT', '/settings', { ...aiops.read(), detectors: { spike: { sensitivity: 5 } } });
+    const level = () => aiops.read().detectors.spike.sensitivity;
+    assert.deepEqual([(await level5()).status, level(), bytesOf(DETECT.name)], [500, 3, JSON.stringify(DETECT.ours)]);
+    // a file the server cannot go by is put back as it was, and not replaced by the settings in use
+    for (const kind of ['cut off', 'one wrong value', 'deleted']) {
+        clear();
+        COLD[kind](DETECT);
+        const before = bytesOf(DETECT.name);
+        const { status, body } = await level5();
+        assert.deepEqual([status, body.error, bytesOf(DETECT.name), copies(), level()], [500, 'Could not save the settings', before, [], 3], kind);
+        assert.ok(aiops.note().problem, 'the note stays, so nothing old is deleted');
+    }
+    // the save cannot be taken back either: the answer says what the file holds now, and the kiosk goes by it
+    clear();
+    put(DETECT);
+    aiops.read();
+    const applied = t.mock.method(engine, 'applySettings', () => {});
+    let stuck;
+    learning.resetFor.mock.mockImplementation(() => {
+        stuck = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('EBUSY: made up'), { code: 'EBUSY', syscall: 'rename' }); });
+        throw new Error('made up');
+    });
+    asked.length = 0;
+    const { status, body } = await level5();
+    stuck.mock.restore();
+    assert.deepEqual([status, body.error], [500, 'The detection settings file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved. The detectors you changed are still tuned by your earlier answers.']);
+    assert.deepEqual([JSON.parse(bytesOf(DETECT.name)).detectors.spike.sensitivity, level(), applied.mock.calls.length, asked.filter((sql) => /audit_logs/.test(sql)).length > 0], [5, 5, 1, true]);
 });
 
 test('no thank you email goes out from a kiosk that switched them off, also while its settings file is damaged', async () => {

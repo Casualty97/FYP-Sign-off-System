@@ -298,7 +298,7 @@ function save(entry, data) {
             if (found.bytes) writeAtomic(entry.file, found.bytes, { flush: true }); else fs.unlinkSync(entry.file);
         } catch (error) { refuse(entry, error, `${file} could not be put back to the one from before, because ${reason(error)}. The new settings stay saved.`); }
         dropCopy();
-        Object.assign(entry, { guessed, stale, kept, filled });
+        Object.assign(entry, { guessed, stale, kept, filled, last: found.state });
         if (found.state === 'missing') entry.seen = false;
     };
 }
