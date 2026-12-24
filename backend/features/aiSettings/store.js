@@ -162,10 +162,10 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         if (needed && listed(target).length) throw Object.assign(failure || new Error('the small file that holds AI off is still there'), { say: HOLD_STUCK });
         inMemory = [];
     }
-    // the switches of this file as they count now
-    function ownNow(found) {
+    // the switches of this file as they count now, with the small file as it was read before when that is given
+    function ownNow(found, small = null) {
         const own = ownOf(found.stored);
-        for (const key of heldKeys(found.target)) own[key] = false;
+        for (const key of small ? [...small.keys, ...inMemory] : heldKeys(found.target)) own[key] = false;
         return own;
     }
     // { by, switches, text } while a switch is only off because it is held, or null. A settings file that cannot be read
@@ -192,7 +192,8 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     function unsureOff() {
         const { target, stored, missing, damaged } = load();
         const { keys, sure } = smallFile(target);
-        if (missing || (sure && keys.includes('all')) || (stored && stored.all !== true)) return {};
+        // a small file that holds all AI off although the settings file says on: one more press saves it where it belongs
+        if (missing || (sure && keys.includes('all') && !stored) || (stored && stored.all !== true)) return {};
         if (heldKeys(target).includes('all')) return { offAgain: true };
         return stored ? {} : { offAgain: true, fileNote: damaged ? FILE_DAMAGED : FILE_HELD };
     }
@@ -337,7 +338,11 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         if (smallFile(target).locked) refuse('the small file that holds AI off could not be opened', HOLD_STUCK);
         if (found.missing) takeOver(target);
         const problem = aiops.partProblem(); // asked before the reading: after a good answer the reading is never the built in one
-        const before = { ...ownNow(found), incidentAdvisor: advisorOf(aiops.read()) };
+        // one look at the small file for the question and for before: a file that gets locked in between counts as "all off",
+        // and that would be saved
+        const small = smallFile(target);
+        if (small.locked) refuse('the small file that holds AI off could not be opened', HOLD_STUCK);
+        const before = { ...ownNow(found, small), incidentAdvisor: advisorOf(aiops.read()) };
         const next = { ...before, ...changes };
         if (problem && 'incidentAdvisor' in changes) refuse(problem, problem);
         const note = aiops.note();
@@ -346,7 +351,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         // the switches as the two files hold them now: the kiosk server can make the first file in the same moment
         const ownSaved = () => {
             const own = load(true);
-            return own.unreadable ? ownOf(known) : ownNow(own);
+            return ownNow(own.unreadable ? { target, stored: known } : own); // what is held off stays off here too
         };
         const result = () => {
             const advisor = advisorSaved();
@@ -388,8 +393,16 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         return result();
     }
 
-    // what the page and the other admin pages read
+    // what the page and the other admin pages read. The answer reads the file several times: when it could be opened again
+    // in the middle, the answer is made once more, or it would show all AI off without a word
     function status() {
+        for (let tries = 0; ; tries++) {
+            const before = unreadable();
+            const answer = statusNow();
+            if (before === unreadable() || tries > 2) return answer;
+        }
+    }
+    function statusNow() {
         const settings = saved();
         const effective = {};
         for (const key of KEYS.filter((k) => k !== 'all')) effective[key] = on(key);

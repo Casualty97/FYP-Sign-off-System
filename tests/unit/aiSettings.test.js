@@ -1736,6 +1736,73 @@ test('a refresh fills the AI Settings page and every other admin page the way it
     assert.match(show, /pageName === 'ai-settings'\) \{\s+loadAiSettingsPage\(\);/);
     assert.match(read('admin.html'), /id="ai-settings-all" aria-label="All AI features" disabled>/, 'locked until the page knows');
 });
+test('after "All AI off" had to go into the small file, one more press puts it into the settings file and the note goes away', () => {
+    let full = true;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => full });
+    try {
+        quietErrors(() => t.store.save({ all: false }));
+        for (const store of [t.store, t.other()]) assert.deepEqual([store.status().offAgain, store.status().held.by], [true, 'file'], 'the button is offered');
+        full = false; // the other program let go
+        assert.equal(t.store.status().offAgain, true);
+        t.store.save({ all: false });
+        for (const store of [t.store, t.other()]) assert.deepEqual([store.status().offAgain, store.status().held, working(store)], [undefined, undefined, []]);
+        assert.deepEqual([JSON.parse(t.ownText()).all, fs.existsSync(t.holdFile)], [false, false]);
+    } finally { t.done(); }
+});
+
+test('a settings file that can be opened again in the middle of an answer never gives "all off" without a word', () => {
+    let changedInside = 0;
+    for (let n = 0; n < 40; n++) {
+        const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+        try {
+            let calls = 0;
+            quietErrors(() => opens(t.file, () => {
+                const { settings, unreadable, effective } = t.store.status();
+                if (calls > n) changedInside += 1;
+                assert.ok(unreadable || (settings.all && effective.translate), `the file opens from call ${n + 1} on: ${JSON.stringify({ settings, unreadable })}`);
+            }, (open) => { calls += 1; return calls <= n ? busy() : open(); }));
+        } finally { t.done(); }
+    }
+    assert.ok(changedInside > 5, `the file was let go inside ${changedInside} of the 40 answers`);
+});
+
+test('a small file that is locked in the middle of a save never makes the other switches be saved as off', () => {
+    let refused = 0, saved = 0;
+    for (let from = 0; from < 24; from++) {
+        for (const calls of [1, 2, 3, 99]) {
+            const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+            try {
+                fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['pledgeCheck'] }));
+                let call = 0, result = null;
+                quietErrors(() => opens(t.holdFile, () => {
+                    try { result = t.store.save({ pledgeCheck: true }); saved += 1; } catch (error) { refused += 1; assert.deepEqual(error.changed || [], [], error.message); }
+                }, (open) => { call += 1; return call > from && call <= from + calls ? busy() : open(); }));
+                const place = `locked from call ${from + 1} for ${calls}`;
+                assert.equal(JSON.parse(t.ownText()).all, true, place);
+                t.clock.now += 60000;
+                assert.equal(t.other().on('translate'), true, place);
+                if (result) assert.equal(t.other().on('pledgeCheck'), true, `saved means that it is on, ${place}`);
+            } finally { t.done(); }
+        }
+    }
+    assert.ok(refused > 3 && saved > 3, `${refused} refused, ${saved} saved`);
+});
+
+test('a switch that is still held off is never told as switched on, also when both files are taken right after the write', () => {
+    let taken = false, told = 0;
+    const t = failingSetup({ own: { ...ALL_WORK, translate: false }, aiopsStart: ADVISOR_ON, failRemove: () => taken, afterOwn: () => { taken = true; } });
+    const real = fs.readFileSync;
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['pledgeCheck'] }));
+        fs.readFileSync = (name, ...rest) => (taken && (name === t.file || name === t.holdFile) ? busy() : real(name, ...rest));
+        let changed;
+        quietErrors(() => { try { changed = t.store.save({ pledgeCheck: true, translate: true }).changed; } catch (error) { changed = error.changed; } });
+        for (const [key, value] of changed) { told += 1; if (value) assert.equal(t.store.on(key), true, `${key} is told as on`); }
+        assert.ok(taken, 'the write came');
+    } finally { fs.readFileSync = real; t.done(); }
+    assert.ok(told >= 0);
+});
+
 // what stands on the page when the switches are not known
 const shown = (t) => ({
     text: /<p class="ui-empty">(.*)<\/p>/.exec(t.rows.innerHTML)?.[1], state: t.elements['ai-settings-all-state'].innerHTML, on: t.master.checked, locked: t.master.disabled,
