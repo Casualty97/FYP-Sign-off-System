@@ -20,8 +20,8 @@ const LABEL = 'Start the kiosk server';
 
 const pages = {}; // one page for each time it is opened
 
-// Runs of the fix that did not help, as they stand on the timeline: by itself, or approved by jane
-const RUNS = { none: [], one: [[4, true]], two: [[2, true], [13, true]], approved: [[17, false]] };
+// Runs of the fix that did not help, as they stand on the timeline: by itself, or approved by jane. back: the incident came back at 9:05
+const RUNS = { none: [], one: [[4, true]], two: [[2, true], [13, true]], approved: [[17, false]], back: [[1, true], [3, true]] };
 
 // The page at 9:18 (or another minute) for one state, and when a run by itself really starts after that: the fixer is asked every minute for
 // the next 40 minutes while the kiosk server stays down (null: never)
@@ -35,6 +35,7 @@ async function play({ mode, automation, offer = true, runs = 'none', status = 'o
         await store.addEvent(id, 'fix-done', { fix: 'start-kiosk', ok: !failed || !!checks, message: failed && !checks ? 'Failed to start server' : 'Server started successfully', attempt: `a${minute}` }, at(minute));
         if (checks) await store.addEvent(id, 'fix-verified', { fix: 'start-kiosk', ok: false, action: true, service: checks === 'wall', wall: false, attempt: `a${minute}` }, at(minute));
     }
+    if (runs === 'back') await store.addEvent(id, 'reopened', {}, at(5));
     const realNow = Date.now, before = process.env.KIOSK_AUTOMATION;
     Object.assign(routes.engine, { conf, fixer: null, kioskWanted: () => wanted });
     routes.control.lastStartAttempt = () => (lastStart ? START + lastStart * MIN : 0);
@@ -46,7 +47,7 @@ async function play({ mode, automation, offer = true, runs = 'none', status = 'o
         const page = (pages[now] = pages[now] || incidentPage(Date.now())), said = page.show(row, card);
         let minute = now, ran = null;
         const fixer = createFixer({ store, settings: () => conf, now: () => new Date(START + minute * MIN), automation: () => automation, allowAuto: () => wanted, lastAttempt: routes.control.lastStartAttempt,
-            stillNeeded: { 'start-kiosk': async () => checks !== 'wall' || !RUNS[runs].length }, // that one asks whether the kiosk server runs
+            stillNeeded: { 'start-kiosk': async () => checks !== 'wall' || !RUNS[runs].length || runs === 'back' }, // that one asks whether the kiosk server runs
             actions: { 'start-kiosk': async () => { ran = minute; return { success: false, error: 'Failed to start server' }; } } });
         const warn = console.warn;
         console.warn = () => {};
@@ -72,6 +73,8 @@ test('the band and the panel say the same about the next run by itself, and it i
             const state = { mode, automation, runs, status, ...more }, now = more.failed === false ? 35 : 18;
             const { row, card, page, said, ran } = await play(state, now), name = JSON.stringify(state);
             states++;
+            // the list reads the timeline only for a fix that may run by itself
+            if (row.fix && (more.test || automation !== 'on' || mode === 'ask')) assert.equal(row.fix.limits, null);
             // a start that went through and did not fail its checks is still being looked at, so neither place names a next run yet
             const due = row.fix && row.fix.state === 'started' && !row.fix.check ? null : ran;
             const none = page.show(row, { ...card, fix: null });
@@ -87,7 +90,7 @@ test('the band and the panel say the same about the next run by itself, and it i
             for (const text of [said.feed, said.file]) assert.ok(due === null || !text.includes('waits for approval'), text);
             if (row.fix && row.fix.state === 'offer') assert.ok(said.feed.endsWith(due === null ? `${LABEL} waits for approval.` : `${LABEL} is set to run by itself.`), said.feed);
         }
-    assert.equal(states, 3 * 3 * 4 * 2 * 9);
+    assert.equal(states, 3 * 3 * 5 * 2 * 9);
     for (const words of [
         `${LABEL} waits for a System Admin to approve it.`,
         `${LABEL} runs by itself at the next check, if the kiosk server still does not answer.`,

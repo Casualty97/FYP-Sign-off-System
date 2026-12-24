@@ -64,7 +64,7 @@ function limitsOf(incident, fix, events, reopened, conf) {
 // The same for the list, only for a fix that may run by itself, or null: a timeline that cannot be read says nothing about
 // the next run, and the rest of the list still comes
 async function listLimits(incident, fix, reopened, conf) {
-    if (!fix || fix.test || fix.automation !== 'on' || fix.mode === 'ask') return null;
+    if (fix.test || fix.automation !== 'on' || fix.mode === 'ask') return null;
     try { return limitsOf(incident, fix, await engine.store.events(incident.id), reopened, conf); } catch { return null; }
 }
 
