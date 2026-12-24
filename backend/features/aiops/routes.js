@@ -114,7 +114,7 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
                     test: fixes.isTest(i),
                     fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
                     fixRun: fixRun({ fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id] }),
-                    advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail) } : null, // <Jun Kai/> saved rule advice never says "high"
+                    advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail, i) } : null, // <Jun Kai/> saved rule advice never says "high"
                     adviceBusy: engine.advisor.isBusy(i.id)
                 };
             })
@@ -129,7 +129,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
     try {
         const incident = await engine.store.get(id);
         if (!incident) return notFound(res);
-        const events = (await engine.store.events(id)).map((e) => (e.type === 'advice' ? { ...e, detail: shownAdvice(e.detail) } : e)); // <Jun Kai/>
+        const events = (await engine.store.events(id)).map((e) => (e.type === 'advice' ? { ...e, detail: shownAdvice(e.detail, incident) } : e)); // <Jun Kai/>
         const conf = settings.read();
         const last = (type) => events.filter((e) => e.type === type).pop() || null;
         const lastAdvice = last('advice');
