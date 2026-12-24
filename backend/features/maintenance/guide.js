@@ -1,8 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // The three presses of the step by step help for a "Database slow" incident, and the guide object that the page draws.
 // guideRules.js says what the facts mean and guideRecords.js reads the records. This file adds what a route needs around
-// them: one press at a time for one incident, one reading of the database at a time for all incidents, a time limit for
-// the reads at the start and for the save, and the limits that keep the saved steps small.
+// them: one press at a time for one incident, one reading of the database started at a time for all incidents, a time
+// limit for each read at the start and for the save, and the limits that keep the saved steps small.
 // A press reads records, may time the database once with the check that every health round runs (checkDatabase() in
 // health/checks.js), and saves one event of the type 'guide' on the incident. It starts, stops and changes nothing else,
 // and it never closes or marks an incident. Fixed rules only. Everything here is in the memory of the admin server, so a
@@ -18,12 +18,12 @@ const { createOneRead } = require('./oneRead');
 const { recordsFor, refusalOf } = require('./guideRecords');
 const { readingOf, compare, archiveThen, waitsSince, answerOutcome, mayAsk, stateOf, nextStep, openingOf, summaryOf, RULES_VERSION, RECORDS } = require('./guideRules');
 
-const READ_WAIT_MS = 1500; // for the incident and its saved steps, at the start of a press
+const READ_WAIT_MS = 5000; // for the incident, and then for its saved steps, at the start of a press
 const SAVE_WAIT_MS = 5000; // after this the page is told that the save is not certain
 const MAX_BYTES = 4096; // one saved step
 const MAX_STEPS = 40; // of one opening
 const MAX_INCIDENT_STEPS = 200; // of one incident, over all its openings
-const MAX_READS = 3; // first reads that may be out at once, for all incidents together
+const MAX_READS = 3; // questions of the first reads that may be out at once, for all incidents together
 // the start of this process, worked out once. Worked out at each press it would differ by some ms, and two readings of
 // one process would then pass for readings of two
 const STARTED = Math.round(Date.now() - process.uptime() * 1000);
@@ -79,18 +79,27 @@ function createGuide(given) {
     let reads = 0;
     const oneRead = createOneRead({ waitMs: d.readWaitMs });
 
-    // The incident and its events in one read, { incident, events }: null when they could not be read, and incident null
-    // when there is none. One question after the other, so a database that hangs holds one of them for an incident. The
-    // read keeps its place until MySQL ends it, and with MAX_READS of them out no new one is asked
-    const firstRead = (id) => oneRead(`guide ${id}`, async () => {
+    // One question of the first read, with a time limit of its own: { answer }, or null when it failed, came too late or
+    // was not asked. A question keeps the place of its incident until MySQL ends it, so a press that comes in that time
+    // gets null at once, and with MAX_READS of them out no new one is asked
+    const ask = (id, question) => oneRead(`guide ${id}`, async () => {
         if (reads >= MAX_READS) return null;
         reads += 1;
         try {
-            const store = d.store();
-            const incident = await store.get(id);
-            return { incident, events: incident ? await store.events(id) : [] };
+            return { answer: await question(d.store()) };
         } finally { reads -= 1; }
     });
+
+    // The incident and its events, { incident, events }: null when they could not be read, and incident null when there
+    // is none. One question after the other, so a database that hangs holds one of them for an incident. The alarm is
+    // for answers that take a second and more, so each question gets the 5 s that the reading and the save have
+    async function firstRead(id) {
+        const incident = await ask(id, (store) => store.get(id));
+        if (!incident) return null;
+        if (!incident.answer) return { incident: null, events: [] };
+        const events = await ask(id, (store) => store.events(id));
+        return events && { incident: incident.answer, events: events.answer };
+    }
 
     // From when the database may be timed again after a reading that failed, or null. A clock that was set back must not
     // make the wait longer than it is meant to be
