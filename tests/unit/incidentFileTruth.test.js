@@ -1,0 +1,95 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what the incident file says when its records are cut, missing or of another time. The real server code
+// runs over a stand in for the database, and the real page code (maintenanceIncidents.js) puts its answer into words.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const MIN = 60 * 1000;
+const DAY = 24 * 60 * MIN;
+const T = Date.parse('2026-12-23T02:00:00.000Z'); // 10:00 am in Singapore
+const iso = (ms) => new Date(ms).toISOString();
+
+// the two tables behind parts 1 and 2 of the file. The statement is followed as MySQL would: its times, its pattern of
+// actions to leave out and its limit
+const tables = { audit: [], hardware: [], failed: null };
+const file = require.resolve('../../backend/core/db');
+require.cache[file] = { id: file, filename: file, loaded: true, exports: { all(sql, params, done) {
+    const table = sql.includes('audit_logs') ? 'audit' : 'hardware', time = table === 'audit' ? 'created_at' : 'sampled_at';
+    if (tables.failed === table) return done(new Error('the read failed'));
+    const left = sql.includes('NOT REGEXP ?') ? new RegExp(params[2]) : null;
+    const limit = sql.endsWith('LIMIT ?') ? params[params.length - 1] : Number(sql.split('LIMIT ')[1]);
+    return done(null, tables[table].filter((row) => row[time] >= params[0] && row[time] <= params[1] && !(left && left.test(row.action))).sort((a, b) => b[time] - a[time]).slice(0, limit));
+} } };
+const { fileFor } = require('../../backend/features/maintenance/incidentFile');
+
+const audit = (action, before, who = 'staff1') => ({ action, admin_username: who, created_at: new Date(T - before * MIN) });
+const log = (message, before) => ({ at: iso(T - before * MIN), level: 'warn', message });
+const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+
+// the page's own functions, with the clock of the page at now
+function filePage(now = T + 20 * MIN) {
+    const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', `${name}.js`), 'utf8');
+    const page = vm.createContext({ clock: { now }, escapeHtml: String, incidentText: String, incidentAiNote: () => '', uiIcon: () => '', maintenanceVerdict: { when: (ms) => iso(ms + 8 * 60 * MIN).slice(11, 16) } });
+    vm.runInContext('Date.now = () => clock.now;', page);
+    vm.runInContext(read('maintenanceIncidents').split(/\r?\n/).filter((line) => line !== 'miBind();').join('\n'), page);
+    return page;
+}
+const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').trim();
+const part1 = async (logs = [], now = T + 20 * MIN) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), logs, now) }, {})).split('10:00 ')[1];
+const NOTHING = 'Nothing changed: no admin action and no error in the server logs.';
+
+test('a change of a setting stays in part 1 whatever number of sign ins, forgotten passwords and views follows it', async () => {
+    for (const [action, n] of [['VIEW_ENCRYPTED_EMAIL', 59], ['VIEW_ENCRYPTED_EMAIL', 60], ['LOGIN_FAILED', 600], ['PASSWORD_RESET_REQUESTED', 600], ['DOWNLOAD_EXCEL', 60], ['DECRYPT_EMAIL_DENIED', 60]]) {
+        tables.audit = [audit('AIOPS_SETTINGS_UPDATE', 20), ...many(n, (i) => audit(action, 19 - (i * 18) / n))];
+        assert.equal(await part1(), '09:40 Detection settings were saved by staff1 Admin actions', `${n} of ${action}`);
+    }
+    tables.audit = tables.audit.slice(1);
+    assert.equal(await part1(), NOTHING);
+});
+
+test('a list that is cut keeps the admin actions and says how many older rows are not shown', async () => {
+    tables.audit = [audit('AIOPS_SETTINGS_UPDATE', 20)];
+    const lines = (n) => many(n, (i) => log(`slow answer ${i + 1}`, 10 - (i * 9) / n));
+    const whole = await part1(lines(11));
+    assert.ok(whole.startsWith('09:40 Detection settings were saved by staff1') && !whole.includes('not shown'), whole);
+    const one = await part1(lines(12));
+    assert.ok(one.startsWith('09:40 Detection settings were saved by staff1') && !one.includes('slow answer 1 '), one);
+    assert.ok(one.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: 1 line of the server logs.'), one);
+    tables.audit = many(14, (i) => audit('SAVE_THEME', 14 - i));
+    const full = await part1(lines(40));
+    assert.ok(full.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: 2 admin actions and 40 different lines of the server logs.'), full);
+    assert.equal(full.split('Save theme by staff1').length - 1, 12);
+    tables.audit = many(700, () => audit('SAVE_THEME', 5));
+    assert.ok((await part1()).endsWith('Not shown: at least 489 admin actions.'), await part1());
+});
+
+test('records that no longer reach back to those minutes never read as "nothing changed"', async () => {
+    tables.audit = [];
+    const LOGS = 'The server log lines are kept for 7 days, so warnings and errors of that time may be missing here.';
+    assert.equal(await part1([], T + 6 * DAY), NOTHING);
+    assert.equal(await part1([], T + 8 * DAY), `No admin action was recorded. ${LOGS}`);
+    assert.equal(await part1([], T + 400 * DAY), `No record of a change is left. The admin actions are kept for 365 days, so older ones may be missing here. ${LOGS}`);
+    tables.audit = [audit('AIOPS_SETTINGS_UPDATE', 20)];
+    assert.ok((await part1([], T + 8 * DAY)).endsWith(`Detection settings were saved by staff1 Admin actions ${LOGS}`));
+});
+
+test('a failed read of the PC reading is said as that, and never as a reading that was not kept', async () => {
+    const reads = async () => words(filePage().miFileReads({ file: { ...await fileFor(iso(T), []), servers: { used: false }, guidance: null } }, { events: [] }));
+    tables.hardware = [{ sampled_at: new Date(T - 2 * MIN), cpu_percent: 41.2, memory_percent: 63.7, gpu_percent: null, disk_percent: 71 }];
+    assert.match(await reads(), /CPU 41 % Memory 64 %/);
+    tables.failed = 'hardware';
+    assert.match(await reads(), /The reading of the server PC could not be read\./);
+    assert.doesNotMatch(await reads(), /was kept/);
+    tables.failed = null;
+    tables.hardware = [];
+    assert.match(await reads(), /No reading of the server PC was kept for that moment\./);
+    tables.failed = 'audit';
+    assert.equal(await part1([log('slow answer', 3)]), 'What changed could not be read.');
+    tables.failed = null;
+});
+// <Jun Kai end>
