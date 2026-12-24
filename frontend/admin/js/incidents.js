@@ -274,7 +274,7 @@ function incidentFacts(incident) {
             break;
         case 'drift':
             if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
-            if (incidentIsNumber(e.slopePerHour)) add('Rose', `${incidentWithUnit(e.slopePerHour, unit)} an hour`);
+            if (incidentIsNumber(e.slopePerHour)) add('Rose', `${e.slopePerHour} ${unit} an hour`); // a slow rise has two decimals
             if (incidentIsNumber(e.hours)) add('For', incidentShort(e.hours * 3600));
             // the level the climb started from, not the usual one
             if (incidentIsNumber(e.baseline)) add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);

@@ -450,7 +450,7 @@ test('each rule for the words of a rise has a series that needs it', () => {
         [memory, [...flat(10, 47), ...ramp(11, 47, 71), ...after(6, 86)], /It did not go up evenly/],
         [memory, [...flat(10, 52), ...ramp(5, 52, 80), 99, 99], /It did not go up evenly/],
         // a slow climb keeps the sentence when it says more than the rate, and a faster one keeps "stayed"
-        [disk, [...flat(30, 73), ...ramp(40, 73, 78), ...ramp(6, 78, 79)], /about 0\.1 % per hour.*In the 6 hours before .* it went from 78 % to 79 %/],
+        [disk, [...flat(30, 73), ...ramp(40, 73, 78), ...ramp(6, 78, 79)], /about 0\.13 % per hour.*In the 6 hours before .* it went from 78 % to 79 %/],
         [disk, [...even(10, 82), ...ramp(20, 82, 98), ...ramp(8, 98, 99)], /about 0\.6 % per hour.*In the 6 hours before .* it stayed at about 99 %/]
     ];
     for (const [read, values, words] of cases) { const { found } = read(values); assert.match(`${found.title} | ${found.explanation}`, words); }
@@ -584,10 +584,13 @@ test('the numbers in the words fit each other: the rate, the hours and the two l
     // a climb is told from its lowest average, so a dip before it cannot hide a part of the rise
     const dip = memory([...flat(72, 70), ...Array(10).fill(88), 66, 66, ...ramp(60, 66, 92)]);
     assert.equal(from(dip), 66);
-    // a very slow climb never reads "0 % per hour", and the page draws no rate for it
+    // the rate of a slow climb has two decimals: "0.1 % per hour for 96 hours" would be twice this rise
     const slow = disk([...flat(60, 70), ...ramp(108, 70, 75)]);
-    assert.match(slow.found.title, /^Disk creeping up: 75 %, under 0\.1 % per hour for \d+ hours$/);
-    assert.equal(slow.found.evidence.slopePerHour, undefined);
+    assert.equal(slow.found.title, 'Disk creeping up: 75 %, about 0.05 % per hour for 96 hours');
+    assert.equal(slow.found.evidence.slopePerHour, 0.05);
+    assert.ok(fs.readFileSync(require.resolve('../../frontend/admin/js/incidents.js'), 'utf8').includes("add('Rose', `${e.slopePerHour} ${unit} an hour`)"), 'the page shows that number as it is');
+    // the level before a rise is one that was measured, not the middle between two levels
+    assert.match(memory([...flat(11, 33), ...flat(10, 62), ...ramp(18, 62, 90), ...flat(62, 99)]).found.title, /^Memory went up to 99 % from about 33 % earlier$/);
     // two levels that round to the same number keep a decimal
     assert.deepEqual(detectors.levelsText(81.6, 82.4), ['81.6 %', '82.4 %']);
     // the title rounds the number the evidence keeps, as the advice does: 84.46 is saved as 84.5

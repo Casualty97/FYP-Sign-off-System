@@ -320,7 +320,8 @@ function riseOf(points, start) {
     const rise = low[end] - low[0];
     // little came since that fall, against the whole rise or against what went away, or the level is falling back again
     const run = points.slice(before).map((p) => p.v);
-    const level = { shape: 'level', base: Math.min(points[before].v, median(points.slice(0, before + 1).map((p) => p.v))) };
+    const earlier = points.slice(0, before + 1).map((p) => p.v).sort((a, b) => a - b)[before >> 1]; // the middle one, always a real average
+    const level = { shape: 'level', base: Math.min(points[before].v, earlier) };
     if (rise <= Math.max((low[end] - Math.min(...run)) / 2, (Math.max(...run) - low[end]) / 4) || top - low[end] > rise / 2) return level;
     const usualGap = gapOf(points);
     const stretch = (i, j) => ({ i, j, from: seg[i], to: seg[j], part: low[j] - low[i], missing: seg.slice(i + 1, j + 1).some((p, k) => p.t - seg[i + k].t > 2 * usualGap) });
@@ -411,15 +412,17 @@ function riseText(metric, rise, { points, start, now }) {
     let lastHours = lastHoursText(points, rise.from);
     if (rise.shape === 'climb') {
         const hours = (newest.t - rise.from.t) / HOUR;
-        // from the two levels the text names, so the three numbers always fit each other
-        const perHour = round1((newest.v - rise.from.v) / hours);
+        // from the two levels the text names, so the three numbers always fit each other. A slow rise lasts for days, and
+        // with one decimal its rate could be twice the real one
+        const speed = (newest.v - rise.from.v) / hours;
+        const perHour = speed < 0.5 ? Math.round(speed * 100) / 100 : round1(speed);
         if (perHour < 0.2 && /stayed/.test(lastHours)) lastHours = ''; // the rate says as much
-        const rate = `${perHour > 0 ? `about ${perHour}` : 'under 0.1'} % per hour for ${hoursText(hours)}`;
+        const rate = `about ${perHour} % per hour for ${hoursText(hours)}`;
         const old = now - newest.t > 3 * gapOf(points); // the newest average ended more than two averages ago
         return {
             title: old ? `${name} crept up to ${high} by ${newestAt}, ${rate.split(' for ')[0]}` : `${name} creeping up: ${high}, ${rate}`,
             text: `${name} has risen ${rate}, from about ${low} to ${high} in the average from ${newestAt}, Singapore time. No sudden rise makes up most of it.${rise.missing ? ' There are no readings for part of that time.' : ''}${lastHours}`,
-            facts: { baseline: round1(rise.from.v), ...(perHour > 0 ? { slopePerHour: perHour } : {}), hours: round1(hours), riseFrom: sgtStamp(rise.from.t, newest.t), riseTo: newestAt }
+            facts: { baseline: round1(rise.from.v), slopePerHour: perHour, hours: round1(hours), riseFrom: sgtStamp(rise.from.t, newest.t), riseTo: newestAt }
         };
     }
     const until = Math.max(rise.to.t, Math.min(rise.to.t + gapOf(points), now)); // now can lie before it when the clock was set back
