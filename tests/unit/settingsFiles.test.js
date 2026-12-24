@@ -423,7 +423,7 @@ test('System Health tells what is damaged now, then for 7 days which copy was ke
     fs.writeFileSync(at(PARAMS.name), '{"cut');
     fs.writeFileSync(at(MAIL.name), '');
     assert.deepEqual(settingsFile.problems(), [
-        { name: 'parametersConfig.json', text: 'The kiosk settings file (parametersConfig.json) could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. The damaged file is still there, and a copy of it is kept when these settings are saved again.' },
+        { name: 'parametersConfig.json', text: 'The kiosk settings file (parametersConfig.json) could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. The damaged file is still there, and a copy of it is kept when Kiosk Settings are saved again.' },
         { name: 'emailConfig.json', text: 'The mail account file (emailConfig.json) could not be read: it is cut off or damaged. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.' }
     ]);
     await quiet(() => PARAMS.save('New'));
@@ -868,7 +868,7 @@ test('a settings file that disappears after this server read it is told like a d
         '⚠️ parametersConfig.json is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.',
         '⚠️ emailConfig.json is not there any more. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page.'
     ]);
-    assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. Save these settings again to make a new file.');
+    assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. Save Kiosk Settings again to make a new file.');
     for (const store of STORES) assert.equal(await quiet(() => store.save('New')), true);
     assert.deepEqual(settingsFile.problems(), []);
     assert.deepEqual(fs.readdirSync(DIR).sort(), STORES.map((s) => s.name).sort(), 'there was nothing to copy');
@@ -1077,7 +1077,7 @@ test('the settings pages say why they show the built in settings, and never save
         fs.writeFileSync(at(store.name), '{"cut');
         await vm.runInContext(load, page);
         assert.equal(elements[note].hidden, false, note);
-        assert.match(elements[note].textContent, /^The .* could not be read: it is cut off or damaged\. The .*built in .*\. The damaged file is still there, and a copy of it is kept when these settings are saved again\.$/);
+        assert.match(elements[note].textContent, /^The .* could not be read: it is cut off or damaged\. The .*built in .*\. The damaged file is still there, and a copy of it is kept when (these|Kiosk) [sS]ettings are saved again\.$/);
         const real = fs.renameSync;
         fs.renameSync = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: 'rename' }); };
         try { await vm.runInContext(save, page); } finally { fs.renameSync = real; }
@@ -1161,13 +1161,13 @@ test('Tree Settings never saves or resets with the built in settings while the r
     const reset = () => run("treeAdjResetClick({ target: { closest: () => ({ getAttribute: () => 'resetOne()' }) }, preventDefault() {}, stopPropagation() {} })");
     const did = () => run('did.splice(0).join()');
     const note = () => !elements['treeadj-problem'].hidden;
-    const openWithBrokenFile = async () => {
+    const openWithBrokenFile = async (known = false) => {
         await quiet(() => PARAMS.save('Ours'));
         const ours = fs.readFileSync(at(PARAMS.name));
         fs.writeFileSync(at(PARAMS.name), '{"cut');
-        neverRead();
+        if (!known) neverRead();
         await run('loadParameters()');
-        assert.deepEqual([note(), run('form.title')], [true, PARAMS.builtIn]);
+        assert.deepEqual([note(), run('form.title')], [true, known ? 'Ours' : PARAMS.builtIn]);
         return () => fs.writeFileSync(at(PARAMS.name), ours);
     };
     clear();
@@ -1209,17 +1209,25 @@ test('Tree Settings never saves or resets with the built in settings while the r
         await quiet(() => run(press));
         assert.deepEqual([did(), net.reloads], [press === 'treeAdjSaveAll()' ? 'save' : '', 1], `${press}: the note it shows now is known`);
     }
-    // over a file that is still damaged the save goes through, and the note is gone for the save after it
+    // over a file that is still damaged a section would save the built in settings of all the others too: only Kiosk Settings may
     await openWithBrokenFile();
+    for (const press of [() => run('treeAdjSaveAll()'), reset]) {
+        await press();
+        assert.match(did(), /^(save|reset)$/);
+        assert.deepEqual([note(), fs.readFileSync(at(PARAMS.name), 'utf8')], [true, '{"cut']);
+    }
+    assert.match(elements['treeadj-problem'].textContent, /kept when Kiosk Settings are saved again\.$/);
+    // a server that knows what was saved: the save goes through, and the note is gone for the save after it
+    await openWithBrokenFile(true);
     await run('treeAdjSaveAll()');
     assert.deepEqual([did(), note(), run('bar')], ['save', false, 'All changes saved.']);
     await run('treeAdjSaveAll()');
     assert.deepEqual([did(), run('bar'), run('treeAdjSaving')], ['save', 'All changes saved.', false]);
-    await openWithBrokenFile();
+    await openWithBrokenFile(true);
     await reset();
     assert.deepEqual([did(), note()], ['reset', false]);
     // two sections over a damaged file: the first save makes the new file, and the second one still goes through
-    await openWithBrokenFile();
+    await openWithBrokenFile(true);
     run("pending = [group, canopy]; form.title = 'Typed'");
     windows.length = 0;
     await run('treeAdjSaveAll()');

@@ -33,6 +33,7 @@ Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UP
 
 const settingsFile = require('../../backend/core/settingsFile');
 const parameters = require('../../backend/features/parameters/store');
+const aiSettings = require('../../backend/features/aiSettings/store');
 const archive = require('../../backend/features/archive/visitorSettings');
 const aiops = require('../../backend/features/aiops/settings');
 const idle = require('../../backend/core/idleSignOut');
@@ -52,7 +53,7 @@ const STORES = [
         name: 'parametersConfig.json', ours: { featureFlags: { thankYouEmailEnabled: false, badgeEmailEnabled: false, photoUploadEnabled: false }, validationRules: { nameMaxLength: 40 } },
         read: () => { const p = parameters.readParametersConfig(); return [p.featureFlags.thankYouEmailEnabled, p.featureFlags.badgeEmailEnabled, p.featureFlags.photoUploadEnabled, p.validationRules.nameMaxLength]; },
         saved: [false, false, false, 40], builtIn: [true, true, true, 80], page: () => send(adminRoutes, 'GET', '/parameters'),
-        put: () => send(adminRoutes, 'PUT', '/parameters/validationRules', { nameMaxLength: 41 })
+        put: () => send(adminRoutes, 'PUT', '/parameters/validationRules', { nameMaxLength: 41 }), wrong: { contentSettings: { temporaryRetentionDays: 'a month' } }
     },
     {
         name: archive.FILE_NAME, ours: ARCHIVE, read: () => archive.read(), saved: ARCHIVE, builtIn: archive.DEFAULTS,
@@ -60,7 +61,7 @@ const STORES = [
     },
     {
         name: aiops.FILE_NAME, ours: DETECTION, read: () => aiops.read(), saved: DETECTION, builtIn: aiops.DEFAULTS,
-        page: () => send(aiopsRoutes, 'GET', '/settings'), put: () => send(aiopsRoutes, 'PUT', '/settings', { retentionDays: 78 })
+        page: () => send(aiopsRoutes, 'GET', '/settings'), put: () => send(aiopsRoutes, 'PUT', '/settings', { retentionDays: 78 }), wrong: { retentionDays: 'a year' }
     },
     {
         name: idle.FILE_NAME, ours: { idleMinutes: 5 }, read: () => idle.read().idleMinutes, saved: 5, builtIn: 30,
@@ -99,6 +100,12 @@ function hold(t, store) {
     });
     return () => holding.mock.restore();
 }
+// the ways in which a server that has just started can find a file it cannot go by
+const COLD = {
+    'cut off': (store) => put(store, '{"cut'), 'one wrong value': (store) => put(store, { ...store.ours, ...store.wrong }),
+    held: (store, t) => { put(store); return hold(t, store); }, deleted: (store) => { put(store, '{"cut'); store.read(); fs.rmSync(at(store.name)); }
+};
+const bytesOf = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8') : null);
 const LAST = 'The kiosk goes on with the settings it read last';
 
 for (const store of STORES) {
@@ -457,6 +464,88 @@ test('no health result and no old incident is deleted while the saved number of 
         clock -= HOUR - 60000; // the next round, and not only an hour later
         assert.deepEqual(await hourLater(), [['health', 300], ['incidents', 365]], `${kind}: after it`);
     }
+});
+
+test('a switch on the AI Settings page never writes detection settings that nobody saved', async (t) => {
+    const press = (changes) => send(adminRoutes, 'PUT', '/ai-settings', changes);
+    const OWN = 'ai-settings.json';
+    for (const own of [{ all: true, reportModels: false, pledgeCheck: true, translate: false }, null]) {
+        for (const [kind, breakIt] of Object.entries(COLD)) {
+            clear();
+            if (own) fs.writeFileSync(at(OWN), JSON.stringify(own, null, 2));
+            const letGo = breakIt(DETECT, t) || (() => {});
+            const detection = () => (kind === 'held' ? null : bytesOf(DETECT.name)); // compared after it is let go
+            const before = [bytesOf(OWN), detection()];
+            const same = () => assert.deepEqual([bytesOf(OWN), detection()], before, kind);
+            assert.equal(aiSettings.on('pledgeCheck'), Boolean(own), 'a pledge of a visitor asks this');
+            same();
+            const { status, body } = await press({ incidentAdvisor: true });
+            assert.deepEqual([status, body.changed, body.settings.incidentAdvisor], [500, [], false], kind);
+            assert.match(body.error, /^Could not save the AI settings, so nothing was changed\. The detection settings file \(aiops-settings\.json\) .*Saving only this change would also save built in values that nobody chose\. /);
+            assert.match(body.error, kind === 'held' ? /Try again in a minute\.$/ : /Open Detection settings on Maintenance & Diagnostics, check every setting and save there first\.$/);
+            same();
+            const off = await press({ all: false });
+            assert.deepEqual([off.status, Object.values(off.body.effective).some(Boolean)], [200, false], 'all AI off always works');
+            assert.equal(detection(), before[1]);
+            letGo();
+            aiops.read();
+            if (kind === 'held') assert.deepEqual(aiops.read(), DETECTION);
+            else assert.ok(aiops.note().problem, 'the note stays, so nothing old is deleted');
+            // saved on its own page, the file is good again
+            assert.equal((await send(aiopsRoutes, 'PUT', '/settings', DETECTION)).status, 200);
+            assert.equal((await press({ incidentAdvisor: true })).status, 200);
+            assert.deepEqual(aiops.read(), { ...DETECTION, advisor: { ...DETECTION.advisor, enabled: true } });
+        }
+    }
+    // a running server knows what the centre saved
+    clear();
+    put(DETECT);
+    aiops.read();
+    put(DETECT, '{"cut');
+    assert.equal((await press({ incidentAdvisor: true })).status, 200);
+    assert.deepEqual(aiops.read(), { ...DETECTION, advisor: { ...DETECTION.advisor, enabled: true } });
+});
+
+test('a save of only some kiosk settings never writes others that nobody saved', async (t) => {
+    const parts = [['PUT', '/parameters', { layoutSettings: { wallItems: [] } }], ['PUT', '/parameters/layoutSettings', { landingTextScale: 1 }], ['PUT', '/parameters/treeParameters', { treeDisplayMode: '3d' }],
+        ['POST', '/parameters/tree-background/select', { filename: 'a.png' }], ['POST', '/parameters/leaf', {}], ['DELETE', '/parameters/tree3d-music/a.mp3', {}]];
+    for (const [kind, breakIt] of Object.entries(COLD)) {
+        clear();
+        const letGo = breakIt(PARAMS, t) || (() => {});
+        const before = kind === 'held' ? null : bytesOf(PARAMS.name);
+        for (const [method, url, body] of parts) {
+            const answer = await send(adminRoutes, method, url, body);
+            assert.equal(answer.status, 409, `${kind}: ${method} ${url}`);
+            assert.match(answer.body.error, /^Nothing was saved\. The kiosk settings file \(parametersConfig\.json\) .*Saving only this change would also save built in values that nobody chose\. /);
+            assert.match(answer.body.error, kind === 'held' ? /Try again in a minute\.$/ : /Open Kiosk Settings, check every setting and save there first\.$/);
+        }
+        assert.equal(kind === 'held' ? null : bytesOf(PARAMS.name), before, kind);
+        assert.equal((await send(adminRoutes, 'POST', '/parameters/tree-style-capture', {})).status, 400, 'a picture is no setting');
+        letGo();
+        if (kind === 'held') continue;
+        // the Kiosk Settings page sends every group it shows
+        const { parameters: shown } = (await PARAMS.page()).body;
+        assert.equal((await send(adminRoutes, 'PUT', '/parameters', shown)).status, 200, kind);
+        assert.equal((await PARAMS.page()).body.problem, null);
+        assert.equal((await send(adminRoutes, 'PUT', '/parameters/layoutSettings', { landingTextScale: 1 })).status, 200);
+    }
+    const form = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/parameters.js'), 'utf8').replace(/\r\n/g, '\n').split('function collectParameterForm() {')[1].split('\n}\n')[0];
+    const groups = [...form.matchAll(/^ {8}(\w+): /gm)].map((found) => found[1]);
+    assert.deepEqual([...parameters.KIOSK_SETTINGS_PAGE].sort(), groups.sort());
+    // a running server knows what the centre saved
+    clear();
+    put(PARAMS);
+    PARAMS.read();
+    put(PARAMS, '{"cut');
+    assert.equal((await send(adminRoutes, 'PUT', '/parameters', { layoutSettings: { landingTextScale: 1.5 } })).status, 200);
+    assert.deepEqual([PARAMS.read(), parameters.readParametersConfig().layoutSettings.landingTextScale], [PARAMS.saved, 1.5]);
+    // and a visitor or an ordinary admin learns nothing about the file
+    restart();
+    put(PARAMS, '{"cut');
+    session.user.role = 'admin';
+    const { status, body } = await send(adminRoutes, 'PUT', '/parameters', { layoutSettings: {} });
+    session.user.role = 'system_admin';
+    assert.deepEqual([status, body], [403, { error: 'Admin access required' }]);
 });
 
 test('the Maintenance page never plans with archive settings that nobody saved', async () => {

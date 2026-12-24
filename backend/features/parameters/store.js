@@ -232,6 +232,10 @@ const settingsFile = openSettings('parametersConfig.json', (saved) => {
   return [...new Set(wrong)];
 }, DEFAULT_CONFIG);
 
+// the groups that the Kiosk Settings page shows and saves together (collectParameterForm in frontend/admin/js/parameters.js)
+const KIOSK_SETTINGS_PAGE = ['feedbackMessages', 'contentSettings', 'campaignSettings', 'emailContent', 'featureFlags', 'validationRules', 'treeParameters',
+  'feedbackPageStyle', 'badgeLeafStyles', 'photoSettings', 'overlaySettings', 'visualAssets', 'layoutSettings', 'archiveSettings'];
+
 // The centre was renamed from RP ESG Centre to RP Xperience Centre (18 Nov 2026). The texts below are saved on each
 // PC, so an installed PC would keep the old name. A saved text that is still exactly the old default becomes the new
 // default; a text an admin wrote is never changed. [settings group, setting, the old default, the new default]
@@ -423,6 +427,9 @@ module.exports = {
   // <Jun Kai start> in words for staff, or null: why the last save was refused, and what is wrong with the file (problem)
   saveProblem: () => refused,
   readNote: () => settingsFile.note(),
+  // why a save that does not send every group of the Kiosk Settings page is refused just now, or null
+  partProblem: (sent) => (KIOSK_SETTINGS_PAGE.every((group) => sent[group]) ? null : settingsFile.partProblem()),
+  KIOSK_SETTINGS_PAGE,
   // <Jun Kai end>
   updateParameter,
   getParameter,

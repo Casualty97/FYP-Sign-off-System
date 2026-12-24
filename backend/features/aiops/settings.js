@@ -186,8 +186,11 @@ function validate(body, previous = read()) {
     return { settings };
 }
 
-// Throws a sentence for staff (error.forStaff) when the file could not be saved
-function write(settings) {
+// Throws a sentence for staff (error.forStaff) when the file could not be saved. part: a page that shows only some of these
+// settings saves them, so it never writes built in ones that nobody chose
+function write(settings, { part = false } = {}) {
+    const problem = part && file.partProblem();
+    if (problem) throw Object.assign(new Error(problem), { forStaff: problem });
     file.save(settings);
     return settings;
 }

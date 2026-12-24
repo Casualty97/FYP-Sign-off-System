@@ -24,12 +24,13 @@ const isNumber = (value) => (typeof value === 'number' || (typeof value === 'str
 
 // what: the file in staff words; now: what it means for the kiosk that the file cannot be used, and until when (cold: the
 // same when this server never had a good file); check: what to look at after a new save; repair: what staff can do;
-// keeps: this server goes on with the settings it read last; waits: what else waits for a good file
+// keeps: this server goes on with the settings it read last; waits: what else waits for a good file; page: where staff see
+// and save every setting of it, for a file that other pages save as well
 const FILES = {
     'parametersConfig.json': {
         what: 'kiosk settings file', valid: isSettings,
         now: 'The built in kiosk settings are in use',
-        check: 'Check the kiosk and tree settings: some may be back to the built in ones.',
+        check: 'Check the kiosk and tree settings: some may be back to the built in ones.', page: 'Kiosk Settings',
         keeps: true
     },
     'visitor-archive-settings.json': {
@@ -42,7 +43,7 @@ const FILES = {
     'aiops-settings.json': {
         what: 'detection settings file', valid: isSettings,
         now: 'The built in detection settings are in use',
-        check: 'Check the detection settings on Maintenance & Diagnostics: some may be back to the built in ones.',
+        check: 'Check the detection settings on Maintenance & Diagnostics: some may be back to the built in ones.', page: 'Detection settings on Maintenance & Diagnostics',
         keeps: true
     },
     'sign-in-settings.json': {
@@ -305,11 +306,21 @@ function save(entry, data) {
 // Why the file cannot be used in this state, in staff words, or null
 function trouble(entry, state) {
     if (!howText(entry, state)) return null;
+    const these = entry.page || 'these settings';
     const next = state === 'unreadable' ? 'Nothing is saved over it before that.'
-        : state === 'wrong' ? 'Save these settings again to put that right. A copy of the file from before is kept then.'
-        : entry.repair || (state === 'gone' ? 'Save these settings again to make a new file.'
-            : 'The damaged file is still there, and a copy of it is kept when these settings are saved again.');
+        : state === 'wrong' ? `Save ${these} again to put that right. A copy of the file from before is kept then.`
+        : entry.repair || (state === 'gone' ? `Save ${these} again to make a new file.`
+            : `The damaged file is still there, and a copy of it is kept when ${these} are saved again.`);
     return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${nowText(entry, state)} ${entry.waits ? `${entry.waits} ` : ''}${next}`;
+}
+
+// Asked before a save of only some of the settings: it writes all the others again as well. While some of those are built in
+// ones that nobody chose, this gives the sentence for staff, or else null
+function partProblem(entry) {
+    const { state } = look(entry);
+    if (!howText(entry, state) || (entry.kept && !entry.filled.length)) return null;
+    const next = state === 'unreadable' ? 'Try again in a minute.' : `Open ${entry.page}, check every setting and save there first.`;
+    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. Saving only this change would also save built in values that nobody chose. ${next}`;
 }
 
 // The newest copy, while an admin may still have to put settings back, or null
@@ -333,7 +344,7 @@ function open(name, wrongIn = null, builtIn = {}) {
     if (!file) {
         const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
         dropLeftovers(entry.file);
-        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last),
+        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable' }) };
         opened.set(name, file);
     }
