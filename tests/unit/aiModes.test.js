@@ -20,6 +20,7 @@ const { createOutage } = require('../../backend/features/aiops/outage');
 const { createRestarts } = require('../../backend/features/aiops/starterRestarts');
 const { createPutBacks } = require('../../backend/features/aiops/updatePutBacks');
 const { createStore } = require('../../backend/features/aiSettings/store');
+const { writeJsonAtomic } = require('../../backend/core/jsonFile');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const START = Date.parse('2026-11-11T02:00:00Z'); // 10:00 in Singapore
@@ -32,8 +33,9 @@ const ON_NOW = { id: 1, schedule_name: 'Opening hours', action: 'active', is_act
 const kioskRun = (ms, status) => ({ at: iso(ms), results: [{ key: 'kiosk', status, latencyMs: 3, summary: status === 'down' ? 'No answer: ECONNREFUSED' : 'fine' }] });
 const MODEL_ANSWER = { summary: 'The kiosk server program is not running', causes: [{ cause: 'The kiosk server stopped', likelihood: 'high' }], action: 'restart-kiosk-server', why: 'Nothing answers on the kiosk port' };
 
-// aiFile: null is a fresh install (no ai-settings.json yet). model(args): what the fake model does when it is asked
-function setup({ aiFile = null, model = async () => MODEL_ANSWER } = {}) {
+// aiFile: null is a fresh install (no ai-settings.json yet). model(args): what the fake model does when it is asked.
+// refused(file): whether a write of that file fails
+function setup({ aiFile = null, model = async () => MODEL_ANSWER, refused = () => false } = {}) {
     let t = START;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-modes-'));
     const aiPath = path.join(dir, 'ai-settings.json');
@@ -41,7 +43,8 @@ function setup({ aiFile = null, model = async () => MODEL_ANSWER } = {}) {
     // the incident settings file in memory; null: not written yet, as on a fresh install
     let aiopsFile = null;
     const aiopsStore = { read: () => (aiopsFile ? JSON.parse(JSON.stringify(aiopsFile)) : null), write: (value) => { aiopsFile = JSON.parse(JSON.stringify(value)); } };
-    const ai = createStore({ file: () => aiPath, aiops: aiopsStore });
+    const writeJson = (file, value) => { if (refused(path.basename(file))) throw new Error('no space left (test)'); writeJsonAtomic(file, value); };
+    const ai = createStore({ file: () => aiPath, aiops: aiopsStore, writeJson });
     const incidentSettings = () => settings.repair(aiopsFile || {});
     const calls = { asked: [], starts: 0 };
     const w = { healthRuns: [] };
@@ -193,14 +196,17 @@ test('Mode 3, AI on but the model is not running or too slow: the rules answer, 
     }
 });
 
-test('Mode 4, AI switched off while the model answers: that answer is dropped, nothing new is asked, and the earlier AI advice keeps its source', async () => {
+// AI is switched off in three ways: in the settings file, and when that cannot be written, in the small file next to it
+// or in the memory of the server
+const switchedOffDuring = (cannotWrite, by) => async () => {
+    let broken = false;
     let release = null;
     let held = false;
     const model = async () => {
         if (!held) return MODEL_ANSWER;
         return new Promise((resolve) => { release = () => resolve(MODEL_ANSWER); });
     };
-    const s = setup({ aiFile: { all: true }, model });
+    const s = setup({ aiFile: { all: true }, model, refused: (file) => broken && cannotWrite.includes(file) });
     try {
         s.ai.save({ incidentAdvisor: true });
         const incident = await s.kioskDown();
@@ -212,7 +218,8 @@ test('Mode 4, AI switched off while the model answers: that answer is dropped, n
         assert.equal(s.advisor().request(incident.id, { force: true }).queued, true, "Ask again on the incident card");
         await flush();
         assert.equal(s.calls.asked.length, 2, 'the second question is with the model');
-        s.ai.save({ all: false }); // switched off on the AI Settings page in the meantime
+        broken = true;
+        assert.equal(s.ai.save({ all: false }).held, by); // switched off on the AI Settings page in the meantime
         release();
         await settled(s);
         const advice = await s.advice(incident.id);
@@ -231,7 +238,14 @@ test('Mode 4, AI switched off while the model answers: that answer is dropped, n
         await flush();
         assert.equal(s.calls.starts, 1, 'the fix still runs with AI switched off');
     } finally { s.cleanup(); }
-});
+};
+for (const [name, cannotWrite, by] of [
+    ['', [], null],
+    [' (the settings file cannot be written)', ['ai-settings.json'], 'file'],
+    [' (no file can be written)', ['ai-settings.json', 'ai-settings-off.json'], 'memory']
+]) {
+    test(`Mode 4, AI switched off while the model answers${name}: that answer is dropped, nothing new is asked, and the earlier AI advice keeps its source`, switchedOffDuring(cannotWrite, by));
+}
 
 test('Mode 4 on the incident file: advice the model gave before the switch went off is still shown as the AI adviser\'s, and the later rules advice says why', () => {
     // the timeline of the incident file (frontend/admin/js/maintenanceIncidents.js) without the page: miBind() is left out

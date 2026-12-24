@@ -579,6 +579,79 @@ test('while the database is slow or down, opening an incident starts no new hist
     investigation.forget();
 });
 
+test('the investigation reads the last 90 days of the four tables, and an incident from before them is not compared', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    const now = T0 + 400 * DAY, edge = now - 90 * DAY;
+    // a stand in for the tables: a statement without a start gets every row, as a database would give it
+    const old = 300 * DAY, asked = [];
+    const query = async (sql, params = []) => {
+        const from = / >= \?/.test(sql) ? params[0].getTime() : -Infinity;
+        asked.push([/FROM (\w+)/.exec(sql)[1], edge - from]);
+        const at = [now - old, edge - 80 * MIN, now - DAY].filter((t) => t >= from);
+        if (/FROM incidents/.test(sql)) {
+            assert.match(sql, / WHERE opened_at >= \? OR resolved_at IS NULL OR resolved_at >= \?$/);
+            assert.deepEqual(params, [new Date(from), new Date(from)]);
+            const rows = [[now - old, now - old + MIN], [now - old + HOUR, null], [now - old + 2 * HOUR, from - 1], [now - old + 3 * HOUR, now - 2 * DAY], [edge - 80 * MIN, edge - 79 * MIN], [now - DAY, now - DAY + MIN]];
+            return rows.filter(([opened, closed]) => opened >= from || closed === null || closed >= from)
+                .map(([opened, closed]) => ({ id: Math.round((now - opened) / HOUR), detector: 'spike', kind: 'high', subject: 'cpu', evidence: null, opened, closed, verdict: null }));
+        }
+        if (/health_check_results/.test(sql)) return at.flatMap((t) => [{ t, check_key: 'database', status: 'ok', latency_ms: 4 }, { t, check_key: 'kiosk', status: 'ok', latency_ms: 2 }]);
+        if (/hardware_samples/.test(sql)) return at.map((t) => ({ m: Math.floor(t / MIN), cpu: 5, memory: 50 }));
+        return at.map((t) => ({ t, action: 'AIOPS_SETTINGS_UPDATE' }));
+    };
+    const data = await investigation.read(query, now);
+    // the start lies 2 hours before the 90 days, so the half hour before the oldest compared incident is in the read
+    assert.deepEqual(asked.sort(), [['audit_logs', 2 * HOUR], ['hardware_samples', 2 * HOUR], ['health_check_results', 2 * HOUR], ['incidents', 2 * HOUR]]);
+    assert.deepEqual([data.incidents.length, data.rounds.length, data.minutes.length, data.audits.length], [2, 2, 2, 2]);
+    // the two from before that were still open in those days are only there to say that something else was open
+    assert.deepEqual([data.incidents.map((i) => i.id), data.open.map((i) => i.id)], [[90 * 24 + 1, 24], [300 * 24 - 1, 300 * 24 - 3, 90 * 24 + 1, 24]]);
+
+    investigation.forget();
+    let reads = 0;
+    const reader = () => { reads++; return investigation.read(query, now); };
+    const at = (t) => ({ id: 5, detector: 'spike', kind: 'high', subject: 'cpu', evidence: null, opened_at: new Date(t).toISOString() });
+    assert.deepEqual(await investigation.forIncident(at(edge - 1), { now, reader, dbCheck: () => null }), { state: 'too-old', days: 90 });
+    // nothing of it was read, so it must not read as "not recorded" either, also while the database is slow
+    assert.equal((await investigation.forIncident(at(now - old), { now, reader, dbCheck: () => ({ status: 'warn', latencyMs: 1500, at: '' }) })).state, 'too-old');
+    assert.equal(reads, 0, 'and it starts no read');
+    const inside = await investigation.forIncident(at(edge), { now, reader, dbCheck: () => null });
+    assert.deepEqual([inside.state, inside.days], ['not-enough-history', 90]);
+    assert.equal(reads, 1);
+    // the days are the ones that were counted: incidents from before the first stored health round are not in the counts
+    for (const [back, days] of [[30 * DAY + HOUR, 30], [12 * HOUR, 1], [null, null]]) {
+        investigation.forget();
+        const rounds = (sql, params) => query(sql, params).then((rows) => (!/health_check_results/.test(sql) ? rows : back === null ? [] : rows.slice(0, 2).map((row) => ({ ...row, t: now - back }))));
+        assert.equal((await investigation.forIncident(at(edge), { now, reader: () => investigation.read(rounds, now), dbCheck: () => null })).days, days, String(back));
+    }
+    investigation.forget();
+});
+
+test('an incident from before the stored history that was still open counts as another open incident, and as nothing else', () => {
+    const at = (min) => T0 + min * MIN;
+    const rounds = Array.from({ length: 13 }, (_, i) => ({ at: at(-60 + i * 10), dbMs: 4 }));
+    const disk = (id, openedAt, closedAt, more = {}) => ({ id, detector: 'forecast', kind: 'full', subject: 'disk', title: `Disk ${id}`, evidence: null, openedAt, closedAt, ...more });
+    const look = (...incidents) => {
+        const data = ev.prepare({ incidents, rounds, minutes: [], audits: [] }), family = 'reading:cpu', limits = { cpu: 80, memory: 70, database: 20 };
+        assert.deepEqual([data.incidents, data.falseAlarms], [[], []]);
+        return [ev.conditionsAt(at(0), family, data, limits).other, ev.detailsAt(at(0), family, data, limits).other.map((i) => i.id)];
+    };
+    assert.deepEqual(look(disk(1, at(-9000), null)), [true, [1]]);
+    assert.deepEqual(look(disk(1, at(-9000), at(5)), disk(2, at(-8000), at(-1))), [true, [1]]);
+    assert.deepEqual(look(disk(1, at(-9000), at(-60))), [false, []]);
+    // a false alarm, a test and one of the same kind say nothing here
+    for (const more of [{ verdict: 'false-alarm' }, { detector: 'test' }, { detector: 'spike', kind: 'high', subject: 'cpu' }]) assert.deepEqual(look(disk(1, at(-9000), null, more)), [false, []], JSON.stringify(more));
+    assert.deepEqual(ev.prepare({ incidents: [disk(1, at(-9000), at(-60)), disk(2, at(-9000), at(-59))], rounds, minutes: [], audits: [] }).open.map((i) => i.id), [2]);
+});
+
+test('the reader of the real tables is asked for the time of the incident file, not for another moment', async () => {
+    const investigation = require('../../backend/features/maintenance/investigation');
+    investigation.forget();
+    const got = [];
+    await investigation.data(T0, 1, async (...args) => { got.push(args); return { readIds: new Set([1]) }; });
+    assert.deepEqual(got, [[undefined, T0]]);
+    investigation.forget();
+});
+
 test('only a recent database result counts as the state now', () => {
     const investigation = require('../../backend/features/maintenance/investigation');
     const recorder = (check) => ({ latest: (key) => (key === 'database' ? check : null), maxAgeMs: () => 5 * MIN });

@@ -993,13 +993,8 @@ RP Xperience Centre Team`;
 let emailTransporter;
 let SENDER_EMAIL;
 
-// Initialize / reload email transporter from config file
-async function reloadEmailService() {
-    const cfg = getEmailConfig();
-    // <Jun Kai start> a file that cannot be read is not "no account": the login in use stays, and the error says why
-    const problem = emailConfigProblem();
-    if (problem) throw new Error(problem);
-    // <Jun Kai end>
+// <Jun Kai/> the transporter and the sender of these settings, nothing is switched yet. limits: extra settings of the library
+function buildTransport(cfg, limits = {}) {
     const provider = (cfg.provider || '').toLowerCase();
 
     let transporter;
@@ -1011,6 +1006,7 @@ async function reloadEmailService() {
         if (!user || !pass) throw new Error('Gmail config missing user/pass');
 
         transporter = nodemailer.createTransport({
+            ...limits, // <Jun Kai/>
             service: 'gmail',
             auth: { user, pass },
             // <Jun Kai/> the server's certificate is checked (it was switched off here before)
@@ -1024,6 +1020,7 @@ async function reloadEmailService() {
         if (!user || !pass) throw new Error('Outlook config missing user/pass');
 
         transporter = nodemailer.createTransport({
+            ...limits, // <Jun Kai/>
             host: 'smtp.office365.com',
             port: 587,
             secure: false,
@@ -1045,6 +1042,7 @@ async function reloadEmailService() {
         }
 
         transporter = nodemailer.createTransport({
+            ...limits, // <Jun Kai/>
             host,
             port,
             secure,
@@ -1057,6 +1055,50 @@ async function reloadEmailService() {
     else {
         throw new Error(`Unknown provider: ${provider}`);
     }
+
+    // <Jun Kai start>
+    return { transporter, senderEmail, provider };
+}
+
+// Signs in to the mail server with settings that are not saved yet. No email is sent and the login in use is not touched.
+// Answers null when the server accepted them, or the sentence for the page. The sentence never repeats the server's own
+// text, because that can hold the login.
+const CHECK_MS = 15 * 1000;
+const STEP_MS = 10 * 1000; // for connecting, for the greeting and for a server that says nothing more
+async function checkMailAccount(cfg) {
+    let transporter;
+    let timer;
+    try {
+        ({ transporter } = buildTransport(cfg, { connectionTimeout: STEP_MS, dnsTimeout: STEP_MS, greetingTimeout: STEP_MS, socketTimeout: STEP_MS }));
+    } catch (error) {
+        return `Not saved: ${error.message}`;
+    }
+    try {
+        await Promise.race([
+            transporter.verify(),
+            new Promise((resolve, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('no answer'), { code: 'ETIMEDOUT' })), CHECK_MS); })
+        ]);
+        return null;
+    } catch (error) {
+        const code = /^[A-Z_]{3,40}$/.test(error.code) ? ` (${error.code})` : '';
+        // 400 to 499 means "try again later" in the language of mail servers
+        if (['EAUTH', 'ENOAUTH'].includes(error.code) && !(error.responseCode >= 400 && error.responseCode < 500)) return 'Not saved: the mail server refused this login. Check the address and the password.';
+        const check = cfg.provider === 'custom' ? 'the server name, the port and the secure setting, and then the internet' : 'the internet'; // the others have no server to type in
+        return `The sign in to the mail server did not work${code}, so nothing was saved. Check ${check}, or try again later.`;
+    } finally {
+        clearTimeout(timer);
+        transporter.close();
+    }
+}
+
+// Initialize / reload email transporter from config file
+async function reloadEmailService() {
+    const cfg = getEmailConfig();
+    // a file that cannot be read is not "no account": the login in use stays, and the error says why
+    const problem = emailConfigProblem();
+    if (problem) throw new Error(problem);
+    const { transporter, senderEmail, provider } = buildTransport(cfg);
+    // <Jun Kai end>
 
     emailTransporter = transporter;
     SENDER_EMAIL = senderEmail;
@@ -1666,6 +1708,7 @@ async function sendThankYouEmailTraced(...args) {
 module.exports = {
     initEmailService,
     reloadEmailService,
+    checkMailAccount, // <Jun Kai/>
     sendThankYouEmail: sendThankYouEmailTraced, // <Jun Kai/>
     sendEmailAndUpdateFlag,
     sendLostFoundAlertEmail: (report) => visitorLimit.sendReport(() => sendLostFoundAlertEmail(report)), // <Jun Kai/>
