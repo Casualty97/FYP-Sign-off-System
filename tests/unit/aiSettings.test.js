@@ -1788,19 +1788,30 @@ test('a small file that is locked in the middle of a save never makes the other 
     assert.ok(refused > 3 && saved > 3, `${refused} refused, ${saved} saved`);
 });
 
-test('a switch that is still held off is never told as switched on, also when both files are taken right after the write', () => {
-    let taken = false, told = 0;
-    const t = failingSetup({ own: { ...ALL_WORK, translate: false }, aiopsStart: ADVISOR_ON, failRemove: () => taken, afterOwn: () => { taken = true; } });
+test('a switch that is still held off is never told as switched on, whenever another program takes both files', () => {
     const real = fs.readFileSync;
-    try {
-        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['pledgeCheck'] }));
-        fs.readFileSync = (name, ...rest) => (taken && (name === t.file || name === t.holdFile) ? busy() : real(name, ...rest));
-        let changed;
-        quietErrors(() => { try { changed = t.store.save({ pledgeCheck: true, translate: true }).changed; } catch (error) { changed = error.changed; } });
-        for (const [key, value] of changed) { told += 1; if (value) assert.equal(t.store.on(key), true, `${key} is told as on`); }
-        assert.ok(taken, 'the write came');
-    } finally { fs.readFileSync = real; t.done(); }
-    assert.ok(told >= 0);
+    let told = 0, failed = 0;
+    for (let from = 0; from < 24; from++) {
+        for (const calls of [1, 3, 99]) {
+            let call = 0;
+            const taken = () => call > from && call <= from + calls;
+            const t = failingSetup({ own: { ...ALL_WORK, translate: false }, aiopsStart: ADVISOR_ON, failRemove: taken, failOwn: taken });
+            try {
+                fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['pledgeCheck'] }));
+                fs.readFileSync = (name, ...rest) => {
+                    if (name !== t.file && name !== t.holdFile) return real(name, ...rest);
+                    call += 1;
+                    return taken() ? busy() : real(name, ...rest);
+                };
+                let changed;
+                quietErrors(() => { try { changed = t.store.save({ pledgeCheck: true, translate: true }).changed; } catch (error) { failed += 1; changed = error.changed || []; } });
+                call = -1e9; // both let go
+                t.clock.now += 60000;
+                for (const [key, value] of changed) { told += 1; if (value) assert.equal(t.other().on(key), true, `${key} is told as on, taken from call ${from + 1} for ${calls}`); }
+            } finally { fs.readFileSync = real; t.done(); }
+        }
+    }
+    assert.ok(told > 20 && failed > 5, `${told} told, ${failed} saves failed`);
 });
 
 // what stands on the page when the switches are not known
