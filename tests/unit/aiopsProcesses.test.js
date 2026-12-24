@@ -78,6 +78,25 @@ test('summarise drops Windows processes and the idle counters and puts the kiosk
     ]);
 });
 
+test('two MySQL installs are two entries, and neither is called the kiosk\'s for certain', () => {
+    const mysql = (pid, ppid, cpu, mb) => ({ name: pid % 2 ? 'mysqld#1' : 'mysqld', pid, ppid, cpu, memoryBytes: mb * 1024 * 1024 });
+    const list = (rows, by = 'cpu') => processes.summarise(rows, by, 4, 6);
+    // on Windows one install is two processes, the second started by the first
+    const first = [mysql(101, 1000, 0, 8), mysql(102, 101, 180, 500)], second = [mysql(201, 1000, 0, 8), mysql(202, 201, 60, 4000)];
+    assert.deepEqual(list(first), [{ name: 'MySQL', cpu: 45, memoryMb: 508, keep: "the kiosk's database" }]);
+    const MAYBE = "one of 2 MySQL servers on this PC, so it may be the kiosk's database";
+    const both = [{ name: 'MySQL', cpu: 45, memoryMb: 508, keep: MAYBE }, { name: 'MySQL', cpu: 15, memoryMb: 4008, keep: MAYBE }];
+    assert.deepEqual(list([...second, ...first]), both);
+    assert.deepEqual(list([first[1], second[1], second[0], first[0]], 'memory'), [both[1], both[0]]);
+    // the other install counts also when it is too idle to be listed
+    assert.deepEqual(list([...first, mysql(201, 1000, 0, 8), mysql(202, 201, 1, 400)]).map((p) => p.keep), [MAYBE]);
+    // a list without a process id or a parent cannot tell installs apart, so it stays one entry
+    assert.equal(list([...first, { ...second[1], ppid: NaN }]).length, 1);
+    assert.equal(list([...first, { ...second[1], pid: undefined }]).length, 1);
+    // two that name each other as parent (a process id used again) end the search
+    assert.equal(list([mysql(101, 102, 40, 8), mysql(102, 101, 40, 8)]).reduce((sum, p) => sum + p.cpu, 0), 20);
+});
+
 // the kiosk's own processes, told apart by process id and start time
 const T0 = Date.parse('2026-12-14T02:00:00Z');
 const node = (pid, ppid, startMs, cpu) => ({ name: 'node', pid, ppid, startFrom: startMs, startTo: startMs, cpu, memoryBytes: 100 * 1024 * 1024 });

@@ -147,6 +147,28 @@ function setEmailHealth(tone, line, sub, counts, time) {
   if (box) box.innerHTML = (counts || []).map(([n, word]) => `<span><b>${escapeHtmlSafe(String(n))}</b>${escapeHtmlSafe(word)}</span>`).join('');
 }
 
+// <Jun Kai start>
+// The line about visitor emails that a limit held back (backend/features/email/heldBack.js), or '' when there were none
+function emailHeldText(held) {
+  if (!held) return '';
+  if (!held.known) return 'Visitor emails held back in the last 24 hours: not known, because a log of the kiosk cannot be read.';
+  const first = held.firstAt ? `the first line in the kiosk's log (${emailAgo(held.firstAt)})` : 'the kiosk\'s log was made';
+  if (!held.n) return held.atLeast ? `No visitor email was held back since ${first}.` : '';
+  const why = [];
+  if (held.reasons.limit) why.push('The kiosk reached its limit of visitor emails for 24 hours.');
+  if (held.reasons.share) why.push(`One device may use half of the visitor emails (${held.oneDevice} in 24 hours), and one reached that. A tablet of the centre with more sign offs needs a name under System Health, Tablets. Devices behind one router address count as one.`);
+  const one = held.n === 1;
+  return `${held.atLeast ? 'At least' : 'In the last 24 hours'} ${held.n} visitor ${one ? 'email was' : 'emails were'} not sent${held.atLeast ? ' in the last 24 hours' : ''}, the last one ${emailAgo(held.lastAt)}. ${why.join(' ')} The sign offs are saved.${held.firstAt ? ` Nothing is known from before ${first}.` : ''}`;
+}
+
+function setEmailHeld(held) {
+  const el = document.getElementById('email-health-held');
+  if (!el) return;
+  el.textContent = emailHeldText(held);
+  el.hidden = !el.textContent;
+}
+// <Jun Kai end>
+
 async function loadEmailHealth(refresh) {
   const button = document.getElementById('email-health-check');
   if (button) button.disabled = true;
@@ -156,6 +178,7 @@ async function loadEmailHealth(refresh) {
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Status failed');
     const s = data.status;
+    setEmailHeld(s.heldBack);
     const counts = [];
     if (s.sent7d !== null && s.sent7d !== undefined) counts.push([s.sent7d, 'sent in 7 days']);
     if (s.lastSentAt) counts.push([emailAgo(s.lastSentAt), 'last sent']);
@@ -174,6 +197,7 @@ async function loadEmailHealth(refresh) {
     }
   } catch (err) {
     console.error(err);
+    setEmailHeld(null);
     setEmailHealth('down', 'Status not available', `Could not check the mail account: ${err.message}`);
   } finally {
     if (button) button.disabled = false;
@@ -203,7 +227,7 @@ async function loadEmailPreview() {
 
 async function saveEmailConfig() {
   try {
-    setEmailStatus('info', 'Saving email settings...');
+    setEmailStatus('info', 'Checking the login with the mail server, this can take 15 seconds...');
 
     const provider = document.getElementById('email-provider').value;
     const senderEmail = document.getElementById('sender-email').value.trim();

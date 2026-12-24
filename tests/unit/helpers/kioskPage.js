@@ -93,6 +93,14 @@ function openPage(kiosk, browser, { device = 'desktop' } = {}) {
     return Object.assign(page, {
         browser,
         userData: () => JSON.parse(run('JSON.stringify(userData)')),
+        // what the thank you page shows for this answer of /visitor-passport: the texts of its title and its three lists
+        passport(answer, data) {
+            context.given.passport = { answer, data };
+            run('renderVisitorPassportHistory(given.passport.answer, given.passport.data)');
+            const text = (id) => document.getElementById(id).innerHTML.replace(/<[^>]*>/g, '\n').split('\n').map((line) => line.trim()).filter(Boolean);
+            return { title: document.getElementById('passport-title').textContent, summary: text('passport-summary'), badges: text('passport-collected-badges'), visits: text('passport-recent-visits'),
+                colours: document.getElementById('passport-collected-badges').innerHTML.match(/#[0-9a-f]{6}/gi) };
+        },
         details(name, email) {
             document.getElementById('user-name').value = name;
             document.getElementById('user-email').value = email;

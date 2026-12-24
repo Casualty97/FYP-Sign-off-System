@@ -441,7 +441,7 @@ async function capture(ctx, incident, id, episode) {
     const readingsEnd = Object.fromEntries(SERVERS.map((server) => [server, lastAtOf(lines[server])]));
     // the range goes along: when the PC's clock moved further than the files were read, the diagnosis says so and
     // takes nothing as complete
-    const result = diagnosis.diagnose(incident, lines, now, episode.at, read);
+    const result = diagnosis.diagnose(incident, lines, now, episode.at, read, episode.events);
     if (!result || result.used !== true || Date.parse(result.started) !== startMs) return 'kept';
     // every line of the range is on disk by its end. One reading step and the slack later the diagnosis no longer says
     // of a last reading that it "had not come yet", so a copy closed from then on never holds that line
@@ -523,7 +523,7 @@ async function sweepOnce({ store, dir, readingsDir, now, limits, slot }) {
             const events = await store.events(id);
             own(slot);
             // inside the try: an answer that is no list of events must not stop the copies of the other incidents
-            episodes = actualEpisodes(events, incident.resolved_at).map((e, i) => ({ at: e.startEvent.at !== undefined ? e.startEvent.at : e.startEvent.t, ms: e.start, first: i === 0 }));
+            episodes = actualEpisodes(events, incident.resolved_at).map((e, i) => ({ at: e.startEvent.at !== undefined ? e.startEvent.at : e.startEvent.t, ms: e.start, first: i === 0, events }));
         } catch (err) {
             quiet('the events of an incident could not be read', err, slot);
             out.later += 1;

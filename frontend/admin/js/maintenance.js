@@ -755,7 +755,7 @@ const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'sho
 const MT_STOP_KEYS = ['before', 'worst', 'after'];
 const MT_STOP_WORDS = { before: '5 min before', worst: 'Worst moment', after: '5 min after' };
 const MT_STOP_WHY = { 'not-saved': 'not saved then', 'too-old': 'older than the 8 days kept', open: 'still open', 'not-yet': 'not reached yet' };
-const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', after: '5 minutes after the incident closed. ' };
+const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ' };
 const mtPlayNow = () => Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
 
 function mtPlayWire() {
@@ -895,7 +895,7 @@ function mtPlayGo(want, stop) {
     // stretch (a reopened incident is a new stretch, with its own three stops)
     if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
     mtPlayStopsShow(p, stop);
-    P.say.textContent = (stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
+    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');

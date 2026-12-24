@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createLogReader, KEEP_MS } = require('../../backend/features/aiops/logReader');
+const { createLogReader, KEEP_MS, MAX_EVENTS } = require('../../backend/features/aiops/logReader');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-log-'));
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }));
@@ -66,6 +66,15 @@ test('readNew picks up only whole new lines, follows a file that appears later a
     assert.deepEqual(messages(reader, 24 * 7), ['first', 'second', 'third', 'fourth'], 'the 7-day cut applies to new lines too');
 });
 
+test('a line that is only for the count on the Email page is handed to nobody', () => {
+    const file = fileWith('server', line(3 * HOUR, 'held back', { level: 'info' }) + line(2 * HOUR, 'a warning'));
+    const reader = createLogReader([file], { now: () => NOW });
+    reader.load();
+    fs.appendFileSync(file, line(1 * HOUR, 'held back', { level: 'info' }) + line(1 * HOUR, 'an error', { level: 'error' }));
+    reader.readNew();
+    assert.deepEqual(messages(reader, 24), ['a warning', 'an error']);
+});
+
 test('a rotated file is followed: the lines written before the rotation come from the .1 file', () => {
     const server = fileWith('server', line(5 * HOUR, 'a'));
     const reader = createLogReader([server], { now: () => NOW });
@@ -100,6 +109,62 @@ test('load reads only the last 2 MB of a big file and starts at a whole line', (
     fs.appendFileSync(big, line(21 * HOUR, 'later'));
     reader.readNew();
     assert.deepEqual(messages(reader, 24), ['after', 'later']);
+});
+
+test('the events carry how far back the lines go and which files could not be read', (t) => {
+    let clock = NOW;
+    const load = (...files) => { const reader = createLogReader(files, { now: () => clock }); reader.load(); return reader; };
+    const reach = (...files) => load(...files).events(1).reach;
+    const long = (agoMs) => line(agoMs, 'start'.padEnd(3 * 1024 * 1024, '.'));
+    const whole = fileWith('whole', line(100 * HOUR, 'old') + line(HOUR, 'new'));
+    const big = fileWith('cut', long(23 * HOUR) + line(22 * HOUR, 'after') + line(HOUR, 'new'));
+    const all = { from: null, to: NOW, missing: [], unread: [] };
+    assert.deepEqual(reach(whole), all);
+    assert.deepEqual(Object.keys(load(whole).events(1)), ['0'], 'the detectors see a plain list');
+    // the file that was cut decides, not the oldest line of the other one
+    for (const files of [[whole, big], [big, whole]]) assert.deepEqual(reach(...files), { ...all, from: NOW - 22 * HOUR });
+    assert.ok(load(whole, big).historyHours() > 99);
+    // no whole line in the part that was read
+    assert.deepEqual(reach(fileWith('one', long(HOUR))).from, NOW);
+    // the older file that was rotated out: what was in the one before it is gone
+    const second = (older, newer) => { const file = fileWith('rotated', newer); fs.writeFileSync(`${file}.1`, older); return reach(file).from; };
+    assert.equal(second(line(9 * HOUR, 'a') + line(8 * HOUR, 'b'), line(HOUR, 'c')), NOW - 9 * HOUR);
+    assert.equal(second(long(9 * HOUR) + line(8 * HOUR, 'b'), line(HOUR, 'c')), NOW - 8 * HOUR);
+    assert.equal(second(line(9 * HOUR, 'a'), long(3 * HOUR) + line(2 * HOUR, 'c')), NOW - 2 * HOUR);
+    // a file that is not there, that is no file, that cannot be opened, and one that comes and goes
+    const gone = path.join(TMP, 'gone.jsonl'), folder = path.join(TMP, 'folder.jsonl');
+    fs.mkdirSync(folder);
+    assert.deepEqual(reach(gone, folder, whole), { ...all, missing: [gone], unread: [folder] });
+    assert.deepEqual(createLogReader([whole], { now: () => NOW }).events(1).reach, { ...all, to: null, unread: [whole] }, 'never read');
+    const reader = load(gone);
+    fs.writeFileSync(gone, line(2 * HOUR, 'first'));
+    const open = t.mock.method(fs, 'openSync', () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+    assert.deepEqual(reach(whole), { ...all, unread: [whole] });
+    reader.readNew();
+    assert.deepEqual(reader.events(9).reach, { ...all, unread: [gone] });
+    open.mock.restore();
+    reader.readNew();
+    assert.deepEqual([messages(reader, 9), reader.events(9).reach], [['first'], all]);
+    fs.rmSync(gone);
+    reader.readNew();
+    assert.deepEqual(reader.events(9).reach, { ...all, missing: [gone] });
+    // the start stays when more lines come, and of two files that were cut the later start counts
+    const cut = load(big);
+    fs.appendFileSync(big, line(0, 'more'));
+    cut.readNew();
+    assert.equal(cut.events(1).reach.from, NOW - 22 * HOUR);
+    const other = fileWith('cut', long(5 * HOUR) + line(4 * HOUR, 'x'));
+    for (const files of [[big, other], [other, big]]) assert.equal(reach(...files).from, NOW - 4 * HOUR);
+    // the lines go no further than the last read, which stops while the detection is off
+    clock += HOUR;
+    assert.equal(reader.events(9).reach.to, NOW);
+    reader.readNew();
+    assert.equal(reader.events(9).reach.to, NOW + HOUR);
+    clock = NOW;
+    // a flood pushes the oldest lines out of the memory
+    fs.writeFileSync(gone, line(2 * HOUR, 'first') + line(HOUR, 'm').repeat(MAX_EVENTS));
+    reader.readNew();
+    assert.equal(reader.events(9).reach.from, NOW - HOUR);
 });
 
 test('known() holds the templates seen before a moment, with the numbers masked', () => {

@@ -13,7 +13,7 @@ function fakeRun() {
     return { runs, run };
 }
 
-test('a second start while the first is still running does not start again and gets the same answer', () => {
+test('a second start while the first is still running does not start again and gets the same answer, marked as joined', () => {
     const f = fakeRun();
     const start = control.sharedStart(f.run);
     const answers = [];
@@ -24,7 +24,9 @@ test('a second start while the first is still running does not start again and g
     assert.deepEqual(answers, [], 'nobody is answered before the start finishes');
     const result = { success: true, message: 'Server started successfully' };
     f.runs[0](result);
-    assert.deepEqual(answers, [['button', result], ['policy', result], ['fix', result]]);
+    const joined = { ...result, joined: true };
+    assert.deepEqual(answers, [['button', result], ['policy', joined], ['fix', joined]]);
+    assert.equal(answers[0][1], result, 'the one that began the start gets its answer as it is');
 });
 
 test('a start after the first one finished runs again', () => {

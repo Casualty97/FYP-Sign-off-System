@@ -107,6 +107,23 @@ const withRead = (fake, fn) => withFs('open', (real, file, flags, ...rest) => (f
 
 const failWith = (code) => Object.assign(new Error(`${code}: made up for the test`), { code });
 
+test('a copy says of a start that the incident\'s own fix made it, as the page does while the readings are kept', async (t) => {
+    const w = world(t);
+    const start = O + 45 * SEC;
+    put(w.readingsDir, 'admin', series());
+    put(w.readingsDir, 'kiosk', [...series({ to: -30 }), ...series({ from: 60, pid: 11, change: (s) => ({ started: iso(start), mono: s * SEC - 45 * SEC, spanMs: Math.min(30, s - 45) * SEC }) })]);
+    const id = await open(w.store, O, { fingerprint: 'services:down:kiosk', kind: 'down', subject: 'kiosk' });
+    await w.store.addEvent(id, 'fix', { fix: 'start-kiosk', by: 'automatic', automatic: true, attempt: 'a1' }, iso(start - 5 * SEC));
+    await w.store.addEvent(id, 'fix-done', { fix: 'start-kiosk', ok: true, message: 'Server started successfully', attempt: 'a1' }, iso(start + 8 * SEC));
+    await w.sweep(OVER);
+    const live = await diagnosis.forIncident(await w.store.get(id), OVER, w.readingsDir, () => w.store.events(id));
+    for (const result of [w.record(id).diagnosis, live]) {
+        const restart = result.causes.find((c) => c.key === 'restart');
+        assert.deepEqual([restart.for, restart.byFix], [['The kiosk server started again at 12:00 pm. That was the fix of this incident starting it.'], true]);
+    }
+    assert.equal((await evidence.forIncident(await w.store.get(id), w.dir)).episodes[0].diagnosis.causes.find((c) => c.key === 'restart').byFix, true);
+});
+
 test('a copy is partial while the range it reads is not over, and final one reading step and 5 s after it', async (t) => {
     const w = world(t);
     w.both(series({ to: 60 }));

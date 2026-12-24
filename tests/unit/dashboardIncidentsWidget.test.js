@@ -37,6 +37,10 @@ test('the last closed incident is called closed, whatever closed it, and a false
     assert.deepEqual(await rowsOf([], [closed]), [['soft', 'Kiosk server down', 'Closed 5 min ago']]);
     assert.deepEqual(await rowsOf([], [{ ...closed, fixRun: { ok: true, proof: 'failed' } }]), [['soft', 'Kiosk server down', 'Closed 5 min ago']]);
     assert.deepEqual(await rowsOf([], [{ ...closed, verdict: 'false-alarm' }]), [['soft', 'Kiosk server down', 'False alarm, closed 5 min ago']]);
+    // nobody saw the end of this database outage, so its closing time is its last failed check
+    const unseen = { ...closed, title: 'Database down', closing: { reason: 'database-back', endKnown: false } };
+    assert.deepEqual(await rowsOf([], [unseen]), [['soft', 'Database down', 'Last failed check 5 min ago']]);
+    assert.deepEqual(await rowsOf([], [{ ...unseen, verdict: 'false-alarm' }]), [['soft', 'Database down', 'False alarm, last failed check 5 min ago']]);
     assert.deepEqual(await rowsOf([{ title: 'CPU busy', severity: 'warn', opened_at: '2026-12-23T01:00:00Z' }], [closed]), [['amber', 'CPU busy', 'Attention · opened 5 min ago'], ['soft', 'Kiosk server down', 'Closed 5 min ago']]);
 });
 // <Jun Kai end>
