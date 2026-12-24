@@ -35,7 +35,7 @@ const FILES = {
     },
     'visitor-archive-settings.json': {
         what: 'archive settings file', valid: isSettings,
-        now: 'The built in archive settings are shown',
+        now: 'The server only has the built in archive settings',
         waits: 'No visitor archive starts, and no archive file is deleted for its age, before the file can be used again.',
         check: 'Check the settings on the Visitor Data Archive page: some may be back to the built in ones.',
         keeps: true
@@ -335,7 +335,8 @@ function lately(entry, now) {
 
 // One settings file. read() gives what is saved, or null when there is nothing that can be used. state() says how that
 // read went (ok, missing, gone, damaged or unreadable), and trouble() says it in staff words, or null. note() is that for
-// a page: problem is trouble(), and held says that the file cannot be opened, so it can be fine again at any moment.
+// a page: problem is trouble(), held says that the file cannot be opened, so it can be fine again at any moment, and builtIn
+// says that the server has nothing but the built in settings, so a page that was opened before can still show the saved ones.
 // lastGood() is read(), but while the file cannot be used it gives the settings this server read last, when there are any.
 // wrongIn(data) gives the places of the values that cannot be used, such as ['feedback.enabled'], and wrong() gives the ones
 // the last read found.
@@ -345,7 +346,7 @@ function open(name, wrongIn = null, builtIn = {}) {
         const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
         dropLeftovers(entry.file);
         file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry),
-            note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable' }) };
+            note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable', builtIn: Boolean(HOW[entry.last]) && !entry.kept }) };
         opened.set(name, file);
     }
     // read at once, so a file that breaks before its first use still has settings to go on with

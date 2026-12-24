@@ -350,13 +350,14 @@ function vaDueAgeText(settings, fb, lf) {
     return `Feedback older than ${fbKeep}, lost & found older than ${lfKeep}`;
 }
 
-// The note while the settings file cannot be used. Once the server has other settings than the form was filled with, the form
-// is filled again (vaSyncForm), also when something was changed in it, or a save would put the old ones over the real ones
+// The note while the settings file cannot be used. Once the server can read other settings than the form was filled with, the
+// form is filled again (vaSyncForm), also when something was changed in it, or a save would put the old ones over the real ones.
+// Never with built in ones: a form filled before the trouble may be the only place that still has the saved settings
 function vaFileNote() {
     const noted = !document.getElementById('va-problem').hidden;
     uiFileProblem('va-problem', vaData.problem);
-    if (!noted || JSON.stringify(vaData.settings) === vaFilledJson) return;
-    if (vaIsDirty()) showNotification('The archive settings file was read again. This page now shows the saved settings, so make your change again.', 'info');
+    if (!noted || vaData.builtIn || JSON.stringify(vaData.settings) === vaFilledJson) return;
+    if (vaIsDirty()) showNotification(vaData.problem ? 'The server has other archive settings now. Read the note, check the settings, then make your change again.' : 'The archive settings file was read again. This page now shows the saved settings, so make your change again.', 'info');
     vaFormSnapshot = '';
 }
 
@@ -619,7 +620,7 @@ function vaSyncForm() {
     const s = vaData.settings;
     if (!s) return;
     const form = document.getElementById('va-settings-form');
-    const editing = vaIsDirty() || form.contains(document.activeElement);
+    const editing = vaIsDirty() || form.contains(document.activeElement) || vaData.builtIn; // built in: see vaFileNote
     if (!vaFormSnapshot || (JSON.stringify(s) !== vaFilledJson && !editing)) vaFillForm(s);
     document.getElementById('va-settings-fields').disabled = false;
     vaUpdateDirty(); // the note can come and go without a change in the form
@@ -639,10 +640,12 @@ function vaUpdateDirty() {
     const bar = document.getElementById('va-savebar');
     const dirty = vaIsDirty();
     const open = dirty || vaFileNeedsSave();
+    const discard = document.getElementById('va-discard-btn'); // nothing to discard while only the file needs a save
     vaSetText('va-savebar-text', dirty ? 'Unsaved changes' : 'Save these settings to make the settings file good again');
+    // the focused Save or Discard button is about to disappear, so the focus moves to a place that stays
+    if (open ? !dirty && document.activeElement === discard : bar.contains(document.activeElement)) document.getElementById('va-settings-title').focus({ preventScroll: true });
+    discard.hidden = !dirty;
     if (bar.hidden === open) {
-        // the focused Save or Discard button is about to disappear, so the focus moves to a place that stays
-        if (!open && bar.contains(document.activeElement)) document.getElementById('va-settings-title').focus({ preventScroll: true });
         bar.hidden = !open;
         if (dirty) vaAnnounce('Unsaved changes.');
     }
@@ -845,7 +848,7 @@ async function vaSaveSettings(event) {
     const before = note.textContent;
     const back = await uiFileIsBack('va-problem', '/api/admin/visitor-archive/overview', vaLoad);
     if (back) {
-        if (note.textContent !== before) vaFillForm(vaData.settings); // the page says that it shows the saved ones
+        if (note.textContent !== before && !vaData.builtIn) vaFillForm(vaData.settings); // the page says that it shows the saved ones
         showNotification(back, 'error');
         return;
     }
@@ -988,7 +991,7 @@ function vaCancelConfirm() {
 
 function vaDiscardSettings() {
     if (!vaData || !vaData.settings) return;
-    vaFillForm(vaData.settings);
+    vaFillForm(vaData.builtIn ? JSON.parse(vaFilledJson) : vaData.settings);
     vaRenderFormMeta();
 }
 

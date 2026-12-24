@@ -111,8 +111,9 @@ async function uiFileIsBack(id, url, load) {
     if (problem && problem === note.textContent) return null; // damaged as before: the save writes a new file
     await load();
     // a window and not only a line: a second click on Save would save the page as it is now, without the change
-    await uiAlert({ title: 'Nothing was saved', message: 'The settings file could not be read when this page was opened, so the page may have shown other settings. It shows the settings the server has now. Check them, then make your change again.' });
-    return 'Nothing was saved. This page now shows the saved settings, so make your change again.';
+    const other = 'The settings file has another problem now. Read the note, check the settings and your change, then save again.';
+    await uiAlert({ title: 'Nothing was saved', message: problem ? other : 'The settings file could not be read when this page was opened, so the page may have shown other settings. It shows the settings the server has now. Check them, then make your change again.' });
+    return problem ? `Nothing was saved. ${other}` : 'Nothing was saved. This page now shows the saved settings, so make your change again.';
 }
 // <Jun Kai end>
 
