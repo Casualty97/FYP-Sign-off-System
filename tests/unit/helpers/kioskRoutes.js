@@ -73,8 +73,8 @@ function standInMysql(kiosk) {
 }
 
 // settings(config) may change the parameters the routes read; answer(sql, params) may give the rows of a statement;
-// users are the rows of the users table
-function create({ settings, answer, users = [] } = {}) {
+// users are the rows of the users table; mysql is a driver of its own in place of the stand in (memoryMysql.js)
+function create({ settings, answer, users = [], mysql } = {}) {
     for (const file of Object.keys(require.cache)) {
         if (file.startsWith(BACKEND + path.sep)) delete require.cache[file];
     }
@@ -90,7 +90,7 @@ function create({ settings, answer, users = [] } = {}) {
     const transport = { sendMail: async (mail) => { kiosk.mails.push(mail); return { messageId: 'test', accepted: [mail.to] }; }, verify: async () => true };
     const load = Module._load;
     Module._load = function (request, ...rest) {
-        if (request === 'mysql2') return { createPool: () => standInMysql(kiosk), format };
+        if (request === 'mysql2') return mysql || { createPool: () => standInMysql(kiosk), format };
         if (request === 'nodemailer') return { createTransport: () => transport };
         return load.call(this, request, ...rest);
     };

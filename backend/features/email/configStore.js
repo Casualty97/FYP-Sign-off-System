@@ -13,11 +13,15 @@ const noAccount = () => ({
 // why the last read gave no saved account (a damaged file, or one that cannot be opened), or null
 const emailConfigProblem = () => settingsFile.trouble();
 
-// The saved account, or an empty one. Without a provider when the file could not be read: which one it was is not known.
+// The saved account with every part the pages expect, or an empty one. Without a provider when the file could not be
+// read: which one it was is not known.
 function getEmailConfig() {
   const saved = settingsFile.read();
-  if (saved) return saved;
-  return settingsFile.state() === 'missing' ? noAccount() : { ...noAccount(), provider: '' };
+  const empty = noAccount();
+  if (!saved) return settingsFile.state() === 'missing' ? empty : { ...empty, provider: '' };
+  const cfg = { ...empty, ...saved, provider: saved.provider || empty.provider };
+  for (const part of ['gmail', 'outlook', 'custom']) cfg[part] = { ...empty[part], ...saved[part] };
+  return cfg;
 }
 
 // Returns a function that puts the file from before this save back

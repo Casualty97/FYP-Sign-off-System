@@ -20,12 +20,13 @@ test.after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove(
 test.beforeEach(() => { logged.length = 0; });
 
 // A kiosk whose database remembers the photos of the sign offs, and compares names without looking at capitals, like MySQL
-// does for these columns. used: files that older sign offs hold; broken: the error the photo question gets instead
-function kioskWithRows({ used = [], broken = null } = {}) {
+// does for these columns. used: files that older sign offs hold; broken: the error the photo question gets instead, the
+// first few times or always
+function kioskWithRows({ used = [], broken = null, times = Infinity } = {}) {
     const kiosk = create({
         answer: (sql, params) => {
             if (!/photo_path = \?/.test(sql)) return null;
-            if (broken) return broken;
+            if (broken && times-- > 0) return broken;
             const taken = [...used, ...savedFeedback(kiosk).flatMap((row) => [row.photoPath, row.processedPhotoPath])].filter(Boolean).map((file) => file.toLowerCase());
             return params.some((file) => taken.includes(file.toLowerCase())) ? [{ id: 1 }] : [];
         }
@@ -158,6 +159,23 @@ test('a photo an older sign off holds is taken, whatever its archive status and 
     assert.deepEqual(question.params, [`photos/${name}`, `photos/${name}`]);
 });
 
+test('the photo question has an index for each of its two columns', async () => {
+    const name = 'Siti_desktop_2026-12-22T10-00-00-000Z.png';
+    const kiosk = kioskWithRows();
+    putFile(kiosk, `photos/${name}`);
+    await signOff(kiosk, { photoId: name });
+    const { sql } = kiosk.queries.find((q) => /photo_path = \?/.test(q.sql));
+    const columns = /^SELECT id FROM feedback WHERE (\w+) = \? OR (\w+) = \? LIMIT 1$/.exec(sql); // plain columns: with a function or a LIKE no index would help
+    // CI builds this file again from the migrations on a real MySQL
+    const snapshot = fs.readFileSync(path.join(__dirname, '../../database/schema.snapshot.sql'), 'utf8');
+    const [table] = /CREATE TABLE `feedback` [^;]*/.exec(snapshot);
+    const migration = fs.readFileSync(path.join(__dirname, '../../database/migrations/026_feedback_photo_indexes.sql'), 'utf8');
+    for (const column of [columns[1], columns[2]]) {
+        assert.ok(table.includes(`KEY \`idx_${column}\` (\`${column}\`)`), `${column} has no index`);
+        assert.ok(migration.includes(`'ALTER TABLE feedback ADD INDEX idx_${column} (${column})'`), `the migration adds no index for ${column}`);
+    }
+});
+
 test('a name that does not exist, is in the wrong folder, holds a path or is another way to write a file is no photo', async () => {
     const kiosk = kioskWithRows();
     const raw = path.basename(putFile(kiosk, 'photos/Siti_desktop_2026-12-22T10-00-00-000Z.png'));
@@ -172,6 +190,27 @@ test('a name that does not exist, is in the wrong folder, holds a path or is ano
     assert.ok(!logged.some((line) => /could not be checked/.test(line)), 'a wrong name is not a fault of the kiosk');
     assert.deepEqual(outcome(await signOff(kiosk, { photoId: names[0] }, null)), refusedPhotos, 'also when the server has no session for the request');
     assert.deepEqual((await signOff(kiosk, { photoId: raw, processedPhotoId: framed })).names, [raw, framed], 'the same files with their own names are accepted');
+});
+
+test('a visitor who made a photo does not own the file with the same name in the other folder', async () => {
+    const kiosk = kioskWithRows({ used: ['processed/a_1.png', 'photos/b_1.png'] });
+    for (const file of ['photos/a_1.png', 'processed/a_1.png', 'photos/b_1.png', 'processed/b_1.png']) putFile(kiosk, file);
+    const session = { ownUploads: ['photos/a_1.png', 'processed/b_1.png'] };
+    assert.deepEqual(outcome(await signOff(kiosk, { photoId: 'b_1.png' }, session)), refusedPhotos);
+    assert.deepEqual(outcome(await signOff(kiosk, { processedPhotoId: 'a_1.png' }, session)), refusedPhotos);
+    assert.deepEqual((await signOff(kiosk, { photoId: 'a_1.png', processedPhotoId: 'b_1.png' }, session)).names, ['a_1.png', 'b_1.png']);
+});
+
+test('one failed question to the database costs the visitor no photo', async () => {
+    const broken = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+    for (const cookies of [true, false]) {
+        const kiosk = kioskWithRows({ broken, times: 1 });
+        const sent = await visit(kiosk, createBrowser(kiosk, { cookies }));
+        const [row] = savedFeedback(kiosk);
+        assert.deepEqual([row.photoPath, row.processedPhotoPath], [`photos/${sent.photoId}`, `processed/${sent.processedPhotoId}`]);
+        assert.equal(kiosk.mails[0].attachments[0].filename, sent.processedPhotoId);
+    }
+    assert.ok(!logged.some((line) => /could not be checked|Sign off without/.test(line)), logged.join('\n'));
 });
 
 test('when the check itself fails, the sign off is saved without the photo', async () => {
@@ -195,6 +234,27 @@ test('when the check itself fails, the sign off is saved without the photo', asy
     }
     assert.ok(logged.includes('A photo of a sign off could not be checked and was left out: EACCES'), logged.join('\n'));
     assert.ok(!logged.some((line) => line.includes('Siti')), logged.join('\n'));
+});
+
+test('a question that fails twice is not asked again, and the log does not blame the name of the photo for it', async () => {
+    const name = 'Siti_desktop_2026-12-22T10-00-00-000Z.png';
+    const kiosk = kioskWithRows({ broken: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+    putFile(kiosk, `photos/${name}`);
+    const reasons = async (photos) => {
+        logged.length = 0;
+        assert.deepEqual(outcome(await signOff(kiosk, photos)), refusedPhotos);
+        return logged.filter((line) => /could not be checked|Sign off without/.test(line));
+    };
+    const fault = 'A photo of a sign off could not be checked and was left out: ECONNRESET';
+    assert.deepEqual(await reasons({ photoId: name }), [fault, 'Sign off without one photo: the photo name could not be checked']);
+    assert.equal(kiosk.queries.filter((q) => /photo_path = \?/.test(q.sql)).length, 2);
+    // the second photo does not exist, so its name is refused without a question
+    assert.deepEqual(await reasons({ photoId: name, processedPhotoId: name }), [fault, 'Sign off without one photo: the photo name could not be checked', 'Sign off without one photo: the photo name was not accepted']);
+    putFile(kiosk, `processed/${name}`);
+    assert.deepEqual(await reasons({ photoId: name, processedPhotoId: name }), [fault, fault, 'Sign off without its photos: the photo name could not be checked']);
+    // the smoke test, which signs off on a real MySQL, looks for the first words of these lines in the server log
+    const markers = /const markers = \[(.*)\]/.exec(fs.readFileSync(path.join(__dirname, '../smoke.js'), 'utf8'))[1];
+    assert.ok(markers.includes("'Sign off without'"), 'the smoke test does not look for it');
 });
 
 test('a sign off does not wait behind the file work of a boomerang that is being made', async () => {
@@ -222,6 +282,19 @@ test('a new photo gets a name nobody can work out', async () => {
         }
     }
     assert.equal(new Set(codes).size, 4);
+});
+
+test('the log of an email sent by hand says whether it has a photo, and never the name of the file', async () => {
+    const kiosk = kioskWithRows();
+    const file = path.basename(putFile(kiosk, 'processed/Siti_desktop_nature_processed_2026-12-22T10-00-00-000Z.png'));
+    const session = { user: { id: 1, username: 'admin7', role: 'system_admin' } };
+    for (const [photoFilename, says] of [[file, 'with a photo'], [undefined, 'without a photo'], ['', 'without a photo']]) {
+        logged.length = 0;
+        const answer = await request(kiosk, 'POST', '/api/feedback/send-email', { body: { name: 'Siti', email: 'siti@example.com', photoFilename, pledgeText: '' }, session });
+        assert.equal(answer.status, 200, answer.text);
+        assert.deepEqual(kiosk.mails.at(-1).attachments.map((one) => one.filename).filter((name) => name === file), photoFilename ? [file] : []);
+        assert.deepEqual(logged.filter((line) => /Manual|Siti/.test(line)), [`📧 Manual email request for si***@example.com ${says}`]);
+    }
 });
 
 test('the public pledge list holds only what its readers use, and the admin list keeps the rest', async () => {

@@ -15,5 +15,42 @@ function errorText(error) {
     return inner ? String(inner.message) : String(error.code || '');
 }
 
-module.exports = { NOT_ANSWERING, errorText };
+// The driver puts the whole statement with its values into the error of a failed question (error.sql), and MySQL quotes a
+// value in some of its messages. Most of the code prints such an error as it is, so the name, the pledge and the answers
+// of a visitor stood in the log. db.js gives every new connection to keepValuesOut, so no error brings a value along: the
+// statement stays as the code wrote it, with a ? for each value, and so does the message, with '?' for the quoted part.
+
+// messages that quote only names of tables, columns and settings: they show what is missing or too small
+const NAMES_ONLY = ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR', 'ER_DUP_FIELDNAME', 'ER_BAD_NULL_ERROR', 'ER_NO_DEFAULT_FOR_FIELD',
+    'ER_DATA_TOO_LONG', 'ER_WARN_DATA_OUT_OF_RANGE', 'WARN_DATA_TRUNCATED', 'ER_RECORD_FILE_FULL', 'ER_TABLEACCESS_DENIED_ERROR'];
+// Any other message loses everything from the first quote on, because a value can hold quotes itself. Only these ends of
+// a message stay: MySQL writes them after the value
+const QUOTED_VALUE = /'[^]*?(?=(?: for key '[^']*'| for column '[^']*' at row \d+| at line \d+)?$)/;
+
+function withoutValues(error, written) {
+    if (!error || !('sql' in error)) return; // not an answer of MySQL, for example a lost connection
+    error.sql = written;
+    if (NAMES_ONLY.includes(error.code)) return;
+    const { message } = error;
+    error.message = error.sqlMessage = message.replace(QUOTED_VALUE, "'?'");
+    error.stack = error.stack.replace(message, () => error.message);
+}
+
+const { errorMonitor } = require('events'); // hears an error without counting as somebody who handles it
+
+function keepValuesOut(connection) {
+    for (const ask of ['query', 'execute']) {
+        const send = connection[ask];
+        connection[ask] = (question, ...rest) => {
+            const written = question?.sql ?? question; // read first: the driver writes the values into the same object
+            const command = send.call(connection, question, ...rest);
+            const { onResult } = command;
+            if (onResult) command.onResult = (error, ...answer) => { withoutValues(error, written); onResult(error, ...answer); };
+            else command.on(errorMonitor, (error) => withoutValues(error, written));
+            return command;
+        };
+    }
+}
+
+module.exports = { NOT_ANSWERING, errorText, keepValuesOut };
 // <Jun Kai end>

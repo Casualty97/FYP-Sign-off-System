@@ -87,6 +87,33 @@ function uiPill(tone, text) {
     return `<span class="ui-pill ui-pill-${tone}"><span class="ui-dot"></span>${escapeHtmlSafe(text)}</span>`;
 }
 
+// <Jun Kai/> the note on a settings page while its settings file cannot be used (the server says why, or null)
+function uiFileProblem(id, problem) {
+    const note = document.getElementById(id);
+    if (!note) return;
+    note.textContent = problem || '';
+    note.hidden = !problem;
+}
+
+// <Jun Kai start>
+const UI_FILE_HELD = 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.';
+
+// Asked before a save. While that note stands, the page shows the built in settings, and once the file can be read again a
+// save would put them over the real ones. So the page loads the real ones then. A file that is still held can be let go
+// in the middle of a save, so nothing is sent. Gives the sentence for the admin when nothing may be saved, or null
+async function uiFileIsBack(id, url, load) {
+    if (document.getElementById(id).hidden) return null;
+    const { problem, held } = await fetch(url, { credentials: 'include' }).then((response) => response.json()).catch(() => ({})); // null: the file is fine
+    if (held) return UI_FILE_HELD;
+    if (problem === undefined) return 'Nothing was saved, because the server did not answer. Try again in a minute.';
+    if (problem) return null; // damaged: the save writes a new file
+    await load();
+    // a window and not only a line: a second click on Save would save the page as it is now, without the change
+    await uiAlert({ title: 'Nothing was saved', message: 'The settings file could not be read when this page was opened, so the page showed the built in settings. It can be read again now, and the page shows the saved settings. Check them, then make your change again.' });
+    return 'Nothing was saved. This page now shows the saved settings, so make your change again.';
+}
+// <Jun Kai end>
+
 // <Jun Kai start>
 // The "i" button (admin redesign): a small round button beside a card title or a control. A click opens a short note
 // about that card, right beside the button; Esc, a click anywhere else or another "i" closes it. The long explaining

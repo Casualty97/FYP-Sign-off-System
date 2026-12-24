@@ -199,6 +199,7 @@ test('the photo routes read only values of the right type', () => {
     for (const body of [undefined, null, [], 'text']) assert.deepEqual(formInput.cleanPhotoForm(body), nothing);
     const real = { photo: 'data:', userName: 'Ann', device: 'desktop', theme: 'nature', captureMode: 'boomerang', expectedFormat: 'gif', boomerangFrames: ['a', 'b'], boomerangFrameDelayMs: 90 };
     assert.deepEqual(formInput.cleanPhotoForm(real), real);
+    assert.deepEqual(formInput.cleanPhotoForm(Object.assign([], real)), nothing, 'a list is no form');
 });
 
 test('a lost and found report that is no record cannot be read', () => {
@@ -237,7 +238,73 @@ test('the photo routes save a photo with a name of any length and refuse one tha
         assert.ok(fs.existsSync(path.join(kiosk.uploads, folder, saved.body.filename)));
         const wrong = await request(kiosk, 'POST', url, { body: { photo: [photo], userName: 'Ann', device: 'desktop' } });
         assert.equal(wrong.status, 400);
+        for (const body of [[], [photo], [long]]) assert.equal((await request(kiosk, 'POST', url, { body })).status, 400, 'a list as the body');
         assert.equal(fs.readdirSync(path.join(kiosk.uploads, folder)).length, 1, 'the refused photo was not written');
+    }
+});
+
+const UNREADABLE = 'The photo could not be read. Please go back and take or upload a new one, or continue without a photo.';
+
+test('the photo routes store only a real PNG or JPEG, whatever the sender calls it', async () => {
+    const kiosk = kioskWith();
+    const flat = (type) => sharp({ create: { width: 4, height: 4, channels: 3, background: '#789' } }).toFormat(type).toBuffer();
+    const called = (bytes, type) => `data:image/${type};base64,${bytes.toString('base64')}`;
+    const drawing = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>');
+    const others = { drawing, gif: await flat('gif'), webp: await flat('webp'), text: Buffer.from('hello') };
+    for (const [url, folder] of [['/api/feedback/save-photo', 'photos'], ['/api/feedback/save-processed-photo', 'processed']]) {
+        const files = () => fs.readdirSync(path.join(kiosk.uploads, folder));
+        const save = (photo) => request(kiosk, 'POST', url, { body: { photo, userName: 'Siti', device: 'desktop', theme: 'nature' } });
+        for (const [kind, bytes] of Object.entries(others)) for (const type of ['png', 'jpeg', 'gif', 'webp']) {
+            const answer = await save(called(bytes, type));
+            assert.deepEqual([answer.status, answer.body], [400, { error: UNREADABLE }], `${kind} as ${type}`);
+        }
+        assert.deepEqual(files(), [], 'nothing was written');
+        for (const type of ['png', 'jpeg']) for (const label of ['png', 'jpeg']) {
+            const bytes = await flat(type);
+            const answer = await save(called(bytes, label));
+            assert.equal(answer.status, 200, answer.text);
+            assert.deepEqual(fs.readFileSync(path.join(kiosk.uploads, folder, answer.body.filename)), bytes, `${type} as ${label}`);
+        }
+    }
+});
+
+test('a finished GIF is not taken as a boomerang: the page sends its frames', async () => {
+    const kiosk = kioskWith();
+    const frames = await Promise.all(['#789', '#987'].map((background) => sharp({ create: { width: 4, height: 4, channels: 3, background } }).png().toBuffer()));
+    const gif = await sharp(frames, { join: { animated: true } }).gif().toBuffer();
+    const send = (body) => request(kiosk, 'POST', '/api/feedback/save-processed-photo', { waitMs: 10000, body: { userName: 'Siti', device: 'desktop', theme: 'nature', ...body } });
+    const files = () => fs.readdirSync(path.join(kiosk.uploads, 'processed'));
+    for (const asked of [{ captureMode: 'boomerang' }, { expectedFormat: 'gif' }]) {
+        for (const bytes of [gif, frames[0], Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')]) for (const type of ['gif', 'png']) {
+            const answer = await send({ photo: `data:image/${type};base64,${bytes.toString('base64')}`, ...asked });
+            assert.deepEqual([answer.status, answer.body], [400, { error: 'The boomerang could not be read. Please go back and take it again.' }], JSON.stringify(asked));
+        }
+    }
+    assert.deepEqual(files(), []);
+    const made = await send({ photo: null, boomerangFrames: frames.map((bytes) => `data:image/png;base64,${bytes.toString('base64')}`), captureMode: 'boomerang' });
+    assert.equal(made.status, 200, made.text);
+    assert.deepEqual(files(), [made.body.filename]);
+});
+
+test('a photo the page could not draw is not stored: the visitor reads it, and takes a new one or goes on without a photo', async () => {
+    const png = 'data:image/png;base64,iVBORw0KGgo=';
+    for (const skips of [false, true]) {
+        const kiosk = kioskWith();
+        const page = openPage(kiosk, createBrowser(kiosk));
+        const presets = [kiosk.config.contentSettings.pledgePresets[0]];
+        page.details('Siti Nurhaliza', 'siti@example.com');
+        page.feedback();
+        page.pledge(presets);
+        page.photo({ raw: png, framed: 'data:,' }); // what a canvas gives when it has no picture
+        assert.equal(await page.submit(), null);
+        assert.deepEqual(page.alerts, [UNREADABLE]);
+        assert.deepEqual(savedFeedback(kiosk), []);
+        if (skips) page.pledge(presets, { skipPhoto: true }); // back to the pledge page and Skip Photo
+        else page.photo({ raw: png, framed: png });
+        assert.ok(await page.submit(), `the page shows ${page.alerts}`);
+        await settle();
+        const { photoId, processedPhotoId } = page.userData();
+        assert.deepEqual(savedFeedback(kiosk).map((row) => [row.photoPath, row.processedPhotoPath]), [skips ? [null, null] : [`photos/${photoId}`, `processed/${processedPhotoId}`]]);
     }
 });
 
@@ -369,10 +436,13 @@ test('no name, no email and no photo feature, when the settings allow it', async
     assert.deepEqual(metadata, expectedRow(sent));
     assert.deepEqual(user, { name: '', email: null });
     assert.deepEqual(kiosk.mails, []);
-    // a page that leaves the name out: the name column takes no empty value, so it is saved as a blank name
+    // a page that leaves the name out or sends null: the name column takes no empty value, so it is saved as a blank name
     const [preset] = kiosk.config.contentSettings.pledgePresets;
-    assert.equal((await request(kiosk, 'POST', SUBMIT, { body: { userData: { pledge: preset.text, pledgeTopic: preset.topic } } })).status, 200);
-    assert.equal(savedUsers(kiosk)[1].name, '');
+    for (const name of [undefined, null]) {
+        const answer = await request(kiosk, 'POST', SUBMIT, { body: { userData: { name, pledge: preset.text, pledgeTopic: preset.topic } } });
+        assert.equal(answer.status, 200, answer.text);
+    }
+    assert.deepEqual(savedUsers(kiosk).slice(1).map((saved) => saved.name), ['', '']);
 });
 
 test('a very long answer is cut, and the visitor still gets the thank you page', async () => {

@@ -652,10 +652,13 @@ async function treeAdjShowOnWall() {
     const yes = await uiConfirm({ title: `Show the ${name} on the wall?`, message: `The tree screens switch to the ${name} within a few seconds. Changes you have not saved stay unsaved.`, confirmText: `Show the ${name}` });
     if (!yes) return;
     try {
+        const back = await treeAdjFileIsBack();
+        if (back) throw new Error(back);
         const response = await fetch('/api/admin/parameters/treeParameters', { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ treeDisplayMode: mode }) });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.error || 'The wall could not be switched.');
         treeAdjEl('param-treeDisplayMode').value = mode;
+        await treeAdjFileNote();
         showNotification(`The wall now shows the ${name}.`, 'success');
     } catch (error) {
         showNotification(error.message || 'The wall could not be switched.', 'error');
@@ -731,29 +734,64 @@ async function treeAdjSaveAll() {
     treeAdjSaving = true;
     treeAdjShowBar('Saving...');
     const snapshot = treeAdjSnapshot();
+    let back = null;
     try {
-        for (const group of groups) {
+        back = await treeAdjFileIsBack();
+        for (const group of back ? [] : groups) {
             treeAdjRestore(snapshot);
             try { await group.run(); } catch (error) { console.warn(`Tree Settings: the ${group.id} save failed.`, error); }
+            await treeAdjFileNote();
         }
-        treeAdjRestore(snapshot);
+        if (!back) treeAdjRestore(snapshot);
     } finally {
         treeAdjSaving = false;
     }
     // his saves show their own messages and catch their own errors: what the server now has decides what is saved
     await treeAdjReadSaved();
+    if (back) return treeAdjShowBar(back);
     const map = treeAdjChangeMap(folds);
     const left = treeAdjNamed(folds.filter((fold) => map[fold].length > 0), map);
     treeAdjShowBar(left.length ? `Not saved: ${left.map(treeAdjFoldName).join(', ')}. See the message above.` : 'All changes saved.');
 }
 const treeAdjChangeMap = (folds) => Object.fromEntries(folds.map((fold) => [fold, treeAdjChanges(fold)]));
 
+// The form holds the built in settings while the settings file cannot be read. His saves send a whole group of them, so
+// this is asked before every save, reset and switch of the wall, as on Kiosk Settings (uiKit.js): the sentence for the
+// admin when nothing may be sent, or null. loadParameters() takes the note away once the file can be read again. Then the
+// whole admin page is loaded again, and not only the form: the wall layout is read once, when the admin page opens
+async function treeAdjFileIsBack() {
+    const back = await uiFileIsBack('treeadj-problem', '/api/admin/parameters', loadParameters);
+    if (back && treeAdjEl('treeadj-problem').hidden) window.location.reload();
+    return back;
+}
+
+// The same for Refresh and Discard, which save nothing: true while the admin page is loaded again
+async function treeAdjFileCameBack() {
+    const note = treeAdjEl('treeadj-problem');
+    if (note.hidden) return false;
+    await loadParameters();
+    if (note.hidden) window.location.reload();
+    return note.hidden;
+}
+
+// His saves write a new file over a damaged one and know nothing about that note, so it is asked again after each of them.
+// Only after treeAdjFileIsBack() gave null: a file that is back by itself must be loaded before the note goes
+async function treeAdjFileNote() {
+    if (treeAdjEl('treeadj-problem').hidden) return;
+    try {
+        const { problem } = await (await fetch('/api/admin/parameters', { credentials: 'include' })).json();
+        if (problem === null) ['pa-problem', 'treeadj-problem'].forEach((id) => uiFileProblem(id, null));
+    } catch (error) {
+        console.warn('Tree Settings: the settings file could not be checked.', error);
+    }
+}
+
 async function treeAdjDiscard() {
     const { folds } = treeAdjPending();
     if (!folds.length) return;
     const named = treeAdjNamed(folds, treeAdjChangeMap(folds));
     const yes = await uiConfirm({ title: 'Discard your changes?', message: `These go back to the saved settings: ${named.map(treeAdjFoldName).join(', ')}.`, confirmText: 'Discard', danger: true });
-    if (!yes) return;
+    if (!yes || await treeAdjFileCameBack()) return;
     // his loaders, as when the page opens (navigation.js)
     ['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']
         .forEach((name) => { try { if (typeof window[name] === 'function') window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } });
@@ -797,7 +835,10 @@ async function treeAdjResetClick(event) {
     }
     const yes = await uiConfirm({ title: 'Reset this section to the defaults?', message: 'Its settings go back to the defaults and are saved straight away.', confirmText: 'Reset', danger: true });
     if (yes && typeof window[action] === 'function') {
+        const back = await treeAdjFileIsBack();
+        if (back) return treeAdjShowBar(back);
         await window[action]();
+        await treeAdjFileNote();
         window.setTimeout(treeAdjReadSaved, 800);
     }
 }

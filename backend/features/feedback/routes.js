@@ -73,7 +73,7 @@ const emailService = require('../email/service');
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
-const { plainName, insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads, isPngOrJpeg } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -85,10 +85,13 @@ const { isVipTabletSubmission } = require('./vipTablet');
 const deletedCounts = require('../archive/deletedCounts');
 const uploadsGate = require('../../core/uploadsGate'); // /uploads asks for a sign-in; a browser may still open the photos it just made
 const emailLookup = require('./emailLookup'); // only the rows whose email hash matches are decrypted (migration 019)
+const formUiFile = require('../../core/settingsFile').open('form-ui.json'); // the start screen texts
 const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
 const photoOwner = require('./photoOwner'); // a sign off may only name this visitor's own photos
+const boomerangLimits = require('./boomerangLimits'); // what a frame may be, and how many boomerangs are made at a time
 const crypto = require('crypto');
 const photoCode = () => crypto.randomBytes(8).toString('hex'); // so nobody can work out the name of a visitor's photo
+const UNREADABLE = 'The photo could not be read. Please go back and take or upload a new one, or continue without a photo.'; // the visitor reads this at Submit
 // <Jun Kai end>
 
 function normalizeRetentionSelection(retention) {
@@ -367,12 +370,10 @@ async function buildBoomerangGifBuffer(frameDataUrls, delayMs) { // Backend anim
 
     const safeDelayMs = Math.max(40, Math.min(300, Number(delayMs) || 90));
     const selectedFrames = frameDataUrls.slice(0, 24).map(parseBoomerangFrameDataUrl);
-    const normalizedFrames = await Promise.all(selectedFrames.map(async (frameBuffer) => {
-        return sharp(frameBuffer)
-            .rotate()
-            .png()
-            .toBuffer();
-    }));
+    // <Jun Kai start> one after the other, so a boomerang never takes more than one thread, and a frame that is refused ends it
+    const normalizedFrames = [];
+    for (const frameBuffer of selectedFrames) normalizedFrames.push(await boomerangLimits.readFrame(frameBuffer));
+    // <Jun Kai end>
 
     return sharp(normalizedFrames, { join: { animated: true } })
         .gif({
@@ -380,7 +381,7 @@ async function buildBoomerangGifBuffer(frameDataUrls, delayMs) { // Backend anim
             loop: 0,
             colours: 256,
             dither: 1,
-            effort: 7,
+            effort: 4, // <Jun Kai/> it was 7: five times the work for a picture that looks the same
             reuse: false,
             interFrameMaxError: 0,
             keepDuplicateFrames: true
@@ -479,6 +480,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         // Convert base64 to buffer - changes made by nick
         const parsedPhoto = parsePhotoDataUrl(photo);
         const buffer = Buffer.from(parsedPhoto.base64Data, 'base64');
+        if (!isPngOrJpeg(buffer)) return res.status(400).json({ error: UNREADABLE }); // <Jun Kai/> the page sends PNG only
         const maxBytes = (Number(validationRules.maxPhotoFileSizeMb) || 5) * 1024 * 1024;
         if (buffer.length > maxBytes) {
             return res.status(400).json({ error: `Photo exceeds ${validationRules.maxPhotoFileSizeMb || 5}MB limit` });
@@ -541,25 +543,19 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
 
         if (requiresGif) {
             if (Array.isArray(boomerangFrames) && boomerangFrames.length >= 2) {
-                buffer = await buildBoomerangGifBuffer(boomerangFrames, boomerangFrameDelayMs);
+                buffer = await boomerangLimits.inTurn(() => buildBoomerangGifBuffer(boomerangFrames, boomerangFrameDelayMs)); // <Jun Kai/>
                 extension = 'gif';
                 mimeType = 'image/gif';
             } else {
-                const parsedPhoto = parsePhotoDataUrl(photo, 'image/gif');
-                if (parsedPhoto.mimeType !== 'image/gif') {
-                    return res.status(400).json({
-                        success: false,
-                        error: 'Boomerang keepsakes must be saved from animation frames or uploaded as animated GIF files.'
-                    });
-                }
-                buffer = Buffer.from(parsedPhoto.base64Data, 'base64');
-                extension = 'gif';
-                mimeType = parsedPhoto.mimeType;
+                // <Jun Kai start> the page sends the frames. A finished GIF from anywhere else can take very long to read
+                return res.status(400).json({ error: 'The boomerang could not be read. Please go back and take it again.' });
+                // <Jun Kai end>
             }
         } else {
             // Convert base64 to buffer for normal processed PNG/JPEG photos - changes made by nick
             const parsedPhoto = parsePhotoDataUrl(photo);
             buffer = Buffer.from(parsedPhoto.base64Data, 'base64');
+            if (!isPngOrJpeg(buffer)) return res.status(400).json({ error: UNREADABLE }); // <Jun Kai/>
             extension = parsedPhoto.extension;
             mimeType = parsedPhoto.mimeType;
         }
@@ -860,7 +856,7 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
             });
         }
         
-        console.log(`📧 Manual email request for ${emailForLog(email)} with photo ${forLog(photoFilename)}`); // <Jun Kai/>
+        console.log(`📧 Manual email request for ${emailForLog(email)} ${photoFilename ? 'with' : 'without'} a photo`); // <Jun Kai/> the name of the file holds the name of the visitor
 
         const result = await emailService.sendEmailAndUpdateFlag(
         db,
@@ -1527,27 +1523,13 @@ router.get('/overlays', (req, res) => {
 // ==================== 7. FORM UI CONFIGURATION ====================
 // Get form UI configuration (public)
 router.get('/form-ui', (req, res) => {
-  try {
-    const fs = require('fs');
-    const path = require('path');
-
-    const configPath = paths.dataFile('form-ui.json');
-
-    if (!fs.existsSync(configPath)) {
-      return res.json({
-        background: '',
-        landingTitle: '',
-        landingSubtitle: '',
-        showLandingPageQRCode: false
-      });
-    }
-
-    const data = fs.readFileSync(configPath, 'utf8');
-    res.json(JSON.parse(data));
-  } catch (error) {
-    console.error('Error loading form UI configuration:', error);
-    res.status(500).json({ error: 'Failed to load form UI configuration' });
-  }
+  // <Jun Kai/> nothing that can be read: the built in start screen, the same as on the admin page
+  res.json(formUiFile.read() || {
+    background: '',
+    landingTitle: '',
+    landingSubtitle: '',
+    showLandingPageQRCode: false
+  });
 });
 
 // ==================== 8. UTILITY ENDPOINTS ====================

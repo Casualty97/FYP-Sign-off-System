@@ -183,6 +183,11 @@ try {
     Write-Part 'A newer build (its update.cmd), with a "Restart application" window open: the update keeps everything'
     $newer = Join-Path $work 'newer'
     New-PackageCopy $pkg $newer ($build + 1)
+    # a made up backup of 91 days ago, next to the real ones
+    $younger = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $oldBackup = Join-Path $Root ('data\backups\' + (Get-Date).AddDays(-91).ToString('yyyyMMdd-HHmmss') + '-build1')
+    New-Item -ItemType Directory -Path $oldBackup -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $oldBackup 'database.sql') -Value 'the visitors of that day'
     Test-That 'the kiosk runs in a window like the one "Restart application" opens' (Open-RestartWindow $Root) 'did not start'
     $code = Invoke-Cmd (Join-Path $newer 'update.cmd') @('-InstallDir', $Root, '-NonInteractive')
     Test-That 'the update finishes (exit 0)' ($code -eq 0) "exit $code"
@@ -190,6 +195,8 @@ try {
     Test-That 'after the update: photo, uploaded picture, visitor row and password are kept' ((Test-Path (Join-Path $Root 'app\uploads\photos\ci-marker.txt')) -and (Test-Path (Join-Path $Root 'app\assets\backgrounds\ci-uploaded.png')) -and (Test-Marker $Root) -and (Get-Login $Root 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD') -eq '200') 'something is gone'
     $backups = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory -ErrorAction SilentlyContinue)
     Test-That 'a database backup was made before the update' ($backups.Count -ge 1 -and (Test-Path (Join-Path $backups[0].FullName 'database.sql'))) ($backups | ForEach-Object { $_.Name })
+    $names = @($backups | ForEach-Object { $_.Name })
+    Test-That 'the update deleted the backup of 91 days ago and kept the younger ones' (-not (Test-Path -LiteralPath $oldBackup) -and $names.Count -eq $younger.Count + 1 -and @($younger | Where-Object { $names -notcontains $_ }).Count -eq 0) "before: $($younger -join ', '); after: $($names -join ', ')"
 
     # check: the new version runs, but its start screen fails the visitor path check that the old version passed
     foreach ($point in @('after-migrations', 'after-start', 'check')) {

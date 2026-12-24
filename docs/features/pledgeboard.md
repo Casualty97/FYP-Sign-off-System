@@ -5,6 +5,7 @@
 **Where the code is**
 
 - backend/features/pledgeboard/routes.js
+- backend/features/pledgeboard/topics.js (the saved list of topics, or the built in one; the school report reads it too)
 - frontend/Pledgeboard/
 - frontend/admin/js/pledgeboard.js (moderation tab)
 

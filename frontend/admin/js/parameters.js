@@ -924,6 +924,7 @@ async function loadParameters() {
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to load parameters');
         populateParameterForm(data.parameters || {});
+        for (const id of ['pa-problem', 'treeadj-problem']) uiFileProblem(id, data.problem); // <Jun Kai/> Tree Settings too: the same file
         setParameterStatus('Parameters loaded.', 'success');
     } catch (error) {
         console.error('Error loading parameters:', error);
@@ -987,6 +988,10 @@ async function uploadParameterBackground() {
 async function saveParameters() {
     try {
         setParameterStatus('Saving parameters...', 'info');
+        // <Jun Kai start>
+        const back = await uiFileIsBack('pa-problem', '/api/admin/parameters', loadParameters);
+        if (back) return setParameterStatus(back, 'error');
+        // <Jun Kai end>
         const payload = collectParameterForm();
         const response = await fetch('/api/admin/parameters', {
             method: 'PUT',
@@ -1019,6 +1024,7 @@ async function saveParameters() {
         }
 
         populateParameterForm(withLandingLayoutDefaults(layoutData.parameters || data.parameters || {}));
+        for (const id of ['pa-problem', 'treeadj-problem']) uiFileProblem(id, null); // <Jun Kai/> the file is new now
         setParameterStatus('Parameters and start screen layout saved successfully.', 'success');
     } catch (error) {
         console.error('Error saving parameters:', error);
