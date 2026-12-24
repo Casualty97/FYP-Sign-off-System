@@ -9,12 +9,13 @@ const advisor = require('../../backend/features/aiops/advisor');
 const processes = require('../../backend/features/aiops/processes');
 
 const incident = (detector, kind, subject = null, evidence = {}) => ({ detector, kind, subject, evidence });
+const CLIMB = { shape: 'climb', hours: 12 }; // a rise that goes on: only then the restart and the archive fit
 const texts = (steps) => steps.map((s) => s.text).join('\n');
 
 test('each detector only shows help that fits it; anything else from the advisor falls back to the default', () => {
     assert.deepEqual(playbooks.allowedFor(incident('spike', 'high', 'cpu')), ['close-heavy-apps', 'none']);
-    assert.deepEqual(playbooks.allowedFor(incident('drift', 'rising', 'disk')), ['run-archive-now', 'free-disk-space', 'none']);
-    assert.deepEqual(playbooks.allowedFor(incident('services', 'down', 'database')), ['check-mysql', 'none']);
+    assert.deepEqual(playbooks.allowedFor(incident('drift', 'rising', 'disk', CLIMB)), ['run-archive-now', 'free-disk-space', 'none']);
+    assert.deepEqual(playbooks.allowedFor(incident('services', 'down', 'database')), ['check-mysql']);
     assert.equal(playbooks.chooseAction(incident('disk', 'filling'), { action: 'restart-kiosk-server' }), 'free-disk-space');
     assert.equal(playbooks.chooseAction(incident('disk', 'filling'), { action: 'run-archive-now' }), 'run-archive-now');
     assert.equal(playbooks.chooseAction(incident('tablets', 'offline', 't1'), null), 'check-tablet');
@@ -40,9 +41,9 @@ test('with the Local AI models switch off the steps no longer say to keep Ollama
     const off = playbooks.helpFor(incident('spike', 'high', 'cpu'), null, { localAi: false });
     assert.match(endTask(off), /Leave \*\*Node\.js\*\* and \*\*MySQL\*\* running: the kiosk runs on Node\.js, with MySQL as its database\./);
     assert.doesNotMatch(endTask(off), /Ollama/);
-    const creep = playbooks.helpFor(incident('drift', 'rising', 'memory'), { action: 'restart-kiosk-server' }, { localAi: false });
+    const creep = playbooks.helpFor(incident('drift', 'rising', 'memory', CLIMB), { action: 'restart-kiosk-server' }, { localAi: false });
     assert.doesNotMatch(texts(creep.steps), /Ollama/);
-    assert.match(texts(playbooks.helpFor(incident('drift', 'rising', 'memory'), { action: 'restart-kiosk-server' }).steps), /\*\*MySQL\*\* and \*\*Ollama\*\* running/, 'on by default');
+    assert.match(texts(playbooks.helpFor(incident('drift', 'rising', 'memory', CLIMB), { action: 'restart-kiosk-server' }).steps), /\*\*MySQL\*\* and \*\*Ollama\*\* running/, 'on by default');
 });
 
 test('memory and GPU get their own column; the GPU has no live list', () => {
@@ -51,7 +52,7 @@ test('memory and GPU get their own column; the GPU has no live list', () => {
     const gpu = playbooks.helpFor(incident('spike', 'high', 'gpu'), null);
     assert.match(texts(gpu.steps), /\*\*GPU\*\* column/);
     assert.equal(gpu.steps.some((s) => s.live), false);
-    const creep = playbooks.helpFor(incident('drift', 'rising', 'memory'), { action: 'restart-kiosk-server' });
+    const creep = playbooks.helpFor(incident('drift', 'rising', 'memory', CLIMB), { action: 'restart-kiosk-server' });
     assert.equal(creep.steps.find((s) => s.live).live, 'memory');
     assert.match(texts(creep.steps), /Restart application/);
 });
@@ -89,7 +90,9 @@ const ALL_CASES = [
     incident('drift', 'rising', 'memory'), incident('drift', 'rising', 'disk'), incident('disk', 'filling'), incident('disk', 'full'),
     incident('services', 'down', 'kiosk'), incident('services', 'down', 'database'), incident('services', 'slow', 'database'),
     incident('services', 'down', 'email'), incident('services', 'down', 'other'), incident('tablets', 'offline', 't1'),
-    incident('tablets', 'all-offline'), incident('logs', 'burst'), incident('logs', 'new'), incident('test', 'sample')
+    incident('tablets', 'all-offline'), incident('logs', 'burst'), incident('logs', 'new'), incident('test', 'sample'),
+    incident('drift', 'rising', 'memory', CLIMB), incident('drift', 'rising', 'disk', CLIMB), incident('drift', 'rising', 'disk', { shape: 'step', when: '08:10' }),
+    ...['start', 'db', 'questions', 'save', 'other'].flatMap((step) => ['down', 'warn'].map((state) => incident('path', 'fault', step, { state })))
 ];
 const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localAi) => playbooks.allowedFor(one).flatMap((action) => {
     const help = playbooks.helpFor(one, { action }, { localAi });
@@ -105,10 +108,10 @@ test('no step tells staff to end a programme in Task Manager: the busy one may b
     }
     const careful = texts(playbooks.helpFor(incident('spike', 'high', 'cpu'), null).steps);
     assert.match(careful, /Do not end a programme you do not recognise\. A programme you know is not needed, for example a game or a video left open, can be closed the normal way\. For anything else, ask IT\./);
-    const creep = texts(playbooks.helpFor(incident('drift', 'rising', 'memory'), { action: 'restart-kiosk-server' }).steps);
+    const creep = texts(playbooks.helpFor(incident('drift', 'rising', 'memory', CLIMB), { action: 'restart-kiosk-server' }).steps);
     assert.match(creep, /If another programme keeps growing, do not end it unless you know it is not needed/);
     assert.match(creep, /Leave \*\*Node\.js\*\*, \*\*MySQL\*\* and \*\*Ollama\*\* running\./);
-    assert.match(texts(playbooks.helpFor(incident('drift', 'rising', 'memory'), null, { localAi: false }).steps), /Leave \*\*Node\.js\*\* and \*\*MySQL\*\* running\./);
+    assert.match(texts(playbooks.helpFor(incident('drift', 'rising', 'memory', CLIMB), null, { localAi: false }).steps), /Leave \*\*Node\.js\*\* and \*\*MySQL\*\* running\./);
     assert.match(creep, /ask IT/);
     // Task Manager cannot tell which Node.js is the kiosk, so the restart step needs the list's own check by process id
     assert.doesNotMatch(creep, /If \*\*Node\.js\*\* is at the top/);
@@ -120,14 +123,7 @@ test('no step tells staff to end a programme in Task Manager: the busy one may b
 });
 
 test('every step of every help is well formed: text, even bold marks, closed keys, no unknown placeholders', () => {
-    const cases = [
-        incident('spike', 'high', 'cpu'), incident('spike', 'high', 'memory'), incident('spike', 'high', 'gpu'), incident('timeOfDay', 'high', 'cpu'),
-        incident('drift', 'rising', 'memory'), incident('drift', 'rising', 'disk'), incident('disk', 'filling'), incident('disk', 'full'),
-        incident('services', 'down', 'kiosk'), incident('services', 'down', 'database'), incident('services', 'slow', 'database'),
-        incident('services', 'down', 'email'), incident('services', 'down', 'other'), incident('tablets', 'offline', 't1'),
-        incident('tablets', 'all-offline'), incident('logs', 'burst'), incident('logs', 'new'), incident('test', 'sample')
-    ];
-    for (const one of cases) {
+    for (const one of ALL_CASES) {
         for (const action of playbooks.allowedFor(one)) {
             const help = playbooks.helpFor(one, { action });
             const all = help.steps.concat(help.fallback ? help.fallback.steps : []);

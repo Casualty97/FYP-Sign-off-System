@@ -84,7 +84,7 @@ test('the page draws the fixed sentence in all three places that show the words 
 });
 
 test('rule-based advice fits each detector, and every step it names is on the list', () => {
-    const step = (detector, kind, subject = null) => advisor.ruleAdvice({ detector, kind, subject }).action;
+    const step = (detector, kind, subject = null, evidence = null) => advisor.ruleAdvice({ detector, kind, subject, evidence }).action;
     assert.equal(step('disk', 'full'), 'free-disk-space');
     assert.equal(step('disk', 'filling'), 'run-archive-now');
     assert.equal(step('services', 'down', 'database'), 'check-mysql');
@@ -94,11 +94,11 @@ test('rule-based advice fits each detector, and every step it names is on the li
     assert.equal(step('tablets', 'offline', 'tab-1'), 'check-tablet');
     assert.equal(step('tablets', 'all-offline'), 'check-tablet');
     assert.equal(step('logs', 'burst'), 'review-server-log');
-    assert.equal(step('drift', 'rising', 'disk'), 'run-archive-now');
-    assert.equal(step('drift', 'rising', 'memory'), 'restart-kiosk-server');
+    assert.equal(step('drift', 'rising', 'disk', { shape: 'climb' }), 'run-archive-now');
+    assert.equal(step('drift', 'rising', 'memory', { shape: 'climb' }), 'restart-kiosk-server');
     assert.equal(step('spike', 'high', 'cpu'), 'close-heavy-apps');
     assert.equal(step('test', 'sample'), 'none');
-    for (const detector of ['disk', 'services', 'tablets', 'logs', 'drift', 'spike', 'timeOfDay', 'test', 'other']) {
+    for (const detector of ['disk', 'services', 'tablets', 'logs', 'drift', 'spike', 'timeOfDay', 'test', 'path']) {
         const advice = advisor.ruleAdvice({ detector, kind: 'x', subject: 'kiosk' });
         assert.ok(Object.hasOwn(advisor.ACTIONS, advice.action), `${detector}: ${advice.action} is on the list`);
         assert.ok(advice.summary && advice.causes.length >= 1);

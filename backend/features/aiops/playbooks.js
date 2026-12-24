@@ -6,6 +6,8 @@
 // service name, which comes from the last lookup in health/mysqlService.js unless one is given.
 // <Jun Kai start>
 const mysqlService = require('../health/mysqlService');
+const { RULES } = require('../maintenance/detector');
+const { shapeOf } = require('./detectors');
 const key = (name) => `[[${name}]]`;
 const step = (text, live = null) => (live ? { text, live } : { text });
 const OPEN_TASK_MANAGER = `Press ${key('Ctrl')} + ${key('Shift')} + ${key('Esc')} to open Task Manager.`;
@@ -19,22 +21,29 @@ const careful = (localAi = true) => (localAi
     ? `${CAREFUL} Leave **Node.js**, **MySQL** and **Ollama** running: the kiosk runs on Node.js, with MySQL as its database and Ollama as the local AI.`
     : `${CAREFUL} Leave **Node.js** and **MySQL** running: the kiosk runs on Node.js, with MySQL as its database.`);
 
-// the help each detector may show, its default first: an advisor answer outside this list falls back to the default
+// the help each detector may show, its default first: an advisor answer outside this list falls back to the default.
+// 'none' ("Nothing to do yet") only where waiting is a real answer: a PC that is busier than usual or a rise that is
+// still a warning. Something that is down, full, silent or failing never gets it, whatever the advisor answers.
 function allowedFor(incident) {
     const detector = incident && incident.detector;
     const subject = String((incident && incident.subject) || '');
+    const orWait = (actions) => (incident.severity === 'critical' ? actions : [...actions, 'none']);
     switch (detector) {
         case 'spike':
-        case 'timeOfDay': return ['close-heavy-apps', 'none'];
-        case 'drift': return subject === 'disk' ? ['run-archive-now', 'free-disk-space', 'none'] : ['restart-kiosk-server', 'close-heavy-apps', 'none'];
-        case 'disk': return ['free-disk-space', 'run-archive-now', 'none'];
+        case 'timeOfDay': return orWait(['close-heavy-apps']);
+        case 'drift':
+            // the archive and the restart are for a climb that goes on, not for a rise that came at once
+            if (subject === 'disk') return orWait(shapeOf(incident) === 'climb' ? ['run-archive-now', 'free-disk-space'] : ['free-disk-space']);
+            return orWait(shapeOf(incident) === 'climb' ? ['restart-kiosk-server', 'close-heavy-apps'] : ['close-heavy-apps']);
+        case 'disk': return ['free-disk-space', 'run-archive-now'];
         case 'services':
-            if (subject === 'database') return ['check-mysql', 'none'];
-            if (subject === 'kiosk') return ['restart-kiosk-server', 'none'];
-            if (subject === 'email') return ['check-mail-login', 'none'];
-            return ['review-server-log', 'none'];
-        case 'tablets': return ['check-tablet', 'none'];
-        case 'logs': return ['review-server-log', 'none'];
+            if (subject === 'database') return ['check-mysql'];
+            if (subject === 'kiosk') return ['restart-kiosk-server'];
+            if (subject === 'email') return ['check-mail-login'];
+            return ['review-server-log'];
+        case 'tablets': return ['check-tablet'];
+        case 'logs': return ['review-server-log'];
+        case 'path': return ['check-visitor-path'];
         default: return ['none'];
     }
 }
@@ -45,8 +54,20 @@ function chooseAction(incident, advice) {
     return allowed.includes(wanted) ? wanted : allowed[0];
 }
 
+// the evidence of an incident, which can still be the saved text
+function evidenceOf(incident) {
+    let evidence = incident && incident.evidence;
+    if (typeof evidence === 'string') { try { evidence = JSON.parse(evidence); } catch { evidence = null; } }
+    return evidence && typeof evidence === 'object' ? evidence : {};
+}
+
+// A rise closes when the averages stop going up, also when the level stays high (detectDrift)
+const riseCloses = (subject) => (subject === 'disk'
+    ? 'This incident closes by itself once disk use stops going up. That does not mean there is space again, so look at **This PC** too.'
+    : 'This incident closes by itself once memory use stops going up. That does not mean it went down again, so look at **Hardware** in the sidebar too.');
+
 // CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed
-function busySteps(part, localAi = true) {
+function busySteps(part, localAi = true, last = null) {
     const column = part === 'memory' ? 'Memory' : part === 'gpu' ? 'GPU' : 'CPU';
     const third = part === 'gpu'
         ? step('Look for video calls, games or a browser playing video.')
@@ -56,8 +77,78 @@ function busySteps(part, localAi = true) {
         step(`On the **Processes** tab, click the **${column}** column so the busiest programme is at the top.`),
         third,
         step(careful(localAi)),
-        step(`Nothing else to do: this incident closes by itself once ${part === 'memory' ? 'memory use' : column} is back to normal.`)
+        step(last || `Nothing else to do: this incident closes by itself once ${part === 'memory' ? 'memory use' : column} is back to normal.`)
     ];
+}
+
+// Disk use that did not climb bit by bit: what was written at that time shows what takes the space
+const RISE_TIME = /^\d\d:\d\d(?: on \d{1,2} [A-Z][a-z]{2})?$/;
+function diskRiseSteps(incident) {
+    const { when } = evidenceOf(incident);
+    const at = shapeOf(incident) === 'step' && RISE_TIME.test(String(when)) ? `Disk use went up at about **${when}**, Singapore time. ` : '';
+    return [
+        step('Open **This PC** and look at how much space is free on drive **C:**.'),
+        step(at
+            ? `${at}Look for what was added at about that time: open the **Downloads** folder and sort it by date.`
+            : 'Look for what was added while disk use went up: open the **Downloads** folder and sort it by date.'),
+        step('An archive run, a data export, a backup or an update also writes large files. **Visitor Data Archive** in the sidebar lists its runs under **History**, and IT knows the times of the backups.'),
+        step('Do not delete a file you do not recognise: it may be a backup or a part of the kiosk. Ask IT first.'),
+        step(riseCloses('disk'))
+    ];
+}
+
+// A visitor path fault, by step and by what the check saw (runner.js). First what it means for visitors, then where to
+// look, then when to get help. A restart is never a step here: the check does not show which program is at fault
+const TRY_AGAIN = 'Press **Check again** on this incident to try the step now. The text after **Flagged** is the last answer of the failed step.';
+const PATH_LOG = 'If it still fails, open the **logs** folder in the project folder, open **app-events-server.jsonl** with Notepad and find the lines from the time this incident started.';
+const PATH_HELP = 'Tell the team straight away and send them those lines and the text after **Flagged**. Do not wait for it to pass: visitors can meet this fault until the step works again. This incident then closes by itself.';
+const DB_CARDS = 'Open **System Health** in the sidebar, press **Check now** and look at the cards **MySQL database** and **Disk space**: the kiosk cannot save when the database is down or the disk is full.';
+const PATH_STEPS = {
+    start: () => [
+        `${RULES.start.means} Open the kiosk page on one tablet to see what they see.`,
+        TRY_AGAIN,
+        'Open **Hardware** in the sidebar and look at the CPU and the memory: a server PC that is very busy can answer too late.',
+        PATH_LOG, PATH_HELP
+    ],
+    db: () => [
+        RULES.db.means,
+        DB_CARDS,
+        'If **MySQL database** is down, ask IT to look at the database. Do not restart a MySQL service yourself: this check does not show which one the kiosk uses.',
+        'If **Disk space** shows little space left, ask IT what can be removed. Do not delete a file you do not recognise.',
+        TRY_AGAIN, PATH_LOG, PATH_HELP
+    ],
+    'db:warn': () => [
+        'The table that this check writes to is missing, so the check cannot show whether the database can save. It does not show that feedback of visitors was lost.',
+        'Ask the team to run **npm run db:migrate** in the project folder: it adds the tables that are missing.',
+        'After that, press **Check again** on this incident to try the step again.',
+        'If it still says that the table is missing, tell the team straight away and send them the text after **Flagged**. Other tables may be missing too.'
+    ],
+    questions: () => [
+        RULES.questions.means,
+        TRY_AGAIN,
+        'Open **System Health** in the sidebar, press **Check now** and look at the card **MySQL database**: the questions come from the database.',
+        PATH_LOG, PATH_HELP
+    ],
+    'questions:warn': () => [
+        RULES.questions.warn.means,
+        'Open **Questions** in the sidebar (System Admin only) and check that the questions for visitors are **Active**. If they were switched off by mistake, switch them on again.',
+        'If there are active questions, the server may not be able to read them: open **System Health**, press **Check now** and look at the card **MySQL database**.',
+        TRY_AGAIN, PATH_LOG, PATH_HELP
+    ],
+    save: () => [
+        RULES.save.means,
+        TRY_AGAIN,
+        'Open **Feedback** in the sidebar and look at the date of the newest entry: it shows whether sign offs of visitors still arrive.',
+        DB_CARDS,
+        PATH_LOG, PATH_HELP
+    ],
+    other: () => ['A step that visitors need failed its check, so a visitor may get stuck there.', TRY_AGAIN, DB_CARDS, PATH_LOG, PATH_HELP]
+};
+function pathSteps(incident) {
+    const subject = String((incident && incident.subject) || '');
+    const warn = `${subject}:warn`;
+    const name = evidenceOf(incident).state === 'warn' && Object.hasOwn(PATH_STEPS, warn) ? warn : subject;
+    return (Object.hasOwn(PATH_STEPS, name) ? PATH_STEPS[name] : PATH_STEPS.other)().map((text) => step(text));
 }
 
 // The database does not answer. Only a service proven to be the kiosk's own is named as the one to start: starting
@@ -83,9 +174,12 @@ const KIOSK_LOG = [
     step('Send those lines to the team. This incident stays open until the kiosk answers again.')
 ];
 
+const WAIT_IS_FINE = ['spike', 'timeOfDay', 'drift', 'test'];
+
 // each takes the incident and { localAi }: whether the Local AI models switch is on
 const STEPS = {
-    'close-heavy-apps': (incident, { localAi = true } = {}) => busySteps(['memory', 'gpu'].includes(String(incident.subject)) ? String(incident.subject) : 'cpu', localAi),
+    'close-heavy-apps': (incident, { localAi = true } = {}) => busySteps(['memory', 'gpu'].includes(String(incident.subject)) ? String(incident.subject) : 'cpu', localAi,
+        incident.detector === 'drift' ? riseCloses('memory') : null),
     'restart-kiosk-server': (incident, { localAi = true } = {}) => {
         if (incident.detector === 'drift') {
             return [
@@ -117,13 +211,13 @@ const STEPS = {
             step(mysqlSlowStep(mysql))
         ]
         : mysqlDownSteps(mysql).map((text) => step(text))),
-    'free-disk-space': () => [
+    'free-disk-space': (incident) => (incident.detector === 'drift' && shapeOf(incident) !== 'climb' ? diskRiseSteps(incident) : [
         step('Open **This PC** and look at how much space is free on drive **C:**.'),
         step('Empty the Recycle Bin: right-click it on the desktop and choose **Empty Recycle Bin**.'),
         step(`Run Disk Cleanup: press the ${key('Windows')} key, type **Disk Cleanup**, choose drive **C:**, tick **Temporary files** and **Recycle Bin**, then **OK**.`),
         step('Archive old visitor records on the **Visitor Data Archive** page: their photos take the most space.'),
         step('Check the **Downloads** folder for large files nobody needs.')
-    ],
+    ]),
     'run-archive-now': () => [
         step('Open **Visitor Data Archive** in the sidebar.'),
         step('Press **Archive now** and choose which records to take: their photos take the most space.'),
@@ -164,10 +258,15 @@ const STEPS = {
             step(`If the errors keep coming, ${RESTART_APP}, and send the lines to the team.`)
         ];
     },
-    none: () => [
-        step('Nothing to do yet: keep an eye on it.'),
-        step('This incident closes by itself once the readings are normal again.')
-    ]
+    'check-visitor-path': (incident) => pathSteps(incident),
+    none: (incident) => {
+        // a kind nobody wrote help for is not a reason to wait: nothing here knows what it means
+        if (!WAIT_IS_FINE.includes(incident.detector)) return [step('There are no steps for this kind of incident yet. Send its title to the team and ask what to do.')];
+        return [
+            step('Nothing to do yet: keep an eye on it.'),
+            step(incident.detector === 'drift' ? riseCloses(String(incident.subject)) : 'This incident closes by itself once the readings are normal again.')
+        ];
+    }
 };
 
 // The help for one incident: the steps, and the fix the app can do itself when one applies (fixKey from fixes.js).
