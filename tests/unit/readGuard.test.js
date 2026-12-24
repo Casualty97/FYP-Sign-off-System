@@ -11,6 +11,7 @@ const http = require('http');
 const net = require('net');
 const path = require('path');
 const vm = require('vm');
+const { inspect } = require('util');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const express = require('express');
@@ -201,6 +202,7 @@ test('a database that hangs: the read ends with an error after 8 seconds, once, 
     assert.deepEqual(back, [], 'the question has 3 seconds');
     await b.clock.advance(1);
     assertEnded(back);
+    assert.equal(inspect(back[0][0]), "[Error: The database does not answer] { code: 'ETIMEDOUT' }", 'one line in the terminal for a route that prints the whole error');
     b.sent[0].answer(null, [{ name: 'late' }]);
     await b.clock.advance(60000);
     assert.equal(back.length, 1, 'the late rows are dropped');
