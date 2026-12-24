@@ -247,6 +247,9 @@ test('a database outage with a pause of the checks in the middle never says that
     // the end after a second pause was not seen either
     const [twice] = await saved([outage(60, 3, 12, false), outage(60, 20, 30, false), outage(60, 38, 45, false)]);
     assert.deepEqual([twice.title, twice.sentence], ['Closed, end time not known', 'The first failed check was at 9:03 am. The checks paused 2 times after that, and each time they went on the database still did not answer. The last failed check on record was at 9:45 am. The database answered again later, and when is not known. No fix was run.']);
+    // an outage after that, which no pause belongs to
+    const [third] = await saved([outage(35, 3, 12, false), outage(35, 20, 35), outage(60, 50, 60)]);
+    assert.deepEqual([third.title, third.sentence], ['Working again 10 min after it went down again', 'The database answered again, so the incident closed by itself. No fix was run.']);
     // the PC woke up at 9:20 and the database answered then, so the outage from 9:25 is another one
     const [other] = await saved([outage(20, 3, 12, false), outage(40, 25, 40)]);
     assert.deepEqual([other.title, other.sentence], ['Working again 15 min after it went down again', 'The database answered again, so the incident closed by itself. No fix was run.']);

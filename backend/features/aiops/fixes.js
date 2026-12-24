@@ -231,7 +231,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         const { newest, runs } = triesOf(events, sinceMs);
         if (newest && now().getTime() - (Date.parse(newest.at) || 0) < (newest.detail.automatic ? RETRY_MS : gap())) return true;
         // a dry run starts nothing, so it is written down once for each time the incident opened, in the order of the events
-        if (automation() === 'dry-run') return [...events].sort((a, b) => a.id - b.id).reduce((ran, e) => e.type !== 'reopened' && (ran || (e.type === 'fix' && !!(e.detail && e.detail.dryRun))), false);
+        if (automation() === 'dry-run' && [...events].sort((a, b) => a.id - b.id).reduce((ran, e) => e.type !== 'reopened' && (ran || !!(e.detail && e.detail.dryRun)), false)) return true;
         if (runs < MAX_AUTO_TRIES) return false;
         if (!(events || []).some((e) => e && e.type === 'fix-stopped' && since(e))) {
             await store.addEvent(id, 'fix-stopped', { fix: fixKey, tries: runs }, iso());

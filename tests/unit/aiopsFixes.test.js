@@ -341,14 +341,22 @@ test('a dry run that is due by itself is written down once for each time the inc
     assert.equal(await later(45), 1);
     assert.deepEqual(await s.types(id), ['fix', 'fix-done']);
     assert.equal(s.calls.audits.length, 1);
-    // another process with the same history, and a clock that was set back before the incident came back
-    s.advance(-30 * MINUTE);
-    await s.store.addEvent(id, 'reopened', {}, new Date(START + 5 * MINUTE).toISOString());
+    // another process with the same history, and a clock that was set back, so it came back at a time from before the dry run
+    await s.store.addEvent(id, 'reopened', {}, new Date(START + MINUTE / 2).toISOString());
     const next = fixes.createFixer({ store: s.store, settings: () => ({ offerFixes: true, fixes: { 'start-kiosk': 'auto' } }), automation: () => 'dry-run', now: () => new Date(START + 50 * MINUTE), actions: {}, audit: () => {} });
     assert.equal(await next.sweep(), 1, 'it opened again');
     const again = fixes.createFixer({ store: s.store, settings: () => ({ offerFixes: true, fixes: { 'start-kiosk': 'auto' } }), automation: () => 'dry-run', now: () => new Date(START + 90 * MINUTE), actions: {}, audit: () => {} });
     assert.equal(await again.sweep(), 0);
     assert.equal(s.calls.start, 0);
+    // an approved run is not a dry run
+    const approved = setup({ automation: 'dry-run', conf: { fixes: { 'start-kiosk': 'auto' } } });
+    await approved.store.addEvent(await approved.store.insert(kioskDown()), 'fix', { fix: 'start-kiosk', automatic: false, dryRun: false, test: false }, new Date(START - 40 * MINUTE).toISOString());
+    assert.equal(await approved.fixer.sweep(), 1);
+    // with the 2 real runs used up nothing is due any more
+    const spent = setup({ automation: 'dry-run', conf: { fixes: { 'start-kiosk': 'auto' } } }), spentId = await spent.store.insert(kioskDown());
+    for (const minutes of [-40, -20]) await spent.store.addEvent(spentId, 'fix', { fix: 'start-kiosk', automatic: true, dryRun: false, test: false }, new Date(START + minutes * MINUTE).toISOString());
+    assert.equal(await spent.fixer.sweep(), 0);
+    assert.deepEqual(await spent.types(spentId), ['fix', 'fix', 'fix-stopped']);
     // a real run is not held back by it
     const on = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
     await on.store.insert(kioskDown());
