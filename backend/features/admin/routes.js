@@ -247,6 +247,10 @@
 const express = require('express');
 const { normalizeVipTabletIp } = require('../feedback/vipTablet');
 const router = express.Router();
+// <Jun Kai start> an admin who has to type the password again and typed a wrong one: that try has its row, a database that does
+// not answer has none
+const logWrongPassword = (err, username, req) => { if (err && loginLimit.isWrongPassword(err)) logAudit('PASSWORD_VERIFY_FAILED', username, null, null, req); };
+// <Jun Kai end>
 const auth = require('../../core/auth');
 // <Jun Kai start>
 const rememberMe = require('../../core/rememberMe');
@@ -587,33 +591,11 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
 
 // ==================== 2. AUDIT LOGGING FUNCTIONS ====================
 
-// <Jun Kai start> what these actions change is not in the database (settings that are kept in files, a sign out), so they
-// also go through while it is down, and their entries then wait on this PC (core/pendingAudit.js). Every other action of
-// this file needs the database, and some write their entry before the work: kept, such an entry would say later that
-// something was done that never happened
-const WITHOUT_DATABASE = /^(FORM_UI_UPDATED|PARAMETERS?_.+|EMAIL_CONFIG_UPDATED|BADGE_EMAIL_TEMPLATES_UPDATED|LOGOUT)$/;
+// <Jun Kai start> every row goes through core/audit.js, which keeps it on this PC while the database is down. The routes that
+// add, edit or delete a user, an overlay or a question have no call here: core/auditActions.js writes their row when the
+// answer says that it worked
+const { logAudit } = require('../../core/audit');
 // <Jun Kai end>
-function logAudit(action, adminUsername, targetType = null, targetId = null, req = null) {
-    if (WITHOUT_DATABASE.test(action)) return require('../../core/audit').logAudit(action, adminUsername, targetType, targetId, req); // <Jun Kai/>
-    // target_id is an INT column: text ids such as 'form-ui' go into target_type instead
-    let targetIdValue = null;
-    let targetTypeValue = targetType;
-    if (targetId !== null && targetId !== undefined && /^\d+$/.test(String(targetId))) targetIdValue = Number(targetId);
-    else if (targetId) targetTypeValue = String(targetType ? `${targetType}:${targetId}` : targetId).slice(0, 50);
-    
-    const ip = req ? req.ip || req.headers['x-forwarded-for'] || req.connection.remoteAddress : 'unknown';
-    const userAgent = req ? req.headers['user-agent'] : 'unknown';
-    
-    const query = `
-        INSERT INTO audit_logs (action, admin_username, target_type, target_id, ip_address, user_agent)
-        VALUES (?, ?, ?, ?, ?, ?)
-    `;
-    
-    // Fire and forget - don't await
-    db.run(query, [action, adminUsername, targetTypeValue, targetIdValue, ip, userAgent], (err) => {
-        if (err) console.error('Audit log failed:', err);
-    });
-}
 
 // Lost & Found reports for the admin Administration section - changes made by nick
 router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
@@ -640,6 +622,7 @@ router.post('/lost-found-reports/:id/contact', auth.requireAuth, auth.requireAdm
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Report id required' });
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
+        logWrongPassword(loginErr, username, req);
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can see a contact.' });
         lostFoundStore.getLostFoundContact(id, (err, contact) => {
@@ -661,6 +644,7 @@ router.post('/lost-found-reports/export.csv', auth.requireAuth, auth.requireAdmi
     const password = req.body && req.body.password;
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
+        logWrongPassword(loginErr, username, req);
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can export the contacts.' });
         exportLostFoundCsv(req, res, username);
@@ -1040,10 +1024,11 @@ router.post('/login', (req, res, next) => {
     
     // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js). It counts the try before the password is
     // looked at, so it also holds for tries that arrive together, and it settles each try once. The lines of the audit
-    // log are written when the password was looked at, so a try that took too long for the page has its lines too
+    // log are written when the password was looked at, so a try that took too long for the page has its lines too. A try
+    // while the database is down has none: nobody looked at the password, and such tries are not limited
     const look = (answer) => auth.loginUser(username, password, (err, user) => {
         const locked = answer(err, user);
-        if (err) logAudit('LOGIN_FAILED', username, null, null, req);
+        if (err && loginLimit.isWrongPassword(err)) logAudit('LOGIN_FAILED', username, null, null, req);
         if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
     });
     loginLimit.signIn(username, req.ip, look).then(({ blocked, retryAfterMs, byAddress, late, err, user }) => {
@@ -3117,6 +3102,7 @@ router.post('/verify-photo-access', auth.requireAuth, auth.requireAdmin, request
     }
     
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err) {
             return res.status(401).json({ error: 'Invalid password' });
         }
@@ -3150,6 +3136,7 @@ router.post('/decrypt-email', auth.requireAuth, requestLimit.passwordChecks, (re
     
     // Verify the user's password first
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err) {
             console.error('❌ Password verification failed:', err);
             return res.status(401).json({ error: 'Invalid password' });
@@ -3369,8 +3356,6 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, as
     const { username, full_name, role, password } = req.body;
     const currentUsername = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
-    logAudit('ADD_USER', currentUsername, 'user', null, req);
-
     console.debug('➕ Adding new user:', { username, full_name, role, currentUsername });
     
     // First, check if current user is system admin
@@ -3479,8 +3464,6 @@ router.delete('/users/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
-    logAudit('DELETE_USER', username, 'user', id, req);
-    
     console.debug('🗑️ Attempting to SOFT DELETE user ID:', forLog(id), 'by:', username); // <Jun Kai/> no line breaks from the request
     
     // Check if current user is system admin
@@ -3560,8 +3543,6 @@ router.post('/users/:id/restore', auth.requireAuth, auth.requireAdmin, (req, res
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
-    logAudit('RESTORE_USER', username, 'user', id, req);
-    
     console.debug('🔄 Attempting to RESTORE user ID:', forLog(id), 'by:', username); // <Jun Kai/>
     
     // Check if current user is system admin
@@ -3609,8 +3590,6 @@ router.post('/users/:id/restore', auth.requireAuth, auth.requireAdmin, (req, res
 router.delete('/users/:id/permanent', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    
-    logAudit('PERMANENT_DELETE_USER', username, 'user', id, req);
     
     console.debug('🗑️ Attempting to PERMANENTLY DELETE user ID:', forLog(id), 'by:', username); // <Jun Kai/>
     
@@ -3693,8 +3672,6 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
     const passwordBad = password && password.trim() !== '' ? accountEmail.passwordProblem(password, username || '') : null;
     if (passwordBad) return res.status(400).json({ error: passwordBad });
     // <Jun Kai end>
-    logAudit('EDIT_USER', currentUsername, 'user', id, req); // <Jun Kai/> the admin who made the edit, not the account that was edited
-    
     console.debug('✏️ Updating admin user:', { id, username, full_name, role, currentUsername });
     
     // Check if current user is system admin
@@ -3984,7 +3961,6 @@ router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, (
 router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit.passwordChecks, requestLimit.heavyWork, (req, res) => { // <Jun Kai/> system admins only
     const { password } = req.body || {}; // <Jun Kai/> in the body: a password in the address is kept in logs and the browser history
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DOWNLOAD_EXCEL', username, null, null, req);
     
     if (!password) {
         return res.status(400).json({ error: 'Password required' });
@@ -3992,9 +3968,11 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
     
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
+        logAudit('DOWNLOAD_EXCEL', username, null, null, req); // <Jun Kai/> the password was right, so the download starts now
         
         // Get all feedback data for Excel (excluding archived)
         const query = `
@@ -4075,7 +4053,6 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
 router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requestLimit.passwordChecks, requestLimit.heavyWork, (req, res) => { // <Jun Kai/> system admins only
     const { password } = req.body || {}; // <Jun Kai/> in the body: a password in the address is kept in logs and the browser history
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DOWNLOAD_ARCHIVE_EXCEL', username, null, null, req);
     
     if (!password) {
         return res.status(400).json({ error: 'Password required' });
@@ -4083,9 +4060,11 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
     
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
+        logAudit('DOWNLOAD_ARCHIVE_EXCEL', username, null, null, req); // <Jun Kai/> the password was right, so the download starts now
         
         // Get all archived feedback data
         const query = `
@@ -4168,7 +4147,6 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
 router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimit.passwordChecks, requestLimit.heavyWork, async (req, res) => { // <Jun Kai/> system admins only
     const { password } = req.body || {}; // <Jun Kai/> in the body: a password in the address is kept in logs and the browser history
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DOWNLOAD_PHOTOS', username, null, null, req);
     
     if (!password) {
         return res.status(400).json({ error: 'Password required' });
@@ -4181,6 +4159,7 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
                 // <Jun Kai start> a wrong password gets the 401 below, so requestLimit.passwordChecks counts it. It was
                 // answered as a failed ZIP, which is not counted, so only the limit on downloads held for wrong ones. An
                 // error of the database is not a wrong password
+                logWrongPassword(err, username, req);
                 if (err && (err.code || err.fatal)) reject(err);
                 else resolve(user);
                 // <Jun Kai end>
@@ -4190,6 +4169,7 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
         if (!verifyUser || verifyUser.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
+        logAudit('DOWNLOAD_PHOTOS', username, null, null, req); // <Jun Kai/> the password was right, so the download starts now
         
         const uploadsPath = paths.UPLOADS;
         
@@ -4320,8 +4300,6 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
     const { display_name, theme_id } = req.body;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
-    logAudit('ADD_OVERLAY', username, 'overlay', null, req);
-    
     console.debug('🎨 Adding new overlay:', { display_name, theme_id, username });
     
     // First, check if user exists and has system_admin role
@@ -4542,8 +4520,6 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
 router.delete('/overlays/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DELETE_OVERLAY', username, 'overlay', id, req);
-    
     console.debug('🗑️ Attempting to delete overlay ID:', forLog(id)); // <Jun Kai/>
     
     const checkUserQuery = 'SELECT * FROM admin_users WHERE username = ? AND is_active = 1';
@@ -4838,8 +4814,6 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) 
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
-    logAudit('DELETE_QUESTION', username, 'question', id, req);
-    
     console.debug('🗑️ Attempting to delete question ID:', forLog(id)); // <Jun Kai/>
     
     // First, check if user exists and has system_admin role

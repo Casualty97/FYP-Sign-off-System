@@ -1335,7 +1335,7 @@ function miFileSteps(inc, data) {
 }
 
 // what the list of changes never holds. Change this line when one of these gets its own audit row
-const MI_NOT_LISTED = 'This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
+const MI_NOT_LISTED = 'This list does not hold sign ins, views, downloads and exports, starts and stops by the operating hours, or an archive run that has not ended yet.';
 
 // which log lines of those 30 minutes could not be read, '' when all of them were
 function miFileLogsNote(file) {
