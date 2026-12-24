@@ -162,7 +162,8 @@ test('a fix that ran and may run by itself: the incident is still open, and what
     process.env.KIOSK_AUTOMATION = 'on';
     try {
         const again = [AUTO, STARTED, PASSED].map(([minute, ...event]) => [minute + 15, ...event]);
-        const { fix } = await shown([AUTO, STARTED, PASSED, ...again], { now: 40, closed: null, conf: conf('auto') });
+        const { fix, file } = await shown([AUTO, STARTED, PASSED, ...again, [31, 'fix-stopped', { fix: 'start-kiosk', tries: 2 }]], { now: 40, closed: null, conf: conf('auto') });
+        assert.ok(file.includes('9:31 am Stopped trying to start the kiosk server by itself after 2 tries, because the incident was still open. A System Admin has to take over. 4 How it ended'), file);
         assert.match(fix, /^Start the kiosk server is ready\. It ran by itself 2 times and the incident is still open, so it waits for a System Admin now\. Approve and start/);
         assert.match((await shown([JANE, STARTED, FAILED], { now: 20, closed: null, conf: conf('delayed') })).fix, /^Start the kiosk server is ready\. If nobody approves it, it runs by itself not before 9:30 am\. The incident is still open after the run at 9:02 am\. At most 2 runs/);
     } finally {
