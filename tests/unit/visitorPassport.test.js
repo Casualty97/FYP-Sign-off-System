@@ -14,6 +14,7 @@ for (const name of ['log', 'warn', 'error', 'debug']) console[name] = () => {};
 const HERE = '192.168.50.77';
 const ELSEWHERE = '192.168.50.78';
 const EMAIL = 'siti@example.com';
+const OTHER = 'other@example.com';
 const OLD = [
     ['2026-11-02T02:00:00.000Z', 'I will cycle to school', { pledgeTopics: ['climate-change'] }],
     ['2026-12-01T02:00:00.000Z', 'I will bring my own bottle', { pledgeTopics: ['sustainable-living'] }]
@@ -22,11 +23,11 @@ const NOBODY = { success: true, passport: null, message: 'No previous passport r
 
 const kiosks = [];
 test.after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
-// a visitor with this email came twice before
+// the visitors with these two emails came twice before
 function kioskWithHistory() {
     const kiosk = create({
         answer: (sql) => {
-            if (/FROM users/.test(sql) && /email_encrypted IS NOT NULL/.test(sql)) return [{ id: 7, name: 'Siti Nurhaliza', email_encrypted: kiosk.auth.encryptEmail(EMAIL), visit_count: 2, created_at: OLD[0][0], last_visit: OLD[1][0] }];
+            if (/FROM users/.test(sql) && /email_encrypted IS NOT NULL/.test(sql)) return [EMAIL, OTHER].map((email, i) => ({ id: 7 + i, name: 'Siti Nurhaliza', email_encrypted: kiosk.auth.encryptEmail(email), visit_count: 2, created_at: OLD[0][0], last_visit: OLD[1][0] }));
             if (/f\.processed_photo_path,[\s\S]*FROM feedback f/.test(sql)) return OLD.map(([created_at, comment, metadata], i) => ({ id: i + 1, user_id: 7, name: 'Siti Nurhaliza', comment, metadata: JSON.stringify(metadata), photo_path: 'a.png', processed_photo_path: null, email_sent: 1, created_at }));
             return undefined;
         }
@@ -48,9 +49,12 @@ test('the passport of an email is only for the device that just signed off with 
     assert.deepEqual(await ask(kiosk, HERE), NOBODY, 'nobody signed off yet');
     assert.equal(lookups(kiosk), 0, 'and the database is not asked');
     assert.equal(await signOff(kiosk, HERE), 200);
+    const before = lookups(kiosk); // the sign off looks the visitor up too
     assert.deepEqual(await ask(kiosk, ELSEWHERE), NOBODY, 'another device');
-    assert.deepEqual(await ask(kiosk, HERE, 'other@example.com'), NOBODY, 'another email');
+    assert.deepEqual(await ask(kiosk, HERE, OTHER), NOBODY, 'the email of another visitor');
+    assert.equal(lookups(kiosk), before);
     const { passport } = await ask(kiosk, HERE);
+    assert.equal(lookups(kiosk), before + 1);
     assert.deepEqual([passport.visitCount, passport.feedbackCount], [2, 2]);
     assert.ok((await ask(kiosk, `::ffff:${HERE}`, ' Siti@Example.com ')).passport, 'the same device and email, written in another way');
     assert.equal(await signOff(kiosk, ELSEWHERE, { url: '/api/feedback/Submit-Feedback/', email: ' SITI@example.com' }), 200);
