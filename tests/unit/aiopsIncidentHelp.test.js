@@ -440,6 +440,7 @@ test('each rule for the words of a rise has a series that needs it', () => {
         // what counts as a jump, and which ones are told
         [memory, [...flat(10, 73), ...flat(5, 80), ...ramp(4, 80, 99)], /It did not go up evenly/],
         [memory, [...even(10, 68), ...even(15, 71), ...ramp(8, 71, 84), 99], /It did not go up evenly/],
+        [disk, [...even(60, 68), ...even(6, 69), 70, 71, 71, 72, 70, 70, 71, 71, 71, 71, 72, 70, ...even(8, 72)], /It did not go up evenly/],
         [disk, [...even(90, 47), ...ramp(20, 47, 74), ...flat(6, 99), ...even(30, 99)], /Part of it came at once and part of it at other times.*In the 6 hours before/],
         [memory, [...flat(20, 73), ...after(11, 76), 98], /^Memory went up from 76 % to 98 %.*These averages do not show/],
         [memory, [50, 58, 66, 74, 82, 90].flatMap((level) => flat(20, level)), /Part of it came at once and part of it at other times/],

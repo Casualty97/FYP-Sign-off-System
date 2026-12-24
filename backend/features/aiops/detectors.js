@@ -329,7 +329,7 @@ function riseOf(points, start) {
     const [begun, done] = ends(0.1), [first, last] = ends(0.03);
     if (end - begun < SHAPE_GAPS) return { shape: 'unsure', why: 'short', ...stretch(begun, end) };
     // a jump stands out from the usual change between two averages, and from readings in whole percent. One in the middle
-    // of an average shows in two gaps. alone: the averages around it hardly rose
+    // of an average shows in two gaps. alone: the averages around it hardly rose, and it goes clearly over the ones before
     const biggest = (list) => list.reduce((best, one) => (one.part > best.part ? one : best), { part: 0 });
     const gaps = seg.slice(1).map((p, i) => stretch(i, i + 1));
     const least = Math.max(1, JUMP_TIMES * changes(seg));
@@ -341,7 +341,8 @@ function riseOf(points, start) {
         while (isJump(to)) to++;
         const one = biggest(gaps.slice(i, to)), two = biggest(gaps.slice(i, to - 1).map((gap) => stretch(gap.i, gap.i + 2)));
         const jump = one.part >= 0.9 * two.part ? one : two;
-        jumps.push({ ...jump, alone: jump.part > MOST * (low[Math.min(end, jump.j + 3)] - low[Math.max(0, jump.i - 3)]) });
+        const topBefore = Math.max(...seg.slice(Math.max(0, jump.i - 3), jump.i + 1).map((p) => p.v));
+        jumps.push({ ...jump, alone: jump.part > MOST * (low[Math.min(end, jump.j + 3)] - low[Math.max(0, jump.i - 3)]) && low[jump.j] - topBefore > 0.7 * jump.part });
         i = to - 1;
     }
     jumps.sort((a, b) => b.part - a.part);
