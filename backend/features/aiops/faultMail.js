@@ -21,7 +21,7 @@ const fs = require('fs');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const fixes = require('./fixes');
-const { fixRuns, inOrder, detailOf } = require('./fixRuns');
+const { fixRuns, quietEnd, closedAsFalseAlarm, inOrder, detailOf } = require('./fixRuns');
 const { latestStart } = require('./episodes');
 const { unreachable } = require('./outage');
 
@@ -85,8 +85,6 @@ function episodeStart(row, events) {
     return latestStart(events) || row.opened_at;
 }
 
-const secondsOr = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback) * 1000;
-
 // the events of one episode, from the one that opened it, in the order they were written. The event ids give the order,
 // so a changed PC clock cannot move a fix out of its episode; when the opening is missing, the time decides
 function episodeEvents(events, episodeAt) {
@@ -116,30 +114,21 @@ function runLine(run, at) {
 // the checks after this run found the kiosk server answering, but not its wall page
 const wallFailed = (run) => !!run && run.answered === true;
 
-// The incident closed because its alarm stayed quiet. The app sees that the alarm stopped, but never why it stopped: a
-// start from Operating Hours or by hand on the PC is not on the incident. "The app cannot say that the fix ended the
-// fault" is left out only when the check after the last run passed, the alarm stopped within one health check of it, and
-// the incident closed as soon as it could: quietMs after the alarm was last on (clearAfterMinutes, two checks and a
-// minute). When it closed later than that, nothing looked at the alarm in between, for example in closed hours.
+// The incident closed because its alarm stayed quiet. "The app cannot say that the fix ended the fault" is left out only
+// when quietEnd (fixRuns.js) tells the last run as what ended the fault. That rule is shared with the Maintenance page.
 function quietLines(row, closedAt, run, mine, clock, conf) {
-    const everyMs = secondsOr(conf.intervalSeconds, 60);
-    const healthMs = secondsOr(conf.healthEverySeconds, 300);
-    const quietMs = secondsOr(conf.clearAfterMinutes * 60, 600) + 2 * everyMs + MINUTE;
-    const seenAt = ms(row.last_seen_at);
-    const gone = ms(closedAt) - seenAt;
-    const looked = gone > quietMs ? 'After that the app did not look at this alarm for a while (for example closed hours, or the PC was off). When it looked again the alarm was off' : 'It stayed quiet after that';
+    const { gone, late, byFix } = quietEnd(row, closedAt, run, conf);
+    const looked = late ? 'After that the app did not look at this alarm for a while (for example closed hours, or the PC was off). When it looked again the alarm was off' : 'It stayed quiet after that';
     const quiet = gone >= 0
         ? `The alarm was last on at ${clock(row.last_seen_at)}. ${looked}, so the incident closed by itself`
         : 'The alarm stayed quiet, so the incident closed by itself';
     const unknown = `The app does not know whether somebody did something on the PC. ${wallFailed(run) ? 'The alarm only asks whether the kiosk server answers, so please look at the wall screen.' : 'Please check that the kiosk works.'}`;
     if (!mine.length) return `${quiet}. Its timeline is empty, so the app cannot say what was done about it.`;
     if (!run) return `${quiet}. No fix was run from this incident${mine[0].type === 'reopened' ? ' since it came back' : ''}. ${unknown}`;
-    const after = ms(closedAt) - ms(run.at);
     const span = spanText(run.at, closedAt);
-    const story = `${quiet}${span ? `, ${span} after the fix ran` : ''}.`;
-    const seenAfter = seenAt - ms(run.at);
-    const worked = run.check === 'passed' && !run.nothing && gone >= 0 && after <= healthMs + quietMs && seenAfter >= -2 * everyMs && seenAfter < healthMs;
-    return worked ? story : `${story} The app cannot say that the fix ended the fault. ${unknown}`;
+    // a run that found the kiosk server running started nothing, so there is no fix to name
+    const story = `${quiet}${span ? `, ${span} after ${run.nothing ? 'it was found running' : 'the fix ran'}` : ''}.`;
+    return byFix ? story : `${story}${run.nothing ? '' : ' The app cannot say that the fix ended the fault.'} ${unknown}`;
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
@@ -160,8 +149,7 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const detail = detailOf(closing);
     const by = row.resolved_by === 'auto' ? null : row.resolved_by;
     const falseAlarm = row.verdict === 'false-alarm';
-    // the mark that closes an incident is saved with the same time as the closing (incidents.js)
-    const closedAsFalse = detail.reason === 'false-alarm' || (!closing && falseAlarm && ms(row.verdict_at) === ms(row.resolved_at));
+    const closedAsFalse = closedAsFalseAlarm(row, closing);
     let fixed = !falseAlarm;
     if (closedAsFalse) {
         fixed = false;

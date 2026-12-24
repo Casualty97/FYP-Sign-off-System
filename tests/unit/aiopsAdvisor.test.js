@@ -37,14 +37,14 @@ test('the prompt holds only the incident: its numbers, the last values, its time
         opened_at: iso(NOW), last_seen_at: iso(NOW), occurrences: 3,
         evidence: { metric: 'disk', value: 91, unit: '%', names: ['a', 'b'], points: Array.from({ length: 30 }, (_, i) => ({ t: i, v: i })) } };
     const events = [{ at: iso(NOW), type: 'opened' }, { at: iso(NOW), type: 'advice', detail: { summary: 'old' } }];
-    const examples = [1, 2, 3, 4].map((n) => ({ title: `Earlier ${n}`, resolved_at: iso(NOW), resolved_by: 'auto', resolve_note: null }));
+    const examples = [1, 2, 3, 4].map((n) => ({ title: `Earlier ${n}`, resolved_at: iso(NOW), resolved_by: n === 2 ? 'jane' : 'auto', resolve_note: null }));
     const prompt = advisor.buildPrompt(incident, events, examples);
     const facts = JSON.parse(prompt.user);
     assert.equal(facts.incident.evidence.value, 91);
     assert.equal(facts.incident.evidence.points, undefined, 'the long point list stays out');
     assert.deepEqual(facts.incident.evidence.lastValues, [18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
     assert.deepEqual(facts.timeline.map((e) => e.type), ['opened'], 'earlier advice is not fed back');
-    assert.equal(facts.earlierIncidents.length, 3);
+    assert.deepEqual(facts.earlierIncidents.map((e) => e.resolvedBy), ['closed automatically, cause not recorded', 'by an admin', 'closed automatically, cause not recorded'], 'not that the fault went away by itself');
     for (const key of Object.keys(advisor.ACTIONS)) assert.ok(prompt.system.includes(`- ${key}:`), `the step list names ${key}`);
 });
 
