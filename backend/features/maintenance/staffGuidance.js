@@ -21,8 +21,8 @@ const TITLES = {
     blocked: 'A server was blocked and could not answer',
     busy: "A server used a full core's worth of CPU over a reading",
     restart: 'A server started or restarted',
-    memoryShare: 'The kiosk servers used the memory',
-    cpuShare: 'The kiosk servers used the CPU',
+    memoryShare: "The kiosk servers held a quarter or more of the PC's memory",
+    cpuShare: "The kiosk servers used a quarter or more of the PC's CPU in a reading",
     heap: 'A server was close to its own memory limit'
 };
 
@@ -90,6 +90,7 @@ const POSSIBLE = {
 // Where to look for it (the server log, the list of changes) is a step of its own, given once after these.
 const STEPS = {
     restart: 'A server started again at the time that finding gives. Find out why: a crash, an update, or a person restarting it.',
+    byFix: 'The kiosk server started again because the fix of this incident started it. Find out why it had stopped before that: a crash, an update, or a person stopping it.',
     blocked: 'A server stopped answering for a moment. Find out what the server named in that finding was doing at the time it gives, ' +
         'for example an archive run, a data export or a large upload.',
     pool: 'Requests had to queue for the database. Find out what used the database at that time: an archive run, a large data export, or many visitors saving at once. ' +
@@ -102,7 +103,8 @@ const STEPS = {
     cpuShare: "The two kiosk servers used a large part of the PC's CPU, so the kiosk's own work added to the load. " +
         'Find out what the kiosk was doing at that time: many sign offs at once, a data export or an archive run.',
     memoryShare: "The two kiosk servers held a large part of the PC's memory, so the kiosk's own work added to the load. " +
-        'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once.',
+        'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once. ' +
+        'When that finding says its readings do not show it rising, look for another program that took more memory at that time too.',
     // the finding is CPU time of one server process over one reading, so the step says no more than that
     busy: "A server named in that finding used about a full core's worth of CPU over a reading, all its threads together. " +
         "Node.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores. " +
@@ -242,7 +244,7 @@ function read(diagnosis) {
         if (!is(key, 'seen')) continue;
         // a full core and a large share of the CPU lead to the same step, so it is given once
         if (key === 'busy' && is('cpuShare', 'seen')) continue;
-        out.steps.push({ key, text: STEPS[key] });
+        out.steps.push({ key, text: key === 'restart' && causes.some((c) => c.key === key && c.byFix === true) ? STEPS.byFix : STEPS[key] });
     }
     // where to look for what those steps ask is given once, however many causes share it
     if (is('restart', 'seen')) out.steps.push({ key: 'log', text: LOG });

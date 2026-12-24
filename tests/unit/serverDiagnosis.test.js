@@ -103,6 +103,50 @@ test('a block of the admin server explains a database incident only when a slow 
     assert.equal(words(slow(), 999, { kiosk: series({ pid: 20, change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) }) }), '');
 });
 
+test('a server that holds a large part of the memory all the time is said to be steady, one that rose is not', () => {
+    const share = (change) => causeOf(diagnose(memorySpike, { admin: series({ change }), kiosk: series({ pid: 20 }) }, NOW), 'memoryShare');
+    const steady = share(() => ({ rssMb: 4300 }));
+    assert.equal(steady.verdict, 'seen');
+    assert.equal(steady.title, "The kiosk servers held a quarter or more of the PC's memory");
+    assert.equal(steady.for[1], 'Its 25 readings in these minutes were all 4300 MB, so they do not show it rising.');
+    assert.equal(share((s) => ({ rssMb: s % 60 ? 4300 : 4400 })).for[1], 'Its 25 readings in these minutes were 4300 to 4400 MB, so they do not show it rising.');
+    // one whole percent of the PC's 16 GB is 164 MB
+    assert.equal(share((s) => ({ rssMb: s < 0 ? 4300 : 4464 })).for.length, 1);
+    assert.equal(share((s) => ({ rssMb: s < 0 ? 600 : 4300 })).for.length, 1);
+    const cpu = causeOf(diagnose(cpuSpike, { admin: series({ change: (s) => ({ cores: 4, cpu: s === -90 ? 104 : 5 }) }), kiosk: series({ pid: 20, change: () => ({ cores: 4 }) }) }, NOW), 'cpuShare');
+    assert.deepEqual([cpu.verdict, cpu.title], ['seen', "The kiosk servers used a quarter or more of the PC's CPU in a reading"]);
+});
+
+test('a start of the kiosk server that this incident\'s own fix made is said as that, and is nothing to find out', () => {
+    const down = { detector: 'services', kind: 'down', subject: 'kiosk', opened_at: OPENED };
+    const at = (s) => new Date(O + s * 1000).toISOString();
+    const fix = (from, to, more = {}, done = {}) => [
+        { id: 2, type: 'fix', at: at(from), detail: { fix: 'start-kiosk', by: 'automatic', automatic: true, attempt: `a${from}`, ...more } },
+        ...(to === null ? [] : [{ id: 3, type: 'fix-done', at: at(to), detail: { fix: 'start-kiosk', ok: true, message: 'Server started successfully', attempt: `a${from}`, ...done } }])
+    ];
+    const restart = (events, starts = [45], server = 'kiosk') => {
+        const readings = { admin: series(), kiosk: series({ pid: 20 }) };
+        let lines = series({ pid: 20, to: starts[0] - 45 });
+        starts.forEach((s, i) => { lines = lines.concat(series({ pid: 21 + i, started: at(s), from: s + 30 - (s % 30), to: (starts[i + 1] || 200) - 45 })); });
+        readings[server] = lines;
+        return causeOf(diagnose(down, readings, NOW, null, null, events), 'restart');
+    };
+    const OWN = 'The kiosk server started again at 12:00 pm. That was the fix of this incident starting it.';
+    const own = restart(fix(40, 52));
+    assert.deepEqual([own.verdict, own.for, own.byFix], ['seen', [OWN], true]);
+    // a run that is not the one, started nothing or has no answer never stands for a start
+    for (const [name, events] of [['none', []], ['before', fix(10, 20)], ['after', fix(60, 70)], ['a dry run', fix(40, 52, { dryRun: true })], ['a test', fix(40, 52, { test: true })],
+        ['another fix', fix(40, 52, { fix: 'other' }, { fix: 'other' })], ['no answer', fix(40, null)], ['failed', fix(40, 52, {}, { ok: false })], ['it ran already', fix(40, 52, {}, { message: 'Server is already running' })]]) {
+        const r = restart(events);
+        assert.deepEqual([r.for, r.byFix], [['The kiosk server started again at 12:00 pm.'], undefined], name);
+    }
+    const admin = restart(fix(40, 52), [45], 'admin');
+    assert.deepEqual([admin.for, admin.byFix], [['The admin server started again at 12:00 pm.'], undefined]);
+    // one start by the fix and one that was not: there is still something to find out
+    const two = restart(fix(40, 52), [-315, 45]);
+    assert.deepEqual([two.for, two.byFix], [['The kiosk server started again at 11:54 am.', OWN], undefined]);
+});
+
 test('a slow database with the admin server blocked for 1.8 s: blocked is seen, the rest is not seen', () => {
     const readings = quiet();
     readings.admin = series({ change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) });

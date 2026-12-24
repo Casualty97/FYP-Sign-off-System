@@ -7,13 +7,15 @@
 // <Jun Kai start>
 const { isTest } = require('../aiops/fixes');
 const { latestStart } = require('../aiops/episodes');
+const runs = require('../aiops/fixRuns');
 
 // goes up by one whenever a rule or a limit below changes what a verdict means, so a diagnosis saved on disk
 // (incidentEvidence.js) says which rules made it. Version 1 is the rules of this file as they are now, with these
 // three among them: a reading saved twice with different figures is used by neither copy, a clock change that reaches
 // past the range the readings were read over (readRangeOf()) leaves an "unread" hole, and pastEdges() looks again at
 // both ends of the window. No diagnosis was saved under the rules before those three.
-// Version 2: a block explains a slow database only when it fits the time of a slow check of this incident
+// Version 2: a block explains a slow database only when it fits the time of a slow check of this incident, and a start
+// that the incident's own fix made is told as that
 const RULES_VERSION = 2;
 
 const BEFORE_MS = 10 * 60 * 1000;
@@ -481,15 +483,25 @@ function busyCause(readings, win) {
     return cause;
 }
 
-function restartCause(covers, readings, win) {
+// When the fixes of this incident started the kiosk server: [from, to] in ms, from the fix's start to its good answer. A
+// fix that has no answer, failed or found the server running is not told as a start
+const fixStartsOf = (events) => runs.fixRuns(runs.inOrder((Array.isArray(events) ? events : []).filter((e) => runs.detailOf(e).fix === 'start-kiosk')))
+    .filter((run) => run.started === true && !run.nothing).map((run) => [timeOf(run.at), timeOf(run.done.at)]);
+
+// byFix: every start seen was made by this incident's own fix, so nobody has to find out why the server started
+function restartCause(covers, readings, win, fixStarts) {
     const cause = { key: 'restart', title: 'A server started or restarted', for: [], against: [], unknown: [] };
     const shift = win.shift || 0;
+    let others = 0;
     for (const server of SERVERS) {
         for (const r of (covers[server] && covers[server].restarts) || []) {
             // a start time is saved to the nearest second, and read from the PC's clock, which may have been changed
             const room = 500 + shift;
-            if (!r.edge && r.at - room >= win.fromMs && r.at + room <= win.toMs) cause.for.push(`The ${NAMES[server]} started again at ${clock(r.at)}.`);
-            else if (r.bad) {
+            if (!r.edge && r.at - room >= win.fromMs && r.at + room <= win.toMs) {
+                const own = server === 'kiosk' && fixStarts.some(([from, to]) => r.at >= from - room && r.at <= to + room);
+                if (!own) others += 1;
+                cause.for.push(`The ${NAMES[server]} started again at ${clock(r.at)}.${own ? ' That was the fix of this incident starting it.' : ''}`);
+            } else if (r.bad) {
                 cause.unknown.push(`Every reading of the ${NAMES[server]}'s first process holds figures that cannot be true, so whether it started inside this window is not known.`);
             } else if (r.moved) {
                 cause.unknown.push(Number.isFinite(r.at)
@@ -513,6 +525,7 @@ function restartCause(covers, readings, win) {
         }
     }
     if (!cause.for.length && !cause.unknown.length && SERVERS.some((s) => (readings[s] || []).length)) cause.against.push('The same server processes ran through all the readings kept.');
+    if (cause.for.length && !others) cause.byFix = true;
     return cause;
 }
 
@@ -532,7 +545,7 @@ function seenShare(readings, memory, win, drift = null) {
     const field = memory ? 'rssMb' : 'cpu';
     let seen = null;
     let near = null;
-    const keep = (share, line) => { if (!seen || share > seen.share) seen = { share, line }; };
+    const keep = (share, line, server) => { if (!seen || share > seen.share) seen = { share, line, server }; };
     // each reading against the PC size it read itself; a reading whose time may lie outside the window shows nothing
     for (const [server, l, v] of valuesOf(readings, field)) {
         const size = sizeOf(l, memory);
@@ -540,7 +553,7 @@ function seenShare(readings, memory, win, drift = null) {
         const share = (memory ? v : Math.max(0, v - 0.5)) / size;
         keep(share, memory
             ? `The ${NAMES[server]} alone used ${v} MB at ${clock(Date.parse(l.at))}: ${pctDown(share)} ${ofSize(size, memory)}.`
-            : `The ${NAMES[server]} alone used ${v}% of one core's worth of CPU time ${upTo(l)}: ${pctDown(share)} ${ofSize(size, memory)}.`);
+            : `The ${NAMES[server]} alone used ${v}% of one core's worth of CPU time ${upTo(l)}: ${pctDown(share)} ${ofSize(size, memory)}.`, server);
     }
     for (const a of drift === null ? [] : readings.admin || []) for (const k of readings.kiosk || []) {
         const va = num(a[field]);
@@ -577,8 +590,8 @@ function seenShare(readings, memory, win, drift = null) {
 function shareCause(readings, kind, covers, win) {
     const memory = kind === 'memory';
     const cause = memory
-        ? { key: 'memoryShare', title: 'The kiosk servers used the memory', for: [], against: [], unknown: [] }
-        : { key: 'cpuShare', title: 'The kiosk servers used the CPU', for: [], against: [], unknown: [] };
+        ? { key: 'memoryShare', title: "The kiosk servers held a quarter or more of the PC's memory", for: [], against: [], unknown: [] }
+        : { key: 'cpuShare', title: "The kiosk servers used a quarter or more of the PC's CPU in a reading", for: [], against: [], unknown: [] };
     if (!memory) longSpans(readings, cause);
     const sizes = SERVERS.flatMap((s) => (readings[s] || []).map((l) => sizeOf(l, memory))).filter(Boolean);
     const tops = SERVERS.map((s) => highest(valuesOf({ [s]: readings[s] }, memory ? 'rssMb' : 'cpu'))).filter(Boolean);
@@ -593,6 +606,12 @@ function shareCause(readings, kind, covers, win) {
     const { seen, near } = seenShare(readings, memory, win, drift);
     if (seen && seen.share >= SHARE_FOR) {
         cause.for.push(seen.line);
+        // a large share that was there all the time is not what changed. Under one whole % of the PC no alarm would see it
+        const own = memory ? valuesOf({ [seen.server]: readings[seen.server] }, 'rssMb').filter(([, l]) => inside(l, win, true)).map(([, , v]) => v) : [];
+        const [low, high] = [Math.min(...own), Math.max(...own)];
+        if (own.length > 1 && (high - low) / least < 0.01) {
+            cause.for.push(`Its ${own.length} readings in these minutes were ${low === high ? 'all ' : `${low} to `}${high} MB, so they do not show it rising.`);
+        }
         return cause;
     }
     // a pair that would have been called seen if its two readings had been of one moment
@@ -660,7 +679,8 @@ const startedAt = (incident, events, now = Date.now()) => new Date(startOf(incid
 // readRangeOf(windowOf(incident, now, episodeAt)); now caps the window's end for an incident that started less than 2 minutes ago
 // read: the [from, to] times the readings were read over. A caller that read them from the files must pass it, so that
 // a clock change reaching past it is said; null means the readings given are all there are
-function diagnose(incident, readings, now = Date.now(), episodeAt = null, read = null) {
+// events: the incident's history, for the starts its own fix made
+function diagnose(incident, readings, now = Date.now(), episodeAt = null, read = null, events = []) {
     // a test incident is made up, so the real readings of that moment would make it look like a real one
     if (isTest(incident)) return { used: false, test: true };
     const group = groupOf(incident);
@@ -737,7 +757,7 @@ function diagnose(incident, readings, now = Date.now(), episodeAt = null, read =
     if (group === 'memory') causes = [shareCause(points, 'memory', covers, win), heapCause(points, win)];
     else if (group === 'cpu') causes = [shareCause(kept, 'cpu', covers, win), busyCause(kept, win)];
     else {
-        causes = [poolCause(kept, win), blockedCause(kept, dbChecksOf(incident, start.at), win), busyCause(kept, win), restartCause(covers, kept, win)];
+        causes = [poolCause(kept, win), blockedCause(kept, dbChecksOf(incident, start.at), win), busyCause(kept, win), restartCause(covers, kept, win, fixStartsOf(events))];
     }
     // readings on time can still lack the numbers a cause reads: that cause cannot be "not seen", and nothing is complete
     const whole = complete(covers);
@@ -779,9 +799,10 @@ async function forIncident(incident, now = Date.now(), dir, events = eventsOf) {
     if (isTest(incident)) return { used: false, test: true };
     if (!groupOf(incident) || !startOf(incident, now, null)) return { used: false };
     try {
-        const episodeAt = incident.id ? latestStart(await events(incident.id)) : null;
+        const history = incident.id ? await events(incident.id) : [];
+        const episodeAt = latestStart(history);
         const read = readRangeOf(windowOf(incident, now, episodeAt));
-        return diagnose(incident, await require('../aiops/serverReadings').readWindow(read[0], read[1], dir), now, episodeAt, read);
+        return diagnose(incident, await require('../aiops/serverReadings').readWindow(read[0], read[1], dir), now, episodeAt, read, history);
     } catch {
         return null;
     }
