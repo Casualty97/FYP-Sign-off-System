@@ -434,6 +434,40 @@ test('"Fixed" goes out only when the newest check finds the fault gone; without 
     assert.equal(s.last().subject, 'Fixed: Kiosk server down (2 checks in a row) (sent late)');
 });
 
+test('the PC slept or the server was off while the last email waited: the next check still gets its hour', async () => {
+    for (const [name, minutes, restart] of [['sleep', 180, false], ['off', 180, true], ['off for a short time', 65, true]]) {
+        const s = await playing();
+        const id = await s.open();
+        await s.run(1);
+        await s.resolve(id);
+        await s.run(5);
+        s.world.checkedAt = s.world.t;
+        s.later(minutes);
+        if (restart) { s.mail.sweep = s.make().sweep; s.world.check = null; } // the health rounds of the new process start empty
+        await s.run(4);
+        assert.deepEqual(s.words(), ['Fault'], `${name}: nothing before a check of now`);
+        s.world.check = 'ok';
+        s.world.checkedAt = null;
+        await s.run(1);
+        assert.deepEqual(s.words(), ['Fault', 'Fixed'], name);
+    }
+    // no check comes: an hour after the wake, also when the clock is set back after it. Checks every 10 minutes are not a sleep
+    for (const [every, clock] of [[1, 0], [10, 0], [1, -100]]) {
+        const s = await playing();
+        const id = await s.open();
+        await s.run(1);
+        await s.resolve(id);
+        s.world.check = null;
+        s.later(180);
+        await s.mail.sweep();
+        s.later(clock);
+        for (let i = 0; i <= 50 / every; i++) { await s.mail.sweep(); s.later(every); }
+        assert.deepEqual(s.words(), ['Fault']);
+        for (let i = 0; i <= 10 / every; i++) { await s.mail.sweep(); s.later(every); }
+        assert.deepEqual(s.words(), ['Fault', 'Closed'], `a check every ${every} minutes, clock ${clock}`);
+    }
+});
+
 test('a closing that is not told as fixed does not wait for a check: a false alarm, and a check that was switched off', async () => {
     for (const [detail, fields] of [[{ by: 'jane', reason: 'false-alarm' }, { verdict: 'false-alarm', verdict_by: 'jane' }], [{ auto: true, reason: 'detector-off' }, {}]]) {
         const s = await playing();

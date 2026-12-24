@@ -40,6 +40,7 @@ const FOUND_GAP_MS = HOUR; // one "found" email per fault per hour, but at once 
 const EMAILS_AN_HOUR = 3; // the most about one fault
 const CAME_BACK_QUIET_MS = HOUR; // the quiet time before the last email of a fault that came back soon after one
 const CHECK_WAIT_MS = HOUR; // a last email waits this long for a check that finds the fault gone, then it says "Closed"
+const AWAY_MS = 15 * MINUTE; // no sweep for this long: the PC slept, or the database did not answer (checks run at least every 10 minutes)
 const LATE_MS = 5 * MINUTE; // an email sent this long after it was due says "sent late"
 const DROP_AFTER_MS = 24 * 60 * MINUTE; // a held email older than a day is dropped instead of sent
 const MAX_EPISODES = 200;
@@ -218,6 +219,8 @@ function createFaultMail(overrides = {}) {
     };
     let state = null;
     let running = null;
+    let sweptAt = null;
+    let awakeSince = null;
     const on = () => (d.settings() || {}).faultEmails === true;
     // an email from "later" than now is from before the PC clock was set back, so it holds nothing
     const inTheHour = (sentMs, atMs) => atMs >= sentMs && atMs - sentMs < HOUR;
@@ -364,6 +367,9 @@ function createFaultMail(overrides = {}) {
     async function sweepOnce() {
         load();
         const nowMs = d.now().getTime();
+        // after a start, a sleep or a changed clock the newest check can be from before it, and the next one is minutes away
+        if (sweptAt === null || nowMs < sweptAt || nowMs - sweptAt > AWAY_MS) awakeSince = nowMs;
+        sweptAt = nowMs;
         if (!on()) {
             // Switched off: nothing goes out, and switching on again starts by recording what is open. What staff were told
             // is kept, so a fault whose "Fault" email went out still gets its last email when the emails are on again
@@ -492,8 +498,8 @@ function createFaultMail(overrides = {}) {
             const again = openRows.find((other) => other.fingerprint === fault);
             const check = newestCheck(row);
             const gone = !!check && check.ok;
-            // the newest check still finds the fault, or there is none: it waits, and after an hour it goes out as "Closed"
-            if (ending.fixed && !again && !gone && nowMs - due < CHECK_WAIT_MS) continue;
+            // the newest check still finds the fault, or there is none: it waits, and after an hour of checks it goes out as "Closed"
+            if (ending.fixed && !again && !gone && nowMs - Math.max(due, awakeSince) < CHECK_WAIT_MS) continue;
             const lines = [
                 `${row.title}: the incident is closed.`,
                 back ? `It closed and came back ${back === 1 ? 'once' : `${back} times`} after the first email. This email is about the last time.` : '',
