@@ -70,7 +70,11 @@ test('every visitor path fault gets steps of its own: what is broken, what to lo
 
 test('only the answer of an empty list is told as a form without questions, any other warning gets the words of the step', () => {
     const down = PATH_CASES['questions down'];
-    const certificate = pathIncident('questions', 'warn', "The server's own certificate failed the check (CERT_HAS_EXPIRED)");
+    // a certificate warning opens no incident any more, but one from an earlier version can still be saved
+    const CERT = "The server's own certificate failed the check (CERT_HAS_EXPIRED)";
+    const empty = PATH_CASES['questions warn'];
+    const certificate = { ...empty, explanation: empty.explanation.replace(NO_QUESTIONS, () => CERT), evidence: { ...empty.evidence, summary: CERT } };
+    assert.ok(certificate.explanation.includes(CERT));
     const cut = { ...PATH_CASES['questions warn'], evidence: { state: 'warn' } };
     for (const incident of [certificate, cut, { ...certificate, evidence: JSON.stringify(certificate.evidence) }]) {
         assert.deepEqual(playbooks.helpFor(incident, null), playbooks.helpFor(down, null));
