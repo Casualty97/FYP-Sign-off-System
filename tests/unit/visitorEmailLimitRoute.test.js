@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const path = require('path');
 const { detectLogs } = require('../../backend/features/aiops/detectors');
 const { create, request, settle, savedFeedback } = require('./helpers/kioskRoutes');
 
@@ -24,7 +25,8 @@ async function signOff(alreadySent, mailServerFails) {
     await settle();
     capture.stop();
     return {
-        events: fs.existsSync(capture.file) ? fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [],
+        events: fs.readFileSync(capture.file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+        heldBack: require('../../backend/features/email/heldBack').lastDay({ files: [capture.file] }),
         answer, saved: savedFeedback(kiosk).length, mails: kiosk.mails.length,
         counts: kiosk.queries.filter((query) => COUNT.test(query.sql)).length,
         marked: kiosk.queries.filter((query) => /^UPDATE feedback SET email_sent = 1/.test(query.sql)).length
@@ -41,7 +43,9 @@ test('the 450th visitor gets the email, and after that a sign off is saved as al
 });
 
 test('an email that the limit stopped is kept as a warning, so a busy day opens no incident about server errors', async () => {
-    const [stopped, ...more] = (await signOff(450)).events;
+    const { events: [held, stopped, ...more], heldBack } = await signOff(450);
+    assert.deepEqual([held.level, held.message], ['info', '[visitor email held back] the daily limit of the kiosk'], 'the line the Email page counts');
+    assert.deepEqual([heldBack.known, heldBack.n, heldBack.lastAt, heldBack.reasons], [true, 1, held.at, { limit: 1, share: 0, reserve: 0 }]);
     assert.match(stopped.message, /^❌ Thank-you email failed: The kiosk reached its own limit for visitor emails/, 'the line of the sign off route');
     assert.equal(stopped.level, 'warn');
     assert.deepEqual(more, []);
@@ -54,7 +58,30 @@ test('an email that the limit stopped is kept as a warning, so a busy day opens 
         events: Array.from({ length: 100 }, (_, i) => ({ ...event, at: new Date(now - i * 2000).toISOString() })), now, sensitivity: 3, known: [], historyHours: 100
     }).anomalies.map(({ kind, severity }) => [kind, severity]);
     assert.deepEqual(found(stopped), [['new', 'info']], '100 stopped emails in 5 minutes: one low note about a new warning');
+    assert.deepEqual(found(held), [], 'and none about the lines for the Email page');
     assert.deepEqual(found(failed.at(-1))[0], ['burst', 'critical'], '100 failed emails in 5 minutes');
+});
+
+test('one phone gets 50 emails through the sign off route, and every sign off is saved', async () => {
+    const kiosk = create({ answer: (sql) => (COUNT.test(sql) ? [{ n: 0 }] : /FROM device_heartbeats/.test(sql) ? [{ device_id: 'dev-tablet-1', ip: '192.168.50.20', seconds_ago: 30 }] : undefined) });
+    test.after(() => kiosk.remove());
+    fs.writeFileSync(path.join(kiosk.folder, 'data', 'tablet-names.json'), JSON.stringify({ names: { 'dev-tablet-1': 'Tablet 1' } }));
+    const [preset] = kiosk.config.contentSettings.pledgePresets;
+    const from = async (ip, count, url = '/api/feedback/submit-feedback') => {
+        const before = kiosk.mails.length;
+        const answers = [];
+        for (let n = 0; n < count; n++) {
+            const userData = { name: 'Ann', email: `ann${n}@example.com`, pledge: preset.text, pledgeTopic: preset.topic, photoSkipped: true };
+            answers.push((await request(kiosk, 'POST', url, { ip, body: { userData } })).status);
+            await settle();
+        }
+        return [answers.filter((status) => status === 200).length, kiosk.mails.length - before];
+    };
+    assert.deepEqual(await from('192.168.50.77', 30), [30, 30]);
+    assert.deepEqual(await from('192.168.50.77', 15, '/api/feedback/Submit-Feedback/'), [15, 15], 'another way to write the address of the form');
+    assert.deepEqual(await from('192.168.50.77', 15), [15, 5]);
+    assert.equal(savedFeedback(kiosk).length, 60);
+    assert.deepEqual(await from('192.168.50.20', 60), [60, 60], 'the named tablet');
 });
 
 test('a real error is never kept as a warning because it holds the text of the limit', () => {

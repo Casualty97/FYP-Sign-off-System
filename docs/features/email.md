@@ -15,8 +15,8 @@ Look (12 Nov 2026, picked from mockups): a status line on top says whether the k
 The email account set up on this page also sends the emails of a forgotten admin password (the code and link, "your
 password was changed", and "your email was changed" to the old address): see docs/features/users.md.
 
-The emails to visitors have one limit (backend/features/email/visitorLimit.js): at most 450 in any 24 hours, all devices
-together. The sign off form is open to everyone on the network and writes to the address that was typed in, so without a
+The emails to visitors have a limit (backend/features/email/visitorLimit.js): at most 450 in any 24 hours, all devices
+together. One device gets only a share of them, see "The share of one device" below. The sign off form is open to everyone on the network and writes to the address that was typed in, so without a
 limit one device could make the mail account send to strangers all day. Gmail stops an account for up to 24 hours after
 500 emails in a day (Google's help pages, December 2026). The Lost & Found form is open to everyone too, and each report
 sends one email to the centre's own address: at most 10 in 24 hours for each of the two servers. The other 30 are left for
@@ -28,6 +28,32 @@ the fault emails and password resets of the admins, which use the same account a
 - The emails are counted from the sign offs (feedback.email_sent_at), so both servers count the same and a restart does not start at zero. When the clock of the PC was a day or more ahead and is put right, emails from that time count again once the clock reaches them. An email that failed does not count. An email that the other server is sending in the same moment is not seen yet, so the two servers together can go a little over 450. Near the limit an email of the last 2 seconds can count twice, so the last place can stay empty for a moment. When the database does not answer the count within 2 seconds, its last answer of the past hour counts, plus the emails this server sent since then. Without such an answer the email goes out, unless this server already sent 450 in the last 24 hours by its own list, which is empty after a restart.
 - A Workspace account may send 2,000 emails a day. The limit is one number in the code, MAX_EMAILS in visitorLimit.js, so it can be raised when the centre uses such an account.
 - The preview of the Email page sends nothing and does not count. POST /api/feedback/send-email (admins only, no page calls it) does not go through the limit. An email sent again with POST /api/feedback/feedback/:id/retry-email (admins only, no page calls it) goes through it, but the other server does not count it when the sign off is older than 25 hours.
+
+**The share of one device**
+
+Without shares one phone with a small script used up a quarter of the 450 emails in ten minutes, and four of them all. The
+numbers are constants at the top of visitorLimit.js. Each counts the emails of the last 24 hours that went out or are on
+their way, by the address of the connection the sign off came from (backend/core/requestAddress.js).
+
+| Device | Emails in 24 hours |
+|---|---|
+| The kiosk PC itself, a tablet with a name on the System Health page that reported in the last 10 minutes, and the VIP tablet | no share, only the 450 of all devices |
+| Every other address, when at least one tablet has a name | 50 (a teacher can sign off a whole class on one phone) |
+| All these other addresses together, when at least one tablet has a name | 300, so the last 150 stay for the centre's own devices |
+| Every address except the PC and the VIP tablet, while no tablet has a name | 150 |
+
+- **Give every tablet of the centre a name** (System Health, Tablets). Every phone that opens the kiosk page is listed there too, so only the name says which ones are the centre's. While no tablet has a name, three devices can still use up the 450. When only some tablets have a name, the others stop at 50.
+- An email over a share is handled like one over the 450: the sign off is saved, the email is not sent and not sent later, and the thank you page does not know about it.
+- The Email page says under the state of the mail account how many visitor emails were held back in the last 24 hours, when the last one was and why. Each server writes one line for each of them into its own log file (logs/app-events-server.jsonl and app-events-kiosk.jsonl), without the visitor and without the address of the device. The page says "not known" when one of the two files cannot be read, and "at least" when one of them starts less than 24 hours ago.
+- The tablets are looked up only when an address has used 50 emails or all other addresses 300. When that lookup fails, the email goes out and only the 450 hold.
+- The shares are kept in memory, so a restart of the server starts them again. The 450 are counted in the database and stay.
+
+Known limits of the shares:
+
+- A tablet reports to the server without a sign in, with a random id that its browser made. Somebody who gets the id of a named tablet (for example from the browser of that tablet) can report with it. His address then counts as that tablet, and the real tablet has only the share of 50 until its next report, at most a minute later.
+- Phones that reach the kiosk through one shared address (a router or a hotspot between them and the kiosk) count as one device.
+- Somebody who changes his address gets a new share each time. The 300 for all unknown addresses stop him, and then the phones of real visitors get no email either until places come free.
+- When a log cannot be written (a full disk), held back emails of that time are missing from the number on the Email page.
 
 Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns.
 

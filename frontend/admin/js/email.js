@@ -147,6 +147,26 @@ function setEmailHealth(tone, line, sub, counts, time) {
   if (box) box.innerHTML = (counts || []).map(([n, word]) => `<span><b>${escapeHtmlSafe(String(n))}</b>${escapeHtmlSafe(word)}</span>`).join('');
 }
 
+// The line about visitor emails that a limit held back (backend/features/email/heldBack.js), or '' when there were none
+function emailHeldText(held) {
+  if (!held) return '';
+  if (!held.known) return 'Visitor emails held back in the last 24 hours: not known, because a log of the kiosk cannot be read.';
+  if (!held.n) return held.atLeast ? 'No visitor email was held back since the kiosk\'s log starts, which is less than 24 hours ago.' : '';
+  const why = [];
+  if (held.reasons.limit) why.push('The kiosk reached its limit of visitor emails for 24 hours.');
+  if (held.reasons.share) why.push('A device reached its share of the emails. If this is a tablet of the centre, give it a name under System Health, Tablets.');
+  if (held.reasons.reserve) why.push('The devices without a name together reached their share of the emails.');
+  const one = held.n === 1;
+  return `${held.atLeast ? 'At least' : 'In the last 24 hours'} ${held.n} visitor ${one ? 'email was' : 'emails were'} not sent${held.atLeast ? ' in the last 24 hours' : ''}, the last one ${emailAgo(held.lastAt)}. ${why.join(' ')} The sign offs are saved.`;
+}
+
+function setEmailHeld(held) {
+  const el = document.getElementById('email-health-held');
+  if (!el) return;
+  el.textContent = emailHeldText(held);
+  el.hidden = !el.textContent;
+}
+
 async function loadEmailHealth(refresh) {
   const button = document.getElementById('email-health-check');
   if (button) button.disabled = true;
@@ -156,6 +176,7 @@ async function loadEmailHealth(refresh) {
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Status failed');
     const s = data.status;
+    setEmailHeld(s.heldBack);
     const counts = [];
     if (s.sent7d !== null && s.sent7d !== undefined) counts.push([s.sent7d, 'sent in 7 days']);
     if (s.lastSentAt) counts.push([emailAgo(s.lastSentAt), 'last sent']);
@@ -174,6 +195,7 @@ async function loadEmailHealth(refresh) {
     }
   } catch (err) {
     console.error(err);
+    setEmailHeld(null);
     setEmailHealth('down', 'Status not available', `Could not check the mail account: ${err.message}`);
   } finally {
     if (button) button.disabled = false;

@@ -86,6 +86,7 @@ const KNOWN_LINES = [
     "app.use('/api/admin', rememberRestore);", "app.use('/api/pledgeboard/admin', rememberRestore);",
     "app.use('/api/feedback', submissionTrace.watchSubmissions('main'));",
     "app.use('/api/feedback', load('./features/trace/submissionTrace').watchSubmissions('kiosk'));",
+    "app.use('/api/feedback', load('./core/requestAddress').watch);",
     'server = https.createServer(sslOptions, app);', 'server = http.createServer(app);', 'const server = http.createServer(app);'
 ].map(asWritten);
 // what a server mounts: { mounts: [[address, router]], odd: [lines that cannot be read] }

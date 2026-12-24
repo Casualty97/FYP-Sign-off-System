@@ -282,4 +282,136 @@ test('a sign off whose email was stopped still gets the start and the failed end
     await traceContext.runWith({ mark: (step, detail) => steps.push([step, detail]) }, () => visitor(451));
     assert.deepEqual(steps, [['email_start', undefined], ['email_done', { success: false }]]);
 });
+
+// ---------------------------------------------------------------- the shares
+const requestAddress = require('../../backend/core/requestAddress');
+const heldBack = require('../../backend/features/email/heldBack');
+const held = [];
+require('../../backend/core/log').keep = (message) => held.push(Object.keys(heldBack.LINES).find((key) => heldBack.LINES[key] === message) || message);
+const NAMES = path.join(HOME, 'tablet-names.json');
+const nameTablets = (names) => fs.writeFileSync(NAMES, JSON.stringify({ names }));
+let devices = []; // the rows of device_heartbeats as [device id, address, seconds ago], the last seen first
+let lookups = 0;
+let tabletList = (callback) => callback(null, devices.map(([device_id, ip, seconds_ago]) => ({ device_id, ip, seconds_ago })));
+require('../../backend/core/db').all = (sql, params, callback) => { assert.match(sql, /FROM device_heartbeats/); lookups++; tabletList(callback); };
+const listWorks = tabletList;
+test.beforeEach(() => { held.length = 0; devices = []; lookups = 0; tabletList = listWorks; nameTablets({}); });
+
+const signOffs = (address) => ({ method: 'POST', path: '/submit-feedback', socket: { remoteAddress: address } });
+// one email whose sign off came from this address, through the real middleware
+const from = (address, n = 1) => new Promise((resolve, reject) => {
+    requestAddress.watch(signOffs(address), { end() {} }, () => setImmediate(() => visitor(n).then(resolve, reject)));
+});
+async function sentFrom(address, count) {
+    let went = 0;
+    for (let n = 0; n < count; n++) { clock += 5 * SECOND; if ((await from(address, n)).success) went++; }
+    return went;
+}
+const PHONE = '192.168.50.77', TABLET = '192.168.50.20';
+const oneTablet = () => { nameTablets({ 'dev-tablet-1': 'Tablet 1' }); devices = [['dev-tablet-1', TABLET, 40], ['dev-phone-1', PHONE, 5]]; };
+
+test('with a named tablet an unknown address gets 50 emails in 24 hours, and the tablet and the PC itself have no share', async () => {
+    oneTablet();
+    const first = clock + 5 * SECOND;
+    assert.equal(await sentFrom(PHONE, 60), 50);
+    const stopped = await from(PHONE);
+    assert.deepEqual([stopped.success, /This device reached its share/.test(stopped.error)], [false, true]);
+    assert.deepEqual([held.length, new Set(held)], [11, new Set(['share'])], 'each email that is held back leaves a line');
+    assert.equal(await sentFrom('192.168.50.78', 3), 3, 'another phone still gets its emails');
+    assert.equal(await sentFrom(TABLET, 120), 120);
+    assert.equal(await sentFrom('127.0.0.1', 100), 100);
+    clock = first + DAY + 1;
+    assert.equal(await sentFrom(PHONE, 1), 1, 'a place comes free when an email is a day old');
+    assert.equal(pauseLines().length, 0);
+    const lines = said.filter(([, text]) => /reached the share/.test(text));
+    assert.equal(lines.length, 1, 'one terminal line a day, not one for each email');
+    assert.ok(!said.some(([, text]) => text.includes(PHONE)), 'and no line names the address');
+});
+
+test('while no tablet has a name every address gets 150, a tablet that is only listed too', async () => {
+    devices = [['dev-phone-1', PHONE, 5]];
+    assert.equal(await sentFrom(PHONE, 160), 150);
+    assert.equal(await sentFrom(TABLET, 160), 150);
+    assert.equal(await sentFrom('192.168.50.79', 160), 150, 'without names nothing is reserved');
+    assert.equal((await from('192.168.50.80')).error, require('../../backend/features/email/visitorLimit').STOPPED, 'now the 450 are used');
+    assert.equal(held.at(-1), 'limit');
+});
+
+test('many unknown addresses together get 300 emails, and the last 150 stay for the devices of the centre', async () => {
+    oneTablet();
+    assert.equal(await sentFrom(TABLET, 60), 60);
+    let went = 0;
+    for (let i = 1; i <= 20; i++) went += await sentFrom(`10.0.0.${i}`, 20);
+    assert.equal(went, 300, 'the 60 of the tablet do not count');
+    assert.match((await from('10.0.0.99')).error, /not known as the centre's own reached their share/);
+    assert.equal(held.at(-1), 'reserve');
+    devices[0][2] = 5 * 60 * 60; // the tablet was switched off: the emails it sent are still not those of a phone
+    assert.equal((await from('10.0.0.98')).success, false);
+    devices[0][2] = 30;
+    assert.equal(await sentFrom(TABLET, 100), 90, 'the tablet goes on up to the 450');
+    assert.equal(held.at(-1), 'limit');
+});
+
+test('emails of the same moment from one address cannot share a place', async () => {
+    oneTablet();
+    slowness = () => Math.floor(Math.random() * 9);
+    const results = await Promise.all(Array.from({ length: 100 }, (_, n) => from(PHONE, n)));
+    assert.deepEqual(results.map((result) => result.success), results.map((_, i) => i < 50));
+});
+
+test('only a named tablet that reported in the last 10 minutes and the VIP tablet count as the centre\'s own', async (t) => {
+    oneTablet();
+    devices[0][2] = 601;
+    assert.equal(await sentFrom(TABLET, 55), 50, 'its address may belong to somebody else by now');
+    devices[0][2] = 600;
+    assert.equal(await sentFrom(TABLET, 5), 5);
+    const store = require('../../backend/features/parameters/store');
+    const config = store.readParametersConfig();
+    t.mock.method(store, 'readParametersConfig', () => ({ ...config, contentSettings: { ...config.contentSettings, vipTabletIp: '192.168.50.30' } }));
+    assert.equal(await sentFrom('::ffff:192.168.50.30', 60), 60, 'the VIP tablet, its address written the IPv6 way');
+    assert.equal(await sentFrom('192.168.50.31', 60), 50);
+});
+
+test('the tablets are only looked up when a share is reached, and when they cannot be looked up the email goes out', async () => {
+    oneTablet();
+    assert.equal(await sentFrom(PHONE, 50), 50);
+    assert.equal(lookups, 0);
+    const wrong = [(callback) => callback(new Error('connect ECONNREFUSED')), (callback) => callback(Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' })), () => {}];
+    for (const list of wrong) { tabletList = list; assert.equal(await sentFrom(PHONE, 1), 1); }
+    assert.equal(lookups, 3);
+    // 50 phones reported after the tablet, and the list ends after 50: whether this address is the tablet is not known
+    tabletList = listWorks;
+    devices = Array.from({ length: 50 }, (_, i) => [`dev-phone-${i}`, `10.0.1.${i}`, 20]);
+    assert.equal(await sentFrom(TABLET, 55), 55);
+    devices[49][2] = 601; // the list goes back far enough, so the tablet did not report
+    assert.equal(await sentFrom(TABLET, 1), 0);
+    assert.match(fs.readFileSync(path.join(__dirname, '../../backend/features/health/checks.js'), 'utf8'), /FROM device_heartbeats\s+ORDER BY last_seen DESC\s+LIMIT 50`/);
+});
+
+test('an email that failed takes nothing of a share, and one with no sign off behind it has no share', async () => {
+    oneTablet();
+    mailServer = async () => { throw new Error('getaddrinfo ENOTFOUND'); };
+    assert.equal(await sentFrom(PHONE, 60), 0);
+    mailServer = goesOut;
+    assert.equal(await sentFrom(PHONE, 60), 50);
+    for (let n = 0; n < 60; n++) assert.equal((await visitor(n)).success, true);
+});
+
+test('a sign off pays for one email, and its address is forgotten right after the answer', async () => {
+    const seen = [];
+    await new Promise((resolve) => {
+        const res = { end() {} };
+        requestAddress.watch(signOffs(PHONE), res, () => {
+            res.end();
+            setImmediate(() => { seen.push(requestAddress.take(), requestAddress.take()); resolve(); });
+        });
+    });
+    await new Promise((resolve) => {
+        const res = { end() {} }; // this sign off sends no email. A database connection keeps its context for a later request
+        requestAddress.watch(signOffs(PHONE), res, () => { res.end(); setTimeout(() => { seen.push(requestAddress.take()); resolve(); }, 20); });
+    });
+    for (const req of [{ ...signOffs(PHONE), method: 'GET' }, { ...signOffs(PHONE), path: '/lost-found' }]) requestAddress.watch(req, {}, () => seen.push(requestAddress.take()));
+    for (const variant of ['/Submit-Feedback', '/submit-feedback/']) requestAddress.watch({ ...signOffs(PHONE), path: variant }, { end() {} }, () => seen.push(requestAddress.take()));
+    assert.deepEqual(seen, [PHONE, null, null, null, null, PHONE, PHONE]);
+});
 // <Jun Kai end>

@@ -263,6 +263,7 @@ setTreeDatabase(db);
 
 app.use('/api/health', require('./features/health/publicRoutes')); // tablet heartbeats
 app.use('/api/feedback', require('./features/trace/submissionTrace').watchSubmissions('kiosk')); // <Jun Kai/> live twin timing
+app.use('/api/feedback', require('./core/requestAddress').watch); // <Jun Kai/> the limit on visitor emails gives each device a share
 require('./features/trace/wallWatch').watch(); // <Jun Kai/> the wall screens load their leaves from this server
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/pledgeboard', pledgeboardRoutes);

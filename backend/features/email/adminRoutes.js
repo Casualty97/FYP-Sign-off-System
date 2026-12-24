@@ -1,6 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // The Email page's status line and preview, mounted at /api/admin/email (session required):
-//   GET /status[?refresh=1]  the mail account (never its password), the login check, emails sent in 7 days, the last test
+//   GET /status[?refresh=1]  the mail account (never its password), the login check, emails sent in 7 days, the visitor
+//                            emails held back by a limit in 24 hours, the last test
 //   GET /preview             the thank-you email a visitor gets, built by the email service with sample visitor details
 // <Jun Kai start>
 const express = require('express');
@@ -9,6 +10,7 @@ const db = require('../../core/db');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const configStore = require('./configStore');
+const heldBack = require('./heldBack');
 
 const router = express.Router();
 const LAST_TEST_FILE = 'email-last-test.json';
@@ -55,6 +57,7 @@ router.get('/status', auth.requireAuth, async (req, res) => {
                 login: login && { status: login.status, summary: login.summary, latencyMs: login.latencyMs, cached: !!login.cached },
                 sent7d: sent.n === null || sent.n === undefined ? null : Number(sent.n),
                 lastSentAt: sent.last ? new Date(sent.last).toISOString() : null,
+                heldBack: heldBack.lastDay(),
                 lastTest: lastTest()
             }
         });

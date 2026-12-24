@@ -815,7 +815,7 @@ test('a copy the other server made under the same name is never written over', a
 test('the Email page says that the saved account cannot be read before it says that no account is set up', async () => {
     const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/email.js'), 'utf8');
     const shown = async (status) => {
-        const page = vm.createContext({ document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHealth: (...args) => { page.said = args; },
+        const page = vm.createContext({ document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHealth: (...args) => { page.said = args; }, setEmailHeld() {},
             fetch: async () => ({ ok: true, json: async () => ({ success: true, status }) }), console });
         await vm.runInContext(`${/async function loadEmailHealth[\s\S]*?\n\}/.exec(source)[0]}\nloadEmailHealth();`, page);
         return page.said.slice(0, 3);

@@ -37,3 +37,8 @@ list works independently.
 Use a reserved address for the production tablet. IP matching controls leaf colour only.
 Device-marked submissions follow the normal archiving and deletion rules. Kept leaves retain
 their gold colour.
+
+<!-- <Jun Kai start> -->
+The address does one more thing: the VIP tablet has no share of the visitor emails, like the other devices of the centre
+(see "The share of one device" in [email.md](email.md)).
+<!-- <Jun Kai end> -->
