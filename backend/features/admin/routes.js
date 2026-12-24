@@ -234,7 +234,6 @@
 //     router.post('/parameters/reset' - Reset parameters to defaults (DONE BY USER)
 //
 // 25. HELPER FUNCTIONS
-//     function deleteUserPhotos()     - Delete user photo files from filesystem (DONE BY PRETI)
 //     function deleteOverlayFiles()   - Delete overlay image files from assets directory (DONE BY PRETI)
 //     function checkDirectoryForPhotos() - Check if directory contains image files (DONE BY PRETI)
 //     async function createUploadsZip() - Create ZIP archive of uploads directory (DONE BY PRETI)
@@ -280,7 +279,6 @@ const db = require('../../core/db');
 const multer = require('multer');
 const path = require('path');
 const paths = require('../../core/paths');
-const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const fs = require('fs');
 const https = require('https');
 const { createZipArchive } = require('../../core/zip');
@@ -302,12 +300,15 @@ const feedbackAnalysisCacheStore = require('../analysis/cacheStore');
 // <Jun Kai start>
 const deletedCounts = require('../archive/deletedCounts');
 const archivedLeaves = require('../archive/archivedLeaves'); // <Jun Kai/> VIP leaves are kept by Permanent Data Deletion
+const { photosOfDeleted } = require('../archive/photoDelete'); // <Jun Kai/> the photos go after their rows, and are tried again when they stay
+const photoQuery = async (sql, params) => (await db.pool.promise().query(sql, params))[0]; // <Jun Kai/>
 const { toSgtDay } = require('../archive/visitorSchedule');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 // the Local AI models switch of the incident settings: off, the analysis modes that run a model are refused
 const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings page
 const { saveRoute } = require('../aiSettings/saveRoute'); // <Jun Kai/> saving the AI Settings page
 const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
+const { feedbackSummary, manyNegative } = require('../analysis/summary'); // <Jun Kai/> its summary in plain sentences
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -1874,8 +1875,10 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
             // <Jun Kai start>
             // both deletes are counted (deleted_record_counts, so the visitor number never repeats) and take turns with
             // kiosk saves, like the archive's
+            const photos = photosOfDeleted([feedback]);
             deletedCounts.deleteWhere('feedback', 'id = ?', [feedback.id], (err, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(err);
+                if (refused || deletedCount === 0) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
                 if (err) {
                     console.error('❌ Error deleting feedback:', err);
@@ -1884,37 +1887,21 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                 if (deletedCount === 0) {
                     return res.status(404).json({ error: 'Feedback not found or already deleted' });
                 }
-                logAudit('DELETE_FEEDBACK', username, 'feedback', id, req);
                 deletedCounts.deleteWhere('users', 'id = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id)',
                     [feedback.user_id], (userErr) => {
                         if (userErr) console.error('⚠️ Could not remove the empty visitor row:', userErr.message);
                     });
-            // <Jun Kai end>
 
                 // Step 3: Delete associated photos from filesystem
-                deleteUserPhotos(feedback, (photoError) => {
-                    if (photoError) {
-                        console.error('⚠️ Warning: Some photos could not be deleted:', photoError);
-                        // Still return success since database deletion worked
-                        return res.json({
-                            success: true,
-                            message: 'Feedback deleted successfully, but some photos could not be removed',
-                            warning: photoError.message,
-                            // <Jun Kai start>
-                            changes: deletedCount
-                            // <Jun Kai end>
-                        });
-                    }
-
-                    console.debug('✅ All photos deleted successfully');
-                    res.json({
-                        success: true,
-                        message: 'Feedback and all associated data deleted successfully',
-                        // <Jun Kai start>
-                        changes: deletedCount
-                        // <Jun Kai end>
-                    });
-                });
+                // the audit line comes after them, because it says how many could not be deleted
+                photos.finish(photoQuery).finally(() => logAudit('DELETE_FEEDBACK', username, photos.auditType('feedback'), id, req)).then(({ left }) => res.json({
+                    success: true,
+                    message: left ? `Feedback deleted. ${photos.answer()}` : 'Feedback and all associated data deleted successfully',
+                    photosLeft: left,
+                    photoNote: photos.answer(),
+                    changes: deletedCount
+                }));
+                // <Jun Kai end>
             });
         });
     } catch (error) {
@@ -2144,18 +2131,18 @@ function buildSuggestedActions(concerns, sentiment) {
             priority: concern.count >= 3 ? 'High' : 'Medium'
         }));
 
-    if (total > 0 && sentiment.negative / total >= 0.35) {
+    if (manyNegative(sentiment)) { // <Jun Kai/> says how many, there is no normal value to compare with
         actions.unshift({
-            title: 'Negative feedback above normal',
-            action: 'Run a quick review of recent visitor comments and fix the most repeated issue before the next kiosk session.',
+            title: 'Many negative answers',
+            action: `${sentiment.negative} of ${total} responses are negative. Read the newest ones and repair what they name most often.`,
             priority: 'High'
         });
     }
 
     if (actions.length === 0) {
         actions.push({
-            title: 'Maintain current visitor experience',
-            action: 'No repeated concern was detected. Continue monitoring next week and collect more free-text responses.',
+            title: 'Nothing to act on yet',
+            action: 'No common concern was found in the negative responses.',
             priority: 'Low'
         });
     }
@@ -2188,30 +2175,6 @@ function buildTimelineFromItems(items) {
         .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-
-function buildWeeklySummary(items, sentiment, concerns, compliments) {
-    const total = sentiment.total || 0;
-    const dominantSentiment = [
-        ['positive', sentiment.positive],
-        ['neutral', sentiment.neutral],
-        ['negative', sentiment.negative]
-    ].sort((a, b) => b[1] - a[1])[0][0];
-    const topConcern = concerns[0]?.label || 'No repeated concern detected';
-    const topCompliment = compliments[0]?.label || 'No repeated compliment detected';
-    const pledgeCount = items.filter(item => item.source === 'Pledge').length;
-
-    return {
-        responseWindow: 'last 7 days',
-        totalResponses: total,
-        pledgeMentions: pledgeCount,
-        dominantSentiment,
-        topConcern,
-        topCompliment,
-        summaryText: total === 0
-            ? 'No visitor comments were available for analysis in the last 7 days.'
-            : `In the last 7 days, ${total} visitor text response(s) were analyzed. The overall tone is ${dominantSentiment}. The most repeated concern is ${topConcern.toLowerCase()}, while the strongest positive signal is ${topCompliment.toLowerCase()}.`
-    };
-}
 
 function formatSgtDateKey(date) {
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -2581,19 +2544,14 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
                 sentiment
             );
 
-            const weeklySummary = buildWeeklySummary(
-                items,
-                sentiment,
-                topConcerns,
-                topCompliments
-            );
+            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments); // <Jun Kai/>
 
             return res.json({
                 success: true,
                 sentiment,
                 analyzedItems: items,
                 insights: {
-                    weeklySummary,
+                    summary,
                     topConcerns,
                     topCompliments,
                     suggestedActions,
@@ -2969,43 +2927,15 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
-
-            // Delete photos from filesystem
-            // <Jun Kai start>
-            // only once the rows are deleted, and only for the rows that went (the delete can now be refused)
-            const deletePhotos = (deletedIds) => feedbackData.filter(feedback => deletedIds.has(feedback.id)).forEach(feedback => {
-            // <Jun Kai end>
-                if (feedback.photo_path) {
-                    const photoPath = insideUploads(feedback.photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (photoPath && fs.existsSync(photoPath)) {
-                        try {
-                            fs.unlinkSync(photoPath);
-                            console.debug(`🗑️ Deleted photo: ${feedback.photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting photo ${feedback.photo_path}:`, err);
-                        }
-                    }
-                }
-
-                if (feedback.processed_photo_path) {
-                    const processedPath = insideUploads(feedback.processed_photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (processedPath && fs.existsSync(processedPath)) {
-                        try {
-                            fs.unlinkSync(processedPath);
-                            console.debug(`🗑️ Deleted processed photo: ${feedback.processed_photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting processed photo ${feedback.processed_photo_path}:`, err);
-                        }
-                    }
-                }
-            });
 
             // Hard delete feedback (CASCADE will delete feedback_answers)
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], (deleteErr, deletedCount, deletedIds) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
+                if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -3015,9 +2945,6 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-                // <Jun Kai start>
-                deletePhotos(new Set(deletedIds));
-                // <Jun Kai end>
 
                 // Check for orphaned users and delete them
                 const userIds = [...new Set(feedbackData.map(f => f.user_id))];
@@ -3029,15 +2956,17 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 });
                 // <Jun Kai end>
 
-                // Log deletion
-                logAudit('DELETE_ARCHIVE_SELECTED', username, 'archived_feedback', deletedCount, req);
-                
+                // Log deletion after the photos, because the line says how many could not be deleted
+                const { left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_SELECTED', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
+                const photoNote = photos.answer(); // <Jun Kai/>
+
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries`);
                 res.json({
                     success: true,
                     deletedCount: deletedCount,
                     vipKept, vipNote: archivedLeaves.vipKeptText(vipKept), // <Jun Kai/>
-                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}`
+                    photosLeft, photoNote, // <Jun Kai/>
+                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
             });
         });
@@ -3126,47 +3055,16 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
-            // Delete photos from filesystem
-            let photosDeleted = 0;
-            // <Jun Kai start>
-            // only once the rows are deleted, and only for the rows that went (the delete can now be refused)
-            const deletePhotos = (deletedIds) => feedbackData.filter(feedback => deletedIds.has(feedback.id)).forEach(feedback => {
-            // <Jun Kai end>
-                if (feedback.photo_path) {
-                    const photoPath = insideUploads(feedback.photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (photoPath && fs.existsSync(photoPath)) {
-                        try {
-                            fs.unlinkSync(photoPath);
-                            photosDeleted++;
-                            console.debug(`🗑️ Deleted photo: ${feedback.photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting photo ${feedback.photo_path}:`, err);
-                        }
-                    }
-                }
-                
-                if (feedback.processed_photo_path) {
-                    const processedPath = insideUploads(feedback.processed_photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (processedPath && fs.existsSync(processedPath)) {
-                        try {
-                            fs.unlinkSync(processedPath);
-                            photosDeleted++;
-                            console.debug(`🗑️ Deleted processed photo: ${feedback.processed_photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting processed photo ${feedback.processed_photo_path}:`, err);
-                        }
-                    }
-                }
-            });
-            
-            // Hard delete feedback
+            // Hard delete feedback (CASCADE will delete feedback_answers)
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
             // by id, not by date again: the rows found above, without the VIP leaves
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], (deleteErr, deletedCount, deletedIds) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
+                if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -3176,9 +3074,6 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-                // <Jun Kai start>
-                deletePhotos(new Set(deletedIds));
-                // <Jun Kai end>
 
                 // Check for orphaned users and delete them
                 const userIds = [...new Set(feedbackData.map(f => f.user_id))];
@@ -3190,9 +3085,10 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 });
                 // <Jun Kai end>
 
-                // Log deletion
-                logAudit('DELETE_ARCHIVE_BY_DATE', username, 'archived_feedback', deletedCount, req);
-                
+                // Log deletion after the photos, because the line says how many could not be deleted
+                const { deleted: photosDeleted, left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_BY_DATE', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
+                const photoNote = photos.answer(); // <Jun Kai/>
+
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries before ${forLog(beforeDate)}`); // <Jun Kai/>
                 console.log(`🗑️ Total photos deleted: ${photosDeleted}`);
                 
@@ -3201,7 +3097,8 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                     deletedCount: deletedCount,
                     photosDeleted: photosDeleted,
                     vipKept, vipNote: archivedLeaves.vipKeptText(vipKept), // <Jun Kai/>
-                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}`
+                    photosLeft, photoNote, // <Jun Kai/>
+                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
             });
         });
@@ -4134,9 +4031,9 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
                 if (row.email_encrypted) {
                     try {
                         decryptedEmail = auth.decryptEmail(row.email_encrypted);
-                        console.debug(`✅ Decrypted email for user: ${row.name}`);
+                        console.debug(`✅ Decrypted email of feedback ${row.id}`); // <Jun Kai/> never the name of the visitor
                     } catch (error) {
-                        console.error(`❌ Failed to decrypt email for user ${row.name}:`, error.message);
+                        console.error(`❌ Failed to decrypt email of feedback ${row.id}:`, error.message); // <Jun Kai/>
                         decryptedEmail = '[Decryption Failed]';
                     }
                 }
@@ -4226,9 +4123,9 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
                 if (row.email_encrypted) {
                     try {
                         decryptedEmail = auth.decryptEmail(row.email_encrypted);
-                        console.debug(`✅ Decrypted email for archived user: ${row.name}`);
+                        console.debug(`✅ Decrypted email of archived feedback ${row.id}`); // <Jun Kai/>
                     } catch (error) {
-                        console.error(`❌ Failed to decrypt email for user ${row.name}:`, error.message);
+                        console.error(`❌ Failed to decrypt email of feedback ${row.id}:`, error.message); // <Jun Kai/>
                         decryptedEmail = '[Decryption Failed]';
                     }
                 }
@@ -5101,74 +4998,6 @@ router.get('/audit-logs', auth.requireAuth, auth.requireAdmin, (req, res) => { /
 
 // ==================== 17. HELPER FUNCTIONS ====================
 
-// Helper function to delete user photos from filesystem
-function deleteUserPhotos(feedback, callback) {
-    const filesToDelete = [];
-    
-    // Add raw photo if exists
-    if (feedback.photo_path) {
-        // Handle both absolute and relative paths
-        let photoFullPath;
-        if (feedback.photo_path.startsWith('photos/')) {
-            photoFullPath = insideUploads(feedback.photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-        } else {
-            photoFullPath = path.join(paths.UPLOADS, 'photos', path.basename(feedback.photo_path));
-        }
-        filesToDelete.push({
-            path: photoFullPath,
-            type: 'raw photo'
-        });
-    }
-    
-    // Add processed photo if exists
-    if (feedback.processed_photo_path) {
-        let processedFullPath;
-        if (feedback.processed_photo_path.startsWith('processed/')) {
-            processedFullPath = insideUploads(feedback.processed_photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-        } else {
-            processedFullPath = path.join(paths.UPLOADS, 'processed', path.basename(feedback.processed_photo_path));
-        }
-        filesToDelete.push({
-            path: processedFullPath,
-            type: 'processed photo'
-        });
-    }
-    
-    console.debug('🗑️ Files to delete:', filesToDelete.map(f => f.path));
-    
-    if (filesToDelete.length === 0) {
-        console.debug('ℹ️ No photos to delete');
-        return callback(null);
-    }
-    
-    let deletedCount = 0;
-    let errorOccurred = null;
-    let processedCount = 0;
-    
-    filesToDelete.forEach(fileInfo => {
-        if (fs.existsSync(fileInfo.path)) {
-            try {
-                fs.unlinkSync(fileInfo.path);
-                console.debug(`✅ Deleted ${fileInfo.type}:`, fileInfo.path);
-                deletedCount++;
-            } catch (error) {
-                console.error(`❌ Error deleting ${fileInfo.type}:`, fileInfo.path, error);
-                errorOccurred = error;
-            }
-        } else {
-            console.debug(`⚠️ ${fileInfo.type} not found, skipping:`, fileInfo.path);
-        }
-        
-        processedCount++;
-        
-        // Call callback when all files are processed
-        if (processedCount === filesToDelete.length) {
-            console.debug(`🗑️ Photo deletion complete: ${deletedCount}/${filesToDelete.length} files deleted`);
-            callback(errorOccurred);
-        }
-    });
-}
-
 // Helper function to delete overlay files
 function deleteOverlayFiles(overlay, callback) {
     const filesToDelete = [];
@@ -5232,7 +5061,7 @@ function checkDirectoryForPhotos(dirPath) {
                 // Check if it's an image file
                 const ext = path.extname(item.name).toLowerCase();
                 if (['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'].includes(ext)) {
-                    console.debug(`📸 Image file found: ${item.name} (${ext})`);
+                    console.debug(`📸 Image file found (${ext})`); // <Jun Kai/> its name can hold the name of a visitor
                     return true;
                 } else {
                     console.debug(`📄 Other file found: ${item.name} (${ext})`);
@@ -5834,7 +5663,7 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
             return res.status(404).json({ success: false, error: 'VIP not found' });
         }
 
-        console.debug(`✅ VIP deleted: ${forLog(name)}`); // <Jun Kai/>
+        console.debug('✅ VIP deleted'); // <Jun Kai/> without the name
         logAudit('DELETE_VIP', req.session.user.username, 'vip', null, req); // <Jun Kai/> without the name, so it does not outlive the VIP
         return res.json({
             success: true,

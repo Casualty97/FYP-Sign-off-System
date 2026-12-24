@@ -471,7 +471,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         // Save the file
         fs.writeFileSync(filepath, buffer);
 
-        console.debug(`Photo saved to: ${forLog(filepath)}`); // <Jun Kai/>
+        console.debug(`Photo saved (${buffer.length} bytes)`); // <Jun Kai/> its name holds the name of the visitor
         uploadsGate.remember(req, `photos/${filename}`); // <Jun Kai/> for the photo download on the thank-you page
         
         res.json({ 
@@ -554,7 +554,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         // Save the processed file
         fs.writeFileSync(filepath, buffer);
 
-        console.debug(`Processed photo saved to: ${forLog(filepath)}`); // <Jun Kai/>
+        console.debug(`Processed photo saved (${buffer.length} bytes)`); // <Jun Kai/>
         uploadsGate.remember(req, `processed/${filename}`); // <Jun Kai/>
         
         res.json({ 
@@ -706,8 +706,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             });
         }
         
-        console.debug('📝 Feedback submitted:', {
-            userName: userData.name,
+        console.debug('📝 Feedback submitted:', { // <Jun Kai/> never the name of the visitor
             email: userData.email ? emailForLog(userData.email) : '', // <Jun Kai/> never the full address in the terminal
             device: device,
             theme: theme,
@@ -1211,9 +1210,7 @@ async function checkDailySubmissionLimit(email, validationRules = {}) {
 // Save feedback to database with encrypted email
 function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTablet, callback) {
     console.debug('💾 Saving feedback with pledge and retention:', {
-        userName: userData.name,
-        hasEmail: !!userData.email,
-        pledge: userData.pledge,
+        hasEmail: !!userData.email, // <Jun Kai/> never the name or the words of the visitor
         retention: retention,
         pledgeLength: userData.pledge ? userData.pledge.length : 0
     });
@@ -1368,8 +1365,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                 
                 const feedbackId = this.lastID;
                 console.log(`✅ Saved feedback with ID: ${forLog(feedbackId)}, Retention: ${forLog(retention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`); // <Jun Kai/>
-                console.debug(`Raw Photo Path: ${forLog(photoPath)}`); // <Jun Kai/>
-                console.debug(`Processed Photo Path: ${forLog(processedPhotoPath)}`); // <Jun Kai/>
+                console.debug(`Photo: ${photoPath ? 'yes' : 'no'}, processed photo: ${processedPhotoPath ? 'yes' : 'no'}`); // <Jun Kai/>
                 
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
                     if (error) return callback(error);
