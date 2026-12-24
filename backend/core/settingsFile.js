@@ -155,7 +155,10 @@ function look(entry) {
 
 const HOW = { damaged: 'could not be read: it is cut off or damaged', unreadable: 'could not be opened just now', gone: 'is not there any more' };
 const usable = (state) => state === 'ok' || state === 'wrong';
-const listOf = (places) => (places.length > 3 ? `${places.slice(0, 3).join(', ')} and ${places.length - 3} more` : places.join(' and '));
+function listOf(places) { // 'a', 'a and b', 'a, b and c', 'a, b, c and 2 more'
+    const parts = places.length > 3 ? [...places.slice(0, 3), `${places.length - 3} more`] : places;
+    return parts.join(', ').replace(/, ([^,]*)$/, ' and $1');
+}
 const howText = (entry, state) => (state === 'wrong' ? `has no usable value for ${listOf(entry.wrong.places)}` : HOW[state]);
 const waitsText = (entry, state) => (entry.waits && (state !== 'wrong' || !entry.waitsFor || entry.wrong.places.some((place) => entry.waitsFor.startsWith(place))) ? ` ${entry.waits}` : '');
 function nowText(entry, state) {

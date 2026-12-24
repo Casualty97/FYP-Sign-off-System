@@ -328,6 +328,30 @@ test('the log and System Health name the value, never what the file holds, and s
     assert.match(settingsFile.problems()[0].text, /was damaged\. A copy of it was kept on .* Check the settings on the Visitor Data Archive page/);
 });
 
+test('the note names up to 3 values, and how many more there are', () => {
+    clear();
+    const said = [];
+    for (const wrong of [1, 2, 3, 4, 5]) {
+        put(DETECT, { ...DETECTION, detectors: Object.fromEntries(aiops.DETECTORS.slice(0, wrong).map(({ key }) => [key, { enabled: 'x', sensitivity: 3 }])) });
+        aiops.read();
+        said.push(/has no usable value for (.*?)\. The/.exec(aiops.note().problem)[1]);
+    }
+    const [a, b, c] = aiops.DETECTORS.map(({ key }) => `detectors.${key}.enabled`);
+    assert.deepEqual(said, [a, `${a} and ${b}`, `${a}, ${b} and ${c}`, `${a}, ${b}, ${c} and 1 more`, `${a}, ${b}, ${c} and 2 more`]);
+});
+
+test('0 days in the detection settings is no number of days', () => {
+    for (const known of [false, true]) {
+        for (const days of [0, '0', -1]) {
+            clear();
+            if (known) { put(DETECT); aiops.read(); }
+            put(DETECT, { ...DETECTION, retentionDays: days });
+            assert.equal(aiops.read().retentionDays, known ? 77 : 30);
+            assert.match(aiops.note().problem, /has no usable value for retentionDays\./);
+        }
+    }
+});
+
 test('the note says which clean up waits, and only while it does', (t) => {
     const keeps = {
         [PARAMS.name]: [/ The clean up for "Temporary retention \(days\)" deletes no photo and no email meanwhile\. /, () => parameters.readNote().problem, { featureFlags: { photoUploadEnabled: 'false' } }],
