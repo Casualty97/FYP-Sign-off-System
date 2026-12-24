@@ -177,6 +177,9 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('POST /api/admin/server/restart', {}, 'RESTART_SERVERS server');
     t.mock.method(require('../../backend/features/hardware/sampler'), 'applySettings', () => {});
     await leaves('PUT /api/admin/hardware/settings', {}, 'HARDWARE_SETTINGS_UPDATE hardware');
+    // express takes an address with capitals, a slash at the end or a question too, so these have their row as well
+    await leaves('PUT /API/Admin/Dashboard/LAYOUT/', { layout: [], n: 2 }, 'VIEW_LAYOUT_DASHBOARD dashboard');
+    await leaves('PUT /api/admin/dashboard/layout?x=1', { layout: [], n: 3 }, 'VIEW_LAYOUT_DASHBOARD dashboard');
     await leaves('PUT /api/admin/dashboard/layout', { layout: [] }, 'VIEW_LAYOUT_DASHBOARD dashboard');
     await leaves('PUT /api/admin/health/layout', { hidden: [] }, 'VIEW_LAYOUT_HEALTH health');
     await leaves(`PUT /api/admin/health/tablets/${TABLET}/name`, { name: 'Door' }, `RENAME_TABLET tablet:${TABLET}`);
