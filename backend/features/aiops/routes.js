@@ -33,6 +33,7 @@ const notFound = (res) => res.status(404).json({ success: false, error: 'No inci
 function fail(res, error, what) {
     if (error && error.status) return res.status(error.status).json({ success: false, error: error.message, ...(error.field ? { field: error.field } : {}) });
     if (error && error.missingTable) return res.status(503).json({ success: false, error: engine.MISSING_TABLES });
+    if (error && error.forStaff) return res.status(500).json({ success: false, error: error.forStaff }); // the settings file could not be saved
     console.error(`[aiops] could not ${what}: ${error && error.message ? error.message : 'unknown error'}`);
     return res.status(500).json({ success: false, error: `Could not ${what}` });
 }
@@ -246,7 +247,9 @@ router.get('/advisor', auth.requireAuth, async (req, res) => {
 router.get('/settings', auth.requireAuth, (req, res) => {
     const conf = settings.read();
     res.json({
-        success: true, settings: conf, defaults: settings.DEFAULTS, limits: settings.LIMITS, detectors: settings.DETECTORS, learned: learning.read(),
+        success: true, settings: conf,
+        ...settings.note(), // problem: why these may not be the saved settings, or null
+        defaults: settings.DEFAULTS, limits: settings.LIMITS, detectors: settings.DETECTORS, learned: learning.read(),
         levels: detectors.levels(),
         testKinds: testIncidents.testKinds(),
         fixes: Object.entries(fixes.FIXES).map(([key, fix]) => ({ key, label: fix.label, forIncident: fix.forIncident, describe: fix.describe, modes: fix.modes.map((mode) => ({ key: mode, label: fixes.modeLabel(mode, conf) })) })),
@@ -274,8 +277,13 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         // the same warnings the page showed first, also for a save that did not come from the page
         const { warnings } = settingsReview.review(before, result.settings);
         const changed = settings.DETECTORS.map((x) => x.key).filter((key) => before.detectors[key].sensitivity !== result.settings.detectors[key].sensitivity);
-        if (changed.length) learning.resetFor(changed);
-        settings.write(result.settings);
+        // both or none: when the levels learned cannot be reset, the file goes back to the bytes it had
+        const undo = settings.write(result.settings);
+        let stays = null; // it could not go back, so the new settings count
+        try { if (changed.length) learning.resetFor(changed); } catch (error) {
+            try { undo(); } catch (stuck) { stays = stuck; }
+            if (!stays) throw error;
+        }
         engine.applySettings(result.settings);
         logAudit('AIOPS_SETTINGS_UPDATE', who(req), 'aiops', null, req);
         // approving a fix ahead (or taking that back) gets its own Audit Logs line
@@ -285,6 +293,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         if (before.offerFixes !== result.settings.offerFixes) logAudit(result.settings.offerFixes ? 'AIOPS_FIXES_ON' : 'AIOPS_FIXES_OFF', who(req), 'aiops', null, req);
         // the local AI models switched on or off for the whole app (the advisor, Feedback Reports, System Health)
         if (before.localAi !== result.settings.localAi) logAudit(result.settings.localAi ? 'AIOPS_LOCAL_AI_ON' : 'AIOPS_LOCAL_AI_OFF', who(req), 'aiops', null, req);
+        if (stays) return res.status(500).json({ success: false, error: `${stays.message} The detectors you changed are still tuned by your earlier answers.` });
         res.json({ success: true, settings: result.settings, warnings });
     } catch (error) { fail(res, error, 'save the settings'); }
 });

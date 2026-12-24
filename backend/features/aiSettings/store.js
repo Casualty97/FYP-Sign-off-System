@@ -166,7 +166,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     // Throws when a write fails.
     function takeOver(target) {
         const current = aiops.read() || {};
-        aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } });
+        aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } }, { part: true });
         writeJson(target, { ...DEFAULTS });
         setupWarned = false;
     }
@@ -304,7 +304,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         };
         const writeAdvisor = ({ incidentAdvisor }) => {
             const current = aiops.read() || {};
-            aiops.write({ ...current, advisor: { ...current.advisor, enabled: incidentAdvisor } });
+            aiops.write({ ...current, advisor: { ...current.advisor, enabled: incidentAdvisor } }, { part: true });
             known = { ...known, incidentAdvisor };
         };
         const release = (switches) => letGo(target, heldKeys(target).some((key) => switches[key]));
