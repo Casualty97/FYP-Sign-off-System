@@ -436,6 +436,13 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     assert.match(elements['policy-list'].innerHTML, /Lunch/);
     assert.match(elements['policy-calendar'].innerHTML, /policy-cal-head/);
 
+    put(HISTORY, '{"cut');
+    restart();
+    control.recordEvent('mode', 'a line');
+    elements['schedule-history-drawer'].open = true;
+    await open();
+    assert.match(elements['automation-events'].innerHTML, /Older History not readable/);
+
     put(MODE, '{"cut');
     restart();
     await open();
