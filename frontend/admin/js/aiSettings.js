@@ -84,6 +84,8 @@ function renderAiSettings() {
     }).join('');
     const who = document.getElementById('ai-settings-who');
     if (who) who.hidden = aiSettingsCanChange();
+    // AI is held off, because the settings file could not be saved: the server says what that means
+    uiFileProblem('ai-settings-held', data.held && data.held.text);
 }
 
 async function loadAiSettingsPage() {
@@ -111,6 +113,7 @@ async function saveAiSetting(key, value) {
     renderAiSettings();
     aiSettingsSay(`Saving: ${label} ${asked}`);
     let answer = null; // the server's answer when it says the save worked
+    let told = null; // its answer when AI is off now but that could not be saved: it says all the page needs to know
     let reason = 'No usable answer came back from the server.';
     try {
         const response = await fetch('/api/admin/ai-settings', {
@@ -121,22 +124,24 @@ async function saveAiSetting(key, value) {
         const data = await response.json();
         if (response.ok && data.success) answer = data;
         else reason = data.error || `The server answered ${response.status}`;
+        if (!answer && data.held && data.settings && data.effective) told = data;
     } catch { /* no answer, or one that cannot be read */ }
     if (!/[.!?]$/.test(reason)) reason += '.';
     aiSettingsSaves += 1;
     try {
-        const now = answer || await refreshAdminAiState();
-        if (!now || !now.success) {
+        const now = answer || told || await refreshAdminAiState();
+        if (!now || !(now.success || told)) {
             aiSettingsSay(`Could not check whether this was saved. ${reason} Open this page again before changing a switch.`, 'error');
             return;
         }
         aiSettingsData = now;
         adminAiState = now.effective;
         const matches = now.settings[key] === value;
-        if (answer && matches) aiSettingsSay(`Saved: ${label} is ${asked}.`);
+        if (key === 'all' && matches && now.held) aiSettingsSay(`${label} is ${asked} now, but not in the settings file. Read the note at the top of this page.`, 'error');
+        else if (answer && matches) aiSettingsSay(`Saved: ${label} is ${asked}.`);
         else if (matches) aiSettingsSay(`${label} is ${asked} now. The first answer of the server failed, so the page checked again.`);
         else if (answer) aiSettingsSay(`The server saved ${label} as ${asked}, but it is ${value ? 'off' : 'on'} now. It may have been changed again.`, 'error');
-        else aiSettingsSay(`Not saved. ${reason} The switches show what is saved now.`, 'error');
+        else aiSettingsSay(`Not saved. ${reason} ${now.held ? 'Read the note at the top of this page.' : 'The switches show what is saved now.'}`, 'error');
     } finally {
         aiSettingsBusy = false;
         renderAiSettings();
