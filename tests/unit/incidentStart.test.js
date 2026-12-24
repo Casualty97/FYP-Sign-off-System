@@ -79,7 +79,7 @@ test('the history and the file of an incident name the same start, and the parts
     assert.equal(now.file.servers.started, now.file.to);
     assert.equal(now.file.impact.from, now.file.to);
     // the admin actions and the hardware reading are looked up for that opening too
-    const span = (table) => asked.find((q) => q.sql.includes(table)).params.map((d) => d.getTime() - T0);
+    const span = (table) => asked.find((q) => q.sql.includes(table)).params.filter((p) => p instanceof Date).map((d) => d.getTime() - T0);
     assert.deepEqual(span('FROM audit_logs'), [-10 * MIN, 20 * MIN]);
     assert.deepEqual(span('FROM hardware_samples'), [5 * MIN, 21 * MIN]);
     assert.ok(Date.now() - logHours * 60 * MIN < T0 - 10 * MIN, 'the server log reaches back to the start of part 1');
