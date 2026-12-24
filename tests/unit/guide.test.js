@@ -466,7 +466,7 @@ test('a second try of an open incident reads only what gave no answer, takes no 
     assert.deepEqual(said(await w.press('checks')), [409, 'nothing-to-check']);
 });
 
-test('a closed incident is never timed: the newest regular round stands in at its first look and at a second try, and it is not compared', async () => {
+test('a closed incident is never timed: the newest regular round stands in once, while no reading is saved, and a second look takes none', async () => {
     const closed = { status: 'resolved', last_seen_at: iso(at(16)), resolved_at: iso(at(27)) };
     const rounds = [...NORMAL, ...SLOW.slice(0, 3), round(at(19), 12), round(at(24), 12)];
     const ended = [['resolved', at(27), { auto: true }]];
@@ -481,11 +481,12 @@ test('a closed incident is never timed: the newest regular round stands in at it
     w.k.now = at(30);
     w.k.rounds.push(round(at(29), 13));
     const retry = await w.press('checks');
-    // compared, two regular rounds would read as a restart of the admin server
-    assert.deepEqual([said(retry), retry.body.step.did, retry.body.step.reading, retry.body.step.result, retry.body.step.waits, outcomes(retry.body.step.checks)], [[200, 'yes'], 'retry', { ...regular, ms: 13, at: at(29) }, null, null, ['exports clear']]);
+    // a reading is saved by now, so no round is taken a second time: the two could not be put in order
+    assert.deepEqual([said(retry), retry.body.step.did, retry.body.step.reading, retry.body.step.result, retry.body.step.waits, outcomes(retry.body.step.checks)], [[200, 'yes'], 'retry', null, null, null, ['exports clear']]);
+    assert.deepEqual(retry.body.guide.summary.last, regular);
     assert.deepEqual([w.calls.check, w.calls.records, said(await w.press('checks')), said(await w.press('recheck'))], [0, [['archive', 'exports', 'servers', 'pc'], ['exports']], [409, 'nothing-to-check'], [409, 'closed']]);
 
-    // an incident that closed after its first step: the same, and the reading of the press is not held against the round
+    // an incident that closed after its first step keeps the reading of that press, and no round is held against it
     const open = await world({ how: { audit_logs: ['fail'] } });
     await open.press('checks');
     await open.store.update(open.id, { status: 'resolved', resolved_at: iso(at(27)) });
@@ -493,7 +494,15 @@ test('a closed incident is never timed: the newest regular round stands in at it
     open.k.now = at(30);
     open.k.rounds.push(round(at(24), 12), round(at(29), 12));
     const later = await open.press('checks');
-    assert.deepEqual([later.body.step.did, later.body.step.reading.pid, later.body.step.reading.at, later.body.step.result, open.calls.check], ['retry', null, at(29), null, 1]);
+    assert.deepEqual([later.body.step.did, later.body.step.reading, later.body.step.result, later.body.guide.summary.last.pid, open.calls.check], ['retry', null, null, ADMIN, 1]);
+
+    // a first look that found no round yet takes one at the second try
+    const early = await world({ one: { ...closed, last_seen_at: iso(at(26)) }, events: ended, now: at(28), rounds: [...rounds], how: { audit_logs: ['fail'] } });
+    assert.equal((await early.press('checks')).body.step.reading, null);
+    early.k.now = at(30);
+    early.k.rounds.push(round(at(29), 13));
+    const second = await early.press('checks');
+    assert.deepEqual([second.body.step.did, second.body.step.reading, second.body.step.result], ['retry', { ...regular, ms: 13, at: at(29) }, null]);
 
     // no round after the alarm was last seen, a newest round without a database answer, or no such time: no reading
     const quiet = { at: iso(at(27, 30)), results: [{ key: 'kiosk', status: 'ok', latencyMs: 4 }] };
@@ -501,6 +510,22 @@ test('a closed incident is never timed: the newest regular round stands in at it
         const other = await world({ one: { ...closed, ...fields }, events: ended, now: at(28), rounds: [...rounds, ...more] });
         const out = await other.press('checks');
         assert.deepEqual([said(out), out.body.step.reading, out.body.step.archive, other.calls.check], [[200, 'yes'], null, null, 0], JSON.stringify(fields));
+    }
+});
+
+test('a second look at a closed incident says the same about an archive that ended as the first', async () => {
+    for (const end of [at(24), at(43)]) {
+        const w = await world({
+            one: { status: 'resolved', last_seen_at: iso(at(16, 30)), resolved_at: iso(at(27)) }, events: [['resolved', at(27), { auto: true }]], now: at(61),
+            rounds: [...NORMAL, ...SLOW.slice(0, 3), ...Array.from({ length: 9 }, (_, i) => round(at(19 + 5 * i), 12))], archives: [{ started_at: at(18, 40), finished_at: end, status: 'done' }],
+            admin: series(ADMIN, at(-200, 10), at(61)), wall: series(4300, at(-60, 10), at(61)), samples: minutes(-60, 60), how: { hardware_samples: ['fail', null] }
+        });
+        // the PC samples could not be read at first, so that check may be asked again
+        const first = await w.press('checks');
+        assert.deepEqual([first.body.step.did, outcomes(first.body.step.checks)[3], first.body.step.reading.pid, first.body.step.archive.code, first.body.guide.next.again], ['start', 'pc unknown unreadable', null, 'fits-reading', ['pc']]);
+        const second = await w.press('checks');
+        assert.deepEqual([said(second), second.body.step.did, outcomes(second.body.step.checks), second.body.step.reading, second.body.step.archive], [[200, 'yes'], 'retry', ['pc clear'], null, first.body.step.archive]);
+        assert.deepEqual([second.body.guide.summary.archive.code, second.body.guide.summary.last], ['fits-reading', first.body.step.reading]);
     }
 });
 

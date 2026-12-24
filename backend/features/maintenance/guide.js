@@ -115,7 +115,9 @@ function createGuide(given) {
     }
 
     // A closed incident is not timed again: what the database does now says nothing about a slowdown that is over. The
-    // newest regular round from after the alarm was last seen stands in. It has no pid, so the page calls it a regular check
+    // newest regular round from after the alarm was last seen stands in. It has no pid, so the page calls it a regular check.
+    // It is taken once, while no reading is saved: the same round a second time has no steady time to put the two in order,
+    // and what the first press said about an archive that ended would be lost
     function roundAfter(incident, runs, facts) {
         const newest = runs[runs.length - 1];
         const seen = timeOf(incident.last_seen_at);
@@ -216,14 +218,14 @@ function createGuide(given) {
             const got = await d.records(incident, events, RECORDS.filter((key) => mayAsk(state.checks[key])));
             ({ asked, checks } = got);
             const { runs, unread, lines } = got.serverOnly;
-            if (closed) reading = roundAfter(incident, runs, facts);
+            if (closed && !state.readings.length) reading = roundAfter(incident, runs, facts);
             now = Math.max(d.now(), reading ? reading.at : 0);
             // the checks of this press together with the saved ones: a lead is not undone by a look that failed
             const merged = stateOf([...events, { id: Infinity, type: 'guide', detail: { v: RULES_VERSION, opening, did, checks } }], opening);
             const before = state.steps[state.steps.length - 1];
             const readings = reading ? [...state.readings, reading] : state.readings;
-            // a regular round is no press of this process: compared, it would read as a restart of the admin server
-            result = state.newest && reading && !closed ? compare(state.newest, reading, CLOCK_JUMP_MS) : null;
+            // only two presses are compared: a regular round is taken while no reading is saved, so it never has one before it
+            result = state.newest && reading ? compare(state.newest, reading, CLOCK_JUMP_MS) : null;
             // asked is the one of this press, never a saved one
             archive = archiveThen({ asked, archive: merged.checks.archive, runs, unread: unread || state.unread > 0, readings, everySeconds, maxAgeMs, clockJumpMs: CLOCK_JUMP_MS });
             waits = result ? waitsSince({ servers: merged.checks.servers, lines, since: before.at, clock: result.clock, now }) : null;
