@@ -1,7 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for the AI Settings page while another program holds one of its two files, ai-settings.json or
-// aiops-settings.json, and does not share it. A second process really holds the file: on Windows it opens it without
-// sharing, elsewhere it takes the right to read it away. The real stores on a temp folder. Run: npm run test:unit
+// aiops-settings.json, and does not share it. On Windows, where the kiosk runs, a second process really holds the file.
+// Elsewhere no program can keep a file from the others, so there reading and replacing it fails in the same way inside this
+// test. The real stores on a temp folder. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -44,29 +45,32 @@ function clear() {
 const quiet = (t) => { for (const level of ['error', 'warn', 'log']) t.mock.method(console, level, () => {}); };
 
 const HOLDER = `
-const fs = require('fs');
 const [file, ms] = process.argv.slice(1);
-const windows = process.platform === 'win32';
-if (windows) fs.openSync(file, 0x10000000); else fs.chmodSync(file, 0); // open it, and share it with nobody
-const letGo = () => { if (!windows) fs.chmodSync(file, 0o644); process.exit(); };
+require('fs').openSync(file, 0x10000000); // open it, and share it with nobody
 process.stdout.write('held');
-if (Number(ms)) setTimeout(letGo, Number(ms)); else process.stdin.on('end', letGo).resume();
+if (Number(ms)) setTimeout(() => process.exit(), Number(ms)); else process.stdin.on('end', () => process.exit()).resume();
 `;
-// gives the function that ends it, or null when this account may open every file (then there is nothing to test). ms: it
-// ends by itself after that time
-async function hold(name, ms = 0) {
-    const child = spawn(process.execPath, ['-e', HOLDER, at(name), String(ms)], { stdio: ['pipe', 'pipe', 'inherit'] });
-    const gone = new Promise((resolve) => child.on('exit', resolve));
-    await new Promise((resolve) => child.stdout.once('data', resolve));
-    const letGo = async () => { child.stdin.end(); await gone; };
-    if (ms) return letGo;
-    try { fs.readFileSync(at(name)); } catch { return letGo; }
-    await letGo();
-    return null;
+// gives the function that ends it. ms: it ends by itself after that time
+async function hold(t, name, ms = 0) {
+    if (process.platform === 'win32') {
+        const child = spawn(process.execPath, ['-e', HOLDER, at(name), String(ms)], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const gone = new Promise((resolve) => child.on('exit', resolve));
+        await new Promise((resolve) => child.stdout.once('data', resolve));
+        return async () => { child.stdin.end(); await gone; };
+    }
+    const end = ms ? Date.now() + ms : Infinity;
+    const fails = [['readFileSync', 0], ['renameSync', 1]].map(([call, place]) => {
+        const real = fs[call];
+        return t.mock.method(fs, call, (...args) => {
+            if (args[place] === at(name) && Date.now() < end) throw Object.assign(new Error('EBUSY: resource busy or locked (test)'), { code: 'EBUSY' });
+            return real(...args);
+        });
+    });
+    return async () => fails.forEach((fail) => fail.mock.restore());
 }
 async function whileHeld(t, name, work) {
-    const letGo = await hold(name);
-    if (!letGo) return t.skip('this account may open every file');
+    const letGo = await hold(t, name);
+    assert.throws(() => fs.readFileSync(at(name)), { code: 'EBUSY' }, 'the file is really held');
     try { await work(); } finally { await letGo(); }
 }
 
@@ -151,6 +155,7 @@ test('all AI does not go on while nobody can know whether the advisor would star
         const out = press(admin, { all: true });
         assert.deepEqual([out.status, out.body.changed, out.rows, working(admin)], [500, [], [], []]);
         assert.match(out.body.error, /so nothing was changed\. The detection settings file \(aiops-settings\.json\) cannot be opened right now, so the server cannot see whether the Incident advisor is switched on\. Try again in a minute\.$/);
+        for (const value of [false, true]) assert.equal(press(admin, { translate: value }).status, 200, 'no feature starts with this switch');
     });
     assert.deepEqual([saved(OWN).all, working(admin)], [false, []]);
     assert.deepEqual([press(admin, { all: true }).status, working(admin)], [200, FEATURES]);
@@ -167,7 +172,7 @@ test('a detection settings file that is held for a moment during a save never ge
             if (own) put(OWN, own);
             put(DETECT, DETECTION);
             const admin = start();
-            const letGo = await hold(DETECT, ms);
+            const letGo = await hold(t, DETECT, ms);
             const { status } = press(admin, body);
             await letGo();
             const { advisor, ...rest } = saved(DETECT);
@@ -175,6 +180,30 @@ test('a detection settings file that is held for a moment during a save never ge
             const where = `${ms} ms, ${JSON.stringify(body)}`;
             assert.deepEqual([rest, advisor.model], [others, before.model], where);
             if (own) assert.equal(advisor.enabled, status === 200 ? body.incidentAdvisor : true, `${where}: the answer ${status} is true`);
+        }
+    }
+});
+
+test('a detection settings file that can be opened again in the middle of a save never makes an answer untrue', (t) => {
+    quiet(t);
+    const real = fs.readFileSync;
+    for (const body of [{ incidentAdvisor: false }, { incidentAdvisor: true }, { all: true, incidentAdvisor: false }]) {
+        for (let fails = 0; fails < 10; fails++) {
+            clear();
+            put(OWN, { ...ALL_ON, all: !body.all });
+            put(DETECT, DETECTION);
+            const admin = start();
+            let left = fails; // so many readings of the file fail, and the next one works
+            const held = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+                if (file === at(DETECT) && left-- > 0) throw Object.assign(new Error('EBUSY (test)'), { code: 'EBUSY' });
+                return real(file, ...rest);
+            });
+            const { status, rows } = press(admin, body);
+            held.mock.restore();
+            const enabled = status === 200 ? body.incidentAdvisor : true;
+            const where = `${fails} fail, ${JSON.stringify(body)}, ${status}`;
+            assert.deepEqual(saved(DETECT), { ...DETECTION, advisor: { ...DETECTION.advisor, enabled } }, where);
+            assert.deepEqual(rows.filter(([, type]) => type.endsWith('incidentAdvisor')), enabled ? [] : [['AI_SETTING_OFF', 'ai_settings:incidentAdvisor']], where);
         }
     }
 });

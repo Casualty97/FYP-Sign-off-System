@@ -120,7 +120,7 @@ async function saveAiSetting(key, value) {
     renderAiSettings();
     aiSettingsSay(`Saving: ${label} ${asked}`);
     let answer = null; // the server's answer when it says the save worked
-    let told = null; // its answer when it failed but carries the switches: it says all the page needs to know
+    let told = null; // its answer when it failed and says all the page needs to know: the switch did not change, or all AI is held off
     let reason = 'No usable answer came back from the server.';
     try {
         const response = await fetch('/api/admin/ai-settings', {
@@ -131,7 +131,7 @@ async function saveAiSetting(key, value) {
         const data = await response.json();
         if (response.ok && data.success) answer = data;
         else reason = data.error || `The server answered ${response.status}`;
-        if (!answer && data.settings && data.effective && Array.isArray(data.changed) && (data.held || !data.changed.includes(key))) told = data;
+        if (!answer && data.settings && data.effective && ((key === 'all' && data.held) || !data.changed.includes(key))) told = data;
     } catch { /* no answer, or one that cannot be read */ }
     if (!/[.!?]$/.test(reason)) reason += '.';
     aiSettingsSaves += 1;
@@ -144,12 +144,11 @@ async function saveAiSetting(key, value) {
         aiSettingsData = now;
         adminAiState = now.effective;
         const matches = now.settings[key] === value;
-        // a server that cannot read the switches shows them all off, so off can match although nothing was changed
-        const refused = told && !told.changed.includes(key);
         if (key === 'all' && matches && now.held) aiSettingsSay(`${label} ${is} ${asked} now, but not in the settings file. Read the note at the top of this page.`, 'error');
         else if (answer && matches) aiSettingsSay(`Saved: ${label} ${is} ${asked}.`);
-        else if (matches && !refused) aiSettingsSay(`${label} ${is} ${asked} now. The first answer of the server failed, so the page checked again.`);
+        else if (matches && !told) aiSettingsSay(`${label} ${is} ${asked} now. The first answer of the server failed, so the page checked again.`);
         else if (answer) aiSettingsSay(`The server saved ${label} as ${asked}, but ${it} ${value ? 'off' : 'on'} now. ${has} may have been changed again.`, 'error');
+        // here too when the server refused off: one that cannot read the switches shows them all off
         else aiSettingsSay(`Not saved. ${reason} ${now.held || now.fileNote || now.problem ? 'Read the note at the top of this page.' : 'The switches show what is saved now.'}`, 'error');
     } finally {
         aiSettingsBusy = false;
