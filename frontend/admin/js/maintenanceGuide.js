@@ -340,7 +340,7 @@ const maintenanceGuide = (() => {
     // The sentences that the panel and the incident file both show. named: with the time the incident opened, and in the
     // file with its day
     const slowText = (guide, named, view) => {
-        const n = guide.summary.slowInRow, day = named && view.file && view.day ? view.day(guide.opening) : '';
+        const n = guide.summary.slowInRow, day = named && view.day ? view.day(guide.opening) : '';
         return (num(n) && n > 0 ? 'Confirmed: at least ' + count(n, 'database check') + ' in a row ' + (n === 1 ? 'was' : 'were') + ' slow' : 'How many database checks in a row were slow is not recorded') +
             (named ? ', and the incident opened ' + (day ? 'on ' + day : 'at ' + clockOf(view)(guide.opening)) : '') + '.';
     };
@@ -563,7 +563,7 @@ const maintenanceGuide = (() => {
         // an incident can open again within the hour, so an earlier opening has its time too
         const day = (ms) => (clock(ms) ? new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'long' }) + ' at ' + maintenanceVerdict.when(ms, ms) : '');
         // the first line names the day of the opening, so only a time of another day has its day beside it
-        return filePart(guide, { day, clock: (ms) => (clock(ms) && dayOf(ms) === dayOf(guide.opening) ? maintenanceVerdict.when(ms, ms) : clock(ms)) });
+        return filePart(guide, { day, clock: (ms) => (dayOf(ms) === dayOf(guide.opening) ? maintenanceVerdict.when(ms, ms) : clock(ms)) });
     }
 
     // the guide of an incident for the fault panel, with what this page knows about its presses. data: its detail from miData()
