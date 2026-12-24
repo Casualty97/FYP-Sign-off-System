@@ -8,6 +8,7 @@ const auth = require('../../core/auth');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { logAudit } = require('../../core/audit');
+const { withoutVisitor } = require('../../core/log');
 const cacheStore = require('../analysis/cacheStore');
 const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
@@ -15,6 +16,7 @@ const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
+const { photosOfDeleted } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const saveGate = require('./saveGate');
 
@@ -75,7 +77,7 @@ function orphanGuard(criteria, collectedAt) {
     return criteria.feedbackBefore && criteria.feedbackBefore < recent ? criteria.feedbackBefore : recent;
 }
 
-// VIP leaves stay out of the archive (supervisor, 18 Nov 2026): a submission the tree draws in gold is never saved to a
+// VIP leaves stay out of the archive (supervisor, 18 Nov 2026): a submission of a name on the VIP list is never saved to a
 // zip or deleted, so the leaf stays on the tree with its name. Returns the ids of those submissions made before `before`
 // (the lookup itself is archivedLeaves.vipLeafIds, which Permanent Data Deletion uses too).
 const vipLeafIds = (before) => archivedLeaves.vipLeafIds('f.created_at < ?', [before]);
@@ -184,8 +186,8 @@ function criteriaFromSettings(s, now = new Date()) {
     };
 }
 
-async function prepareTarget(requested, estimatedBytes) {
-    const chosen = typeof requested === 'string' && requested.trim() ? requested.trim() : settingsStore.read().folder;
+async function prepareTarget(requested, savedFolder, estimatedBytes) {
+    const chosen = typeof requested === 'string' && requested.trim() ? requested.trim() : savedFolder;
     const problem = await files.folderRealProblem(chosen || '');
     if (problem) throw httpError(400, problem, 'folder');
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
@@ -210,9 +212,12 @@ async function setStage(runId, stage, extra = {}) {
 }
 
 // Starts a run and returns its id once the history row exists; the work carries on in the background.
-// Throws an error with .status 409 (busy) or 400 (nothing to archive, folder problem) before any row is written.
+// Throws an error with .status 409 (busy), 503 (the settings file cannot be used) or 400 (nothing to archive, folder
+// problem) before any row is written.
 async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, req = null, onFinish = null }) {
     if (state.busy) throw httpError(409, 'An archive is already running.');
+    const { settings, problem } = settingsStore.forRun();
+    if (problem) throw httpError(503, problem);
     state.busy = true;
     let started = false;
     try {
@@ -227,7 +232,7 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
                 ? 'Nothing to archive: the only records that match these dates are VIP leaves, and VIP leaves stay on the tree.'
                 : 'Nothing to archive: no records match these dates.');
         }
-        const target = await prepareTarget(folder, selection.estimatedBytes);
+        const target = await prepareTarget(folder, settings.folder, selection.estimatedBytes);
         const startedAt = new Date();
         const used = (await query('SELECT file_name FROM visitor_archives WHERE folder = ? AND file_name IS NOT NULL', [target])).map((r) => r.file_name);
         const fileName = files.pickArchiveName(target, startedAt, used, await fs.promises.readdir(target));
@@ -244,8 +249,8 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         const job = {
             runId, trigger, startedBy, criteria, deleteAfter: !!deleteAfter, folder: target, fileName, startedAt, selection, onFinish,
             collectedAt, guard: recentGuard(collectedAt),
-            // the "Leaves on the tree" setting as it is now; a later change only affects later archives
-            leaves: { mode: settingsStore.read().leaves, ...archivedLeaves.countDrawn(selection.records.feedback) },
+            // the "Leaves on the tree" setting as it was at the start; a later change only affects later archives
+            leaves: { mode: settings.leaves, ...archivedLeaves.countDrawn(selection.records.feedback) },
             req: req ? { ip: req.ip, headers: { 'user-agent': req.headers['user-agent'] } } : null
         };
         started = true;
@@ -400,39 +405,20 @@ async function purgeAnalysisCache(feedbackRecords) {
     if (texts.size) await cacheStore.purgeTexts(texts);
 }
 
-// Unlinks the photo files of the deleted rows that no remaining row points at; returns a warning or null
+// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null
 async function cleanUp(photoSources, feedbackRecords) {
-    const dbPaths = [...new Set((photoSources || []).map((s) => s.path).filter(Boolean))];
-    const stillUsed = new Set();
-    for (const part of chunks(dbPaths)) {
-        const rows = await query(
-            `SELECT photo_path AS p FROM feedback WHERE photo_path IN (?)
-             UNION SELECT processed_photo_path FROM feedback WHERE processed_photo_path IN (?)
-             UNION SELECT item_photo_path FROM lost_found_reports WHERE item_photo_path IN (?)`, [part, part, part]);
-        for (const row of rows) stillUsed.add(String(row.p).toLowerCase());
-    }
-    const problems = [];
-    for (const dbPath of dbPaths) {
-        if (stillUsed.has(dbPath.toLowerCase())) continue;
-        const file = files.resolveUploadPath(dbPath);
-        if (!file) continue;
-        try {
-            await fs.promises.unlink(file);
-        } catch (error) {
-            if (error.code !== 'ENOENT') problems.push(error.code || error.message);
-        }
-    }
+    const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
+    const { note } = await photos.finish(query);
     try {
         await purgeAnalysisCache(feedbackRecords || []);
     } catch (error) {
         console.debug(`Visitor archive: analysis cache purge skipped (${error.message})`);
     }
-    if (!problems.length) return null;
-    return `The records were deleted, but ${problems.length} photo file${problems.length === 1 ? '' : 's'} could not be removed (${problems[0]}).`;
+    return note ? `The records were deleted, but ${note}` : null;
 }
 
 async function finishRun(job, status, message, extra = {}) {
-    const error = message ? String(message).slice(0, 500) : null;
+    const error = message ? withoutVisitor(message).slice(0, 500) : null; // the history and the page show it
     try {
         await updateRun(job.runId, { status, stage: 'finished', finished_at: new Date(), error_message: error, ...extra });
     } catch (updateError) {
@@ -614,6 +600,7 @@ async function expireFiles(keepFiles, now = new Date(), by = 'system', req = nul
 
 async function overview() {
     const s = settingsStore.read();
+    const note = settingsStore.note(); // problem: why these may not be the saved settings, or null
     const now = new Date();
     const feedbackBefore = schedule.cutoffFor(s.feedback.keep, now);
     const lostFoundBefore = schedule.cutoffFor(s.lostFound.keep, now);
@@ -637,6 +624,7 @@ async function overview() {
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
     return {
         settings: s,
+        ...note,
         limits: settingsStore.LIMITS,
         defaults: { folder: files.DEFAULT_FOLDER },
         folder: await files.checkFolder(s.folder),
@@ -667,6 +655,7 @@ async function overview() {
 
 module.exports = {
     ACTIVE_STATUSES, httpError, formatSize, preview, criteriaFromSettings, startRun, ensureRecovered, isBusy: () => state.busy, progressFor,
-    getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, overview, readAutomationState, writeAutomationState
+    getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, overview, readAutomationState, writeAutomationState,
+    cleanUp, finishRun // for the unit tests
 };
 // <Jun Kai end>

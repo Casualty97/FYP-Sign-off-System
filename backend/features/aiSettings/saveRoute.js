@@ -15,7 +15,7 @@ function saveRoute({ aiSettings, logAudit }) {
         } catch (error) {
             console.error('Could not save the AI settings:', error.message);
             failed = true;
-            result = { changed: error.changed || [], held: error.held, why: error.say };
+            result = { changed: error.changed || [], held: error.held, why: error.say || error.forStaff }; // forStaff: about the detection settings file
         }
         if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
         const who = req.session.user && req.session.user.username;

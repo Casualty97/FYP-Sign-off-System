@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const STEP_TIMEOUT_MS = 5000;
 const MAX_BODY_BYTES = 512 * 1024;
 const MISSING_TABLE = 'Table maintenance_probe is missing: run npm run db:migrate';
+const NO_QUESTIONS = 'The feedback form has no questions to show';
 
 const result = (state, ms, summary, detail = null) => ({ state, ms, summary, detail });
 
@@ -134,7 +135,7 @@ async function questions({ request }) {
     let list;
     try { list = JSON.parse(answer.body).questions; } catch { list = null; }
     if (!Array.isArray(list)) return result('down', ms, 'The questions did not come back as a list');
-    if (!list.length) return result('warn', ms, 'The feedback form has no questions to show', { count: 0 });
+    if (!list.length) return result('warn', ms, NO_QUESTIONS, { count: 0 });
     return result('ok', ms, `${list.length} question${list.length === 1 ? '' : 's'} load`, { count: list.length });
 }
 
@@ -148,5 +149,5 @@ function mail({ emailCheck, maxAgeMs, now }) {
     return result('warn', null, `Not ready: ${emailCheck.summary || 'the mail login failed'}`);
 }
 
-module.exports = { makeRequester, selfHost, startScreen, database, questions, mail, STEP_TIMEOUT_MS, MISSING_TABLE };
+module.exports = { makeRequester, selfHost, startScreen, database, questions, mail, STEP_TIMEOUT_MS, MISSING_TABLE, NO_QUESTIONS };
 // <Jun Kai end>

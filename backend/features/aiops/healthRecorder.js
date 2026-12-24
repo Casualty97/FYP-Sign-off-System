@@ -89,10 +89,12 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     }
 
     async function prune() {
+        const days = retentionDays();
+        if (settings.note().problem) return; // the file with the saved number of days cannot be used now: nothing is deleted
         if (now() - state.lastPrune < PRUNE_EVERY_MS) return;
         state.lastPrune = now();
         try {
-            await run('DELETE FROM health_check_results WHERE checked_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [retentionDays()]);
+            await run('DELETE FROM health_check_results WHERE checked_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [days]);
         } catch (error) {
             report(error, 'prune');
         }

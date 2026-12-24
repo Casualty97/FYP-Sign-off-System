@@ -195,7 +195,6 @@ function updateParameterPreview() {
     showPreviewPart(preview, 'camera', camera);
     showPreviewPart(preview, 'upload', upload);
     showPreviewPart(preview, 'photo-none', !camera && !upload);
-    showPreviewPart(preview, 'photo-skip', !getCheckedValue('rule-photoRequired'));
     showPreviewPart(preview, 'beauty', beauty);
     setPreviewText(preview, 'beauty', `Beauty filter: ${getInputValue('param-beautyFilterStrength') || 'medium'}`);
     setPreviewText(preview, 'overlay', overlay ? `Overlay picked first: ${overlay}` : 'No overlay picked first');
@@ -296,27 +295,6 @@ function setRadioValue(name, value) {
 function getRadioBoolean(name) {
     const selected = document.querySelector(`input[name="${name}"]:checked`);
     return selected ? selected.value === 'true' : false;
-}
-
-function setCheckboxValues(name, values = []) {
-    const valueSet = new Set(values);
-    document.querySelectorAll(`input[name="${name}"]`).forEach(input => {
-        input.checked = valueSet.has(input.value);
-    });
-}
-
-function getCheckboxValues(name) {
-    return Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map(input => input.value);
-}
-
-function bytesToMegabytes(bytes, fallback) {
-    const number = Number(bytes);
-    return Number.isFinite(number) ? Math.round(number / 1024 / 1024) : fallback;
-}
-
-function megabytesToBytes(value, fallbackMb) {
-    const number = Number(value);
-    return Math.max(1, Number.isFinite(number) ? number : fallbackMb) * 1024 * 1024;
 }
 
 // An empty box gives the fallback (the default), not 0: an empty "Time at the Bottom Middle" used to save 0 and
@@ -541,6 +519,11 @@ function bindLandingLayoutPreview() {
     });
 }
 
+// <Jun Kai start> the photo and overlay settings as they were loaded. Their size and type limits are used by nothing, so the
+// page has no fields for them; a save sends them back the way they came
+let parametersWithoutField = {};
+// <Jun Kai end>
+
 function populateParameterForm(config) {
     const feedback = config.feedbackMessages || {};
     const content = config.contentSettings || {};
@@ -554,6 +537,7 @@ function populateParameterForm(config) {
     const badgeLeafStyles = config.badgeLeafStyles || {};
     const photo = config.photoSettings || {};
     const overlay = config.overlaySettings || {};
+    parametersWithoutField = { photo, overlay }; // <Jun Kai/>
     const assets = config.visualAssets || {};
     const layout = { ...DEFAULT_LANDING_LAYOUT_SETTINGS, ...(config.layoutSettings || {}) };
     const archive = config.archiveSettings || {}; // Auto-archive settings loaded into admin controls (Done by Caeden)
@@ -683,10 +667,6 @@ function populateParameterForm(config) {
     setInputValue('param-beautyFilterStrength', photo.beautyFilterStrength || 'medium');
     setInputValue('param-boomerangFrameDelayMs', photo.boomerangFrameDelayMs || 90); // changes made by nick
     setInputValue('param-boomerangQuality', photo.boomerangQuality || 'medium'); // Boomerang quality preset (DONE BY NICK)
-    setInputValue('param-maxPhotoFileSize', bytesToMegabytes(photo.maxPhotoFileSize, 5));
-    setCheckboxValues('photo-format', photo.supportedFormats || ['jpeg', 'png']);
-    setRadioValue('overlay-upload', overlay.enableOverlayUpload);
-    setInputValue('param-maxOverlayFileSize', bytesToMegabytes(overlay.maxOverlayFileSize, 10));
     setInputValue('param-gifOverlaySpeed', overlay.gifOverlaySpeed || 1); // changes made by nick
     setInputValue('param-backgroundDescription', feedbackStyle.backgroundDescription || '');
     setInputValue('param-feedbackBackground', feedbackStyle.backgroundCss || assets.feedbackBackground);
@@ -884,18 +864,15 @@ function collectParameterForm() {
             colors: collectBadgeLeafStyleColors()
         },
         photoSettings: {
+            ...parametersWithoutField.photo, // <Jun Kai/>
             beautyFilterEnabled: getRadioBoolean('beauty-filter'),
             beautyFilterStrength: getInputValue('param-beautyFilterStrength') || 'medium',
             boomerangFrameDelayMs: Math.max(40, Math.min(300, Number(getInputValue('param-boomerangFrameDelayMs')) || 90)), // changes made by nick
-            boomerangQuality: ['compact', 'medium', 'high'].includes(getInputValue('param-boomerangQuality')) ? getInputValue('param-boomerangQuality') : 'medium', // Boomerang quality preset (DONE BY NICK)
-            maxPhotoFileSize: megabytesToBytes(getInputValue('param-maxPhotoFileSize'), 5),
-            supportedFormats: getCheckboxValues('photo-format')
+            boomerangQuality: ['compact', 'medium', 'high'].includes(getInputValue('param-boomerangQuality')) ? getInputValue('param-boomerangQuality') : 'medium' // Boomerang quality preset (DONE BY NICK)
         },
         overlaySettings: {
-            enableOverlayUpload: getRadioBoolean('overlay-upload'),
-            maxOverlayFileSize: megabytesToBytes(getInputValue('param-maxOverlayFileSize'), 10),
-            gifOverlaySpeed: Math.max(0.25, Math.min(4, Number(getInputValue('param-gifOverlaySpeed')) || 1)), // changes made by nick
-            supportedFormats: ['png', 'jpg', 'jpeg']
+            ...parametersWithoutField.overlay, // <Jun Kai/>
+            gifOverlaySpeed: Math.max(0.25, Math.min(4, Number(getInputValue('param-gifOverlaySpeed')) || 1)) // changes made by nick
         },
         visualAssets: {
             feedbackBackground: feedbackBackground,
@@ -1071,5 +1048,4 @@ async function runConfiguredArchiveNow() {
 }
 
 function updateBeautyFilterOption() {}
-function updateOverlayUploadOption() {}
 

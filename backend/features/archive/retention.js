@@ -45,7 +45,7 @@ const fs = require('fs');
 const path = require('path');
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json'); // <Jun Kai/> the number of days is in it
 const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
-const { deletePhoto } = require('./photoDelete'); // <Jun Kai/>
+const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
 const LONGTERM_RETENTION_VALUES = new Set(['longterm', 'indefinite']);
@@ -56,11 +56,13 @@ const hasDate = (value) => value !== null && !Number.isNaN(new Date(value).getTi
 
 function getTemporaryRetentionDays() {
     // <Jun Kai start>
-    // null: the settings file cannot be used now (damaged, held by another program, or removed while this server runs).
-    // The settings store answers with its built in 7 days then, and a visitor who was promised 30 days would lose the
-    // photo after 7. The file is read only once here: it can become unreadable between two reads.
-    const config = settingsFile.read();
-    if (!config && settingsFile.state() !== 'missing') return null; // missing: a new kiosk
+    // null: the settings file cannot be used now (damaged, held by another program, or removed while this server runs), or
+    // the number of days in it is none.
+    // The settings store answers with older settings or its built in 7 days then, and a visitor who was promised 30 days
+    // would lose the photo after 7. The file is read only once here: it can become unreadable between two reads.
+    const config = settingsFile.lastGood();
+    if (!['ok', 'wrong', 'missing'].includes(settingsFile.state())) return null; // missing: a new kiosk
+    if (settingsFile.wrong().some((place) => 'contentSettings.temporaryRetentionDays'.startsWith(place))) return null;
     // <Jun Kai end>
     const days = Number(config?.contentSettings?.temporaryRetentionDays);
     return Number.isFinite(days) && days > 0 ? Math.max(1, Math.round(days)) : 7; // <Jun Kai/> 0.4 typed into the file is a day, not "at once"
@@ -159,9 +161,12 @@ const idsOf = (rows) => {
 };
 
 // What this run did, and what it could not do. The lines name no visitor and no file, because a file name holds the name
-function printResult({ photos, emails, undated, stuck, failed }) {
+function printResult({ photos, emails, undated, stuck, failed, again }) {
     const cleared = [photos && count(photos, 'photo'), emails && count(emails, 'email address', 'email addresses')].filter(Boolean);
     if (cleared.length) console.log(`🧹 Retention cleanup: ${cleared.join(' and ')} of expired sign offs cleared`);
+    // the photos that still stay were told when their record was deleted, and not again at every run
+    if (again.deleted) console.log(`🧹 Retention cleanup: ${count(again.deleted, 'photo')} of deleted records, which could not be deleted before, ${again.deleted === 1 ? 'is' : 'are'} gone now`);
+    if (again.left) console.debug(`🧹 Retention cleanup: ${count(again.left, 'photo')} of deleted records still cannot be deleted`);
     if (stuck.length) {
         const reasons = [...new Set(stuck.map((photo) => photo.problem))].join(', ');
         console.warn(`⚠️ Retention cleanup: ${count(stuck.length, 'photo')} could not be deleted (${reasons}). The path stays in the record and the next run tries again. ${idsOf(stuck)}`);
@@ -172,14 +177,14 @@ function printResult({ photos, emails, undated, stuck, failed }) {
 
 // Main cleanup function removes expired emails and photos
 async function cleanupExpiredData() {
-    const result = { photos: 0, emails: 0, undated: [], stuck: [], failed: [] };
+    const result = { photos: 0, emails: 0, undated: [], stuck: [], failed: [], again: { deleted: 0, left: 0 } };
     // a photo or an email that fails never keeps the others from being cleaned
     const step = async (work) => { try { await work(); } catch (error) { result.failed.push(error.message); } };
 
     await step(async () => {
         const days = getTemporaryRetentionDays(); // once per run, so the whole run goes by the same number
         if (days === null) {
-            console.warn('⚠️ Retention cleanup: nothing was cleaned, because the kiosk settings file (parametersConfig.json) could not be read and the number of days is in it. The next run tries again.');
+            console.warn('⚠️ Retention cleanup: nothing was cleaned, because the number of days could not be read from the kiosk settings file (parametersConfig.json). The next run tries again.');
             return;
         }
         const now = Date.now();
@@ -201,6 +206,7 @@ async function cleanupExpiredData() {
             if (feedback.email_encrypted) await step(() => clearEmail(feedback, isOver, result));
         }
     });
+    await step(async () => { result.again = await tryAgain(ask); }); // needs no number of days, so the settings file does not matter
     printResult(result);
 }
 // <Jun Kai end>

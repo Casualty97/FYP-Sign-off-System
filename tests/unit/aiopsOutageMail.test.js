@@ -27,7 +27,7 @@ const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((res
 const clock = (at) => new Date(at).toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit' });
 const day = (time) => `23 Dec 2026, ${time}`;
 const FAULT = 'Fault: Database not answering';
-const BACK = 'Fixed: Database answering again';
+const BACK = 'Database answering again';
 const back = (time) => `${BACK} (it was down from ${day(time)})`;
 
 // One admin server on a fake PC, a check a minute. w.dbError fails every query, w.storeError only those of the incident
@@ -130,16 +130,155 @@ test('90 minutes without the database: one email when it stops and one when it h
     assert.equal(Object.values(FIXES).some((fix) => fix.appliesTo({ detector: 'services', kind: 'down', subject: 'database' })), false, 'there is still no fix for the database');
 });
 
-test('an outage within the hour is only mailed when it still lasts at the end of the hour', async () => {
+// a pause of the checks: the PC sleeps for that long, or the admin server is off and then started again
+const paused = (k, minutes, restart) => { k.w.now += (minutes - 1) * MINUTE; if (restart) k.restart(); };
+const PAUSE = '(for example the PC slept or the admin server was off)';
+
+test('one outage in which the checks paused: one "Fault" email, and a last one that counts one outage and gives no length', async () => {
+    const story = (...more) => `The first check that failed was at ${day('9:09 am')} (Singapore time). ${more.join(' ')}`;
+    const between = (from, to) => `Between ${day(from)} and ${day(to)} the checks paused ${PAUSE}, and after that it still did not answer.`;
+    const stillDown = `The checks paused 2 times after that ${PAUSE}, and each time they went on it still did not answer.`;
+    const again = (time) => `It answered again at ${day(time)}.`;
+    for (const [name, work, at, wanted] of [
+        ['a sleep', async (k) => { paused(k, 8); await k.down(15); }, '9:45 am', story(between('9:12 am', '9:20 am'), again('9:35 am'))],
+        ['a server that was off', async (k) => { paused(k, 8, true); await k.down(15); await k.run(3); k.restart(); }, '9:45 am', story(between('9:12 am', '9:20 am'), again('9:35 am'))],
+        ['over the hour in which a "Fault" email holds the next one', async (k) => { paused(k, 120); await k.down(90); }, '12:52 pm', story(between('9:12 am', '11:12 am'), again('12:42 pm'))],
+        ['two pauses', async (k) => { paused(k, 8); await k.down(7); paused(k, 10); await k.down(7); }, '9:53 am', story(stillDown, again('9:43 am'))],
+        ['a pause before the answer too', async (k) => { paused(k, 8); await k.down(7); paused(k, 10); }, '9:46 am', story(between('9:12 am', '9:20 am'), `The last failed check on record was at ${day('9:26 am')}. When it came back after that is not known.`)],
+        ['a short time awake between two pauses is not on record', async (k) => { paused(k, 8); await k.down(3); paused(k, 18); await k.down(7); }, '9:57 am', story(between('9:12 am', '9:40 am'), again('9:47 am'))],
+        ['and neither is one before the answer', async (k) => { paused(k, 8); await k.down(4); }, '9:34 am', `The first check that failed was at ${day('9:09 am')} and the last one on record at ${day('9:12 am')} (Singapore time). When it came back after that is not known.`],
+        ['the clock went back in the pause', async (k) => { k.w.now -= 60 * MINUTE; await k.down(12); }, '8:35 am', `The first check that failed was at ${day('9:09 am')} (Singapore time). The PC's clock went back after that, so how long it was not answering is not known.`]
+    ]) {
+        await play({}, async (k) => {
+            await k.down(4); // 9:09 to 9:12
+            await work(k);
+            await k.run(30);
+            assert.deepEqual(k.log(), [`9:10 am ${FAULT}`, `${at} ${back('9:09 am')}`], name);
+            assert.equal(k.w.sent[1].lines[1], wanted, name);
+        });
+    }
+});
+
+test('a database that answered between two outages: they stay two, also when nobody saw when the first one ended', async () => {
+    for (const [name, work] of [
+        ['a later outage', async () => {}],
+        ['the state file of an older version', async (k) => {
+            const saved = k.saved();
+            delete saved.backs[0].heardAt;
+            fs.writeFileSync(k.file('mail.json'), JSON.stringify(saved));
+            k.restart();
+            await k.run(1);
+        }],
+        ...[60, 10].map((minutes) => [`the clock is set back ${minutes} minutes before the second one`, async (k) => { k.w.now -= minutes * MINUTE; k.restart(); await k.run(1); }])
+    ]) {
+        await play({}, async (k) => {
+            await k.down(4); // 9:09 to 9:12
+            paused(k, 20);
+            await k.run(2); // it answers at 9:32
+            await work(k);
+            await k.down(7);
+            const from = k.w.now - 6 * MINUTE;
+            await k.run(30);
+            assert.deepEqual(k.backs().map((m) => m.subject), [`${BACK} (it was down 2 times since ${day('9:09 am')})`], name);
+            assert.equal(k.backs()[0].lines[1], `It was not answering from ${day(clock(from))} to ${day(clock(from + 7 * MINUTE))} (Singapore time), 7 minutes. The checks counted 2 outages since ${day('9:09 am')}, and this was the last one.`, name);
+        });
+    }
+    // the end of the first one was seen, and right after it the clock went back: the second one seems to begin before it
+    await play({}, async (k) => {
+        await k.down(4); // 9:09 to 9:12
+        await k.run(1);
+        k.w.now -= HOUR;
+        await k.down(60); // from 8:14
+        await k.run(30);
+        assert.deepEqual(k.backs().map((m) => m.subject), [`${BACK} (it was down 2 times since ${day('9:09 am')})`]);
+    });
+    // an outage that was over joins one with a pause: 2 outages, and the last one has the pause
+    await play({}, async (k) => {
+        await k.down(3); // 9:09 to 9:11
+        await k.run(2);
+        await k.down(4); // 9:14 to 9:17
+        paused(k, 8);
+        await k.down(7); // 9:25 to 9:31
+        await k.run(20);
+        assert.deepEqual(k.log(), [`9:10 am ${FAULT}`, `9:42 am ${BACK} (it was down 2 times since ${day('9:09 am')})`]);
+        assert.match(k.w.sent[1].lines[1], /^The first check that failed was at 23 Dec 2026, 9:14 am .* It answered again at 23 Dec 2026, 9:32 am\. The checks counted 2 outages since 23 Dec 2026, 9:09 am, and this was the last one\.$/);
+    });
+});
+
+test('the "Fault" email of an outage in which the checks paused names its first failed check, and the next outage names its own', async () => {
+    const since = (mail) => mail.lines[1].match(/since (.*?) \(Singapore time\)/)[1];
+    await play({}, async (k) => {
+        k.w.mailReady = false;
+        await k.down(4); // 9:09 to 9:12
+        paused(k, 8, true);
+        k.w.mailReady = true;
+        await k.down(7);
+        assert.deepEqual([k.log(), since(k.w.sent[0])], [[`9:24 am ${FAULT}`], day('9:09 am')]);
+    });
+    // it began within an hour of the last email, and went on more than an hour after it
+    await play({}, async (k) => {
+        await k.down(3);
+        await k.run(20); // mailed at 9:22
+        k.w.mailReady = false;
+        await k.down(4); // from 9:32
+        paused(k, 120);
+        k.w.mailReady = true;
+        await k.down(8);
+        assert.equal(since(k.w.sent[2]), day('9:32 am'));
+        assert.equal(k.w.sent[2].lines[2], `The email of ${day('9:22 am')} said that the database was answering again. It has stopped again.`);
+    });
+    // an outage within an hour of the last "Fault" email, which waits for the end of that hour over a restart
+    await play({}, async (k) => {
+        await k.down(3); // 9:09 to 9:11
+        await k.run(2);
+        await k.down(4); // 9:14 to 9:17
+        paused(k, 20, true);
+        await k.down(60);
+        assert.deepEqual([k.log(), since(k.w.sent[1])], [[`9:10 am ${FAULT}`, `10:10 am ${FAULT}`], day('9:14 am')]);
+    });
+    // the database answered while the fault emails were off, and is down again when they are switched on
+    await play({}, async (k) => {
+        await k.down(4);
+        k.conf.faultEmails = false;
+        await k.run(70);
+        await k.down(1); // 10:23
+        k.conf.faultEmails = true;
+        await k.down(3);
+        assert.deepEqual([k.log(), since(k.w.sent[1])], [[`9:10 am ${FAULT}`, `10:24 am ${FAULT}`], day('10:23 am')]);
+    });
+    // the state file of an older version, whose last outage has its last email
+    await play({}, async (k) => {
+        fs.writeFileSync(k.file('mail.json'), JSON.stringify({ ...k.saved(), outage: { since: START - 5 * HOUR, down: true, back: true, again: false }, ended: { 'services:down:database': START - 4 * HOUR } }));
+        k.restart();
+        await k.down(8); // from 9:09
+        assert.equal(since(k.w.sent[0]), day('9:09 am'));
+    });
+    // the count of the outage is lost in the pause, so its end is never told. The database answered, so the next one is new
+    await play({}, async (k) => {
+        await k.down(4);
+        fs.rmSync(k.file('outage.json'));
+        paused(k, 8, true);
+        await k.run(60);
+        k.restart();
+        await k.down(8); // from 10:20
+        assert.deepEqual([k.log(), since(k.w.sent[1])], [[`9:10 am ${FAULT}`, `10:24 am ${FAULT}`], day('10:20 am')]);
+    });
+});
+
+test('an outage soon after the last email is mailed as soon as it counts, and its own last email waits for a quiet hour', async () => {
     const first = [`9:10 am ${FAULT}`, `9:21 am ${back('9:09 am')}`];
-    for (const [minutes, more] of [[20, []], [21, [`10:10 am ${FAULT}`, `10:21 am ${back('9:50 am')}`]]]) {
+    // a restart keeps what was sent. After one an outage counts from its 5th minute on
+    for (const [restart, minutes, counted, over] of [[false, 2, '9:51 am', '10:52 am'], [false, 20, '9:51 am', '11:10 am'], [true, 20, '9:54 am', '11:10 am']]) {
         await play({}, async (k) => {
             await k.down(2);
             await k.run(39);
-            k.restart(); // the hour is kept over a restart
+            if (restart) k.restart();
             await k.down(minutes); // from 9:50
             await k.run(90);
-            assert.deepEqual(k.log(), [...first, ...more], `${minutes} minutes`);
+            assert.deepEqual(k.log(), [...first, `${counted} ${FAULT}`, `${over} ${back('9:50 am')}`], `${minutes} minutes`);
+            assert.equal(k.w.sent[2].lines[2], `The email of ${day('9:21 am')} said that the database was answering again. It has stopped again.`);
+            assert.match(k.w.sent[2].lines[3], /once it has answered again for about an hour\.$/);
+            assert.match(k.w.sent[0].lines[2], /once it has answered again for about 10 minutes\.$/);
         });
     }
 });
@@ -205,6 +344,8 @@ test('the last email is dropped after a day, and not one check sooner', async ()
             await k.run(2);
             assert.equal(k.backs().length, wanted, `${minutes} minutes after it was due`);
             assert.deepEqual(k.saved().backs, []);
+            await k.down(8); // the checks give MySQL 5 minutes after the jump
+            assert.equal(/said that the database was answering again/.test(k.w.sent[k.w.sent.length - 1].lines.join(' ')), wanted === 1, 'only an email that went out is named');
         });
     }
 });
@@ -221,14 +362,14 @@ test('a slow mail server: no email goes out twice, and never an older "answering
     });
     await play({}, async (k) => {
         await k.down(60); // 9:09 to 10:08
-        const release = k.hold('Fixed');
+        const release = k.hold('Database');
         await k.run(12); // on its way since 10:19
         await k.down(5); // from 10:21
         assert.equal(k.w.sent.length, 1);
         k.w.dbError = refused();
         await release();
         await k.down(1);
-        await k.run(12);
+        await k.run(62); // it stopped again before the older email arrived, so the next last one waits for an hour
         assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT, back('9:09 am'), FAULT, back('10:21 am')]);
     });
 });
@@ -236,7 +377,7 @@ test('a slow mail server: no email goes out twice, and never an older "answering
 test('an outage that ends while an older last email is on its way gets its own, 10 minutes later, also when the older one fails', async () => {
     await play({}, async (k) => {
         await k.down(60); // 9:09 to 10:08
-        let release = k.hold('Fixed');
+        let release = k.hold('Database');
         await k.run(12); // on its way since 10:19
         await k.down(3); // from 10:21
         await k.run(1);
@@ -244,7 +385,7 @@ test('an outage that ends while an older last email is on its way gets its own, 
         await release();
         await k.run(15);
         k.w.refuse = false;
-        release = k.hold('Fixed');
+        release = k.hold('Database');
         await k.run(1); // both are due now, and a third outage ends while the older one is on its way
         await k.down(3); // from 10:41
         await release();
@@ -263,7 +404,9 @@ test('an outage that ends while an older last email is on its way gets its own, 
         await k.run(5);
         assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am')]);
         k.w.storeError = null;
-        await k.run(12);
+        await k.run(46);
+        assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am')], 'two emails in this hour, and the third is kept for a new outage');
+        await k.run(2); // the first of them went out at 10:13
         assert.deepEqual(k.backs().map((m) => m.subject), [back('9:09 am'), back('10:12 am')]);
     });
 });
@@ -355,7 +498,7 @@ test('an answer that took 20 minutes: the email does not say that the database a
         await k.down(5); // 9:09 to 9:13
         k.w.takes = 20 * MINUTE;
         await k.run(15);
-        assert.equal(k.backs()[0].lines[1], `The first check that failed was at ${day('9:09 am')} and the last one at ${day('9:13 am')} (Singapore time). When it came back after that is not known.`);
+        assert.equal(k.backs()[0].lines[1], `The first check that failed was at ${day('9:09 am')} and the last one on record at ${day('9:13 am')} (Singapore time). When it came back after that is not known.`);
     });
 });
 
@@ -374,7 +517,7 @@ test('a last email that cannot be tried never holds the email of another fault, 
     });
 });
 
-test('damaged emails in the state file are left out, and switching the fault emails off forgets the ones that wait', async () => {
+test('damaged emails in the state file are left out, and the ones that wait go out after the fault emails are switched on again', async () => {
     await play({}, async (k) => {
         const saved = k.saved();
         const good = { since: START - HOUR, until: START - HOUR + 5 * MINUTE, endKnown: true, dueAt: START, first: START - 2 * HOUR, times: 3 };
@@ -386,7 +529,7 @@ test('damaged emails in the state file are left out, and switching the fault ema
             return k.w.sent.map((m) => m.subject);
         };
         const counted = `${BACK} (it was down 3 times since ${day('7:00 am')}) (sent late)`;
-        assert.deepEqual(await load([null, 'x', {}, ...Object.keys(good).filter((key) => key !== 'endKnown').map((key) => ({ ...good, [key]: 'x' })), good]), [counted]);
+        assert.deepEqual(await load([null, 'x', {}, ...Object.keys(good).filter((key) => key !== 'endKnown').map((key) => ({ ...good, [key]: 'x' })), ...['x', [null], [[1]], [[1, 'x']]].map((pauses) => ({ ...good, pauses })), good]), [counted]);
         assert.deepEqual(k.saved().backs, [], 'the damaged ones do not stay in the list');
         await load('none');
         await k.down(8); // 5 minutes after a start do not count
@@ -398,9 +541,10 @@ test('damaged emails in the state file are left out, and switching the fault ema
         for (const primed of [true, false]) {
             k.conf.faultEmails = false;
             await load([good], { primed });
+            assert.deepEqual(k.w.sent, [], `primed: ${primed}`);
             k.conf.faultEmails = true;
             await k.run(1);
-            assert.deepEqual(k.w.sent, [], `primed: ${primed}`);
+            assert.deepEqual(k.w.sent.map((m) => m.subject), [counted], `primed: ${primed}`);
         }
     });
 });
@@ -420,5 +564,79 @@ test('one failed check is no outage, and an outage that ends while the address l
         await k.run(15);
         assert.deepEqual([k.w.sent, k.outage()], [[], { current: null, finished: [] }]);
     });
+});
+
+test('an outage that comes back every 15 minutes: the newest email never says "Fixed" once a new outage counts, and at most 3 go out in an hour', async () => {
+    await play({}, async (k) => {
+        let wrong = 0;
+        for (let i = 0; i < 20; i++) {
+            await k.down(3);
+            if (k.w.sent[k.w.sent.length - 1].subject !== FAULT) wrong++;
+            await k.run(12);
+        }
+        assert.equal(wrong, 0, 'checks that failed while the newest email said "Fixed"');
+        const at = k.w.sent.map((m) => m.at);
+        assert.ok(at.every((from) => at.filter((t) => t >= from && t - from < HOUR).length <= 3), k.log().join(' | '));
+        await k.run(60);
+        const log = k.log();
+        assert.deepEqual([log.length, log.slice(0, 4)], [8, [`9:10 am ${FAULT}`, `9:22 am ${back('9:09 am')}`, `9:25 am ${FAULT}`, `10:25 am ${FAULT}`]]);
+        // 9:24 am to 1:54 pm: 19 outages, and every one is in the last email
+        assert.equal(log[7], `2:57 pm ${BACK} (it was down 19 times since ${day('9:24 am')})`);
+    });
+});
+
+test('fault emails switched off during an outage: its last email goes out once they are on again, and an outage nobody read about sends nothing', async () => {
+    for (const [name, mailedFirst, wanted] of [['mailed before', true, [FAULT, `${back('9:09 am')} (sent late)`]], ['not mailed', false, []]]) {
+        await play({}, async (k) => {
+            k.conf.faultEmails = mailedFirst;
+            await k.down(5);
+            k.conf.faultEmails = false;
+            await k.down(5);
+            await k.run(20);
+            await k.down(3); // while they are off, from 9:39
+            await k.run(20);
+            assert.equal(k.w.sent.length, mailedFirst ? 1 : 0, name);
+            k.restart();
+            k.conf.faultEmails = true;
+            await k.run(5);
+            const subjects = k.w.sent.map((m) => m.subject);
+            assert.deepEqual(subjects, mailedFirst ? [FAULT, `${BACK} (it was down 2 times since ${day('9:09 am')}) (sent late)`] : wanted, name);
+        });
+    }
+});
+
+test('an older last email that goes out while a newer outage still runs: the next failed check mails the outage again', async () => {
+    await play({}, async (k) => {
+        await k.down(60); // 9:09 to 10:08
+        await k.run(3);
+        await k.down(10); // from 10:12, mailed at 10:13
+        k.w.storeError = failed('something odd'); // proves nothing, but the address list can be read
+        await k.run(2);
+        assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT, FAULT, back('9:09 am')]);
+        k.w.storeError = null;
+        await k.down(5);
+        assert.deepEqual(k.w.sent.slice(3).map((m) => m.subject), [FAULT], 'the same outage, but the newest email said that the database answers');
+        assert.match(k.w.sent[3].lines[1], /has not reached the MySQL database since 23 Dec 2026, 10:12 am/);
+        await k.run(75);
+        assert.deepEqual(k.w.sent.slice(4).map((m) => m.subject), [back('10:12 am')]);
+    });
+});
+
+test('a quiet hour stays an hour when another outage joins it, when the clock is set back and over a restart', async () => {
+    for (const [name, change, wanted] of [
+        ['nothing else', async () => {}, '10:26 am'],
+        ['an outage that joins it, at 9:46 and 9:47', async (k) => { await k.down(2); k.restart(); }, '10:48 am'],
+        ['the clock goes back 3 hours, to 6:45', async (k) => { k.w.now -= 3 * HOUR; }, '7:46 am']
+    ]) {
+        await play({}, async (k) => {
+            await k.down(2);
+            await k.run(12); // the last email at 9:21
+            await k.down(3); // 9:23 to 9:25
+            await k.run(20); // 9:45
+            await change(k);
+            await k.run(70);
+            assert.deepEqual(k.backs().slice(1).map((m) => clock(m.at)), [wanted], name);
+        });
+    }
 });
 // <Jun Kai end>

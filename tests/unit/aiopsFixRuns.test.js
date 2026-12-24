@@ -102,7 +102,7 @@ test('proof is passed only when the check after the run passed, and the last fau
         [false, 'unknown', done(3, 2, 'a', { ok: null })]
     ]) {
         assert.deepEqual(proof({ fix: began, done: answer, verified }), [ok, wanted, false]);
-        assert.match(howFixed({ resolved_by: 'auto' }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, began, answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }], at(0)), says[wanted]);
+        assert.match(howFixed({ status: 'resolved', resolved_by: 'auto', resolved_at: at(20) }, [{ id: 1, at: at(0), type: 'opened', detail: {} }, began, answer, verified, { id: 9, at: at(20), type: 'resolved', detail: { auto: true } }], at(0)), says[wanted]);
     }
     for (const kind of [{ dryRun: true }, { test: true }]) assert.deepEqual(proof({ fix: fix(2, 1, 'a', kind), done: done(3, 1, 'a', kind) }), [true, null, false]);
 });
