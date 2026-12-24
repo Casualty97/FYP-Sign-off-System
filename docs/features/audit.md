@@ -9,6 +9,7 @@
 - tests/unit/auditRoutes.test.js: every route that changes something, with its row or the reason why it has none
 - backend/core/audit.js: the same logAudit for feature routers (the Visitor Data Archive writes VISITOR_ARCHIVE_SETTINGS, _RUN, _AUTO, _UNLOCK, _UNLOCK_FAILED, _DOWNLOAD, _DECRYPT, _DELETE_FILE, _EXPIRE, _DELETE_PHOTOS_STARTED and _DELETE_PHOTOS)
 - backend/core/pendingAudit.js: keeps the entries of backend/core/audit.js in files on the PC until the database has them (see "While the database is down"); table audit_receipts (migration 025); tests in tests/unit/pendingAudit.test.js
+- backend/core/auditSince.js: remembers from when on every admin action has a row, in backend/data/audit-since.json; tests in tests/unit/auditSince.test.js
 - frontend/admin/js/audit.js
 
 **What it does**
@@ -36,7 +37,7 @@ The three downloads of the feedback, the archive and the photos write their row 
 
 **While the database is down**
 
-Many settings are kept in files and still save while MySQL is down: the start screen, the kiosk and tree settings, the mail account, the badge email texts, the AI settings, the detection settings, Undo and Keep of an Operating Hours change, the sign out after no activity, the hardware alert lines, the health settings and the visitor archive settings. A sign out goes through then too. Their audit entries used to be lost, because the audit log is in the database. Now every entry that goes through backend/core/audit.js is kept on the PC until the database has it. Since 25 Dec 2026 that is every entry except the data exports:
+Many settings are kept in files and still save while MySQL is down: the start screen, the kiosk and tree settings, the mail account, the badge email texts, the AI settings, the detection settings, Undo and Keep of an Operating Hours change, the sign out after no activity, the hardware alert lines, the health settings and the visitor archive settings. A sign out goes through then too. Their audit entries used to be lost, because the audit log is in the database. Now every entry is kept on the PC until the database has it, because every row goes through backend/core/audit.js:
 
 1. Before the admin gets the answer, the entry is written as one small file in backend/data/pending-audit. The file name is the time of the action and an id.
 2. Right after that the server sends the entry to the database on a connection of its own. It waits at most 2 seconds for the connection and 5 seconds for each answer, so a database that hangs holds up neither the page nor the other connections.
@@ -53,13 +54,18 @@ Limits, all in LIMITS at the top of backend/core/pendingAudit.js:
 - A file that holds no whole entry, or an entry the database refuses because of its values, gets the ending .damaged and is not sent. At most the 100 newest stay, for 30 days, and the server prints one line for each file it deletes.
 - A table that something else has locked is waited for 4 seconds, then the entry waits for the next try. The database ends that wait itself, so it does not keep one more connection for every try.
 - The console never shows more of an entry than its action, for example AI_SETTING_OFF.
-- Only a started server uses the folder. Tests and scripts that load backend/core/audit.js write straight to the database.
+- Only a started server puts entries into the folder. Tests and scripts that load backend/core/audit.js write straight to the database.
+- between() gives the entries of a time window that the database does not have yet, each with its action, admin and time only. The incident file shows them (docs/features/maintenance.md). It opens at most 100 files and says how many it left out.
 
 The database panel of the Maintenance page says how many entries wait and how many could not be kept. It reads GET /api/admin/maintenance/local, where `audit` holds these numbers of the admin server: `readable` (false when the folder could not be read, and then the other numbers of the folder are null), `waiting`, `damaged`, `oldestAt` (the time of the oldest entry that waits), `stopped` (the error code that ended the last try, null when it got through) and `notKept` (since the admin server started, split into requests with and without a sign in).
 
+**From when on every action has a row**
+
+Older versions wrote no row for the operating hours, Start, Close, the mode, the tablets, the assets and more, so a row that is missing from that time proves nothing. The admin server writes the time of its first start with those rows into backend/data/audit-since.json and never changes it. A damaged file gets the time of now, which only says less than could be said. A file that cannot be opened is left alone and counts as not known. The incident file says from when on the rows exist, for an incident whose 30 minutes began before that. When an older version runs again for a while, its changes have no row and nothing says so.
+
 What can still be lost:
 
-- The entry of a data export (DATA_EXPORT_...), when the connection breaks at that moment. backend/features/archive/exportRoutes.js still has a logAudit of its own that writes straight to the database.
+- An entry that could not be kept on the PC (the list of 1000 is full, or the disk is), when the database does not take it at that moment either.
 - The entry of a kiosk start, when the admin server stops in the up to 30 seconds before the kiosk answers. The History list of the Operating Hours page has that press.
 - The entry of a visitor data archive that a restart cut off and that was finished afterwards. Its own history shows it.
 - An entry whose file was written in the same second as a power cut.

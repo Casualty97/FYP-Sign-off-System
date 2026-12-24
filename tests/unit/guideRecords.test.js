@@ -308,7 +308,7 @@ test('an export, a clean up or a delete whose entry still waits on this PC is ne
     assert.deepEqual(k.asked.filter((name) => ['waiting', 'audit_logs'].includes(name)), ['waiting', 'audit_logs']);
 });
 
-test('only a data export still writes its row past core/audit.js, where it cannot wait', () => {
+test('every audit row goes through core/audit.js, where it can wait', () => {
     const straight = [];
     for (const dir of ['core', 'features'].map((name) => path.join(__dirname, '../../backend', name))) {
         for (const name of fs.readdirSync(dir, { recursive: true }).filter((file) => file.endsWith('.js'))) {
@@ -316,7 +316,7 @@ test('only a data export still writes its row past core/audit.js, where it canno
             if (/INSERT INTO audit_logs/.test(text)) straight.push(path.basename(name));
         }
     }
-    assert.deepEqual(straight.sort(), ['audit.js', 'exportRoutes.js', 'pendingAudit.js'], 'guideRecords.js and docs/features/audit.md say which rows can be lost');
+    assert.deepEqual(straight.sort(), ['audit.js', 'pendingAudit.js'], 'guideRecords.js and docs/features/audit.md say which rows can be lost');
 });
 
 test('an archive or a delete that wrote its row after the alarm counts up to the first normal check, and nothing from days later', async () => {
