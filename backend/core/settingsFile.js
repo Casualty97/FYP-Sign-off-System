@@ -168,8 +168,8 @@ function read(entry, orLast = false) {
     const found = look(entry);
     entry.last = found.state;
     const last = orLast && !found.data && entry.kept ? parseJson(entry.kept) : null;
-    if (last || found.state === 'wrong') entry.stale = true;
-    else if (found.state !== 'ok') entry.guessed = true; // whoever asked got the built in settings and may save them later
+    if (last) entry.stale = true;
+    else if (found.state !== 'ok') entry.guessed = true; // whoever asked got settings that are not in the file and may save them later
     if (found.state !== entry.told) {
         if (howText(entry, found.state)) console.error(`⚠️ ${entry.name} ${howText(entry, found.state)}${found.error ? ` (${found.error.code})` : ''}. ${nowText(entry, found.state)}${entry.waits ? ` ${entry.waits}` : ''}`);
         entry.told = found.state;
