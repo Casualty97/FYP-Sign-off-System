@@ -14,7 +14,7 @@ const { MISSING_TABLE } = require('../../backend/features/maintenance/probes');
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const NOW = Date.parse('2026-12-17T04:00:00.000Z'); // 12:00 in Singapore
-const IDLE = /Nothing to do yet|Nothing else to do|needs no action|short.lived change/i;
+const IDLE = /Nothing to do yet|Nothing else to do|needs no action|short.lived change|keep an eye on it|resolves itself/i;
 const texts = (help) => help.steps.concat(help.fallback ? help.fallback.steps : []).map((s) => s.text).join('\n');
 const adviceText = (advice) => [advice.summary, ...advice.causes.map((c) => c.cause), advice.why].join('\n');
 // every action a model answer may name, no advice at all, and an answer with an action nobody knows
@@ -62,6 +62,8 @@ test('every visitor path fault gets steps of its own: what is broken, what to lo
     assert.match(of('questions down'), /\*\*MySQL database\*\*/);
     assert.match(of('questions warn'), /\*\*Questions\*\* in the sidebar[\s\S]*\*\*Active\*\*/);
     assert.match(of('save down'), /\*\*Feedback\*\* in the sidebar/);
+    // the last run decides: a form without questions that then fails fully gets the steps of the failure
+    assert.deepEqual(playbooks.helpFor({ ...PATH_CASES['questions warn'], evidence: { ...PATH_CASES['questions warn'].evidence, state: 'down' } }, null), playbooks.helpFor(PATH_CASES['questions down'], null));
 });
 
 test('no answer of the rules or the local AI brings "Nothing to do yet" back to a visitor path fault', () => {

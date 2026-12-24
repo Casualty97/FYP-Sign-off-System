@@ -98,10 +98,12 @@ test('rule-based advice fits each detector, and every step it names is on the li
     assert.equal(step('drift', 'rising', 'memory', { shape: 'climb' }), 'restart-kiosk-server');
     assert.equal(step('spike', 'high', 'cpu'), 'close-heavy-apps');
     assert.equal(step('test', 'sample'), 'none');
-    for (const detector of ['disk', 'services', 'tablets', 'logs', 'drift', 'spike', 'timeOfDay', 'test', 'path']) {
+    for (const detector of ['disk', 'services', 'tablets', 'logs', 'drift', 'spike', 'timeOfDay', 'test', 'path', 'other']) {
         const advice = advisor.ruleAdvice({ detector, kind: 'x', subject: 'kiosk' });
         assert.ok(Object.hasOwn(advisor.ACTIONS, advice.action), `${detector}: ${advice.action} is on the list`);
-        assert.ok(advice.summary && advice.causes.length >= 1);
+        assert.ok(advice.summary);
+        // nothing is known about a kind without rules, so no cause is made up for it
+        assert.equal(advice.causes.length >= 1, detector !== 'other', detector);
     }
 });
 

@@ -138,7 +138,7 @@ const PATH_STEPS = {
     save: () => [
         RULES.save.means,
         TRY_AGAIN,
-        'Open **Feedback** in the sidebar and look at the date of the newest entry: it shows whether sign offs of visitors still arrive.',
+        'Open **Feedback** in the sidebar and look at the newest **Date** in the list: it shows when the last sign off of a visitor was saved.',
         DB_CARDS,
         PATH_LOG, PATH_HELP
     ],
