@@ -428,6 +428,29 @@ test('a follow up reading of the database whose INSERT never ends does not hold 
     } finally { t.mock.timers.reset(); s.cleanup(); }
 });
 
+test('a shorter check interval set just before the database answers again keeps the end of the outage known', async () => {
+    const s = setup();
+    try {
+        s.w.conf.intervalSeconds = 600;
+        s.runner.start();
+        await s.advance(20 * MINUTE);
+        await s.check();
+        s.w.db = 'refuse';
+        for (let i = 0; i < 2; i++) { await s.advance(10 * MINUTE - 1000); assert.ok((await s.check()) instanceof Error); }
+        // 8 minutes after the last failed check the database is back and an admin sets 60 seconds. The first check after
+        // that comes more than the 5 minutes allowed for 60 seconds after the last failed one, but the engine never slept
+        await s.advance(8 * MINUTE);
+        s.w.db = 'ok';
+        s.w.conf.intervalSeconds = 60;
+        s.runner.applySettings(s.w.conf);
+        await s.advance(4000);
+        assert.equal((await s.check()).skipped, null);
+        const [row] = await s.memory.list({ status: 'all' });
+        assert.equal(row.title, 'Database down for 18 minutes', 'the end is the first good check, not "last failed check"');
+        assert.equal(row.evidence.endKnown, true);
+    } finally { s.cleanup(); }
+});
+
 test('the outage counter keeps how many failed checks were time limits, also over a restart, and a refused one has no such field', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-hang-outage-'));
     const file = path.join(dir, 'aiops-outage.json');

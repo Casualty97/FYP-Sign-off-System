@@ -282,7 +282,7 @@ function createRunner(overrides = {}) {
     async function saveOutages(nowMs, aliveMs) {
         const tracked = tracker();
         if (!tracked.pending()) return;
-        if (!tracked.ready({ nowMs, gapMs: gapMs(), aliveMs }).length) return;
+        if (!tracked.ready({ nowMs, gapMs: gapMs() }).length) return;
         await databaseAnswers();
         const records = tracked.ready({ nowMs: d.now().getTime(), gapMs: gapMs(), aliveMs }); // the answer can take a while
         const conf = current() || {};
