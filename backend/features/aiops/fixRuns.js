@@ -63,9 +63,11 @@ const newestRun = (fix, done, verified) => allRuns(inOrder([fix, done, verified]
 
 // An incident that closed because its alarm stayed quiet. The app sees that the alarm stopped, but never why it stopped: a
 // start from Operating Hours or by hand on the PC is not on the incident. So a fix is only told as what ended the fault
-// (byFix) when the check after it passed, it started something, the alarm stopped within one health check of it, and the
-// incident closed as soon as it could: quietMs after the alarm was last on (clearAfterMinutes, two checks and a minute).
-// late: it closed later than that, so nothing looked at the alarm in between, for example in closed hours.
+// (byFix) when its start is recorded as gone through and it started something, the check after it passed, the alarm stopped
+// within one health check of it, and the incident closed as soon as it could: quietMs after the alarm was last on
+// (clearAfterMinutes, two checks and a minute). A start whose answer was lost could have found the kiosk server running.
+// late: it closed later than that, so nothing looked at the alarm in between, for example in closed hours. Then nobody
+// knows when the fault ended, and no fix is told as its end.
 // run: the newest real run since the incident last opened (allRuns), or null. gone: from the last alarm to the closing.
 // The last fault email and the Maintenance page both ask here, so they go by one rule.
 function quietEnd(row, closedAt, run, conf = {}) {
@@ -74,9 +76,8 @@ function quietEnd(row, closedAt, run, conf = {}) {
     const quietMs = secondsOr(conf.clearAfterMinutes * 60, 600) + 2 * everyMs + 60000;
     const seenAt = ms(row.last_seen_at);
     const gone = ms(closedAt) - seenAt;
-    const after = ms(closedAt) - ms(run && run.at);
     const seenAfter = seenAt - ms(run && run.at);
-    const byFix = !!run && run.check === 'passed' && !run.nothing && gone >= 0 && after <= healthMs + quietMs && seenAfter >= -2 * everyMs && seenAfter < healthMs;
+    const byFix = !!run && run.started === true && !run.nothing && run.check === 'passed' && gone >= 0 && gone <= quietMs && seenAfter >= -2 * everyMs && seenAfter < healthMs;
     return { gone, late: gone > quietMs, byFix };
 }
 
