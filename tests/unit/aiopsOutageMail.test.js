@@ -183,6 +183,15 @@ test('a database that answered between two outages: they stay two, also when nob
             assert.equal(k.backs()[0].lines[1], `It was not answering from ${day(clock(from))} to ${day(clock(from + 7 * MINUTE))} (Singapore time), 7 minutes. The checks counted 2 outages since ${day('9:09 am')}, and this was the last one.`, name);
         });
     }
+    // the end of the first one was seen, and right after it the clock went back: the second one seems to begin before it
+    await play({}, async (k) => {
+        await k.down(4); // 9:09 to 9:12
+        await k.run(1);
+        k.w.now -= HOUR;
+        await k.down(60); // from 8:14
+        await k.run(30);
+        assert.deepEqual(k.backs().map((m) => m.subject), [`${BACK} (it was down 2 times since ${day('9:09 am')})`]);
+    });
     // an outage that was over joins one with a pause: 2 outages, and the last one has the pause
     await play({}, async (k) => {
         await k.down(3); // 9:09 to 9:11
@@ -205,6 +214,32 @@ test('the "Fault" email of an outage in which the checks paused names its first 
         k.w.mailReady = true;
         await k.down(7);
         assert.deepEqual([k.log(), since(k.w.sent[0])], [[`9:24 am ${FAULT}`], day('9:09 am')]);
+    });
+    // an outage within an hour of the last "Fault" email, which waits for the end of that hour over a restart
+    await play({}, async (k) => {
+        await k.down(3); // 9:09 to 9:11
+        await k.run(2);
+        await k.down(4); // 9:14 to 9:17
+        paused(k, 20, true);
+        await k.down(60);
+        assert.deepEqual([k.log(), since(k.w.sent[1])], [[`9:10 am ${FAULT}`, `10:10 am ${FAULT}`], day('9:14 am')]);
+    });
+    // the database answered while the fault emails were off, and is down again when they are switched on
+    await play({}, async (k) => {
+        await k.down(4);
+        k.conf.faultEmails = false;
+        await k.run(70);
+        await k.down(1); // 10:23
+        k.conf.faultEmails = true;
+        await k.down(3);
+        assert.deepEqual([k.log(), since(k.w.sent[1])], [[`9:10 am ${FAULT}`, `10:24 am ${FAULT}`], day('10:23 am')]);
+    });
+    // the state file of an older version, whose last outage has its last email
+    await play({}, async (k) => {
+        fs.writeFileSync(k.file('mail.json'), JSON.stringify({ ...k.saved(), outage: { since: START - 5 * HOUR, down: true, back: true, again: false }, ended: { 'services:down:database': START - 4 * HOUR } }));
+        k.restart();
+        await k.down(8); // from 9:09
+        assert.equal(since(k.w.sent[0]), day('9:09 am'));
     });
     // the count of the outage is lost in the pause, so its end is never told. The database answered, so the next one is new
     await play({}, async (k) => {

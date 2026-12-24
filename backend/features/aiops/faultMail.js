@@ -77,8 +77,9 @@ function spanText(from, to) {
 
 // the last emails about the database that wait in the state file: one, or two when an outage ended while one was going out
 function cleanBacks(saved) {
-    const pauses = (list) => list === undefined || (Array.isArray(list) && list.every((pause) => Array.isArray(pause) && pause.length === 2 && pause.every(Number.isFinite)));
-    return (Array.isArray(saved) ? saved : []).filter((back) => back && ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])) && pauses(back.pauses));
+    const areTimes = (list) => Array.isArray(list) && list.every((pause) => Array.isArray(pause) && pause.length === 2 && pause.every(Number.isFinite));
+    return (Array.isArray(saved) ? saved : []).map((back) => ({ pauses: [], ...back }))
+        .filter((back) => ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])) && areTimes(back.pauses));
 }
 
 // the times in the state file, without the ones that are damaged
@@ -136,12 +137,12 @@ function resultOf(run) {
 
 // more than 2 runs: how many of them started something, before the last 2 are told
 function countLine(runs) {
-    const parts = [
-        [(run) => run.nothing, 'the kiosk server was already running, so nothing was started'],
-        [(run) => !run.nothing && run.started === true, 'the start went through'],
-        [(run) => !run.nothing && run.started !== true, 'the start failed or its result is not recorded']
-    ].map(([is, what]) => [runs.filter(is).length, what]).filter(([many]) => many);
-    return `A fix was asked for ${runs.length} times. ${parts.map(([many, what]) => `${many === 1 ? 'Once' : `${many} times`} ${what}.`).join(' ')} These are the last 2 times.`;
+    const many = {};
+    for (const run of runs) {
+        const what = run.nothing ? 'the kiosk server was already running, so nothing was started' : run.started === true ? 'the start went through' : 'the start failed or its result is not recorded';
+        many[what] = (many[what] || 0) + 1;
+    }
+    return `A fix was asked for ${runs.length} times. ${Object.entries(many).map(([what, n]) => `${n === 1 ? 'Once' : `${n} times`} ${what}.`).join(' ')} These are the last 2 times.`;
 }
 
 // the checks after this run found the kiosk server answering, but not its wall page
@@ -613,7 +614,7 @@ function createFaultMail(overrides = {}) {
         const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: heardAt + quietMs, quietMs, heardAt, pauses: [] };
         // The parts of an outage with a pause of the checks come together, at the first answer after the last of them. So a
         // part that began before the one before it was handed in (heardAt) goes on with that outage: no answer was between
-        if (joins && !waiting.endKnown && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...(waiting.pauses || []), [waiting.until, record.since]] });
+        if (joins && !waiting.endKnown && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...waiting.pauses, [waiting.until, record.since]] });
         else if (joins) Object.assign(waiting, newest, { times: waiting.times + 1 });
         else if (mailed || on()) state.backs.push({ ...newest, first: record.since, times: 1 });
         save();
@@ -642,7 +643,7 @@ function createFaultMail(overrides = {}) {
 
     function backLines(back) {
         const from = sgtTime(back.since);
-        const { pauses = [] } = back;
+        const { pauses } = back;
         const [[pausedAt, wentOnAt] = []] = pauses;
         const paused = pauses.length > 1
             ? `The checks paused ${pauses.length} times after that (for example the PC slept or the admin server was off), and each time they went on it still did not answer.`

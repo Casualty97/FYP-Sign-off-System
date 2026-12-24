@@ -234,6 +234,8 @@ const ENDINGS = [
         await k.engine.setVerdict(id, 'correct', 'jane');
         await k.run(12);
     }, 'Closed', ['At 9:15 am an admin marked it as a false alarm, so the incident closed. That mark was changed later.']],
+    ['a fix that is told as the end of the fault, and a false alarm mark after that', {}, async (k) => { const id = await k.down(); await k.approve(id); await k.run(15); await k.engine.setVerdict(id, 'false-alarm', 'omar'); await k.run(12); }, 'Closed',
+        [`${JANE}${PASSED}`, quiet('9:14 am', '14 minutes'), 'At 9:25 am an admin marked it as a false alarm.']],
     ['a detector that was switched off', {}, async (k) => { await k.down(); k.w.off.push('services'); await k.run(12); }, 'Closed',
         ['Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.']]
 ];
@@ -297,6 +299,7 @@ const PAGE = {
     'a false alarm': ['False alarm', 'jane marked it as a false alarm at 9:10 am, so the incident closed.'],
     'a false alarm marked after it had closed by itself': ['False alarm', `${OFF}${NO_FIX} omar marked it as a false alarm at 9:25 am.`],
     'a false alarm mark that was taken back: nobody said it was fixed': ['Closed by jane after 5 min', 'jane marked it as a false alarm at 9:15 am, so the incident closed. That mark was changed later.'],
+    'a fix that is told as the end of the fault, and a false alarm mark after that': ['False alarm', `${APPROVED}${GOOD}${OFF} omar marked it as a false alarm at 9:25 am.`],
     'a detector that was switched off': ['Closed after 60 s', 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'],
     'the event of the closing is lost: an admin': ['Closed by jane after 5 min', 'jane marked it as fixed at 9:15 am.'],
     'the event of the closing is lost: a false alarm': ['False alarm', 'jane marked it as a false alarm at 9:15 am, so the incident closed.'],
@@ -498,10 +501,10 @@ test('the checks of one run never count for another, and two results that differ
         [`${ran(7)}, but no clear result of the start is recorded`, fix(2, 7, 'b'), done(3, 7.5, 'b'), done(4, 7.5, 'b', false)],
         [`${ran(7)}, but the kiosk server was already running, so nothing was started. The checks right after that failed: the kiosk server did not answer every time.`, fix(2, 7, 'b'), { ...done(3, 7.5, 'b'), detail: { ok: true, attempt: 'b', message: 'Server is already running' } }, check(4, 8, 'b', false)],
         // more than two runs: the last two, and how many there were
-        [`A fix was asked for 3 times. Once the start went through. 2 times the start failed or its result is not recorded. These are the last 2 times. ${ran(5)}, but the start is recorded as failed. ${ran(7)}${PASSED}`, fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 5, 'b'), done(5, 5, 'b', false), fix(6, 7, 'c'), done(7, 7, 'c'), check(8, 8, 'c')],
+        [`A fix was asked for 3 times. 2 times the start failed or its result is not recorded. Once the start went through. These are the last 2 times. ${ran(5)}, but the start is recorded as failed. ${ran(7)}${PASSED}`, fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 5, 'b'), done(5, 5, 'b', false), fix(6, 7, 'c'), done(7, 7, 'c'), check(8, 8, 'c')],
         // the ones that found the kiosk server running are not told as a fix that ran
         [`A fix was asked for 3 times. 3 times the kiosk server was already running, so nothing was started. These are the last 2 times. ${ran(5)}, but the kiosk server was already running, so nothing was started. ${ran(7)}, but`, ...idle(2, 1), ...idle(4, 5), ...idle(6, 7)],
-        [`A fix was asked for 5 times. Once the kiosk server was already running, so nothing was started. 2 times the start went through. 2 times the start failed or its result is not recorded. These are the last 2 times. ${ran(5)}${PASSED} ${ran(7)}`,
+        [`A fix was asked for 5 times. 2 times the start failed or its result is not recorded. Once the kiosk server was already running, so nothing was started. 2 times the start went through. These are the last 2 times. ${ran(5)}${PASSED} ${ran(7)}`,
             fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 2, 'b'), ...idle(5, 3), fix(7, 5, 'd'), done(8, 5, 'd'), check(9, 6, 'd'), fix(10, 7, 'e'), done(11, 7, 'e')],
         // nobody is guessed, and a run by itself is no person
         [`At 9:07 am ${FIX} ran${PASSED} Who started it is not recorded. The alarm`, fix(2, 7, 'b', { by: undefined }), done(3, 7, 'b'), check(4, 8, 'b')],

@@ -445,7 +445,7 @@ What it says about each fix that ran:
 | Nothing about who started it | "the fix ... ran" with the same results, and "Who started it is not recorded" |
 | The result of a fix, but not its beginning | "the result of a fix was recorded, but its beginning is not, so who started it is not known" |
 
-No fault email prints a login name: a person in it is always "an admin". The incident on the Maintenance page still shows who it was. With more than 2 runs the email first counts them by what is recorded, for example "A fix was asked for 5 times. Once the kiosk server was already running, so nothing was started. 2 times the start went through. 2 times the start failed or its result is not recorded."
+No fault email prints a login name: a person in it is always "an admin". The incident on the Maintenance page still shows who it was. With more than 2 runs the email first counts them by what is recorded, for example "A fix was asked for 5 times. 2 times the start failed or its result is not recorded. Once the kiosk server was already running, so nothing was started. 2 times the start went through."
 
 What it says about the closing, which also decides the first word of the subject. "Fixed" is only used when the text names what ended the fault and the newest check also found it gone. In every other case the subject says "Closed", like the title on the Maintenance page, and the line about the newest check says whether the fault was gone:
 
