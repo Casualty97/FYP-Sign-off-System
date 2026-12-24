@@ -14,7 +14,7 @@ const incidents = require('../../backend/features/aiops/incidents');
 const settings = require('../../backend/features/aiops/settings');
 const fixes = require('../../backend/features/aiops/fixes');
 const verifyFix = require('../../backend/features/aiops/verifyFix');
-const { createFaultMail, howFixed } = require('../../backend/features/aiops/faultMail');
+const { createFaultMail, endingOf } = require('../../backend/features/aiops/faultMail');
 const { incidentRoutes, incidentPage } = require('./helpers/incidentPage');
 
 const MINUTE = 60 * 1000;
@@ -63,6 +63,9 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {} } = {}) {
         store, now, settings: current,
         stateFile: () => path.join(folder, 'fault-mail.json'), recipientsFile: () => path.join(folder, 'fault-mail-recipients.json'),
         recipients: async () => ['a@example.com'], ready: async () => w.mailReady,
+        // the newest round with the kiosk server in it, and the runs of the visitor path check, as the app hands them in
+        health: () => ({ latest: (key) => { const run = w.runs[w.runs.length - 1]; const found = run && run.results.find((r) => r.key === key); return found ? { ...found, at: iso(run.at) } : null; }, maxAgeMs: () => 11 * MINUTE }),
+        pathRuns: () => ({ runs: w.pathRuns, intervalSeconds: 300 }),
         send: async (message) => { w.sent.push(message); return { success: true }; }, linkBase: () => ''
     });
     // one minute of the server: a health check and a path check every 5 minutes, then the check of the detection, the
@@ -71,10 +74,10 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {} } = {}) {
         w.t = START + (w.minute++) * MINUTE;
         if ((w.minute - 1) % 5 === 0) {
             w.runs.push({ at: w.t, results: [{ key: 'kiosk', status: w.up ? 'ok' : 'down', summary: w.up ? 'Reachable' : 'Not reachable' }, { key: 'database', status: 'ok', latencyMs: 2 }] });
-            w.pathRuns.push({ at: iso(w.t), steps: ['start', 'db', 'questions', 'save'].map((key) => ({ key, state: key === w.pathDown ? w.pathState : 'ok', summary: '' })) });
+            w.pathRuns.push({ at: iso(w.t), steps: ['start', 'db', 'questions', 'save'].map((key) => ({ key, state: key === w.pathDown ? w.pathState : 'ok', summary: key === w.pathDown && w.pathState === 'warn' ? 'The feedback form has no questions to show' : '' })) });
         }
         w.t += 1000;
-        await engine.tick();
+        await engine.tick().catch((error) => { if (error.message !== 'Connection lost') throw error; });
         await fixer.sweep();
         await flush();
         await mail.sweep();
@@ -100,6 +103,8 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {} } = {}) {
             assert.ok(mail, 'a closing email went out');
             const lines = mail.text.split('\n\n').slice(0, -1);
             assert.match(lines[0], /: the incident is closed\.$/);
+            assert.doesNotMatch(mail.text, /jane|omar/, 'no login name in an email');
+            if (mail.subject.startsWith('Fixed')) assert.doesNotMatch(mail.text, /The app (cannot say|does not know)/, 'the subject and the text agree');
             const times = (line) => /^It (was found|came back|closed and came back) /.test(line);
             return { subject: mail.subject.split(':')[0], times: lines.slice(1).filter(times), story: lines.slice(1).filter((line) => !times(line)) };
         }
@@ -111,12 +116,14 @@ const quietly = async (job) => { const keep = console.warn; console.warn = () =>
 
 const FIX = 'the fix "Start the kiosk server"';
 const AUTO = `At 9:10 am the app ran ${FIX} by itself`;
-const JANE = `At 9:10 am jane approved ${FIX}`;
+const JANE = `At 9:10 am an admin approved ${FIX}`;
 const PASSED = ', and the checks right after it found the kiosk server working.';
 const FAILED = ', but the checks right after it failed: the kiosk server did not answer every time.';
 const UNKNOWN = 'The app does not know whether somebody did something on the PC. Please check that the kiosk works.';
 const CANNOT = ` The app cannot say that the fix ended the fault. ${UNKNOWN}`;
-const NONE = `No fix was run from this incident. ${UNKNOWN}`;
+const NOBODY_KNOWS = `The app cannot say what ended the fault. ${UNKNOWN}`;
+const NONE = `No fix was run from this incident. ${NOBODY_KNOWS}`;
+const LOST = (closed) => `The incident closed at ${closed}. Why it closed is not recorded. The app cannot say what ended the fault. Please check that the kiosk works.`;
 const quiet = (seen, span) => `The alarm was last on at ${seen}. It stayed quiet after that, so the incident closed by itself${span ? `, ${span} after the fix ran` : ''}.`;
 
 // [what happens, the kiosk, how it is played, the first word of the subject, what the email says]
@@ -130,7 +137,7 @@ const ENDINGS = [
         k.w.dieAtProbe = null;
         k.w.up = true;
         await k.run(30);
-    }, 'Fixed', [`${AUTO}${FAILED}`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
+    }, 'Closed', [`${AUTO}${FAILED}`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
     ['the same, repaired by an admin an hour later: named with the note, and the fix is not called a success', { mode: 'auto' }, async (k) => {
         k.w.dieAtProbe = 3;
         const id = await k.down();
@@ -139,7 +146,7 @@ const ENDINGS = [
         await k.run(6); // the next health check sees it, so the alarm does not open it again
         await k.engine.resolve(id, 'jane', 'the power cable of the network switch was loose');
         await k.run(15);
-    }, 'Fixed', [`${AUTO}${FAILED}`, `${AUTO.replace('9:10', '9:20')}${FAILED}`, 'At 10:16 am jane marked it as fixed. Their note: "the power cable of the network switch was loose"']],
+    }, 'Fixed', [`${AUTO}${FAILED}`, `${AUTO.replace('9:10', '9:20')}${FAILED}`, 'At 10:16 am an admin marked it as fixed. Their note: "the power cable of the network switch was loose"']],
     ['a server that answers while its wall page does not load: not called fixed, because the alarm does not look at the wall', {}, async (k) => {
         const id = await k.down();
         k.w.wallOk = false;
@@ -147,21 +154,21 @@ const ENDINGS = [
         await k.run(30);
     }, 'Closed', [`${JANE}, but the checks right after it failed: the kiosk server answered, but its wall page or the data for it did not load.`,
         `${quiet('9:14 am', '14 minutes')}${CANNOT.replace('Please check that the kiosk works.', 'The alarm only asks whether the kiosk server answers, so please look at the wall screen.')}`]],
-    ['a check after the fix that could not be written down', { mode: 'auto' }, async (k) => { k.w.lose = (type) => type === 'fix-verified'; await k.down(); await k.run(30); }, 'Fixed',
+    ['a check after the fix that could not be written down', { mode: 'auto' }, async (k) => { k.w.lose = (type) => type === 'fix-verified'; await k.down(); await k.run(30); }, 'Closed',
         [`${AUTO}. The start went through, but no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up.`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
     ['a start whose good answer was written down as a failed one: its checks passed, but it may have found the server running', { mode: 'auto' }, async (k) => {
         k.w.lose = (type, detail) => type === 'fix-done' && detail.ok === true;
         const id = await k.down();
         await k.run(30);
         assert.deepEqual(await k.checked(id), [['fix-done', false], ['fix-verified', true]]);
-    }, 'Fixed', [`${AUTO}${PASSED}`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
+    }, 'Closed', [`${AUTO}${PASSED}`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
     ['a start that failed', { mode: 'auto' }, async (k) => {
         k.w.start = () => ({ success: false, error: 'Kiosk server did not become reachable within 30 seconds of the start command' });
         await k.down();
         k.w.up = true;
         await k.run(30);
-    }, 'Fixed', [`${AUTO}, but the start is recorded as failed: Kiosk server did not become reachable within 30 seconds of the start command.`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
-    ['a start that never answered, because the admin server stopped in the middle of it', { mode: 'auto' }, async (k) => { k.w.start = () => new Promise(() => {}); await k.down(); k.w.up = true; await k.run(30); }, 'Fixed',
+    }, 'Closed', [`${AUTO}, but the start is recorded as failed: Kiosk server did not become reachable within 30 seconds of the start command.`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
+    ['a start that never answered, because the admin server stopped in the middle of it', { mode: 'auto' }, async (k) => { k.w.start = () => new Promise(() => {}); await k.down(); k.w.up = true; await k.run(30); }, 'Closed',
         [`${AUTO}, but no clear result of the start is recorded, so it is not known whether it helped.`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
     ['a start that found the kiosk server running already', {}, async (k) => {
         const id = await k.down();
@@ -169,7 +176,14 @@ const ENDINGS = [
         k.w.start = () => ({ success: true, message: 'Server is already running' });
         await k.approve(id);
         await k.run(30);
-    }, 'Fixed', [`${JANE}, but the kiosk server was already running, so nothing was started. The checks right after that found it working.`, `${quiet('9:14 am', '14 minutes').replace('the fix ran', 'it was found running')} ${UNKNOWN}`]],
+    }, 'Closed', [`${JANE}, but the kiosk server was already running, so nothing was started. The checks right after that found it working.`, `${quiet('9:14 am', '14 minutes').replace('the fix ran', 'it was found running')} ${NOBODY_KNOWS}`]],
+    ['a start by itself that found it running, and the checks after that failed', { mode: 'auto' }, async (k) => {
+        k.w.start = () => { k.w.up = true; k.w.dieAtProbe = 3; return { success: true, message: 'Server is already running' }; };
+        await k.down();
+        k.w.dieAtProbe = null;
+        k.w.up = true;
+        await k.run(30);
+    }, 'Closed', [`At 9:10 am the app was about to run ${FIX} by itself, but the kiosk server was already running, so nothing was started. The checks right after that failed: the kiosk server did not answer every time.`, `${quiet('9:14 am', '14 minutes').replace('the fix ran', 'it was found running')} ${NOBODY_KNOWS}`]],
     ['a fix that worked, but the kiosk server fell over again and somebody started it on the PC', {}, async (k) => {
         const id = await k.down();
         await k.approve(id);
@@ -179,15 +193,15 @@ const ENDINGS = [
         k.w.up = true;
         await k.run(30);
         assert.deepEqual(await k.checked(id), [['fix-done', true], ['fix-verified', true]]);
-    }, 'Fixed', [`${JANE}${PASSED}`, `${quiet('10:04 am', '1 hour 4 min')}${CANNOT}`]],
-    ['no fix, the kiosk server', {}, async (k) => { await k.down(); k.w.up = true; await k.run(30); }, 'Fixed', [`${quiet('9:14 am')} ${NONE}`]],
-    ['no fix, a visitor path step', {}, async (k) => { await k.run(3); k.w.pathDown = 'start'; await k.run(8); k.w.pathDown = null; await k.run(30); }, 'Fixed', [`${quiet('9:14 am')} ${NONE}`]],
+    }, 'Closed', [`${JANE}${PASSED}`, `${quiet('10:04 am', '1 hour 4 min')}${CANNOT}`]],
+    ['no fix, the kiosk server', {}, async (k) => { await k.down(); k.w.up = true; await k.run(30); }, 'Closed', [`${quiet('9:14 am')} ${NONE}`]],
+    ['no fix, a visitor path step', {}, async (k) => { await k.run(3); k.w.pathDown = 'start'; await k.run(8); k.w.pathDown = null; await k.run(30); }, 'Closed', [`${quiet('9:14 am')} ${NONE}`]],
     ['a dry run is not a fix that ran', { mode: 'auto', automation: 'dry-run' }, async (k) => {
         const id = await k.down();
         k.w.up = true;
         await k.run(30);
         assert.ok((await k.store.events(id)).some((e) => e.type === 'fix'), 'the dry run is on the timeline');
-    }, 'Fixed', [`${quiet('9:14 am')} ${NONE}`]],
+    }, 'Closed', [`${quiet('9:14 am')} ${NONE}`]],
     ['a fault that lasts over closing time: the hours in which nothing looked are not called quiet', {}, async (k) => {
         await k.down();
         k.w.quiet = true; // closed hours from 9:11 am
@@ -196,15 +210,15 @@ const ENDINGS = [
         await k.run(20);
         k.w.quiet = false;
         await k.run(12);
-    }, 'Fixed', [`The alarm was last on at 9:10 am. After that the app did not look at this alarm for a while (for example closed hours, or the PC was off). When it looked again the alarm was off, so the incident closed by itself. ${NONE}`]],
+    }, 'Closed', [`The alarm was last on at 9:10 am. After that the app did not look at this alarm for a while (for example closed hours, or the PC was off). When it looked again the alarm was off, so the incident closed by itself. ${NONE}`]],
     ['an admin who closes it after a fix that ran', {}, async (k) => {
         const id = await k.down();
         await k.approve(id);
         await k.run(6);
         await k.engine.resolve(id, 'omar', 'replaced the power cable');
         await k.run(12);
-    }, 'Fixed', [`${JANE}${PASSED}`, 'At 9:16 am omar marked it as fixed. Their note: "replaced the power cable"']],
-    ['a false alarm', {}, async (k) => { await k.engine.setVerdict(await k.down(), 'false-alarm', 'jane'); await k.run(12); }, 'Closed', ['At 9:10 am jane marked it as a false alarm, so the incident closed.']],
+    }, 'Fixed', [`${JANE}${PASSED}`, 'At 9:16 am an admin marked it as fixed. Their note: "replaced the power cable"']],
+    ['a false alarm', {}, async (k) => { await k.engine.setVerdict(await k.down(), 'false-alarm', 'jane'); await k.run(12); }, 'Closed', ['At 9:10 am an admin marked it as a false alarm, so the incident closed.']],
     ['a false alarm marked after it had closed by itself', {}, async (k) => {
         const id = await k.down();
         k.w.up = true;
@@ -212,7 +226,7 @@ const ENDINGS = [
         assert.equal((await k.row()).status, 'resolved');
         await k.engine.setVerdict(id, 'false-alarm', 'omar');
         await k.run(12);
-    }, 'Closed', [`${quiet('9:14 am')} ${NONE}`, 'At 9:25 am omar marked it as a false alarm.']],
+    }, 'Closed', [`${quiet('9:14 am')} ${NONE}`, 'At 9:25 am an admin marked it as a false alarm.']],
     ['a false alarm mark that was taken back: nobody said it was fixed', {}, async (k) => {
         const id = await k.down();
         k.w.up = true;
@@ -220,15 +234,21 @@ const ENDINGS = [
         await k.engine.setVerdict(id, 'false-alarm', 'jane');
         await k.engine.setVerdict(id, 'correct', 'jane');
         await k.run(12);
-    }, 'Closed', ['At 9:15 am jane marked it as a false alarm, so the incident closed. That mark was changed later.']],
+    }, 'Closed', ['At 9:15 am an admin marked it as a false alarm, so the incident closed. That mark was changed later.']],
+    ['a fix that is told as the end of the fault, and a false alarm mark after that', {}, async (k) => { const id = await k.down(); await k.approve(id); await k.run(15); await k.engine.setVerdict(id, 'false-alarm', 'omar'); await k.run(12); }, 'Closed',
+        [`${JANE}${PASSED}`, quiet('9:14 am', '14 minutes'), 'At 9:25 am an admin marked it as a false alarm.']],
     ['a detector that was switched off', {}, async (k) => { await k.down(); k.w.off.push('services'); await k.run(12); }, 'Closed',
-        ['Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.']]
+        ['Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.']],
+    // the write of the 'resolved' event fails after the row was saved. Why the app closed it is then not known
+    ['the event of a closing by the app is lost, after a fix whose checks passed', { mode: 'auto' }, async (k) => { await k.down(); k.w.lose = (type) => type === 'resolved'; await k.run(30); }, 'Closed', [`${AUTO}${PASSED}`, LOST('9:24 am')]],
+    ['the event of a closing by the app is lost, without a fix', {}, async (k) => { await k.down(); k.w.up = true; k.w.lose = (type) => type === 'resolved'; await k.run(30); }, 'Closed', [LOST('9:24 am')]],
+    ['the event of a closing by the app is lost, for a detector that was switched off', {}, async (k) => { await k.down(); k.w.off.push('services'); k.w.lose = (type) => type === 'resolved'; await k.run(75); }, 'Closed', [LOST('9:11 am')]]
 ];
-// the write of the 'resolved' event fails after the row was saved: the row still says who closed it
+// the same for a person: the row still says who closed it, but not that it was marked as fixed once another mark is there
 for (const [name, close, subject, story] of [
-    ['an admin', (k, id) => k.engine.resolve(id, 'jane', 'restarted it'), 'Fixed', ['At 9:15 am jane marked it as fixed. Their note: "restarted it"']],
-    ['a false alarm', (k, id) => k.engine.setVerdict(id, 'false-alarm', 'jane'), 'Closed', ['At 9:15 am jane marked it as a false alarm, so the incident closed.']],
-    ['an admin, and another one marks it as a false alarm later', (k, id) => k.engine.resolve(id, 'jane', null), 'Closed', ['At 9:15 am jane marked it as fixed.', 'At 9:17 am omar marked it as a false alarm.'], true]
+    ['an admin', (k, id) => k.engine.resolve(id, 'jane', 'restarted it'), 'Fixed', ['At 9:15 am an admin marked it as fixed. Their note: "restarted it"']],
+    ['a false alarm', (k, id) => k.engine.setVerdict(id, 'false-alarm', 'jane'), 'Closed', ['At 9:15 am an admin marked it as a false alarm, so the incident closed.']],
+    ['an admin, and another one marks it as a false alarm later', (k, id) => k.engine.resolve(id, 'jane', null), 'Closed', ['At 9:15 am an admin closed the incident.', 'At 9:17 am an admin marked it as a false alarm.'], true]
 ]) {
     ENDINGS.push([`the event of the closing is lost: ${name}`, {}, async (k) => {
         const id = await k.down();
@@ -274,6 +294,7 @@ const PAGE = {
     'a start that failed': ['Closed after 14 min', `${RAN}, but the start is recorded as failed. ${OFF}${CAUSE}`],
     'a start that never answered, because the admin server stopped in the middle of it': ['Closed after 14 min', `${RAN}, but no clear result is recorded, so it is not known whether it helped. ${OFF}${CAUSE}`],
     'a start that found the kiosk server running already': ['Closed after 14 min', `${APPROVED}, but the kiosk server was already running, so nothing was started. ${OFF}${CAUSE}`],
+    'a start by itself that found it running, and the checks after that failed': ['Closed after 14 min', `${RAN}, but the kiosk server was already running, so nothing was started. ${OFF}${CAUSE}`],
     'a fix that worked, but the kiosk server fell over again and somebody started it on the PC': ['Closed after 64 min', APPROVED + GOOD + off('10:04 am', '10:14 am') + CAUSE],
     'no fix, the kiosk server': ['Closed by itself after 14 min', OFF + NO_FIX],
     'no fix, a visitor path step': ['Closed by itself after 14 min', OFF + NO_FIX],
@@ -283,7 +304,11 @@ const PAGE = {
     'a false alarm': ['False alarm', 'jane marked it as a false alarm at 9:10 am, so the incident closed.'],
     'a false alarm marked after it had closed by itself': ['False alarm', `${OFF}${NO_FIX} omar marked it as a false alarm at 9:25 am.`],
     'a false alarm mark that was taken back: nobody said it was fixed': ['Closed by jane after 5 min', 'jane marked it as a false alarm at 9:15 am, so the incident closed. That mark was changed later.'],
+    'a fix that is told as the end of the fault, and a false alarm mark after that': ['False alarm', `${APPROVED}${GOOD}${OFF} omar marked it as a false alarm at 9:25 am.`],
     'a detector that was switched off': ['Closed after 60 s', 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'],
+    'the event of a closing by the app is lost, after a fix whose checks passed': ['Closed after 14 min', `${RAN}${GOOD}The incident closed at 9:24 am. Why it closed is not recorded.`],
+    'the event of a closing by the app is lost, without a fix': ['Closed after 14 min', 'The incident closed at 9:24 am. Why it closed is not recorded.'],
+    'the event of a closing by the app is lost, for a detector that was switched off': ['Closed after 60 s', 'The incident closed at 9:11 am. Why it closed is not recorded.'],
     'the event of the closing is lost: an admin': ['Closed by jane after 5 min', 'jane marked it as fixed at 9:15 am.'],
     'the event of the closing is lost: a false alarm': ['False alarm', 'jane marked it as a false alarm at 9:15 am, so the incident closed.'],
     'the event of the closing is lost: an admin, and another one marks it as a false alarm later': ['False alarm', 'jane closed this incident at 9:15 am. omar marked it as a false alarm at 9:17 am.']
@@ -304,6 +329,7 @@ for (const [name, options, play] of ENDINGS) {
         // email to an old one) reads like one of the list
         assert.deepEqual({ ...page.show(card.incident, card), week: said.week }, said);
         const passed = title.startsWith('Closed after a fix'), by = (title.match(/^Closed by (jane|omar)/) || [])[1];
+        assert.equal(k.said().subject === 'Fixed', passed || (!!by && sentence.includes('marked it as fixed')), 'the email says "Fixed" only where the page names what ended the fault');
         const short = title === 'False alarm' ? ['False alarm', 'a false alarm'] : passed ? ['Fix ran, checks passed', 'a fix ran and its checks passed'] : ['Closed', by ? `closed by ${by}` : 'the incident closed'];
         assert.deepEqual([said.tag, said.last, said.week], [...short, passed && options.mode === 'auto' ? '1 incident closed after an automatic fix or restart' : '0 incidents closed after an automatic fix or restart']);
         // green only for an ending with no person in it: no fix was started at all, or a fix by itself is told as what ended the fault
@@ -333,8 +359,8 @@ test('an incident that came back: the page shows when it first opened, so its le
         assert.deepEqual([said.title, said.sentence.slice(0, how.length)], [title, how]);
         for (const text of [said.file, said.tip]) assert.ok(text.includes('23 Dec 2026, 9:10 am'), text);
         for (const text of [said.file, said.feed, said.tip, said.band.replace('Incident closed', 'Closed')]) assert.ok(text.includes(`${title}.`), text);
-        // it came back within an hour of its first email, so no email was sent about the second time
-        assert.deepEqual([k.mails('Fault').length, k.mails('Fixed').length], [1, 1]);
+        // it came back after its last email, so it was mailed again. The next last email waits until it has stayed closed for an hour
+        assert.deepEqual([k.mails('Fault').length, k.mails('Fixed').length], [2, 1]);
     }
 }));
 
@@ -365,7 +391,7 @@ test('the times of the last email, for a fault that closed once and for one that
     assert.deepEqual([(await k.row()).id, k.mails('Fault').length], [id, 1]);
     const { times, story } = k.said();
     assert.equal(times[0], 'It closed and came back once after the first email. This email is about the last time.');
-    assert.match(times[1], /^It came back at 23 Dec 2026, 9:30 am and the incident closed at .* later\. It has stayed closed since then\.$/);
+    assert.match(times[1], /^It came back at 23 Dec 2026, 9:30 am and the incident closed at .* later\. The newest check of the kiosk server, at 23 Dec 2026, 9:50 am, got an answer\.$/);
     assert.ok(!story.join(' ').includes('9:10 am'), 'the fix of the first time is not told as the fix of the last one');
 
     // back after the closing email: a new fault, so it was found and did not come back
@@ -373,12 +399,12 @@ test('the times of the last email, for a fault that closed once and for one that
     await n.down();
     n.w.up = true;
     await n.run(34); // closed at 9:24, mailed at 9:34
-    assert.deepEqual(n.said().times, ['It was found at 23 Dec 2026, 9:10 am and the incident closed at 23 Dec 2026, 9:24 am (Singapore time), 14 minutes later. It has stayed closed since then.']);
+    assert.deepEqual(n.said().times, ['It was found at 23 Dec 2026, 9:10 am and the incident closed at 23 Dec 2026, 9:24 am (Singapore time), 14 minutes later. The newest check of the kiosk server, at 23 Dec 2026, 9:30 am, got an answer.']);
     n.w.up = false;
     await n.run(40);
     n.w.up = true;
-    await n.run(30);
-    assert.deepEqual([n.mails('Fault').length, n.mails('Fixed').length, n.said().times.length], [2, 2, 1]);
+    await n.run(75); // it came back soon after the last email, so the next one waits until it has stayed closed for an hour
+    assert.deepEqual([n.mails('Fault').length, n.mails('Closed').length, n.said().times.length], [2, 2, 1]);
     assert.match(n.said().times[0], /^It was found at 23 Dec 2026, 9:50 am and /);
     assert.match(n.said().story[0], /No fix was run from this incident since it came back\./);
 
@@ -395,15 +421,19 @@ test('the times of the last email, for a fault that closed once and for one that
     await b.engine.resolve(row, 'omar', 'started it on the PC');
     b.w.runs.push({ at: b.w.t, results: [{ key: 'kiosk', status: 'ok' }] });
     await b.run(14);
-    assert.deepEqual(b.said().story, ['At 9:10 am omar marked it as fixed. Their note: "started it on the PC"']);
+    assert.deepEqual(b.said().story, ['At 9:10 am an admin marked it as fixed. Their note: "started it on the PC"']);
     assert.match(b.said().times[0], /^It closed and came back once/);
 });
 
-test('the same fault open again as a new incident: the email says so and does not call it fixed', async () => {
+test('the same fault open again as a new incident: one last email for both, and a warning is told as a warning', async () => {
     const k = kiosk({ conf: { cooldownMinutes: 0 } }); // no cooldown: a fault that comes back opens a new incident
     await k.engine.resolve(await k.down(), 'jane', 'restarted the PC'); // but it is still down
     await k.run(12);
-    // also when it came back as a warning: the questions load again, but there are none
+    assert.equal(k.w.sent.length, 1, 'nothing says that it is closed');
+    await k.approve((await k.store.listOpen())[0].id);
+    await k.run(60);
+    assert.deepEqual([k.w.sent.length, k.said().subject, k.said().times.length], [2, 'Fixed', 2]);
+    // it came back as a warning: the questions load again, but there are none
     const p = kiosk({ conf: { cooldownMinutes: 0 } });
     await p.run(3);
     p.w.pathDown = 'questions';
@@ -412,11 +442,9 @@ test('the same fault open again as a new incident: the email says so and does no
     await p.run(5);
     await p.engine.resolve((await p.row()).id, 'jane', null);
     await p.run(12);
-    for (const [one, severity] of [[k, 'critical'], [p, 'warn']]) {
-        const [open] = await one.store.listOpen();
-        assert.deepEqual([open.severity, one.said().subject], [severity, 'Closed']);
-        assert.ok(one.said().times[0].endsWith(`The same fault is open again now, as incident ${open.id}.`), one.said().times[0]);
-    }
+    const [open] = await p.store.listOpen();
+    assert.deepEqual([open.severity, p.said().subject], ['warn', 'Closed']);
+    assert.ok(p.said().times[0].endsWith(`found something again: incident ${open.id} is open now, as a warning. There is no email about a warning.`), p.said().times[0]);
 });
 
 test('a last email that waits for the mail account is dropped after a day, and not one check sooner', async () => {
@@ -428,9 +456,10 @@ test('a last email that waits for the mail account is dropped after a day, and n
         k.w.mailReady = false;
         await k.run(1); // due at 9:34
         k.w.minute += minutes - 1;
+        k.w.runs.push({ at: START + k.w.minute * MINUTE, results: [{ key: 'kiosk', status: 'ok' }] }); // the health rounds went on
         k.w.mailReady = true;
         await k.run(1);
-        assert.equal(k.mails('Fixed').length, wanted, `${minutes} minutes after it was due`);
+        assert.equal(k.mails('Closed').length, wanted, `${minutes} minutes after it was due`);
     }
 });
 
@@ -440,6 +469,9 @@ const end = (minute, detail = { auto: true }) => ({ id: 99, at: at(minute), type
 const fix = (id, minute, attempt, more = {}) => ({ id, at: at(minute), type: 'fix', detail: { fix: 'start-kiosk', by: 'jane', automatic: false, attempt, ...more } });
 const done = (id, minute, attempt, ok = true) => ({ id, at: at(minute), type: 'fix-done', detail: { fix: 'start-kiosk', ok, attempt } });
 const check = (id, minute, attempt, ok = true) => ({ id, at: at(minute), type: 'fix-verified', detail: { fix: 'start-kiosk', ok, service: ok, wall: ok, attempt } });
+// the row carries the time of its closing, like the app saves it
+const ending = (row, events, ...rest) => endingOf({ status: 'resolved', resolved_at: (events.filter((e) => e.type === 'resolved').pop() || {}).at, ...row }, events, ...rest);
+const howFixed = (...input) => ending(...input).lines.join(' ');
 const worked = (id, minute, more) => [fix(id, minute, `x${id}`, more), done(id + 1, minute, `x${id}`), check(id + 2, minute, `x${id}`)];
 
 test('the fix is left without "cannot say" only when the times fit, and no time is made up when the clock was set back', () => {
@@ -462,13 +494,20 @@ test('the fix is left without "cannot say" only when the times fit, and no time 
     assert.match(story({ closed: 5.5, seen: 5 }), /closed by itself, less than a minute after the fix ran\.$/);
     for (const [minutes, words] of [[47 * 60 + 59, '47 hours 59 min'], [48 * 60 + 59, '2 days'], [73 * 60, '3 days 1 hour'], [98 * 60, '4 days 2 hours']]) assert.ok(story({ closed: 5 + minutes }).includes(` ${words} after the fix ran`), words);
     const early = story({ closed: -30 });
-    assert.match(early, /jane approved the fix/, 'the event order still finds the fix');
+    assert.match(early, /an admin approved the fix/, 'the event order still finds the fix');
     assert.doesNotMatch(early, /after the fix ran|NaN|-\d/);
 });
 
 test('the checks of one run never count for another, and two results that differ are not a success', () => {
-    const ran = (minute) => `At 9:0${minute} am jane approved ${FIX}`;
+    const ran = (minute) => `At 9:0${minute} am an admin approved ${FIX}`;
+    const idle = (id, minute, more) => [fix(id, minute, `i${id}`, more), { ...done(id + 1, minute, `i${id}`), detail: { ok: true, attempt: `i${id}`, message: 'Server is already running' } }];
+    const JOINED = 'the kiosk server was already being started, so this fix started nothing itself';
+    const shared = (id, minute, attempt, more = {}) => ({ ...done(id, minute, attempt), detail: { ok: true, attempt, message: 'Server started successfully', joined: true, ...more } });
     const text = (...events) => howFixed({ resolved_by: 'auto', last_seen_at: at(12) }, [opened, ...events, end(20)], at(0));
+    // times that fit: only a fix that started something itself ended the fault, and only a quiet closing that is recorded says so
+    for (const [fixed, answer, closing] of [[true, done(3, 5, 'b'), end(19)], [false, shared(3, 5, 'b'), end(19)], [false, done(3, 5, 'b'), end(18)], [false, done(3, 5, 'b'), end(19, {})]]) {
+        assert.equal(ending({ resolved_by: 'auto', last_seen_at: at(6), resolved_at: at(19) }, [opened, fix(2, 5, 'b'), answer, check(4, 6, 'b'), closing], at(0)).fixed, fixed);
+    }
     for (const [starts, ...events] of [
         // the check of the first run arrives after the second run began
         [`${ran(1)}${PASSED} ${ran(7)}. The start went through, but no clear result`, fix(2, 1, 'a'), done(3, 1.5, 'a'), fix(4, 7, 'b'), check(5, 8, 'a'), done(6, 7.5, 'b')],
@@ -481,7 +520,27 @@ test('the checks of one run never count for another, and two results that differ
         [`${ran(7)}, but no clear result of the start is recorded`, fix(2, 7, 'b'), done(3, 7.5, 'b'), done(4, 7.5, 'b', false)],
         [`${ran(7)}, but the kiosk server was already running, so nothing was started. The checks right after that failed: the kiosk server did not answer every time.`, fix(2, 7, 'b'), { ...done(3, 7.5, 'b'), detail: { ok: true, attempt: 'b', message: 'Server is already running' } }, check(4, 8, 'b', false)],
         // more than two runs: the last two, and how many there were
-        [`A fix ran 3 times. These are the last 2 runs. ${ran(5)}, but the start is recorded as failed. ${ran(7)}${PASSED}`, fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 5, 'b'), done(5, 5, 'b', false), fix(6, 7, 'c'), done(7, 7, 'c'), check(8, 8, 'c')],
+        [`A fix was asked for 3 times. 2 times the start failed or its result is not recorded. Once the start went through. These are the last 2 times. ${ran(5)}, but the start is recorded as failed. ${ran(7)}${PASSED}`, fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 5, 'b'), done(5, 5, 'b', false), fix(6, 7, 'c'), done(7, 7, 'c'), check(8, 8, 'c')],
+        // the ones that found the kiosk server running are not told as a fix that ran
+        [`A fix was asked for 3 times. 3 times the kiosk server was already running, so nothing was started. These are the last 2 times. ${ran(5)}, but the kiosk server was already running, so nothing was started. ${ran(7)}, but`, ...idle(2, 1), ...idle(4, 5), ...idle(6, 7)],
+        [`A fix was asked for 5 times. 2 times the start failed or its result is not recorded. Once the kiosk server was already running, so nothing was started. 2 times the start went through. These are the last 2 times. ${ran(5)}${PASSED} ${ran(7)}`,
+            fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 2, 'b'), ...idle(5, 3), fix(7, 5, 'd'), done(8, 5, 'd'), check(9, 6, 'd'), fix(10, 7, 'e'), done(11, 7, 'e')],
+        // a start that something else had begun: the fix only got its answer
+        [`${ran(7)}, but ${JOINED}. The checks right after that found it working. The alarm was last on at 9:12 am. It stayed quiet after that, so the incident closed by itself, 13 minutes after the fix was asked for. ${NOBODY_KNOWS}`, fix(2, 7, 'b'), shared(3, 7, 'b'), check(4, 8, 'b')],
+        [`At 9:07 am the app was about to run ${FIX} by itself, but ${JOINED}. The alarm`, fix(2, 7, 'b', { by: null, automatic: true }), shared(3, 7, 'b')],
+        [`At 9:07 am ${FIX} was asked for, but ${JOINED}. The checks right after that failed: the kiosk server did not answer every time. Who asked for it is not recorded. The alarm`, fix(2, 7, 'b', { by: null }), shared(3, 7, 'b'), check(4, 8, 'b', false)],
+        [`${ran(7)}, but the start is recorded as failed: No answer. The alarm`, fix(2, 7, 'b'), shared(3, 7, 'b', { ok: false, message: 'No answer.' })],
+        [`${ran(7)}${PASSED}`, fix(2, 7, 'b'), shared(3, 7, 'b', { joined: 'true' }), check(4, 8, 'b')],
+        [`A fix was asked for 4 times. Once the start went through. 2 times ${JOINED}. Once the kiosk server was already running, so nothing was started. These are the last 2 times. ${ran(5)}, but ${JOINED}. ${ran(7)}, but the kiosk`,
+            ...worked(2, 1), fix(5, 3, 'b'), shared(6, 3, 'b'), fix(7, 5, 'c'), shared(8, 5, 'c'), ...idle(9, 7)],
+        // nobody is guessed, and a run by itself is no person
+        [`At 9:07 am ${FIX} ran${PASSED} Who started it is not recorded. The alarm`, fix(2, 7, 'b', { by: undefined }), done(3, 7, 'b'), check(4, 8, 'b')],
+        [`At 9:07 am ${FIX} was asked for, but the kiosk server was already running, so nothing was started. Who asked for it is not recorded. The alarm`, ...idle(2, 7, { by: null })],
+        [`At 9:07 am the app ran ${FIX} by itself, but no clear result of the start is recorded, so it is not known whether it helped. The alarm`, fix(2, 7, 'b', { by: null, automatic: true })],
+        [`At 9:07 am a fix (its name is not recorded) ran, but no clear result of the start is recorded, so it is not known whether it helped. Who started it is not recorded. The alarm`, { ...fix(2, 7), detail: null }],
+        // the beginning of the run is missing: it is not told as no fix
+        ...[done(3, 7, 'b'), check(3, 7, 'b')].map((left) => [`The alarm was last on at 9:12 am. It stayed quiet after that, so the incident closed by itself. At 9:07 am the result of a fix was recorded, but its beginning is not, so who started it is not known. ${NOBODY_KNOWS}`, left]),
+        [`The alarm was last on at 9:12 am. It stayed quiet after that, so the incident closed by itself. ${NONE}`, { ...done(3, 7, 'b'), detail: { ok: true, dryRun: true } }],
         // the details of the check cannot be read
         ...[null, 'broken', {}, { ok: 'true' }, { ok: 1 }, { ok: null }, { fix: 'start-kiosk', attempt: 'b', wall: true }].map((detail) => [`${ran(7)}. The start went through, but no clear result`, fix(2, 7, 'b'), done(3, 7.5, 'b'), { ...check(4, 8, 'b'), detail }])
     ]) assert.equal(text(...events).slice(0, starts.length), starts);
@@ -490,23 +549,33 @@ test('the checks of one run never count for another, and two results that differ
 test('the events of one opening are found by the order they were written, and by time when the opening is missing', () => {
     const auto = { resolved_by: 'auto' };
     // the PC clock was set back 30 minutes after the opening: the store hands the events out by time, so the opening is last
-    assert.match(howFixed({ ...auto, last_seen_at: at(-24) }, [...worked(2, -25), { ...end(-10), id: 5 }, opened], at(0)), /^At 8:35 am jane approved the fix "Start the kiosk server", and the checks right after it found the kiosk server working\./);
+    assert.match(howFixed({ ...auto, last_seen_at: at(-24) }, [...worked(2, -25), { ...end(-10), id: 5 }, opened], at(0)), /^At 8:35 am an admin approved the fix "Start the kiosk server", and the checks right after it found the kiosk server working\./);
     // the event of the last opening was never written: a fix from hours before it is not told as a part of it
     assert.equal(howFixed(auto, [...worked(2, -300), end(15)], at(0)), `The alarm stayed quiet, so the incident closed by itself. ${NONE}`);
     assert.equal(howFixed(auto, [opened, ...worked(2, 1, { test: true }), end(15)], at(0)), `The alarm stayed quiet, so the incident closed by itself. ${NONE}`);
-    assert.equal(howFixed(auto, [], at(0)), 'The alarm stayed quiet, so the incident closed by itself. Its timeline is empty, so the app cannot say what was done about it.');
+    assert.equal(howFixed({ ...auto, resolved_at: at(15) }, [], at(0)), LOST('9:15 am'));
+    // the event of a closing before the last one does not count for it
+    assert.equal(howFixed({ ...auto, resolved_at: at(40) }, [opened, end(15)], at(0)), LOST('9:40 am'));
     // each opening has its own events
     const twice = [opened, ...worked(2, 1), { ...end(15), id: 5 }, { id: 6, at: at(20), type: 'reopened', detail: {} }, end(40)];
-    assert.equal(howFixed(auto, twice, at(20)), `The alarm stayed quiet, so the incident closed by itself. No fix was run from this incident since it came back. ${UNKNOWN}`);
-    assert.match(howFixed(auto, twice, at(0)), /^At 9:01 am jane approved the fix/);
+    assert.equal(howFixed(auto, twice, at(20)), `The alarm stayed quiet, so the incident closed by itself. No fix was run from this incident since it came back. ${NOBODY_KNOWS}`);
+    assert.match(howFixed(auto, twice, at(0)), /^At 9:01 am an admin approved the fix/);
+    // the check of a fix from before the reopening came after it
+    assert.match(howFixed(auto, [...twice.slice(0, -1), check(7, 21, 'x2'), end(40)], at(20)), / No fix was run from this incident since it came back\. /);
     // marked as a false alarm, but the server stopped before the incident was closed: it closed by itself later
-    assert.match(howFixed({ ...auto, verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(5) }, [opened, end(30)], at(0)), /^At 9:05 am omar marked it as a false alarm\. The alarm stayed quiet, so/);
+    assert.match(howFixed({ ...auto, verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(5) }, [opened, end(30)], at(0)), /^At 9:05 am an admin marked it as a false alarm\. The alarm stayed quiet, so/);
     // closed by itself and marked in the same second: the event says what closed it
-    assert.match(howFixed({ ...auto, verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(30), resolved_at: at(30) }, [opened, end(30)], at(0)), /^The alarm stayed quiet, so .* At 9:30 am omar marked it as a false alarm\.$/);
+    assert.match(howFixed({ ...auto, verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(30), resolved_at: at(30) }, [opened, end(30)], at(0)), /^The alarm stayed quiet, so .* At 9:30 am an admin marked it as a false alarm\.$/);
     // the event of a reopening was never written: the last closing counts
-    assert.equal(howFixed({ resolved_by: 'jane' }, [opened, { ...end(15), id: 5 }, end(40, { by: 'jane' })], at(0)), 'At 9:40 am jane marked it as fixed.');
+    assert.equal(howFixed({ resolved_by: 'jane' }, [opened, { ...end(15), id: 5 }, end(40, { by: 'jane' })], at(0)), 'At 9:40 am an admin marked it as fixed.');
+    assert.equal(howFixed(auto, [opened, { ...end(15), id: 5 }, end(40)], at(0)), `The alarm stayed quiet, so the incident closed by itself. ${NONE}`);
+    // an admin closed it and it was marked later. Only without the event of the closing is it not known what the admin said
+    for (const [verdict, detail, fixed, starts] of [['correct', { by: 'jane' }, true, 'At 9:15 am an admin marked it as fixed.'], ['false-alarm', { by: 'jane' }, false, 'At 9:15 am an admin marked it as fixed. At 9:20 am an admin marked it as a false alarm.'], ['correct', null, false, 'At 9:15 am an admin closed the incident.']]) {
+        const told = ending({ resolved_by: 'jane', resolved_at: at(15), verdict, verdict_at: at(20) }, [opened, ...(detail ? [end(15, detail)] : [])], at(0));
+        assert.deepEqual([told.fixed, told.lines.join(' ')], [fixed, starts]);
+    }
     // a time on another day carries its date
-    assert.equal(howFixed({ resolved_by: 'jane' }, [opened, end(24 * 60, { by: 'jane' })], at(0)), 'At 24 Dec 2026, 9:00 am jane marked it as fixed.');
+    assert.equal(howFixed({ resolved_by: 'jane' }, [opened, end(24 * 60, { by: 'jane' })], at(0)), 'At 24 Dec 2026, 9:00 am an admin marked it as fixed.');
 });
 
 test('the start still reports a running kiosk server with the words the email looks for, and the emails use no dashes', () => {

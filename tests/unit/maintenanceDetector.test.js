@@ -101,6 +101,22 @@ test('empty questions are one warning that turns critical under the same fingerp
     assert.equal(worse.findings[0].title, 'Feedback questions not loading (2 checks in a row)');
 });
 
+test('a certificate warning says nothing about the questions: it opens no incident and keeps an open one', () => {
+    const CERT = { questions: "The server's own certificate failed the check (CERT_HAS_EXPIRED)" };
+    const cert = (ago) => run(ago, { questions: 'warn' }, CERT);
+    for (const sensitivity of [1, 2, 3, 4, 5]) {
+        const only = detect([cert(240), cert(180), cert(120), cert(60), cert(0)], { sensitivity });
+        assert.deepEqual(only.findings, [], `sensitivity ${sensitivity}`);
+        assert.deepEqual(only.held, ['path:fault:questions']);
+    }
+    // nor does it count with the runs that really found no questions or got no answer
+    assert.deepEqual(detect([cert(120), cert(60), run(0, { questions: 'warn' })]).findings, []);
+    assert.deepEqual(detect([cert(120), cert(60), run(0, { questions: 'down' })]).findings, []);
+    const later = detect([run(180, { questions: 'warn' }), run(120, { questions: 'warn' }), cert(60), run(0, { questions: 'skipped' })]);
+    assert.deepEqual([later.findings, later.held], [[], ['path:fault:questions']]);
+    assert.deepEqual(detect([cert(60), run(0)]).held, [], 'a good run lets it end');
+});
+
 test('the database step stays quiet while the health check already reports the database down', () => {
     const runs = [run(60, { db: 'down', questions: 'skipped' }), run(0, { db: 'down', questions: 'skipped' })];
     assert.deepEqual(detect(runs, { health: [healthRun('down')] }).findings, []);

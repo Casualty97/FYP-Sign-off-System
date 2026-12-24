@@ -237,7 +237,7 @@ test('the number of an open incident is told as the worst one so far, because a 
     for (const [metric, name, detector, more, words] of [
         ['memory', 'Memory', 'spike', { baseline: 40 }, 'Flagged: worst memory so far 86 %, usually 40 %'],
         ['cpu', 'CPU', 'timeOfDay', { baseline: 12 }, 'Flagged: worst CPU so far 86 %, usually at this hour 12 %'],
-        ['disk', 'Disk', 'drift', { slopePerHour: 2 }, 'Flagged: worst disk so far 86 %, rising 2 % an hour']
+        ['disk', 'Disk', 'drift', { slopePerHour: 2 }, 'Flagged: worst disk so far 86 %, rose 2 % an hour']
     ]) {
         const [kept, panel] = await said(metric, name, [80, 86, 51], detector, more); // 51 % is the newest reading
         assert.equal(kept, 86);
