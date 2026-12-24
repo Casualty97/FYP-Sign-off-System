@@ -153,7 +153,7 @@ function sortFilteredLogs() {
         // Compare
         if (aVal < bVal) return currentSortDirection === 'asc' ? -1 : 1;
         if (aVal > bVal) return currentSortDirection === 'asc' ? 1 : -1;
-        return 0;
+        return currentSortDirection === 'asc' ? a.id - b.id : b.id - a.id; // <Jun Kai/> in the same second the later one has the higher id
     });
 }
 
@@ -246,10 +246,11 @@ const AUDIT_SENTENCES = {
     AIOPS_FIX_MODE_ASK: 'set the {name} fix to ask first',
     AIOPS_FIX_MODE_DELAYED: 'set the {name} fix to ask first, then run by itself after a wait',
     AIOPS_FIX_MODE_AUTO: 'set the {name} fix to run automatically',
-    AIOPS_INCIDENT_FIX: 'started a fix for incident {id}',
-    AIOPS_INCIDENT_FIX_AUTO: 'started a fix for incident {id} by itself',
-    AIOPS_INCIDENT_FIX_VERIFIED: 'started the fix on incident {id}, and the checks after it passed',
-    AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'started the fix on incident {id}, but the checks after it failed',
+    AIOPS_INCIDENT_FIX: 'approved a fix for incident {id}',
+    AIOPS_INCIDENT_FIX_AUTO: 'was due to run a fix for incident {id} by itself',
+    // the lines of a fix do not say whether anything was started: the kiosk server can be running already
+    AIOPS_INCIDENT_FIX_VERIFIED: 'asked for the fix on incident {id}, and the checks after that passed',
+    AIOPS_INCIDENT_FIX_NOT_VERIFIED: 'asked for the fix on incident {id}, but the checks after that failed',
     AIOPS_INCIDENT_FIX_STOPPED: 'stopped running the fix on incident {id} by itself after 2 tries, so a person has to take over',
     AIOPS_INCIDENT_ACKNOWLEDGE: 'acknowledged incident {id}',
     AIOPS_INCIDENT_RESOLVE: 'resolved incident {id}',
@@ -277,6 +278,8 @@ const AUDIT_SENTENCES = {
     VISITOR_ARCHIVE_DOWNLOAD: 'downloaded visitor archive {id}',
     VISITOR_ARCHIVE_DECRYPT: 'decrypted visitor archive {id}',
     VISITOR_ARCHIVE_DELETE_FILE: 'deleted the file of visitor archive {id}',
+    VISITOR_ARCHIVE_DELETE_PHOTOS_STARTED: 'started to delete photos that belong to no submission ({name})',
+    VISITOR_ARCHIVE_DELETE_PHOTOS: 'deleted photos that belong to no submission ({name})',
     VISITOR_ARCHIVE_EXPIRE: 'removed expired visitor archive {id}',
 };
 // names for the {name} part, taken from the end of the target ("ai_settings:translate")

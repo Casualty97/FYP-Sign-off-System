@@ -46,8 +46,9 @@ function isPlainRead(sql) {
     return READS.test(code) && !DOES_MORE.test(code);
 }
 
-// the code is one the rest of the app already knows as "the database does not answer" (dbErrors.js)
-const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
+// The code is one the rest of the app already knows as "the database does not answer" (dbErrors.js). Older routes print the
+// whole error, and its stack only names this file, so it is one line
+const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT', stack: 'Error: The database does not answer' });
 // For a round: waitedMs is how long its statement had no answer. The words hold no time that changes from check to
 // check, because the anomaly detection logs each different error text once.
 const notInTime = (waitedMs) => Object.assign(new Error(`The database did not answer within ${Math.round(waitedMs / 1000)} seconds`), { code: 'ETIMEDOUT', waitedMs });

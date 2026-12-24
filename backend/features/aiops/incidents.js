@@ -515,7 +515,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 // limit }), listOpen(), findResolvedSince(fingerprint, sinceMs, started) (the one that began at started, or else the one
 // closed last), listQuiet(sinceMs) (resolved false alarms seen since, newest first), addEvent(id, type, detail, at) -> id, events(id),
 // examples(detector, limit, exceptId) (resolved, no verdict or Correct, newest first: since 7 Dec 2026 the page only
-// offers False alarm, so "not marked wrong" stands in for Correct), latestEvents(ids, type) -> { id: event },
+// offers False alarm, so "not marked wrong" stands in for Correct), latestEvents(ids, type, byId) -> { id: event } (the one with the latest time, or with byId the one written last),
 // verdicts(detector, sinceMs) -> [{ verdict, verdict_at }] newest first, deleteByFingerprintPrefix(prefix) -> count,
 // countByFingerprintPrefix(prefix) -> count, prune(beforeMs) -> count. Test incidents (fingerprint "test:...", or the
 // detector 'test' of before 17 Nov 2026) never count for examples() and verdicts(), so they never teach the advisor or tune a detector. Dates in can be Dates or ISO strings; dates out are ISO strings; evidence and detail are objects.
@@ -598,10 +598,10 @@ function memoryStore() {
         async countByFingerprintPrefix(prefix) {
             return prefix ? incidents.filter((row) => String(row.fingerprint).startsWith(prefix)).length : 0;
         },
-        async latestEvents(ids, type) {
+        async latestEvents(ids, type, byId = false) {
             const wanted = new Set((Array.isArray(ids) ? ids : []).map(idOf).filter(Boolean));
             const out = {};
-            for (const event of [...events].sort((a, b) => ms(b.at) - ms(a.at) || b.id - a.id)) {
+            for (const event of [...events].sort((a, b) => (byId ? 0 : ms(b.at) - ms(a.at)) || b.id - a.id)) {
                 if (event.type === type && wanted.has(event.incident_id) && !out[event.incident_id]) out[event.incident_id] = copy(event);
             }
             return out;
@@ -722,10 +722,10 @@ function sqlStore(db) {
             const row = await get('SELECT COUNT(*) AS n FROM incidents WHERE fingerprint LIKE ?', [`${prefix}%`]);
             return row ? Number(row.n) || 0 : 0;
         },
-        async latestEvents(ids, type) {
+        async latestEvents(ids, type, byId = false) {
             const list = (Array.isArray(ids) ? ids : []).map(idOf).filter(Boolean);
             if (!list.length) return {};
-            const rows = await all('SELECT id, incident_id, at, type, detail FROM incident_events WHERE type = ? AND incident_id IN (?) ORDER BY at DESC, id DESC', [type, list]);
+            const rows = await all(`SELECT id, incident_id, at, type, detail FROM incident_events WHERE type = ? AND incident_id IN (?) ORDER BY ${byId ? '' : 'at DESC, '}id DESC`, [type, list]);
             const out = {};
             for (const row of rows.map(fromEvent)) if (!out[row.incident_id]) out[row.incident_id] = row;
             return out;
