@@ -42,7 +42,7 @@ function filePage(now = T + 20 * MIN) {
 const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').trim();
 // the log lines as the log reader hands them over: every line was read unless a test says otherwise
 const WHOLE = { from: null, to: T + 20 * MIN, missing: [], unread: [] };
-const NOT_LISTED = ' This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
+const NOT_LISTED = ' This list does not hold sign ins, views, downloads and exports, starts and stops by the operating hours, or an archive run that has not ended yet.';
 const wholePart1 = async (logs, now, reach) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), Object.assign([...logs], { reach }), now) }, {})).split('10:00 ')[1];
 const part1 = async (logs = [], now = T + 20 * MIN, reach = WHOLE) => (await wholePart1(logs, now, reach)).replace(NOT_LISTED, '');
 const NOTHING = 'No changed setting and no logged error was found in these 30 minutes.';
