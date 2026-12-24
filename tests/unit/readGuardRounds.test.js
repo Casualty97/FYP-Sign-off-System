@@ -691,6 +691,7 @@ test('db.js: round() and late() use the one guard that guardReads() hands out, a
     assert.equal(db.guardReads(), page, 'the server and the monitoring share one guard');
     const stuck = outcome((done) => { db.round(() => new Promise(() => { db.run('INSERT INTO t VALUES (1) /* STUCK */', [], done); })); });
     heldUp(await stuck.wait());
+    assert.equal((await stuck.wait())[0][0].sent, true, 'db.run hands the error on with the mark that MySQL had got the write');
     assert.deepEqual(my.asked.filter((sql) => sql !== 'SELECT 1'), ['INSERT INTO t VALUES (1) /* STUCK */'], 'the write of the round had reached MySQL');
     assert.equal(my.asked.length, 5, 'and the guard asked its question after each of the 4 waits');
     assert.equal((await db.late()).held, true);

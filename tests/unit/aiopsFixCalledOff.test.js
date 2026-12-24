@@ -290,6 +290,13 @@ test('a later run by itself keeps its own wait when an older record lands after 
     assert.equal((await s.limits(id)).used, 1);
 });
 
+test('the incident store on MySQL hands the error of its write on as it came, with the mark that MySQL had got it', async () => {
+    const error = givenUp();
+    const db = { run(sql, params, done) { done.call({ lastID: null, changes: 0 }, error); } };
+    const store = incidents.sqlStore(db);
+    await assert.rejects(() => store.addEvent(1, 'fix', { fix: 'start-kiosk' }, new Date(START).toISOString()), (thrown) => thrown === error && thrown.sent === true);
+});
+
 // One kiosk incident of 9:00 am Singapore time with these events ([minute, type, detail]) on the real page at the
 // minute now, and what the last fault email says about how it ended
 const NINE = Date.parse('2026-12-23T01:00:00Z');
