@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Admin Visitor Data Archive API, mounted at /api/admin/visitor-archive (system_admin only): overview, settings, folder check, preview, runs, and the archive viewer.
+// Admin Visitor Data Archive API, mounted at /api/admin/visitor-archive (system_admin only): overview, settings, folder check, preview, runs, the archive viewer, and the photos that belong to no sign off.
 // <Jun Kai start>
 const crypto = require('crypto');
 const express = require('express');
@@ -15,6 +15,7 @@ const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
 const writer = require('./visitorWriter');
 const runner = require('./visitorRunner');
+const unusedPhotos = require('./unusedPhotos');
 const settingsReview = require('./settingsReview'); // <Jun Kai/> warnings for risky settings
 
 const router = express.Router();
@@ -448,6 +449,30 @@ router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req,
         logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req);
         res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });
     } catch (error) { fail(res, error, 'file delete'); }
+});
+
+// Photos that belong to no sign off: how many there are, and the button that deletes them
+
+router.get('/unused-photos', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        // while an archive deletes its records, their photos have no record for a moment
+        const found = runner.isBusy() ? null : await unusedPhotos.count(query);
+        res.json({ success: true, ...(found && !runner.isBusy() ? found : { state: 'busy' }) });
+    } catch (error) { fail(res, error, 'photo count'); }
+});
+
+router.delete('/unused-photos', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        const shown = req.body ? req.body.count : undefined;
+        if (!Number.isInteger(shown) || shown < 1) throw httpError(400, 'The number of photos is missing. Refresh the page and try again.');
+        await checkPassword(req, req.body.password, 'unused-photos');
+        if (runner.isBusy()) throw httpError(409, 'Wait until the archive has finished.');
+        // this line is there for a server that stops in the middle and never gets to the one with the result
+        const begin = (count) => logAudit('VISITOR_ARCHIVE_DELETE_PHOTOS_STARTED', req.session.user.username, 'visitor_archive', `${count} ${count === 1 ? 'photo' : 'photos'}`, req);
+        const result = await unusedPhotos.remove(query, shown, begin);
+        logAudit('VISITOR_ARCHIVE_DELETE_PHOTOS', req.session.user.username, 'visitor_archive', `${result.deleted} deleted, ${result.total - result.deleted} not deleted`, req);
+        res.json({ success: true, ...result });
+    } catch (error) { fail(res, error, 'photo delete'); }
 });
 
 module.exports = router;
