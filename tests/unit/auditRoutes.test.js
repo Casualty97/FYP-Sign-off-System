@@ -177,15 +177,29 @@ test('the rows from outside are watched in front of the first route of the admin
     assert.ok(places[0] > 0 && places[0] < places[1] && places[1] < places[2], places.join(', '));
 });
 
+test('no address of ACTIONS fits another route too, which would get the row of the wrong action', () => {
+    for (const route of Object.keys(ACTIONS)) {
+        const fits = new RegExp(`^${route.replace(/:\w+/g, '[^/]+')}$`, 'i');
+        assert.deepEqual([...listed].filter((other) => fits.test(other)), [route]);
+    }
+});
+
+test('nobody signs in on the kiosk server, so the routes that both servers have need no row there', () => {
+    const kiosk = read('backend/kioskServer.js');
+    assert.match(kiosk, /features\/feedback\/routes/);
+    assert.doesNotMatch(kiosk, /admin\/routes|rememberMe|session\.user\s*=|\bstore:/, 'then core/auditActions.js has to stand in front of its routes too');
+});
+
 test('the name in a sentence stays as it was typed, and is left out when the row has none', () => {
     const page = read('frontend/admin/js/audit.js');
-    const say = require('vm').runInNewContext(`(() => { ${page.slice(page.indexOf('const AUDIT_SENTENCES'), page.indexOf('// tag colour'))} return auditSentence; })()`);
+    const { auditSentence: say, auditTone } = require('vm').runInNewContext(`(() => { ${page.slice(page.indexOf('const AUDIT_SENTENCES'), page.indexOf('function auditDate('))} return { auditSentence, auditTone }; })()`);
     const text = (action, target_type, target_id = null) => say({ action, target_type, target_id }).text;
     assert.equal(text('EDIT_POLICY', "policy:$& {id} constructor_2: a-b"), 'edited the operating hours policy "$& {id} constructor_2: a-b"');
     assert.equal(text('DELETE_POLICY', 'policy'), 'deleted the operating hours policy');
     assert.equal(text('SAVE_ASSET', 'asset:AA:BB'), 'saved the Bluetooth asset "AA:BB"');
     assert.deepEqual([text('PLEDGE_TOPICS_UPDATED', 'pledge_topics', 5), text('PLEDGE_TOPICS_UPDATED', 'pledge_topics'), text('SERVER_MODE_UPDATED', 'server_mode:auto'), text('ADD_USER', 'user', 12), text('ADD_USER', 'user')],
         ['saved the 5 pledge topics', 'saved the pledge topics', 'switched the kiosk to auto mode', 'added a user #12', 'added a user']);
+    assert.deepEqual(['VIEW_LAYOUT_HEALTH', 'VIEW_ENCRYPTED_EMAIL', 'EDIT_USER'].map(auditTone), ['blue', 'purple', 'blue'], 'a changed layout has the colour of a change');
 });
 
 test('every action has a sentence on the Audit Logs page and a kind for the Maintenance page', () => {

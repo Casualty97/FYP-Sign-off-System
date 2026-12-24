@@ -356,7 +356,7 @@ function auditTone(action) {
     if (/FAILED|DENIED|_LOCKED$|_WRONG$|_LIMITED$/.test(a)) return 'amber'; // _LOCKED at the end only: DATA_EXPORT_UNLOCKED is not a refusal
     if (/DELETE|EXPIRE/.test(a)) return 'red';
     if (/^ADD_|^SAVE_|UPLOADED|^RESTORE_|^CREATE_/.test(a)) return 'green';
-    if (/DOWNLOAD|EXPORT|DECRYPT|VIEW_|UNLOCK|ARCHIVE_RUN|ARCHIVE_AUTO/.test(a)) return 'purple';
+    if (/DOWNLOAD|EXPORT|DECRYPT|VIEW_(?!LAYOUT_)|UNLOCK|ARCHIVE_RUN|ARCHIVE_AUTO/.test(a)) return 'purple';
     if (/^LOGIN$|^LOGOUT$/.test(a)) return 'grey';
     return 'blue';
 }
