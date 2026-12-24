@@ -10,7 +10,8 @@
 //  - It does: the read waits on and asks again after another 5 s. So a slow report is never cut off, and a read of a
 //    table that someone locked waits as it did before.
 //  - Nothing within 3 s: the read ends with an error. Until anything comes from the database again, the reads of
-//    pages are not sent at all and end with the same error at once.
+//    pages are not sent at all and end with an error at once: the same one, or the one of the question when its
+//    connection failed.
 // The rounds of the monitoring (the anomaly check and the health round in features/aiops) run inside round(). Every
 // statement they send to the main pool, a write too, is given up, so a round always ends and the next one starts on
 // time. There are two reasons, and they are never mixed:
@@ -212,8 +213,8 @@ function createReadGuard({
         return null;
     }
 
-    // The verdict of the question, asked now. While the database is known to be silent the question that is out gets
-    // half a second more, as for a page.
+    // The verdict of the question, asked now. While the database is known to be silent it waits for the question as a
+    // page does (stillSilent).
     async function askNow() {
         if (silent) return (await stillSilent()) ? 'silent' : 'answers';
         return (question || ask()).verdict;

@@ -75,10 +75,10 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - From then on the reads of pages are not sent at all and end with the same error at once. The question stays open, and
   its answer, or the first answer to anything on the main pool, ends this state. So the pages work again as soon as
   MySQL goes on.
-- Since 25 Dec 2026: when the connection of the last question failed, for example refused because MySQL is stopped, a read that is not
-  sent ends with that error and its code (ECONNREFUSED) and not with "The database does not answer". So the database
-  card of System Health, which is read in the request of the page, says "Not reachable" after a hang that turned into
-  a MySQL that is stopped.
+- When the connection of the last question failed, for example refused because MySQL is stopped, a read that is not sent
+  ends with that error and its code (ECONNREFUSED) and not with "The database does not answer" (since 25 Dec 2026). So
+  the database card of System Health, which is read in the request of the page, says "Not reachable" after a hang that
+  turned into a MySQL that is stopped.
 - When the connection of the question breaks, for example because MySQL is started again, the next page that reads asks a
   new one, at most once in 3 seconds. The reads of that page wait until this question has ended, at most its 3 seconds
   (since 25 Dec 2026; half a second before). So the page works at once when MySQL is back, and a PC that takes a
@@ -176,4 +176,5 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - Not covered: the small pools beside the main pool, connections taken with `getConnection` and transactions, and the
   other background jobs (the hardware readings, the clean up, the archive and the reliability numbers). These still
   wait for MySQL as before.
-- Tests: tests/unit/readGuardRounds.test.js, tests/unit/aiopsHang.test.js, tests/unit/databaseCheckNoAnswer.test.js.
+- Tests: tests/unit/readGuardRounds.test.js, tests/unit/readGuard.test.js (the reads of the pages),
+  tests/unit/aiopsHang.test.js, tests/unit/databaseCheckNoAnswer.test.js.
