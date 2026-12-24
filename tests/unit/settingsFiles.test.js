@@ -31,6 +31,16 @@ const ask = function (sql, params, done) {
 };
 stub('../../backend/core/db', { all: ask, get: ask, run: ask, query: ask, pool: { query: ask, promise: () => ({ query: async () => [[]] }), on() {} }, sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }), onNewPool() {} });
 stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
+// no test may reach a real mail server, so the mail library only makes these stand-ins. mailServer is what the server
+// answers when a login is checked: an error is a login that did not work, and the accounts that were asked are kept
+let mailServer = async () => true;
+const loginsAsked = [];
+let closed = 0;
+require('nodemailer').createTransport = (options) => ({
+    verify: () => { loginsAsked.push(options); return mailServer(options); },
+    sendMail: async () => { throw new Error('no email leaves a test'); },
+    close() { closed++; }
+});
 // the real paths, with the settings files and the uploads in the temp folder
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
 
@@ -514,6 +524,96 @@ test('a new mail account and a VIP added or removed each leave one line in Audit
     assert.deepEqual([say('EMAIL_CONFIG_UPDATED'), say('ADD_VIP', 41), say('DELETE_VIP')], ['changed the mail account', 'added VIP #41', 'removed a VIP']);
 });
 
+const put = (body) => quiet(() => send(adminRoutes, 'PUT', '/email-config', body));
+const gmail = (pass, sender = 'new@example.com') => ({ provider: 'gmail', senderEmail: sender, gmail: { user: 'made-up-login', pass } });
+const failure = (code, extra) => async () => { throw Object.assign(new Error('535 made-up-login made-up-typo'), { code, ...extra }); };
+test.afterEach(() => { mailServer = async () => true; });
+
+test('a login the mail server does not accept is not saved, and the page says why without quoting the server', async () => {
+    clear();
+    const service = require('../../backend/features/email/service');
+    await quiet(() => MAIL.save('kiosk@example.com'));
+    await quiet(() => service.reloadEmailService());
+    const ours = fs.readFileSync(at(MAIL.name));
+    asked.length = 0;
+    const REFUSED = /^Not saved: the mail server refused this login\./;
+    const FAILED = /^The sign in to the mail server did not work( \([A-Z]+\))?, so nothing was saved\. Check the internet, or try again later\.$/;
+    for (const [answer, words] of [
+        [failure('EAUTH', { responseCode: 535 }), REFUSED], [failure('EAUTH'), REFUSED], [failure('ENOAUTH'), REFUSED],
+        [failure('ECONNECTION'), FAILED], [failure('EAUTH', { responseCode: 454 }), FAILED], [failure('made-up-typo'), FAILED], [failure(undefined), FAILED]
+    ]) {
+        mailServer = answer;
+        loginsAsked.length = closed = 0;
+        const { status, body } = await put(gmail('made-up-typo'));
+        assert.deepEqual([status, body.success], [400, false]);
+        assert.match(body.error, words);
+        assert.doesNotMatch(body.error, /made-up|535/);
+        assert.deepEqual(loginsAsked.map((options) => options.auth), [{ user: 'made-up-login', pass: 'made-up-typo' }], 'the new login was tried');
+        assert.equal(closed, 1, 'and its connection is closed');
+        assert.ok(fs.readFileSync(at(MAIL.name)).equals(ours), 'the old account is still in the file');
+    }
+    assert.equal(asked.filter((q) => /INSERT INTO audit_logs/.test(q.sql)).length, 0);
+    mailServer = async () => true;
+    assert.deepEqual(await put(gmail('made-up-new')), { status: 200, body: { success: true, message: 'Saved. The mail server accepted the settings.' } });
+    assert.equal(email.getEmailConfig().gmail.pass, 'made-up-new');
+});
+
+test('a mail server that never answers holds a save up for 15 seconds, and the library has its own shorter limits', async (t) => {
+    clear();
+    mailServer = () => new Promise(() => {});
+    loginsAsked.length = 0;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let result;
+    const saving = put(gmail('made-up-new')).then((r) => { result = r; });
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+    await settle();
+    t.mock.timers.tick(14999);
+    await settle();
+    assert.equal(result, undefined);
+    t.mock.timers.tick(1);
+    await saving;
+    assert.match(result.body.error, /did not work \(ETIMEDOUT\)/);
+    assert.ok(!fs.existsSync(at(MAIL.name)));
+    const [options] = loginsAsked;
+    for (const limit of ['connectionTimeout', 'dnsTimeout', 'greetingTimeout', 'socketTimeout']) assert.equal(options[limit], 10000, limit);
+});
+
+test('two saves of the mail account at the same moment: the later one does not undo the first', async () => {
+    clear();
+    await quiet(() => MAIL.save('kiosk@example.com'));
+    const waiting = [];
+    mailServer = () => new Promise((resolve) => waiting.push(resolve));
+    const until = async (n) => { for (let i = 0; i < 1000 && waiting.length < n; i++) await new Promise(setImmediate); assert.equal(waiting.length, n, 'both logins are checked'); };
+    const both = async (a, b) => { waiting.length = 0; const saves = [put(a), put(b)]; await until(2); waiting[1](); const second = await saves[1]; waiting[0](); return [await saves[0], second]; };
+    const [slow, quick] = await both(gmail('made-up-1', 'one@example.com'), gmail('made-up-2', 'two@example.com'));
+    assert.deepEqual([quick.status, slow.status], [200, 409]);
+    assert.match(slow.body.error, /^Not saved: the saved mail account changed in the meantime\./);
+    assert.equal(MAIL.read(), 'two@example.com');
+    const same = await both(gmail('made-up-3'), gmail('made-up-3')); // a double click on Save
+    assert.deepEqual(same.map((r) => r.status), [200, 200]);
+});
+
+test('the saved password is not sent to another mail server until it is typed again', async () => {
+    clear();
+    const custom = (host, pass, port = 587) => ({ provider: 'custom', senderEmail: 'kiosk@example.com', custom: { host, port, user: 'made-up-login', pass } });
+    assert.equal((await put(custom('mail.example.com', 'made-up-pass'))).status, 200);
+    loginsAsked.length = 0;
+    for (const pass of ['********', '', undefined]) {
+        const { status, body } = await put(custom('other.example.com', pass));
+        assert.deepEqual([status, body.error], [400, 'Not saved: the mail server is a different one now, so type its password again.']);
+    }
+    assert.equal(loginsAsked.length, 0);
+    assert.equal((await put(custom('Mail.example.com ', '********', 465))).status, 200, 'the same server at another port');
+    assert.equal((await put(custom('other.example.com', 'made-up-new'))).status, 200);
+    assert.equal(email.getEmailConfig().custom.host, 'other.example.com');
+    const incomplete = custom('other.example.com', 'made-up-new');
+    incomplete.custom.user = '';
+    mailServer = failure('ECONNECTION');
+    assert.equal((await put(custom('other.example.com', 'made-up-new'))).body.error,
+        'The sign in to the mail server did not work (ECONNECTION), so nothing was saved. Check the server name, the port and the secure setting, and then the internet, or try again later.');
+    assert.deepEqual(await put(incomplete), { status: 400, body: { success: false, error: 'Not saved: Custom config missing host/port/user/pass' } });
+});
+
 test('a mail account the mail service refuses is taken back, and one that could not be taken back is a change', async (t) => {
     clear();
     const service = require('../../backend/features/email/service');
@@ -825,14 +925,19 @@ test('a copy the other server made under the same name is never written over', a
 
 test('the Email page says that the saved account cannot be read before it says that no account is set up', async () => {
     const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/email.js'), 'utf8');
+    let held;
     const shown = async (status) => {
-        const page = vm.createContext({ document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHealth: (...args) => { page.said = args; },
+        const page = vm.createContext({ document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHealth: (...args) => { page.said = args; }, setEmailHeld: (held) => { page.held = held; },
             fetch: async () => ({ ok: true, json: async () => ({ success: true, status }) }), console });
         await vm.runInContext(`${/async function loadEmailHealth[\s\S]*?\n\}/.exec(source)[0]}\nloadEmailHealth();`, page);
+        held = page.held;
         return page.said.slice(0, 3);
     };
     assert.deepEqual(await shown({ configured: false, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
     assert.equal((await shown({ configured: false, problem: null }))[1], 'No mail account set up');
+    const { status } = (await quiet(() => send(emailRoutes, 'GET', '/status'))).body;
+    assert.deepEqual([typeof status.heldBack.known, status.heldBack.oneDevice], ['boolean', 225], 'the server says how many visitor emails were held back, or that it does not know');
+    assert.deepEqual((await shown(status), held), status.heldBack, 'and the page is given it');
 });
 
 test('the data export skips every copy of an old file and every temp file, by the names they really get', async () => {

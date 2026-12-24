@@ -37,7 +37,7 @@ const DEV = { kind: 'service', name: 'MySQL84', display: 'MySQL84' };
 const ELSEWHERE = { kind: 'elsewhere', host: '192.168.1.9' };
 const incident = (kind) => ({ detector: 'services', kind, subject: 'database', title: 't', detail: {} });
 const steps = (kind, mysql) => playbooks.helpFor(incident(kind), null, { mysql }).steps.map((s) => s.text);
-const reset = (values = {}) => Object.assign(mysqlService._state, { answer: { kind: 'unknown' }, at: 0 }, values);
+const reset = (values = {}) => Object.assign(mysqlService._state, { answer: { kind: 'unknown' }, at: 0, doubted: false }, values);
 
 test('the kiosk\'s service is the one whose mysqld.exe listens on the kiosk\'s port, whatever it is called', async () => {
     assert.deepEqual(await answerOf(out([MYSQL84, KIOSK], [on(901)])), SERVICE, 'the second mysqld.exe that the service starts');
@@ -222,6 +222,62 @@ test('what a later lookup may change about a proven service', () => {
     for (const later of [none, found(MYSQL84), DEV]) assert.equal(mysqlService.next(SERVICE, later), later);
     assert.deepEqual(mysqlService.next(SERVICE, found({ ...KIOSK, DisplayName: 'Kiosk data' })), { ...SERVICE, display: 'Kiosk data' }, 'the name that Services lists now');
     for (const later of [none, unknown, SERVICE]) assert.equal(mysqlService.next(found(MYSQL84), later), later, 'nothing was proven before');
+});
+
+test('a proven service loses its proof when the database answers while another program holds its port, and only then', async () => {
+    const HOUR = 60 * 60 * 1000;
+    const hand = [...PROGRAMS, { ProcessId: 50, ParentProcessId: 40, Started: T0 }]; // a mysqld.exe that no service started
+    const stopped = { ...KIOSK, ProcessId: 0 };
+    let clock = T0;
+    const check = async (stdout, stillAnswers = good) => {
+        mysqlService.refresh(stillAnswers, { now: () => clock, live: true, exec: (script, done) => done(null, stdout), platform: 'win32', db: HERE });
+        await new Promise((r) => setImmediate(r));
+        clock += HOUR;
+        return mysqlService.current(HERE);
+    };
+    // two lookups in a row that find the same
+    const later = async (stdout, stillAnswers) => { reset(); assert.deepEqual(await check(out([MYSQL84, KIOSK], [on(901)])), SERVICE); await check(stdout, stillAnswers); return check(stdout, stillAnswers); };
+    const both = found(MYSQL84, KIOSK);
+    assert.deepEqual(await later(out([MYSQL84, stopped], [on(50)], hand)), both, 'the service is stopped and a mysqld.exe started by hand answers');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(4444)])), both, 'the service runs, another program than mysqld.exe holds the port');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(50)], hand)), both, 'the service runs, another mysqld.exe holds the port');
+    assert.deepEqual(await later(out([MYSQL84, stopped], [on(50)], [{ ProcessId: 50, ParentProcessId: null, Started: T0 }])), both, 'a stopped service has no program, so the one on the port is not its own');
+    assert.deepEqual(await later(out([MYSQL84], [on(50)], hand)), found(MYSQL84), 'the service is not on this PC any more');
+    // and it can be proven again
+    assert.deepEqual(await check(out([MYSQL84, KIOSK], [on(901)])), SERVICE);
+    // nothing of this rules the service out
+    assert.deepEqual(await later(out([MYSQL84, stopped], [on(50)], hand), bad), SERVICE, 'the database did not answer after the lookup');
+    assert.deepEqual(await later(out([MYSQL84, stopped], [])), SERVICE, 'nothing listens, so the lists are of a moment of a restart');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(50, '::'), on(901, '127.0.0.1')], hand)), SERVICE, 'two programs on the port, one of them the service\'s');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(50, '192.168.1.20')], hand)), SERVICE, 'an address the kiosk does not use');
+    const noTimes = PROGRAMS.map((p) => ({ ...p, Started: null }));
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(901)], noTimes)), SERVICE, 'its own second mysqld.exe, with no start times to prove it');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(900)], [])), SERVICE, 'its own program, which the list of programs missed');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(901)], PROGRAMS.map((p) => ({ ...p, ParentProcessId: null })))), SERVICE, 'a mysqld.exe whose parent is not known');
+    reset();
+});
+
+test('one lookup alone does not rule a proven service out, and the next one comes after 4 minutes', async () => {
+    const MIN = 60 * 1000, proven = out([MYSQL84, KIOSK], [on(901)]);
+    // the service restarted between the list of services (its old process) and the list of listeners (its new one)
+    const restarted = out([MYSQL84, KIOSK], [on(951)], [...PROGRAMS, { ProcessId: 950, ParentProcessId: 40, Started: T0 }, { ProcessId: 951, ParentProcessId: 950, Started: T0 }]);
+    let clock = T0, calls = 0;
+    const after = async (minutes, stdout, stillAnswers = good) => {
+        clock += minutes * MIN;
+        mysqlService.refresh(stillAnswers, { now: () => clock, live: true, exec: (script, done) => { calls++; done(stdout ? null : new Error('timed out'), stdout); }, platform: 'win32', db: HERE });
+        await new Promise((r) => setImmediate(r));
+        return mysqlService.current(HERE);
+    };
+    const run = async (...steps) => { reset(); calls = 0; const seen = []; for (const step of steps) seen.push(await after(...step)); return [seen.at(-1).kind, calls]; };
+    assert.deepEqual(await run([0, proven], [60, restarted]), ['service', 2]);
+    assert.deepEqual(await run([0, proven], [60, restarted], [3, restarted]), ['service', 2], 'not looked at again yet');
+    assert.deepEqual(await run([0, proven], [60, restarted], [4, restarted]), ['found', 3]);
+    // proven again in between, or lists that do not say it: the next one is a first one again, and an hour later
+    for (const between of [proven, out([MYSQL84, KIOSK], [])]) assert.deepEqual(await run([0, proven], [60, restarted], [4, between], [4, restarted], [56, restarted]), ['service', 4]);
+    // a lookup that failed says nothing, so the doubt stays
+    assert.deepEqual(await run([0, proven], [60, restarted], [4, null], [4, restarted]), ['found', 4]);
+    assert.deepEqual(await run([0, proven], [60, null], [4, restarted]), ['service', 2], 'without a doubt a failed one is not repeated early');
+    reset();
 });
 
 test('only the admin server looks for real', () => {

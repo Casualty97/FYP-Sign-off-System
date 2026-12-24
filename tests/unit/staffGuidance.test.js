@@ -16,7 +16,7 @@ const sourceOf = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const TITLES = {
     pool: 'Requests waited for a free database connection', blocked: 'A server was blocked and could not answer',
     busy: "A server used a full core's worth of CPU over a reading", restart: 'A server started or restarted',
-    memoryShare: 'The kiosk servers used the memory', cpuShare: 'The kiosk servers used the CPU', heap: 'A server was close to its own memory limit'
+    memoryShare: "The kiosk servers held a quarter or more of the PC's memory", cpuShare: "The kiosk servers used a quarter or more of the PC's CPU in a reading", heap: 'A server was close to its own memory limit'
 };
 const GROUPS = { memory: ['memoryShare', 'heap'], cpu: ['cpuShare', 'busy'], requests: ['pool', 'blocked', 'busy', 'restart'] };
 const FOR = 'The admin server could not answer anything for 1.8 s (in the 30 s up to 12:00 pm).';
@@ -89,6 +89,21 @@ test('each cause that is seen gets the step written for it', () => {
     assert.match(step('requests', 'pool'), /what used the database at that time.*If a database incident opened at about the same time, read the advice in the panel of the database incident too\.$/);
     assert.match(step('requests', 'busy'), /what the kiosk was doing at that time: many sign offs at once, or a data export/);
     assert.match(step('requests', 'restart'), /^A server started again at the time that finding gives\. Find out why: a crash, an update, or a person restarting it\.$/);
+    // a start that this incident's own fix made is not something to find out, only why the server had stopped
+    const byFix = (value) => { const servers = found('requests', { restart: 'seen' }); servers.causes.find((c) => c.key === 'restart').byFix = value; return stepFor(guidanceFor(servers), 'restart'); };
+    assert.equal(byFix(true), 'The kiosk server started again because the fix of this incident started it. Find out why it had stopped before that: a crash, an update, or a person stopping it.');
+    for (const other of [false, 'yes', 1, null]) assert.equal(byFix(other), step('requests', 'restart'), String(other));
+    // other programs are only named when neither server's memory went up
+    const trend = (value) => { const servers = found('memory', { memoryShare: 'seen' }); servers.causes.find((c) => c.key === 'memoryShare').trend = value; return stepFor(guidanceFor(servers), 'memoryShare'); };
+    const base = trend(undefined);
+    assert.doesNotMatch(base, /another program|went up/);
+    assert.equal(trend('flat'), `${base} Neither server's memory went up in these readings, so look for another program that took more memory at that time too.`);
+    assert.equal(trend('rose'), `${base} Start with the server whose memory that finding says went up the most.`);
+    for (const other of ['Flat', 'toString', true, 1, null]) assert.equal(trend(other), base, String(other));
+    // and a block that was over before the first bad database check is no work either
+    const early = (value) => { const servers = found('requests', { blocked: 'seen' }); servers.causes.find((c) => c.key === 'blocked').early = value; return stepFor(guidanceFor(servers), 'blocked'); };
+    assert.equal(early(true), 'The server had stopped answering and was back before the first slow or failed database check of this incident, so that finding does not explain it. Look at the possible explanations listed here.');
+    for (const other of [false, 'yes', 1, null]) assert.equal(early(other), step('requests', 'blocked'), String(other));
     assert.match(step('cpu', 'cpuShare'), /the kiosk's own work added to the load. Find out what the kiosk was doing at that time/);
     assert.match(step('memory', 'memoryShare'), /the kiosk's own work added to the load. Find out what the kiosk was doing at that time/);
 });
@@ -130,8 +145,8 @@ test('where to look is a step of its own, given once however many causes share i
 
 test('part 1 of the incident file is only named for what it holds: exports and downloads are sent to the Audit Logs page', () => {
     // part 1 leaves these out (NOISE in incidentFile.js), so no sentence may send the staff there for them
-    const noise = sourceOf('backend/features/maintenance/incidentFile.js').match(/const NOISE = \/(.+)\/;/)[1];
-    assert.match(noise, /DOWNLOAD_\|DATA_EXPORT_/);
+    const noise = sourceOf('backend/features/maintenance/incidentFile.js').match(/const NOISE = \[(.+)\];/)[1];
+    assert.match(noise, /'DOWNLOAD_', 'DATA_EXPORT_'/);
     for (const out of everyAnswer()) for (const text of ownText(out)) for (const s of text.split(/(?<=[.?!])\s+/)) {
         if (!/part 1/i.test(s)) continue;
         // the only sentence with both says that part 1 leaves them out
@@ -295,7 +310,7 @@ test('the saved line of the busiest programmes is named the way the incident fil
     assert.equal(page.includes("const by = d.by === 'memory' ? 'by memory' : 'by CPU';"), true);
     assert.equal(page.includes("'<p class=\"mt-gap mt-inv-progs\"><b>Busiest programmes ' + by + ' when it opened:</b> '"), true);
     // the line comes before the findings and the advice in the readings part
-    assert.equal(page.includes('body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra)'), true);
+    assert.equal(page.includes('body + miFileProgrammes(data, extra) + miFileServers(extra) + miFileGuidance(extra)'), true);
     // processes.js names the kiosk's own programmes like this in that line
     const names = sourceOf('backend/features/aiops/processes.js');
     for (const part of ["NODE_KIOSK = 'Node.js (the kiosk)'", "NODE_OTHER = 'Node.js (not identified as the kiosk)'", "node: 'Node.js'", "mysqld: 'MySQL'", "ollama: 'Ollama'", "ollama: 'the local AI'"]) assert.equal(names.includes(part), true, part);
