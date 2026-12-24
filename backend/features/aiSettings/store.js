@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
 // The AI Settings page: one switch for every AI feature of the kiosk, and one switch per feature.
-//   all            off: no AI model runs and nothing is sent to an online AI service, whatever the rows say
+//   all            off: none of the features below runs and nothing is sent to an online AI service, whatever the rows say
 //   incidentAdvisor  the local AI that explains each incident (Ollama). Its switch is advisor.enabled in the incident
 //                  settings (aiops-settings.json), so the incident settings (Maintenance & Diagnostics) and this page change the same value
 //   reportModels   the AI modes of Feedback Reports: Xenova on this PC, and Qwen, Gemma and LocalGPT through Ollama
@@ -166,7 +166,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     // Throws when a write fails.
     function takeOver(target) {
         const current = aiops.read() || {};
-        aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } });
+        aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } }, { part: true });
         writeJson(target, { ...DEFAULTS });
         setupWarned = false;
     }
@@ -304,7 +304,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         };
         const writeAdvisor = ({ incidentAdvisor }) => {
             const current = aiops.read() || {};
-            aiops.write({ ...current, advisor: { ...current.advisor, enabled: incidentAdvisor } });
+            aiops.write({ ...current, advisor: { ...current.advisor, enabled: incidentAdvisor } }, { part: true });
             known = { ...known, incidentAdvisor };
         };
         const release = (switches) => letGo(target, heldKeys(target).some((key) => switches[key]));

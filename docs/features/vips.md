@@ -9,7 +9,7 @@
 
 **What it does**
 
-Names on this list get a gold leaf on the tree. A gold leaf is never archived by the Visitor Data Archive, so it stays on the tree with its name (see "VIP leaves are never archived" in [archive.md](archive.md)).
+Names on this list get a gold leaf on the tree. The Visitor Data Archive never archives these leaves, so they stay on the tree with their names (see "The leaves of names on the VIP list are never archived" in [archive.md](archive.md)). A leaf that is gold only because of the VIP tablet (below) is archived like any other.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
 

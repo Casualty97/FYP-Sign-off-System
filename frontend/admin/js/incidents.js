@@ -274,9 +274,9 @@ function incidentFacts(incident) {
             break;
         case 'drift':
             if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
-            if (incidentIsNumber(e.slopePerHour)) add('Rising', `${incidentWithUnit(e.slopePerHour, unit)} an hour`);
+            if (incidentIsNumber(e.slopePerHour)) add('Rose', `${e.slopePerHour} ${unit} an hour`); // a slow rise has two decimals
             if (incidentIsNumber(e.hours)) add('For', incidentShort(e.hours * 3600));
-            // the detector's baseline is the level of the first third of the window, before the climb began
+            // the level the climb started from, not the usual one
             if (incidentIsNumber(e.baseline)) add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);
             break;
         case 'disk':
@@ -807,7 +807,9 @@ function incidentsSettingsStatus(text, tone) {
 // Save works only while something differs from the saved values
 function incidentsSaveButtonState() {
     const save = document.getElementById('incidents-settings-save');
-    if (save) save.disabled = incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsDrawerDirty;
+    // a broken settings file (not a held one) is made good again by a save, also without a change
+    const needsSave = incidentsSettingsData && incidentsSettingsData.problem && !incidentsSettingsData.held;
+    if (save) save.disabled = incidentsSettingsBusy || !incidentsIsAdmin() || !(incidentsDrawerDirty || needsSave);
 }
 
 // unsaved only while the values differ from the loaded ones, so changing one back clears it
@@ -993,6 +995,7 @@ async function fillIncidentSettings() {
     try {
         const data = await incidentsFetch('/api/admin/aiops/settings');
         const settings = data.settings || {};
+        uiFileProblem('incidents-problem', data.problem);
         document.getElementById('incidents-enabled').checked = settings.enabled !== false;
         document.getElementById('incidents-learn').checked = settings.learnFromVerdicts !== false;
         document.getElementById('incidents-offer-fixes').checked = settings.offerFixes !== false;
@@ -1217,6 +1220,11 @@ async function saveIncidentSettings() {
     incidentsSettingsStatus('Saving', '');
     let saved = false;
     try {
+        const back = await uiFileIsBack('incidents-problem', '/api/admin/aiops/settings', fillIncidentSettings);
+        if (back) {
+            incidentsSettingsStatus(back, 'error');
+            return;
+        }
         // what this save changes; an allowed value that leaves the kiosk less watched is confirmed first
         const check = await incidentsFetch('/api/admin/aiops/settings/review', { method: 'POST', body: JSON.stringify(payload) });
         if ((check.warnings || []).length && !(await incidentsConfirmRisk(check))) {
@@ -1224,6 +1232,7 @@ async function saveIncidentSettings() {
             return;
         }
         await incidentsFetch('/api/admin/aiops/settings', { method: 'PUT', body: JSON.stringify(payload) });
+        uiFileProblem('incidents-problem', null);
         // the drawer stays open; a saved level resets what was learned, so the detector cards are drawn again
         const fresh = await incidentsFetch('/api/admin/aiops/settings').catch(() => null);
         if (fresh) {

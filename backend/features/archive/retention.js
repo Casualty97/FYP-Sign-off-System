@@ -56,11 +56,13 @@ const hasDate = (value) => value !== null && !Number.isNaN(new Date(value).getTi
 
 function getTemporaryRetentionDays() {
     // <Jun Kai start>
-    // null: the settings file cannot be used now (damaged, held by another program, or removed while this server runs).
-    // The settings store answers with its built in 7 days then, and a visitor who was promised 30 days would lose the
-    // photo after 7. The file is read only once here: it can become unreadable between two reads.
-    const config = settingsFile.read();
-    if (!config && settingsFile.state() !== 'missing') return null; // missing: a new kiosk
+    // null: the settings file cannot be used now (damaged, held by another program, or removed while this server runs), or
+    // the number of days in it is none.
+    // The settings store answers with older settings or its built in 7 days then, and a visitor who was promised 30 days
+    // would lose the photo after 7. The file is read only once here: it can become unreadable between two reads.
+    const config = settingsFile.lastGood();
+    if (!['ok', 'wrong', 'missing'].includes(settingsFile.state())) return null; // missing: a new kiosk
+    if (settingsFile.wrong().some((place) => 'contentSettings.temporaryRetentionDays'.startsWith(place))) return null;
     // <Jun Kai end>
     const days = Number(config?.contentSettings?.temporaryRetentionDays);
     return Number.isFinite(days) && days > 0 ? Math.max(1, Math.round(days)) : 7; // <Jun Kai/> 0.4 typed into the file is a day, not "at once"
@@ -179,7 +181,7 @@ async function cleanupExpiredData() {
     await step(async () => {
         const days = getTemporaryRetentionDays(); // once per run, so the whole run goes by the same number
         if (days === null) {
-            console.warn('⚠️ Retention cleanup: nothing was cleaned, because the kiosk settings file (parametersConfig.json) could not be read and the number of days is in it. The next run tries again.');
+            console.warn('⚠️ Retention cleanup: nothing was cleaned, because the number of days could not be read from the kiosk settings file (parametersConfig.json). The next run tries again.');
             return;
         }
         const now = Date.now();

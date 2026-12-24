@@ -7,14 +7,14 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'va-leaves-'));
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }));
+require('../../backend/core/paths').dataFile = (name) => path.join(TMP, 'settings', name); // before the settings are loaded: never the settings of this PC
 const zip = require('../../backend/core/zip');
 const settingsStore = require('../../backend/features/archive/visitorSettings');
 const writer = require('../../backend/features/archive/visitorWriter');
 const deletedCounts = require('../../backend/features/archive/deletedCounts');
 const leaves = require('../../backend/features/archive/archivedLeaves');
-
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'va-leaves-'));
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }));
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const defaults = () => clone(settingsStore.DEFAULTS);
@@ -288,7 +288,8 @@ test('settings: "Leaves on the tree" is keep by default and takes keep, initials
 
     const file = path.join(TMP, 'settings', settingsStore.FILE_NAME);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    t.mock.method(require('../../backend/core/paths'), 'dataFile', () => file);
+    t.mock.method(console, 'error', () => {}); // the log line about the broken file is not needed here
+    t.mock.method(console, 'warn', () => {});
     assert.equal(settingsStore.read().leaves, 'keep', 'no file yet');
     fs.writeFileSync(file, JSON.stringify({ includePhotos: false }));
     assert.equal(settingsStore.read().leaves, 'keep', 'a settings file saved before this setting existed');

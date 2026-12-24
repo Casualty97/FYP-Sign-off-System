@@ -1,8 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Settings of the Visitor Data Archive page, kept in backend/data/visitor-archive-settings.json (seeded from backend/config/defaults).
 // <Jun Kai start>
-const paths = require('../../core/paths');
-const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
+const settingsFiles = require('../../core/settingsFile');
 const files = require('./visitorFiles');
 
 const FILE_NAME = 'visitor-archive-settings.json';
@@ -51,10 +50,16 @@ function readKeep(stored, fallback, units) {
     return { amount: clampInt(s.amount, units[unit], fallback.amount), unit };
 }
 
-// The saved settings with every key repaired, so a hand-edited file can never break the page
+// Every key of the file that is not there or holds something the page could not have saved. Never repaired without a word:
+// "36 yeers" read as 12 months would delete records years too early. leaves came later than the first saved files.
+const KEEP_PART = /^(feedback\.keep|lostFound\.keep|keepFiles)\..*/; // an amount without its unit means nothing
+const wrongIn = (stored) => [...new Set(checksOf({ leaves: DEFAULTS.leaves, ...stored }, {}, files.folderTextProblem)
+    .filter((check) => check.error).map((check) => check.field.replace(KEEP_PART, '$1')))];
+
+// The saved settings with every key repaired, so a hand-edited file can never break the page. While the file cannot be
+// used: the settings read last, or the built in ones. note() says so on the page, and no archive runs with them (forRun)
 function read() {
-    const s = readJson(paths.dataFile(FILE_NAME), {});
-    const stored = isObject(s) ? s : {};
+    const stored = file.lastGood() || {};
     const fb = isObject(stored.feedback) ? stored.feedback : {};
     const lf = isObject(stored.lostFound) ? stored.lostFound : {};
     const auto = isObject(stored.automatic) ? stored.automatic : {};
@@ -82,6 +87,16 @@ function read() {
         folder,
         keepFiles: { amount: filesAmount, unit: filesUnit }
     };
+}
+
+// The settings for a run, or why no archive may be made and no archive file deleted now, in words for staff
+function forRun() {
+    const settings = read();
+    const state = file.state();
+    if (state === 'ok') return { settings, problem: null };
+    const why = state === 'unreadable' ? 'could not be opened just now' : state === 'wrong' ? 'holds a value that cannot be used' : 'could not be read';
+    const next = state === 'unreadable' ? 'Try again in a minute.' : 'Check the settings on the Visitor Data Archive page and save them, then start the archive again.';
+    return { settings, problem: `The archive settings file ${why}, so no archive was started and nothing was deleted. ${next}` };
 }
 
 // Each check returns { value } or { error, field } (field is the dotted settings key the page highlights)
@@ -118,21 +133,19 @@ function timeField(value) {
     return fail('automatic.time', 'Enter a time like 09:30, or choose Any time.');
 }
 
-function folderField(value) {
-    const problem = typeof value === 'string' ? files.folderProblem(value) : 'Enter the folder as text.';
+function folderField(value, folderProblem) {
+    const problem = typeof value === 'string' ? folderProblem(value) : 'Enter the folder as text.';
     return problem ? fail('folder', problem) : { value: value.trim() };
 }
 
-// Returns { settings } or { error, field } and writes nothing. Out-of-range values are refused, never clamped.
-// Keys the body leaves out keep their previous value; automatic.enabledAt is set here, never taken from the client.
-function validate(body, previous = read()) {
-    if (!isObject(body)) return fail('', 'Send the settings as a JSON object.');
+// One check per setting, in the order validate() takes the values in. Keys the body leaves out come from previous
+function checksOf(body, previous, folderProblem) {
     const part = (key) => ({ ...previous[key], ...(isObject(body[key]) ? body[key] : {}) });
     const top = (key) => (has(body, key) ? body[key] : previous[key]);
     const feedback = part('feedback');
     const lostFound = part('lostFound');
     const automatic = part('automatic');
-    const checks = [
+    return [
         boolField(feedback.enabled, 'feedback.enabled'),
         keepField(feedback.keep, 'feedback.keep'),
         boolField(lostFound.enabled, 'lostFound.enabled'),
@@ -147,9 +160,16 @@ function validate(body, previous = read()) {
         intField(automatic.weekday, LIMITS.weekday, 'automatic.weekday'),
         intField(automatic.everyDays, LIMITS.everyDays, 'automatic.everyDays'),
         timeField(automatic.time),
-        folderField(top('folder')),
+        folderField(top('folder'), folderProblem),
         keepFilesField(top('keepFiles'))
     ];
+}
+
+// Returns { settings } or { error, field } and writes nothing. Out-of-range values are refused, never clamped.
+// Keys the body leaves out keep their previous value; automatic.enabledAt is set here, never taken from the client.
+function validate(body, previous = read()) {
+    if (!isObject(body)) return fail('', 'Send the settings as a JSON object.');
+    const checks = checksOf(body, previous, files.folderProblem);
     const problem = checks.find((check) => check.error);
     if (problem) return problem;
     const [fbEnabled, fbKeep, lfEnabled, lfKeep, onlyResolved, includePhotos, deleteAfterArchive, leaves, autoEnabled, frequency, dayOfMonth, weekday, everyDays, time, folder, keepFiles] = checks.map((check) => check.value);
@@ -175,10 +195,14 @@ function validate(body, previous = read()) {
     };
 }
 
+// opened last, because the file is checked with the rules above at once
+const file = settingsFiles.open(FILE_NAME, wrongIn);
+
+// Throws a sentence for staff (error.forStaff) when the file could not be saved
 function write(settings) {
-    writeJsonAtomic(paths.dataFile(FILE_NAME), settings);
+    file.save(settings);
     return settings;
 }
 
-module.exports = { read, validate, write, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
+module.exports = { read, forRun, note: file.note, validate, write, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
 // <Jun Kai end>

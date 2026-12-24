@@ -117,7 +117,7 @@ async function askForPasswordResetCode(identifier, again) {
     passwordReset.identifier = identifier;
     passwordResetEl('reset-code').value = '';
     showPasswordResetStep('code', answer.data.message);
-    passwordResetSay(again ? 'A new code is on its way. The code and link sent before no longer work.' : '');
+    passwordResetSay(again ? 'Use the newest email. When a new code is sent, the code and link before it stop working.' : '');
     startPasswordResetCountdown();
     return true;
 }
@@ -151,7 +151,7 @@ async function submitPasswordReset(event) {
     const password = passwordResetEl('reset-password').value;
     const confirm = passwordResetEl('reset-confirm').value;
     if (password.length < 8) return passwordResetSay('The password needs at least 8 characters.', 'error');
-    if (new TextEncoder().encode(password).length > 72) return passwordResetSay('The password can have at most 72 characters.', 'error');
+    if (new TextEncoder().encode(password).length > 72) return passwordResetSay('The password can have at most 72 characters. Accented letters, Chinese characters and emoji count as 2 or more.', 'error');
     if (passwordReset.username && password.toLowerCase() === passwordReset.username.toLowerCase()) return passwordResetSay('The password cannot be the same as the username.', 'error');
     if (password !== confirm) return passwordResetSay('The two passwords are not the same.', 'error');
     passwordResetBusy(true);
