@@ -27,7 +27,7 @@ const isNumber = (value) => (typeof value === 'number' || (typeof value === 'str
 // same when this server never had a good file); check: what to look at after a new save; repair: what staff can do;
 // keeps: this server goes on with the settings it read last; waits: what else waits for a good file, and waitsFor: the one value
 // it waits for, when a wrong value somewhere else does not stop it; page: where staff see and save every setting of it, for a
-// file that other pages save as well; things and after: other words than "settings" and "it uses the built in ones" for what
+// file that other pages save as well; lost: what to do besides that when this server never had a good file; things and after: other words than "settings" and "it uses the built in ones" for what
 // is read last and for what comes after a restart; partly: other words for why a change of only a part of the file is refused;
 // elsewhere: another path for the file, when one is set; log: true for a list the server writes itself, which is no settings file: it is
 // not on System Health, and a good one is never copied
@@ -63,6 +63,7 @@ const FILES = {
         what: 'policy file', valid: (data) => isSettings(data) && Array.isArray(data.schedules) && data.schedules.every(isSettings), elsewhere: () => process.env.SCHEDULE_CONFIG_PATH,
         now: 'The policies are not known, so the kiosk stays open', things: 'policies', after: 'they are not known and the kiosk stays open',
         check: 'Check the policies on Operating Hours.', repair: 'Save the policies again on Operating Hours to make a new file.',
+        lost: 'If that page has no button for it, ask the person who looks after the kiosk to put the file back.',
         partly: 'A change now would save a list without the policies in it. Save the policies again on Operating Hours first.',
         keeps: true
     },
@@ -354,7 +355,8 @@ function trouble(entry, state) {
         : state === 'wrong' ? `Save ${these} again to put that right. A copy of the file from before is kept then.`
         : entry.repair || (state === 'gone' ? `Save ${these} again to make a new file.`
             : `The damaged file is still there, and a copy of it is kept when ${these} are saved again.`);
-    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${nowText(entry, state)}${waitsText(entry, state)} ${next}`;
+    const lost = entry.lost && !entry.kept && state !== 'unreadable' ? ` ${entry.lost}` : '';
+    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${nowText(entry, state)}${waitsText(entry, state)} ${next}${lost}`;
 }
 
 // Asked before a save of only some of the settings: it writes all the others again as well. While some of those are built in

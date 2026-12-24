@@ -1469,7 +1469,7 @@ async function loadAutomationStatus() {
 // <Jun Kai start>
 // The notes while the policy file or the mode file cannot be used, with the buttons that save them again. The list and the
 // switch are loaded again when a note comes or goes, because they were filled before that
-let policiesAgain = null; // { label, ask } from the server
+let policiesAgain = null; // { label, ask, key } from the server; key says which list it is
 function renderScheduleFiles(files) {
     const changed = (id, problem) => {
         const note = document.getElementById(id);
@@ -1494,9 +1494,9 @@ function renderScheduleFiles(files) {
 
 async function savePoliciesAgain() {
     if (!policiesAgain) return;
-    const { label, ask } = policiesAgain;
+    const { label, ask, key } = policiesAgain;
     if (ask && !(await uiConfirm({ title: `${label}?`, message: ask, confirmText: label }))) return;
-    policyRequest('/api/admin/server-schedules/again', { method: 'POST' }, 'Could not save the policies')
+    policyRequest('/api/admin/server-schedules/again', { method: 'POST', body: JSON.stringify({ key }) }, 'Could not save the policies')
         .then(() => showNotification('The policies are saved again', 'success'))
         .catch((error) => showNotification(error.message, 'error'))
         .finally(() => { loadSchedules(); checkServerStatus(); });

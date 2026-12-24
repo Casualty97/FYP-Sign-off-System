@@ -110,6 +110,9 @@ const WRITERS = {
     'a delete': ['DELETE', '/server-schedules/2'], 'a switch': ['PUT', '/server-schedules/2/toggle', { is_active: false }], 'enable all': ['POST', '/server-schedules/enable-all'], 'disable all': ['POST', '/server-schedules/disable-all']
 };
 const openAt = (now) => openState.work({ now }).open;
+// what the Operating Hours page is told about the files, and a press of its button right after that
+const filesNow = async () => (await send('GET', '/server/automation')).body.files;
+const pressAgain = async () => send('POST', '/server-schedules/again', { key: ((await filesNow()).again || {}).key });
 const events = () => control.readAutomation().events.map((e) => e.type);
 // what a server that has just started can find: each gives the function that ends it
 const COLD = {
@@ -174,16 +177,17 @@ test('a server that never read the policies leaves the kiosk open, switches noth
 });
 
 test('the policies are saved again with one button: the ones read last, or after a restart the ones after the last change', async (t) => {
-    const file = async () => (await send('GET', '/server/automation')).body.files;
+    const file = filesNow;
     scene();
     assert.equal((await file()).again, null);
-    assert.equal((await send('POST', '/server-schedules/again')).status, 409, 'nothing to repair');
+    assert.equal((await pressAgain()).status, 409, 'nothing to repair');
     await send('POST', '/server-schedules', NEW);
     const saved = names();
     const recorded = data(CHANGES).changes.length;
     put(POLICIES, '{"cut');
-    assert.deepEqual((await file()).again, { label: 'Save these policies again', ask: null });
-    assert.equal((await send('POST', '/server-schedules/again')).status, 200);
+    const warm = (await file()).again;
+    assert.deepEqual([warm.label, warm.ask, typeof warm.key], ['Save these policies again', null, 'string']);
+    assert.equal((await pressAgain()).status, 200);
     assert.deepEqual([names(), (await file()).again], [saved, null]);
 
     put(POLICIES, '{"cut');
@@ -192,7 +196,7 @@ test('the policies are saved again with one button: the ones read last, or after
     assert.equal(label, 'Put 3 policies back');
     assert.match(ask, /^This is the list after the last change kept on this PC, from .* by tester: .*New.*\. In automatic mode the kiosk follows it at once, so it may close now\.$/);
     assert.equal(openAt(at10pm), true);
-    assert.equal((await send('POST', '/server-schedules/again')).status, 200);
+    assert.equal((await pressAgain()).status, 200);
     assert.deepEqual([names(), openAt(at10pm), data(CHANGES).changes.length, copies(POLICIES).length > 0], [saved, false, recorded, true], 'putting them back is no change that could be undone');
 
     put(POLICIES, '{"cut');
@@ -205,16 +209,85 @@ test('the policies are saved again with one button: the ones read last, or after
     heldFile();
     for (const lost of ['{"cut', '{"changes": [{"id": 1}]}', '{"changes": [null]}', '{"changes": [{"id": 1, "after": [null]}]}', null]) {
         if (lost) put(CHANGES, lost); else fs.rmSync(at(CHANGES));
-        assert.equal((await file()).again.label, 'Start with an empty list');
+        const { again, policies } = await file();
+        assert.equal(again, null, 'nobody knows how many policies there were, so no empty list is offered');
+        assert.match(policies.problem, /Save the policies again on Operating Hours to make a new file\. If that page has no button for it, ask the person who looks after the kiosk to put the file back\.$/);
+        assert.deepEqual([(await pressAgain()).status, text(POLICIES)], [409, '{"cut']);
     }
-    assert.equal((await send('POST', '/server-schedules/again')).status, 200);
-    assert.deepEqual([names(), openState.hoursKnown()], [[], true]);
     put(CHANGES, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', after: [policy(9, 'Shut', { action: 'stop', start_time: '00:00', end_time: '00:00' })] }] });
     put(POLICIES, '{"cut');
     restart();
     const before = openState.current().open;
-    await send('POST', '/server-schedules/again');
+    await pressAgain();
     assert.deepEqual([before, openState.current().open], [true, false], 'the kiosk page hears of it at once');
+});
+
+test('the button saves only the list that the page showed', async () => {
+    const CHANGED = 'This list has changed in the meantime. Load the page again.';
+    // the newest change on record is older than the list, because a later one could not be written down
+    const older = { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', before: LIST, after: [policy(3, 'Old'), policy(4, 'Older')] }] };
+    for (const [kind, onRecord] of Object.entries({ 'an older list': older, 'no list': null, 'the same number of policies': { changes: [{ ...older.changes[0], after: [LIST[0], policy(2, 'Day', { end_time: '19:00' })] }] } })) {
+        scene();
+        if (onRecord) put(CHANGES, onRecord);
+        put(POLICIES, '{"cut');
+        const { key } = (await filesNow()).again;
+        restart(); // from here on only the list on record is known
+        for (const sent of [{ key }, {}, { key: null }]) {
+            const { status, body } = await send('POST', '/server-schedules/again', sent);
+            assert.deepEqual([status, body.error, text(POLICIES), copies(POLICIES)], [409, CHANGED, '{"cut', []], kind);
+        }
+    }
+    // the question is still open while the list on record breaks
+    scene();
+    put(CHANGES, older);
+    put(POLICIES, '{"cut');
+    restart();
+    const asked = (await filesNow()).again;
+    assert.equal(asked.label, 'Put 2 policies back');
+    put(CHANGES, '{"cut');
+    assert.deepEqual([(await send('POST', '/server-schedules/again', { key: asked.key })).status, text(POLICIES)], [409, '{"cut']);
+    put(CHANGES, older);
+    assert.deepEqual([(await send('POST', '/server-schedules/again', { key: asked.key })).status, names()], [200, ['Old', 'Older']]);
+});
+
+test('a policy file that was deleted and made new by the other server: the last list is offered, and nothing on a new kiosk', async () => {
+    const DEFAULT = fs.readFileSync(path.join(__dirname, '../../backend/config/defaults', POLICIES), 'utf8');
+    const lastList = { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', before: [], after: LIST }] };
+    for (const [kind, fresh] of Object.entries({ 'the built in file': DEFAULT, 'a file without a date': '{"schedules": []}', 'no file': null })) {
+        for (const running of [true, false]) {
+            if (running && !fresh) continue; // that one is missed, see above
+            scene();
+            put(CHANGES, lastList);
+            if (fresh) put(POLICIES, fresh); else fs.rmSync(at(POLICIES));
+            if (!running) restart();
+            const { again, policies } = await filesNow();
+            assert.equal(again && again.label, 'Put 2 policies back', `${kind}, ${running ? 'the server runs' : 'after a restart'}`);
+            assert.match(again.ask, /^This is the list after the last change kept on this PC, from .* by boss: Lunch, Day\. In automatic mode the kiosk follows it at once, so it may close now\.$/);
+            assert.equal(policies.problem, 'The policy file (kiosk-schedules.json) has no policies in it, but nobody saved it like that. It was probably deleted. The last list is still kept on this PC: put it back, or add the policies again.');
+            assert.equal((await pressAgain()).status, 200);
+            const { again: after, policies: note } = await filesNow();
+            assert.deepEqual([names(), openAt(at10pm), after, note.problem], [['Lunch', 'Day'], false, null, null], kind);
+            assert.deepEqual(data(CHANGES), lastList, 'putting them back is no change that could be undone');
+        }
+    }
+    // a new kiosk, or one where the last change left no policy
+    for (const onRecord of [null, '{"cut', { changes: [] }, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', before: LIST, after: [] }] }]) {
+        scene();
+        if (onRecord) put(CHANGES, onRecord);
+        put(POLICIES, DEFAULT);
+        restart();
+        const { again, policies } = await filesNow();
+        assert.deepEqual([again, policies.problem, (await pressAgain()).status], [null, null, 409]);
+    }
+    // an administrator deleted every policy on the page, and the last one of these changes could not be written down
+    scene();
+    await send('DELETE', '/server-schedules/1');
+    const onRecord = text(CHANGES);
+    await send('DELETE', '/server-schedules/2');
+    put(CHANGES, onRecord);
+    assert.deepEqual([names(), (await filesNow()).again], [[], null], 'emptied on purpose');
+    restart();
+    assert.equal((await filesNow()).again, null);
 });
 
 test('an Undo never writes over policies that are not known, and a damaged list of changes is put aside', async (t) => {
@@ -471,7 +544,20 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     assert.match(elements['policy-list'].innerHTML, /The policies are not known/);
     assert.match(elements['policy-calendar'].innerHTML, /there is no plan to show/);
     assert.ok(!seen.toasts.some((words) => /Off hours have started/.test(words)), 'the kiosk did not close');
-    page.savePoliciesAgain();
+    const onRecord = text(CHANGES);
+    const agree = page.uiConfirm;
+    page.uiConfirm = async (options) => { // the list on record breaks while the question is open, and the page asks again
+        put(CHANGES, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', before: [], after: [policy(7, 'Other')] }] });
+        await page.loadAutomationStatus();
+        return agree(options);
+    };
+    await page.savePoliciesAgain();
+    await settle();
+    assert.deepEqual([seen.toasts.slice(-1), text(POLICIES)], [['This list has changed in the meantime. Load the page again.'], '{"cut']);
+    put(CHANGES, onRecord);
+    page.uiConfirm = agree;
+    await page.loadAutomationStatus();
+    await page.savePoliciesAgain();
     await settle();
     assert.match(seen.asked[0], /by tester: .*New/);
     assert.deepEqual([show('policies-problem', 'policies-again'), names().length, elements['policy-new'].disabled], [[null, null], 3, false]);

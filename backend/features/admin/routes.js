@@ -7523,11 +7523,12 @@ router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <
   }
 });
 
-// POST /api/admin/server-schedules/again  writes a new policy file while the old one is damaged or gone (policyChanges.saveAgain)
+// POST /api/admin/server-schedules/again  { key }  writes a new policy file while the old one is damaged or gone, with the
+// list the page was shown (policyChanges.saveAgain). The key says which list that was
 router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
   try {
     const again = policyChanges.saveAgain();
-    if (!again) return res.status(409).json({ success: false, error: 'The policy file does not need this now. Load the page again.' });
+    if (!again || again.key !== (req.body || {}).key) return res.status(409).json({ success: false, error: 'This list has changed in the meantime. Load the page again.' });
     writeSchedulesConfig({ schedules: again.schedules });
     kioskOpenState.reset();
     console.log(`✅ The policy file was saved again with ${again.schedules.length} policies by ${req.session.user.username}`);
@@ -8182,7 +8183,8 @@ router.get('/server/automation', auth.requireAuth, (req, res) => {
     // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it)
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 10));
     const again = policyChanges.saveAgain();
-    const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask } };
+    const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask, key: again.key } };
+    if (again && again.note) files.policies.problem = again.note;
     scheduler.getStatus((automation) => res.json({ success: true, automation, files }), { limit });
     // <Jun Kai end>
 });

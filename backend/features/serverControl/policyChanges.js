@@ -5,6 +5,7 @@
 // records the change after it, only when the list really changed. Kept in a file, so it also works while MySQL is down.
 // The kiosk cannot know whether a close was meant, so it changes nothing by itself: a System Admin decides.
 const fs = require('fs');
+const crypto = require('crypto');
 const control = require('./control');
 const openState = require('./openState');
 const policies = require('./policies');
@@ -131,26 +132,34 @@ function keep(id, who, { file = FILE, at = Date.now() } = {}) {
     return { status: 200, kept: change.kept };
 }
 
+// The page sends this back with the button, so the button never saves another list than the one it was shown for
+const keyOf = (schedules) => crypto.createHash('sha256').update(JSON.stringify(schedules)).digest('hex').slice(0, 16);
+
 // What a System Admin can save while the policy file is damaged or gone, for the button under its note: { label, ask,
-// schedules }, or null. The policies this server read last, or after a restart the ones after the newest change here
+// schedules, key }, or null. The policies this server read last, or after a restart the ones after the newest change here.
+// When that is not known either, nothing is offered: an empty list would look like a repair and lose every policy.
+// A deleted file is made new from the built in one, by whichever server starts first. That one has no policies and no date
+// of a save, so then the last list is offered too, and note says why.
 function saveAgain({ file = FILE } = {}) {
     const { problem, held } = control.fileNotes().policies;
-    if (!problem || held) return null;
-    const { schedules, unknown } = control.readSchedulesConfig();
-    if (!unknown) return { label: 'Save these policies again', ask: null, schedules };
+    if (held) return null;
+    const { schedules, unknown, last_updated: saved } = control.readSchedulesConfig();
+    if (problem && !unknown) return { label: 'Save these policies again', ask: null, schedules, key: keyOf(schedules) };
+    if (!problem && (schedules.length || saved)) return null;
     let last;
     try { last = (load(file) || []).pop(); } catch { return null; } // held: it can be read in a moment
-    if (!last || !areObjects(last.after)) return { label: 'Start with an empty list', ask: 'No earlier policies are kept on this PC, so every policy has to be added again.', schedules: [] };
+    if (!last || !areObjects(last.after) || (!problem && !last.after.length)) return null;
     const count = `${last.after.length} polic${last.after.length === 1 ? 'y' : 'ies'}`;
     const when = new Date(last.at).toLocaleString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-    return { label: `Put ${count} back`, ask: `This is the list after the last change kept on this PC, from ${when} by ${last.who}${last.after.length ? `: ${last.after.map((p) => p.schedule_name).join(', ')}` : ''}. In automatic mode the kiosk follows it at once, so it may close now.`, schedules: last.after };
+    return { label: `Put ${count} back`, ask: `This is the list after the last change kept on this PC, from ${when} by ${last.who}${last.after.length ? `: ${last.after.map((p) => p.schedule_name).join(', ')}` : ''}. In automatic mode the kiosk follows it at once, so it may close now.`, schedules: last.after, key: keyOf(last.after),
+        note: problem ? null : 'The policy file (kiosk-schedules.json) has no policies in it, but nobody saved it like that. It was probably deleted. The last list is still kept on this PC: put it back, or add the policies again.' };
 }
 
 // in front of the policy routes: the list before, and the change once the save answered with success
 function middleware(req, res, next) {
-    if (req.method === 'GET') return next();
+    if (req.method === 'GET' || req.url === '/again') return next(); // putting the policies back is no change of them
     const { schedules, unknown } = control.readSchedulesConfig();
-    if (unknown) return next(); // putting the policies back is no change of them
+    if (unknown) return next(); // the list before is not known
     const before = copy(schedules);
     res.on('finish', () => {
         if (res.statusCode < 200 || res.statusCode >= 300) return;
