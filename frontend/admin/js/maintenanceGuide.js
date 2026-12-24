@@ -93,14 +93,15 @@ const maintenanceGuide = (() => {
             changed: "The PC's clock was changed between the two checks. Both answer times are still right, but times of day are not put in order.",
             unknown: "Whether the PC's clock was changed between the two checks cannot be told, so times of day are not put in order."
         },
-        // why two checks are not compared. f.regular: one of them is a regular health check, which the guide did not take
+        // why two checks are not compared. f.regular: one of them is a regular health check, which the guide did not take.
+        // f.file, here and below: the incident file, which can be read days later, gives no advice for the next minutes
         pair: {
             'no-reading': 'this check or the one before it gave no usable answer, or there is no check before it, so there is nothing to compare.',
             restarted: (f) => (f.regular ? 'one of the two is a regular health check, which this guide did not take itself, so the two are not compared.'
                 : 'the readings do not show that both checks came from the same run of the admin server, so they are not compared. After a restart of that server this is always so.'),
             'out-of-order': 'the order of the two checks cannot be shown, so they are not compared.',
             'no-line': 'the alarm line cannot be worked out for this incident, so only the figures are shown.',
-            'woke-up': 'the server PC has just woken up or the server has just started. The first answers after that can be slow, so the alarm does not count them either. Check again in a few minutes.',
+            'woke-up': (f) => 'the server PC has just woken up or the server has just started. The first answers after that can be slow, so the alarm does not count them either.' + (f.file ? '' : ' Check again in a few minutes.'),
             'rounds-stopped': 'the regular checks have not run lately, so this incident may not be up to date.',
             'before-not-sure': 'the check before was taken while the regular checks had stopped or the PC had just woken up, so it is not a fair one to compare with.'
         },
@@ -227,7 +228,8 @@ const maintenanceGuide = (() => {
             alarmAfter: (f, t) => 'The alarm was still seen at ' + t(f.at) + ', long after the newest check, so that check does not show how it went on.',
             byHand: 'You can check by hand: a System Admin can open Visitor Data Archive for the archive runs and Audit Logs for the exports.',
             restart: "Ask IT to restart the kiosk's database at a quiet time. Do not restart a MySQL service yourself.",
-            waiting: 'An archive is being prepared, or one has no end saved yet. Try again in a moment.',
+            waiting: (f) => 'An archive is being prepared, or one has no end saved yet.' + (f.file ? '' : ' Try again in a moment.'),
+            readings: (f, t) => 'The readings of this time are saved by ' + t(f.at) + '.' + (f.file ? '' : ' Try again then.'),
             unclear: (f) => 'The database is only checked ' + (f.every || 'from time to time') + ', so the checks that are kept do not show the order more exactly.',
             adminBlocked: 'The database is timed inside the admin server, so the slow answers may not come from MySQL.',
             unread: (f) => count(f.n, 'saved step') + ' could not be read.',
@@ -290,8 +292,8 @@ const maintenanceGuide = (() => {
                     : ': none was recorded ' + span + ' when the app looked' + (num(c.readAt) ? ' at ' + t(c.readAt) : '') + '.';
             return { v: 'clear', tag: WORDS.outcome.clear, text: name + found, small: [] };
         }
-        const later = key === 'servers' && num(c.retryAt) ? 'The readings of this time are saved by ' + t(c.retryAt) + '. Try again then.' : '';
-        return { ...noResult, small: [...facts, c.waiting === true ? WORDS.note.waiting : '', later] };
+        const file = Boolean(view && view.file), later = key === 'servers' && num(c.retryAt) ? say('note', 'readings', { at: c.retryAt, file }, view) : '';
+        return { ...noResult, small: [...facts, c.waiting === true ? say('note', 'waiting', { file }) : '', later] };
     }
 
     // One answer time with the time it was taken at. A reading without the process that took it is a regular health check,
@@ -302,9 +304,9 @@ const maintenanceGuide = (() => {
     }
 
     // the result of a reading held against the one before it, as [result, what it means]
-    function resultText(r, res, before) {
+    function resultText(r, res, before, view) {
         const [was, is] = [say('band', res.before), say('band', res.after)];
-        return [say('result', res.result) + ':', res.result === 'unknown' ? say('pair', res.reason, { regular: !num(r.pid) || Boolean(before && !num(before.pid)) })
+        return [say('result', res.result) + ':', res.result === 'unknown' ? say('pair', res.reason, { regular: !num(r.pid) || Boolean(before && !num(before.pid)), file: view.file })
             : res.result === 'same' ? is + ' both times. ' + say('same', res.after) : is + ' at this check, ' + was + ' at the one before.'];
     }
     const usualText = (ms) => (num(ms) ? 'Usual answer: ' + msText(ms) + '.' : 'The usual answer time is not recorded.');
@@ -315,7 +317,7 @@ const maintenanceGuide = (() => {
     function readingHtml(r, res, before, more, view) {
         if (!r) return '';
         const soft = (text) => (text ? '<p class="mt-soft">' + miEsc(text) + '</p>' : '');
-        const told = res ? resultText(r, res, before) : null;
+        const told = res ? resultText(r, res, before, view) : null;
         const head = told ? '<p><b>' + miEsc(told[0]) + '</b> ' + miEsc(told[1]) + '</p>' : '';
         const lines = (num(r.line) ? 'Alarm line: ' + msText(r.line) + (view.file ? ' with the setting of that time.' : " with today's setting.") : 'The alarm line cannot be worked out for this incident.') +
             ' ' + usualText(r.usual);
@@ -473,7 +475,7 @@ const maintenanceGuide = (() => {
     function stepHtml(step, before, guide, view) {
         const r = step.reading, checks = arr(step.checks).map((c) => ({ c, line: checkLine(c, guide, view) }));
         const results = checks.filter(({ c }) => !own(WORDS.button, c.key)).map(({ c, line }) => say('check', c.key) + ': ' + line.tag + '.').join(' ');
-        const lines = [r ? figure(r, view) + (step.result ? ' ' + resultText(r, step.result, before).join(' ') : own(WORDS.rounds, r.rounds) ? ' ' + WORDS.rounds[r.rounds] : '') : '',
+        const lines = [r ? figure(r, view) + (step.result ? ' ' + resultText(r, step.result, before, view).join(' ') : own(WORDS.rounds, r.rounds) ? ' ' + WORDS.rounds[r.rounds] : '') : '',
             results, ...checks.filter(({ c }) => own(WORDS.button, c.key)).map(({ line }) => line.text)];
         return '<li class="is-none"><i></i><time>' + miEsc(clockOf(view)(step.at)) + '</time><span>' + miEsc(say('did', step.did)) + lines.filter(Boolean).map((text) => '<small>' + miEsc(text) + '</small>').join('') + '</span></li>';
     }
