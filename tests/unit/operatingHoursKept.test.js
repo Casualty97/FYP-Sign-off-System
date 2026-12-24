@@ -381,13 +381,23 @@ test('the History keeps its lines, and off hours are written down once, whatever
 test('nothing is started, muted or planned from operating hours that are not known', async () => {
     const runner = createRunner({ now: () => at10pm, env: () => ({}) });
     const { plan, health, archive, windows } = {
-        plan: () => new Promise((done) => runLog.recover({ url: 'x', deps: { now: () => at10am, readMode: () => control.readModeConfig().mode, readPolicies: () => control.readSchedulesConfig().schedules, hoursKnown: openState.hoursKnown, record: control.recordEvent, noteStartAttempt() {}, probe: (back) => back({ running: true }), openUrl: () => { started++; return true; } }, env: {}, done })),
+        // a start of the server after the PC was off for an hour; it reads the mode and the policies in its own way
+        plan: () => new Promise((done) => {
+            runLog.reset();
+            put('run-state.json', { pid: 1, aliveAt: new Date(at10am.getTime() - 3600000).toISOString(), kioskUp: true });
+            const deps = { now: () => at10am, readEvents: (since, back) => back(null), bootMs: () => at10am.getTime() - 60000, bornMs: () => at10am.getTime(), noteRestart() {}, probe: (back) => back({ running: true }), openUrl: () => { started++; return true; }, stateFile: at('run-state.json'), noteFile: at('run-stop.json'), noTimers: true };
+            runLog.begin({ port: 3000, host: 'x', deps, env: {}, done: (result) => done(result.plan) });
+        }),
         health: async () => (await require('../../backend/features/health/checks').runAll({ skip: ['database', 'kiosk', 'disk', 'server', 'ollama', 'email', 'tablets'] })).checks[0],
         archive: () => require('../../backend/features/archive/settingsReview').review({}, { automatic: { enabled: true, time: '14:00', repeat: 'daily' } }, { now: at10am }).warnings.map((w) => w.text).join(' '),
         windows: () => new Promise((done) => { require('../../backend/features/maintenance/routes').handle({ method: 'GET', url: '/windows', query: {}, headers: {}, session }, { json: (body) => done(body.windows.checks.policies), status() { return this; } }, done); })
     };
     scene();
-    assert.deepEqual([(await plan()).act, runner.kioskWanted(), await windows()], [true, false, 'in-force']);
+    assert.deepEqual([(await plan()).act, started, runner.kioskWanted(), await windows()], [true, 1, false, 'in-force']);
+    const code = (file) => fs.readFileSync(path.join(__dirname, '../..', file), 'utf8').replace(/\r\n/g, '\n');
+    // what server.js writes in its window at the start
+    const startLine = new Function('kioskOpenState', 'require', `${/^function kioskPageLine[\s\S]*?\n\}$/m.exec(code('backend/server.js'))[0]} return kioskPageLine();`);
+    const pageWords = vm.runInNewContext(`${code('frontend/admin/js/maintenanceTimeline.js')}\n;(policies) => { mtlWin.data = { hours: mtlWin.hours, checks: { policies } }; return mtlWindow().more; };`, { miEsc: String, uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500 });
     for (const name of [POLICIES, MODE]) {
         for (const broken of ['{"cut', null]) {
             scene();
@@ -403,8 +413,11 @@ test('nothing is started, muted or planned from operating hours that are not kno
             assert.deepEqual([status, summary], ['warn', `The ${name === MODE ? 'mode is' : 'policies are'} not known (the file could not be read), so the kiosk page stays open`]);
             assert.match(archive(), /^Could not check the automatic archive time against Operating Hours, because the policies could not be read\.$/);
             assert.equal(await windows(), 'unknown');
+            assert.match(pageWords('unknown'), /The Operating Hours could not be read, so when they close the kiosk is not known\./);
+            assert.equal(startLine(openState, () => control), '🚪 Kiosk page: open now (the mode or the policies could not be read)');
         }
     }
+    assert.equal(runLog.recoveryPlan({ automation: 'on', mode: 'unknown', schedule: null, kioskWasUp: true }).act, false);
     scene();
     mode('manual');
     put(POLICIES, '{"cut');

@@ -192,7 +192,7 @@ function describeStart({ stop, summary = null, startedBy = '', restart = null, s
 // when the mode or the policies could not be read (openState.js).
 function recoveryPlan({ automation, mode, schedule, kioskWasUp, hoursKnown = true }) {
     if (automation === 'off') return { act: false, reason: 'automation is switched off on this machine (KIOSK_AUTOMATION=off)' };
-    if (!hoursKnown) return { act: false, reason: 'the mode or the policies could not be read (see Operating Hours)' };
+    if (!hoursKnown || mode === 'unknown') return { act: false, reason: 'the mode or the policies could not be read (see Operating Hours)' };
     if (mode === 'auto') {
         const name = schedule && schedule.policy ? schedule.policy.schedule_name : null;
         if (schedule && schedule.on && name) return { act: true, reason: `the policy "${name}" says the kiosk runs now` };
