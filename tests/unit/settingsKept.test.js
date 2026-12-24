@@ -328,6 +328,34 @@ test('the log and System Health name the value, never what the file holds, and s
     assert.match(settingsFile.problems()[0].text, /was damaged\. A copy of it was kept on .* Check the settings on the Visitor Data Archive page/);
 });
 
+test('the note says which clean up waits, and only while it does', (t) => {
+    const keeps = {
+        [PARAMS.name]: [/ The clean up for "Temporary retention \(days\)" deletes no photo and no email meanwhile\. /, () => parameters.readNote().problem, { featureFlags: { photoUploadEnabled: 'false' } }],
+        [DETECT.name]: [/ No health results and no old incidents are deleted meanwhile\. /, () => aiops.note().problem, null]
+    };
+    for (const store of [PARAMS, DETECT]) {
+        const [says, note, other] = keeps[store.name];
+        for (const known of [true, false]) {
+            for (const [kind, breakIt] of Object.entries(COLD)) {
+                clear();
+                if (known) { put(store); store.read(); }
+                const letGo = breakIt(store, t) || (() => {});
+                store.read();
+                letGo();
+                assert.match(note(), says, `${store.name}, ${kind}`);
+            }
+            if (!other) continue;
+            put(store, { ...store.ours, ...other });
+            store.read();
+            assert.ok(note().includes('has no usable value for featureFlags.photoUploadEnabled.'));
+            assert.doesNotMatch(note(), says, 'the number of days is fine, so the clean up goes on');
+        }
+    }
+    put(PARAMS, { ...PARAMS.ours, contentSettings: 'x' });
+    PARAMS.read();
+    assert.match(parameters.readNote().problem, keeps[PARAMS.name][0], 'the days are a part of what cannot be used');
+});
+
 test('a keep time that cannot be used is never read as a shorter one, and an amount never goes with another unit', () => {
     for (const keep of [{ amount: 36, unit: 'yeers' }, { amount: '3 years', unit: 'months' }, { amount: 999, unit: 'months' }, { amount: null, unit: 'years' }, { unit: 'years' }, { amount: 5 }, 'forever', null]) {
         clear();

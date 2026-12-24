@@ -24,12 +24,14 @@ const isNumber = (value) => (typeof value === 'number' || (typeof value === 'str
 
 // what: the file in staff words; now: what it means for the kiosk that the file cannot be used, and until when (cold: the
 // same when this server never had a good file); check: what to look at after a new save; repair: what staff can do;
-// keeps: this server goes on with the settings it read last; waits: what else waits for a good file; page: where staff see
-// and save every setting of it, for a file that other pages save as well
+// keeps: this server goes on with the settings it read last; waits: what else waits for a good file, and waitsFor: the one value
+// it waits for, when a wrong value somewhere else does not stop it; page: where staff see and save every setting of it, for a
+// file that other pages save as well
 const FILES = {
     'parametersConfig.json': {
         what: 'kiosk settings file', valid: isSettings,
         now: 'The built in kiosk settings are in use',
+        waits: 'The clean up for "Temporary retention (days)" deletes no photo and no email meanwhile.', waitsFor: 'contentSettings.temporaryRetentionDays',
         check: 'Check the kiosk and tree settings: some may be back to the built in ones.', page: 'Kiosk Settings',
         keeps: true
     },
@@ -43,6 +45,7 @@ const FILES = {
     'aiops-settings.json': {
         what: 'detection settings file', valid: isSettings,
         now: 'The built in detection settings are in use',
+        waits: 'No health results and no old incidents are deleted meanwhile.',
         check: 'Check the detection settings on Maintenance & Diagnostics: some may be back to the built in ones.', page: 'Detection settings on Maintenance & Diagnostics',
         keeps: true
     },
@@ -154,6 +157,7 @@ const HOW = { damaged: 'could not be read: it is cut off or damaged', unreadable
 const usable = (state) => state === 'ok' || state === 'wrong';
 const listOf = (places) => (places.length > 3 ? `${places.slice(0, 3).join(', ')} and ${places.length - 3} more` : places.join(' and '));
 const howText = (entry, state) => (state === 'wrong' ? `has no usable value for ${listOf(entry.wrong.places)}` : HOW[state]);
+const waitsText = (entry, state) => (entry.waits && (state !== 'wrong' || !entry.waitsFor || entry.wrong.places.some((place) => entry.waitsFor.startsWith(place))) ? ` ${entry.waits}` : '');
 function nowText(entry, state) {
     if (state === 'wrong') {
         const one = entry.wrong.places.length === 1;
@@ -172,7 +176,7 @@ function read(entry, orLast = false) {
     if (last) entry.stale = true;
     else if (found.state !== 'ok') entry.guessed = true; // whoever asked got settings that are not in the file and may save them later
     if (found.state !== entry.told) {
-        if (howText(entry, found.state)) console.error(`⚠️ ${entry.name} ${howText(entry, found.state)}${found.error ? ` (${found.error.code})` : ''}. ${nowText(entry, found.state)}${entry.waits ? ` ${entry.waits}` : ''}`);
+        if (howText(entry, found.state)) console.error(`⚠️ ${entry.name} ${howText(entry, found.state)}${found.error ? ` (${found.error.code})` : ''}. ${nowText(entry, found.state)}${waitsText(entry, found.state)}`);
         entry.told = found.state;
     }
     return found.data || last;
@@ -307,11 +311,11 @@ function save(entry, data) {
 function trouble(entry, state) {
     if (!howText(entry, state)) return null;
     const these = entry.page || 'these settings';
-    const next = state === 'unreadable' ? 'Nothing is saved over it before that.'
+    const next = state === 'unreadable' ? 'Nothing is saved over the file while it cannot be opened.'
         : state === 'wrong' ? `Save ${these} again to put that right. A copy of the file from before is kept then.`
         : entry.repair || (state === 'gone' ? `Save ${these} again to make a new file.`
             : `The damaged file is still there, and a copy of it is kept when ${these} are saved again.`);
-    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${nowText(entry, state)} ${entry.waits ? `${entry.waits} ` : ''}${next}`;
+    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${nowText(entry, state)}${waitsText(entry, state)} ${next}`;
 }
 
 // Asked before a save of only some of the settings: it writes all the others again as well. While some of those are built in

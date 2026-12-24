@@ -117,6 +117,7 @@ const clear = () => {
 // what a server reads while the file is broken: the text it read last, or the built in one
 const whileBroken = (store, last) => (store.keeps ? last : store.builtIn);
 // a server that never had a good file of the kiosk settings, so it has nothing to go on with
+const CLEAN_UP = ' The clean up for "Temporary retention (days)" deletes no photo and no email meanwhile.';
 const neverRead = () => { settingsFile.open('parametersConfig.json').entry.kept = null; };
 
 for (const store of STORES) {
@@ -273,7 +274,7 @@ for (const store of STORES) {
         held.mock.restore();
         assert.equal(saved, false);
         assert.equal(problem.name, store.name);
-        assert.match(problem.text, /could not be opened just now\..* until it opens again\. Nothing is saved over it before that\.$/);
+        assert.match(problem.text, /could not be opened just now\..* until it opens again\.( The clean up .* meanwhile\.)? Nothing is saved over the file while it cannot be opened\.$/);
         assert.doesNotMatch(problem.text, /damaged/);
         assert.equal(await store.read(), 'Ours');
         assert.deepEqual([copiesOf(store.name), goodCopies(store.name), settingsFile.problems()], [[], [], []]);
@@ -405,7 +406,7 @@ test('a damaged file is told once in the log, with its name, and again when it i
     PARAMS.read();
     fs.writeFileSync(at(PARAMS.name), '{"cut');
     const first = await logOf(() => { for (let i = 0; i < 20; i++) PARAMS.read(); });
-    assert.deepEqual(first.lines, ['⚠️ parametersConfig.json could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.']);
+    assert.deepEqual(first.lines, [`⚠️ parametersConfig.json could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.${CLEAN_UP}`]);
     fs.writeFileSync(at(PARAMS.name), good);
     assert.equal(PARAMS.read(), 'Ours');
     fs.writeFileSync(at(PARAMS.name), '{"cut again');
@@ -423,7 +424,7 @@ test('System Health tells what is damaged now, then for 7 days which copy was ke
     fs.writeFileSync(at(PARAMS.name), '{"cut');
     fs.writeFileSync(at(MAIL.name), '');
     assert.deepEqual(settingsFile.problems(), [
-        { name: 'parametersConfig.json', text: 'The kiosk settings file (parametersConfig.json) could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. The damaged file is still there, and a copy of it is kept when Kiosk Settings are saved again.' },
+        { name: 'parametersConfig.json', text: `The kiosk settings file (parametersConfig.json) could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.${CLEAN_UP} The damaged file is still there, and a copy of it is kept when Kiosk Settings are saved again.` },
         { name: 'emailConfig.json', text: 'The mail account file (emailConfig.json) could not be read: it is cut off or damaged. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.' }
     ]);
     await quiet(() => PARAMS.save('New'));
@@ -786,7 +787,7 @@ test('a file that stays held costs every later read one try, not a wait', async 
     });
     const { lines } = await logOf(() => { PARAMS.read(); tries = 0; PARAMS.read(); PARAMS.read(); });
     assert.equal(tries, 2);
-    assert.deepEqual(lines, ['⚠️ parametersConfig.json could not be opened just now (EBUSY). The kiosk goes on with the settings it read last until it opens again.']);
+    assert.deepEqual(lines, [`⚠️ parametersConfig.json could not be opened just now (EBUSY). The kiosk goes on with the settings it read last until it opens again.${CLEAN_UP}`]);
 });
 
 test('an old copy that another program holds does not stop a save', async (t) => {
@@ -865,10 +866,10 @@ test('a settings file that disappears after this server read it is told like a d
     assert.equal(email.getEmailConfig().provider, '');
     assert.equal(lines.length, 5, 'each file once');
     assert.deepEqual(lines.slice(0, 2), [
-        '⚠️ parametersConfig.json is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.',
+        `⚠️ parametersConfig.json is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.${CLEAN_UP}`,
         '⚠️ emailConfig.json is not there any more. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page.'
     ]);
-    assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. Save Kiosk Settings again to make a new file.');
+    assert.equal(settingsFile.problems()[0].text, `The kiosk settings file (parametersConfig.json) is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.${CLEAN_UP} Save Kiosk Settings again to make a new file.`);
     for (const store of STORES) assert.equal(await quiet(() => store.save('New')), true);
     assert.deepEqual(settingsFile.problems(), []);
     assert.deepEqual(fs.readdirSync(DIR).sort(), STORES.map((s) => s.name).sort(), 'there was nothing to copy');
