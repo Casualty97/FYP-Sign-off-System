@@ -1290,7 +1290,8 @@ function miFileLogsNote(file) {
     return [
         ...logs.unread.map((name) => 'The log file of the ' + name + ' server could not be read, ' + missing),
         ...logs.missing.map((name) => 'The ' + name + ' server has no log file (it is made at its first warning), ' + missing),
-        ...(logs.from && !(file.notKept || {}).logs ? ['The server log lines that could be read start ' + miAt(logs.from) + ', so warnings and errors before that may be missing here.'] : [])
+        ...(logs.from && !(file.notKept || {}).logs ? ['The server log lines that could be read start ' + miAt(logs.from) + ', so warnings and errors before that may be missing here.'] : []),
+        ...(logs.until ? ['The server log lines were last read ' + miAt(logs.until) + ', so warnings and errors after that may be missing here.'] : [])
     ].join(' ');
 }
 

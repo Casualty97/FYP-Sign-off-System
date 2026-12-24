@@ -105,6 +105,7 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
     // time of the first line read (ms) when older ones may have been left out, else null }
     const tracked = new Map();
     let events = [];
+    let readAt = null; // when the files were last read (ms)
     let dropped = null; // the time of the oldest line left (ms) after the ceiling cut older ones
     const nowMs = () => {
         const t = now();
@@ -117,7 +118,8 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
 
     // the 7-day cut, oldest first, and a ceiling so a flood of errors cannot fill the memory
     function settle() {
-        const cutoff = nowMs() - KEEP_MS;
+        readAt = nowMs();
+        const cutoff = readAt - KEEP_MS;
         events = events.filter((e) => e.ms >= cutoff).sort((a, b) => a.ms - b.ms);
         if (events.length > MAX_EVENTS) {
             events = events.slice(events.length - MAX_EVENTS);
@@ -171,12 +173,12 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
     }
 
     // what the lines can miss, for a page that says nothing was logged. from: lines before this moment may have been left
-    // out (ms; null when all of the last 7 days were read). historyHours() cannot tell: one old line of the other server is enough for it
+    // out (ms; null when all of the last 7 days were read); to: the last read (ms), which stops while the detection is off. historyHours() cannot tell: one old line of the other server is enough for it
     function reach() {
         const files = list.map((file) => [file, tracked.get(file) || { why: 'unread', start: null }]);
         const starts = [dropped, ...files.map(([, f]) => f.start)].filter((ms) => ms !== null);
         const named = (why) => files.filter(([, f]) => f.why === why).map(([file]) => file);
-        return { from: starts.length ? Math.max(...starts) : null, missing: named('missing'), unread: named('unread') };
+        return { from: starts.length ? Math.max(...starts) : null, to: readAt, missing: named('missing'), unread: named('unread') };
     }
 
     // reach is a hidden property, so the list stays a plain one for the detectors

@@ -103,12 +103,13 @@ test('load reads only the last 2 MB of a big file and starts at a whole line', (
 });
 
 test('the events carry how far back the lines go and which files could not be read', (t) => {
-    const load = (...files) => { const reader = createLogReader(files, { now: () => NOW }); reader.load(); return reader; };
+    let clock = NOW;
+    const load = (...files) => { const reader = createLogReader(files, { now: () => clock }); reader.load(); return reader; };
     const reach = (...files) => load(...files).events(1).reach;
     const long = (agoMs) => line(agoMs, 'start'.padEnd(3 * 1024 * 1024, '.'));
     const whole = fileWith('whole', line(100 * HOUR, 'old') + line(HOUR, 'new'));
     const big = fileWith('cut', long(23 * HOUR) + line(22 * HOUR, 'after') + line(HOUR, 'new'));
-    const all = { from: null, missing: [], unread: [] };
+    const all = { from: null, to: NOW, missing: [], unread: [] };
     assert.deepEqual(reach(whole), all);
     assert.deepEqual(Object.keys(load(whole).events(1)), ['0'], 'the detectors see a plain list');
     // the file that was cut decides, not the oldest line of the other one
@@ -124,8 +125,8 @@ test('the events carry how far back the lines go and which files could not be re
     // a file that is not there, that is no file, that cannot be opened, and one that comes and goes
     const gone = path.join(TMP, 'gone.jsonl'), folder = path.join(TMP, 'folder.jsonl');
     fs.mkdirSync(folder);
-    assert.deepEqual(reach(gone, folder, whole), { from: null, missing: [gone], unread: [folder] });
-    assert.deepEqual(createLogReader([whole], { now: () => NOW }).events(1).reach, { ...all, unread: [whole] }, 'never read');
+    assert.deepEqual(reach(gone, folder, whole), { ...all, missing: [gone], unread: [folder] });
+    assert.deepEqual(createLogReader([whole], { now: () => NOW }).events(1).reach, { ...all, to: null, unread: [whole] }, 'never read');
     const reader = load(gone);
     fs.writeFileSync(gone, line(2 * HOUR, 'first'));
     const open = t.mock.method(fs, 'openSync', () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
@@ -138,6 +139,19 @@ test('the events carry how far back the lines go and which files could not be re
     fs.rmSync(gone);
     reader.readNew();
     assert.deepEqual(reader.events(9).reach, { ...all, missing: [gone] });
+    // the start stays when more lines come, and of two files that were cut the later start counts
+    const cut = load(big);
+    fs.appendFileSync(big, line(0, 'more'));
+    cut.readNew();
+    assert.equal(cut.events(1).reach.from, NOW - 22 * HOUR);
+    const other = fileWith('cut', long(5 * HOUR) + line(4 * HOUR, 'x'));
+    for (const files of [[big, other], [other, big]]) assert.equal(reach(...files).from, NOW - 4 * HOUR);
+    // the lines go no further than the last read, which stops while the detection is off
+    clock += HOUR;
+    assert.equal(reader.events(9).reach.to, NOW);
+    reader.readNew();
+    assert.equal(reader.events(9).reach.to, NOW + HOUR);
+    clock = NOW;
     // a flood pushes the oldest lines out of the memory
     fs.writeFileSync(gone, line(2 * HOUR, 'first') + line(HOUR, 'm').repeat(MAX_EVENTS));
     reader.readNew();

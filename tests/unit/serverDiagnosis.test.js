@@ -111,8 +111,8 @@ test('a block of the admin server explains a database incident only when a slow 
     assert.deepEqual([held(down, [-540]).for[1], held(down, [-330]).for[1]], [before('failed'), before('failed')]);
     assert.equal(held(slow(), [-300]).for[1], fits('11:55 am'));
     // a clock that moved 40 s at the opening makes the times that far less certain
-    const shifted = (ms) => causeOf(diagnose(down, { admin: series({ from: -660, to: 180, change: (s) => ({ ...(s >= 0 ? { at: at(s + 40) } : {}), ...(s === -330 ? { loopMaxMs: ms, cpu: 100 } : {}) }) }), kiosk: series({ pid: 20, from: -660, to: 180 }) }, NOW), 'blocked').for[1];
-    assert.deepEqual([shifted(6000), shifted(1800)], [first, undefined]);
+    const shifted = (ms, when = -330, incident = down) => causeOf(diagnose(incident, { admin: series({ from: -660, to: 180, change: (s) => ({ ...(s >= 0 ? { at: at(s + 40) } : {}), ...(s === when ? { loopMaxMs: ms, cpu: 100 } : {}) }) }), kiosk: series({ pid: 20, from: -660, to: 180 }) }, NOW), 'blocked').for[1];
+    assert.deepEqual([shifted(6000), shifted(1800), shifted(6000, 0), shifted(6000, 60), shifted(1800, 0, slow())], [first, undefined, others, undefined, fits('12:00 pm')]);
     // the same when only the late reading shows it: a block that starts just before a reading is missed by the delay figure
     const lateAt = (by) => (s) => (s < -300 ? {} : { at: at(s + by), mono: O + (s + by) * 1000 - Date.parse(STARTED), spanMs: s === -300 ? 30000 + by * 1000 : 30000 });
     const heldUp = (incident, by) => causeOf(diagnose(incident, { admin: series({ change: lateAt(by), to: 90 }), kiosk: series({ pid: 20 }) }, NOW), 'blocked').unknown.filter((line) => /check saved/.test(line));
@@ -139,6 +139,9 @@ test('a block of the admin server explains a database incident only when a slow 
     assert.deepEqual([with540((s) => (s === -480 ? { loopMaxMs: 980 } : {})).early, with540((s) => (s === -480 ? { loopMaxMs: 980 } : {})).unknown], [true, []]);
     const lateFirst = with540((s) => (s < -480 ? {} : { at: at(s + 1.4), mono: O + (s + 1.4) * 1000 - Date.parse(STARTED), spanMs: s === -480 ? 31400 : 30000 }));
     assert.deepEqual([lateFirst.early, lateFirst.unknown], [true, []]);
+    // the kiosk server does not run the check, so a block of it is never explained away
+    const kioskOnly = causeOf(diagnose(slow(), { admin: series(), kiosk: series({ pid: 20, change: (s) => (s === -540 ? { loopMaxMs: 1800, cpu: 0 } : {}) }) }, NOW), 'blocked');
+    assert.deepEqual([kioskOnly.verdict, kioskOnly.early], ['seen', undefined]);
     // no usable reading at one of the checks up to the opening: what happened then is not known
     for (const more of [{ to: -390 }, { skip: [[-300, -300]] }, { skip: [[-30, 0]] }]) assert.equal(with540(undefined, more).early, undefined, JSON.stringify(more));
     assert.equal(with540((s) => (s === -300 ? { loopMaxMs: null } : {})).early, undefined);
@@ -171,9 +174,12 @@ test('a server that holds a large part of the memory all the time is said to be 
     assert.deepEqual([share((s) => ({ rssMb: s < 0 ? 4463 : 4300 })).for.length, share((s) => ({ rssMb: s < 0 ? 4464 : 4300 })).for.length], [2, 1]);
     const flat = (change, kiosk, more) => { const c = share(change, kiosk, more); return [c.trend, ...c.for.slice(1)]; };
     const rose = (server, from, to) => `The ${server} server's memory went up in these minutes, from ${from} MB at 11:50 am to ${to} MB at 12:02 pm.`;
-    // a rise is told with its size however small a part of the PC it is, in a slow climb incident too
+    // a rise is told with its size, in a slow climb incident too. The step only follows one of a whole percent of the PC
     const leak = (s) => ({ rssMb: 4300 + (s + 600) / 5 });
-    for (const more of [{}, { detector: 'drift' }]) assert.deepEqual(flat(leak, undefined, more), ['rose', rose('admin', 4300, 4444)]);
+    for (const more of [{}, { detector: 'drift' }]) assert.deepEqual(flat(leak, undefined, more), [undefined, rose('admin', 4300, 4444)]);
+    assert.deepEqual([163, 164].map((mb) => flat((s) => ({ rssMb: s < 0 ? 4300 : 4300 + mb }))[0]), [undefined, 'rose']);
+    // risen early and level since: the end is still higher than the start, so it is not "not rising" as well
+    assert.deepEqual(flat((s) => ({ rssMb: s < -540 ? 4300 : 4350 })), [undefined, rose('admin', 4300, 4350)]);
     // the server that holds the most is steady while the other one takes the memory, or both rise
     assert.deepEqual(flat(() => ({ rssMb: 4300 }), (s) => ({ rssMb: s < -60 ? 500 : 3900 })), ['rose', rose('kiosk', 500, 3900)]);
     assert.deepEqual(flat(leak, (s) => ({ rssMb: s < 60 ? 500 : 900 })), ['rose', rose('admin', 4300, 4444), rose('kiosk', 500, 900)]);
@@ -186,7 +192,10 @@ test('a server that holds a large part of the memory all the time is said to be 
         assert.deepEqual(flat(() => ({ rssMb: 4300 }), (s) => ({ rssMb: up(by)(s).rssMb - 4000 })), [undefined], `${name} of the other server`);
     }
     // the figures are whole MB, so one MB is no rise and two are
-    assert.deepEqual([flat(up((i) => (i > 20 ? 1 : 0)))[0], flat(up((i) => (i > 20 ? 2 : 0)))[0]], ['flat', 'rose']);
+    assert.deepEqual([flat(up((i) => (i > 20 ? 1 : 0)))[0], flat(up((i) => (i > 20 ? 2 : 0)))], ['flat', [undefined, rose('admin', 4300, 4302)]]);
+    // a reading without its memory figure can hide a rise
+    const hole = (mb) => (s) => ({ rssMb: s === -300 ? null : mb });
+    assert.deepEqual([flat(hole(4300)), flat(() => ({ rssMb: 4300 }), hole(200))], [[undefined], [undefined]]);
     // one reading has nothing to be compared with
     const single = causeOf(diagnose(memorySpike, { admin: series({ from: 0, to: 0, change: () => ({ rssMb: 4300 }) }), kiosk: series({ pid: 20 }) }, NOW), 'memoryShare');
     assert.deepEqual([single.verdict, single.trend, single.for.length], ['seen', undefined, 1]);

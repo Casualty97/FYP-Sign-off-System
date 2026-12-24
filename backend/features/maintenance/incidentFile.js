@@ -96,12 +96,14 @@ function readingOf(row) {
 
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 
-// what the log lines can miss of the time from fromMs on: the servers whose file is missing or could not be read, and the
-// time of the first line when older ones were left out (reach in aiops/logReader.js). null when that is not known
-function logsOf(reach, fromMs) {
+// what the log lines can miss of the time between fromMs and toMs: the servers whose file is missing or could not be read,
+// the time of the first line when older ones were left out (from), and of the last read when it was before toMs (until).
+// See reach() in aiops/logReader.js. null when that is not known
+function logsOf(reach, fromMs, toMs) {
     if (!reach) return null;
     const servers = (files) => files.map((file) => (/kiosk[^/\\]*$/.test(file) ? 'kiosk' : 'admin'));
-    return { from: reach.from !== null && reach.from > fromMs ? new Date(reach.from).toISOString() : null, missing: servers(reach.missing), unread: servers(reach.unread) };
+    const iso = (ms, counts) => (ms !== null && counts ? new Date(ms).toISOString() : null);
+    return { from: iso(reach.from, reach.from > fromMs), until: iso(reach.to, reach.to < toMs), missing: servers(reach.missing), unread: servers(reach.unread) };
 }
 
 // openedAt: when the incident opened; logEvents: the engine's saved warnings and errors. changes is null and readingFailed
@@ -120,7 +122,7 @@ async function fileFor(openedAt, logEvents, now = Date.now()) {
         from: new Date(fromMs).toISOString(),
         to: new Date(toMs).toISOString(),
         ...(audit === null ? { changes: null, leftOut: null } : listOf(audit, logEvents, fromMs, toMs)),
-        logs: logsOf(logEvents && logEvents.reach, fromMs),
+        logs: logsOf(logEvents && logEvents.reach, fromMs, toMs),
         atLeast: audit !== null && audit.length > MAX_ACTIONS,
         notKept: Object.fromEntries(Object.entries(KEPT_DAYS).filter(([, days]) => fromMs < now - days * DAY_MS)),
         reading: samples === null ? null : readingOf(samples[0]),

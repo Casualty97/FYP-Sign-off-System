@@ -618,9 +618,11 @@ function seenShare(readings, memory, win, drift = null) {
 
 // How one server's memory went over the window. rose: from the first reading to the last. flat: no reading after the first
 // third was above the ones in it, and the last third as a whole was not higher either, so a climb with ups and downs in it
-// is not called flat. The figures are whole MB, so 1 MB is no rise. null without a reading
+// is not called flat, and neither are readings of which one has no figure. The figures are whole MB, so 1 MB is no rise.
+// null without a reading
 function memoryTrend(readings, server, win) {
-    const own = valuesOf({ [server]: readings[server] }, 'rssMb').filter(([, l]) => inside(l, win, true));
+    const lines = (readings[server] || []).filter((l) => inside(l, win, true));
+    const own = valuesOf({ [server]: lines }, 'rssMb');
     if (!own.length) return null;
     const list = own.map(([, , v]) => v), third = Math.ceil(list.length / 3);
     const middle = (part) => part.slice().sort((a, b) => a - b)[part.length >> 1];
@@ -628,7 +630,7 @@ function memoryTrend(readings, server, win) {
     const rose = last[2] - first[2] > 1;
     return {
         server, first, last, rose, n: list.length, low: Math.min(...list), high: Math.max(...list),
-        flat: !rose && Math.max(...list) - Math.max(...start) <= 1 && middle(list.slice(-third)) - middle(start) <= 1
+        flat: !rose && own.length === lines.length && Math.max(...list) - Math.max(...start) <= 1 && middle(list.slice(-third)) - middle(start) <= 1
     };
 }
 
@@ -658,7 +660,8 @@ function shareCause(readings, kind, covers, win, detector) {
         // Neither is only said when no reading is missing, and never for a slow climb: 12 minutes cannot show one
         const trends = SERVERS.map((s) => memoryTrend(readings, s, win));
         for (const t of trends.filter((x) => x && x.rose)) {
-            cause.trend = 'rose';
+            // the step only sends staff after a rise of a whole % of the PC: a few MB more is no reason to look at a server
+            if ((t.last[2] - t.first[2]) / least >= 0.01) cause.trend = 'rose';
             cause.for.push(`The ${NAMES[t.server]}'s memory went up in these minutes, from ${t.first[2]} MB at ${clock(Date.parse(t.first[1].at))} to ${t.last[2]} MB at ${clock(Date.parse(t.last[1].at))}.`);
         }
         const own = trends.find((t) => t && t.server === seen.server);

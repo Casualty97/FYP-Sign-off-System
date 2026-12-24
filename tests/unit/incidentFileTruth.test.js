@@ -41,7 +41,7 @@ function filePage(now = T + 20 * MIN) {
 }
 const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').trim();
 // the log lines as the log reader hands them over: every line was read unless a test says otherwise
-const WHOLE = { from: null, missing: [], unread: [] };
+const WHOLE = { from: null, to: T + 20 * MIN, missing: [], unread: [] };
 const NOT_LISTED = ' This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
 const wholePart1 = async (logs, now, reach) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), Object.assign([...logs], { reach }), now) }, {})).split('10:00 ')[1];
 const part1 = async (logs = [], now = T + 20 * MIN, reach = WHOLE) => (await wholePart1(logs, now, reach)).replace(NOT_LISTED, '');
@@ -65,13 +65,14 @@ test('part 1 says what its list does not hold and which log lines it could not r
         [{ ...WHOLE, unread: ['app-events-server.jsonl', 'app-events-kiosk.jsonl'] }, 'The log file of the admin server could not be read, so its warnings and errors may be missing here. The log file of the kiosk server could not be read, so its warnings and errors may be missing here.'],
         [from(29), 'The server log lines that could be read start at 09:31, so warnings and errors before that may be missing here.'],
         [from(-5), 'The server log lines that could be read start at 10:05, so warnings and errors before that may be missing here.'],
+        [{ ...WHOLE, to: T - 1 }, 'The server log lines were last read at 09:59, so warnings and errors after that may be missing here.'],
         [undefined, 'It is not known which server log lines could be read, so warnings and errors may be missing here.']
     ];
     for (const rows of [[], [audit('SAVE_THEME', 20)]]) {
         tables.audit = rows;
         assert.ok((await wholePart1([], T + 20 * MIN, WHOLE)).endsWith(NOT_LISTED), 'the line stays with a full list too');
         for (const [reach, text] of unsure) assert.equal(await wholePart1([], T + 20 * MIN, reach), `${rows.length ? ROW : NO_CHANGE} ${text}${NOT_LISTED}`);
-        for (const reach of [from(30), from(31)]) assert.equal(await part1([], T + 20 * MIN, reach), rows.length ? ROW : NOTHING);
+        for (const reach of [from(30), from(31), { ...WHOLE, to: T }]) assert.equal(await part1([], T + 20 * MIN, reach), rows.length ? ROW : NOTHING);
     }
     // the days the lines are kept say it already
     tables.audit = [];
