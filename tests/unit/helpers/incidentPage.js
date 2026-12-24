@@ -14,7 +14,7 @@ function incidentRoutes() {
     const at = (file) => require.resolve(`../../../backend/${file}`);
     const stub = (file, exports) => { require.cache[at(file)] = { id: at(file), filename: at(file), loaded: true, exports }; };
     const pass = (req, res, next) => next();
-    const engine = { store: null, advisor: { isBusy: () => false }, fixer: null };
+    const engine = { store: null, advisor: { isBusy: () => false }, fixer: null, kioskWanted: () => true };
     stub('core/auth', { requireAuth: pass, requireAdmin: pass });
     stub('core/audit', { logAudit() {} });
     stub('core/db', {});
@@ -31,14 +31,14 @@ function incidentRoutes() {
         return body;
     }
     return {
-        engine,
+        engine, control: require('../../../backend/features/serverControl/control'),
         list: async (store) => (await ask('/incidents', store, { query: { status: 'all' } })).incidents,
         card: (store, id) => ask('/incidents/:id', store, { params: { id: String(id) } })
     };
 }
 
 // The Maintenance page of a System Admin in Singapore at the moment now. show(row, card) puts one incident on it, as the
-// two routes send it, and gives what the page says about it in every place
+// two routes send it, and gives what the page says about it in every place. stale: the row changed after the card was read
 function incidentPage(now) {
     const element = () => ({ innerHTML: '', textContent: '', hidden: true, dataset: {}, style: {}, offsetWidth: 0, offsetHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
         contains: () => false, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, setAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
@@ -59,9 +59,9 @@ function incidentPage(now) {
     for (const name of ['incidents', 'maintenanceVerdict', 'maintenanceImpact', 'maintenanceInvestigation', 'maintenanceIncidents', 'maintenanceTimeline']) vm.runInContext(read(name + '.js'), page, { filename: name + '.js' });
     run('incidentsFetch = () => new Promise(() => {}); incidentsStatus = {};');
     const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').replace(/ ([.,])/g, '$1').trim();
-    function look(row, card) {
+    function look(row, card, stale) {
         Object.assign(page, { row, card, id: String(row.id) });
-        run(`incidentsList = [row]; incidentsLoadedAt = Date.now(); incidentsDetail.set(id, { data: card }); mi.html = new WeakMap(); mi.files.clear(); mi.faultId = mi.fileId = id;
+        run(`incidentsDetailStale.${stale ? 'add' : 'delete'}(id); incidentsList = [row]; incidentsLoadedAt = Date.now(); incidentsDetail.set(id, { data: card }); mi.html = new WeakMap(); mi.files.clear(); mi.faultId = mi.fileId = id;
             miFaultView(document.getElementById('mt-fault')); miLoadFile(id); miPaintFile(); mtPaintRecord();
             mtlIncTip({ dataset: { mtl: id }, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });`);
         const [kind, title, sentence] = run('miEnding(row)');
@@ -82,10 +82,10 @@ function incidentPage(now) {
             dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent
         };
     }
-    function show(row, card) {
+    function show(row, card, stale) {
         const zone = process.env.TZ;
         process.env.TZ = 'Asia/Singapore';
-        try { return look(row, card); } finally {
+        try { return look(row, card, stale); } finally {
             if (zone === undefined) delete process.env.TZ;
             else process.env.TZ = zone;
         }
