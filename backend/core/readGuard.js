@@ -39,8 +39,9 @@ function isPlainRead(sql) {
     return READS.test(code) && !DOES_MORE.test(code);
 }
 
-// the code is one the rest of the app already knows as "the database does not answer" (dbErrors.js)
-const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
+// The code is one the rest of the app already knows as "the database does not answer" (dbErrors.js). Older routes print the
+// whole error, and its stack only names this file, so it is one line
+const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT', stack: 'Error: The database does not answer' });
 
 // An error with a state was sent by the server itself, for example "too many connections", so the database answers.
 // Any other error that is not in the list is a fault on this side and says nothing about the database.

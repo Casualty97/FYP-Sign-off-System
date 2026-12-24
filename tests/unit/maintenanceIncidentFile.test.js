@@ -31,12 +31,16 @@ test('an admin action reads as plain words, and a fix that ran by itself names n
     const audit = [
         { action: 'AIOPS_TEST_INCIDENT', admin_username: 'systemadmin', created_at: at(2) },
         { action: 'AIOPS_INCIDENT_FIX_AUTO', admin_username: 'automatic (approved in Settings)', created_at: at(4) },
-        { action: 'SAVE_THEME', admin_username: null, created_at: at(6) }
+        { action: 'SAVE_THEME', admin_username: null, created_at: at(6) },
+        { action: 'AIOPS_INCIDENT_FIX_VERIFIED', admin_username: 'jane', created_at: at(7) },
+        { action: 'AIOPS_INCIDENT_FIX_NOT_VERIFIED', admin_username: 'jane', created_at: at(8) }
     ];
     assert.deepEqual(changesOf(audit, [], FROM, TO).map((r) => r.text), [
         'A test incident was sent by systemadmin',
         'An automatic fix was due on an incident',
-        'Save theme by an admin'
+        'Save theme by an admin',
+        'A fix was asked for on an incident, and the checks after that passed',
+        'A fix was asked for on an incident, but the checks after that failed'
     ]);
 });
 
