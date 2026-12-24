@@ -557,7 +557,7 @@ test('the events of one opening are found by the order they were written, and by
     // each opening has its own events
     const twice = [opened, ...worked(2, 1), { ...end(15), id: 5 }, { id: 6, at: at(20), type: 'reopened', detail: {} }, end(40)];
     assert.equal(howFixed(auto, twice, at(20)), `The alarm stayed quiet, so the incident closed by itself. No fix was run from this incident since it came back. ${NOBODY_KNOWS}`);
-    assert.match(howFixed(auto, twice.slice(0, -2), at(0)), /^At 9:01 am an admin approved the fix/);
+    assert.match(howFixed(auto, twice, at(0)), /^At 9:01 am an admin approved the fix/);
     // the check of a fix from before the reopening came after it
     assert.match(howFixed(auto, [...twice.slice(0, -1), check(7, 21, 'x2'), end(40)], at(20)), / No fix was run from this incident since it came back\. /);
     // marked as a false alarm, but the server stopped before the incident was closed: it closed by itself later
