@@ -760,8 +760,9 @@ const treeAdjChangeMap = (folds) => Object.fromEntries(folds.map((fold) => [fold
 // admin when nothing may be sent, or null. loadParameters() takes the note away once the file can be read again. Then the
 // whole admin page is loaded again, and not only the form: the wall layout is read once, when the admin page opens
 async function treeAdjFileIsBack() {
+    const before = treeAdjEl('treeadj-problem').textContent;
     const back = await uiFileIsBack('treeadj-problem', '/api/admin/parameters', loadParameters);
-    if (back && treeAdjEl('treeadj-problem').hidden) window.location.reload();
+    if (back && treeAdjEl('treeadj-problem').textContent !== before) window.location.reload();
     return back;
 }
 
@@ -769,9 +770,11 @@ async function treeAdjFileIsBack() {
 async function treeAdjFileCameBack() {
     const note = treeAdjEl('treeadj-problem');
     if (note.hidden) return false;
+    const before = note.textContent;
     await loadParameters();
-    if (note.hidden) window.location.reload();
-    return note.hidden;
+    if (note.textContent === before) return false;
+    window.location.reload();
+    return true;
 }
 
 // His saves write a new file over a damaged one and know nothing about that note, so it is asked again after each of them.

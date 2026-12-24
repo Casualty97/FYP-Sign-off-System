@@ -1199,6 +1199,16 @@ test('Tree Settings never saves or resets with the built in settings while the r
         assert.equal(run('refreshed'), press === 'refreshTreeData()' ? 2 : 0);
     }
     run('pending = [group]');
+    // the file can be read again but for one value: the page still holds the built in settings, so nothing is sent either
+    for (const press of ['treeAdjSaveAll()', 'refreshTreeData()', 'treeAdjDiscard()']) {
+        (await openWithBrokenFile())();
+        fs.writeFileSync(at(PARAMS.name), JSON.stringify({ ...JSON.parse(fs.readFileSync(at(PARAMS.name), 'utf8')), featureFlags: { photoUploadEnabled: 'false' } }));
+        net.reloads = 0;
+        await quiet(() => run(press));
+        assert.deepEqual([did(), net.reloads, note(), run('form.title')], ['', 1, true, 'Ours'], press);
+        await quiet(() => run(press));
+        assert.deepEqual([did(), net.reloads], [press === 'treeAdjSaveAll()' ? 'save' : '', 1], `${press}: the note it shows now is known`);
+    }
     // over a file that is still damaged the save goes through, and the note is gone for the save after it
     await openWithBrokenFile();
     await run('treeAdjSaveAll()');

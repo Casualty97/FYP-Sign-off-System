@@ -631,25 +631,37 @@ test('the detection settings tell that their file is broken, and never save othe
     await open();
     await run('saveIncidentSettings()');
     assert.deepEqual([seen.sent.length, run('said'), noteOf(elements, 'incidents-problem')], [1, 'Saved', null]);
+    // the file can be read again but for one value: the page still holds the built in settings, so the first save sends nothing
+    restart();
+    put(DETECT, '{"cut');
+    await open();
+    put(DETECT, { ...DETECTION, enabled: 'false' });
+    await run('saveIncidentSettings()');
+    assert.deepEqual([seen.sent.length, run('incidentsSettingsData.settings.retentionDays')], [1, 77]);
+    assert.match(noteOf(elements, 'incidents-problem'), /has no usable value for enabled\./);
+    run('form = JSON.parse(JSON.stringify(incidentsSettingsData.settings))');
+    await run('saveIncidentSettings()');
+    assert.deepEqual([seen.sent.length, aiops.read(), noteOf(elements, 'incidents-problem')], [2, { ...DETECTION, enabled: true }, null]);
 });
 
 test('the Visitor Data Archive page tells that its file is broken, and never saves other settings over the real ones', async () => {
     const { elements, seen, parts, run } = openPage();
     run(`let vaData = null; let vaSaveConfirm = null; let vaFilledJson = ''; let vaFormSnapshot = ''; let form = null; let dirty = false;
-        function vaIsDirty() { return dirty; } function vaClearErrors() {} function vaReadForm() { return { settings: form }; } async function vaConfirmRisk() { return true; }
+        function vaIsDirty() { return dirty; } function vaClearErrors() {} function vaPeriodText() { throw new Error('the cards need the whole page'); } function vaReadForm() { return { settings: form }; } async function vaConfirmRisk() { return true; }
         function vaFillForm(s) { form = JSON.parse(JSON.stringify(s)); vaFilledJson = JSON.stringify(s); vaFormSnapshot = 'filled'; dirty = false; }
         function vaSyncForm() { if (!vaFormSnapshot || (JSON.stringify(vaData.settings) !== vaFilledJson && !dirty)) vaFillForm(vaData.settings); }
         async function vaRequest(url, method, body) { const response = await fetch(url, { method, body: body && JSON.stringify(body) }); const data = await response.json(); if (!response.ok) throw new Error(data.error); return data; }
-        async function vaLoad() { vaData = await vaRequest('/api/admin/visitor-archive/overview'); vaFileNote(); vaSyncForm(); }
+        async function vaLoad() { vaData = await vaRequest('/api/admin/visitor-archive/overview'); try { vaRenderSummary(); } catch { /* only the note is looked at */ } vaSyncForm(); }
         async function vaPutSettings(settings) { const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', settings); vaData.settings = data.settings; vaFillForm(data.settings); await vaLoad(); }
-        ${parts('visitorArchive.js', 'vaFileNote', 'vaSaveSettings')}`);
+        ${parts('visitorArchive.js', 'vaFileNote', 'vaRenderSummary', 'vaSaveSettings')}`);
     const type = () => run('dirty = true; form.includePhotos = true');
     clear();
     put(VISITORS);
     await run('vaLoad()');
     assert.equal(noteOf(elements, 'va-problem'), null);
     // the page is opened while nobody knows the settings, something is changed, and the file is good again before the save
-    for (const pollFirst of [false, true]) {
+    // (or good but for one value)
+    for (const [pollFirst, good] of [[false, true], [true, true], [false, false], [true, false]]) {
         run("vaFormSnapshot = ''; dirty = false");
         restart();
         put(VISITORS, '{"cut');
@@ -657,19 +669,32 @@ test('the Visitor Data Archive page tells that its file is broken, and never sav
         assert.match(noteOf(elements, 'va-problem'), /could not be read: it is cut off or damaged\. The built in archive settings are shown\. No visitor archive starts, and no archive file is deleted for its age, before the file can be used again\./);
         assert.equal(run('form.feedback.keep.amount'), 12);
         type();
-        put(VISITORS);
+        put(VISITORS, good ? ARCHIVE : { ...ARCHIVE, deleteAfterArchive: 'false' });
         seen.toasts.length = 0;
         if (pollFirst) await run('vaLoad()');
-        await run('vaSaveSettings()');
-        assert.deepEqual([seen.sent, noteOf(elements, 'va-problem'), run('form.feedback.keep.amount'), run('dirty')], [[], null, 36, false], 'the form holds the real settings now');
+        else await run('vaSaveSettings()');
+        assert.deepEqual([seen.sent, elements['va-problem'].hidden, run('form.feedback.keep.amount'), run('dirty')], [[], good, 36, false], 'the form holds the real settings now');
+        if (!good) continue;
         assert.match(seen.toasts[0], /This page now shows the saved settings, so make your change again\./);
         assert.deepEqual(archive.read(), ARCHIVE);
     }
     // a running server knew the real settings: the change stays in the form until a save finds the file good again
+    clear();
+    put(VISITORS);
+    run("vaFormSnapshot = ''; dirty = false");
+    await run('vaLoad()');
     put(VISITORS, '{"cut');
     await run('vaLoad()');
     assert.match(noteOf(elements, 'va-problem'), /goes on with the settings it read last/);
     type();
+    put(VISITORS);
+    await run('vaLoad()');
+    assert.deepEqual([noteOf(elements, 'va-problem'), run('dirty')], [null, true], 'the same settings: the change stays');
+    put(VISITORS, { ...ARCHIVE, folder: 'D:\\\\Other' });
+    await run('vaLoad()');
+    assert.equal(run('dirty'), true, 'another admin saved, without any trouble: the change stays, as always');
+    put(VISITORS, '{"cut');
+    await run('vaLoad()');
     put(VISITORS);
     await run('vaSaveSettings()');
     assert.deepEqual([seen.sent, run('dirty'), run('form.includePhotos')], [[], false, false]);

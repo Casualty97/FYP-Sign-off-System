@@ -340,13 +340,13 @@ function vaDueAgeText(settings, fb, lf) {
     return `Feedback older than ${fbKeep}, lost & found older than ${lfKeep}`;
 }
 
-// The note while the settings file cannot be used. Once it can, a form that holds other settings is filled again (vaSyncForm),
-// also when something was changed in it, or a save would put those other settings over the real ones
+// The note while the settings file cannot be used. Once the server has other settings than the form was filled with, the form
+// is filled again (vaSyncForm), also when something was changed in it, or a save would put the old ones over the real ones
 function vaFileNote() {
     const noted = !document.getElementById('va-problem').hidden;
     uiFileProblem('va-problem', vaData.problem);
-    if (!noted || vaData.problem || JSON.stringify(vaData.settings) === vaFilledJson) return;
-    if (vaIsDirty()) showNotification('The archive settings file can be read again. This page now shows the saved settings, so make your change again.', 'info');
+    if (!noted || JSON.stringify(vaData.settings) === vaFilledJson) return;
+    if (vaIsDirty()) showNotification('The archive settings file was read again. This page now shows the saved settings, so make your change again.', 'info');
     vaFormSnapshot = '';
 }
 
@@ -822,9 +822,11 @@ async function vaSaveSettings(event) {
         vaShowError(result.target, result.error);
         return;
     }
+    const note = document.getElementById('va-problem');
+    const before = note.textContent;
     const back = await uiFileIsBack('va-problem', '/api/admin/visitor-archive/overview', vaLoad);
     if (back) {
-        if (document.getElementById('va-problem').hidden) vaFillForm(vaData.settings); // the page says that it shows the saved ones
+        if (note.textContent !== before) vaFillForm(vaData.settings); // the page says that it shows the saved ones
         showNotification(back, 'error');
         return;
     }
