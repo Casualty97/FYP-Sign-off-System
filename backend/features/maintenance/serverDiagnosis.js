@@ -391,15 +391,15 @@ function cpuSecondsOf(lines, l) {
 
 // The admin server runs and times the database check, so a block during that check makes MySQL look slow, and one of 5 s or
 // more can make the check fail. That only holds for a block at the time of one of the incident's checks. { word, since,
-// slow, opened }: the time of the first check that opened the incident, of all the slow ones (a failed one after the first
-// has no saved time) and of the opening (ms), or null when the evidence is not of this opening
+// slow, opened }: the time of the first check that opened the incident, of all the slow ones (only used for a slow
+// incident: a failed check after the first has no saved time) and of the opening (ms), or null when the evidence is not of this opening
 function dbChecksOf(incident, startMs) {
     if (String(incident.detector) !== 'services' || String(incident.subject) !== 'database') return null;
     const evidence = incident.evidence || {}, slow = String(incident.kind) === 'slow';
     const since = timeOf(evidence.since);
     if (!(since <= startMs)) return null;
-    const later = (slow && Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null);
-    return { word: slow ? 'slow' : 'failed', since, slow: slow ? [since, ...later] : [], opened: startMs };
+    const later = (Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null);
+    return { word: slow ? 'slow' : 'failed', since, slow: [since, ...later], opened: startMs };
 }
 const fromOf = (l) => Date.parse(l.at) - (spanOf(l) || EVERY_MS + SLACK_MS);
 const isEarly = (l, checks, shift) => Date.parse(l.at) + shift < checks.since - ROUND_MS;
