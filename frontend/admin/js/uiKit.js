@@ -98,8 +98,8 @@ function uiFileProblem(id, problem) {
 // <Jun Kai start>
 const UI_FILE_HELD = 'Nothing was saved, because the settings file cannot be opened just now. Try again in a minute.';
 
-// Asked before a save. While that note stands, the page shows the built in settings, and once the file can be read again a
-// save would put them over the real ones. So the page loads the real ones then. A file that is still held can be let go
+// Asked before a save. While that note stands, the page may show older or built in settings, and once the file can be read
+// again a save would put them over the real ones. So the page loads the real ones then. A file that is still held can be let go
 // in the middle of a save, so nothing is sent. Gives the sentence for the admin when nothing may be saved, or null
 async function uiFileIsBack(id, url, load) {
     if (document.getElementById(id).hidden) return null;
@@ -109,7 +109,7 @@ async function uiFileIsBack(id, url, load) {
     if (problem) return null; // damaged: the save writes a new file
     await load();
     // a window and not only a line: a second click on Save would save the page as it is now, without the change
-    await uiAlert({ title: 'Nothing was saved', message: 'The settings file could not be read when this page was opened, so the page showed the built in settings. It can be read again now, and the page shows the saved settings. Check them, then make your change again.' });
+    await uiAlert({ title: 'Nothing was saved', message: 'The settings file could not be read when this page was opened, so the page may have shown other settings. It can be read again now, and the page shows the saved settings. Check them, then make your change again.' });
     return 'Nothing was saved. This page now shows the saved settings, so make your change again.';
 }
 // <Jun Kai end>

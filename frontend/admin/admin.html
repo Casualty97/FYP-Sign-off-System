@@ -2442,6 +2442,7 @@
                             </div>
                         </div>
                         <div class="ui-card-body idle-body">
+                            <p id="idle-problem" class="ui-note ui-note-warn idle-problem" role="status" hidden></p>
                             <div class="ui-field idle-field">
                                 <label class="ui-label" for="idle-minutes">Sign out after no activity for</label>
                                 <select class="ui-select" id="idle-minutes" onchange="saveIdleSignOut()" aria-describedby="idle-minutes-hint">
@@ -4164,6 +4165,7 @@
                             <div class="inc-drawer-body" id="incidents-drawer-body">
                                 <div class="inc-drawer-loading" id="incidents-drawer-loading" role="status">Loading the saved settings</div>
                                 <div class="inc-drawer-admin" id="incidents-drawer-admin" hidden>Only a System Admin can change these settings.</div>
+                                <p id="incidents-problem" class="ui-note ui-note-warn" role="status" hidden></p>
                                 <!-- two columns: the switches and timings on the left, the detectors on the right -->
                                 <div class="inc-drawer-cols"><div class="inc-drawer-col">
                                 <section class="inc-drawer-section">
@@ -4688,6 +4690,7 @@
                         <span id="va-load-error-text">The archive overview could not be loaded.</span>
                         <button type="button" class="ui-btn ui-btn-secondary" onclick="vaLoad(true)">Try again</button>
                     </div>
+                    <p id="va-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
 
                     <div class="va-top" id="va-summary">
                         <div class="va-facts va-tiles">

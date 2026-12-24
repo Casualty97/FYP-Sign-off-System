@@ -8353,6 +8353,7 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
 .idle-body { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 8px 28px; align-items: end; }
 .idle-field .ui-select:disabled { background-color: var(--theme-bg-color); color: var(--color-muted); cursor: not-allowed; }
 .idle-hint { margin: 0 0 6px; max-width: 640px; line-height: 1.5; }
+.idle-problem { grid-column: 1 / -1; margin: 0 0 8px; }
 .idle-countdown { margin: 0; font-size: 14px; color: var(--color-dark-gray); }
 .idle-countdown strong { margin-left: 6px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--theme-text-color); }
 @media (max-width: 640px) { .idle-body { grid-template-columns: 1fr; align-items: start; } }

@@ -992,6 +992,7 @@ async function fillIncidentSettings() {
     try {
         const data = await incidentsFetch('/api/admin/aiops/settings');
         const settings = data.settings || {};
+        uiFileProblem('incidents-problem', data.problem);
         document.getElementById('incidents-enabled').checked = settings.enabled !== false;
         document.getElementById('incidents-learn').checked = settings.learnFromVerdicts !== false;
         document.getElementById('incidents-offer-fixes').checked = settings.offerFixes !== false;
@@ -1216,6 +1217,11 @@ async function saveIncidentSettings() {
     incidentsSettingsStatus('Saving', '');
     let saved = false;
     try {
+        const back = await uiFileIsBack('incidents-problem', '/api/admin/aiops/settings', fillIncidentSettings);
+        if (back) {
+            incidentsSettingsStatus(back, 'error');
+            return;
+        }
         // what this save changes; an allowed value that leaves the kiosk less watched is confirmed first
         const check = await incidentsFetch('/api/admin/aiops/settings/review', { method: 'POST', body: JSON.stringify(payload) });
         if ((check.warnings || []).length && !(await incidentsConfirmRisk(check))) {
@@ -1223,6 +1229,7 @@ async function saveIncidentSettings() {
             return;
         }
         await incidentsFetch('/api/admin/aiops/settings', { method: 'PUT', body: JSON.stringify(payload) });
+        uiFileProblem('incidents-problem', null);
         // the drawer stays open; a saved level resets what was learned, so the detector cards are drawn again
         const fresh = await incidentsFetch('/api/admin/aiops/settings').catch(() => null);
         if (fresh) {

@@ -769,6 +769,7 @@ async function loadIdleSignOutCard() {
         if (![...select.options].some((option) => option.value === minutes)) select.add(new Option(`${minutes} min`, minutes));
         select.value = minutes;
         select.dataset.saved = minutes;
+        uiFileProblem('idle-problem', data.problem);
         select.disabled = sessionStorage.getItem('userRole') !== 'system_admin';
     } catch (error) {
         showNotification(`Could not load the sign-in setting: ${error.message}`, 'error');
@@ -781,10 +782,13 @@ async function saveIdleSignOut() {
     const minutes = Number(select.value);
     select.disabled = true;
     try {
+        const back = await uiFileIsBack('idle-problem', '/api/admin/sign-in-settings', loadIdleSignOutCard);
+        if (back) throw new Error(back);
         const response = await fetch('/api/admin/sign-in-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idleMinutes: minutes }) });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.error || 'Save failed');
         select.dataset.saved = String(minutes);
+        uiFileProblem('idle-problem', null);
         adminIdleMs = minutes * 60000;
         showNotification(minutes ? `Admins are now signed out after ${adminIdleWords()} without activity` : 'Admins are no longer signed out for no activity', 'success');
     } catch (error) {

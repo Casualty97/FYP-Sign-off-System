@@ -340,7 +340,18 @@ function vaDueAgeText(settings, fb, lf) {
     return `Feedback older than ${fbKeep}, lost & found older than ${lfKeep}`;
 }
 
+// The note while the settings file cannot be used. Once it can, a form that holds other settings is filled again (vaSyncForm),
+// also when something was changed in it, or a save would put those other settings over the real ones
+function vaFileNote() {
+    const noted = !document.getElementById('va-problem').hidden;
+    uiFileProblem('va-problem', vaData.problem);
+    if (!noted || vaData.problem || JSON.stringify(vaData.settings) === vaFilledJson) return;
+    if (vaIsDirty()) showNotification('The archive settings file can be read again. This page now shows the saved settings, so make your change again.', 'info');
+    vaFormSnapshot = '';
+}
+
 function vaRenderSummary() {
+    vaFileNote();
     const d = vaData;
     const due = d.due || {};
     const fb = due.feedback || {};
@@ -809,6 +820,11 @@ async function vaSaveSettings(event) {
     const result = vaReadForm();
     if (result.error) {
         vaShowError(result.target, result.error);
+        return;
+    }
+    const back = await uiFileIsBack('va-problem', '/api/admin/visitor-archive/overview', vaLoad);
+    if (back) {
+        showNotification(back, 'error');
         return;
     }
     if (!(await vaConfirmRisk(result.settings))) return; // <Jun Kai/>
