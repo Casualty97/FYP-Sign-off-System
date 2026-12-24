@@ -40,7 +40,7 @@ function showDataExportLock(unlocked, minutesLeft) {
     if (unlocked) {
         updateExportSessionInfo(minutesLeft);
     } else {
-        document.getElementById('export-session-info').textContent = 'Exports hold personal data: names, encrypted emails, feedback, photos and admin activity. The unlock lasts 30 minutes.';
+        document.getElementById('export-session-info').textContent = 'Exports hold personal data: names, readable email addresses, feedback, photos and admin activity. The unlock lasts 30 minutes.';
     }
     document.querySelectorAll('#data-export-cards .dx-download').forEach((button) => {
         button.disabled = !unlocked;

@@ -195,7 +195,6 @@ function updateParameterPreview() {
     showPreviewPart(preview, 'camera', camera);
     showPreviewPart(preview, 'upload', upload);
     showPreviewPart(preview, 'photo-none', !camera && !upload);
-    showPreviewPart(preview, 'photo-skip', !getCheckedValue('rule-photoRequired'));
     showPreviewPart(preview, 'beauty', beauty);
     setPreviewText(preview, 'beauty', `Beauty filter: ${getInputValue('param-beautyFilterStrength') || 'medium'}`);
     setPreviewText(preview, 'overlay', overlay ? `Overlay picked first: ${overlay}` : 'No overlay picked first');
