@@ -1006,7 +1006,7 @@ function mtPaintRecord() {
         fixed: from === null || !incidentsLoadedAt ? null : incidentsList.filter(byItself).length
     };
     rec.hidden = counts.passed === null && counts.fixed === null;
-    [['passed', 'path check passed', 'path checks passed'], ['fixed', 'incident closed after a fix or restart', 'incidents closed after a fix or restart']].forEach(([key, one, many]) => {
+    [['passed', 'path check passed', 'path checks passed'], ['fixed', 'incident closed after an automatic fix or restart', 'incidents closed after an automatic fix or restart']].forEach(([key, one, many]) => {
         const stat = rec.querySelector('[data-n="' + key + '"]'), n = counts[key];
         if (!stat) return;
         stat.hidden = n === null;
@@ -1242,7 +1242,7 @@ function miFileSteps(inc, data) {
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';
-                out.push(['is-wait', ev.at, (d.automatic ? 'Ran by itself: ' + fixName : d.by ? d.by + ' approved: ' + fixName : 'A fix ran') + (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : ev.nothing ? ' (it was already running, nothing was started)' : '')]);
+                out.push(['is-wait', ev.at, (d.automatic ? (ev.nothing ? 'Due by itself: ' : 'Ran by itself: ') + fixName : d.by ? d.by + ' approved: ' + fixName : 'A fix ran') + (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : ev.nothing ? ' (it was already running, nothing was started)' : '')]);
                 break;
             case 'fix-done':
                 out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The start answered' : d.ok === false ? 'The start is recorded as failed' : 'The start answered, but its result cannot be read') + (d.message ? ': ' + miNoStop(d.message) : '')]);

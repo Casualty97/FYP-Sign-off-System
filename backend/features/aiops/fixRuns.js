@@ -67,7 +67,7 @@ const newestRun = (fix, done, verified) => allRuns(inOrder([fix, done, verified]
 // incident closed as soon as it could: quietMs after the alarm was last on (clearAfterMinutes, two checks and a minute).
 // late: it closed later than that, so nothing looked at the alarm in between, for example in closed hours.
 // run: the newest real run since the incident last opened (allRuns), or null. gone: from the last alarm to the closing.
-// The last fault email and the Maintenance page both ask here, so one never says more than the other.
+// The last fault email and the Maintenance page both ask here, so they go by one rule.
 function quietEnd(row, closedAt, run, conf = {}) {
     const everyMs = secondsOr(conf.intervalSeconds, 60);
     const healthMs = secondsOr(conf.healthEverySeconds, 300);
