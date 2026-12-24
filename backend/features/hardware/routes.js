@@ -138,7 +138,7 @@ async function dailyForecast(current) {
     const daily = everyDay.filter((p) => p.n >= enough);
     // used space needs no hour to average out, so the newest day counts from its first sample: it holds the newest reading
     const diskPoints = everyDay.filter((p, i) => p.diskUsedGb !== null && (p.n >= enough || i === everyDay.length - 1)).map((p) => ({ t: p.t, v: p.diskUsedGb }));
-    const diskTotal = diskPoints.length ? daily.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
+    const diskTotal = diskPoints.length ? everyDay.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
     // a daily average carries the start of its day, so the time of the newest reading comes from the hourly ones
     const lastDay = diskPoints.length ? diskPoints[diskPoints.length - 1].t : null;
     const lastHour = lastDay === null ? null : (await hourlyDisk()).points.pop();

@@ -236,6 +236,8 @@ function hardwareDiskWait(wait) {
 // when the disk is full, and what says that the estimate is an old one (disk.stale: no reading for more than a day)
 const hardwareDiskFull = (disk) => (disk.daysUntilFull === null ? 'Not growing' : disk.passed ? 'Date has passed' : hardwareDaysWords(disk.daysUntilFull));
 const hardwareDiskOld = (disk) => (disk && disk.stale ? `Last estimate from ${new Date(disk.measuredAt).toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}, newer readings are not available` : '');
+// the line under the disk number
+const hardwareDiskNext = (disk) => (!disk ? 'forecast not ready' : (disk.stale ? 'last estimate: ' : '') + (disk.daysUntilFull === null ? 'not growing' : disk.passed ? 'date has passed' : `full in ${hardwareDaysWords(disk.daysUntilFull)}`));
 
 function hardwareDaysWords(days) {
     return days > 3650 ? '10+ years' : `${days} day${days === 1 ? '' : 's'}`;
@@ -978,7 +980,7 @@ function renderHardwareForecast(forecast, latest) {
         set(`hardware-${key}-next`, part.ready ? `${part.end.value.toFixed(0)}% in ${info.words}` : part.withheld ? 'no forecast line' : 'forecast not ready'); // <Jun Kai/>
     }
     const disk = info.parts.disk.disk;
-    set('hardware-disk-next', !disk ? 'forecast not ready' : (disk.stale ? 'last estimate: ' : '') + (disk.daysUntilFull === null ? 'not growing' : disk.passed ? 'date has passed' : `full in ${hardwareDaysWords(disk.daysUntilFull)}`));
+    set('hardware-disk-next', hardwareDiskNext(disk));
     const fitDays = disk ? Math.round(disk.spanDays) : 0;
     const fitWords = fitDays >= 1 ? `of the last ${fitDays === 1 ? 'day' : `${fitDays} days`}` : 'measured so far';
     hardwareDiskForecastText = disk && disk.daysUntilFull === null ? 'Used space on the project drive. It is not growing, so the dashed line stays level.' : `Used space on the project drive. The dashed line continues the growth ${fitWords}.`;

@@ -44,7 +44,7 @@ function disk({ points = readings(), totalGb = TOTAL } = {}) {
     f.card = (d) => plain(words.mtlPred(d, f.now));
     return f;
 }
-const windowFor = (d, now) => windows.recommend({ now, hours: 2, list: null, evidence: null, archiveRuns: [], disk: d });
+const windowFor = (d, now, evidence = null) => windows.recommend({ now, hours: 2, list: null, evidence, archiveRuns: [], disk: d });
 
 test('a disk forecast that could not be read again keeps its dates, and one day later it is one day shorter', async () => {
     const f = disk();
@@ -125,7 +125,7 @@ test('without new readings the dates never move; an old estimate says so and aft
 test('the limits: stale from 26 hours, no longer usable from 3 days, and no reading time is neither fresh nor usable', () => {
     const age = (ms) => { const a = forecast.ageOf({ measuredAt: new Date(LAST).toISOString() }, LAST + ms); return [a.stale, a.usable]; };
     assert.deepEqual([age(26 * HOUR - 1), age(26 * HOUR), age(3 * DAY - 1), age(3 * DAY)], [[false, true], [true, true], [true, true], [true, false]]);
-    assert.deepEqual(forecast.ageOf(null, LAST), { stale: true, usable: false, passed: false });
+    assert.deepEqual(forecast.ageOf(null, LAST), { stale: true, usable: false, due: false, passed: false });
     const full = { measuredAt: new Date(LAST).toISOString(), fullAt: new Date(LAST).toISOString() };
     assert.equal(forecast.ageOf(full, LAST + HOUR).passed, false, 'a disk that is full by fresh readings is full, not over');
     assert.equal(forecast.dateAfter(null, 3), null);
@@ -152,6 +152,25 @@ test('an old estimate whose date is over says that it is over, never that the di
     assert.deepEqual([d.days, d.daysLow, d.daysHigh, d.passed], [0, 0, 0, true]);
     assert.match(f.card(d), /^Disk: the estimated full date has passed Last estimate from Fri 25 Dec, newer readings could not be read\. It was estimated to be full around Thu 31 Dec \./);
     assert.ok(!/within a day/.test(f.card(d)));
+});
+
+test('an old estimate is over only when its whole range is over', async () => {
+    const day = (n) => new Date(LAST + n * DAY).toISOString();
+    const age = (disk, ms) => { const a = forecast.ageOf({ measuredAt: day(0), ...disk }, LAST + ms); return [a.due, a.passed]; };
+    const range = { fullAt: day(1), earliestAt: day(1), latestAt: day(2) };
+    assert.deepEqual([age(range, 26 * HOUR), age(range, 2 * DAY - 1), age(range, 2 * DAY)], [[true, false], [true, false], [true, true]]);
+    assert.deepEqual(age({ ...range, latestAt: null }, 30 * DAY), [true, false], 'the growth was too uneven for a last date');
+    // without a range the days are rounded to whole ones, so the date can be half a day early
+    assert.deepEqual([age({ fullAt: day(1) }, 36 * HOUR - 1), age({ fullAt: day(1) }, 36 * HOUR)], [[true, false], [true, true]]);
+    // 4.2 GB free at 3 GB a day: 1.4 days, so 26 hours later it is not known whether the disk is full
+    const f = disk({ totalGb: 123.5 + 4.2 });
+    const first = await f.at(0);
+    assert.deepEqual([first.days, first.daysHigh], [1, 2]);
+    f.down = true;
+    const card = f.card(await f.at(26 * HOUR));
+    assert.match(card, /^Disk: may be full by now Last estimate from Fri 25 Dec, newer readings could not be read\. It was estimated to be full around Sat 26 Dec , at the latest Sun 27 Dec\./);
+    assert.match(f.card(await f.at(2 * DAY)), /^Disk: the estimated full date has passed/);
+    assert.match(f.card({ ...(await f.at(26 * HOUR)), latestAt: null, daysHigh: null }), /around Sat 26 Dec \. Why/, 'no last date, so none is named');
 });
 
 test('a far date that comes near without new readings is no longer called far', async () => {
@@ -231,10 +250,37 @@ test('the archive room keeps its two full dates and drops them after 3 days', as
 
 test('the maintenance window row says from when an old forecast is, and that a too old one was not checked', async () => {
     const f = disk();
-    const row = async (ms) => { const d = await f.at(ms); words.mtlWin.data = windowFor(d, f.now); return plain(words.mtlWindow().more); };
+    const watched = Array.from({ length: 24 }, () => [1, 1, 1, 1, 1]); // five past days for every hour, so a time is recommended
+    const row = async (ms) => { const d = await f.at(ms); words.mtlWin.data = windowFor(d, f.now, watched); return plain(words.mtlWindow().more); };
     assert.match(await row(0), /it ends before the disk is forecast to fill \(Wed 30 Dec\)\./);
     assert.match(await row(2 * DAY), /forecast to fill \(Wed 30 Dec, from readings up to Fri 25 Dec\)\./);
     assert.match(await row(4 * DAY), /there is no recent disk forecast, so the disk was not checked\./);
+});
+
+test('when the disk may be full before any suitable time, the maintenance window says that and no other reason', async () => {
+    const f = disk({ totalGb: 123.5 + 4.2 });
+    const row = (more) => { words.mtlWin.data = more; return plain(words.mtlWindow().more); };
+    const evidence = Array.from({ length: 24 }, () => []), list = [];
+    await f.at(0);
+    f.down = true;
+    const w = windows.recommend({ now: LAST + 25 * HOUR, hours: 2, list, evidence, archiveRuns: [], disk: await f.at(25 * HOUR) });
+    assert.deepEqual([w.closed, w.quiet, w.notEnough.slots, w.blocked.disk > 100], [null, [], 0, true]);
+    const said = row(w);
+    assert.match(said, /No quiet time is ranked, because the disk may be full from Sat 26 Dec on, and no suitable open time is left before that\./);
+    assert.match(said, /at no time before the disk may be full\./);
+    assert.match(said, /no time after the disk is forecast to fill is recommended \(Sat 26 Dec\)/);
+    assert.ok(!/Each open hour needs|it ends before|in the next 7 days/.test(said), said);
+    // some hours before that date are left and only lack past days: that stays the reason
+    const some = windows.recommend({ now: LAST, hours: 2, list: null, evidence, archiveRuns: [], disk: await disk({ totalGb: 123.5 + 12 }).at(0) });
+    assert.ok(some.notEnough.slots > 0 && some.blocked.disk > 0);
+    assert.match(row(some), /No quiet time is ranked yet\. Each open hour needs 5 past days/);
+    // nothing about the disk when it rules out nothing
+    assert.match(row({ ...w, blocked: { archive: 0, disk: 0 }, fullAt: null }), /at no time in the next 7 days\. No quiet time is ranked yet\./);
+    // a disk that did not grow, from old readings
+    const steady = disk({ points: readings(LAST, -1) });
+    await steady.at(0);
+    steady.down = true;
+    assert.match(row(windowFor(await steady.at(2 * DAY), steady.now)), /the disk is not forecast to fill \(readings up to Fri 25 Dec\)/);
 });
 
 test('the hour turns while the database is down: the row names the hour of its number, and is tried again each minute', async () => {
@@ -314,15 +360,15 @@ function series(t, points) {
     let now = LAST;
     t.mock.timers.enable({ apis: ['Date'], now });
     const rows = (sql, p) => {
-        if (/AS used/.test(sql)) return points.filter((x) => x.t >= now - p[0] * 1000).filter((x) => x.t <= now || !/sampled_at <= UTC_TIMESTAMP/.test(sql)).map((x) => ({ t: x.t / 1000, used: x.v, total: TOTAL }));
+        if (/AS used/.test(sql)) return points.filter((x) => x.t >= now - p[0] * 1000).filter((x) => x.t <= now || !/sampled_at <= UTC_TIMESTAMP/.test(sql)).map((x) => ({ t: x.t / 1000, used: x.v, total: x.total || TOTAL }));
         if (/AS n,/.test(sql) && /hardware_samples/.test(sql)) {
             const sums = new Map();
             for (const x of points.filter((q) => q.t >= now - p[2] * 1000)) {
                 const key = Math.floor(x.t / 1000 / p[0]) * p[0], s = sums.get(key) || { t: key, n: 0, sum: 0, k: 0 };
-                s.n += x.n || 60; s.sum += x.v; s.k++;
+                s.n += x.n || 60; s.sum += x.v; s.k++; s.total = Math.max(s.total || 0, x.total || TOTAL);
                 sums.set(key, s);
             }
-            return [...sums.values()].map((s) => ({ t: s.t, n: s.n, disk: 50, diskUsedGb: s.sum / s.k, diskTotalGb: TOTAL }));
+            return [...sums.values()].map((s) => ({ t: s.t, n: s.n, disk: 50, diskUsedGb: s.sum / s.k, diskTotalGb: s.total }));
         }
         return [{ next: null, days: 0, oldest: null, newest: null }];
     };
@@ -365,7 +411,7 @@ test('the Hardware page: the first samples after a break count at once, and a re
 });
 
 test('the Hardware page and the dashboard card say from when an old estimate is, and never give 0 days for a date that is over', async () => {
-    const page = vm.runInNewContext(fs.readFileSync(root('frontend/admin/js/hardware.js'), 'utf8') + '\n;({ hardwareForecastInfo, hardwareForecastFacts });',
+    const page = vm.runInNewContext(fs.readFileSync(root('frontend/admin/js/hardware.js'), 'utf8') + '\n;({ hardwareForecastInfo, hardwareForecastFacts, hardwareDiskNext });',
         { document: { addEventListener: () => {}, getElementById: () => null }, window: { addEventListener: () => {} }, localStorage: { getItem: () => null }, console });
     const card = async (disk) => {
         const context = vm.createContext({
@@ -384,8 +430,18 @@ test('the Hardware page and the dashboard card say from when an old estimate is,
     const old = { ...base, daysUntilFull: 4, stale: true };
     assert.equal(fact(old), 'Disk full in | 4 days | Last estimate from Fri 25 Dec, newer readings are not available');
     assert.match(await card(old), /4 days until the disk is full, last estimate from 25 Dec 2026/);
+    assert.deepEqual([null, base, old, { ...old, daysUntilFull: null }].map(page.hardwareDiskNext), ['forecast not ready', 'full in 6 days', 'last estimate: full in 4 days', 'last estimate: not growing']);
     const over = { ...old, daysUntilFull: 0, passed: true };
+    assert.equal(page.hardwareDiskNext(over), 'last estimate: date has passed');
     assert.match(fact(over), /\| Date has passed \| Last estimate from/);
     assert.match(await card(over), /Date passed the estimated full date is over, last estimate from 25 Dec 2026/);
+});
+
+test('the Hardware page: with the first samples of a day on a larger disk, the size is the one of that disk', async (t) => {
+    const midnight = Date.parse('2026-12-26T00:00:00.000Z');
+    const ask = series(t, [...readings(midnight - HOUR), { t: midnight, v: 150, n: 5, total: 500 }]);
+    const disk = (await ask(midnight + 10 * 60000 - LAST, 720)).disk;
+    assert.equal(disk.totalGb, 500);
+    assert.ok(disk.daysUntilFull > 30, '350 GB are free: ' + JSON.stringify(disk));
 });
 // <Jun Kai end>

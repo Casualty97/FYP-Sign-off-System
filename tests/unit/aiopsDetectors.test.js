@@ -277,6 +277,16 @@ test('without a disk reading for 26 hours nothing is said about the disk, and an
     // the same for a disk that was filling up: four days without a reading are no "full in about 20 days"
     assert.equal(d.detectDisk({ points, totalGb: 200, percent: 80, sensitivity: 4, now: NOW + 96 * HOUR }).state, 'no-data');
     assert.equal(d.detectDisk({ points, totalGb: 200, percent: 80, sensitivity: 4, now: NOW }).fingerprint, 'disk:filling:-');
+    // a percent without points counts from its own time: 40 days ago says nothing about now
+    const alone = (hours) => run({ now: NOW, disk: { points: [], totalGb: 200, percent: 96, readAt: NOW - hours * HOUR } });
+    assert.deepEqual([alone(1).anomalies.length, alone(1).held], [1, []]);
+    assert.deepEqual([alone(40 * 24).anomalies, alone(40 * 24).held], [[], ['disk:']]);
+    // one reading from a time still to come (the clock was ahead once) does not make old readings new
+    const ahead = run({ now: NOW + 96 * HOUR, disk: { ...disk, points: [...points, { t: NOW + 120 * HOUR, v: 192 }] } });
+    assert.deepEqual([ahead.anomalies, ahead.held], [[], ['disk:']]);
+    // the newest sample has no value for the disk, the hours before it have: held as well
+    const gap = run({ now: NOW, disk: { points, totalGb: null, percent: null } });
+    assert.deepEqual([gap.anomalies, gap.held, gap.notes.disk], [[], ['disk:'], 'Disk: The newest disk sample has no value']);
     // a new PC without any reading has nothing to hold
     assert.deepEqual([run({ now: NOW, disk: { points: [] } }).held, run({ now: NOW, disk: { points: [] } }).states.disk], [[], 'no-data']);
 });

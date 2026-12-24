@@ -134,12 +134,16 @@ function daysUntil(date, measuredAt, now) {
     return Math.max(0, Math.round((msOf(date) - Math.max(now, msOf(measuredAt))) / 86400000));
 }
 
-// stale: the page says from when the estimate is; usable: it may still support a recommendation; passed: the full
-// date of an old estimate is over. No time of a reading means stale and not usable
+// The end of an estimate: the last date of its range. A range whose growth is too uneven for a last date has no end. An
+// estimate without a range ends half a day after its full date, because its days are rounded to whole ones
+const endOf = (disk) => (disk && disk.latestAt ? msOf(disk.latestAt) : disk && disk.earliestAt ? NaN : msOf(disk && disk.fullAt) + 12 * 3600000);
+
+// stale: the page says from when the estimate is; usable: it may still support a recommendation; due: the full date of an
+// old estimate is over; passed: its whole range is over. No time of a reading means stale and not usable
 function ageOf(disk, now) {
     const age = now - msOf(disk && disk.measuredAt);
     const stale = !(age < STALE_MS);
-    return { stale, usable: age < UNUSABLE_MS, passed: stale && msOf(disk && disk.fullAt) <= now };
+    return { stale, usable: age < UNUSABLE_MS, due: stale && msOf(disk && disk.fullAt) <= now, passed: stale && endOf(disk) <= now };
 }
 
 // Averages rows into fixed buckets: rows [{ t, ...numbers }] -> [{ t, n, ...averages }]

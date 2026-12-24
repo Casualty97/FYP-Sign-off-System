@@ -499,20 +499,20 @@ function detectDrift({ series, metric, now, sensitivity }) {
 
 // points: 30 days of hourly used GB; percent: disk_percent now. Straight-line forecast from forecast.diskForecast,
 // trusted once the points span forecast.DISK_READY_DAYS (6 days, the same wait as every page that shows a full date;
-// a day was enough before 16 Dec 2026); the percent rules need no history. now: when the newest point is too old for the
-// pages that show a full date (forecast.ageOf, 26 hours), nothing is known about the disk now, however full it was then. An
-// open incident is held, or it would be closed as if the disk had recovered.
-function detectDisk({ points, totalGb, percent, sensitivity, now }) {
-    const list = clean(points || []);
+// a day was enough before 16 Dec 2026); the percent rules need no history. readAt: when percent was read. When the newest
+// reading is too old for the pages that show a full date (forecast.ageOf, 26 hours), nothing is known about the disk now,
+// however full it was then. An open incident is held, or it would be closed as if the disk had recovered.
+function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
+    const nowMs = toMs(now);
+    const list = clean(points || []).filter((p) => !(p.t > nowMs)); // none from a time still to come (the clock was ahead)
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
     const last = list.length ? list[list.length - 1] : null;
-    const nowMs = toMs(now);
-    if (Number.isFinite(nowMs) && last && forecast.ageOf({ measuredAt: new Date(last.t).toISOString() }, nowMs).stale) {
-        return { ...noData('No disk sample for more than a day'), held: ['disk:'] };
-    }
+    const unknown = (note) => ({ ...noData(note), held: ['disk:'] });
+    const newest = last ? last.t : toMs(readAt);
+    if (Number.isFinite(nowMs) && Number.isFinite(newest) && forecast.ageOf({ measuredAt: new Date(newest).toISOString() }, nowMs).stale) return unknown('No disk sample for more than a day');
     const given = percent === null || percent === undefined || percent === '' ? NaN : Number(percent);
     const percentNow = Number.isFinite(given) ? given : last && total ? (last.v / total) * 100 : null;
-    if (percentNow === null) return noData('No disk samples yet');
+    if (percentNow === null) return last ? unknown('The newest disk sample has no value') : noData('No disk samples yet');
     const fit = list.length >= 2 && total ? forecast.diskForecast(list, total) : null;
     const ready = forecast.diskReady(fit);
     const usedGb = last ? last.v : total ? (percentNow / 100) * total : null;

@@ -465,6 +465,8 @@ function mtlPred(d) {
     const why = `<p class="mt-why">Why: it grew ${mtlGb(mtlNum(d.gbPerDay) || 0)} a day ${over}</p>`;
     const from = Date.parse(d.earliestAt), to = Date.parse(d.latestAt);
     if (old && d.passed) return card('Disk: the estimated full date has passed', `${said}<p class="mt-range">It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>.</p>${why}`);
+    // an old estimate whose date is over while its range is not: nobody knows yet, so no "within a day"
+    if (old && d.due) return card('Disk: may be full by now', `${said}<p class="mt-range">It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>${Number.isFinite(to) ? ', at the latest ' + mtlDay(to) : ''}.</p>${why}`);
     const between = (a, b) => (b > 3650 ? mtlDays(a) + ' and ' + mtlDays(b) : a + ' and ' + mtlDays(b));
     // the range is how far the daily averages spread around the straight line, not a probability, and it has not been
     // checked against later readings, so it is worded as a rough spread
@@ -649,13 +651,14 @@ function mtlWindow() {
     const at = (iso) => Date.parse(iso);
     const span = (s) => `${mtlDay(at(s.start))}, ${mtlClock(at(s.start))} to ${mtlClock(at(s.end))}`;
     const ck = w.checks || {};
+    const byDisk = !!(w.blocked && w.blocked.disk > 0 && w.fullAt); // the disk may be full before the 7 days are over
     const parts = [pick];
     const c = w.closed;
     if (c) {
         const by = c.closedBy ? `by the policy &quot;${miEsc(c.closedBy)}&quot;` : 'because no Active policy covers that time';
         parts.push(`<p class="mt-why"><b>Already closed: ${span(c)}.</b> The Operating Hours keep the kiosk closed to visitors then, ${by}, so no change is needed. The kiosk server and the admin page keep running.</p>`);
     } else {
-        parts.push(`<p class="mt-why">${ck.policies === 'in-force' ? 'The Operating Hours keep the kiosk closed for this long at no time in the next 7 days.' : 'The Operating Hours do not set opening hours now, so the kiosk is never closed by them.'}</p>`);
+        parts.push(`<p class="mt-why">${ck.policies === 'in-force' ? 'The Operating Hours keep the kiosk closed for this long at no time ' + (byDisk ? 'before the disk may be full.' : 'in the next 7 days.') : 'The Operating Hours do not set opening hours now, so the kiosk is never closed by them.'}</p>`);
     }
     const quiet = Array.isArray(w.quiet) ? w.quiet : [];
     const usual = (s) => Math.round(mtlNum(s.score) || 0);
@@ -674,6 +677,8 @@ function mtlWindow() {
         }
     } else if (ck.openState !== 'checked') {
         parts.push('<p class="mt-why">No quiet time is ranked, because the past opening hours could not be read. A closed hour is never taken as quiet: the kiosk server keeps running while the kiosk is closed, so nobody signs off then anyway.</p>');
+    } else if (byDisk && !(w.notEnough && w.notEnough.slots > 0)) {
+        parts.push(`<p class="mt-why">No quiet time is ranked, because the disk may be full from ${mtlDay(at(w.fullAt))} on, and no suitable open time is left before that.</p>`);
     } else {
         const ne = w.notEnough || {};
         const need = mtlNum(ne.needDays) || 5, have = mtlNum(ne.fewestDays);
@@ -682,7 +687,7 @@ function mtlWindow() {
     const upTo = w.diskFrom ? `readings up to ${mtlDay(at(w.diskFrom))}` : '';
     const said = [
         ck.archive === 'checked' ? 'it avoids the automatic archive runs' : ck.archive === 'off' ? 'automatic archive is off' : 'the automatic archive runs could not be read, so check Archive yourself',
-        ck.disk === 'checked' ? (w.fullAt ? `it ends before the disk is forecast to fill (${mtlDay(at(w.fullAt))}${upTo ? ', from ' + upTo : ''})` : `the disk is not forecast to fill${upTo ? ` (${upTo})` : ''}`) : ck.disk === 'learning' ? 'the disk forecast is still learning, so the disk was not checked' : 'there is no recent disk forecast, so the disk was not checked'
+        ck.disk === 'checked' ? (w.fullAt ? `${c || quiet.length ? 'it ends before the disk is forecast to fill' : 'no time after the disk is forecast to fill is recommended'} (${mtlDay(at(w.fullAt))}${upTo ? ', from ' + upTo : ''})` : `the disk is not forecast to fill${upTo ? ` (${upTo})` : ''}`) : ck.disk === 'learning' ? 'the disk forecast is still learning, so the disk was not checked' : 'there is no recent disk forecast, so the disk was not checked'
     ];
     parts.push(`<p class="mt-why">Also checked: ${said.join('; ')}. Sign offs are not a count of visitors. This only recommends: nothing is scheduled.</p>`);
     const value = c ? `closed ${mtlDay(at(c.start))}, ${mtlClock(at(c.start))}` : quiet.length ? `quiet ${mtlDay(at(quiet[0].start))}, ${mtlClock(at(quiet[0].start))}` : 'none ranked yet';
