@@ -132,6 +132,39 @@ test('the same fingerprint next tick merges, with a seen event every 10 minutes 
     assert.deepEqual(later, [at(10 * MINUTE), at(20 * MINUTE), at(30 * MINUTE), at(40 * MINUTE), at(50 * MINUTE), at(110 * MINUTE), at(170 * MINUTE)]);
 });
 
+test('an incident that stays open for years gets fewer seen events the older it is, also when the server restarts every day', async () => {
+    const HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+    let clock = START;
+    const store = incidents.memoryStore();
+    const server = () => incidents.createEngine({ store, detect: () => ({ anomalies: [anomaly()], detectors: {} }), now: () => new Date(clock), settings: () => ({ enabled: true, clearAfterMinutes: 10 }), load: () => ({}) });
+    let engine = server();
+    const counts = {};
+    for (const [until, step] of [[DAY, 10 * MINUTE], [1000 * DAY, HOUR]]) for (; clock - START < until; clock += step) {
+        if ((clock - START) % DAY === 0) { counts[(clock - START) / DAY] = (await store.events(1)).filter((e) => e.type === 'seen').length; engine = server(); }
+        await engine.tick();
+    }
+    const [row] = await store.list();
+    assert.deepEqual([row.status, row.last_seen_at], ['open', new Date(clock - HOUR).toISOString()], 'the page takes the last time and the count from the incident itself');
+    assert.equal(row.occurrences, 144 + 999 * 24);
+    assert.ok(counts[1] >= 26 && counts[1] <= 30, `day 1: ${counts[1]}`);
+    assert.ok(counts[30] - counts[1] <= 24 * Math.log(30) + 5, `day 30: ${counts[30]}`);
+    assert.ok(counts[365] <= 190 && counts[999] <= 215, `day 365: ${counts[365]}, day 999: ${counts[999]}`);
+    // and it is still written, so the timeline does not stop
+    assert.ok(counts[999] > counts[365] && counts[365] > counts[30], JSON.stringify([counts[30], counts[365], counts[999]]));
+});
+
+test('a restart of the server adds no seen event of its own', async () => {
+    const { store, plant } = setup();
+    let clock = START;
+    const tick = () => incidents.createEngine({ store, detect: () => ({ anomalies: [anomaly()], detectors: {} }), now: () => new Date(clock), settings: () => ({ enabled: true, clearAfterMinutes: 10 }), load: () => ({}) }).tick();
+    plant(anomaly());
+    for (let i = 0; i < 30; i++) { await tick(); clock += MINUTE; }
+    assert.deepEqual((await store.events(1)).map((e) => e.type), ['opened'], 'a restart before every check');
+    clock += 3 * 60 * MINUTE;
+    await tick();
+    assert.deepEqual((await store.events(1)).map((e) => e.type), ['opened', 'seen'], 'nothing was seen for hours, so this one is worth a line');
+});
+
 test('severity goes up with a severity event and never comes down', async () => {
     const { engine, store, plant, advance } = setup();
     plant(anomaly({ severity: 'warn' }));
@@ -702,6 +735,42 @@ test('a database outage is saved as one incident that is already over, with the 
     assert.doesNotMatch(asleep.explanation, /test row|Last error/, 'no path failures and no message, so no sentence for them');
     assert.equal(await s.engine.recordOutage({ since: START, until: START - MINUTE }), null, 'an end before the start is refused');
     assert.equal(await s.engine.recordOutage(null), null);
+});
+
+test('two times that are not on the same day in Singapore each get their date, and a long outage is told in hours', async () => {
+    const HOUR = 60 * MINUTE, s = setup();
+    const outage = async (since, until, more = {}) => s.store.get(await s.engine.recordOutage({ since, until, lastFailedAt: until - MINUTE, failures: 9, endKnown: true, ...more }));
+    // START is 10:00 am on 11 Nov 2026 in Singapore, 2:00 am in UTC
+    const long = await outage(START, START + 26 * HOUR);
+    assert.match(long.explanation, / from 10:00 on 11 Nov 2026 to 12:00 on 12 Nov 2026 Singapore time \(9 failed checks\)\./);
+    assert.equal(long.title, 'Database down for 26 hours');
+    assert.equal(long.evidence.minutes, 1560);
+    // over midnight in Singapore: short, but not on one day
+    const night = START + 13.9 * HOUR + 7 * 24 * HOUR;
+    const over = await outage(night, night + 12 * MINUTE);
+    assert.equal(over.title, 'Database down for 12 minutes');
+    assert.match(over.explanation, / from 23:54 on 18 Nov 2026 to 00:06 on 19 Nov 2026 Singapore time /);
+    // the same day in Singapore over midnight in UTC, and 24 hours apart to the minute
+    const morning = START + 21.5 * HOUR + 9 * 24 * HOUR;
+    assert.match((await outage(morning, morning + HOUR)).explanation, / from 07:30 to 08:30 Singapore time /);
+    const day = await outage(START + 20 * 24 * HOUR, START + 21 * 24 * HOUR);
+    assert.match(day.explanation, / from 10:00 on 1 Dec 2026 to 10:00 on 2 Dec 2026 Singapore time /);
+    // the end is not known: the last failed check is the second time
+    const lost = await outage(START + 30 * 24 * HOUR, START + 32 * 24 * HOUR, { endKnown: false });
+    assert.equal(lost.title, 'Database down (last failed check 09:59 on 13 Dec 2026)');
+    assert.match(lost.explanation, / from 10:00 on 11 Dec 2026 Singapore time\. The last failed check was at 09:59 on 13 Dec 2026, then /);
+    for (const [minutes, text] of [[120, '120 minutes'], [121, '2 hours 1 minute'], [185, '3 hours 5 minutes'], [180, '3 hours']]) {
+        const since = START + 40 * 24 * HOUR + minutes * 24 * HOUR;
+        assert.equal((await outage(since, since + minutes * MINUTE)).title, `Database down for ${text}`);
+    }
+    // the times are cut to the minute, so the length is the one between the two times that are shown
+    for (const [from, seconds, text, shown] of [[0, 3576, '59 minutes', '10:00 to 10:59'], [0, 7236, '120 minutes', '10:00 to 12:00'], [50, 7230, '2 hours 1 minute', '10:00 to 12:01'], [50, 70, '2 minutes', '10:00 to 10:02'], [10, 30, '1 minute', '10:00 to 10:00']]) {
+        const since = START + 300 * DAY + seconds * DAY + from * 1000, row = await outage(since, since + seconds * 1000);
+        assert.deepEqual([row.title, row.evidence.minutes === Math.max(1, Math.floor((from + seconds) / 60))], [`Database down for ${text}`, true]);
+        assert.ok(row.explanation.includes(` from ${shown} Singapore time `), row.explanation);
+    }
+    const back = await s.store.get(await s.engine.recordPutBack({ since: night, until: night + 12 * MINUTE, from: '7', to: '8', check: 'regression', summary: 'x', tried: true }));
+    assert.match(back.explanation, /started at 23:54 on 18 Nov 2026 Singapore time\. .* so the installer put build 7 back at 00:06 on 19 Nov 2026\./);
 });
 
 test('an outage soon after another reopens it, an open one is closed, and the same outage is never saved twice', async () => {

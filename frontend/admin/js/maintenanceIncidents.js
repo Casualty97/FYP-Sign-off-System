@@ -1280,14 +1280,45 @@ function miFileSteps(inc, data) {
     return out;
 }
 
+// what the list of changes never holds. Change this line when one of these gets its own audit row
+const MI_NOT_LISTED = 'This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
+
+// which log lines of those 30 minutes could not be read, '' when all of them were
+function miFileLogsNote(file) {
+    const logs = file.logs, missing = 'so its warnings and errors may be missing here.';
+    if (!logs) return 'It is not known which server log lines could be read, so warnings and errors may be missing here.';
+    return [
+        ...logs.unread.map((name) => 'The log file of the ' + name + ' server could not be read, ' + missing),
+        ...logs.missing.map((name) => 'The ' + name + ' server has no log file (it is made at its first warning), ' + missing),
+        ...(logs.from && !(file.notKept || {}).logs ? ['The server log lines that could be read start ' + miAt(logs.from) + ', so warnings and errors before that may be missing here.'] : []),
+        ...(logs.until ? ['The server log lines were last read ' + miAt(logs.until) + ', so warnings and errors after that may be missing here.'] : [])
+    ].join(' ');
+}
+
+// under the list of changes: how many rows are not shown, which records do not reach back to those 30 minutes, and what
+// the list never holds
+function miFileChangesNote(file) {
+    const cut = file.leftOut || {}, kept = file.notKept || {}, some = (n, one, more) => (n ? [n + ' ' + (n === 1 ? one : more)] : []);
+    const left = [...some(cut.actions, 'admin action', 'admin actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
+    return [
+        left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, admin actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
+        kept.actions ? 'The admin actions are kept for ' + kept.actions + ' days, so older ones may be missing here.' : '',
+        kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : '',
+        miFileLogsNote(file), MI_NOT_LISTED
+    ].filter(Boolean).join(' ');
+}
+
 function miFileChanges(extra, inc) {
     let body;
     if (extra.error) body = '<p class="mt-soft">What changed could not be read.</p>';
     else if (!extra.file) body = '<p class="mt-soft">Reading what changed.</p>';
     else if (!Array.isArray(extra.file.changes)) body = '<p class="mt-soft">What changed could not be read.</p>';
-    else if (!extra.file.changes.length) body = '<p class="mt-soft">Nothing changed: no admin action and no error in the server logs.</p>';
     else {
-        body = '<ul class="mt-log">' + extra.file.changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>';
+        const { changes, notKept = {} } = extra.file, note = miFileChangesNote(extra.file);
+        const none = notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
+            : 'No changed setting and no logged error was found in these 30 minutes.';
+        if (!changes.length) body = '<p class="mt-soft">' + miEsc(none + ' ' + note) + '</p>';
+        else body = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>' + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
     }
     const causes = miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
     const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
@@ -1299,7 +1330,7 @@ function miFileReads(extra, data) {
     let body, when = 'at that moment';
     if (extra.error) body = '<p class="mt-soft">The readings could not be read.</p>';
     else if (!extra.file) body = '<p class="mt-soft">Reading the server PC readings.</p>';
-    else if (!reading) body = '<p class="mt-soft">No reading of the server PC was kept for that moment.</p>';
+    else if (!reading) body = '<p class="mt-soft">' + (extra.file.readingFailed ? 'The reading of the server PC could not be read.' : 'No reading of the server PC was kept for that moment.') + '</p>';
     else {
         const vals = MI_READS.map(([k]) => (reading[k] === null || reading[k] === undefined || !Number.isFinite(Number(reading[k])) ? null : Math.round(Number(reading[k]))));
         const have = vals.filter((v) => v !== null);
@@ -1308,19 +1339,37 @@ function miFileReads(extra, data) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
+    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data, extra) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
 }
 
-// the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not now
-function miFileProgrammes(data) {
-    const events = data && Array.isArray(data.events) ? data.events.filter((ev) => ev && ev.type === 'programmes' && ev.detail) : [];
-    if (!events.length) return '';
-    const d = events[events.length - 1].detail;
+// the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not
+// now. An incident that opened more than once can have a list for each opening, so only the one of the opening this file is
+// about counts: the ids only go up, so it is the list written after that opening and before the next one. When that opening
+// is not in the history, the times decide
+function miFileProgrammes(data, extra) {
+    if (!data || !Array.isArray(data.events)) return '';
+    const to = extra && extra.file ? miMs(extra.file.to) : miMs(data.started);
+    const events = data.events.filter((ev) => ev && ev.detail).slice().sort((a, b) => a.id - b.id);
+    const isOpening = (ev) => ev.type === 'opened' || ev.type === 'reopened';
+    const opening = events.findLast((ev) => isOpening(ev) && miMs(ev.at) === to);
+    const after = events.filter((ev) => (opening ? ev.id > opening.id : miMs(ev.at) >= to));
+    const next = after.findIndex(isOpening);
+    const saved = (next < 0 ? after : after.slice(0, next)).findLast((ev) => ev.type === 'programmes');
+    const inc = data.incident || {};
+    if (!saved) {
+        // reading the list takes some seconds, and only these incidents keep one (keptFor in processes.js)
+        const kept = ['spike', 'timeOfDay', 'drift'].includes(inc.detector) && ['cpu', 'memory'].includes(inc.subject) && !inc.test;
+        if (!kept || to === null || Date.now() - to < 60000) return '';
+        const time = miAt(new Date(to).toISOString());
+        return '<p class="mt-soft mt-gap">' + miEsc(opening ? 'No list of the busiest programmes was saved when it opened ' + time + ', so which ones were busy then is not known.'
+            : 'The opening ' + time + ' is not in the history that this page has read, so the list of the busiest programmes of that moment could not be read yet.') + '</p>';
+    }
+    const d = saved.detail, when = ' This list was saved ' + miEsc(miAt(saved.at)) + '.';
     const list = Array.isArray(d.programmes) ? d.programmes : [];
     const by = d.by === 'memory' ? 'by memory' : 'by CPU';
-    if (!list.length) return '<p class="mt-soft mt-gap">No programme stood out ' + by + ' when it opened.</p>';
+    if (!list.length) return '<p class="mt-soft mt-gap">No programme stood out ' + by + ' when it opened.' + when + '</p>';
     const one = (p) => miEsc(p.name) + ' (' + (Number.isFinite(Number(p.cpu)) ? Math.round(Number(p.cpu)) + '% CPU, ' : '') + (Number.isFinite(Number(p.memoryMb)) ? Math.round(Number(p.memoryMb)) + ' MB' : 'memory not read') + ')';
-    return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.</p>';
+    return '<p class="mt-gap mt-inv-progs"><b>Busiest programmes ' + by + ' when it opened:</b> ' + list.map(one).join(', ') + '.' + when + '</p>';
 }
 
 // under the readings: what the readings from inside the admin and kiosk servers say (serverDiagnosis.js on the server)

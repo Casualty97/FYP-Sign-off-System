@@ -113,12 +113,13 @@ const maintenanceInvestigation = (() => {
         if (ctx.test) return null;
         if (!inv) return { state: 'unread', lead: 'The history could not be read, so this incident cannot be compared with earlier ones.' };
         const { clock, day } = ctx;
+        if (inv.state === 'too-old') return { state: 'too-old', lead: 'Not compared with earlier incidents. This part reads the last ' + inv.days + ' days, and this incident opened before them.' };
         // the server left the read out on purpose (investigation.js skipFor): nothing was compared, and it was not a failure
         if (inv.state === 'skipped') {
             const at = Date.parse(inv.at);
             const how = inv.reason === 'database-down' ? 'was not answering' : 'was slow' + (Number.isFinite(inv.ms) ? ' (' + inv.ms + ' ms)' : '');
             return { state: 'skipped', lead: 'Not compared with earlier incidents this time. At its last check' + (Number.isFinite(at) ? ' (' + clock(at) + ')' : '') + ' the database ' + how +
-                ', and reading the whole history would add to its load. Open this incident again once the database is quick.' };
+                ', and reading the history would add to its load. Open this incident again once the database is quick.' };
         }
         const out = { state: inv.state, lead: '', findings: [], preliminary: [], conflicting: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
         if (ctx.newestAt > ctx.openedAt) out.notes.push('Incidents are compared by their first opening, so this part is about ' + clock(ctx.openedAt) + '. Parts 1 and 2 are about the newest opening, at ' + clock(ctx.newestAt) + '.');
@@ -137,7 +138,7 @@ const maintenanceInvestigation = (() => {
             const few = inv.episodes < need.episodes;
             if (few) parts.push(inv.episodes + ' of the ' + need.episodes + ' episodes of this kind it needs');
             if (inv.normal < need.normal) parts.push(inv.normal + ' of the ' + need.normal + ' normal moments it needs');
-            out.lead = 'Not enough history yet to compare this incident with earlier ones: ' + (parts.join(' and ') || 'too few incidents of this kind') + (few ? ' (' + grouping(inv) + ')' : '') + '.';
+            out.lead = 'Not enough history yet' + (inv.days ? ' in the last ' + (inv.days === 1 ? 'day' : inv.days + ' days') : '') + ' to compare this incident with earlier ones: ' + (parts.join(' and ') || 'too few incidents of this kind') + (few ? ' (' + grouping(inv) + ')' : '') + '.';
             return out;
         }
         const factors = Array.isArray(inv.factors) ? inv.factors : [];
