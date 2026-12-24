@@ -50,7 +50,7 @@ const checked = (ms) => (ms === null
 //           used up one by one
 //   calls:  how often each was asked, and the checks each record read was for. order: the same as one list
 async function world({ one, events = [], given, ...more } = {}) {
-    const w = { k: kiosk(more), store: memoryStore(), ms: 1240, how: {}, calls: { get: 0, events: 0, save: 0, check: 0, records: [] }, order: [], mysql: { kind: 'unknown' }, learned: {} };
+    const w = { k: kiosk(more), store: memoryStore(), ms: 1240, how: {}, calls: { get: 0, events: 0, save: 0, check: 0, records: [] }, order: [], skew: 0, mysql: { kind: 'unknown' }, learned: {} };
     w.add = async (fields, extra = []) => {
         const id = await w.store.insert(incident({ evidence: EVIDENCE, ...fields }));
         for (const [type, time, detail = null] of [['opened', OPENED], ...extra]) await w.store.addEvent(id, type, detail, iso(time));
@@ -67,7 +67,7 @@ async function world({ one, events = [], given, ...more } = {}) {
         return typeof how === 'number' ? new Promise((resolve) => { setTimeout(resolve, how); }).then(answer) : Promise.resolve().then(answer);
     };
     w.make = (other) => createGuide({
-        now: () => w.k.now, steady: () => 1000 + w.k.now - at(0), pid: ADMIN, started: STARTED,
+        now: () => w.k.now, steady: () => 1000 + w.k.now - at(0) + w.skew, pid: ADMIN, started: STARTED,
         store: () => ({
             get: (id) => acted('get', () => w.store.get(id)), events: (id) => acted('events', () => w.store.events(id)),
             addEvent: (...step) => acted('save', () => w.store.addEvent(...step))
@@ -307,13 +307,16 @@ test('a save that fails still gives the results, says so, and leaves the lock fr
 
 test('a step may have 4,096 bytes, and a larger one is not handed to the store', async (t) => {
     const error = t.mock.method(console, 'error', () => {});
-    const padded = (pad) => world({ given: { records: async () => ({ refused: null, opening: OPENED, asked: null, checks: [{ key: 'pc', outcome: 'unknown', reason: 'unreadable', pad }], serverOnly: { runs: [], unread: false, lines: null } }) } });
+    const padded = (pad) => world({ given: { records: async () => ({ refused: null, opening: OPENED, asked: null, checks: [{ key: 'pc', outcome: 'unknown', reason: 'unreadable', pad, gone: undefined }], serverOnly: { runs: [], unread: false, lines: null } }) } });
     const sizeOf = async (w) => Buffer.byteLength(JSON.stringify((await w.steps())[0].detail));
     const small = await padded('');
     await small.press('checks');
     const room = MAX_BYTES - await sizeOf(small);
     const full = await padded('x'.repeat(room));
-    assert.deepEqual([said(await full.press('checks')), await sizeOf(full)], [[200, 'yes'], MAX_BYTES]);
+    const whole = await full.press('checks');
+    assert.deepEqual([said(whole), await sizeOf(full)], [[200, 'yes'], MAX_BYTES]);
+    // the answer holds the step as it is read back from the table
+    assert.deepEqual(whole.body.step.checks, (await full.steps())[0].detail.checks);
     const over = await padded('x'.repeat(room + 1));
     const { status, body } = await over.press('checks');
     assert.deepEqual([status, body.saved, body.step.checks[0].pad.length, body.guide.summary.used, over.calls.save, await over.steps()], [200, 'too-big', room + 1, false, 0, []]);
@@ -342,6 +345,11 @@ test('the fullest press that the records can make is saved whole', async (t) => 
     assert.deepEqual([said(recheck), outcomes(recheck.body.step.checks)], [[200, 'yes'], ['archive lead', 'exports lead', 'servers lead', 'pc lead']]);
     // requests waited for a connection before, and the readings since the step before count none
     assert.deepEqual([recheck.body.step.result.result, recheck.body.step.waits], ['same', { code: 'none-since', from: at(22, 10), to: at(24, 40) }]);
+    // the clock of the PC was changed between two readings: no times of day are put in order then
+    w.k.now += 30000;
+    w.skew = 60000;
+    const moved = await w.press('recheck');
+    assert.deepEqual([moved.body.step.result.clock, moved.body.step.waits], ['changed', { code: 'not-known', from: null, to: null }]);
     const bytes = (await w.steps()).map((e) => Buffer.byteLength(JSON.stringify(e.detail)));
     assert.ok(bytes[2] > 2000 && bytes[2] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
 });
@@ -366,6 +374,9 @@ test('no more than 40 steps for one opening and 200 for one incident, counting t
         }
         assert.deepEqual([(await w.steps()).length, w.calls.check, w.calls.records.length], [events.length + 1, did === 'start' ? 1 : 0, 1]);
     }
+    // more steps than the limit, as a late save can leave them, are full too
+    const over = await world({ events: steps(MAX_STEPS + 1) });
+    assert.deepEqual([(await over.load()).guide.stepsLeft, said(await over.press('checks'))], [0, [409, 'full']]);
 });
 
 test('a press from a page that shows an older opening is refused with the new state, and nothing is done', async () => {
@@ -504,6 +515,17 @@ test('what is said about an archive that ended uses the time asked of this press
     const torn = await world({ archives, events: [['guide', at(21, 50), saved({ did: 'start', asked })], ['guide', at(21, 55), saved({ v: 2 })]] });
     torn.ms = 12;
     assert.deepEqual((await torn.press('recheck')).body.step.archive, { code: 'not-known', at: null });
+    // and so may a health round that could not be read
+    const cut = await world({ archives, given: { records: async (row, events, keys) => { const got = await cut.k.ask(keys, row, events); return { ...got, serverOnly: { ...got.serverOnly, unread: true } }; } } });
+    cut.ms = 12;
+    assert.deepEqual((await cut.press('checks')).body.step.archive, { code: 'not-known', at: null });
+    // a second try has no reading of its own, and says it from the saved one
+    const again = await world({ archives, how: { audit_logs: ['fail'] } });
+    again.ms = 12;
+    assert.deepEqual((await again.press('checks')).body.step.archive, { code: 'fits', at: NOW });
+    again.k.now += 20000;
+    const retry = await again.press('checks');
+    assert.deepEqual([retry.body.step.did, retry.body.step.reading, retry.body.step.archive], ['retry', null, { code: 'fits', at: NOW }]);
 });
 
 test('the alarm line of a reading is the one of today, with the learned steps applied', async () => {
@@ -576,6 +598,7 @@ test('the page load gets the guide and the other events as they are, and null ev
     // events that could not be read are never an empty list: the page must not take them as "no steps"
     for (const unread of [null, undefined, 'none']) assert.deepEqual(w.guide.forIncident(row, unread), { guide: { v: 1, refused: 'error' }, events: unread });
     assert.equal(error.mock.callCount(), 3);
+    assert.deepEqual(w.guide.forIncident(row, [null, ...all]).events, [null, ...all.slice(0, 4)]);
 });
 
 test('no sentence of a refusal says what caused the slowdown or that it is over', () => {
@@ -622,6 +645,21 @@ test('the health check gives the status and the time that a reading is made of, 
     assert.deepEqual([silent.check, silent.reading.failed, silent.rest.detail.error], [{ status: 'down', latencyMs: null }, true, 'MySQL timed out after 5000 ms']);
     // the wait after a reading that failed is the follow up time of the health rounds, and the guide reads these of the recorder
     assert.deepEqual([healthRecorder.FOLLOW_UP_MS, typeof healthRecorder.runs, typeof healthRecorder.maxAgeMs('database')], [60000, 'function', 'number']);
+});
+
+test('the incident route sends the guide, and leaves the saved steps out of its events', async (t) => {
+    const w = await world({ events: [['acknowledged', at(16), { by: 'mei.tan' }]] });
+    await w.press('checks');
+    const engine = require('../../backend/features/aiops/engine');
+    const kept = { get: engine.store.get, events: engine.store.events };
+    Object.assign(engine.store, { get: w.store.get, events: w.store.events });
+    t.after(() => Object.assign(engine.store, kept));
+    const router = require('../../backend/features/aiops/routes');
+    const { route } = router.stack.find((layer) => layer.route && layer.route.path === '/incidents/:id' && layer.route.methods.get);
+    const res = { status(code) { this.code = code; return this; }, json(sent) { this.sent = JSON.parse(JSON.stringify(sent)); return this; } };
+    await route.stack.at(-1).handle({ params: { id: String(w.id) }, query: {}, session: { user: { username: 'mei.tan', role: 'admin' } } }, res);
+    assert.deepEqual([res.code, res.sent.success, res.sent.events.map((e) => e.type), res.sent.guide.opening, res.sent.guide.summary.steps.map((s) => s.did)], [undefined, true, ['opened', 'acknowledged'], OPENED, ['start']]);
+    assert.deepEqual(res.sent.guide.summary.steps[0].reading.ms, 1240);
 });
 
 // The guide as the admin server runs it: only the store and the database are stand ins here, and the clock is the real one

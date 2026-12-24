@@ -225,14 +225,14 @@ function createGuide(given) {
             // a regular round is no press of this process: compared, it would read as a restart of the admin server
             result = state.newest && reading && !closed ? compare(state.newest, reading, CLOCK_JUMP_MS) : null;
             // asked is the one of this press, never a saved one
-            archive = readings.length ? archiveThen({ asked, archive: merged.checks.archive, runs, unread: unread || state.unread > 0, readings, everySeconds, maxAgeMs, clockJumpMs: CLOCK_JUMP_MS }) : null;
+            archive = archiveThen({ asked, archive: merged.checks.archive, runs, unread: unread || state.unread > 0, readings, everySeconds, maxAgeMs, clockJumpMs: CLOCK_JUMP_MS });
             waits = result ? waitsSince({ servers: merged.checks.servers, lines, since: before.at, clock: result.clock, now }) : null;
         }
 
         // as it is read back from the table
         const detail = JSON.parse(JSON.stringify({ v: RULES_VERSION, opening, did, asked, checks, reading, result, archive, waits }));
         const { saved, eventId } = await save(id, detail, now, own);
-        const kept = saved === 'yes' ? [...events, { id: Number.isFinite(Number(eventId)) ? Number(eventId) : Infinity, type: 'guide', at: new Date(now).toISOString(), detail }] : events;
+        const kept = saved === 'yes' ? [...events, { id: eventId, type: 'guide', at: new Date(now).toISOString(), detail }] : events;
         const step = { at: now, did, checks: detail.checks, reading: detail.reading, result: detail.result, archive: detail.archive, waits: detail.waits };
         return { status: 200, body: { success: true, saved, step, guide: guideOf(incident, kept, saved === 'not-sure') } };
     }
