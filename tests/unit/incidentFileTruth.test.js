@@ -25,7 +25,7 @@ require.cache[file] = { id: file, filename: file, loaded: true, exports: { all(s
     const limit = sql.endsWith('LIMIT ?') ? params[params.length - 1] : Number(sql.split('LIMIT ')[1]);
     return done(null, tables[table].filter((row) => row[time] >= params[0] && row[time] <= params[1] && !(left && left.test(row.action))).sort((a, b) => b[time] - a[time]).slice(0, limit));
 } } };
-const { fileFor } = require('../../backend/features/maintenance/incidentFile');
+const { fileFor, changesOf, NOISE } = require('../../backend/features/maintenance/incidentFile');
 
 const audit = (action, before, who = 'staff1') => ({ action, admin_username: who, created_at: new Date(T - before * MIN) });
 const log = (message, before) => ({ at: iso(T - before * MIN), level: 'warn', message });
@@ -50,6 +50,19 @@ test('a change of a setting stays in part 1 whatever number of sign ins, forgott
     }
     tables.audit = tables.audit.slice(1);
     assert.equal(await part1(), NOTHING);
+});
+
+test('one list of prefixes decides what is left out, in the query and in the rows it gives', async () => {
+    assert.ok(NOISE.length >= 9 && NOISE.every((prefix) => /^[A-Z_]+$/.test(prefix)), String(NOISE));
+    for (const prefix of [...NOISE, 'ANYTHING_DENIED', 'ANYTHING_FAILED']) {
+        const flood = many(600, () => audit(`${prefix}${NOISE.includes(prefix) ? '_X' : ''}`, 5));
+        tables.audit = [audit('SAVE_THEME', 20), ...flood];
+        assert.equal(await part1(), '09:40 Save theme by staff1 Admin actions', prefix);
+        assert.deepEqual(changesOf(flood, [], T - 30 * MIN, T), [], prefix);
+    }
+    // a change is not left out because one of these words stands somewhere else in its name
+    tables.audit = [audit('RESET_LOGIN_PAGE', 3), audit('PASSWORD_RESET_DONE', 2), audit('FAILED_IMPORT_REMOVED', 1)];
+    assert.equal((await part1()).split('Admin actions').length - 1, 3);
 });
 
 test('a list that is cut keeps the admin actions and says how many older rows are not shown', async () => {

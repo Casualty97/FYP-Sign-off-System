@@ -17,8 +17,11 @@ const KEPT_DAYS = { logs: 7, actions: 365 };
 // a reading this long before the incident still counts as "at" it (the sampler takes one every few minutes)
 const READING_MS = 15 * 60 * 1000;
 // sign ins, views, downloads, refused tries and asking for a password code change nothing on the kiosk. Some need no
-// account, so the database leaves them out before it counts: a flood of them must not push a real change out of the list
-const NOISE = /^(LOGIN|LOGOUT|VIEW_|DOWNLOAD_|DATA_EXPORT_|PASSWORD_VERIFY|PASSWORD_RESET_(REQUESTED|LIMITED|CODE_WRONG))|_(DENIED|FAILED)$/;
+// account, so the database leaves them out before it counts: a flood of them must not push a real change out of the list.
+// NOISE: how the actions to leave out begin. Adding one here is enough, the query and listOf() both use this pattern
+const NOISE = ['LOGIN', 'LOGOUT', 'VIEW_', 'DOWNLOAD_', 'DATA_EXPORT_', 'PASSWORD_VERIFY', 'PASSWORD_RESET_REQUESTED', 'PASSWORD_RESET_LIMITED', 'PASSWORD_RESET_CODE_WRONG'];
+const NOISE_PATTERN = `^(${NOISE.join('|')})|_(DENIED|FAILED)$`;
+const isNoise = (action) => new RegExp(NOISE_PATTERN).test(action);
 
 // the admin actions of this page in plain words; any other action keeps its own name
 const PLAIN = {
@@ -59,7 +62,7 @@ function listOf(auditRows, logEvents, fromMs, toMs) {
     const rows = [];
     for (const row of auditRows || []) {
         const ms = new Date(row.created_at).getTime();
-        if (!inside(ms) || NOISE.test(String(row.action || ''))) continue;
+        if (!inside(ms) || isNoise(String(row.action || ''))) continue;
         // a fix the kiosk ran by itself, and the checks after a fix, have no admin behind them
         const by = /^AIOPS_INCIDENT_FIX_(AUTO|VERIFIED|NOT_VERIFIED)$/.test(String(row.action)) ? '' : ` by ${row.admin_username || 'an admin'}`;
         rows.push({ ms, text: words(row.action) + by, tag: 'Admin actions', times: 1 });
@@ -101,7 +104,7 @@ async function fileFor(openedAt, logEvents, now = Date.now()) {
     const fromMs = toMs - BEFORE_MS;
     const [audit, samples] = await Promise.all([
         all('SELECT action, admin_username, created_at FROM audit_logs WHERE created_at >= ? AND created_at <= ? AND action NOT REGEXP ? ORDER BY created_at DESC LIMIT ?',
-            [new Date(fromMs), new Date(toMs), NOISE.source, MAX_ACTIONS + 1]).catch(() => null),
+            [new Date(fromMs), new Date(toMs), NOISE_PATTERN, MAX_ACTIONS + 1]).catch(() => null),
         all('SELECT sampled_at, cpu_percent, memory_percent, gpu_percent, disk_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at DESC LIMIT 1', [new Date(toMs - READING_MS), new Date(toMs + 60 * 1000)]).catch(() => null)
     ]);
     return {
