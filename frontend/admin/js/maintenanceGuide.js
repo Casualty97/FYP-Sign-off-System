@@ -291,20 +291,24 @@ const maintenanceGuide = (() => {
         return (num(r.pid) ? 'The check at ' : 'The regular check at ') + clockOf(view)(r.at) + ': ' + got + '.';
     }
 
+    // the result of a reading held against the one before it, as [result, what it means]
+    function resultText(r, res, before) {
+        const [was, is] = [say('band', res.before), say('band', res.after)];
+        return [say('result', res.result) + ':', res.result === 'unknown' ? say('pair', res.reason, { regular: !num(r.pid) || Boolean(before && !num(before.pid)) })
+            : res.result === 'same' ? is + ' both times. ' + say('same', res.after) : is + ' at this check, ' + was + ' at the one before.'];
+    }
+    const usualText = (ms) => (num(ms) ? 'Usual answer: ' + msText(ms) + '.' : 'The usual answer time is not recorded.');
+
     // A reading with the one before it: the result when there is one, both figures, the alarm line and the usual answer.
-    // Without a result only the figures are shown, so the page never works out a result of its own.
+    // Without a result only the figures are shown, so the page never works out a result of its own. view.file: the
+    // incident file can be read long after the check, and the line was worked out with the setting of that day
     function readingHtml(r, res, before, more, view) {
         if (!r) return '';
         const soft = (text) => (text ? '<p class="mt-soft">' + miEsc(text) + '</p>' : '');
-        let head = '';
-        if (res) {
-            const [was, is] = [say('band', res.before), say('band', res.after)];
-            const told = res.result === 'unknown' ? say('pair', res.reason, { regular: !num(r.pid) || Boolean(before && !num(before.pid)) })
-                : res.result === 'same' ? is + ' both times. ' + say('same', res.after) : is + ' at this check, ' + was + ' at the one before.';
-            head = '<p><b>' + miEsc(say('result', res.result)) + ':</b> ' + miEsc(told) + '</p>';
-        }
-        const lines = (num(r.line) ? 'Alarm line: ' + msText(r.line) + " with today's setting." : 'The alarm line cannot be worked out for this incident.') +
-            (num(r.usual) ? ' Usual answer: ' + msText(r.usual) + '.' : ' The usual answer time is not recorded.');
+        const told = res ? resultText(r, res, before) : null;
+        const head = told ? '<p><b>' + miEsc(told[0]) + '</b> ' + miEsc(told[1]) + '</p>' : '';
+        const lines = (num(r.line) ? 'Alarm line: ' + msText(r.line) + (view.file ? ' with the setting of that time.' : " with today's setting.") : 'The alarm line cannot be worked out for this incident.') +
+            ' ' + usualText(r.usual);
         return '<div class="mt-walk-read">' + head + soft((res && before ? figure(before, view) + ' ' : '') + figure(r, view) + ' ' + lines) +
             (!res && own(WORDS.rounds, r.rounds) ? soft(WORDS.rounds[r.rounds]) : '') +
             // two checks that are not compared anyway get no second sentence about the clock
@@ -320,6 +324,42 @@ const maintenanceGuide = (() => {
     // what a step says about the archive and about waiting requests, under its reading
     const after = (step, view) => [step.archive ? say('archive', step.archive.code, step.archive, view) : '', step.waits ? say('waits', step.waits.code, step.waits, view) : ''];
     const lastRead = (steps) => arr(steps).filter((step) => step.reading).pop() || null;
+
+    // The sentences that the panel and the incident file both show. named: with the time the incident opened
+    const slowText = (guide, named, view) => {
+        const n = guide.summary.slowInRow;
+        return (num(n) && n > 0 ? 'Confirmed: at least ' + count(n, 'database check') + ' in a row ' + (n === 1 ? 'was' : 'were') + ' slow' : 'How many database checks in a row were slow is not recorded') +
+            (named ? ', and the incident opened at ' + clockOf(view)(guide.opening) : '') + '.';
+    };
+    // when the slow answers began, as the first press found it. Before that press there is nothing to say here
+    function beganText(a, view) {
+        const t = clockOf(view);
+        if (!a) return '';
+        if (!num(a.firstSlow)) return 'When the slow answers began is not known: ' + (a.reason === 'unreadable' ? 'the saved checks could not be read completely.' : 'the checks that are kept do not show it.');
+        if (num(a.lastNormal) && a.exact === true) return 'The slow answers began between ' + t(a.lastNormal) + ' and ' + t(a.firstSlow) + '.';
+        return 'The first slow check that is known was at ' + t(a.firstSlow) + '. ' + (num(a.lastNormal) ? 'The last check that was not slow was at ' + t(a.lastNormal) + ', and checks are missing in between'
+            : a.reason === 'unreadable' ? 'Older checks could not be read' : 'The checks that are kept do not show the last check before it that was not slow') + ', so the start is not known more exactly.';
+    }
+    // "The records do not explain it" only when each of the four record checks was made and found nothing
+    function sumText(s) {
+        const leads = arr(s.leads), clear = arr(s.clear), without = arr(s.notKnown).filter((c) => RECORDS.includes(c.key) && c.reason !== 'not-asked').length;
+        return [leads.length ? count(leads.length, 'lead') + ' so far. A lead is not proof.' : '',
+            without ? count(without, 'check of the records', 'checks of the records') + ' gave no result. This does not mean that nothing ran.' : '',
+            !leads.length && RECORDS.every((key) => clear.some((c) => c.key === key)) ? 'The records do not explain it.' : ''].filter(Boolean).join(' ');
+    }
+    // the newest reading with the one before it, and what the checks since then say. '' when no step has a reading
+    function newestHtml(guide, view) {
+        const s = guide.summary, steps = arr(s.steps), read = lastRead(steps), before = read && lastRead(steps.slice(0, steps.indexOf(read)));
+        if (!read) return '';
+        // "under the alarm line" is only said from a code of the rules
+        const under = Boolean(read.result && read.result.after === 'under') || arr(s.leftOut).some((step) => step.reason === 'under-line');
+        return readingHtml(read.reading, read.result, before && before.reading, [...after(s, view), num(s.alarmAfter) ? say('note', 'alarmAfter', { at: s.alarmAfter }, view) : '',
+            under && guide.closed !== true ? say('note', 'lasts', { clearAfter: guide.clearAfter }) : ''], view);
+    }
+    const blindText = (s) => 'The app keeps no record of these, so none of them is ruled out: ' + join(arr(s.blindSpots).map((code) => say('blindSpots', code))) + '.';
+    const leftOutText = (step) => say('check', step.key) + ': left out, because ' + say('leftOut', step.reason) + '.';
+    // a guide that draws no steps, in one line
+    const offText = (guide) => (guide.refused || guide.v === VERSION ? (own(WORDS.refused, guide.refused) ? WORDS.refused[guide.refused] : WORDS.refused.error) : WORDS.note.newer);
 
     // whether the guide draws its own steps. Only then does it stand in the place of the list "What to try"
     const isFull = (guide) => Boolean(guide) && typeof guide === 'object' && !guide.refused && guide.v === VERSION &&
@@ -343,7 +383,7 @@ const maintenanceGuide = (() => {
         const p = (text, cls) => '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + miEsc(text) + '</p>';
         const soft = (text) => (text ? p(text, 'mt-soft') : '');
         // a guide that draws no steps is one grey line under what the panel shows anyway
-        if (!isFull(guide)) return p(guide.refused || guide.v === VERSION ? (own(WORDS.refused, guide.refused) ? WORDS.refused[guide.refused] : WORDS.refused.error) : WORDS.note.newer, 'mt-soft mt-gap');
+        if (!isFull(guide)) return p(offText(guide), 'mt-soft mt-gap');
         const s = guide.summary, n = guide.next;
         const t = clockOf(view), used = s.used === true, closed = guide.closed === true, steps = arr(s.steps);
         const leads = arr(s.leads), clear = arr(s.clear), all = arr(s.notKnown);
@@ -372,33 +412,10 @@ const maintenanceGuide = (() => {
         }
 
         if (closed) html += p(say('closing', s.closing, { closedAt: s.closedAt, clearAfter: guide.clearAfter }, view));
-        const slow = num(s.slowInRow) && s.slowInRow > 0 ? 'Confirmed: at least ' + count(s.slowInRow, 'database check') + ' in a row ' + (s.slowInRow === 1 ? 'was' : 'were') + ' slow' : 'How many database checks in a row were slow is not recorded';
-        html += p(slow + (used ? '.' : ', and the incident opened at ' + t(guide.opening) + '. ' + WORDS.note.cause));
-        // when the slow answers began, as the first press found it. Before that press there is nothing to say here
-        const a = s.asked;
-        if (a && !num(a.firstSlow)) html += soft('When the slow answers began is not known: ' + (a.reason === 'unreadable' ? 'the saved checks could not be read completely.' : 'the checks that are kept do not show it.'));
-        else if (a && num(a.lastNormal) && a.exact === true) html += soft('The slow answers began between ' + t(a.lastNormal) + ' and ' + t(a.firstSlow) + '.');
-        else if (a) {
-            html += soft('The first slow check that is known was at ' + t(a.firstSlow) + '. ' + (num(a.lastNormal) ? 'The last check that was not slow was at ' + t(a.lastNormal) + ', and checks are missing in between'
-                : a.reason === 'unreadable' ? 'Older checks could not be read' : 'The checks that are kept do not show the last check before it that was not slow') + ', so the start is not known more exactly.');
-        }
-        // "The records do not explain it" only when each of the four record checks was made and found nothing
-        const without = all.filter((c) => RECORDS.includes(c.key) && c.reason !== 'not-asked').length;
-        const sum = [leads.length ? count(leads.length, 'lead') + ' so far. A lead is not proof.' : '',
-            without ? count(without, 'check of the records', 'checks of the records') + ' gave no result. This does not mean that nothing ran.' : '',
-            !leads.length && RECORDS.every((key) => clear.some((c) => c.key === key)) ? 'The records do not explain it.' : ''].filter(Boolean).join(' ');
+        html += p(slowText(guide, !used, view) + (used ? '' : ' ' + WORDS.note.cause)) + soft(beganText(s.asked, view));
+        const sum = sumText(s);
         if (sum) html += p(sum);
-        html += listHtml(leads, guide, view);
-
-        const read = lastRead(steps);
-        if (read) {
-            const before = lastRead(steps.slice(0, steps.indexOf(read)));
-            // "under the alarm line" is only said from a code of the rules
-            const under = Boolean(read.result && read.result.after === 'under') || arr(n.leftOut).some((step) => step.reason === 'under-line');
-            const more = [s.archive ? say('archive', s.archive.code, s.archive, view) : '', s.waits ? say('waits', s.waits.code, s.waits, view) : '',
-                num(s.alarmAfter) ? say('note', 'alarmAfter', { at: s.alarmAfter }, view) : '', under && !closed ? say('note', 'lasts', { clearAfter: guide.clearAfter }) : ''];
-            html += readingHtml(read.reading, read.result, before && before.reading, more, view);
-        }
+        html += listHtml(leads, guide, view) + newestHtml(guide, view);
 
         // The record checks that may be asked again stand above the next step. An archive that still runs is asked again
         // by "Check the database again", so it only stands here when that button is not offered, as for a closed incident
@@ -427,8 +444,8 @@ const maintenanceGuide = (() => {
         html += (told !== (hold || wait) ? note : '') + soft(hold || wait || (!view.sending ? '' : view.sending === 'other' ? WORDS.note.other : WORDS.note.sending));
 
         html += listHtml(restart ? [...clear, restart] : clear, guide, view);
-        if (used) html += soft('The app keeps no record of these, so none of them is ruled out: ' + join(arr(s.blindSpots).map((code) => say('blindSpots', code))) + '.');
-        html += arr(n.leftOut).map((step) => soft(say('check', step.key) + ': left out, because ' + say('leftOut', step.reason) + '.')).join('');
+        if (used) html += soft(blindText(s));
+        html += arr(n.leftOut).map((step) => soft(leftOutText(step))).join('');
         if (s.unread > 0) html += soft(say('note', 'unread', { n: s.unread }));
         return html + soft(WORDS.note.rules) + '</div>';
     }
