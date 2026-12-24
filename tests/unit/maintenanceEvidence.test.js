@@ -588,7 +588,13 @@ test('the investigation reads the last 90 days of the four tables, and an incide
         const from = / >= \?/.test(sql) ? params[0].getTime() : -Infinity;
         asked.push([/FROM (\w+)/.exec(sql)[1], edge - from]);
         const at = [now - old, edge - 80 * MIN, now - DAY].filter((t) => t >= from);
-        if (/FROM incidents/.test(sql)) return at.map((t) => ({ id: Math.round((now - t) / HOUR), detector: 'spike', kind: 'high', subject: 'cpu', evidence: null, opened: t, closed: t + MIN, verdict: null }));
+        if (/FROM incidents/.test(sql)) {
+            assert.match(sql, / WHERE opened_at >= \? OR resolved_at IS NULL OR resolved_at >= \?$/);
+            assert.deepEqual(params, [new Date(from), new Date(from)]);
+            const rows = [[now - old, now - old + MIN], [now - old + HOUR, null], [now - old + 2 * HOUR, from - 1], [now - old + 3 * HOUR, now - 2 * DAY], [edge - 80 * MIN, edge - 79 * MIN], [now - DAY, now - DAY + MIN]];
+            return rows.filter(([opened, closed]) => opened >= from || closed === null || closed >= from)
+                .map(([opened, closed]) => ({ id: Math.round((now - opened) / HOUR), detector: 'spike', kind: 'high', subject: 'cpu', evidence: null, opened, closed, verdict: null }));
+        }
         if (/health_check_results/.test(sql)) return at.flatMap((t) => [{ t, check_key: 'database', status: 'ok', latency_ms: 4 }, { t, check_key: 'kiosk', status: 'ok', latency_ms: 2 }]);
         if (/hardware_samples/.test(sql)) return at.map((t) => ({ m: Math.floor(t / MIN), cpu: 5, memory: 50 }));
         return at.map((t) => ({ t, action: 'AIOPS_SETTINGS_UPDATE' }));
@@ -597,6 +603,8 @@ test('the investigation reads the last 90 days of the four tables, and an incide
     // the start lies 2 hours before the 90 days, so the half hour before the oldest compared incident is in the read
     assert.deepEqual(asked.sort(), [['audit_logs', 2 * HOUR], ['hardware_samples', 2 * HOUR], ['health_check_results', 2 * HOUR], ['incidents', 2 * HOUR]]);
     assert.deepEqual([data.incidents.length, data.rounds.length, data.minutes.length, data.audits.length], [2, 2, 2, 2]);
+    // the two from before that were still open in those days are only there to say that something else was open
+    assert.deepEqual([data.incidents.map((i) => i.id), data.open.map((i) => i.id)], [[90 * 24 + 1, 24], [300 * 24 - 1, 300 * 24 - 3, 90 * 24 + 1, 24]]);
 
     investigation.forget();
     let reads = 0;
@@ -607,9 +615,26 @@ test('the investigation reads the last 90 days of the four tables, and an incide
     assert.equal((await investigation.forIncident(at(now - old), { now, reader, dbCheck: () => ({ status: 'warn', latencyMs: 1500, at: '' }) })).state, 'too-old');
     assert.equal(reads, 0, 'and it starts no read');
     const inside = await investigation.forIncident(at(edge), { now, reader, dbCheck: () => null });
-    assert.equal(inside.state, 'not-enough-history');
+    assert.deepEqual([inside.state, inside.days], ['not-enough-history', 90]);
     assert.equal(reads, 1);
     investigation.forget();
+});
+
+test('an incident from before the stored history that was still open counts as another open incident, and as nothing else', () => {
+    const at = (min) => T0 + min * MIN;
+    const rounds = Array.from({ length: 13 }, (_, i) => ({ at: at(-60 + i * 10), dbMs: 4 }));
+    const disk = (id, openedAt, closedAt, more = {}) => ({ id, detector: 'forecast', kind: 'full', subject: 'disk', title: `Disk ${id}`, evidence: null, openedAt, closedAt, ...more });
+    const look = (...incidents) => {
+        const data = ev.prepare({ incidents, rounds, minutes: [], audits: [] }), family = 'reading:cpu', limits = { cpu: 80, memory: 70, database: 20 };
+        assert.deepEqual([data.incidents, data.falseAlarms], [[], []]);
+        return [ev.conditionsAt(at(0), family, data, limits).other, ev.detailsAt(at(0), family, data, limits).other.map((i) => i.id)];
+    };
+    assert.deepEqual(look(disk(1, at(-9000), null)), [true, [1]]);
+    assert.deepEqual(look(disk(1, at(-9000), at(5)), disk(2, at(-8000), at(-1))), [true, [1]]);
+    assert.deepEqual(look(disk(1, at(-9000), at(-60))), [false, []]);
+    // a false alarm, a test and one of the same kind say nothing here
+    for (const more of [{ verdict: 'false-alarm' }, { detector: 'test' }, { detector: 'spike', kind: 'high', subject: 'cpu' }]) assert.deepEqual(look(disk(1, at(-9000), null, more)), [false, []], JSON.stringify(more));
+    assert.deepEqual(ev.prepare({ incidents: [disk(1, at(-9000), at(-60)), disk(2, at(-9000), at(-59))], rounds, minutes: [], audits: [] }).open.map((i) => i.id), [2]);
 });
 
 test('the reader of the real tables is asked for the time of the incident file, not for another moment', async () => {

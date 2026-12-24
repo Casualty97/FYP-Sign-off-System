@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Reads what the investigation in an incident file counts (evidence.js): the incidents, the stored health rounds
 // (health_check_results), the server PC readings as one average a minute (hardware_samples) and the admin actions
-// (audit_logs), each from the last 90 days. The result is kept for 10 minutes and shared by every incident file opened
+// (audit_logs), each from the last 90 days, and the older incidents that were still open in them. The result is kept for 10 minutes and shared by every incident file opened
 // in that time. A table that cannot be read gives no investigation; the incident file still opens.
 // <Jun Kai start>
 const db = () => require('../../core/db');
@@ -43,7 +43,7 @@ function roundsOf(rows) {
 async function read(query = all, now = Date.now()) {
     const from = [new Date(now - READ_MS - LEAD_MS)];
     const [incidents, health, minutes, audits] = await Promise.all([
-        query('SELECT id, fingerprint, detector, kind, subject, title, evidence, verdict, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed FROM incidents WHERE opened_at >= ?', from),
+        query('SELECT id, fingerprint, detector, kind, subject, title, evidence, verdict, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed FROM incidents WHERE opened_at >= ? OR resolved_at IS NULL OR resolved_at >= ?', [from[0], from[0]]),
         query('SELECT FLOOR(UNIX_TIMESTAMP(checked_at)) * 1000 AS t, check_key, status, latency_ms FROM health_check_results WHERE checked_at >= ?', from),
         query('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS memory FROM hardware_samples WHERE sampled_at >= ? GROUP BY m', from),
         query('SELECT action, UNIX_TIMESTAMP(created_at) * 1000 AS t FROM audit_logs WHERE created_at >= ?', from)
@@ -121,7 +121,7 @@ async function forIncident(incident, { now = Date.now(), dbCheck = databaseNow, 
         const history = await data(now, incident.id, reader);
         // the control runs in steps first, so the server keeps answering while it counts; reportFor then reuses it
         await evidence.controlReady(evidence.familyOf(row), history);
-        return evidence.reportFor(row, history);
+        return { ...evidence.reportFor(row, history), days: READ_DAYS };
     } catch (error) {
         console.error('[maintenance] investigation failed:', error.message);
         return null;
