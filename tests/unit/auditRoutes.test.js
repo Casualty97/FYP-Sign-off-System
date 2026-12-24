@@ -195,6 +195,7 @@ test('every action has a sentence on the Audit Logs page and a kind for the Main
     const actions = [...Object.values(OWN).map((row) => (Array.isArray(row[1]) ? row[1] : row)), ...Object.values(ACTIONS).map((entry) => entry.actions)].flat();
     assert.ok(actions.length > 100, `${actions.length} actions`);
     assert.deepEqual(actions.filter((action) => !SENTENCES[action]), [], 'write what it means in AUDIT_SENTENCES of frontend/admin/js/audit.js');
+    assert.deepEqual(['VIEW_LAYOUT_DASHBOARD', 'VIEW_LAYOUT_HEALTH', 'SERVER_MODE_UPDATED', 'RESTART_SERVERS'].map(auditKind), ['other', 'other', 'setting', 'other']);
     assert.deepEqual(actions.filter((action) => auditKind(action) === 'unknown'), [], 'put it on a list in backend/features/maintenance/evidence.js');
 });
 // <Jun Kai end>

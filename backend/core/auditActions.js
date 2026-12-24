@@ -70,8 +70,9 @@ const ACTIONS = {
     'POST /api/admin/server/mode': row('SERVER_MODE_UPDATED', ({ answer }) => [`server_mode:${answer.mode}`]),
     'PUT /api/admin/hardware/settings': row('HARDWARE_SETTINGS_UPDATE', () => ['hardware']),
 
-    'PUT /api/admin/dashboard/layout': row('DASHBOARD_LAYOUT_UPDATE', () => ['dashboard']),
-    'PUT /api/admin/health/layout': row('HEALTH_LAYOUT_UPDATE', () => ['health']),
+    // VIEW_: only how one admin sees a page, so an incident file leaves it out of "What changed", as it does with every view
+    'PUT /api/admin/dashboard/layout': row('VIEW_LAYOUT_DASHBOARD', () => ['dashboard']),
+    'PUT /api/admin/health/layout': row('VIEW_LAYOUT_HEALTH', () => ['health']),
     'PUT /api/admin/health/tablets/:deviceId/name': row('RENAME_TABLET', ({ answer }) => [`tablet:${answer.deviceId}`]),
     'DELETE /api/admin/health/tablets/:deviceId': row('DELETE_TABLET', ({ params }) => [`tablet:${params.deviceId}`]),
 

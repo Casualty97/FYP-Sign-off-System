@@ -177,8 +177,8 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('POST /api/admin/server/restart', {}, 'RESTART_SERVERS server');
     t.mock.method(require('../../backend/features/hardware/sampler'), 'applySettings', () => {});
     await leaves('PUT /api/admin/hardware/settings', {}, 'HARDWARE_SETTINGS_UPDATE hardware');
-    await leaves('PUT /api/admin/dashboard/layout', { layout: [] }, 'DASHBOARD_LAYOUT_UPDATE dashboard');
-    await leaves('PUT /api/admin/health/layout', { hidden: [] }, 'HEALTH_LAYOUT_UPDATE health');
+    await leaves('PUT /api/admin/dashboard/layout', { layout: [] }, 'VIEW_LAYOUT_DASHBOARD dashboard');
+    await leaves('PUT /api/admin/health/layout', { hidden: [] }, 'VIEW_LAYOUT_HEALTH health');
     await leaves(`PUT /api/admin/health/tablets/${TABLET}/name`, { name: 'Door' }, `RENAME_TABLET tablet:${TABLET}`);
     await leaves(`DELETE /api/admin/health/tablets/${TABLET}`, {}, `DELETE_TABLET tablet:${TABLET}`);
     await leaves('PUT /api/admin/assets/settings', { threshold: -70, timeoutSeconds: 30 }, 'ASSET_SETTINGS_UPDATE asset_settings');
@@ -201,12 +201,19 @@ test('while the database is down nothing is claimed that needs it, and what is k
         'DELETE /api/admin/feedback/7', 'POST /api/admin/saved-themes/deactivate-all', 'PUT /api/admin/saved-themes/3/activate', 'DELETE /api/admin/saved-themes/3', 'DELETE /api/admin/vips/Mei'];
     const calls = [...NEED.map((route) => [route, {}]), ['POST /api/admin/users', USER], ['PUT /api/admin/users/5', { username: 'another', full_name: 'A', role: 'IT_staff' }], ['POST /api/admin/overlays', overlay()],
         ['POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/questions/8', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/countdown-management', { countdown_seconds: 5 }],
-        ['PUT /api/pledgeboard/admin/pledges/7/status', { status: 'approved' }], ['POST /api/admin/saved-themes', { name: 'Ours', themeData: {} }], ['POST /api/admin/vips', { name: 'Mei' }]];
+        ['PUT /api/pledgeboard/admin/pledges/7/status', { status: 'approved' }], ['POST /api/admin/saved-themes', { theme_name: 'Ours', theme_data: { a: 1 } }], ['POST /api/admin/vips', { name: 'Mei' }]];
+    calls.push(['PATCH /api/admin/lost-found-reports/3/status', { status: 'resolved' }], ['POST /api/admin/lost-found-reports/3/contact', { password: 'x' }], ['POST /api/admin/lost-found-reports/export.csv', { password: 'x' }], ['POST /api/admin/decrypt-email', { feedbackId: 7, password: 'x' }], ['POST /api/admin/verify-password', { password: 'x' }],
+        ['POST /api/admin/download-excel', { password: 'x' }]);
     for (const [route, body] of calls) {
         const { status, text } = await send(route, body);
-        assert.ok(status >= 400, `${route}: ${status} ${text}`);
+        // it came as far as the database: a few routes call that a wrong password, a missing row or a bad request
+        assert.ok(status >= 500 || (status === 401 && body.password) || /ECONNREFUSED|Feedback not found/.test(text), `${route}: ${status} ${text}`);
         assert.deepEqual(rows(), [], route);
     }
+    // these two write that the try failed, which is true
+    await send('POST /api/admin/archive/delete-selected', { feedbackIds: [7], password: 'x' });
+    await send('POST /api/admin/archive/delete-by-date', { beforeDate: '2026-02-01', password: 'x' });
+    assert.deepEqual(rows(), ['DELETE_ARCHIVE_FAILED archived_feedback by staff', 'DELETE_ARCHIVE_BY_DATE_FAILED archived_feedback by staff']);
     for (const [route, body] of [['POST /api/admin/server/mode', { mode: 'auto' }], ['PUT /api/pledgeboard/admin/topics', { topics: [{ value: 'water', label: 'Water' }] }]]) assert.equal((await send(route, body)).status, 200);
     assert.deepEqual(rows(), ['SERVER_MODE_UPDATED server_mode:auto by staff', 'PLEDGE_TOPICS_UPDATED pledge_topics 1 by staff']);
 });
@@ -288,24 +295,24 @@ test('a row of the route itself counts, before the answer, after it, and with an
     odd = (req, res) => { logAudit('LAYOUT_OF_ITS_OWN', 'staff', null, null, req); res.json({ success: true }); };
     await send(route, { n: 1 });
     assert.deepEqual(rows(), ['LAYOUT_OF_ITS_OWN by staff']);
-    odd = (req, res) => { res.json({ success: true }); setTimeout(() => logAudit('DASHBOARD_LAYOUT_UPDATE', 'staff', 'late', null, req), 20); };
+    odd = (req, res) => { res.json({ success: true }); setTimeout(() => logAudit('VIEW_LAYOUT_DASHBOARD', 'staff', 'late', null, req), 20); };
     await send(route, { n: 2 });
     await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.deepEqual(rows(), ['DASHBOARD_LAYOUT_UPDATE dashboard by staff'], 'the row that came later says the same');
+    assert.deepEqual(rows(), ['VIEW_LAYOUT_DASHBOARD dashboard by staff'], 'the row that came later says the same');
 });
 
 test('the row is on the disk before the answer leaves, also when the client went away before it', async () => {
     let before = null;
     odd = (req, res) => { const { end } = res; res.end = function (...args) { before = rows(); return end.apply(this, args); }; res.json({ success: true, message: 'Soon' }); };
     await send('PUT /api/admin/health/layout', { n: 1 });
-    assert.deepEqual(before, ['HEALTH_LAYOUT_UPDATE health by staff'], 'a server that stops after its answer has the row');
+    assert.deepEqual(before, ['VIEW_LAYOUT_HEALTH health by staff'], 'a server that stops after its answer has the row');
     let gone;
     const answered = new Promise((resolve) => { odd = (req, res) => { gone.destroy(); res.once('close', () => { res.json({ success: true }); resolve(); }); }; });
     gone = http.request(`${base}/api/admin/health/layout`, { method: 'PUT', headers: { 'x-admin': 'staff' } });
     gone.on('error', () => {});
     gone.end();
     await answered;
-    assert.deepEqual(rows(), ['HEALTH_LAYOUT_UPDATE health by staff'], 'the action was done, whoever still listens');
+    assert.deepEqual(rows(), ['VIEW_LAYOUT_HEALTH health by staff'], 'the action was done, whoever still listens');
 });
 
 test('no row holds a password, an address, a name of a visitor or more than its columns take', async () => {
@@ -371,7 +378,7 @@ test('a full or broken folder never holds up the action: its row goes straight t
     try {
         pendingAudit.start({ ...START, waiting: 1 });
         for (const n of [1, 2]) assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n })).status, 200);
-        assert.deepEqual([rows().length, sent], [1, ['HEALTH_LAYOUT_UPDATE']]);
+        assert.deepEqual([rows().length, sent], [1, ['VIEW_LAYOUT_HEALTH']]);
         pendingAudit.start({ ...START, waiting: 0 });
         const { run: works } = require('../../backend/core/db');
         require('../../backend/core/db').run = () => { throw new Error('the pool is closed'); };
@@ -382,7 +389,7 @@ test('a full or broken folder never holds up the action: its row goes straight t
         const at = performance.now();
         assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n: 6 })).status, 200);
         assert.ok(performance.now() - at < 1500, 'nobody waits for it');
-        assert.deepEqual(rows(), ['HEALTH_LAYOUT_UPDATE health by staff']);
+        assert.deepEqual(rows(), ['VIEW_LAYOUT_HEALTH health by staff']);
         fs.rmSync(FOLDER, { recursive: true, force: true });
         fs.writeFileSync(FOLDER, 'a file where the folder should be');
         assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n: 3 })).status, 200);
