@@ -32,7 +32,6 @@ const MIN_BASELINE_DAYS = 3;
 const WEEKDAY_SPAN_DAYS = 13.5;
 const MIN_DRIFT_POINTS = 12;
 const STEP_GAPS = 3; // averages next to each other that still count as one sudden rise: about half an hour for memory
-const RISE_SHAPES = ['step', 'gap', 'climb', 'level'];
 const SIGMA_FLOOR = 1;
 const LATENCY_FLOOR_MS = 500;
 const MIN_LATENCY_HISTORY = 6;
@@ -305,17 +304,18 @@ function riseOf(points, start) {
     for (let i = end - 1; i >= 0; i--) low[i] = Math.min(low[i], low[i + 1]);
     const rise = low[end] - low[0];
     // no rise is left when the level fell back from its top by more than half of it
-    if (!(rise > 0) || Math.max(...points.slice(before).map((p) => p.v)) - seg[end].v > rise / 2) return { shape: 'level' };
+    if (Math.max(...points.slice(before).map((p) => p.v)) - seg[end].v > rise / 2) return { shape: 'level' };
     const usualGap = median(points.slice(1).map((p, i) => p.t - points[i].t));
     const missing = (i, j) => seg.slice(i + 1, j + 1).some((p, k) => p.t - seg[i + k].t > 2 * usualGap);
     let most = 0;
     for (let i = 0; i < end; i++) most = Math.max(most, low[Math.min(end, i + STEP_GAPS)] - low[i]);
     if (most > rise / 2) {
-        // the shortest stretch that holds nearly all of it, the newest one when there are two
+        // the shortest stretch that holds nearly all of it
         for (let gaps = 1; gaps <= STEP_GAPS; gaps++) {
-            for (let i = end - gaps; i >= 0; i--) {
-                if (low[i + gaps] - low[i] >= 0.9 * most) return { shape: missing(i, i + gaps) ? 'gap' : 'step', from: seg[i], to: seg[i + gaps] };
-            }
+            let i = 0;
+            for (let j = 1; j + gaps <= end; j++) if (low[j + gaps] - low[j] > low[i + gaps] - low[i]) i = j;
+            const part = low[i + gaps] - low[i];
+            if (part >= 0.9 * most) return { shape: missing(i, i + gaps) ? 'gap' : 'step', from: seg[i], to: seg[i + gaps], whole: part >= 0.85 * rise };
         }
     }
     const over = seg[low.findIndex((v) => v >= low[end] - 0.1 * rise)];
@@ -352,9 +352,9 @@ function riseText(metric, rise, { points, start, now, usual }) {
         };
     }
     const sudden = rise.shape === 'step';
-    const rest = newest.v - rise.to.v > 0.15 * (newest.v - rise.from.v); // it also rose at other times
-    const suddenTitle = rest ? `${name} went up suddenly from about ${show(rise.from.v)} to ${show(rise.to.v)}, now ${last}` : `${name} at ${last} after a sudden rise from about ${show(rise.from.v)}`;
-    const suddenText = rest ? 'The rise between those two averages was sudden. The rest of the rise came at other times.' : 'This is a sudden rise, not a steady one.';
+    const wentOn = newest.v - rise.to.v > 0.15 * (newest.v - rise.from.v);
+    const suddenTitle = wentOn ? `${name} went up suddenly from about ${show(rise.from.v)} to ${show(rise.to.v)}, now ${last}` : `${name} at ${last} after a sudden rise from about ${show(rise.from.v)}`;
+    const suddenText = rise.whole && !wentOn ? 'This is a sudden rise, not a steady one.' : 'The rise between those two averages was sudden. The level also went up at other times.';
     return {
         title: sudden ? suddenTitle : `${name} at ${last}, up from about ${show(rise.from.v)} before a gap in the readings`,
         text: `${name} went up from about ${show(rise.from.v)} (average from ${at(rise.from)}) to about ${show(rise.to.v)} (average from ${at(rise.to)}), Singapore time. The newest average is ${last}. ` +
@@ -363,13 +363,12 @@ function riseText(metric, rise, { points, start, now, usual }) {
     };
 }
 
-// The shape saved on a drift incident, for its help (advisor.js, playbooks.js): null when it is not a rise, or when it
-// was saved before the shape was kept, and then nothing may be said about how it rose
+// The shape saved on a drift incident, for its help (advisor.js, playbooks.js): null when it was saved before the shape
+// was kept, and then nothing may be said about how it rose
 function shapeOf(incident) {
     let evidence = incident && incident.evidence;
     if (typeof evidence === 'string') { try { evidence = JSON.parse(evidence); } catch { evidence = null; } }
-    const shape = evidence && typeof evidence === 'object' ? evidence.shape : null;
-    return incident && incident.detector === 'drift' && RISE_SHAPES.includes(shape) ? shape : null;
+    return (evidence && evidence.shape) || null;
 }
 
 // series: evenly spaced means (memory: 10-minute means over 24 h; disk: hourly % over 7 days). CUSUM against the

@@ -79,7 +79,7 @@ test('no answer of the rules or the local AI brings "Nothing to do yet" back to 
 });
 
 test('the visitor path help never restarts, archives or promises a fix, and a step it does not know still gets help', () => {
-    const cases = { ...PATH_CASES, 'a step without rules': { detector: 'path', kind: 'fault', subject: 'something-new', evidence: { state: 'down' } }, 'no evidence': { detector: 'path', kind: 'fault', subject: 'save', evidence: null } };
+    const cases = { ...PATH_CASES, 'a step without rules': { detector: 'path', kind: 'fault', subject: 'something-new', evidence: { state: 'down' } }, 'a step named like a part of every object': { detector: 'path', kind: 'fault', subject: 'constructor', evidence: { state: 'warn' } }, 'no evidence': { detector: 'path', kind: 'fault', subject: 'save', evidence: null } };
     for (const [name, incident] of Object.entries(cases)) {
         const all = `${texts(playbooks.helpFor(incident, null))}\n${adviceText(advisor.ruleAdvice(incident))}`;
         assert.doesNotMatch(all, /Restart application|Archive now|undefined|null|%/, name);
@@ -123,6 +123,7 @@ test('"Nothing to do yet" only shows for a PC that is busier than usual, a rise 
         for (const answer of ANSWERS) {
             const help = playbooks.helpFor(incident, answer);
             assert.doesNotMatch(texts(help), /Nothing to do yet/, `${incident.detector}/${incident.kind}/${incident.subject} (${incident.severity}), ${answer && answer.action}`);
+            if (incident.detector !== 'nobody-wrote-rules-for-this') assert.notEqual(help.action, 'none', `${incident.detector}/${incident.kind}/${incident.subject} keeps its real steps`);
         }
         assert.doesNotMatch(adviceText(advisor.ruleAdvice(incident)), /needs no action/, `${incident.detector}/${incident.kind}`);
     }
@@ -204,6 +205,15 @@ test('a climb keeps its words, and its advice takes the time from the incident',
     // one jump in it, but most of the rise came bit by bit
     const mixed = memory([...flat(72, 50), ...ramp(30, 50, 62), 72, ...ramp(41, 72, 86)]);
     assert.equal(mixed.found.evidence.shape, 'climb');
+    // a peak that fell back is no part of the climb that came after it
+    const peak = memory([...flat(72, 50), 88, 88, 88, ...ramp(69, 50, 86)]);
+    assert.equal(peak.found.evidence.shape, 'climb');
+    assert.equal(peak.found.evidence.missing, undefined);
+    assert.doesNotMatch(peak.found.explanation, /no readings/);
+    // the PC slept for two hours in the middle of a long climb: said, but the climb itself was measured
+    const slept = drift('memory', series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE).map((p, i) => (i < 100 ? { ...p, t: p.t - 2 * HOUR } : p)));
+    assert.equal(slept.found.evidence.shape, 'climb');
+    assert.match(slept.found.explanation, /No sudden rise makes up most of it\. There are no readings for part of that time\.$/);
     // about an hour is not "hours"
     const short = memory([...flat(137, 50), 56, 62, 68, 74, 80, 86, 92]);
     assert.equal(short.found.evidence.shape, 'climb');
@@ -219,8 +229,15 @@ test('most of the rise in one jump is a sudden rise, also when the level climbs 
     const one = memory([...flat(72, 50), ...ramp(30, 50, 55), 80, ...ramp(41, 80, 88)]);
     assert.equal(one.found.evidence.shape, 'step');
     assert.match(one.found.explanation, /from about 55 % \(average from 05:00\) to about 80 % \(average from 05:10\)/);
-    assert.match(one.found.explanation, /The newest average is 88 %\. The rise between those two averages was sudden\. The rest of the rise came at other times\.$/);
+    assert.match(one.found.explanation, /The newest average is 88 %\. The rise between those two averages was sudden\. The level also went up at other times\.$/);
     assert.equal(one.found.title, 'Memory went up suddenly from about 55 % to 80 %, now 88 %', 'the title does not call all of it sudden');
+    // two jumps: the bigger one is named, and the text says that there was more
+    const two = memory([...flat(72, 50), ...Array(40).fill(71), ...Array(32).fill(90)]);
+    assert.equal(two.found.title, 'Memory went up suddenly from about 50 % to 71 %, now 90 %');
+    // the climb came before the jump, so the title is about the jump and the text about both
+    const late = memory([...flat(72, 50), ...ramp(60, 50, 62), ...Array(12).fill(80)]);
+    assert.equal(late.found.title, 'Memory at 80 % after a sudden rise from about 62 %');
+    assert.match(late.found.explanation, /The level also went up at other times\.$/);
     assert.doesNotMatch(one.all, /restart/i);
 });
 
@@ -253,6 +270,9 @@ test('a rise that ended hours ago, and a level that is falling back, are not tol
     const gone = drift('disk', series([...flat(100, 40), ...ramp(20, 70, 96), ...flat(44, 96), 75.1, 75.1, 75.1, 75.2], HOUR));
     assert.equal(gone.found.evidence.shape, 'level');
     assert.match(gone.found.title, /^Disk went up to 96 % from about 40 % earlier, now 75 %$/);
+    // the same when its lowest average is the one it fell back to
+    const fell = drift('disk', series([...flat(40, 40), ...flat(16, 95), ...ramp(108, 80, 99), 78, 78, 78, 78.6], HOUR));
+    assert.equal(fell.found.evidence.shape, 'level');
 });
 
 test('the numbers in the words fit each other: the rate, the hours and the two levels', () => {
@@ -286,6 +306,11 @@ test('an incident saved before the shape was kept gets neutral help: no climb, n
     const step = { detector: 'drift', kind: 'rising', subject: 'memory', evidence: { shape: 'step' } };
     assert.equal(playbooks.helpFor(step, { action: 'restart-kiosk-server' }).action, 'close-heavy-apps');
     assert.equal(playbooks.helpFor({ ...step, subject: 'disk' }, { action: 'run-archive-now' }).action, 'free-disk-space');
+    // the time of a rise is only shown for a sudden one, and only when it reads like a time
+    const disk = (evidence) => texts(playbooks.helpFor({ detector: 'drift', kind: 'rising', subject: 'disk', evidence }, null));
+    assert.match(disk({ shape: 'step', when: '09:00 on 16 Dec' }), /Disk use went up at about \*\*09:00 on 16 Dec\*\*, Singapore time\./);
+    for (const evidence of [{ shape: 'gap', when: '09:00' }, { shape: 'level', when: '09:00' }, { shape: 'step', when: '**x** {busiest}' }, { shape: 'step' }]) assert.doesNotMatch(disk(evidence), /went up at about|busiest|undefined/, JSON.stringify(evidence));
+    assert.equal(advisor.ruleAdvice({ ...step, evidence: { shape: 'climb' } }).summary, 'Memory use has been rising.', 'no time when it is not known');
     const climb = { ...step, evidence: JSON.stringify({ shape: 'climb', hours: 4 }) };
     assert.equal(playbooks.helpFor(climb, null).action, 'restart-kiosk-server', 'evidence as saved text works too');
     assert.equal(advisor.ruleAdvice(climb).summary, 'Memory use has been rising for 4 hours.');
