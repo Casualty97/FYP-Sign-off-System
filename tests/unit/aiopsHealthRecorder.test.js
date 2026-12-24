@@ -332,6 +332,27 @@ test('a mail retry that was waiting when the PC slept runs on the wake round, th
     assert.deepEqual(calls.fresh, [false, true, true]);
 });
 
+test('the PC clock is set back an hour: a kiosk server that goes down then is found at the second round, not an hour later', async () => {
+    const { detectServices } = require('../../backend/features/aiops/detectors');
+    let clock = START;
+    let kiosk = 'ok';
+    const recorder = createRecorder({
+        checks: () => ({ runAll: async () => ({ checkedAt: new Date(clock).toISOString(), checks: [{ key: 'kiosk', status: kiosk, summary: '', latencyMs: null }] }), checkEmail: async () => null }),
+        db: () => ({ run: (sql, params, callback) => callback(null) }), now: () => clock
+    });
+    const found = () => detectServices({ runs: recorder.runs(), now: new Date(clock), sensitivity: 'medium', quiet: false, everySeconds: 300 }).map((one) => one.title);
+    const round = async () => { clock += 5 * 60 * 1000; await recorder.runNow(); };
+    for (let i = 0; i < 24; i++) await round();
+    assert.equal(recorder.runs().length, 24, 'two hours of rounds');
+    clock -= 60 * 60 * 1000;
+    kiosk = 'down';
+    await round();
+    assert.equal(recorder.runs().length, 14, 'the 11 rounds dated after this one are gone, the 13 before it stay');
+    assert.deepEqual(found(), []);
+    await round();
+    assert.deepEqual(found(), ['Kiosk server down (2 checks in a row)']);
+});
+
 test('the prune runs once an hour', async () => {
     const { recorder, calls, advance } = fakes();
     const prunes = () => calls.sql.filter((c) => c.sql.startsWith('DELETE FROM')).length;
