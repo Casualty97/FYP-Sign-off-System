@@ -604,6 +604,42 @@ test('the database answers again while a write of the monitoring is still out: t
     } finally { s.cleanup(); }
 });
 
+test('a held check that ends an outage keeps its end known when a shorter check interval was set just before it', async () => {
+    const s = setup();
+    try {
+        s.w.conf.intervalSeconds = 600;
+        s.runner.start();
+        await s.advance(20 * MINUTE);
+        await s.check();
+        const down = (at) => ({ at: new Date(at).toISOString(), results: [{ key: 'kiosk', status: 'down', latencyMs: 3, summary: 'Not reachable', detail: {} }] });
+        s.w.healthRuns = [down(s.now() - 6 * MINUTE), down(s.now() - MINUTE)];
+        // the INSERT of the kiosk incident is held, then MySQL freezes for two checks
+        s.w.db = 'stuck';
+        await s.advance(10 * MINUTE - 1000);
+        assert.equal((await s.check(20000)).message, HELD);
+        s.w.db = 'hang';
+        for (let i = 0; i < 2; i++) { await s.advance(10 * MINUTE - 1000); assert.equal((await s.check(3000)).code, 'ETIMEDOUT'); }
+        const lastFailedAt = s.outage().current.lastFailedAt;
+        // 8 minutes after the last failed check MySQL answers again, the INSERT still waits, and an admin sets 60
+        // seconds. The next check comes more than the 5 minutes allowed for 60 seconds after the last failed one, but
+        // the engine never slept
+        await s.advance(8 * MINUTE);
+        s.w.db = 'stuck';
+        // a question is asked anew after 10 minutes, so more than one is out
+        const questions = s.w.held.filter((job) => job.text === 'SELECT 1');
+        s.w.held = s.w.held.filter((job) => !questions.includes(job));
+        for (const question of questions) question.done(null, []);
+        s.w.conf.intervalSeconds = 60;
+        s.runner.applySettings(s.w.conf);
+        await s.advance(4000);
+        assert.equal((await s.check()).message, HELD);
+        const [outage] = s.outage().finished;
+        assert.equal(s.outage().current, null);
+        assert.ok(outage.until - lastFailedAt > 5 * MINUTE, 'the held check came after a pause longer than the one allowed now');
+        assert.equal(outage.endKnown, true, 'the end is the check that found the database answering, not "last failed check"');
+    } finally { s.cleanup(); }
+});
+
 test('one failed check with no answer, then a held one: too few to count, so it is dropped and no email follows', async () => {
     const s = setup();
     try {

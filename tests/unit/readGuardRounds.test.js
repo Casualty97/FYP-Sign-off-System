@@ -67,7 +67,7 @@ function bench({ answers = false, ...options } = {}) {
     const questions = [];
     const connect = () => {
         const connection = new EventEmitter();
-        const question = { answer: null, closed: false };
+        const question = { answer: null, closed: false, connection };
         connection.stream = { unref() {}, destroy() { question.closed = true; } };
         connection.query = (sql, callback) => { question.answer = callback; if (state.answers) setImmediate(callback, null, [{ 1: 1 }]); };
         questions.push(question);
@@ -422,6 +422,32 @@ test('the error of a statement that was given up says that MySQL has got it, and
     const back = plain.inRound(INSERT);
     plain.sent[0].answer(Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }));
     assert.equal('sent' in back[0][0], false);
+});
+
+test('a refusal that the connection of the question reports by itself is kept too, and an error that says nothing about the database is not', async () => {
+    // the connection breaks with an error event, not through the answer of the question
+    const b = bench();
+    const first = b.inRound();
+    await b.clock.advance(5000);
+    b.questions[0].connection.emit('error', REFUSED());
+    await settle();
+    ended(first, 'The database did not answer within 5 seconds');
+    const next = b.inRound();
+    await b.clock.advance(500);
+    assert.deepEqual([next[0][0].message, next[0][0].code], ['connect ECONNREFUSED 127.0.0.1:3306', 'ECONNREFUSED']);
+
+    // A question that fails on this side (no free socket) proves nothing. A statement that is still out then counts as
+    // before, with the code of a database that does not answer, and the error of this side is not handed on
+    const k = bench({ answers: true });
+    const write = k.inRound(INSERT);
+    await k.clock.advance(20000);
+    endedHeld(write);
+    k.state.answers = false;
+    const asked = k.page.late();
+    await settle();
+    k.questions[k.questions.length - 1].answer(Object.assign(new Error('connect EMFILE'), { code: 'EMFILE' }));
+    const late = await asked;
+    assert.deepEqual([late.message, late.code, late.held], ['The database has not yet answered a statement of an earlier check', 'ETIMEDOUT', undefined]);
 });
 
 test('the callback of a statement of a round runs inside the round, while the round goes on', async () => {

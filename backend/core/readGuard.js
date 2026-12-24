@@ -93,7 +93,6 @@ function createReadGuard({
     };
 
     function learn(answers) {
-        if (answers) refusal = null;
         if (silent === !answers) return;
         silent = !answers;
         log(silent
@@ -234,8 +233,9 @@ function createReadGuard({
             end(...answer);
         };
         // the time is the one on the clock, but never more than the waits that ran, so the hours a PC slept do not count.
-        // answered: the question was answered, so the reason is held. sent: true on the error says that MySQL has got
-        // this statement, so a write can still take effect later (an error of a statement that was not sent has none)
+        // answered: the question was answered, so the reason is held. sent: true on the error says that this statement
+        // went to the pool, so MySQL has it or still gets it, and a write can still take effect later (an error of a
+        // statement that was not sent has none)
         const giveUp = (mostMs, answered) => {
             if (over) return;
             given = { since: sentAt, write, held: answered };

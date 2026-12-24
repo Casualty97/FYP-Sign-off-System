@@ -30,11 +30,12 @@ const givenUp = () => Object.assign(new Error('The database did not answer withi
 const notSent = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
 
 // A fixer over the memory store. w.fail: the error the next 'fix' event ends with, and w.land() then writes that event
-// as MySQL would when it ends the statement late. w.failDone: the error the next 'fix-done' event ends with.
+// as MySQL would when it ends the statement late. w.failDone: the error the next 'fix-done' event ends with, and with
+// w.doneLands that event is saved all the same.
 function setup({ conf = {}, automation = 'on' } = {}) {
     let t = START;
     const base = incidents.memoryStore();
-    const w = { fail: null, failDone: null, landings: [], reads: 0 };
+    const w = { fail: null, failDone: null, doneLands: false, landings: [], reads: 0 };
     const store = {
         ...base,
         async addEvent(id, type, detail, at) {
@@ -44,7 +45,12 @@ function setup({ conf = {}, automation = 'on' } = {}) {
                 w.landings.push(() => base.addEvent(id, type, detail, at));
                 throw error;
             }
-            if (type === 'fix-done' && w.failDone) { const error = w.failDone; w.failDone = null; throw error; }
+            if (type === 'fix-done' && w.failDone) {
+                const error = w.failDone;
+                w.failDone = null;
+                if (w.doneLands) await base.addEvent(id, type, detail, at); // given up, but MySQL saved it
+                throw error;
+            }
             return base.addEvent(id, type, detail, at);
         },
         async events(id) { w.reads++; return base.events(id); }
@@ -241,6 +247,46 @@ test('the "not started" line that cannot be written is tried again at the next c
     assert.deepEqual([await s.shape(id), s.calls.start], [['fix', 'fix-done:not-started', 'fix'], 1]);
 });
 
+test('the "not started" line that was given up but saved is not written a second time', async () => {
+    const s = setup();
+    const id = await s.store.insert(kioskDown());
+    s.w.fail = givenUp();
+    assert.equal(await s.fixer.sweep(), 0);
+    await s.w.land();
+    s.advance(MINUTE);
+    s.w.failDone = givenUp();
+    s.w.doneLands = true;
+    await assert.rejects(() => s.fixer.sweep(), /did not answer within 8 seconds/);
+    assert.deepEqual(await s.shape(id), ['fix', 'fix-done:not-started']);
+    s.advance(MINUTE);
+    assert.equal(await s.fixer.sweep(), 1);
+    await flush();
+    assert.deepEqual([await s.shape(id), s.calls.start], [['fix', 'fix-done:not-started', 'fix'], 1]);
+});
+
+test('a later run whose record could not be sent keeps its wait of 10 minutes when an older record lands after it', async () => {
+    const s = setup();
+    const id = await s.store.insert(kioskDown());
+    s.w.fail = givenUp();
+    assert.equal(await s.fixer.sweep(), 0);
+    const older = s.w.landings.splice(0);
+    // 10 minutes later the next run by itself is due, and its record is not sent at all
+    s.advance(10 * MINUTE);
+    s.w.fail = notSent();
+    assert.equal(await s.fixer.sweep(), 0);
+    s.w.landings.splice(0);
+    for (const landing of older) await landing();
+    for (let i = 1; i < 10; i++) {
+        s.advance(MINUTE);
+        assert.equal(await s.fixer.sweep(), 0, `minute ${i} after the second run: its wait still holds`);
+    }
+    assert.deepEqual([await s.shape(id), s.calls.start], [['fix', 'fix-done:not-started'], 0]);
+    s.advance(MINUTE);
+    assert.equal(await s.fixer.sweep(), 1);
+    await flush();
+    assert.equal(s.calls.start, 1);
+});
+
 test('two runs in a row that were called off are two "not started" lines, and the third run is the first try', async () => {
     const s = setup();
     const id = await s.store.insert(kioskDown());
@@ -413,6 +459,29 @@ test('the page words a run that was called off by who asked for it, and the list
     try {
         const [row] = await routes.list(store);
         assert.deepEqual([row.id, row.fixRun, row.fix.state, row.fix.limits], [id, null, 'offer', null]);
+    } finally { Date.now = clock; }
+});
+
+test('the list reads a whole timeline only for an incident whose newest answer is of a run that was called off', async () => {
+    const store = incidents.memoryStore();
+    routes.engine.conf = { fixes: { 'start-kiosk': 'ask' } }; // Ask first: the list needs no timeline for the next run
+    const row = (fingerprint) => ({
+        fingerprint, detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, occurrences: 1,
+        status: 'open', opened_at: minute(0), last_seen_at: minute(10), resolved_at: null, resolved_by: null, verdict: null
+    });
+    const plain = await store.insert(row('services:down:kiosk'));
+    const off = await store.insert(row('services:down:kiosk:2'));
+    for (const [n, type, detail] of REAL) await store.addEvent(plain, type, detail, minute(n));
+    for (const [n, type, detail] of [...REAL, ...CALLED_OFF]) await store.addEvent(off, type, detail, minute(n));
+    const read = [];
+    const events = store.events;
+    store.events = (id) => { read.push(id); return events(id); };
+    const clock = Date.now;
+    Date.now = () => NINE + 14 * MINUTE;
+    try {
+        const rows = await routes.list(store);
+        assert.deepEqual(read, [off]);
+        assert.deepEqual(rows.map((r) => r.fixRun && r.fixRun.began).sort(), [minute(1), minute(1)], 'both tell the real run');
     } finally { Date.now = clock; }
 });
 
