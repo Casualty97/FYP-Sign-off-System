@@ -1,8 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for the settings files the admin page saves (backend/core/settingsFile.js): the kiosk settings, the mail
 // account, the badge email texts, the start screen texts and the pledge topics. A file that is cut off or damaged is
-// read as the built in settings, is copied before anything is saved over it, and is never quoted in a log line or an
-// answer. Every store and route runs for real on a temp folder, with a stand-in database, so backend/data is never
+// read as the built in settings (the kiosk settings: as the ones this server read last, see settingsKept.test.js), is
+// copied before anything is saved over it, and is never quoted in a log line or an answer. Every store and route runs for real on a temp folder, with a stand-in database, so backend/data is never
 // touched. All logins in here are made up. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -78,10 +78,10 @@ const FORM = { background: '', landingSubtitle: 'Our own subtitle', showLandingP
 const mail = (sender) => ({ provider: 'gmail', senderEmail: sender, gmail: { user: 'made-up-user', pass: 'made-up-pass' }, outlook: { user: '', pass: '' }, custom: { host: '', port: 587, secure: false, user: '', pass: '' } });
 
 // Each settings file through its real functions: save(text) keeps the text in it, read() gives the text back, and
-// builtIn is what read() gives when the file has no text of its own.
+// builtIn is what read() gives when the file has no text of its own. keeps: a server goes on with the text it read last.
 const STORES = [
     {
-        name: 'parametersConfig.json', builtIn: parameters.readParametersConfig().feedbackMessages.thankYouTitle,
+        name: 'parametersConfig.json', keeps: true, builtIn: parameters.readParametersConfig().feedbackMessages.thankYouTitle,
         read: () => parameters.readParametersConfig().feedbackMessages.thankYouTitle,
         save: (text) => parameters.updateCategory('feedbackMessages', { thankYouTitle: text })
     },
@@ -112,8 +112,12 @@ const goodCopies = (name) => fs.readdirSync(DIR).filter((f) => f.startsWith(name
 const clear = () => {
     fs.mkdirSync(DIR, { recursive: true });
     for (const f of fs.readdirSync(DIR)) fs.rmSync(at(f), { recursive: true, force: true });
-    for (const { name } of STORES) Object.assign(settingsFile.open(name).entry, { last: null, told: null, seen: false, guessed: false });
+    for (const { name } of STORES) Object.assign(settingsFile.open(name).entry, { last: null, told: null, seen: false, guessed: false, kept: null, stale: false });
 };
+// what a server reads while the file is broken: the text it read last, or the built in one
+const whileBroken = (store, last) => (store.keeps ? last : store.builtIn);
+// a server that never had a good file of the kiosk settings, so it has nothing to go on with
+const neverRead = () => { settingsFile.open('parametersConfig.json').entry.kept = null; };
 
 for (const store of STORES) {
     test(`${store.name}: half a file is read as the built in settings, and is kept as a copy when a save replaces it`, async () => {
@@ -123,7 +127,7 @@ for (const store of STORES) {
         const whole = fs.readFileSync(at(store.name));
         const half = whole.subarray(0, Math.floor(whole.length / 2));
         fs.writeFileSync(at(store.name), half);
-        assert.equal(await quiet(store.read), store.builtIn);
+        assert.equal(await quiet(store.read), whileBroken(store, 'Our own text'));
         assert.deepEqual(fs.readFileSync(at(store.name)), half, 'reading changes nothing');
         assert.equal(await quiet(() => store.save('Saved after the damage')), true);
         assert.equal(await store.read(), 'Saved after the damage');
@@ -263,7 +267,7 @@ for (const store of STORES) {
             if (String(file) === at(store.name)) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });
             return real(file, options);
         });
-        assert.equal(await quiet(store.read), store.builtIn, 'the kiosk keeps running on the built in settings');
+        assert.equal(await quiet(store.read), whileBroken(store, 'Ours'), 'the kiosk keeps running');
         const saved = await quiet(async () => { try { return await store.save('Other'); } catch { return false; } });
         const [problem] = settingsFile.problems();
         held.mock.restore();
@@ -276,6 +280,10 @@ for (const store of STORES) {
         // a page opened while the file was held shows the built in settings, so the file a save replaces is kept
         const ours = fs.readFileSync(at(store.name));
         assert.equal(await quiet(() => store.save('Other')), true, 'a save works again once the file opens');
+        if (store.keeps) {
+            assert.deepEqual([goodCopies(store.name), settingsFile.problems()], [[], []], 'that page showed what is in the file, so there is nothing to keep or to tell');
+            return;
+        }
         assert.deepEqual(goodCopies(store.name).map((f) => fs.readFileSync(at(f))), [ours]);
         assert.equal(await quiet(() => store.save('Another')), true);
         assert.deepEqual([goodCopies(store.name).length, copiesOf(store.name).length], [1, 0], 'only the first save after it makes a copy');
@@ -287,6 +295,7 @@ test('a save made from the built in settings is refused when the file opens agai
     clear();
     await quiet(() => parameters.updateCategory('feedbackMessages', { thankYouTitle: 'Ours', consentPrompt: 'Our prompt' }));
     parameters.readParametersConfig();
+    neverRead();
     const old = fs.readFileSync(at(PARAMS.name));
     const real = fs.readFileSync;
     let tries = 0;
@@ -396,7 +405,7 @@ test('a damaged file is told once in the log, with its name, and again when it i
     PARAMS.read();
     fs.writeFileSync(at(PARAMS.name), '{"cut');
     const first = await logOf(() => { for (let i = 0; i < 20; i++) PARAMS.read(); });
-    assert.deepEqual(first.lines, ['⚠️ parametersConfig.json could not be read: it is cut off or damaged. The built in kiosk settings are in use.']);
+    assert.deepEqual(first.lines, ['⚠️ parametersConfig.json could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.']);
     fs.writeFileSync(at(PARAMS.name), good);
     assert.equal(PARAMS.read(), 'Ours');
     fs.writeFileSync(at(PARAMS.name), '{"cut again');
@@ -414,7 +423,7 @@ test('System Health tells what is damaged now, then for 7 days which copy was ke
     fs.writeFileSync(at(PARAMS.name), '{"cut');
     fs.writeFileSync(at(MAIL.name), '');
     assert.deepEqual(settingsFile.problems(), [
-        { name: 'parametersConfig.json', text: 'The kiosk settings file (parametersConfig.json) could not be read: it is cut off or damaged. The built in kiosk settings are in use. The damaged file is still there, and a copy of it is kept when these settings are saved again.' },
+        { name: 'parametersConfig.json', text: 'The kiosk settings file (parametersConfig.json) could not be read: it is cut off or damaged. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. The damaged file is still there, and a copy of it is kept when these settings are saved again.' },
         { name: 'emailConfig.json', text: 'The mail account file (emailConfig.json) could not be read: it is cut off or damaged. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page. The damaged file is still there, and a copy of it is kept when these settings are saved again.' }
     ]);
     await quiet(() => PARAMS.save('New'));
@@ -627,6 +636,7 @@ test('a save refused while the file is held asks for a new load when the page ma
     const why = 'The kiosk settings file could not be saved, because another program has it open.';
     const loadAgain = 'Load the page again in a minute and check the settings before you save.';
     assert.equal(await save(), `${why} Try again in a minute.`);
+    neverRead();
     await quiet(PARAMS.read);
     assert.equal(await save(), `${why} ${loadAgain}`);
     held.mock.restore();
@@ -776,7 +786,7 @@ test('a file that stays held costs every later read one try, not a wait', async 
     });
     const { lines } = await logOf(() => { PARAMS.read(); tries = 0; PARAMS.read(); PARAMS.read(); });
     assert.equal(tries, 2);
-    assert.deepEqual(lines, ['⚠️ parametersConfig.json could not be opened just now (EBUSY). The built in kiosk settings are in use until it opens again.']);
+    assert.deepEqual(lines, ['⚠️ parametersConfig.json could not be opened just now (EBUSY). The kiosk goes on with the settings it read last until it opens again.']);
 });
 
 test('an old copy that another program holds does not stop a save', async (t) => {
@@ -851,14 +861,14 @@ test('a settings file that disappears after this server read it is told like a d
         await store.read();
         fs.rmSync(at(store.name));
     }
-    const { lines } = await logOf(async () => { for (let i = 0; i < 3; i++) for (const store of STORES) assert.equal(await store.read(), store.builtIn); });
+    const { lines } = await logOf(async () => { for (let i = 0; i < 3; i++) for (const store of STORES) assert.equal(await store.read(), whileBroken(store, 'Ours')); });
     assert.equal(email.getEmailConfig().provider, '');
     assert.equal(lines.length, 5, 'each file once');
     assert.deepEqual(lines.slice(0, 2), [
-        '⚠️ parametersConfig.json is not there any more. The built in kiosk settings are in use.',
+        '⚠️ parametersConfig.json is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones.',
         '⚠️ emailConfig.json is not there any more. After a restart the kiosk has no mail login until the account is entered again on the Mail Account page.'
     ]);
-    assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The built in kiosk settings are in use. Save these settings again to make a new file.');
+    assert.equal(settingsFile.problems()[0].text, 'The kiosk settings file (parametersConfig.json) is not there any more. The kiosk goes on with the settings it read last. After a restart it uses the built in ones. Save these settings again to make a new file.');
     for (const store of STORES) assert.equal(await quiet(() => store.save('New')), true);
     assert.deepEqual(settingsFile.problems(), []);
     assert.deepEqual(fs.readdirSync(DIR).sort(), STORES.map((s) => s.name).sort(), 'there was nothing to copy');
@@ -1155,6 +1165,7 @@ test('Tree Settings never saves or resets with the built in settings while the r
         await quiet(() => PARAMS.save('Ours'));
         const ours = fs.readFileSync(at(PARAMS.name));
         fs.writeFileSync(at(PARAMS.name), '{"cut');
+        neverRead();
         await run('loadParameters()');
         assert.deepEqual([note(), run('form.title')], [true, PARAMS.builtIn]);
         return () => fs.writeFileSync(at(PARAMS.name), ours);

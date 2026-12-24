@@ -57,10 +57,10 @@ const hasDate = (value) => value !== null && !Number.isNaN(new Date(value).getTi
 function getTemporaryRetentionDays() {
     // <Jun Kai start>
     // null: the settings file cannot be used now (damaged, held by another program, or removed while this server runs).
-    // The settings store answers with its built in 7 days then, and a visitor who was promised 30 days would lose the
-    // photo after 7. The file is read only once here: it can become unreadable between two reads.
-    const config = settingsFile.read();
-    if (!config && settingsFile.state() !== 'missing') return null; // missing: a new kiosk
+    // The settings store answers with older settings or its built in 7 days then, and a visitor who was promised 30 days
+    // would lose the photo after 7. The file is read only once here: it can become unreadable between two reads.
+    const config = settingsFile.lastGood();
+    if (!['ok', 'wrong', 'missing'].includes(settingsFile.state())) return null; // missing: a new kiosk; wrong: only a switch
     // <Jun Kai end>
     const days = Number(config?.contentSettings?.temporaryRetentionDays);
     return Number.isFinite(days) && days > 0 ? Math.max(1, Math.round(days)) : 7; // <Jun Kai/> 0.4 typed into the file is a day, not "at once"

@@ -33,6 +33,7 @@ const notFound = (res) => res.status(404).json({ success: false, error: 'No inci
 function fail(res, error, what) {
     if (error && error.status) return res.status(error.status).json({ success: false, error: error.message, ...(error.field ? { field: error.field } : {}) });
     if (error && error.missingTable) return res.status(503).json({ success: false, error: engine.MISSING_TABLES });
+    if (error && error.forStaff) return res.status(500).json({ success: false, error: error.forStaff }); // the settings file could not be saved
     console.error(`[aiops] could not ${what}: ${error && error.message ? error.message : 'unknown error'}`);
     return res.status(500).json({ success: false, error: `Could not ${what}` });
 }
@@ -230,7 +231,9 @@ router.get('/advisor', auth.requireAuth, async (req, res) => {
 router.get('/settings', auth.requireAuth, (req, res) => {
     const conf = settings.read();
     res.json({
-        success: true, settings: conf, defaults: settings.DEFAULTS, limits: settings.LIMITS, detectors: settings.DETECTORS, learned: learning.read(),
+        success: true, settings: conf,
+        ...settings.note(), // problem: why these may not be the saved settings, or null
+        defaults: settings.DEFAULTS, limits: settings.LIMITS, detectors: settings.DETECTORS, learned: learning.read(),
         levels: detectors.levels(),
         testKinds: testIncidents.testKinds(),
         fixes: Object.entries(fixes.FIXES).map(([key, fix]) => ({ key, label: fix.label, forIncident: fix.forIncident, describe: fix.describe, modes: fix.modes.map((mode) => ({ key: mode, label: fixes.modeLabel(mode, conf) })) })),
@@ -258,8 +261,8 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         // the same warnings the page showed first, also for a save that did not come from the page
         const { warnings } = settingsReview.review(before, result.settings);
         const changed = settings.DETECTORS.map((x) => x.key).filter((key) => before.detectors[key].sensitivity !== result.settings.detectors[key].sensitivity);
-        if (changed.length) learning.resetFor(changed);
         settings.write(result.settings);
+        try { if (changed.length) learning.resetFor(changed); } catch (error) { settings.write(before); throw error; } // both or none
         engine.applySettings(result.settings);
         logAudit('AIOPS_SETTINGS_UPDATE', who(req), 'aiops', null, req);
         // approving a fix ahead (or taking that back) gets its own Audit Logs line

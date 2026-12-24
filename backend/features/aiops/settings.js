@@ -3,8 +3,7 @@
 // results are kept, which detectors run and how sensitive each one is. Kept in backend/data/aiops-settings.json
 // (seeded from backend/config/defaults).
 // <Jun Kai start>
-const paths = require('../../core/paths');
-const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
+const settingsFiles = require('../../core/settingsFile');
 const { FIXES } = require('./fixes');
 
 const FILE_NAME = 'aiops-settings.json';
@@ -108,8 +107,31 @@ function repair(stored) {
     return settings;
 }
 
+// The places of the values repair() would have to guess: a switch that is not true or false, a number that is none, a mode
+// that is not on the list. A key that is not there was saved before that setting existed
+const isNumber = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+function wrongIn(stored) {
+    const wrong = [];
+    const check = (holder, key, place, fine) => { if (has(holder, key) && !fine(holder[key])) wrong.push(place); };
+    const isOnOff = (value) => typeof value === 'boolean';
+    for (const key of Object.keys(DEFAULTS)) check(stored, key, key, NESTED.includes(key) ? isObject : isSwitch(key) ? isOnOff : isNumber);
+    const part = (holder, key) => (isObject(holder[key]) ? holder[key] : {});
+    const detectors = part(stored, 'detectors');
+    for (const { key } of DETECTORS) {
+        check(detectors, key, `detectors.${key}`, isObject);
+        check(part(detectors, key), 'enabled', `detectors.${key}.enabled`, isOnOff);
+        check(part(detectors, key), 'sensitivity', `detectors.${key}.sensitivity`, isNumber);
+    }
+    check(part(stored, 'advisor'), 'enabled', 'advisor.enabled', isOnOff);
+    check(part(stored, 'advisor'), 'model', 'advisor.model', (model) => typeof model === 'string' && MODEL.test(model.trim()));
+    for (const [key, fix] of Object.entries(FIXES)) check(part(stored, 'fixes'), key, `fixes.${key}`, (mode) => fix.modes.includes(mode));
+    return wrong;
+}
+const file = settingsFiles.open(FILE_NAME, wrongIn);
+
+// While the file cannot be used: the settings read last, or the built in ones. note() says so on the page
 function read() {
-    return repair(readJson(paths.dataFile(FILE_NAME), {}));
+    return repair(file.lastGood());
 }
 
 // Each check returns { value } or { error, field } (field is the dotted settings key the page highlights)
@@ -163,8 +185,9 @@ function validate(body, previous = read()) {
     return { settings };
 }
 
+// Throws a sentence for staff (error.forStaff) when the file could not be saved
 function write(settings) {
-    writeJsonAtomic(paths.dataFile(FILE_NAME), settings);
+    file.save(settings);
     return settings;
 }
 
@@ -172,5 +195,5 @@ function write(settings) {
 // (loaded on call, because aiSettings/store.js loads this file)
 const localAiOn = () => require('../aiSettings/store').ollamaInUse();
 
-module.exports = { read, validate, write, repair, localAiOn, FILE_NAME, DETECTORS, DEFAULTS, LIMITS };
+module.exports = { read, note: file.note, validate, write, repair, localAiOn, FILE_NAME, DETECTORS, DEFAULTS, LIMITS };
 // <Jun Kai end>

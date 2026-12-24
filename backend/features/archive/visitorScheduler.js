@@ -57,7 +57,9 @@ async function tick(now = new Date()) {
     state.ticking = true;
     try {
         await runner.ensureRecovered(); // tried again here when the database was not reachable at boot
-        const settings = settingsStore.read();
+        // nothing is deleted or archived by settings that nobody saved: the next tick reads the file again
+        const { settings, problem } = settingsStore.forRun();
+        if (problem) return;
         try {
             await runner.expireFiles(settings.keepFiles, now);
         } catch (error) {
