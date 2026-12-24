@@ -437,6 +437,7 @@ setTreeDatabase(db);
 // times each feedback submission for the live twin (backend/features/trace/submissionTrace.js), so it comes first
 const submissionTrace = require('./features/trace/submissionTrace');
 app.use('/api/feedback', submissionTrace.watchSubmissions('main'));
+app.use('/api/feedback', require('./core/requestAddress').watch); // for the limit on visitor emails of one address
 // <Jun Kai end>
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/admin/health', healthRoutes);

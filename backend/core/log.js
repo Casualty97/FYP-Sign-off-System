@@ -13,7 +13,7 @@ function setupLogging(level = process.env.LOG_LEVEL) {
 // <Jun Kai start>
 // Warnings and errors are also kept as one JSON line each in logs/app-events-<process>.jsonl, so the anomaly detection
 // (backend/features/aiops) can see error bursts and kinds of error never seen before. Lines that start with "[aiops]"
-// are the detection's own and are skipped, so it never feeds on itself.
+// are the detection's own and are skipped, so it never feeds on itself. keep() below adds lines that are neither.
 const fs = require('fs');
 const path = require('path');
 const util = require('util');
@@ -43,8 +43,9 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
     let failed = false;
     try {
         fs.mkdirSync(dir, { recursive: true });
+        fs.closeSync(fs.openSync(file, 'a')); // made now, so a missing file means trouble and not "nothing happened yet"
         size = fs.statSync(file).size;
-    } catch { /* no file yet: it starts at 0; anything else shows on the first write */ }
+    } catch { /* it starts at 0; a real problem shows on the first write */ }
 
     const append = (level, args) => {
         if (typeof args[0] === 'string' && args[0].startsWith(SKIP_PREFIX)) return;
@@ -67,6 +68,7 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
     console.error = (...args) => { original.error(...args); append(args.some((arg) => onPurpose.has(arg)) ? 'warn' : 'error', args); };
     active = {
         file,
+        append,
         stop() {
             console.warn = original.warn;
             console.error = original.error;
@@ -74,6 +76,12 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
         }
     };
     return active;
+}
+
+// Writes a line into this server's file only: nothing is printed, and at the level "info" it is no warning or error for the
+// anomaly detection. For things a page counts later (backend/features/email/heldBack.js).
+function keep(message) {
+    if (active) active.append('info', [message]);
 }
 
 // A value from a request, made safe to print in the terminal: line breaks are taken out, so a value cannot start a
@@ -91,5 +99,5 @@ function emailForLog(value) {
     return `${text.slice(0, Math.min(2, at))}***${text.slice(at)}`;
 }
 
-module.exports = { setupLogging, captureEvents, onPurpose, eventFile, forLog, emailForLog };
+module.exports = { setupLogging, captureEvents, keep, onPurpose, eventFile, forLog, emailForLog };
 // <Jun Kai end>
