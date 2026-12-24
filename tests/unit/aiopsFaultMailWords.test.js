@@ -578,6 +578,27 @@ test('the events of one opening are found by the order they were written, and by
     assert.equal(howFixed({ resolved_by: 'jane' }, [opened, end(24 * 60, { by: 'jane' })], at(0)), 'At 24 Dec 2026, 9:00 am an admin marked it as fixed.');
 });
 
+test('the saved steps of the step by step help change nothing in the last email', () => {
+    // every kind of saved step, the restart of MySQL by hand included, behind each event of the incident
+    const saved = (did, checks, more) => ({ v: 1, opening: at(0), did, asked: null, checks, reading: null, result: null, archive: null, waits: null, ...more });
+    const steps = [saved('start', [{ key: 'archive', outcome: 'lead' }], { reading: { ms: 1240, failed: false } }), saved('retry', [{ key: 'pc', outcome: 'clear' }]),
+        saved('answer', [{ key: 'restart', outcome: 'done', answer: 'done' }]), saved('recheck', [], { reading: { ms: 12, failed: false }, result: { result: 'better' } })];
+    const between = (events) => events.flatMap((event, i) => [{ ...event, id: event.id * 100 }, ...steps.map((detail, n) => ({ id: event.id * 100 + n + 1, at: iso(Date.parse(event.at) + (n + 1) * 1000), type: 'guide', detail }))].slice(0, i === events.length - 1 ? 1 : 5));
+    const auto = { resolved_by: 'auto', last_seen_at: at(6) };
+    const stories = [
+        [auto, [opened, end(19)]], [auto, [opened, ...worked(2, 5), end(19)]], [auto, [opened, fix(2, 5, 'a'), end(19)]], [auto, [opened, end(19, { auto: true, reason: 'detector-off' })]],
+        [{ resolved_by: 'jane', resolve_note: 'restarted it' }, [opened, end(19, { by: 'jane' })]], [{ resolved_by: 'omar', verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(19) }, [opened, end(19, { by: 'omar', reason: 'false-alarm' })]],
+        [auto, [opened, { ...end(3), id: 5 }, { id: 6, at: at(4), type: 'reopened', detail: {} }, end(19)], at(4)]
+    ];
+    const told = stories.map(([row, events, since = at(0)]) => {
+        const with4 = between(events);
+        assert.ok(with4.filter((event) => event.type === 'guide').length >= 4);
+        assert.deepEqual(ending(row, with4, since), ending(row, events, since));
+        return howFixed(row, with4, since);
+    });
+    assert.equal(new Set(told).size, stories.length, 'seven different endings');
+});
+
 test('the start still reports a running kiosk server with the words the email looks for, and the emails use no dashes', () => {
     const read = (file) => fs.readFileSync(path.join(__dirname, '../../backend/features', file), 'utf8');
     assert.ok(read('serverControl/control.js').includes("message: 'Server is already running'"));
