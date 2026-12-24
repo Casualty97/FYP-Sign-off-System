@@ -174,7 +174,8 @@ const AUDIT_AVATAR_HUES = [220, 262, 330, 12, 28, 160, 190, 290];
 const AUDIT_DAY_FORMAT = new Intl.DateTimeFormat('en-CA', { timeZone: AUDIT_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
 
 // What each action the server writes means, said as the rest of a sentence after the username.
-// {id} becomes "#" and the record number, {n} the number of records, {name} the setting the row is about.
+// {id} becomes "#" and the record number, {n} the number of records, {name} the setting the row is about, "{text}" the
+// name of a policy, a tablet or an asset as it was typed (left out when the row has none).
 // An action that is not in this list (an old row, or one from a newer branch) shows only its code and target.
 const AUDIT_SENTENCES = {
     LOGIN: 'signed in',
@@ -188,7 +189,7 @@ const AUDIT_SENTENCES = {
     PASSWORD_RESET_LIMITED: 'asked for too many password reset emails (none was sent)',
     PASSWORD_RESET_EMAIL_FAILED: 'asked for a password reset, but the email could not be sent',
     ADMIN_IDLE_SIGNOUT_UPDATE: 'changed the idle sign out setting',
-    ADD_USER: 'added a user',
+    ADD_USER: 'added a user {id}',
     EDIT_USER: 'edited user {id}',
     DELETE_USER: 'deleted user {id}',
     RESTORE_USER: 'restored user {id}',
@@ -197,9 +198,10 @@ const AUDIT_SENTENCES = {
     DELETE_FEEDBACK_DENIED: 'was not allowed to delete feedback {id}',
     VIEW_ENCRYPTED_EMAIL: 'viewed the email of feedback {id}',
     DECRYPT_EMAIL_DENIED: 'was not allowed to view the email of feedback {id}',
-    DOWNLOAD_EXCEL: 'downloaded the feedback as a spreadsheet',
-    DOWNLOAD_ARCHIVE_EXCEL: 'downloaded the archived feedback as a spreadsheet',
-    DOWNLOAD_PHOTOS: 'downloaded visitor photos',
+    // these rows are written when the download starts, and before 25 Dec 2026 also for a wrong password
+    DOWNLOAD_EXCEL: 'asked for the feedback as a spreadsheet',
+    DOWNLOAD_ARCHIVE_EXCEL: 'asked for the archived feedback as a spreadsheet',
+    DOWNLOAD_PHOTOS: 'asked for the visitor photos',
     DELETE_ARCHIVE_SELECTED: 'deleted {n} selected archived records',
     DELETE_ARCHIVE_FAILED: 'tried to delete selected archived records, but it failed',
     DELETE_ARCHIVE_BY_DATE: 'deleted {n} archived records by date',
@@ -210,9 +212,11 @@ const AUDIT_SENTENCES = {
     EDIT_LOST_FOUND_REPORT: 'updated Lost & Found report {id}',
     VIEW_LOST_FOUND_CONTACT: 'decrypted the contact of Lost & Found report {id}',
     DOWNLOAD_LOST_FOUND_CSV: 'exported {n} Lost & Found reports with their contacts',
-    ADD_OVERLAY: 'added an overlay',
+    ADD_OVERLAY: 'added an overlay {id}',
     DELETE_OVERLAY: 'deleted overlay {id}',
     DELETE_QUESTION: 'deleted question {id}',
+    ADD_QUESTION: 'added question {id}',
+    EDIT_QUESTION: 'edited question {id}',
     SAVE_THEME: 'saved theme {id}',
     UPDATE_THEME: 'updated theme {id}',
     ACTIVATE_THEME: 'switched to theme {id}',
@@ -235,7 +239,44 @@ const AUDIT_SENTENCES = {
     PARAMETER_TREE_BACKGROUND_UPLOADED: 'uploaded a tree background',
     PARAMETER_TREE_BACKGROUND_SELECTED: 'chose a tree background',
     BADGE_EMAIL_TEMPLATES_UPDATED: 'updated the badge email templates',
+    PARAMETER_TREE3D_MUSIC_UPLOADED: 'uploaded music for the 3D tree',
+    PARAMETER_TREE3D_MUSIC_DELETED: 'deleted music of the 3D tree',
+    PARAMETER_TREE_STYLE_CAPTURED: 'saved the pictures of a tree style',
     RETENTION_CLEANUP_RUN: 'ran the data retention clean up',
+    UPDATE_ARCHIVE_STATUS: 'ran the archive update ({n} feedback moved to the archive)',
+    EDIT_FEEDBACK: 'edited feedback {id}',
+    COUNTDOWN_UPDATED: 'set the countdown to {n} seconds',
+    ANALYSIS_STORAGE_UPDATED: 'changed where the feedback analysis is kept ({name})',
+    PLEDGE_TOPICS_UPDATED: 'saved the {n} pledge topics',
+    APPROVE_PLEDGE: 'approved pledge {id}',
+    REJECT_PLEDGE: 'rejected pledge {id}',
+    HOLD_PLEDGE: 'put pledge {id} back to waiting for approval',
+    SEND_TEST_EMAIL: 'sent a test email',
+    SEND_VISITOR_EMAIL: 'sent a visitor the kiosk email by hand',
+    RESEND_VISITOR_EMAIL: 'sent the email of feedback {id} again',
+    ADD_POLICY: 'added the operating hours policy "{text}"',
+    EDIT_POLICY: 'edited the operating hours policy "{text}"',
+    DELETE_POLICY: 'deleted the operating hours policy "{text}"',
+    SWITCH_ON_POLICY: 'switched on the operating hours policy "{text}"',
+    SWITCH_OFF_POLICY: 'switched off the operating hours policy "{text}"',
+    REORDER_POLICIES: 'changed the order of the {n} operating hours policies',
+    ENABLE_ALL_POLICIES: 'switched on all {n} operating hours policies',
+    DISABLE_ALL_POLICIES: 'switched off all {n} operating hours policies',
+    UNDO_POLICY_CHANGE: 'took back an operating hours change',
+    KEEP_POLICY_CHANGE: 'kept an operating hours change',
+    SERVER_MODE_UPDATED: 'switched the kiosk to {name} mode',
+    START_KIOSK: 'pressed Start kiosk',
+    CLOSE_KIOSK: 'closed the kiosk page',
+    HIBERNATE_PC: 'put the server PC into hibernation',
+    RESTART_SERVERS: 'restarted the application',
+    HARDWARE_SETTINGS_UPDATE: 'changed the hardware settings',
+    ASSET_SETTINGS_UPDATE: 'changed the Bluetooth detection settings',
+    SAVE_ASSET: 'saved the Bluetooth asset "{text}"',
+    DELETE_ASSET: 'deleted the Bluetooth asset "{text}"',
+    RENAME_TABLET: 'changed the name of the tablet "{text}"',
+    DELETE_TABLET: 'removed the tablet "{text}" from System Health',
+    DASHBOARD_LAYOUT_UPDATE: 'changed the layout of their dashboard',
+    HEALTH_LAYOUT_UPDATE: 'changed which parts System Health shows them',
     AI_SETTING_ON: 'switched on {name}',
     AI_SETTING_OFF: 'switched off {name}',
     AI_ALL_OFF_NOT_SAVED: 'switched off all AI features, but it could not be saved',
@@ -299,10 +340,12 @@ function auditSentence(log) {
     if (!template) return { text: auditTargetText(log), known: false };
     const hasId = log.target_id !== null && log.target_id !== undefined;
     const name = String(log.target_type || '').split(':')[1] || '';
+    const typed = String(log.target_type || '').split(':').slice(1).join(':');
     const text = template
         .replace(/ \{id\}/g, hasId ? ` #${log.target_id}` : '')
         .replace(/\{n\} /g, hasId ? `${log.target_id} ` : '')
-        .replace(/\{name\}/g, AUDIT_NAMES[name] || name.replace(/[-_.]/g, ' ') || 'a setting');
+        .replace(/\{name\}/g, AUDIT_NAMES[name] || name.replace(/[-_.]/g, ' ') || 'a setting')
+        .replace(/ "\{text\}"/g, () => (typed ? ` "${typed}"` : ''));
     return { text, known: true };
 }
 

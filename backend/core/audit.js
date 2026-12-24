@@ -1,6 +1,6 @@
 // Owner: shared (lead: Role 3, Jun Kai).
-// Writes one audit_logs row, for every feature router. The older helper in features/admin/routes.js hands over the actions
-// that do not need the database.
+// Writes one audit_logs row, for every feature router. Only the data exports (features/archive/exportRoutes.js) still have a
+// helper of their own that writes straight to the database.
 // In a started server the entry goes to a file on this PC first (pendingAudit.js), so it is not lost while the database
 // is down.
 // <Jun Kai start>
@@ -10,11 +10,18 @@ const pendingAudit = require('./pendingAudit');
 // no longer than its column, so a long value cannot make the database refuse the entry
 const cut = (value, length) => (value === null || value === undefined ? null : String(value).slice(0, length));
 
+// the requests with a row from their own route, and the action that auditActions.js wrote for a request
+const byRoute = new WeakSet();
+const fromOutside = new WeakMap();
+const MAX_INT = 2147483647;
+
 function logAudit(action, adminUsername, targetType = null, targetId = null, req = null) {
+    if (req && fromOutside.get(req) === action) return; // a route that writes the same row later than its answer
+    if (req) byRoute.add(req);
     // target_id is an INT column: text ids go into target_type instead
     let targetIdValue = null;
     let targetTypeValue = targetType;
-    if (targetId !== null && targetId !== undefined && /^\d+$/.test(String(targetId))) targetIdValue = Number(targetId);
+    if (targetId !== null && targetId !== undefined && /^\d+$/.test(String(targetId)) && Number(targetId) <= MAX_INT) targetIdValue = Number(targetId);
     else if (targetId) targetTypeValue = String(targetType ? `${targetType}:${targetId}` : targetId).slice(0, 50);
 
     const ip = req ? req.ip || req.headers['x-forwarded-for'] || (req.connection && req.connection.remoteAddress) : 'unknown';
@@ -35,5 +42,12 @@ function logAudit(action, adminUsername, targetType = null, targetId = null, req
         });
 }
 
-module.exports = { logAudit };
+// the row that core/auditActions.js makes from the answer of a route, unless the route wrote one itself
+function logForRoute(action, adminUsername, targetType, targetId, req) {
+    if (byRoute.has(req)) return;
+    logAudit(action, adminUsername, targetType, targetId, req);
+    fromOutside.set(req, action);
+}
+
+module.exports = { logAudit, logForRoute };
 // <Jun Kai end>

@@ -23,7 +23,7 @@ const dbFile = require.resolve('../../backend/core/db');
 require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: {
     pool, get: nothing, all: nothing, run: nothing, query: nothing, withTransaction: nothing, sidePool: () => pool, pools: () => [], onNewPool: nothing
 } };
-const { ACTIONS } = fs.existsSync(path.join(ROOT, 'backend/core/auditActions.js')) ? require('../../backend/core/auditActions') : { ACTIONS: {} };
+const { ACTIONS } = require('../../backend/core/auditActions');
 
 const VISITOR = 'a visitor does it, nobody is signed in';
 const CHECK = 'only asks or checks something, nothing is changed';
@@ -170,5 +170,15 @@ test('a route of OWN writes the rows named there, and no other route writes one 
         if (!Array.isArray(row[1])) assert.match(text, /\blogAudit\(/, route);
     }
     for (const route of [...places[0], ...places[2]]) assert.doesNotMatch(live.get(route) || '', /\blogAudit\(|INTO audit_logs/, `${route} writes a row itself`);
+});
+
+test('every action has a sentence on the Audit Logs page and a kind for the Maintenance page', () => {
+    const page = read('frontend/admin/js/audit.js');
+    const SENTENCES = require('vm').runInNewContext(`(() => { ${/const AUDIT_SENTENCES = \{[^]*?\n\};/.exec(page)[0]} return AUDIT_SENTENCES; })()`);
+    const { auditKind } = require('../../backend/features/maintenance/evidence');
+    const actions = [...Object.values(OWN).map((row) => (Array.isArray(row[1]) ? row[1] : row)), ...Object.values(ACTIONS).map((entry) => entry.actions)].flat();
+    assert.ok(actions.length > 100, `${actions.length} actions`);
+    assert.deepEqual(actions.filter((action) => !SENTENCES[action]), [], 'write what it means in AUDIT_SENTENCES of frontend/admin/js/audit.js');
+    assert.deepEqual(actions.filter((action) => auditKind(action) === 'unknown'), [], 'put it on a list in backend/features/maintenance/evidence.js');
 });
 // <Jun Kai end>
