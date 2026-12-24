@@ -267,7 +267,8 @@ const lastStartAttempt = () => lastStartAttemptMs;
 
 // One kiosk start at a time. A cold start takes up to 30 s, and a second call in that time (the Start kiosk button
 // pressed twice, or the button and a policy together) would start a second kioskServer.js and overwrite
-// kioskServer.pid. A call that comes while a start is still running gets that start's answer instead.
+// kioskServer.pid. A call that comes while a start is still running gets that start's answer instead, with joined: true,
+// because it started nothing itself.
 function sharedStart(run) {
     let waiters = null;
     return (callback) => {
@@ -276,7 +277,7 @@ function sharedStart(run) {
         run((result) => {
             const list = waiters;
             waiters = null;
-            list.forEach((cb) => cb(result));
+            list.forEach((cb, i) => cb(i ? { ...result, joined: true } : result));
         });
     };
 }

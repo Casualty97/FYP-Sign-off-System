@@ -190,7 +190,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
             .then(() => actions[fixKey]())
             .then((result) => {
                 started = !!(result && result.success);
-                return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300), attempt }, iso());
+                return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300), attempt, ...(result && result.joined ? { joined: true } : {}) }, iso());
             })
             .catch((error) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300), attempt }, iso()))
             .catch((error) => console.warn(`[aiops] could not record the fix result of incident ${incident.id}: ${error.message}`))
