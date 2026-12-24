@@ -134,7 +134,7 @@ async function dailyForecast(current) {
     // the daily summaries are kept for good, so the window is not cut to the keep period of the samples
     const windowDays = Math.max(30, 2 * days);
     const enough = Math.ceil(3600 / current.intervalSeconds);
-    const everyDay = await longRows(windowDays * 86400, 86400);
+    const everyDay = (await longRows(windowDays * 86400, 86400)).filter((p) => p.t <= Date.now()); // no day to come (diskPoints.js)
     const daily = everyDay.filter((p) => p.n >= enough);
     // used space needs no hour to average out, so the newest day counts from its first sample: it holds the newest reading
     const diskPoints = everyDay.filter((p, i) => p.diskUsedGb !== null && (p.n >= enough || i === everyDay.length - 1)).map((p) => ({ t: p.t, v: p.diskUsedGb }));

@@ -317,7 +317,7 @@ function series(t, points) {
         if (/AS used/.test(sql)) return points.filter((x) => x.t >= now - p[0] * 1000).filter((x) => x.t <= now || !/sampled_at <= UTC_TIMESTAMP/.test(sql)).map((x) => ({ t: x.t / 1000, used: x.v, total: TOTAL }));
         if (/AS n,/.test(sql) && /hardware_samples/.test(sql)) {
             const sums = new Map();
-            for (const x of points.filter((q) => q.t >= now - p[2] * 1000 && q.t <= now)) {
+            for (const x of points.filter((q) => q.t >= now - p[2] * 1000)) {
                 const key = Math.floor(x.t / 1000 / p[0]) * p[0], s = sums.get(key) || { t: key, n: 0, sum: 0, k: 0 };
                 s.n += x.n || 60; s.sum += x.v; s.k++;
                 sums.set(key, s);
@@ -357,7 +357,7 @@ test('the Hardware page: after two days without a new sample the full date stays
 
 test('the Hardware page: the first samples after a break count at once, and a reading from a time still to come never does', async (t) => {
     const back = LAST + 3 * DAY;
-    const ask = series(t, [...readings(), { t: back, v: 130, n: 10 }, { t: back + 9 * DAY, v: 130 }]);
+    const ask = series(t, [...readings(), { t: back, v: 130, n: 10 }, { t: back + 9 * DAY, v: 140 }]);
     for (const horizon of [24, 720]) {
         const disk = (await ask(3 * DAY + 10 * 60000, horizon)).disk;
         assert.deepEqual([disk.measuredAt, disk.lastUsedGb, disk.stale], [new Date(back).toISOString(), 130, false], 'horizon ' + horizon);
