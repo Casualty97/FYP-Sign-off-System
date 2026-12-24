@@ -28,7 +28,8 @@ function allRuns(mine) {
         });
         const answers = about('fix-done');
         const results = answers.map(detailOf);
-        const checks = about('fix-verified').map(detailOf);
+        const verified = about('fix-verified');
+        const checks = verified.map(detailOf);
         const all = (list, ok) => list.length > 0 && list.every((d) => d.ok === ok);
         const bad = checks.find((d) => d.ok === false);
         const started = all(results, true) ? true : all(results, false) ? false : null;
@@ -41,7 +42,8 @@ function allRuns(mine) {
             check: bad ? 'failed' : all(checks, true) ? 'passed' : 'unknown',
             answered: bad ? bad.service : null,
             // the start found the kiosk server running and counts that as a good start (serverControl/control.js)
-            nothing: /already running/i.test(message)
+            nothing: /already running/i.test(message),
+            ids: [event, ...answers, ...verified].map((one) => one.id)
         });
     });
     return runs;
@@ -49,6 +51,12 @@ function allRuns(mine) {
 
 // the real runs: a test or a dry run started nothing
 const fixRuns = (mine) => allRuns(mine).filter((run) => !run.test && !run.dryRun);
+// The events of a timeline for the page. Those of a run that found the kiosk server running get nothing: true, so the
+// page never words them as a fix that ran.
+function shownEvents(events) {
+    const idle = new Set(allRuns(inOrder(events)).filter((run) => run.nothing).flatMap((run) => run.ids));
+    return events.map((event) => (idle.has(event.id) ? { ...event, nothing: true } : event));
+}
 
 // the run of the newest 'fix' event, with the answer and the check that belong to it
 const newestRun = (fix, done, verified) => allRuns(inOrder([fix, done, verified].filter(Boolean)))[0] || null;
@@ -123,5 +131,5 @@ function closingOf(row, { fix = null, done = null, verified = null, resolved = n
     return { reason: why, from: reopened ? reopened.at : row.opened_at, byFix: why === 'quiet' && quietEnd(row, row.resolved_at, mine, conf || {}).byFix };
 }
 
-module.exports = { fixRuns, fixRun, quietEnd, closedAsFalseAlarm, closingOf, inOrder, detailOf };
+module.exports = { fixRuns, fixRun, shownEvents, quietEnd, closedAsFalseAlarm, closingOf, inOrder, detailOf };
 // <Jun Kai end>

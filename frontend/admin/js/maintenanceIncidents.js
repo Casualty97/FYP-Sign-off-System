@@ -458,7 +458,7 @@ function miStepsOf(data, afterFail) {
 function miFixHtml(inc, data) {
     const done = miDone(inc), admin = incidentsIsAdmin(), fix = miFix(inc, data);
     const name = fix ? '<b>' + miEsc(fix.label) + '</b>' : '';
-    const badge = () => '<span class="mt-ran">' + uiIcon('check', 12) + miEsc(fix.dryRun ? 'Dry run' : fix.automatic ? 'Fix ran by itself' : fix.by ? 'Approved by ' + fix.by : 'Fix ran') + '</span>';
+    const badge = () => '<span class="mt-ran">' + uiIcon('check', 12) + miEsc(fix.dryRun ? 'Dry run' : fix.automatic ? (fix.found === 'nothing' ? 'By itself, nothing started' : 'Fix ran by itself') : fix.by ? 'Approved by ' + fix.by : fix.found === 'nothing' ? 'Nothing started' : 'Fix ran') + '</span>';
     if (inc.verdict === 'false-alarm') {
         return '<div class="mt-do"><p><b>Marked as a false alarm</b> by ' + miEsc(inc.verdict_by || 'a System Admin') + ' ' + miEsc(miAt(inc.verdict_at)) + '.</p></div>';
     }
@@ -1236,19 +1236,20 @@ function miFileSteps(inc, data) {
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';
-                out.push(['is-wait', ev.at, (d.automatic ? 'Ran by itself: ' + fixName : d.by ? d.by + ' approved: ' + fixName : 'A fix ran') + (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : '')]);
+                out.push(['is-wait', ev.at, (d.automatic ? 'Ran by itself: ' + fixName : d.by ? d.by + ' approved: ' + fixName : 'A fix ran') + (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : ev.nothing ? ' (it was already running, nothing was started)' : '')]);
                 break;
             case 'fix-done':
-                out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The fix answered' : d.ok === false ? 'The start is recorded as failed' : 'The fix answered, but its result cannot be read') + (d.message ? ': ' + miNoStop(d.message) : '')]);
+                out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The start answered' : d.ok === false ? 'The start is recorded as failed' : 'The start answered, but its result cannot be read') + (d.message ? ': ' + miNoStop(d.message) : '')]);
                 break;
             case 'fix-stopped':
-                out.push(['is-bad', ev.at, 'Stopped trying to ' + fixName + ' by itself after ' + (Number(d.tries) || 2) + ' tries that did not fix it. A System Admin has to take over.']);
+                out.push(['is-bad', ev.at, 'Stopped trying to ' + fixName + ' by itself after ' + (Number(d.tries) || 2) + ' tries, because the incident was still open. A System Admin has to take over.']);
                 break;
             case 'fix-verified': {
-                out.push([d.ok ? '' : 'is-bad', ev.at, d.ok ? 'The checks after the fix passed: ' + maintenanceVerdict.fixProof(miCheckOf(ev))
-                    : d.ok !== false ? 'The checks after the fix ran, but their result cannot be read'
-                        : d.service ? 'The checks after the fix failed: the kiosk server answers, but the wall page or its data does not load from it'
-                            : 'The checks after the fix failed: the kiosk server did not answer every time']);
+                const checks = ev.nothing ? 'The checks after that ' : 'The checks after the fix '; // nothing was started: no fix to name
+                out.push([d.ok ? '' : 'is-bad', ev.at, checks + (d.ok ? 'passed: ' + maintenanceVerdict.fixProof(miCheckOf(ev))
+                    : d.ok !== false ? 'ran, but their result cannot be read'
+                        : d.service ? 'failed: the kiosk server answers, but the wall page or its data does not load from it'
+                            : 'failed: the kiosk server did not answer every time')]);
                 break;
             }
             case 'email': {
@@ -1514,7 +1515,7 @@ function miFileFixProof(fix) {
     const check = fix && fix.state === 'started' ? fix.check : null;
     if (!check || check.state !== 'verified') return '';
     const text = maintenanceVerdict.fixProof(check);
-    return '<h5>Proof from the checks after the fix</h5><p>' + miEsc(text.charAt(0).toUpperCase() + text.slice(1)) + '</p>';
+    return '<h5>' + (fix.found === 'nothing' ? 'What the checks found' : 'Proof from the checks after the fix') + '</h5><p>' + miEsc(text.charAt(0).toUpperCase() + text.slice(1)) + '</p>';
 }
 
 // the proof from visitors under "How it ended"
@@ -1569,7 +1570,7 @@ function miPaintFile() {
     const end = miEnding(inc), fix = miFix(inc, data), run = miRun(inc), step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     const where = step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
     const logged = inc.detector === 'path' ? 'Logged by the path check' : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
-    const approved = run && run.automatic && run.proof ? 'No approval needed: the fix ran by itself'
+    const approved = run && run.automatic && run.proof ? 'No approval needed: the fix ' + (run.proof === 'nothing' ? 'was due by itself' : 'ran by itself')
         : run && run.by && !run.automatic ? 'Approved by ' + run.by
             : run && run.proof ? 'Who started the fix is not recorded'
             : fix && fix.by && !fix.automatic ? 'Approved by ' + fix.by : 'No fix was approved' + miSinceBack(inc);

@@ -559,5 +559,8 @@ test('the audit line of a run by itself is written before anything starts, so th
     const page = vm.createContext({});
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/audit.js'), 'utf8'), page);
     assert.deepEqual(dry.calls.audits.map(({ action }) => page.auditSentence({ action, target_type: 'incident', target_id: id }).text), [`was due to run a fix for incident #${id} by itself`]);
+    // an approval can find the kiosk server running, so no line of a fix says that something was started
+    assert.deepEqual(['AIOPS_INCIDENT_FIX', 'AIOPS_INCIDENT_FIX_VERIFIED', 'AIOPS_INCIDENT_FIX_NOT_VERIFIED'].map((action) => page.auditSentence({ action, target_type: 'incident', target_id: id }).text),
+        [`approved a fix for incident #${id}`, `asked for the fix on incident #${id}, and the checks after that passed`, `asked for the fix on incident #${id}, but the checks after that failed`]);
 });
 // <Jun Kai end>

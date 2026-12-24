@@ -14,7 +14,7 @@ const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
 const fixes = require('./fixes');
-const { fixRun, closingOf, inOrder } = require('./fixRuns');
+const { fixRun, closingOf, shownEvents, inOrder } = require('./fixRuns');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
@@ -142,7 +142,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
         // started: when its newest opening began. The incident file is read for that opening, so the page can compare the two
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
-        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident), fixRun: fixRun(newest), closing: closingOf(incident, newest, conf) }, started: startedAt(incident, events), events, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
+        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident), fixRun: fixRun(newest), closing: closingOf(incident, newest, conf) }, started: startedAt(incident, events), events: shownEvents(events), help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
     } catch (error) { fail(res, error, 'load the incident'); }
 });
 

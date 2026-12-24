@@ -169,7 +169,7 @@ const ENDINGS = [
         k.w.start = () => ({ success: true, message: 'Server is already running' });
         await k.approve(id);
         await k.run(30);
-    }, 'Fixed', [`${JANE}, but the kiosk server was already running, so nothing was started. The checks right after that found it working.`, `${quiet('9:14 am', '14 minutes')}${CANNOT}`]],
+    }, 'Fixed', [`${JANE}, but the kiosk server was already running, so nothing was started. The checks right after that found it working.`, `${quiet('9:14 am', '14 minutes').replace('the fix ran', 'it was found running')} ${UNKNOWN}`]],
     ['a fix that worked, but the kiosk server fell over again and somebody started it on the PC', {}, async (k) => {
         const id = await k.down();
         await k.approve(id);

@@ -126,8 +126,9 @@ function quietLines(row, closedAt, run, mine, clock, conf) {
     if (!mine.length) return `${quiet}. Its timeline is empty, so the app cannot say what was done about it.`;
     if (!run) return `${quiet}. No fix was run from this incident${mine[0].type === 'reopened' ? ' since it came back' : ''}. ${unknown}`;
     const span = spanText(run.at, closedAt);
-    const story = `${quiet}${span ? `, ${span} after the fix ran` : ''}.`;
-    return byFix ? story : `${story} The app cannot say that the fix ended the fault. ${unknown}`;
+    // a run that found the kiosk server running started nothing, so there is no fix to name
+    const story = `${quiet}${span ? `, ${span} after ${run.nothing ? 'it was found running' : 'the fix ran'}` : ''}.`;
+    return byFix ? story : `${story}${run.nothing ? '' : ' The app cannot say that the fix ended the fault.'} ${unknown}`;
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
