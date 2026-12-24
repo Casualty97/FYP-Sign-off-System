@@ -44,6 +44,7 @@ function pruneSessions(now) {
 
 function fail(res, error, what) {
     if (error.status) return res.status(error.status).json({ success: false, error: error.message, ...(error.field ? { field: error.field } : {}) });
+    if (error.forStaff) return res.status(500).json({ success: false, error: error.forStaff }); // the settings file could not be saved
     if (error.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ success: false, error: 'Table visitor_archives is missing: run npm run db:migrate' });
     console.error(`Visitor archive ${what} failed: ${error.message}`);
     return res.status(500).json({ success: false, error: `Visitor archive ${what} failed: ${error.message}` });
@@ -305,7 +306,8 @@ router.post('/preview', auth.requireAuth, auth.requireAdmin, async (req, res) =>
 router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
         const body = req.body || {};
-        const settings = settingsStore.read();
+        const { settings, problem } = settingsStore.forRun();
+        if (problem) throw httpError(503, problem);
         const criteria = parseCriteria(body, settings);
         const deleteAfter = optionalBool(body.deleteAfter, settings.deleteAfterArchive, 'deleteAfter');
         if (body.folder !== undefined && body.folder !== null && typeof body.folder !== 'string') throw httpError(400, 'Enter the folder as text.', 'folder');

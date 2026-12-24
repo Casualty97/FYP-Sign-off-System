@@ -102,7 +102,8 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31. Update 
   "Sign out after no activity for" (5 min to 8 h, or Never; 30 minutes by default), the same for every admin. A System
   Admin changes it (`PUT /api/admin/sign-in-settings`, Audit Logs `ADMIN_IDLE_SIGNOUT_UPDATE`); every admin page asks
   for it when monitoring starts (`loadAdminIdleSetting`, after a login, a kept session or a remembered sign-in). Stored in
-  `backend/data/sign-in-settings.json` (backend/core/idleSignOut.js).
+  `backend/data/sign-in-settings.json` (backend/core/idleSignOut.js). While that file cannot be used, the time read last
+  stays (after a restart: 30 minutes) and the card shows a note.
 - The notice is a calm dialog (`#idle-dialog`): "Still there?", a countdown in m:ss, Stay signed in and Sign out now;
   Esc counts as Stay signed in. 2 minutes of notice, 1 minute below 10 minutes. The popup with an emoji and the browser
   alert boxes are gone: after signing out by itself (or when the server session ended, the 401 path) the login page says

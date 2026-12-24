@@ -9,6 +9,9 @@ const os = require('os');
 const path = require('path');
 const { pipeline } = require('stream/promises');
 const paths = require('../../backend/core/paths');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'va-unit-'));
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }));
+paths.dataFile = (name) => path.join(TMP, 'settings', name); // before the settings are loaded: never the settings of this PC
 const zip = require('../../backend/core/zip');
 const settingsStore = require('../../backend/features/archive/visitorSettings');
 const schedule = require('../../backend/features/archive/visitorSchedule');
@@ -16,9 +19,6 @@ const files = require('../../backend/features/archive/visitorFiles');
 const writer = require('../../backend/features/archive/visitorWriter');
 const deletedCounts = require('../../backend/features/archive/deletedCounts');
 const saveGate = require('../../backend/features/archive/saveGate');
-
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'va-unit-'));
-test.after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }));
 
 const NOW = new Date('2026-11-09T06:32:00.000Z'); // Monday 9 Nov 2026, 14:32 in Singapore
 const iso = (date) => (date ? date.toISOString() : date);
@@ -128,7 +128,7 @@ test('automatic archiving is refused with export only, and keys like password ar
 test('read() repairs a hand-edited settings file and write() saves what read() gives back', (t) => {
     const file = path.join(TMP, 'settings', settingsStore.FILE_NAME);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    t.mock.method(paths, 'dataFile', () => file);
+    t.mock.method(console, 'error', () => {}); // the log line about the broken file is not needed here
     assert.deepEqual(settingsStore.read(), settingsStore.DEFAULTS, 'no file yet: the defaults');
 
     fs.writeFileSync(file, JSON.stringify({
@@ -141,20 +141,20 @@ test('read() repairs a hand-edited settings file and write() saves what read() g
     }));
     const repaired = settingsStore.read();
     assert.deepEqual(repaired, {
-        feedback: { enabled: true, keep: { amount: 120, unit: 'months' } },
-        lostFound: { enabled: false, keep: { amount: 1, unit: 'months' }, onlyResolved: false },
+        feedback: { enabled: true, keep: { amount: 12, unit: 'months' } },
+        lostFound: { enabled: false, keep: { amount: 12, unit: 'months' }, onlyResolved: false },
         includePhotos: false,
         deleteAfterArchive: true,
         leaves: 'keep',
-        automatic: { enabled: true, frequency: 'monthly', dayOfMonth: 28, weekday: 6, everyDays: 1, time: '', enabledAt: null },
+        automatic: { enabled: true, frequency: 'monthly', dayOfMonth: 1, weekday: 1, everyDays: 30, time: '', enabledAt: null },
         folder: '',
-        keepFiles: { amount: 20, unit: 'years' }
+        keepFiles: { amount: 0, unit: 'years' }
     });
     assert.ok(settingsStore.validate(repaired, repaired).settings, 'the repaired settings are valid');
+    assert.match(settingsStore.forRun().problem, /holds a value that cannot be used, so no archive was started and nothing was deleted/);
 
-    t.mock.method(console, 'error', () => {}); // jsonFile reports the broken file; not needed here
     fs.writeFileSync(file, '{ not json');
-    assert.deepEqual(settingsStore.read(), settingsStore.DEFAULTS);
+    assert.deepEqual(settingsStore.read(), repaired, 'the settings read last, and not the built in ones');
     fs.writeFileSync(file, JSON.stringify({ folder: '\\\\nas\\visitor-archives' }));
     assert.equal(settingsStore.read().folder, '', 'a network folder typed into the file falls back to the default folder');
 
