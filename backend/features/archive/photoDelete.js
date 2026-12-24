@@ -187,12 +187,6 @@ function photosOfDeleted(rows) {
 }
 
 const unreadable = new Set(); // the notes that were told with their trouble, so each one is told once
-// Both servers go through the notes a few seconds after they start, so a note can be locked while the other one saves it
-async function readNote(note, tries = 2) {
-    try { return parseJson(await fs.promises.readFile(note)).photos; } catch (error) { if (tries === 1 || !HELD.has(error.code)) throw error; }
-    await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
-    return readNote(note, tries - 1);
-}
 
 // For the retention clean up: goes through the notes. A record that is there after all, because its delete was refused or an
 // older database was put back, keeps its photo. Prints nothing: the clean up runs again and again
@@ -203,7 +197,8 @@ async function tryAgain(query) {
     for (const name of names) {
         const note = path.join(notesFolder(), name);
         try {
-            const photos = (await readNote(note)).filter((photo) => photo && Object.hasOwn(COLUMNS, photo.column) && typeof photo.path === 'string');
+            const photos = parseJson(await fs.promises.readFile(note)).photos
+                .filter((photo) => photo && Object.hasOwn(COLUMNS, photo.column) && typeof photo.path === 'string');
             const running = Date.now() - parseInt(name, 10) < DELETE_MAX_MS; // the name starts with its time
             const { deleted, left } = await deleteAll(query, note, photos, running);
             total.deleted += deleted;

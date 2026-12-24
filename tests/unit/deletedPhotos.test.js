@@ -283,16 +283,12 @@ test('a damaged note does not stop the others, and a note can only name photos',
     assert.deepEqual(printed.map(({ text }) => /^⚠️ A note of photos .* cannot be read \(damaged\)/.test(text)), [true, true, true, true], 'each one once');
 });
 
-test('a note that the other server holds for a moment is read a little later, and one that stays locked is told once', async (t) => {
-    const real = fs.promises.readFile;
-    let errors = ['EPERM'];
-    t.mock.method(fs.promises, 'readFile', async (file) => { if (errors.length) throw errorOf(errors.shift()); return real(file); });
+test('a note that is locked is told once, and one that the other server was done with first is not', async (t) => {
+    const errors = ['EPERM', 'EPERM', 'ENOENT', 'EACCES'];
+    t.mock.method(fs.promises, 'readFile', async () => { throw errorOf(errors.shift()); });
     photosOfDeleted([ROW]);
-    assert.deepEqual([(await tryAgain(query)).deleted, printed.length], [2, 0]);
-    photosOfDeleted([ROW]);
-    errors = ['EPERM', 'EPERM', 'EPERM', 'EPERM', 'ENOENT']; // the last one: the other server was done with it first
-    for (let run = 0; run < 3; run++) await tryAgain(query);
-    assert.deepEqual(printed.map(({ text }) => /cannot be read \(EPERM\)/.test(text)), [true]);
+    for (let run = 0; run < 4; run++) await tryAgain(query);
+    assert.deepEqual(printed.map(({ text }) => text.match(/cannot be read \((\w+)\)/)[1]), ['EPERM', 'EACCES']);
 });
 
 test('more photos than one question or one round takes', async () => {
