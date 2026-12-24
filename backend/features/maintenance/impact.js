@@ -9,6 +9,7 @@
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
 const { latestStart } = require('../aiops/episodes');
+const { closingOf, inOrder } = require('../aiops/fixRuns');
 
 const MIN = 60000;
 // a snapshot is taken every health round (healthEverySeconds, 300 s by default, snapshots.js); one holds for two rounds
@@ -188,8 +189,10 @@ const savedAfter = (walk, end) => {
 // The receipt from what the playback read. data: playback.load(from, afterTo or to); recordedFrom: when the oldest
 // sign off row kept was received; now: the time it was read; tracing: whether sign off timing is on now
 // (SIGNOFF_TRACE, traceStore.js). Timing that is off now only hides a stretch that has no rows at all. snapEveryMs: how
-// often a snapshot is taken (the health round).
-function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true, snapEveryMs = SNAP_EVERY_MS } = {}) {
+// often a snapshot is taken (the health round). endKnown: false for a database outage whose end nobody saw (closingOf in
+// aiops/fixRuns.js): its closing time is its last failed check, so a sign off or a check after it only shows that the
+// database answered by then.
+function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true, snapEveryMs = SNAP_EVERY_MS, endKnown = true } = {}) {
     const inWindow = (t) => t >= win.from && t <= win.to;
     const journeys = data && Array.isArray(data.journeys) ? data.journeys : null;
     const walks = data && Array.isArray(data.walks) ? data.walks : [];
@@ -236,11 +239,15 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave
-        const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok').sort((a, b) => a.t - b.t) : [];
+        // for an outage nobody saw end, only a check that reached the database counts. A save test it reuses is no proof
+        const reached = (w) => endKnown || savedAfter(w, end) || (w.steps || []).some((s) => s && s.key === 'db' && s.state === 'ok');
+        const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok' && reached(w)).sort((a, b) => a.t - b.t) : [];
         const firstPass = walksKnown ? passes.find((w) => savedAfter(w, end)) || null : null;
         const oldSave = passes.find((w) => !savedAfter(w, end) && (!firstPass || w.t < firstPass.t)) || null;
+        const saved = firstSaved ? msOf(firstSaved.row.committed_at) : null;
         out.after = {
             end: new Date(end).toISOString(),
+            ...(endKnown ? {} : { endKnown: false, savedAt: saved === null ? null : new Date(saved).toISOString() }),
             lookedMs: win.afterTo - end,
             // whether the path check part was recorded at all, so "none passed" can be told from "not known"
             walksKnown,
@@ -281,7 +288,9 @@ const snapEveryOf = () => {
 async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, snapEvery = snapEveryOf, now = Date.now(), timing } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
-        const win = windowOf(incident, now, incident.id ? latestStart(await events(incident.id)) : null);
+        const told = incident.id ? await events(incident.id) : [], win = windowOf(incident, now, latestStart(told));
+        const last = (type) => inOrder(told).filter((e) => e.type === type).pop() || null;
+        const closing = closingOf(incident, { resolved: last('resolved'), reopened: last('reopened') });
         // one read covers the incident and the hour after it; an incident cut at a day reads its last hour apart, so
         // the read's row caps can never hide the visitors after it
         const [data, recordedFrom] = await Promise.all([load(win.from, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
@@ -294,7 +303,7 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         }
         let snapEveryMs = SNAP_EVERY_MS;
         try { snapEveryMs = snapEvery(); } catch { /* the default period */ }
-        const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), snapEveryMs });
+        const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), snapEveryMs, endKnown: !closing || closing.endKnown !== false });
         // where the sign offs spent their time (signOffTimes.js). It reads the usual times, so it runs only with the
         // real reader or when a test passes its own; a part that fails leaves timing null and the receipt as it is.
         const timer = timing !== undefined ? timing : load === playback.load ? require('./signOffTimes').forStretch : null;

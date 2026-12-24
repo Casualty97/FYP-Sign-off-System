@@ -33,6 +33,7 @@ const notFound = (res) => res.status(404).json({ success: false, error: 'No inci
 function fail(res, error, what) {
     if (error && error.status) return res.status(error.status).json({ success: false, error: error.message, ...(error.field ? { field: error.field } : {}) });
     if (error && error.missingTable) return res.status(503).json({ success: false, error: engine.MISSING_TABLES });
+    if (error && error.forStaff) return res.status(500).json({ success: false, error: error.forStaff }); // the settings file could not be saved
     console.error(`[aiops] could not ${what}: ${error && error.message ? error.message : 'unknown error'}`);
     return res.status(500).json({ success: false, error: `Could not ${what}` });
 }
@@ -52,9 +53,24 @@ function fixOn(incident, conf, runs = {}) {
 }
 
 // <Jun Kai start>
-// For the incident card: the rules the fix runs under (fixes.fixProcedure, plain text) and how far its runs by itself
-// are on this incident (fixes.fixLimits, from the whole timeline). Read only: the fixer checks its own rules.
-function fixRules(incident, fix, events, reopened) {
+// How far the runs by itself of a fix are on this incident (fixes.fixLimits, from the whole timeline). Read only: the
+// fixer checks its own rules.
+function limitsOf(incident, fix, events, reopened, conf) {
+    const control = require('../serverControl/control');
+    return fixes.fixLimits(incident, events, {
+        mode: fix.mode, automation: fix.automation, sinceMs: reopened ? Date.parse(reopened.at) || 0 : 0, delayMs: fix.delayMinutes * 60000,
+        gapMs: control.START_GAP_MS, lastStartMs: control.lastStartAttempt(), checking: conf.enabled !== false, wanted: engine.kioskWanted()
+    });
+}
+// The same for the list, only for a fix that may run by itself, or null: a timeline that cannot be read says nothing about
+// the next run, and the rest of the list still comes
+async function listLimits(incident, fix, reopened, conf) {
+    if (fix.test || fix.automation !== 'on' || fix.mode === 'ask') return null;
+    try { return limitsOf(incident, fix, await engine.store.events(incident.id), reopened, conf); } catch { return null; }
+}
+
+// For the incident card: the rules the fix runs under (fixes.fixProcedure, plain text) and limitsOf
+function fixRules(incident, fix, events, reopened, conf) {
     const gapMs = require('../serverControl/control').START_GAP_MS;
     const { ROUNDS, GAP_MS } = require('./verifyFix');
     const { REMIND_AFTER_MS } = require('./faultMail');
@@ -62,10 +78,7 @@ function fixRules(incident, fix, events, reopened) {
         delayMinutes: fix.delayMinutes, gapMinutes: Math.round(gapMs / 60000), confirmMinutes: fix.confirmMinutes,
         rounds: ROUNDS, roundGapSeconds: Math.round(GAP_MS / 1000), remindMinutes: Math.round(REMIND_AFTER_MS / 60000)
     });
-    const limits = fixes.fixLimits(incident, events, {
-        mode: fix.mode, automation: fix.automation, sinceMs: reopened ? Date.parse(reopened.at) || 0 : 0, delayMs: fix.delayMinutes * 60000, gapMs
-    });
-    return { procedure, limits };
+    return { procedure, limits: limitsOf(incident, fix, events, reopened, conf) };
 }
 // <Jun Kai end>
 
@@ -108,19 +121,19 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
         const conf = settings.read();
         res.json({
             success: true,
-            incidents: incidents.map((i) => {
+            incidents: await Promise.all(incidents.map(async (i) => {
                 const newest = { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id], resolved: resolvedEvents[i.id] };
                 const fix = fixOn(i, conf, newest);
                 return {
                     ...i,
                     test: fixes.isTest(i),
-                    fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
+                    fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation, confirmMinutes: fix.confirmMinutes, limits: await listLimits(i, fix, newest.reopened, conf) } : null,
                     fixRun: fixRun(newest),
                     closing: closingOf(i, newest, conf),
                     advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail) } : null, // <Jun Kai/> saved rule advice never says "high"
                     adviceBusy: engine.advisor.isBusy(i.id)
                 };
-            })
+            }))
         });
     } catch (error) { fail(res, error, 'list the incidents'); }
 });
@@ -138,7 +151,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const lastAdvice = last('advice');
         const newest = { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened'), resolved: last('resolved') };
         const fix = fixOn(incident, conf, newest);
-        if (fix) Object.assign(fix, fixRules(incident, fix, events, newest.reopened)); // <Jun Kai/>
+        if (fix) Object.assign(fix, fixRules(incident, fix, events, newest.reopened, conf)); // <Jun Kai/>
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
         // started: when its newest opening began. The incident file is read for that opening, so the page can compare the two
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
@@ -234,7 +247,9 @@ router.get('/advisor', auth.requireAuth, async (req, res) => {
 router.get('/settings', auth.requireAuth, (req, res) => {
     const conf = settings.read();
     res.json({
-        success: true, settings: conf, defaults: settings.DEFAULTS, limits: settings.LIMITS, detectors: settings.DETECTORS, learned: learning.read(),
+        success: true, settings: conf,
+        ...settings.note(), // problem: why these may not be the saved settings, or null
+        defaults: settings.DEFAULTS, limits: settings.LIMITS, detectors: settings.DETECTORS, learned: learning.read(),
         levels: detectors.levels(),
         testKinds: testIncidents.testKinds(),
         fixes: Object.entries(fixes.FIXES).map(([key, fix]) => ({ key, label: fix.label, forIncident: fix.forIncident, describe: fix.describe, modes: fix.modes.map((mode) => ({ key: mode, label: fixes.modeLabel(mode, conf) })) })),
@@ -262,8 +277,13 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         // the same warnings the page showed first, also for a save that did not come from the page
         const { warnings } = settingsReview.review(before, result.settings);
         const changed = settings.DETECTORS.map((x) => x.key).filter((key) => before.detectors[key].sensitivity !== result.settings.detectors[key].sensitivity);
-        if (changed.length) learning.resetFor(changed);
-        settings.write(result.settings);
+        // both or none: when the levels learned cannot be reset, the file goes back to the bytes it had
+        const undo = settings.write(result.settings);
+        let stays = null; // it could not go back, so the new settings count
+        try { if (changed.length) learning.resetFor(changed); } catch (error) {
+            try { undo(); } catch (stuck) { stays = stuck; }
+            if (!stays) throw error;
+        }
         engine.applySettings(result.settings);
         logAudit('AIOPS_SETTINGS_UPDATE', who(req), 'aiops', null, req);
         // approving a fix ahead (or taking that back) gets its own Audit Logs line
@@ -273,6 +293,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         if (before.offerFixes !== result.settings.offerFixes) logAudit(result.settings.offerFixes ? 'AIOPS_FIXES_ON' : 'AIOPS_FIXES_OFF', who(req), 'aiops', null, req);
         // the local AI models switched on or off for the whole app (the advisor, Feedback Reports, System Health)
         if (before.localAi !== result.settings.localAi) logAudit(result.settings.localAi ? 'AIOPS_LOCAL_AI_ON' : 'AIOPS_LOCAL_AI_OFF', who(req), 'aiops', null, req);
+        if (stays) return res.status(500).json({ success: false, error: `${stays.message} The detectors you changed are still tuned by your earlier answers.` });
         res.json({ success: true, settings: result.settings, warnings });
     } catch (error) { fail(res, error, 'save the settings'); }
 });

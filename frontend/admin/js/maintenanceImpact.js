@@ -71,6 +71,20 @@ const maintenanceImpact = (() => {
         return out;
     }
 
+    // The same for a database outage whose end nobody saw: a.end is its last failed check, so nothing is said to come after
+    // the end. A sign off that was saved, or a path check that passed, shows that the database answered by then.
+    function unseen(a, signOffsKnown, looked, soFar, ctx) {
+        const out = [], by = ', so the database answered again by then.', none = ' is recorded in ' + looked + ' after the last failed check (' + ctx.clock(Date.parse(a.end)) + ')' + soFar + '.';
+        const pass = a.walksKnown ? a.firstPassedOldSave || a.firstPassedCheck : null, sign = signOffsKnown ? a.firstSignOff : null;
+        // without the time it was saved only the time it came in is known
+        if (sign) out.push(a.savedAt ? 'A visitor sign off was saved ' + ctx.at(Date.parse(a.savedAt)) + by : 'A visitor sign off that came in ' + ctx.at(Date.parse(sign.at)) + ' was saved, so the database answered again.');
+        else if (signOffsKnown) out.push('No saved visitor sign off' + none);
+        if (pass) out.push('The visitor path check passed ' + ctx.at(Date.parse(pass.at)) + by);
+        else if (a.walksKnown) out.push('No passed visitor path check' + none);
+        if (out.length && !sign && !pass) out.push('When the database answered again is not known.');
+        return out;
+    }
+
     // section 4: the proof from visitors and the path check after the end, one sentence each; [] when there is none
     function recovery(r, ctx) {
         if (ctx.test || !r || !r.after) return [];
@@ -82,6 +96,7 @@ const maintenanceImpact = (() => {
         const after = (x) => ctx.short(x.afterMs / 1000) + ' after it ended (' + ctx.clock(Date.parse(x.at)) + ')';
         // the server says whether the hour after was recorded (a database outage can end inside it)
         const signOffsKnown = a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok';
+        if (a.endKnown === false) return unseen(a, signOffsKnown, fresh ? 'the first minute' : looked, hour ? '' : ' so far', ctx);
         if (signOffsKnown && r.server === 'kiosk') {
             // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again
             const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '';

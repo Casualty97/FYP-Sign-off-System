@@ -6247,6 +6247,21 @@ setTimeout(() => {
 }, 2 * 60 * 1000).unref();
 // <Jun Kai end>
 
+// <Jun Kai start>
+// A save of only some kiosk settings (the wall layout, a tree picture) writes all the others again too. While those are only
+// the built in ones, because the settings file cannot be used, it is refused. The Kiosk Settings page sends all its groups
+function onlySavedSettings(req, res, next) {
+  const { rest } = req.params; // what comes after /parameters/
+  const sent = rest ? {} : req.body || {};
+  const problem = String(rest) === 'tree-style-capture' ? null : parametersConfigStore.partProblem(sent); // that one saves a picture, no setting
+  if (problem) return res.status(409).json({ success: false, error: `Nothing was saved. ${problem}` });
+  next();
+}
+router.put(['/parameters', '/parameters/*rest'], auth.requireAdmin, onlySavedSettings);
+router.post('/parameters/*rest', auth.requireAdmin, onlySavedSettings);
+router.delete('/parameters/*rest', auth.requireAdmin, onlySavedSettings);
+// <Jun Kai end>
+
 // GET /api/admin/parameters
 // Load all system parameters
 router.get('/parameters', auth.requireAuth, (req, res) => {
@@ -6255,7 +6270,7 @@ router.get('/parameters', auth.requireAuth, (req, res) => {
     res.json({ 
         success: true, 
         parameters: config,
-        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why the page shows the built in settings, or null
+        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why these may not be the saved settings, or null
     });
   } catch (error) {
     console.error('❌ Error reading parameters:', error);

@@ -186,8 +186,8 @@ function criteriaFromSettings(s, now = new Date()) {
     };
 }
 
-async function prepareTarget(requested, estimatedBytes) {
-    const chosen = typeof requested === 'string' && requested.trim() ? requested.trim() : settingsStore.read().folder;
+async function prepareTarget(requested, savedFolder, estimatedBytes) {
+    const chosen = typeof requested === 'string' && requested.trim() ? requested.trim() : savedFolder;
     const problem = await files.folderRealProblem(chosen || '');
     if (problem) throw httpError(400, problem, 'folder');
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
@@ -212,9 +212,12 @@ async function setStage(runId, stage, extra = {}) {
 }
 
 // Starts a run and returns its id once the history row exists; the work carries on in the background.
-// Throws an error with .status 409 (busy) or 400 (nothing to archive, folder problem) before any row is written.
+// Throws an error with .status 409 (busy), 503 (the settings file cannot be used) or 400 (nothing to archive, folder
+// problem) before any row is written.
 async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, req = null, onFinish = null }) {
     if (state.busy) throw httpError(409, 'An archive is already running.');
+    const { settings, problem } = settingsStore.forRun();
+    if (problem) throw httpError(503, problem);
     state.busy = true;
     let started = false;
     try {
@@ -229,7 +232,7 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
                 ? 'Nothing to archive: the only records that match these dates are VIP leaves, and VIP leaves stay on the tree.'
                 : 'Nothing to archive: no records match these dates.');
         }
-        const target = await prepareTarget(folder, selection.estimatedBytes);
+        const target = await prepareTarget(folder, settings.folder, selection.estimatedBytes);
         const startedAt = new Date();
         const used = (await query('SELECT file_name FROM visitor_archives WHERE folder = ? AND file_name IS NOT NULL', [target])).map((r) => r.file_name);
         const fileName = files.pickArchiveName(target, startedAt, used, await fs.promises.readdir(target));
@@ -246,8 +249,8 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         const job = {
             runId, trigger, startedBy, criteria, deleteAfter: !!deleteAfter, folder: target, fileName, startedAt, selection, onFinish,
             collectedAt, guard: recentGuard(collectedAt),
-            // the "Leaves on the tree" setting as it is now; a later change only affects later archives
-            leaves: { mode: settingsStore.read().leaves, ...archivedLeaves.countDrawn(selection.records.feedback) },
+            // the "Leaves on the tree" setting as it was at the start; a later change only affects later archives
+            leaves: { mode: settings.leaves, ...archivedLeaves.countDrawn(selection.records.feedback) },
             req: req ? { ip: req.ip, headers: { 'user-agent': req.headers['user-agent'] } } : null
         };
         started = true;
@@ -597,6 +600,7 @@ async function expireFiles(keepFiles, now = new Date(), by = 'system', req = nul
 
 async function overview() {
     const s = settingsStore.read();
+    const note = settingsStore.note(); // problem: why these may not be the saved settings, or null
     const now = new Date();
     const feedbackBefore = schedule.cutoffFor(s.feedback.keep, now);
     const lostFoundBefore = schedule.cutoffFor(s.lostFound.keep, now);
@@ -620,6 +624,7 @@ async function overview() {
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
     return {
         settings: s,
+        ...note,
         limits: settingsStore.LIMITS,
         defaults: { folder: files.DEFAULT_FOLDER },
         folder: await files.checkFolder(s.folder),

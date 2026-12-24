@@ -6,8 +6,7 @@
 // (seeded from backend/config/defaults).
 // <Jun Kai start>
 const express = require('express');
-const paths = require('./paths');
-const { readJson, writeJsonAtomic } = require('./jsonFile');
+const settingsFiles = require('./settingsFile');
 const auth = require('./auth');
 const { logAudit } = require('./audit');
 
@@ -18,8 +17,12 @@ const LIMITS = { idleMinutes: [5, 480] };
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
-// The stored minutes, repaired: 0 stays 0 (never), anything else is clamped, a broken value gives the default
-function read(stored = readJson(paths.dataFile(FILE_NAME), {})) {
+// Only a number is a time: null, an empty text or false would read as 0, which means never
+const file = settingsFiles.open(FILE_NAME, (stored) => (settingsFiles.isNumber(stored.idleMinutes) ? [] : ['idleMinutes']));
+
+// The stored minutes, repaired: 0 stays 0 (never), anything else is clamped, a broken value gives the default. While the
+// file cannot be used: the minutes read last, or the default
+function read(stored = file.lastGood()) {
     const n = Number(isObject(stored) ? stored.idleMinutes : NaN);
     const [min, max] = LIMITS.idleMinutes;
     if (!Number.isFinite(n)) return { ...DEFAULTS };
@@ -38,14 +41,15 @@ function validate(body) {
 }
 
 function write(settings) {
-    writeJsonAtomic(paths.dataFile(FILE_NAME), settings);
+    file.save(settings);
     return settings;
 }
 
 // GET /api/admin/sign-in-settings  every admin's page asks after signing in; PUT  (System Admin) { idleMinutes }
 const router = express.Router();
 router.get('/', auth.requireAuth, (req, res) => {
-    res.json({ success: true, settings: read(), defaults: DEFAULTS, limits: LIMITS });
+    const settings = read();
+    res.json({ success: true, settings, ...file.note(), defaults: DEFAULTS, limits: LIMITS });
 });
 router.put('/', auth.requireAdmin, (req, res) => {
     const result = validate(req.body);
@@ -56,7 +60,7 @@ router.put('/', auth.requireAdmin, (req, res) => {
         res.json({ success: true, settings: result.settings });
     } catch (error) {
         console.error('❌ Could not save the sign-in settings:', error);
-        res.status(500).json({ success: false, error: 'Could not save the settings' });
+        res.status(500).json({ success: false, error: error.forStaff || 'Could not save the settings' });
     }
 });
 

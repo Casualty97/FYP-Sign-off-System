@@ -124,7 +124,11 @@ async function uploadsSize(root = paths.UPLOADS, max = MAX_FILES) {
 // The newest answer, read again at most every 10 minutes (a minute after a failure). The archive modules are loaded
 // when first needed, the same way the windows route reads the archive settings.
 function reader({
-    readSettings = () => require('../archive/visitorSettings').read(),
+    readSettings = () => {
+        const { settings, problem } = require('../archive/visitorSettings').forRun();
+        if (problem) throw new Error(problem); // no sizes for settings that nobody saved
+        return settings;
+    },
     criteriaOf = (s) => require('../archive/visitorRunner').criteriaFromSettings(s),
     runPreview = (criteria) => require('../archive/visitorRunner').preview(criteria),
     defaultFolder = () => require('../archive/visitorFiles').DEFAULT_FOLDER,
