@@ -1,9 +1,9 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
 // The step by step help for a "Database slow" incident. It is drawn in the fault panel of the Maintenance page, in the
-// place of the list "What to try". The server works out every result (backend/features/maintenance/guideRules.js) and
-// sends codes, numbers and times in the guide object of the incident. This file has the words, one for every code, and
-// draws them. The words and the drawing ask the server nothing and have no clock of their own: the time now and the way
+// place of the list "What to try", and part 7 of the incident file shows the saved steps in the same words. The server
+// works out every result (backend/features/maintenance/guideRules.js) and sends codes, numbers and times in the guide
+// object of the incident. This file has the words, one for every code, and draws them. The words and the drawing ask the server nothing and have no clock of their own: the time now and the way
 // a time is written come in with the view. The presses at the end of the file send the three requests of the guide.
 // The steps follow the same rules every time. No AI is used, nothing starts by itself, and no sentence names a cause
 // as proven.
@@ -234,6 +234,16 @@ const maintenanceGuide = (() => {
             // the incident file: the summary of a guide that nobody used, and the steps of an opening before the newest one
             unused: 'Nobody worked through this incident with the guide.',
             earlier: (f) => 'An earlier opening' + (f.day ? ' on ' + f.day : '') + ' also has ' + count(f.n, 'saved step') + '.'
+        },
+        // what only part 7 of the incident file says. It can be read long after the steps, so it says so
+        file: {
+            title: 'What staff checked with the guide', found: 'What the checks found', steps: 'The steps, one by one', newest: 'The newest check of the database',
+            then: 'Below, each step stands with its time and is told as it was then. Who pressed is written in Audit Logs only.',
+            worst: (f) => 'The slowest answer that the alarm saw was ' + (num(f.ms) ? msText(f.ms) : 'not recorded') + '.',
+            unusedNow: 'Nobody has worked through the newest opening of this incident with the guide.',
+            noReading: 'No answer time of the database is saved with these steps.',
+            saving: 'A step was still being worked on or saved when this was read, so it may be missing here.',
+            cause: 'The cause was not confirmed.'
         }
     };
 
@@ -457,6 +467,39 @@ const maintenanceGuide = (() => {
             .map((start) => say('note', 'earlier', { n: others[start], day: view && typeof view.day === 'function' ? view.day(start) : '' }));
     }
 
+    // One saved step of the incident file: what staff did, and what came out of it. Of the checks only their tags stand
+    // here, because the list above has the result that counts, and what was said about the archive and the waits is under
+    // the newest check, because a later step can have changed it. The dot is grey, because green would read as a good result
+    function stepHtml(step, before, guide, view) {
+        const r = step.reading, checks = arr(step.checks).map((c) => ({ c, line: checkLine(c, guide, view) }));
+        const results = checks.filter(({ c }) => !own(WORDS.button, c.key)).map(({ c, line }) => say('check', c.key) + ': ' + line.tag + '.').join(' ');
+        const lines = [r ? figure(r, view) + (step.result ? ' ' + resultText(r, step.result, before).join(' ') : own(WORDS.rounds, r.rounds) ? ' ' + WORDS.rounds[r.rounds] : '') : '',
+            results, ...checks.filter(({ c }) => own(WORDS.button, c.key)).map(({ line }) => line.text)];
+        return '<li class="is-none"><i></i><time>' + miEsc(clockOf(view)(step.at)) + '</time><span>' + miEsc(say('did', step.did)) + lines.filter(Boolean).map((text) => '<small>' + miEsc(text) + '</small>').join('') + '</span></li>';
+    }
+
+    // Part 7 of the incident file: what the saved steps of the newest opening hold, in the words of the panel. '' for an
+    // incident without a guide. view: { clock(ms), day(ms) }. It has no button, shows no step that was not saved, and names
+    // nobody. It always ends with the sentence that the cause was not confirmed
+    function filePart(guide, view) {
+        if (!guide || typeof guide !== 'object') return '';
+        view = { ...view, file: true };
+        const p = (text) => '<p>' + miEsc(text) + '</p>', soft = (text) => (text ? '<p class="mt-soft">' + miEsc(text) + '</p>' : ''), title = (key) => '<h5>' + miEsc(WORDS.file[key]) + '</h5>';
+        const wrap = (inner) => '<div class="mt-file-wide"><section class="mt-fsec mt-inv mt-checked"><h4><i>7</i>' + miEsc(WORDS.file.title) + '</h4>' + inner + '</section></div>';
+        if (!isFull(guide)) return wrap(soft(offText(guide)));
+        const s = guide.summary, steps = arr(s.steps), others = earlier(guide, view), sure = s.confirmed || {};
+        // steps that are not shown, whatever the reason: a file that leaves them out must not read as complete
+        const missing = [s.unread > 0 ? say('note', 'unread', { n: s.unread }) : '', guide.pressing === true ? WORDS.file.saving : ''].filter(Boolean);
+        const rest = [...missing, ...others].map(soft).join('');
+        if (s.used !== true) return wrap((missing.length ? '' : soft(others.length ? WORDS.file.unusedNow : WORDS.note.unused)) + rest);
+        const facts = [arr(sure.seen).length ? join(arr(sure.seen).map((code) => say('cause', code))) + '.' : '', ...arr(sure.archives).map((run) => miLower(say('ended', 'known', run, view)))].filter(Boolean);
+        return wrap(p(slowText(guide, true, view) + ' ' + say('file', 'worst', { ms: s.worst }) + ' ' + usualText(s.usual)) + facts.map((text) => p('Confirmed: ' + text)).join('') +
+            (guide.closed === true ? p(say('closing', s.closing, { closedAt: s.closedAt, clearAfter: guide.clearAfter }, view)) : '') + soft(beganText(s.asked, view)) +
+            title('found') + soft(sumText(s)) + listHtml([...arr(s.leads), ...arr(s.notKnown), ...arr(s.clear)], guide, view) + soft(blindText(s)) + arr(s.leftOut).map((step) => soft(leftOutText(step))).join('') +
+            title('steps') + soft(WORDS.file.then) + '<ul class="mt-log is-steps">' + steps.map((step, i) => stepHtml(step, (lastRead(steps.slice(0, i)) || {}).reading, guide, view)).join('') + '</ul>' +
+            title('newest') + (newestHtml(guide, view) || soft(WORDS.file.noReading)) + rest + '<p class="mt-gap"><b>' + miEsc(WORDS.file.cause) + '</b></p>');
+    }
+
     // The presses. From here down the file asks the server and reads the clock, for the three routes of the guide only.
     const LIMIT_MS = 30000; // for one press. The server may take about 20 seconds
     const QUIET_MS = 600; // after an answer was drawn: a double click must not answer the question that comes next
@@ -503,14 +546,26 @@ const maintenanceGuide = (() => {
         if (show) show.scrollIntoView({ block: 'nearest' });
     }
 
+    // A load that was asked before the answer of a press can arrive after it, with an older guide: one of an earlier
+    // opening, or one with more steps left for the same opening. The guide of the answer stays then
+    function newestGuide(key, data) {
+        const kept = st.newest.get(key), g = data ? data.guide : null;
+        if (g && kept && (g.opening < kept.opening || (g.opening === kept.opening && g.stepsLeft > kept.stepsLeft))) data.guide = kept;
+        return data ? data.guide : null;
+    }
+
+    // part 7 of the incident file, from the same guide as the fault panel. data: the detail of the incident from miData()
+    function file(id, data) {
+        const { clock } = viewOf(String(id));
+        // an incident can open again within the hour, so an earlier opening has its time too
+        const day = (ms) => (clock(ms) ? new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'long' }) + ' at ' + maintenanceVerdict.when(ms, ms) : '');
+        return filePart(newestGuide(String(id), data), { clock, day });
+    }
+
     // the guide of an incident for the fault panel, with what this page knows about its presses. data: its detail from miData()
     function html(id, data) {
         const key = String(id);
-        // A load that was asked before the answer of a press can arrive after it, with an older guide: one of an
-        // earlier opening, or one with more steps left for the same opening. The guide of the answer stays then
-        const kept = st.newest.get(key), g = data ? data.guide : null;
-        if (g && kept && (g.opening < kept.opening || (g.opening === kept.opening && g.stepsLeft > kept.stepsLeft))) data.guide = kept;
-        const guide = data ? data.guide : null, u = st.unsaved.get(key), n = st.notice.get(key);
+        const guide = newestGuide(key, data), u = st.unsaved.get(key), n = st.notice.get(key);
         // the step of a press is not shown under another opening
         if (u && isFull(guide) && guide.opening !== u.opening) st.unsaved.delete(key);
         if (running(n) && guide !== n.had && !(guide && guide.pressing === true)) st.notice.delete(key);
@@ -571,6 +626,6 @@ const maintenanceGuide = (() => {
         return true;
     }
 
-    return { VERSION, UNKNOWN, WORDS, say, checkLine, isFull, isSaved, panel, earlier, html, press };
+    return { VERSION, UNKNOWN, WORDS, say, checkLine, isFull, isSaved, panel, earlier, filePart, html, file, press };
 })();
 // <Jun Kai end>
