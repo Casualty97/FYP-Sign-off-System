@@ -53,21 +53,22 @@ const maintenanceVerdict = (() => {
     }
     // The server decides what may be claimed (readiness.js), and only the words are made here. An answer that does not
     // belong to the run on the page claims nothing
-    const SUBJECT = { start: 'the start screen', db: 'the database', questions: 'the questions', save: 'saving a sign off' };
+    const SUBJECT = { start: 'the start screen', db: 'the database', questions: 'the questions', save: 'saving a sign off', mail: 'email' };
     const OLD_ANSWER_MS = 3 * 60000; // the header button asks every minute, the page more often
     function claim(o, now) {
         const r = o.readiness && o.readiness.runAt === o.lastRun.at ? o.readiness : {}, tab = r.tablets || {}, last = toMs(tab.lastAt), missing = r.noAnswer || [];
         const tablets = tab.state === 'online' ? (tab.online ? (tab.online === 1 ? '1 tablet is online.' : tab.online + ' tablets are online.') : 'A tablet last reported at ' + when(last, now) + '.')
             : tab.state === 'stopped' ? 'The last one reported at ' + when(last, now) + '.' : ['none-today', 'never'].includes(tab.state) ? 'No tablet has reported today.' : '';
         const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Email is not set up.' : 'Email could not be checked.';
-        const say = (v, ...parts) => Object.assign({ level: r.level, icon: 'check' }, v, { sub: [...parts, checkedPart(o, now), o.alarms && o.alarms !== 'on' ? 'Fault alarms are off.' : ''].filter(Boolean).join(' ') });
+        // the band shows two lines, so a sentence that needs the room leaves the time to the map ("Last walk")
+        const say = (v, ...parts) => Object.assign({ level: r.level, icon: 'check' }, v, { sub: [...parts, v.s === 'ok' ? checkedPart(o, now) : '', o.alarms && o.alarms !== 'on' ? 'Fault alarms are off.' : ''].filter(Boolean).join(' ') });
         if (r.level === 'ready') return say({ s: 'ok', pill: 'Ready', text: 'Visitors can sign off.', dot: 'Visitors can sign off' }, tablets, email);
         if (r.level === 'passed') return say({ s: 'ok', pill: 'Checks passed', text: 'The sign off checks passed.', dot: 'Checks passed' }, tablets, email);
-        if (r.level === 'quiet') return say({ s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'No tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' }, tablets, email, email ? 'The other checks on the server passed.' : 'The checks on the server passed.');
+        if (r.level === 'quiet') return say({ s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'No tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' }, tablets, email ? email.slice(0, -1) + ', the other checks passed.' : 'The checks on the server passed.');
         if (r.level === 'incomplete') {
-            const names = list(missing.filter((m) => SUBJECT[m.step]).map((m) => SUBJECT[m.step])), quiet = tab.state === 'stopped';
+            const names = list(missing.filter((m) => m.why !== 'not-set-up').map((m) => SUBJECT[m.step])), quiet = tab.state === 'stopped';
             return say({ s: quiet ? 'warn' : 'off', pill: 'No answer', icon: 'alert', text: 'Some checks gave no answer.', dot: 'Some checks gave no answer', link: quiet ? 'tablets' : undefined },
-                names[0].toUpperCase() + names.slice(1) + ' could not be checked.', email, quiet ? 'No tablet is reporting, the last one at ' + when(last, now) + '.' : tablets);
+                names[0].toUpperCase() + names.slice(1) + ' could not be checked.', quiet ? 'No tablet is reporting.' : tablets, mail && mail.why === 'not-set-up' ? email : '');
         }
         if (r.clockBack) return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'It is not known how old the last check is.', sub: 'The clock of the server PC was set back after it. Press Check now to check again.', dot: 'Not checked lately' };
         return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'The result of the last check is not known.', sub: 'Press Check now to check again.', dot: 'Not checked' };
