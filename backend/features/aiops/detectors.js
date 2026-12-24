@@ -367,7 +367,7 @@ function riseOf(points, start) {
             && low.every((v, i) => i < at + 2 || v - low[i - 2] <= (low[end] - low[at]) / 2);
     };
     const climb = [first, begun].find(even);
-    if (seg[end].t - seg[done].t > (seg[end].t - seg[climb === undefined ? first : climb].t) / 3) return { ...level, over: seg[done] };
+    if (seg[end].t - seg[done].t > (seg[end].t - seg[climb === undefined ? first : climb].t) / 3) return { ...level, over: top < Math.max(...run) ? null : seg[done] }; // no time when the top came before that fall
     return climb === undefined ? unsure : { shape: 'climb', ...stretch(climb, end) };
 }
 
@@ -415,7 +415,7 @@ function riseText(metric, rise, { points, start, now }) {
         // from the two levels the text names, so the three numbers always fit each other. A slow rise lasts for days, and
         // with one decimal its rate could be twice the real one
         const speed = (newest.v - rise.from.v) / hours;
-        const perHour = speed < 0.5 ? Math.round(speed * 100) / 100 : round1(speed);
+        const perHour = speed < 0.3 ? Math.round(speed * 100) / 100 : round1(speed);
         if (perHour < 0.2 && /stayed/.test(lastHours)) lastHours = ''; // the rate says as much
         const rate = `about ${perHour} % per hour for ${hoursText(hours)}`;
         const old = now - newest.t > 3 * gapOf(points); // the newest average ended more than two averages ago

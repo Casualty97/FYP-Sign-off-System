@@ -437,6 +437,8 @@ test('each rule for the words of a rise has a series that needs it', () => {
         [disk, [...even(50, 76), ...ramp(45, 76, 96), ...after(10, 74)], /^Disk went up to 96 % from about 76 % earlier, 75 % at 12:00/],
         [disk, [...even(40, 73), ...ramp(20, 73, 79), ...flat(7, 76)], /^Disk went up to 79 % from about 73 % earlier, 76 % at 12:00/],
         [memory, [...flat(20, 60), ...flat(25, 90), ...flat(10, 20), ...ramp(10, 20, 88), ...flat(40, 88)], /^Memory went up to 88 % from about 20 % earlier/],
+        // no "over by": that time would be the end of the second rise, and the 99 % came before it
+        [memory, [...flat(30, 72), ...ramp(15, 72, 82), ...ramp(12, 91, 99), ...even(10, 99), ...ramp(8, 74, 83), ...even(14, 83)], /^Memory went up to 99 % from about 72 % earlier, 83 % at .*, is 83 %\.$/],
         // what counts as a jump, and which ones are told
         [memory, [...flat(10, 73), ...flat(5, 80), ...ramp(4, 80, 99)], /It did not go up evenly/],
         [memory, [...even(10, 68), ...even(15, 71), ...ramp(8, 71, 84), 99], /It did not go up evenly/],
