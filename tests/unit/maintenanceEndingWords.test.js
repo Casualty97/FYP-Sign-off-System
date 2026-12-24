@@ -9,7 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { memoryStore } = require('../../backend/features/aiops/incidents');
+const { memoryStore, createEngine } = require('../../backend/features/aiops/incidents');
 const { incidentRoutes, incidentPage } = require('./helpers/incidentPage');
 
 const START = Date.parse('2026-12-23T01:00:00Z'); // 9:00 am in Singapore
@@ -26,10 +26,14 @@ async function shown(events, { now = 30, closed = 20, conf = {}, ...more } = {})
         status: closed === null ? 'open' : 'resolved', opened_at: at(0), last_seen_at: at(10), resolved_at: closed === null ? null : at(closed), resolved_by: closed === null ? null : 'auto', verdict: null, ...more
     });
     for (const [minute, type, detail] of events) await store.addEvent(id, type, detail, at(minute));
+    return onPage(store, id, now);
+}
+// what the page says at the minute now about one incident of a store
+async function onPage(store, id, now) {
     const clock = Date.now;
     Date.now = () => START + now * 60000;
     try {
-        const [row] = await routes.list(store);
+        const row = (await routes.list(store)).find((i) => i.id === id);
         return incidentPage(Date.now()).show(row, await routes.card(store, id));
     } finally { Date.now = clock; }
 }
@@ -59,10 +63,10 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
     ['because the database answered again', [[20, 'resolved', { auto: true, reason: 'database-back' }]], {}, 'Working again after 20 min', 'The database answered again, so the incident closed by itself. No fix was run.', ['9:20 am The database answered again, so the incident closed']],
     ['that was only a test', [[1, 'fix', { ...JANE[2], test: true }], [1, 'fix-done', { ...STARTED[2], test: true }], [10, 'resolved', { auto: true }]], { ...TEST, closed: 10 }, 'Closed by itself after 10 min', 'A test incident closes by itself after 10 minutes.',
         ['Approved by jane Test: nothing was started', 'The test incident closed by itself']],
-    ['that came back after a fix that passed, and then closed with no fix', [AUTO, STARTED, PASSED, QUIET, [60, 'reopened', {}], [80, 'resolved', { auto: true }]], { closed: 80, now: 90, last_seen_at: at(70) }, 'Closed by itself after 20 min',
+    ['that came back after a fix that passed, and then closed with no fix', [AUTO, STARTED, PASSED, QUIET, [60, 'reopened', {}], [80, 'resolved', { auto: true }]], { closed: 80, now: 90, last_seen_at: at(70) }, 'Closed by itself 20 min after it came back',
         `The alarm was last on at 10:10 am. At 10:20 am it was off, so the incident closed by itself. No fix was run from this incident since it came back.${CAUSE}`,
         ['No fix was approved since it came back A fix ran before it came back, and none since'], ['Closed', '0 fixes passed their checks', 'green', 'itself', 'done']],
-    ['that came back, and the checks after its second fix failed', [AUTO, STARTED, PASSED, QUIET, [60, 'reopened', {}], [61, 'fix', JANE[2]], [62, 'fix-done', STARTED[2]], [63, 'fix-verified', FAILED[2]], [80, 'resolved', { auto: true }]], { closed: 80, now: 90, last_seen_at: at(70) }, 'Closed after 20 min',
+    ['that came back, and the checks after its second fix failed', [AUTO, STARTED, PASSED, QUIET, [60, 'reopened', {}], [61, 'fix', JANE[2]], [62, 'fix-done', STARTED[2]], [63, 'fix-verified', FAILED[2]], [80, 'resolved', { auto: true }]], { closed: 80, now: 90, last_seen_at: at(70) }, 'Closed 20 min after it came back',
         `jane approved the fix at 10:01 am, but the checks right after it failed. The alarm was last on at 10:10 am. At 10:20 am it was off, so the incident closed by itself.${CAUSE}`,
         ['Approved by jane Fix ran: Start the kiosk server, approved by jane (its checks failed)'], ['Closed', '0 fixes passed their checks', 'red', 'person', '']],
     ['after two runs, with a clock that was set back between them: the run that was written last counts', [[21, ...JANE.slice(1)], [22, ...STARTED.slice(1)], [23, ...PASSED.slice(1)], [6, ...AUTO.slice(1)], [7, ...STARTED.slice(1)], [8, ...FAILED.slice(1)], QUIET], {}, 'Closed after 20 min',
@@ -70,7 +74,7 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
     ['whose alarm has no usable time', [QUIET], { last_seen_at: at(25) }, 'Closed by itself after 20 min', `The alarm was off, so the incident closed by itself. No fix was run from this incident.${CAUSE}`],
     ['of a fix that passed, marked as a false alarm later', [AUTO, STARTED, PASSED, QUIET], { verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(25) }, 'False alarm',
         `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${OFF} omar marked it as a false alarm at 9:25 am.`, [], ['False alarm', '0 fixes passed their checks', 'green', 'person', '']],
-    ['of a fix that passed more than a week ago', [AUTO, STARTED, PASSED, QUIET], { now: 8 * 1440 }, 'Closed after a fix, lasted 20 min',
+    ['of a fix that passed more than a week ago', [AUTO, STARTED, PASSED, QUIET], { now: 8 * 1440 }, 'Closed after a fix, open for 20 min',
         'The kiosk ran the fix by itself on 23 Dec, 9:01 am, and the checks right after it found the kiosk server working. The alarm was last on 23 Dec, 9:10 am. On 23 Dec, 9:20 am it was off, so the incident closed by itself.', [], ['Fix ran, checks passed', '0 fixes passed their checks', 'green', 'itself', 'done']]
 ]) {
     test(`a closed incident ${name}`, async () => {
@@ -145,6 +149,27 @@ test('a fix that ran and may run by itself: the incident is still open, and what
         if (before === undefined) delete process.env.KIOSK_AUTOMATION;
         else process.env.KIOSK_AUTOMATION = before;
     }
+});
+
+test('a database outage that came back is timed from then, and one whose end nobody saw gets no length and no end time', async () => {
+    const db = () => {
+        const store = memoryStore(), engine = createEngine({ store, now: () => new Date(START), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10 }) });
+        return { store, outage: (since, until, endKnown = true) => engine.recordOutage({ since: Date.parse(at(since)), until: Date.parse(at(until)), lastFailedAt: Date.parse(at(until - (endKnown ? 1 : 0))), failures: 4, endKnown }) };
+    };
+    const { store, outage } = db(), id = await outage(0, 45);
+    const once = await onPage(store, id, 50);
+    assert.deepEqual([once.title, once.sentence], ['Working again after 45 min', 'The database answered again, so the incident closed by itself. No fix was run.']);
+    assert.equal(await outage(55, 59), id);
+    const again = await onPage(store, id, 60);
+    for (const text of [again.title, again.file, again.feed, again.tip, again.band]) assert.ok(text.includes('orking again 4 min after it went down again'), text);
+    // down from 9:03, the last check that failed at 10:02, then the PC was off: the database answered again hours later
+    const off = db(), dark = await onPage(off.store, await off.outage(3, 62, false), 800);
+    assert.deepEqual([dark.title, dark.sentence], ['Closed', 'The last check that failed was at 10:02 am. The database answered again later, and when is not known. No fix was run.']);
+    assert.ok(dark.file.includes('10:02 am The last check that failed. When the database answered again is not known 4 How it ended'), dark.file);
+    assert.doesNotMatch([dark.file, dark.feed, dark.tip, dark.band, dark.panel].join(' '), /Working again|59 min|so the incident closed/);
+    // only the outage whose end nobody saw is told that way
+    assert.equal(await outage(63, 70, false), id);
+    assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last check that failed.'));
 });
 
 test('the list with every incident is not headed "by itself", because it also has the ones a person closed', async () => {

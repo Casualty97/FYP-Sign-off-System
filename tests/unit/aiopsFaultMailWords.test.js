@@ -263,18 +263,18 @@ const OFF = off('9:14 am', '9:24 am');
 const CAUSE = ' The app cannot say what ended the fault.';
 const NO_FIX = ` No fix was run from this incident.${CAUSE}`;
 const PAGE = {
-    'a fix the app started whose checks passed': ['Closed after a fix, lasted 14 min', RAN + GOOD + OFF],
-    'a fix an admin approved': ['Closed after a fix, lasted 14 min', APPROVED + GOOD + OFF],
-    'a longer quiet time in the settings gives the fix longer': ['Closed after a fix, lasted 34 min', RAN + GOOD + off('9:14 am', '9:44 am')],
+    'a fix the app started whose checks passed': ['Closed after a fix, open for 14 min', RAN + GOOD + OFF],
+    'a fix an admin approved': ['Closed after a fix, open for 14 min', APPROVED + GOOD + OFF],
+    'a longer quiet time in the settings gives the fix longer': ['Closed after a fix, open for 34 min', RAN + GOOD + off('9:14 am', '9:44 am')],
     'a fix whose checks failed, then somebody starts it on the PC': ['Closed after 14 min', RAN + BAD + OFF + CAUSE],
     'the same, repaired by an admin an hour later: named with the note, and the fix is not called a success': ['Closed by jane after 66 min', `${RAN.replace('9:10', '9:20')}${BAD}jane marked it as fixed at 10:16 am.`],
     'a server that answers while its wall page does not load: not called fixed, because the alarm does not look at the wall': ['Closed after 14 min', APPROVED + BAD + OFF + CAUSE],
     'a check after the fix that could not be written down': ['Closed after 14 min', `${RAN}, but no clear result is recorded, so it is not known whether it helped. ${OFF}${CAUSE}`],
-    'a good start whose result was written down as a failed one: its checks still passed': ['Closed after a fix, lasted 14 min', RAN + GOOD + OFF],
+    'a good start whose result was written down as a failed one: its checks still passed': ['Closed after a fix, open for 14 min', RAN + GOOD + OFF],
     'a start that failed': ['Closed after 14 min', `${RAN}, but the start is recorded as failed. ${OFF}${CAUSE}`],
     'a start that never answered, because the admin server stopped in the middle of it': ['Closed after 14 min', `${RAN}, but no clear result is recorded, so it is not known whether it helped. ${OFF}${CAUSE}`],
     'a start that found the kiosk server running already': ['Closed after 14 min', `${APPROVED}, but the kiosk server was already running, so nothing was started. ${OFF}${CAUSE}`],
-    'a fix that worked, but the kiosk server fell over again and somebody started it on the PC': ['Closed after a fix, lasted 64 min', APPROVED + GOOD + off('10:04 am', '10:14 am')],
+    'a fix that worked, but the kiosk server fell over again and somebody started it on the PC': ['Closed after a fix, open for 64 min', APPROVED + GOOD + off('10:04 am', '10:14 am')],
     'no fix, the kiosk server': ['Closed by itself after 14 min', OFF + NO_FIX],
     'no fix, a visitor path step': ['Closed by itself after 14 min', OFF + NO_FIX],
     'a dry run is not a fix that ran': ['Closed by itself after 14 min', OFF + NO_FIX],
@@ -315,6 +315,26 @@ for (const [name, options, play] of ENDINGS) {
         assert.doesNotMatch(Object.values(said).join(' '), /fixed (by itself|after)|working again|works again|saw it working|did not help|did not work/i);
     }));
 }
+
+test('an incident that came back: the page shows when it first opened, so its length says "after it came back" in every place', () => quietly(async () => {
+    for (const [fixAgain, title, how] of [[false, 'Closed by itself 14 min after it came back', 'The alarm was last on at 9:44 am.'], [true, 'Closed after a fix, 14 min after it came back', 'jane approved the fix at 9:40 am']]) {
+        const k = kiosk();
+        const id = await k.down();
+        await k.approve(id); // jane's fix is good, so the incident closes at 9:24
+        await k.run(20);
+        k.w.up = false;
+        await k.run(10); // open again at 9:40, as the same incident
+        if (fixAgain) await k.approve(id);
+        else k.w.up = true; // somebody starts it on the PC
+        await k.run(30);
+        const said = incidentPage(k.w.t).show((await routes.list(k.store))[0], await routes.card(k.store, id));
+        assert.deepEqual([said.title, said.sentence.slice(0, how.length)], [title, how]);
+        for (const text of [said.file, said.tip]) assert.ok(text.includes('23 Dec 2026, 9:10 am'), text);
+        for (const text of [said.file, said.feed, said.tip, said.band.replace('Incident closed', 'Closed')]) assert.ok(text.includes(`${title}.`), text);
+        // it came back within an hour of its first email, so no email was sent about the second time
+        assert.deepEqual([k.mails('Fault').length, k.mails('Fixed').length], [1, 1]);
+    }
+}));
 
 test('a fix whose kiosk server was down again at the next health check gets no credit, whenever it was approved', async () => {
     // approved in the last minute before the 9:15 health check, the times cannot tell it from a fix that held: the

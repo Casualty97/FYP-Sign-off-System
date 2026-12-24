@@ -259,7 +259,9 @@ function miClosed(inc) {
     const { reason, from } = inc.closing || {}, found = miFound(miRun(inc)), at = miAt(inc.resolved_at);
     const by = inc.resolved_by && inc.resolved_by !== 'auto' ? inc.resolved_by : '';
     const sec = ((miMs(inc.resolved_at) || 0) - (miMs(from || inc.opened_at) || 0)) / 1000;
-    const dur = sec >= 1 ? incidentShort(sec) : '', after = dur ? ' after ' + dur : '';
+    // the time beside these words is the first opening, so the length of an incident that came back says where it starts
+    const back = !from || miMs(from) === miMs(inc.opened_at) ? '' : reason === 'database-back' ? ' after it went down again' : ' after it came back';
+    const dur = sec >= 1 ? incidentShort(sec) : '', after = !dur ? '' : back ? ' ' + dur + back : ' after ' + dur;
     const ran = found ? miRunWords(inc) + ' ' : '';
     if (miIsRestart(inc)) {
         const gap = miRestartGap(inc);
@@ -269,6 +271,8 @@ function miClosed(inc) {
     }
     // the installer's own account: the step that failed, the database, and whether the nightly update tries it again
     if (miIsPutBack(inc)) return ['itself', 'Previous version back' + after, inc.explanation ? String(inc.explanation) : 'The installer put the previous version back.'];
+    // the PC was off or asleep when the database answered again: the closing time is the last check that failed
+    if (reason === 'database-back' && miEv(inc).endKnown === false) return ['itself', 'Closed', 'The last check that failed was ' + at + '. The database answered again later, and when is not known. No fix was run.'];
     if (reason === 'database-back') return ['itself', 'Working again' + after, 'The database answered again, so the incident closed by itself. No fix was run.'];
     if (reason === 'detector-off') return ['person', 'Closed' + after, ran + 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'];
     if (by) {
@@ -278,7 +282,7 @@ function miClosed(inc) {
     }
     if (reason === 'test') return ['itself', 'Closed by itself' + after, 'A test incident closes by itself after 10 minutes.'];
     if (reason !== 'quiet') return ['person', 'Closed' + after, ran + 'The incident closed ' + at + '. Why it closed is not recorded.'];
-    if (miFixEnded(inc)) return [miRun(inc).automatic ? 'itself' : 'person', 'Closed after a fix' + (dur ? ', lasted ' + dur : ''), ran + miQuietWords(inc)];
+    if (miFixEnded(inc)) return [miRun(inc).automatic ? 'itself' : 'person', 'Closed after a fix' + (!dur ? '' : back ? ',' + after : ', open for ' + dur), ran + miQuietWords(inc)];
     const cannot = ' The app cannot say what ended the fault.';
     if (!found) return ['itself', 'Closed by itself' + after, miQuietWords(inc) + ' ' + miRunWords(inc) + cannot];
     return [miRun(inc).automatic && found !== 'checks' && found !== 'start' ? 'itself' : 'person', 'Closed' + after, ran + miQuietWords(inc) + cannot];
@@ -1258,7 +1262,7 @@ function miFileSteps(inc, data) {
             case 'resolved':
                 if (d.reason === 'false-alarm') break;
                 out.push(['', ev.at, d.reason === 'detector-off' ? 'Closed, because its detector was switched off'
-                    : d.reason === 'database-back' ? 'The database answered again, so the incident closed'
+                    : d.reason === 'database-back' ? (miEv(inc).endKnown === false && miMs(ev.at) === miMs(inc.resolved_at) ? 'The last check that failed. When the database answered again is not known' : 'The database answered again, so the incident closed')
                         : d.reason === 'starter-restart' ? 'startAll.js started the admin server again'
                             : d.reason === 'update-put-back' ? 'The installer put ' + miBuild(miEv(inc).from, 'the previous build') + ' back'
                             : d.by ? 'Closed by ' + d.by : !d.auto ? 'The incident closed' : inc.test ? 'The test incident closed by itself' : 'The alarm was off, so the incident closed']);
