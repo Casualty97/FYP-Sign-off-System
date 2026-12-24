@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
 // The AI Settings page: one switch for every AI feature of the kiosk, and one switch per feature.
-//   all            off: no AI model runs and nothing is sent to an online AI service, whatever the rows say
+//   all            off: none of the features below runs and nothing is sent to an online AI service, whatever the rows say
 //   incidentAdvisor  the local AI that explains each incident (Ollama). Its switch is advisor.enabled in the incident
 //                  settings (aiops-settings.json), so the incident settings (Maintenance & Diagnostics) and this page change the same value
 //   reportModels   the AI modes of Feedback Reports: Xenova on this PC, and Qwen, Gemma and LocalGPT through Ollama

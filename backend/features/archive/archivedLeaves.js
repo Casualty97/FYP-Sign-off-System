@@ -41,8 +41,9 @@ function nameShown(retention) {
     return value === 'longterm' || value === 'indefinite';
 }
 
-// The tree's rule for a gold leaf (mapRowsToVisitors in the tree routes): the name is on the VIP list and the tree
-// shows the name. vipNames: the lower-case names of vip_management (vipNameSet).
+// A VIP leaf: the name is on the VIP list and the tree shows the name (mapRowsToVisitors in the tree routes). The tree
+// also draws the leaves of the VIP tablet in gold; those are archived like any other.
+// vipNames: the lower-case names of vip_management (vipNameSet).
 function isVipLeaf(name, retention, vipNames) {
     const shown = String(name || '').trim();
     return nameShown(retention) && !!shown && vipNames.has(shown.toLowerCase());
@@ -52,8 +53,8 @@ function isVipLeaf(name, retention, vipNames) {
 const vipNameSet = (rows) => new Set((rows || []).map((v) => String(v.name || '').trim().toLowerCase()).filter(Boolean));
 
 // The ids of the VIP leaves among the feedback rows that match `where` (SQL about the table as f, with its params).
-// Used by everything that archives or bulk-deletes submissions, so that a gold leaf never leaves the tree that way.
-// The SQL only narrows the rows down by name; isVipLeaf decides, with the tree's own rule.
+// Used by everything that archives or bulk-deletes submissions, so that a VIP leaf never leaves the tree that way.
+// The SQL only narrows the rows down by name; isVipLeaf decides.
 async function vipLeafIds(where, params = []) {
     const query = async (sql, values) => (await db().pool.promise().query(sql, values))[0];
     let listed;
