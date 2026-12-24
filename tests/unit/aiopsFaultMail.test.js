@@ -176,8 +176,8 @@ test('fixed: sent once it stayed fixed for 10 minutes; back inside the 10 minute
     s.later(10);
     await s.mail.sweep();
     await s.mail.sweep();
-    assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)', 'Fixed: Kiosk server down (2 checks in a row)']);
-    assert.match(s.world.sent[1].text, /No fix was run from this incident since it came back\. The app does not know whether somebody did something on the PC\./);
+    assert.deepEqual(s.subjects(), ['Fault: Kiosk server down (2 checks in a row)', 'Closed: Kiosk server down (2 checks in a row)']);
+    assert.match(s.world.sent[1].text, /No fix was run from this incident since it came back\. The app cannot say what ended the fault\. The app does not know whether somebody did something on the PC\./);
 });
 
 test('no admin with an email: one warning in the terminal, kept waiting, sent once an address is added', async () => {
@@ -223,11 +223,11 @@ test('back after the fixed email: a new fault, mailed at once, also within an ho
     s.later(3);
     await s.reopen(id); // minute 15: a new episode
     await s.mail.sweep();
-    assert.deepEqual(s.subjects().map((x) => x.split(':')[0]), ['Fault', 'Fixed', 'Fault']);
+    assert.deepEqual(s.subjects().map((x) => x.split(':')[0]), ['Fault', 'Closed', 'Fault']);
     assert.match(s.world.sent[2].text, /The email of 9 Dec 2026, 10:12 am said that the incident of this fault was closed\. The fault is open again\./);
 });
 
-test('who fixed it: an approved fix names the admin and the fix; a test or dry run fix does not count', async () => {
+test('who fixed it: an approved fix names the fix and no login name; a test or dry run fix does not count', async () => {
     const s = setup({ emails: ['a@example.com'] });
     await primed(s);
     const id = await s.open();
@@ -242,7 +242,7 @@ test('who fixed it: an approved fix names the admin and the fix; a test or dry r
     await s.resolve(id);
     s.later(10);
     await s.mail.sweep();
-    assert.match(s.world.sent[1].text, /admin1 approved the fix "Start the kiosk server"\. The start went through, but no clear result of the checks after it is recorded/);
+    assert.match(s.world.sent[1].text, / an admin approved the fix "Start the kiosk server"\. The start went through, but no clear result of the checks after it is recorded/);
 
     const t = setup({ emails: ['a@example.com'] });
     await primed(t);
@@ -254,7 +254,7 @@ test('who fixed it: an approved fix names the admin and the fix; a test or dry r
     await t.resolve(other, { by: 'admin2', note: 'restarted the PC' });
     t.later(10);
     await t.mail.sweep();
-    assert.match(t.world.sent[1].text, /admin2 marked it as fixed\. Their note: "restarted the PC"/);
+    assert.match(t.world.sent[1].text, / an admin marked it as fixed\. Their note: "restarted the PC"/);
 
     const u = setup({ emails: ['a@example.com'] });
     await primed(u);
@@ -376,10 +376,13 @@ test('titles and notes are escaped in the HTML email', async () => {
     assert.ok(s.world.sent[0].html.includes('&lt;b&gt;down&lt;/b&gt;'));
 });
 
-// one admin and a check every minute. words(): the first word of every email so far
+// one admin and a check every minute, and an incident is closed by an admin who marks it as fixed, unless a test says
+// otherwise. words(): the first word of every email so far
 async function playing(options = {}) {
     const s = setup({ emails: ['a@example.com'], ...options });
     await primed(s);
+    const { resolve } = s;
+    s.resolve = (id, detail = { by: 'jane' }, fields) => resolve(id, detail, fields);
     s.words = () => s.subjects().map((x) => x.split(':')[0]);
     s.run = async (minutes) => { for (let i = 0; i < minutes; i++) { s.later(1); await s.mail.sweep(); } };
     s.last = () => s.world.sent[s.world.sent.length - 1];
@@ -393,7 +396,8 @@ test('"Fixed" goes out only when the newest check finds the fault gone; without 
     const kiosk = 'The newest check of the kiosk server, at';
     const step = 'The newest visitor path check, at';
     const none = (what) => `The app has no recent ${what}, so it cannot say whether the fault is gone.`;
-    for (const [name, fault, check, minutesOld, wanted] of [
+    // an admin marked it as fixed, or its alarm stayed quiet: that one waits for the check too, but nobody knows what ended it
+    for (const [closing, gone] of [[{ by: 'jane' }, 'Fixed'], [{ auto: true }, 'Closed']]) for (const [name, fault, check, minutesOld, wanted] of [
         ['the kiosk server answers', {}, 'ok', 0, ['Fixed', `${kiosk} 9 Dec 2026, 10:16 am, got an answer.`]],
         ['a check that is 11 minutes old still counts', {}, 'ok', 11, ['Fixed', `${kiosk} 9 Dec 2026, 10:05 am, got an answer.`]],
         ['an older one does not', {}, 'ok', 12, ['Closed', none('check of the kiosk server')]],
@@ -411,13 +415,13 @@ test('"Fixed" goes out only when the newest check finds the fault gone; without 
         const id = await s.open(fault);
         await s.run(1); // 10:01
         s.later(5);
-        await s.resolve(id); // 10:06
+        await s.resolve(id, closing); // 10:06
         for (let i = 0; i < 80 && s.world.sent.length < 2; i++) {
             s.world.check = check;
             s.world.checkedAt = s.world.t + (1 - minutesOld) * MINUTE;
             await s.run(1);
         }
-        assert.deepEqual(s.words(), ['Fault', wanted[0]], name);
+        assert.deepEqual(s.words(), ['Fault', wanted[0] === 'Fixed' ? gone : 'Closed'], name);
         assert.equal(s.world.t - START, (wanted[0] === 'Fixed' ? 16 : 76) * MINUTE, name);
         assert.ok(s.last().text.includes(wanted[1]), `${name}: ${s.last().text}`);
         assert.equal(s.last().subject.endsWith('(sent late)'), wanted[0] === 'Closed', name);

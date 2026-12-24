@@ -111,43 +111,66 @@ function episodeEvents(events, episodeAt) {
     return written.filter((event) => !(ms(event.at) < since));
 }
 
+// No email names a person, because a login name does not belong in a mailbox: it says "an admin", and only when the event
+// names one. A run that found the kiosk server running started nothing, so it is told as a request and not as a run
 function runLine(run, at) {
-    const ran = run.automatic ? `At ${at} the app ran the fix "${run.label}" by itself` : `At ${at} ${run.by || 'an admin'} approved the fix "${run.label}"`;
+    const fix = run.label ? `the fix "${run.label}"` : 'a fix (its name is not recorded)';
+    const did = run.automatic ? `the app ${run.nothing ? 'was about to run' : 'ran'} ${fix} by itself` : run.by ? `an admin approved ${fix}` : `${fix} ${run.nothing ? 'was asked for' : 'ran'}`;
+    const who = run.automatic || run.by ? '' : ` Who ${run.nothing ? 'asked for' : 'started'} it is not recorded.`;
+    return `At ${at} ${did}${resultOf(run)}${who}`;
+}
+
+function resultOf(run) {
     const why = run.answered === false ? ': the kiosk server did not answer every time' : run.answered === true ? ': the kiosk server answered, but its wall page or the data for it did not load' : '';
     if (run.nothing) {
         const after = { passed: ' The checks right after that found it working.', failed: ` The checks right after that failed${why}.` };
-        return `${ran}, but the kiosk server was already running, so nothing was started.${after[run.check] || ''}`;
+        return `, but the kiosk server was already running, so nothing was started.${after[run.check] || ''}`;
     }
-    if (run.check === 'passed') return `${ran}, and the checks right after it found the kiosk server working.`;
-    if (run.check === 'failed') return `${ran}, but the checks right after it failed${why}.`;
-    if (run.started === true) return `${ran}. The start went through, but no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up.`;
-    if (run.started === false) return `${ran}, but the start is recorded as failed${run.message ? `: ${run.message}` : ''}.`;
-    return `${ran}, but no clear result of the start is recorded, so it is not known whether it helped.`;
+    if (run.check === 'passed') return `, and the checks right after it found the kiosk server working.`;
+    if (run.check === 'failed') return `, but the checks right after it failed${why}.`;
+    if (run.started === true) return `. The start went through, but no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up.`;
+    if (run.started === false) return `, but the start is recorded as failed${run.message ? `: ${run.message}` : ''}.`;
+    return `, but no clear result of the start is recorded, so it is not known whether it helped.`;
+}
+
+// more than 2 runs: how many of them started something, before the last 2 are told
+function countLine(runs) {
+    const parts = [
+        [(run) => run.nothing, 'the kiosk server was already running, so nothing was started'],
+        [(run) => !run.nothing && run.started === true, 'the start went through'],
+        [(run) => !run.nothing && run.started !== true, 'the start failed or its result is not recorded']
+    ].map(([is, what]) => [runs.filter(is).length, what]).filter(([many]) => many);
+    return `A fix was asked for ${runs.length} times. ${parts.map(([many, what]) => `${many === 1 ? 'Once' : `${many} times`} ${what}.`).join(' ')} These are the last 2 times.`;
 }
 
 // the checks after this run found the kiosk server answering, but not its wall page
 const wallFailed = (run) => !!run && run.answered === true;
 
-// The incident closed because its alarm stayed quiet. "The app cannot say that the fix ended the fault" is left out only
-// when quietEnd (fixRuns.js) tells the last run as what ended the fault. That rule is shared with the Maintenance page.
-function quietLines(row, closedAt, run, mine, clock, conf) {
-    const { gone, late, byFix } = quietEnd(row, closedAt, run, conf);
+// The incident closed because its alarm stayed quiet. Only when quietEnd (fixRuns.js) tells the last run as what ended the
+// fault (byFix), the text does not say that the app cannot say it. That rule is shared with the Maintenance page.
+function quietLines(row, closedAt, run, { gone, late, byFix }, mine, clock) {
     const looked = late ? 'After that the app did not look at this alarm for a while (for example closed hours, or the PC was off). When it looked again the alarm was off' : 'It stayed quiet after that';
     const quiet = gone >= 0
         ? `The alarm was last on at ${clock(row.last_seen_at)}. ${looked}, so the incident closed by itself`
         : 'The alarm stayed quiet, so the incident closed by itself';
     const unknown = `The app does not know whether somebody did something on the PC. ${wallFailed(run) ? 'The alarm only asks whether the kiosk server answers, so please look at the wall screen.' : 'Please check that the kiosk works.'}`;
     if (!mine.length) return `${quiet}. Its timeline is empty, so the app cannot say what was done about it.`;
-    if (!run) return `${quiet}. No fix was run from this incident${mine[0].type === 'reopened' ? ' since it came back' : ''}. ${unknown}`;
+    const cannot = 'The app cannot say what ended the fault.';
+    const back = mine[0].type === 'reopened';
+    // the answer or the check of a fix without its beginning. After a reopening it can belong to a run from before that
+    const result = !back && !mine.some((event) => event.type === 'fix') && mine.find((event) => ['fix-done', 'fix-verified'].includes(event.type) && !detailOf(event).dryRun);
+    if (!run) return `${quiet}. ${result ? `At ${clock(result.at)} the result of a fix was recorded, but its beginning is not, so who started it is not known.` : `No fix was run from this incident${back ? ' since it came back' : ''}.`} ${cannot} ${unknown}`;
     const span = spanText(run.at, closedAt);
     // a run that found the kiosk server running started nothing, so there is no fix to name
     const story = `${quiet}${span ? `, ${span} after ${run.nothing ? 'it was found running' : 'the fix ran'}` : ''}.`;
-    return byFix ? story : `${story}${run.nothing ? '' : ' The app cannot say that the fix ended the fault.'} ${unknown}`;
+    return byFix ? story : `${story} ${run.nothing ? cannot : 'The app cannot say that the fix ended the fault.'} ${unknown}`;
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
-// incident, with a false alarm mark before or after that by its time. conf: the incident settings. fixed is false when
-// the closing says nothing about the fault being gone, so the email must not call it fixed.
+// incident, with a false alarm mark before or after that by its time. conf: the incident settings.
+// fixed: the text says what ended the fault (an admin marked it as fixed, or quietEnd names the fix), so the subject may
+// say "Fixed". Without that the page says "Closed" too. measured: the closing says that the fault is gone, so the email
+// waits for a check that shows it.
 function endingOf(row, events, episodeAt, conf = {}) {
     const mine = episodeEvents(events, episodeAt);
     const day = `${sgtTime(episodeAt).split(',')[0]}, `;
@@ -155,7 +178,7 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const clock = (at) => { const text = sgtTime(at); return text.startsWith(day) ? text.slice(day.length) : text; };
     const runs = fixRuns(mine);
     const lines = runs.slice(-2).map((run) => runLine(run, clock(run.at)));
-    if (runs.length > 2) lines.unshift(`A fix ran ${runs.length} times. These are the last 2 runs.`);
+    if (runs.length > 2) lines.unshift(countLine(runs));
 
     // the event is written after the row, so it can be missing while the row already says who closed the incident
     const closing = mine.filter((event) => event.type === 'resolved').pop();
@@ -165,24 +188,27 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const falseAlarm = row.verdict === 'false-alarm';
     const closedAsFalse = closedAsFalseAlarm(row, closing);
     let fixed = !falseAlarm;
+    let measured = fixed;
     if (closedAsFalse) {
-        fixed = false;
-        lines.push(`At ${clock(closedAt)} ${by} marked it as a false alarm, so the incident closed.${falseAlarm ? '' : ' That mark was changed later.'}`);
+        fixed = measured = false;
+        lines.push(`At ${clock(closedAt)} an admin marked it as a false alarm, so the incident closed.${falseAlarm ? '' : ' That mark was changed later.'}`);
     } else if (detail.reason === 'detector-off') {
-        fixed = false;
+        fixed = measured = false;
         lines.push('Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.');
     } else if (by) {
-        lines.push(`At ${clock(closedAt)} ${by} marked it as fixed.${row.resolve_note ? ` Their note: "${row.resolve_note}"` : ''}`);
+        lines.push(`At ${clock(closedAt)} an admin marked it as fixed.${row.resolve_note ? ` Their note: "${row.resolve_note}"` : ''}`);
     } else {
         const last = runs[runs.length - 1] || null;
-        fixed = !falseAlarm && !wallFailed(last);
-        lines.push(quietLines(row, closedAt, last, mine, clock, conf || {}));
+        const end = quietEnd(row, closedAt, last, conf || {});
+        fixed = !falseAlarm && end.byFix;
+        measured = !falseAlarm && !wallFailed(last);
+        lines.push(quietLines(row, closedAt, last, end, mine, clock));
     }
     if (falseAlarm && !closedAsFalse) {
-        const line = `At ${clock(row.verdict_at)} ${row.verdict_by} marked it as a false alarm.`;
+        const line = `At ${clock(row.verdict_at)} an admin marked it as a false alarm.`;
         lines.splice(ms(row.verdict_at) < ms(closedAt) ? lines.length - 1 : lines.length, 0, line);
     }
-    return { fixed, lines };
+    return { fixed, measured, lines };
 }
 
 // who fixed it and how, as one text
@@ -499,7 +525,7 @@ function createFaultMail(overrides = {}) {
             const check = newestCheck(row);
             const gone = !!check && check.ok;
             // the newest check still finds the fault, or there is none: it waits, and after an hour of checks it goes out as "Closed"
-            if (ending.fixed && !again && !gone && nowMs - Math.max(due, awakeSince) < CHECK_WAIT_MS) continue;
+            if (ending.measured && !again && !gone && nowMs - Math.max(due, awakeSince) < CHECK_WAIT_MS) continue;
             const lines = [
                 `${row.title}: the incident is closed.`,
                 back ? `It closed and came back ${back === 1 ? 'once' : `${back} times`} after the first email. This email is about the last time.` : '',
