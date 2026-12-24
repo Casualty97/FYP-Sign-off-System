@@ -15,7 +15,7 @@ function saveRoute({ aiSettings, logAudit }) {
         } catch (error) {
             console.error('Could not save the AI settings:', error.message);
             failed = true;
-            result = { changed: error.changed || [], held: error.held };
+            result = { changed: error.changed || [], held: error.held, why: error.say };
         }
         if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
         const who = req.session.user && req.session.user.username;
@@ -28,7 +28,8 @@ function saveRoute({ aiSettings, logAudit }) {
         const answer = { ...aiSettings.status(), changed: result.changed.map(([key]) => key) };
         const refuse = (error) => res.status(500).json({ success: false, error, ...answer });
         if (allOff && result.held === 'memory') return refuse('Every AI feature is off in this server now, but that could not be saved.');
-        if (failed) return refuse(allOff || answer.changed.length ? 'Only part of the change was saved.' : 'Could not save the AI settings, so nothing was changed.');
+        const why = result.why ? ` ${result.why}` : '';
+        if (failed) return refuse(`${allOff || answer.changed.length ? 'Only part of the change was saved.' : 'Could not save the AI settings, so nothing was changed.'}${why}`);
         res.json({ success: true, ...answer });
     };
 }

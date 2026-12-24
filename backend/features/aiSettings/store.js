@@ -44,6 +44,7 @@ const HELD_TEXT = {
         memory: 'A save failed, and the AI settings file could not be put back. What that save switched on is off in this server, but the file says on: after a restart it can be on, and the kiosk server (port 3003) follows the file already. Open this page again after a minute: the server then tries again to save it.'
     }
 };
+const HOLD_STUCK = 'The small file that holds AI off, backend\\data\\ai-settings-off.json, could not be opened or removed. Another program may be using it.';
 
 function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSettings, writeJson = writeJsonAtomic, removeFile = fs.unlinkSync, now = Date.now } = {}) {
     // { stored } from the file, { missing } when there is none, { damaged } when it holds something else than settings,
@@ -99,30 +100,35 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     let inMemory = []; // held by this server only, because the small file could not be written
     let holdTriedAt = 0;
     const holdFile = (target) => target.replace(/(\.json)?$/, '-off.json');
-    // what the small file lists. One that cannot be read, or that lists something else, holds every AI feature off
-    function listed(target) {
-        if (!target) return []; // no folder: there is no settings file either, so everything is off
+    // What the small file lists. One that cannot be opened (locked), or that lists something else, holds every AI feature
+    // off for now. sure: it says so itself, so it still will in a moment
+    function smallFile(target) {
+        if (!target) return { keys: [], sure: true }; // no folder: there is no settings file either, so everything is off
         let text;
         try {
             text = fs.readFileSync(holdFile(target), 'utf8');
         } catch (error) {
-            return error.code === 'ENOENT' ? [] : ['all'];
+            return error.code === 'ENOENT' ? { keys: [], sure: true } : { keys: ['all'], sure: false, locked: true };
         }
         try {
             const { off } = JSON.parse(text);
-            if (Array.isArray(off) && off.length && off.every((key) => OWN.includes(key))) return off;
+            if (Array.isArray(off) && off.length && off.every((key) => OWN.includes(key))) return { keys: off, sure: true };
         } catch { /* cut off */ }
-        return ['all'];
+        return { keys: ['all'], sure: false };
     }
-    // holds these switches off as well: in the small file, or in memory when it cannot be written. Never throws
+    const listed = (target) => smallFile(target).keys;
+    // Holds these switches off as well: in the small file, or in memory when it cannot be written. Never throws. A small
+    // file that is locked is not written over, because nobody knows what else it holds off. One that lists them already is
+    // not written again, because the other server could miss it in the moment it is replaced
     function hold(target, keys) {
-        inMemory = [...new Set([...listed(target), ...inMemory, ...keys])];
+        const small = smallFile(target);
+        inMemory = [...new Set([...(small.locked ? [] : small.keys), ...inMemory, ...keys])];
         holdTriedAt = now();
+        const covered = ({ keys: there, sure }) => sure && inMemory.every((key) => there.includes(key));
         try {
-            writeJson(holdFile(target), { off: inMemory, why: `${FILE_NAME} could not be saved. These switches stay off until a save on the AI Settings page works.` }, { flush: true });
+            if (!small.locked && !covered(small)) writeJson(holdFile(target), { off: inMemory, why: `${FILE_NAME} could not be saved. These switches stay off until a save on the AI Settings page works.` }, { flush: true });
         } catch { /* looked at below */ }
-        const safe = listed(target);
-        if (inMemory.every((key) => safe.includes(key))) inMemory = [];
+        if (covered(smallFile(target))) inMemory = [];
     }
     function heldKeys(target) {
         if (inMemory.length && Math.abs(now() - holdTriedAt) >= HOLD_RETRY_MS) hold(target, []);
@@ -133,7 +139,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     function letGo(target, needed) {
         let failure = null;
         try { removeFile(holdFile(target)); } catch (error) { failure = error; }
-        if (needed && listed(target).length) throw failure || new Error('the small file that holds AI off is still there');
+        if (needed && listed(target).length) throw Object.assign(failure || new Error('the small file that holds AI off is still there'), { say: HOLD_STUCK });
         inMemory = [];
     }
     // the switches of this file as they count now
@@ -148,8 +154,9 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         const { target, stored } = load();
         const switches = heldKeys(target).filter((key) => !stored || stored[key] === true);
         if (!switches.length) return null;
-        const safe = listed(target);
-        const by = safe.includes('all') || switches.every((key) => safe.includes(key)) ? 'file' : 'memory';
+        const { keys, sure } = smallFile(target);
+        const lasts = (key) => sure && (keys.includes('all') || keys.includes(key));
+        const by = switches.some((key) => inMemory.includes(key) && !lasts(key)) ? 'memory' : 'file';
         return { by, switches, text: HELD_TEXT[switches.includes('all') ? 'all' : 'some'][by] };
     }
 
@@ -226,7 +233,8 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     // Saves what changed; returns { settings, changed, held } (what is saved now, which of the asked switches changed, for
     // the audit log, and who holds AI off when the settings file does not: 'file', 'memory' or null), or { error, field }
     // for a request it refuses. Throws when a save failed: then error.changed says which of the asked switches changed
-    // all the same. It is empty, unless the save asked for all AI off or a file could not be put back.
+    // all the same. It is empty, unless the save asked for all AI off or a file could not be put back. error.say is the
+    // reason in words for the page, when there is more to say than that a file could not be written.
     function save(changes) {
         const refused = refusal(changes);
         if (refused) return refused;
@@ -273,6 +281,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         const found = load(true);
         if (found.unreadable) throw new Error(`${FILE_NAME} could not be opened`);
         const target = found.target;
+        if (smallFile(target).locked) throw Object.assign(new Error('the small file that holds AI off could not be opened'), { say: HOLD_STUCK });
         if (found.missing) takeOver(target);
         const before = { ...ownNow(found), incidentAdvisor: advisorOf(aiops.read()) };
         const next = { ...before, ...changes };

@@ -1081,6 +1081,53 @@ test('a feature that is held off stays held when "All AI off" has to be held too
     } finally { t.done(); }
 });
 
+test('"All AI off" still holds after a small file that another program had locked can be read again', () => {
+    // it lists one feature only, and while it is locked nobody can know that
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => true });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['reportModels'] }));
+        quietErrors(() => opens(t.holdFile, () => {
+            assert.equal(t.store.save({ all: false }).held, 'memory');
+            assert.deepEqual([working(t.store), t.store.status().held.by], [[], 'memory']);
+        }, busy));
+        assert.deepEqual(JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off, ['reportModels'], 'not written over');
+        assert.deepEqual(working(t.store), [], 'AI does not come back when the other program lets go of it');
+        t.clock.now += 60000;
+        assert.deepEqual([working(t.store), t.store.status().held.by, working(t.other())], [[], 'file', []]);
+        assert.deepEqual(JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off, ['reportModels', 'all'], 'both are held now');
+    } finally { t.done(); }
+});
+
+test('a save is refused while the small file is locked, before anything is written, and the answer says why', () => {
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['all'] }));
+        opens(t.holdFile, () => {
+            const out = putAiSettings(t, { all: true, incidentAdvisor: false });
+            assert.deepEqual([out.status, out.body.changed, out.rows], [500, [], []]);
+            assert.match(out.body.error, /^Could not save the AI settings, so nothing was changed\. The small file that holds AI off, .*ai-settings-off\.json, could not be opened or removed\. Another program may be using it\.$/);
+        }, busy);
+        assert.deepEqual([JSON.parse(t.ownText()), t.aiops().advisor.enabled, working(t.store)], [ALL_WORK, true, []]);
+    } finally { t.done(); }
+    const stuck = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failRemove: () => true });
+    try {
+        fs.writeFileSync(stuck.holdFile, JSON.stringify({ off: ['all'] }));
+        assert.match(putAiSettings(stuck, { all: true }).body.error, /nothing was changed\. The small file .* could not be opened or removed\./);
+    } finally { stuck.done(); }
+});
+
+test('a small file that says it already is not written again', () => {
+    let writes = 0;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => true, failHold: () => { writes += 1; return false; } });
+    try {
+        quietErrors(() => { for (let i = 0; i < 3; i++) assert.equal(t.store.save({ all: false }).held, 'file'); });
+        assert.equal(writes, 1);
+        fs.writeFileSync(t.holdFile, '{"off":["al'); // damaged: it holds AI off, but it is made good again
+        quietErrors(() => t.store.save({ all: false }));
+        assert.deepEqual([writes, JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off], [2, ['all']]);
+    } finally { t.done(); }
+});
+
 test('"All AI off" pressed again once the settings file can be written is saved there, and the small file goes', () => {
     let full = true;
     const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => full });

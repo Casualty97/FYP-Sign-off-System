@@ -620,7 +620,7 @@ Switching "All AI features" off (backend/features/aiSettings/store.js and saveRo
 - While AI is held off in one of the last two ways, a yellow note at the top of the AI Settings page says so, and says what a restart does. The switch shows off, and the page never says "Saved".
 - Held in memory only, the server tries to write the small file again when a switch is asked for, at most once a minute. Opening the AI Settings page asks for the switches, so opening it again after a minute shows whether it worked.
 - The next save on the page that works puts the switches into the settings file and removes the small file. Until then the small file wins, also over a settings file that somebody changed by hand. A small file that cannot be read, or that holds something else than a list of known switches, holds every AI feature off.
-- When the small file cannot be removed, AI is not switched on: the save fails and nothing is changed.
+- When the small file cannot be opened or removed, AI is not switched on: the save fails, nothing is changed, and the answer names that file. While it cannot be opened, every AI feature counts as off, and no other save is taken either, except all AI off.
 - Every press on "All AI features" that asks for off writes one Audit Logs row, also when AI was off already.
 
 A save of several switches is all or nothing. When a write fails, the server puts back what it had written, answers "Could not save the AI settings, so nothing was changed.", and writes no Audit Logs row. A request that switches all AI off and also changes other switches is handled as two saves: all off first, which always works, and then the others, all or nothing. When only the others fail, the answer is "Only part of the change was saved."
@@ -631,6 +631,7 @@ tests/unit/aiSettings.test.js runs 6,240 saves with faults: every request for th
 
 Limits and known gaps:
 
+- Audit Logs entries wait in backend/data too while the database is down. When no file can be written there, the entry of the press goes straight to the database, and it is lost when the database is down in the same moment.
 - The third place covers one server only. The kiosk server runs the pledge check when a sign off is sent to it, and it cannot be told when no file can be written.
 - An older version of the kiosk does not know the small file. When an update is put back to a version from before this change while the small file holds AI off, the settings file decides again.
 - When the server is stopped between the two writes of a save, for example by a power cut, only the first one is saved, and Audit Logs has no row for it. No feature works then that was not asked for.
