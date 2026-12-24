@@ -11,7 +11,7 @@ const FILE_NAME = 'aiops-settings.json';
 const DETECTORS = [
     { key: 'spike', label: 'Sudden spikes', description: 'CPU, memory or GPU far above the last 24 hours' },
     { key: 'timeOfDay', label: 'Unusual for the time of day', description: 'Higher than this hour usually is' },
-    { key: 'drift', label: 'Slow creep', description: 'Memory or disk use rising steadily for hours' },
+    { key: 'drift', label: 'Slow creep', description: 'Memory or disk use that climbs for hours, or jumps up' },
     { key: 'disk', label: 'Disk filling up', description: 'Full within days at the current growth, or over 90 %' },
     { key: 'services', label: 'Services down or slow', description: 'MySQL, the kiosk server or the mail login' },
     { key: 'tablets', label: 'Named tablets offline', description: 'A tablet with a name stops reporting' },
