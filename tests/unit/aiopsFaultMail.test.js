@@ -724,6 +724,7 @@ test('a new incident of the same fault that no email named yet takes over the la
     s.world.check = 'ok'; // the kiosk server works again, and its incident closes some minutes later
     await s.run(14); // the last email of the first one was due at minute 60
     assert.deepEqual(s.words(), ['Fault', 'Still open'], 'no email says that it is closed while it is open');
+    assert.deepEqual(Object.keys(s.saved().episodes), [String(second)], 'a restart now loses nothing');
     await s.resolve(second);
     await s.run(130);
     assert.deepEqual(s.words(), ['Fault', 'Still open', 'Fixed']);
@@ -734,13 +735,14 @@ test('a new incident of the same fault that no email named yet takes over the la
     const t = await playing();
     const old = await t.open();
     await t.mail.sweep();
+    await t.store.update(old, { acknowledged_at: iso(t.world.t) }); // so there is no reminder
     await t.run(31);
     await t.resolve(old);
     await t.open();
     await t.run(28);
-    assert.equal(t.world.sent.length, 2);
+    assert.equal(t.world.sent.length, 1);
     await t.run(1);
-    assert.equal(t.subjects()[2], 'Fault: Kiosk server down (2 checks in a row)');
+    assert.equal(t.subjects()[1], 'Fault: Kiosk server down (2 checks in a row)');
     assert.match(t.last().text, /It closed and came back once since the first email about it\./);
 
     // it opened while the emails were switched off
@@ -899,14 +901,16 @@ test('damaged times in the state file are left out, and a file from before these
     await s.run(20);
     assert.deepEqual(s.words(), []);
     // records that are no objects are left out, and the good one still gets its last email
-    const t = await playing();
-    const good = await t.open();
-    await t.run(1);
-    await t.resolve(good);
-    const saved = t.saved();
-    fs.writeFileSync(path.join(t.folder, 'fault-mail.json'), JSON.stringify({ ...saved, episodes: { ...saved.episodes, 12: null, 13: 'x', 14: 5, 15: [good] }, outage: 'x' }));
-    t.mail.sweep = t.make().sweep;
-    await t.run(10);
-    assert.deepEqual([t.words(), Object.keys(t.saved().episodes), t.saved().outage], [['Fault', 'Fixed'], [String(good)], null]);
+    for (const outage of ['x', []]) {
+        const t = await playing();
+        const good = await t.open();
+        await t.run(1);
+        await t.resolve(good);
+        const saved = t.saved();
+        fs.writeFileSync(path.join(t.folder, 'fault-mail.json'), JSON.stringify({ ...saved, episodes: { ...saved.episodes, 12: null, 13: 'x', 14: 5, 15: [good] }, outage }));
+        t.mail.sweep = t.make().sweep;
+        await t.run(10);
+        assert.deepEqual([t.words(), Object.keys(t.saved().episodes), t.saved().outage], [['Fault', 'Fixed'], [String(good)], null]);
+    }
 });
 // <Jun Kai end>
