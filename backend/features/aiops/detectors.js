@@ -333,15 +333,14 @@ function riseOf(points, start) {
     const few = jumps.slice(0, MAX_JUMPS);
     const sum = (list) => list.reduce((total, jump) => total + jump.part, 0);
     if (sum(few) > rise / 2) {
-        const held = sum(few.filter((jump) => !jump.missing)); // by the jumps that were measured from one average to the next
-        if (few[0].missing || held <= rise / 2) return { shape: 'unsure', ...(few[0].part > rise / 2 ? few[0] : stretch(begun, done)) };
+        if (few[0].missing) return { shape: 'unsure', ...(few[0].part > rise / 2 ? few[0] : stretch(begun, done)) };
         // the end of a climb that began before the run is no jump: the averages before it count too, and there must be some
         const whole = low[end] - Math.min(...points.slice(Math.max(0, from - SHAPE_GAPS), from + 1).map((p) => p.v));
         if (few[0].part > whole / 2 && from + few[0].i >= SHAPE_GAPS) {
             if (end - few[0].i < SHAPE_GAPS) return { shape: 'unsure', ...stretch(few[0].i, end) }; // it may be the start of a climb
             return { shape: 'step', ...few[0], all: few[0].part >= 0.85 * whole };
         }
-        if (few[0].part <= rise / 2 && held > whole / 2) return { shape: 'jumps', ...stretch(0, done), biggest: few[0] };
+        if (few[0].part <= rise / 2 && sum(few.filter((jump) => !jump.missing)) > whole / 2) return { shape: 'jumps', ...stretch(0, done), biggest: few[0] };
         return { shape: 'unsure', ...stretch(begun, done) };
     }
     // it goes up and down too much to tell
@@ -403,11 +402,10 @@ function riseText(metric, rise, { points, start, now, usual }) {
             facts
         };
     }
-    const wentOn = newest.v - rise.to.v > 0.15 * (newest.v - rise.from.v);
     return {
         title: `${name} went up suddenly from about ${low} to ${high}${rest === high ? '' : `, ${rest} at ${newestAt}`}`,
         text: `${name} went up ${averages(rise)}, Singapore time. ${newestText(rest)} ` +
-            (rise.all && !wentOn ? 'This is a sudden rise, not a steady one.' : 'The rise between those two averages was sudden. The level also went up at other times.'),
+            (rise.all ? 'This is a sudden rise, not a steady one.' : 'The rise between those two averages was sudden. The level also went up at other times.'),
         facts
     };
 }

@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const detectors = require('../../backend/features/aiops/detectors');
 const advisor = require('../../backend/features/aiops/advisor');
 const playbooks = require('../../backend/features/aiops/playbooks');
+const settings = require('../../backend/features/aiops/settings');
 const { detectPath, RULES } = require('../../backend/features/maintenance/detector');
 const { MISSING_TABLE } = require('../../backend/features/maintenance/probes');
 
@@ -324,6 +325,27 @@ test('most of the rise in one jump is a sudden rise, also when the level climbs 
     assert.match(late.found.explanation, /The level also went up at other times\.$/);
 });
 
+test('noise, and the end of a climb from before, are no jump; the biggest jump is the one that is named', () => {
+    const rough = (n, from, to, times, start = 0) => Array.from({ length: n }, (_, i) => from + ((to - from) * (i + 1)) / n + times * wob(start + i));
+    // the level moves up and down by almost as much as it rose
+    const noisy = memory([...rough(20, 82, 82, 1), ...rough(20, 83, 83, 1, 20)]);
+    assert.equal(noisy.found.evidence.shape, 'unsure', noisy.found.title);
+    // the averages are counted from where the rise starts, not from a low one in the noise before it
+    const late = memory([...rough(10, 80, 80, 2), ...rough(6, 80, 98, 2, 10)]);
+    assert.equal(late.found.title, 'Memory went up from 81 % to 99 % between 11:00 and 12:00 on 17 Dec');
+    // the readings only reach back to the last part of a fast climb
+    const tail = memory([...Array(10).fill(55), ...ramp(6, 55, 85), ...ramp(60, 85, 86)]);
+    assert.equal(tail.found.evidence.shape, 'unsure', tail.found.title);
+    const slow = memory([...rough(10, 82, 82, 0.25), ...rough(20, 82, 98, 0.25, 10), ...rough(40, 98, 98, 0.25, 30)]);
+    assert.equal(slow.found.evidence.shape, 'unsure', slow.found.title);
+    // two jumps, the second one bigger
+    const bigger = memory([...Array(60).fill(82), ...Array(20).fill(87), ...Array(20).fill(98)]);
+    assert.equal(bigger.found.title, 'Memory went up suddenly from about 87 % to 98 %');
+    // a small rise right before a jump is no part of it
+    const tight = memory([...Array(10).fill(70), 71.5, 73, ...Array(12).fill(98)]);
+    assert.match(tight.found.explanation, /^Memory went up from about 73 % \(average from 10:00\) to about 98 % \(average from 10:10\)/);
+});
+
 test('a rise across a time without readings is not called sudden, because nobody measured how fast it was', () => {
     // the PC slept for nine hours: the last average before it and the first after it are next to each other
     const slept = (values, at) => series(values, 10 * MINUTE).map((p, i) => (i < at ? { ...p, t: p.t - 9 * HOUR } : p));
@@ -340,6 +362,10 @@ test('a rise across a time without readings is not called sudden, because nobody
     const clean = drift('memory', slept([...flat(60, 50), 86, ...after(20, 86), 89, ...after(20, 89)], 81));
     assert.equal(clean.found.evidence.shape, 'step');
     assert.doesNotMatch(clean.found.explanation, /no readings/);
+    // two jumps of about the same size, and nobody measured the second one
+    const half = drift('memory', slept([...flat(60, 50), 66, ...after(20, 66), 81, ...after(20, 81)], 81));
+    assert.equal(half.found.evidence.shape, 'unsure');
+    assert.match(half.found.explanation, /There are no readings for part of that time/);
 });
 
 test('a rise that ended hours ago, and a level that is falling back, are not told as a climb that goes on', () => {
@@ -486,5 +512,6 @@ test('the alarm rule itself did not change: the same series fire and stay quiet 
     assert.equal(fires([...flat(143, 50), 86]), true);
     assert.equal(fires([...flat(141, 50), 86, 86, 86]), false, 'a level that no longer rises');
     assert.match(detectors.levels().drift.sentence, /sudden rise/, 'the settings say that a sudden rise alarms too');
+    assert.match(settings.DETECTORS.find((d) => d.key === 'drift').description, /climbs for hours, or jumps up/);
 });
 // <Jun Kai end>
