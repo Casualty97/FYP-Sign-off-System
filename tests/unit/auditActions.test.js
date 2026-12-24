@@ -340,6 +340,15 @@ test('no row holds a password, an address, a name of a visitor or more than its 
         await send(`PUT /api/admin/feedback/${url}`, {});
         assert.deepEqual(entries().map((e) => [e.targetType, e.targetId]), [['feedback', id]], url);
     }
+    // the policies cannot be read again: the action still counts, and its row is there without the name
+    const control = require('../../backend/features/serverControl/control');
+    const { readSchedulesConfig } = control;
+    control.readSchedulesConfig = () => { throw new Error('EBUSY'); };
+    odd = (req, res) => res.json({ success: true });
+    try {
+        assert.deepEqual([(await send('PUT /api/admin/server-schedules/5/toggle')).status, rows()], [200, ['EDIT_POLICY policy by staff']]);
+        assert.deepEqual([(await send('DELETE /api/admin/server-schedules/5')).status, rows()], [200, ['DELETE_POLICY policy by staff']]);
+    } finally { control.readSchedulesConfig = readSchedulesConfig; }
     odd = null;
     logAudit('DELETE_FEEDBACK_DENIED', 'staff', 'feedback', '99999999999', null);
     assert.deepEqual(entries().map((e) => [e.targetType, e.targetId]), [['feedback:99999999999', null]], 'a number that the column cannot hold');
@@ -363,6 +372,17 @@ test('a full or broken folder never holds up the action: its row goes straight t
         pendingAudit.start({ ...START, waiting: 1 });
         for (const n of [1, 2]) assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n })).status, 200);
         assert.deepEqual([rows().length, sent], [1, ['HEALTH_LAYOUT_UPDATE']]);
+        pendingAudit.start({ ...START, waiting: 0 });
+        const { run: works } = require('../../backend/core/db');
+        require('../../backend/core/db').run = () => { throw new Error('the pool is closed'); };
+        assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n: 5 })).status, 200, 'also when the database throws');
+        require('../../backend/core/db').run = works;
+        const silent = { on() {}, getConnection() {} }; // a database that hangs: it never answers
+        pendingAudit.start({ ...START, pool: () => silent });
+        const at = performance.now();
+        assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n: 6 })).status, 200);
+        assert.ok(performance.now() - at < 1500, 'nobody waits for it');
+        assert.deepEqual(rows(), ['HEALTH_LAYOUT_UPDATE health by staff']);
         fs.rmSync(FOLDER, { recursive: true, force: true });
         fs.writeFileSync(FOLDER, 'a file where the folder should be');
         assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n: 3 })).status, 200);

@@ -55,7 +55,7 @@ const ACTIONS = {
     'DELETE /api/admin/server-schedules/:id': row('DELETE_POLICY', ({ before }) => [before ? `policy:${before}` : 'policy'],
         { before: ({ id }) => policyOf(id)?.schedule_name }),
     'PUT /api/admin/server-schedules/:id/toggle': row(['SWITCH_ON_POLICY', 'SWITCH_OFF_POLICY', 'EDIT_POLICY'], ({ params }) => {
-        const policy = policyOf(params.id);
+        const policy = attempt(() => policyOf(params.id));
         if (!policy) return ['policy', null, 'EDIT_POLICY'];
         return [`policy:${policy.schedule_name}`, null, require('../features/serverControl/policies').isEnabled(policy) ? 'SWITCH_ON_POLICY' : 'SWITCH_OFF_POLICY'];
     }),
@@ -132,7 +132,6 @@ for (const [route, entry] of Object.entries(ACTIONS)) {
             const before = entry.before && attempt(() => entry.before(params));
             const { json } = res;
             res.json = function (answer) {
-                res.json = json;
                 attempt(() => writeRow(entry, req, res, { answer, params, body: req.body || {}, before }, who, at));
                 return json.call(this, answer);
             };

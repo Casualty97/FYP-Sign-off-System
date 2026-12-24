@@ -294,6 +294,8 @@ test('an export, a clean up or a delete whose entry still waits on this PC is ne
     assert.deepEqual([await said(null), await said(counts({ waiting: 0, oldestAt: null }))], [['clear', null], ['clear', null]]);
     assert.deepEqual(await said(counts()), ['unknown', 'unreadable'], 'the entry that waits can be the export');
     assert.deepEqual(await said(counts({ readable: false, waiting: null, oldestAt: null })), ['unknown', 'unreadable'], 'the folder could not be read');
+    const noRound = async (waiting) => said(waiting, { rounds: [], table: [] });
+    assert.deepEqual(await noRound(counts({ readable: false, waiting: null, oldestAt: null })), await noRound(null), 'there was no time to ask about');
     assert.deepEqual(await said(counts(), { audit: [{ created_at: at(12), action: 'DOWNLOAD_EXCEL' }] }), ['lead', null], 'what is in the table counts as before');
     // an entry from after the time that is asked about says nothing about it
     const over = incident({ status: 'resolved', resolved_at: iso(at(31)) });

@@ -209,9 +209,10 @@ function createRecords(given) {
             },
             async exports() {
                 // Asked before the table is read, because an entry can arrive there in between. The counts do not say what
-                // waits, so any entry from before the end of that time can be an export: a row without an action
+                // waits, so any entry from before the end of that time can be an export: a row without an action. When there is
+                // no time to ask about, the check already says why it is not known
                 const kept = d.waiting();
-                const waits = from !== null && kept && (!kept.readable || (kept.waiting > 0 && timeOf(kept.oldestAt) <= archiveTo));
+                const waits = !asked.reason && kept && (!kept.readable || (kept.waiting > 0 && timeOf(kept.oldestAt) <= archiveTo));
                 const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action }));
                 return { cut, rows: waits ? [...rows, { at: null, action: null }] : rows, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
             },
