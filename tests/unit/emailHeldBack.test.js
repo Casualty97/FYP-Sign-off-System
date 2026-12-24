@@ -31,11 +31,11 @@ const old = line(30, 'something else', 'warn');
 
 test('the held back emails of the last 24 hours are counted over the logs of both servers', () => {
     const server = logFile(line(25, LINES.share) + line(5, LINES.share) + line(2, LINES.limit) + line(-1, LINES.limit));
-    const kiosk = logFile(old + line(1, LINES.reserve) + line(0.5, 'a warning of something else', 'warn'));
+    const kiosk = logFile(old + line(1, LINES.share) + line(0.5, 'a warning of something else', 'warn'));
     assert.deepEqual(day(server, kiosk), {
-        known: true, n: 3, atLeast: false, lastAt: new Date(NOW - HOUR).toISOString(), reasons: { limit: 1, share: 1, reserve: 1 }
+        known: true, n: 3, atLeast: false, lastAt: new Date(NOW - HOUR).toISOString(), reasons: { limit: 1, share: 2 }
     }, 'not the one of yesterday, and not one from a time when the clock was ahead');
-    assert.deepEqual(day(logFile(old), logFile('', 30)), { known: true, n: 0, atLeast: false, lastAt: null, reasons: { limit: 0, share: 0, reserve: 0 } });
+    assert.deepEqual(day(logFile(old), logFile('', 30)), { known: true, n: 0, atLeast: false, lastAt: null, reasons: { limit: 0, share: 0 } });
 });
 
 test('only a line that was written for the count is counted', () => {
@@ -76,11 +76,11 @@ test('a server makes its log at the start, and a held back email leaves a line t
         const capture = log.captureEvents('held', { dir: path.join(HOME, 'logs') });
         assert.equal(fs.readFileSync(capture.file, 'utf8'), '');
         note('share');
-        note('reserve');
+        note('limit');
         capture.stop();
         note('limit');
         const result = lastDay({ files: [capture.file] });
-        assert.deepEqual([result.n, result.atLeast, result.reasons], [2, true, { limit: 0, share: 1, reserve: 1 }]);
+        assert.deepEqual([result.n, result.atLeast, result.reasons], [2, true, { limit: 1, share: 1 }]);
         assert.deepEqual(printed, []);
         // a server whose log folder cannot be made starts and sends as always, says it once, and the page knows no number
         fs.writeFileSync(path.join(HOME, 'no-folder'), '');
@@ -100,13 +100,13 @@ test('the Email page says how many emails were held back, when and why, and neve
     const page = vm.createContext({ emailAgo: () => '5 min ago' });
     vm.runInContext(/function emailHeldText[\s\S]*?\n\}/.exec(source)[0], page);
     const said = (held) => vm.runInContext(`emailHeldText(${JSON.stringify(held)})`, page);
-    const held = (n, atLeast, reasons) => ({ known: true, n, atLeast, lastAt: 'x', reasons: { limit: 0, share: 0, reserve: 0, ...reasons } });
+    const held = (n, atLeast, reasons) => ({ known: true, n, atLeast, lastAt: 'x', oneDevice: 225, reasons: { limit: 0, share: 0, ...reasons } });
     assert.equal(said(held(0, false)), '');
     assert.equal(said({ known: false }), 'Visitor emails held back in the last 24 hours: not known, because a log of the kiosk cannot be read.');
     assert.equal(said(held(0, true)), 'No visitor email was held back since the kiosk\'s log starts, which is less than 24 hours ago.');
     assert.equal(said(held(1, false, { limit: 1 })), 'In the last 24 hours 1 visitor email was not sent, the last one 5 min ago. The kiosk reached its limit of visitor emails for 24 hours. The sign offs are saved.');
-    assert.equal(said(held(12, true, { share: 10, reserve: 2 })), 'At least 12 visitor emails were not sent in the last 24 hours, the last one 5 min ago. A device reached its share of the emails. '
-        + 'If this is a tablet of the centre, give it a name under System Health, Tablets. The devices without a name together reached their share of the emails. The sign offs are saved.');
+    assert.equal(said(held(12, true, { share: 12 })), 'At least 12 visitor emails were not sent in the last 24 hours, the last one 5 min ago. One device may use half of the visitor emails (225 in 24 hours), and one reached that. '
+        + 'A tablet of the centre with more sign offs needs a name under System Health, Tablets. Devices behind one router address count as one. The sign offs are saved.');
     const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
     assert.match(html, /<div class="health-status-sub" id="email-health-held" hidden><\/div>/);
 });

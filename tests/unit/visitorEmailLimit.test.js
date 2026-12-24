@@ -290,119 +290,150 @@ const held = [];
 require('../../backend/core/log').keep = (message) => held.push(Object.keys(heldBack.LINES).find((key) => heldBack.LINES[key] === message) || message);
 const NAMES = path.join(HOME, 'tablet-names.json');
 const nameTablets = (names) => fs.writeFileSync(NAMES, JSON.stringify({ names }));
-let devices = []; // the rows of device_heartbeats as [device id, address, seconds ago], the last seen first
-let lookups = 0;
-let tabletList = (callback) => callback(null, devices.map(([device_id, ip, seconds_ago]) => ({ device_id, ip, seconds_ago })));
-require('../../backend/core/db').all = (sql, params, callback) => { assert.match(sql, /FROM device_heartbeats/); lookups++; tabletList(callback); };
-const listWorks = tabletList;
-test.beforeEach(() => { held.length = 0; devices = []; lookups = 0; tabletList = listWorks; nameTablets({}); });
+let devices = []; // the rows of device_heartbeats as [device id, address, minutes ago]
+let asked = 0;
+const answers = (ids, minutes, callback) => callback(null, devices.filter(([id, , ago]) => ids.includes(id) && ago <= minutes).map(([, ip]) => ({ ip })));
+let tablets = answers;
+require('../../backend/core/db').all = (sql, ids, callback) => {
+    asked++;
+    // the ids and the minutes come from the statement itself, so a wrong statement gives a wrong answer
+    const found = /^SELECT ip FROM device_heartbeats\s+WHERE device_id IN \((\?(?:, \?)*)\) AND last_seen >= NOW\(\) - INTERVAL (\d+) MINUTE$/.exec(sql);
+    assert.ok(found, sql);
+    assert.equal(found[1].split(', ').length, ids.length);
+    tablets(ids, Number(found[2]), callback);
+};
+test.beforeEach(() => { held.length = 0; devices = []; asked = 0; tablets = answers; nameTablets({}); });
 
 const signOffs = (address) => ({ method: 'POST', path: '/submit-feedback', socket: { remoteAddress: address } });
+// one sign off through the limit alone: writing the whole email takes 10 ms, and these tests send thousands
+async function quickVisitor() {
+    const row = { created: clock, sent: null };
+    rows.push(row);
+    const result = await require('../../backend/features/email/visitorLimit').send(async () => {
+        try { await mailServer({ to: 'visitor@example.invalid' }); return { success: true }; } catch (error) { return { success: false, error: error.message }; }
+    });
+    if (result.success) row.sent = clock;
+    return result;
+}
 // one email whose sign off came from this address, through the real middleware
-const from = (address, n = 1) => new Promise((resolve, reject) => {
-    requestAddress.watch(signOffs(address), { end() {} }, () => setImmediate(() => visitor(n).then(resolve, reject)));
+const from = (address) => new Promise((resolve, reject) => {
+    requestAddress.watch(signOffs(address), { end() {} }, () => setImmediate(() => quickVisitor().then(resolve, reject)));
 });
 async function sentFrom(address, count) {
     let went = 0;
-    for (let n = 0; n < count; n++) { clock += 5 * SECOND; if ((await from(address, n)).success) went++; }
+    for (let n = 0; n < count; n++) { clock += 5 * SECOND; if ((await from(address)).success) went++; }
     return went;
 }
+os.networkInterfaces = () => ({ made: [{ address: '192.168.50.5', family: 'IPv4', internal: false }] }); // the PC's own address
 const PHONE = '192.168.50.77', TABLET = '192.168.50.20';
-const oneTablet = () => { nameTablets({ 'dev-tablet-1': 'Tablet 1' }); devices = [['dev-tablet-1', TABLET, 40], ['dev-phone-1', PHONE, 5]]; };
+const HALF = 225;
+const oneTablet = () => { nameTablets({ 'dev-tablet-1': 'Tablet 1' }); devices = [['dev-tablet-1', TABLET, 1], ['dev-phone-1', PHONE, 0]]; };
 
-test('with a named tablet an unknown address gets 50 emails in 24 hours, and the tablet and the PC itself have no share', async () => {
-    oneTablet();
+test('one address gets half of the emails of 24 hours, and the other half stays for everybody else', async () => {
     const first = clock + 5 * SECOND;
-    assert.equal(await sentFrom(PHONE, 60), 50);
+    assert.equal(await sentFrom(PHONE, 235), HALF);
     const stopped = await from(PHONE);
-    assert.deepEqual([stopped.success, /This device reached its share/.test(stopped.error)], [false, true]);
+    assert.deepEqual([stopped.success, /^This device used its half of the visitor emails \(225 in 24 hours\)/.test(stopped.error)], [false, true]);
     assert.deepEqual([held.length, new Set(held)], [11, new Set(['share'])], 'each email that is held back leaves a line');
-    assert.equal(await sentFrom('192.168.50.78', 3), 3, 'another phone still gets its emails');
-    assert.equal(await sentFrom(TABLET, 120), 120);
-    assert.equal(await sentFrom('127.0.0.1', 100), 100);
-    clock = first + DAY + 1;
-    assert.equal(await sentFrom(PHONE, 1), 1, 'a place comes free when an email is a day old');
+    assert.equal(await sentFrom('192.168.50.78', 200), 200);
     assert.equal(pauseLines().length, 0);
-    const lines = said.filter(([, text]) => /reached the share/.test(text));
+    const lines = said.filter(([, text]) => /used its half/.test(text));
     assert.equal(lines.length, 1, 'one terminal line a day, not one for each email');
     assert.ok(!said.some(([, text]) => text.includes(PHONE)), 'and no line names the address');
-});
-
-test('while no tablet has a name every address gets 150, a tablet that is only listed too', async () => {
-    devices = [['dev-phone-1', PHONE, 5]];
-    assert.equal(await sentFrom(PHONE, 160), 150);
-    assert.equal(await sentFrom(TABLET, 160), 150);
-    assert.equal(await sentFrom('192.168.50.79', 160), 150, 'without names nothing is reserved');
-    assert.equal((await from('192.168.50.80')).error, require('../../backend/features/email/visitorLimit').STOPPED, 'now the 450 are used');
+    assert.equal(await sentFrom('192.168.50.79', 40), 25, 'two devices together can still use up the 450');
     assert.equal(held.at(-1), 'limit');
+    clock = first + DAY + 1;
+    assert.equal(await sentFrom(PHONE, 1), 1, 'a place comes free when an email is a day old');
 });
 
-test('many unknown addresses together get 300 emails, and the last 150 stay for the devices of the centre', async () => {
+// the days of a centre with three tablets: how many sign offs each one has, and which ones have a name
+const everyTablet = { 'dev-tablet-0': 'Tablet 1', 'dev-tablet-1': 'Tablet 2', 'dev-tablet-2': 'Tablet 3' };
+for (const [day, counts, names, more = {}] of [
+    ['no tablet has a name, 200 at one of them', [200, 120, 80], {}],
+    ['no tablet has a name, 180 at one of them', [180, 80, 40], {}],
+    ['one of three has a name', [134, 133, 133], { 'dev-tablet-0': 'Tablet 1' }],
+    ['the names belong to tablets that were replaced', [134, 133, 133], { 'dev-old-0': 'Tablet 1', 'dev-old-1': 'Tablet 2', 'dev-old-2': 'Tablet 3' }],
+    ['one tablet makes a new id at each start', [134, 133, 133], everyTablet, { newId: true }],
+    ['every tablet has a name, and one has most sign offs', [300, 60, 40], everyTablet],
+    ['every tablet gets a new address each day, and 60 visitors use their phone', [110, 110, 110], everyTablet, { days: 3, phones: 60 }]
+]) {
+    test(`no visitor loses the email on a normal day: ${day}`, async () => {
+        nameTablets(names);
+        for (let d = 0; d < (more.days || 1); d++) {
+            const morning = clock;
+            devices = counts.map((_, i) => [more.newId && i === 0 ? 'dev-new-id' : `dev-tablet-${i}`, `192.168.${50 + d}.2${i}`, 1]);
+            const queue = devices.flatMap(([, address], i) => Array.from({ length: counts[i] }, (_, k) => [k / counts[i], address]));
+            for (let i = 0; i < (more.phones || 0); i++) queue.push([i / more.phones, `10.9.${d}.${i}`]);
+            const lost = {};
+            for (const [, address] of queue.sort((a, b) => a[0] - b[0])) if (await sentFrom(address, 1) === 0) lost[address] = (lost[address] || 0) + 1;
+            assert.deepEqual(lost, {});
+            assert.ok(queue.length >= 300);
+            clock = morning + DAY;
+        }
+    });
+}
+
+test('50 made up devices at the address of one phone change nothing for the phone and for the named tablet', async () => {
     oneTablet();
-    assert.equal(await sentFrom(TABLET, 60), 60);
-    let went = 0;
-    for (let i = 1; i <= 14; i++) went += await sentFrom(`10.0.0.${i}`, 20);
-    assert.equal(went, 280, 'the 60 of the tablet do not count');
-    devices[0][2] = 5 * 60 * 60; // the tablet was switched off: the emails it sent are still not those of a phone
-    for (let i = 15; i <= 20; i++) went += await sentFrom(`10.0.0.${i}`, 20);
-    assert.equal(went, 300);
-    assert.match((await from('10.0.0.99')).error, /not known as the centre's own reached their share/);
-    assert.equal(held.at(-1), 'reserve');
-    devices[0][2] = 30;
-    assert.equal(await sentFrom(TABLET, 100), 90, 'the tablet goes on up to the 450');
-    assert.equal(held.at(-1), 'limit');
+    devices.unshift(...Array.from({ length: 50 }, (_, i) => [`dev-made-up-${i}`, PHONE, 0]));
+    assert.equal(await sentFrom(PHONE, 240), HALF);
+    assert.equal(await sentFrom(TABLET, 225), 225);
+    assert.equal(held.filter((reason) => reason !== 'share').length, 0);
 });
 
 test('emails of the same moment from one address cannot share a place', async () => {
-    oneTablet();
     slowness = () => Math.floor(Math.random() * 9);
-    const results = await Promise.all(Array.from({ length: 100 }, (_, n) => from(PHONE, n)));
-    assert.deepEqual(results.map((result) => result.success), results.map((_, i) => i < 50));
+    const results = await Promise.all(Array.from({ length: 300 }, () => from(PHONE)));
+    assert.deepEqual(results.map((result) => result.success), results.map((_, i) => i < HALF));
 });
 
-test('only a named tablet that reported in the last 10 minutes and the VIP tablet count as the centre\'s own', async (t) => {
+test('the PC itself, the VIP tablet and a named tablet that reported in the last 10 minutes have no half', async (t) => {
+    const all = async (address, count) => { clock += 2 * DAY; return sentFrom(address, count); };
+    assert.equal(await all('127.0.0.1', 240), 240);
+    assert.equal(await all('192.168.50.5', 240), 240);
+    assert.equal(asked, 0);
     oneTablet();
-    devices[0][2] = 601;
-    assert.equal(await sentFrom(TABLET, 55), 50, 'its address may belong to somebody else by now');
-    devices[0][2] = 600;
-    assert.equal(await sentFrom(TABLET, 5), 5);
+    assert.equal(await all(TABLET, 240), 240);
+    assert.equal(await all(`::ffff:${TABLET}`, 240), 240, 'its address written the IPv6 way');
+    devices[0][1] = `::ffff:${TABLET}`;
+    assert.equal(await all(TABLET, 240), 240);
+    devices[0][2] = 10;
+    assert.equal(await sentFrom(TABLET, 1), 1);
+    devices[0][2] = 11;
+    assert.equal(await sentFrom(TABLET, 1), 0, 'its address may belong to somebody else by now');
+    // two names, and the tablet at this address is the second one
+    nameTablets({ 'dev-tablet-9': 'Tablet 9', 'dev-tablet-1': 'Tablet 1' });
+    devices[0][2] = 1;
+    assert.equal(await sentFrom(TABLET, 1), 1);
     const store = require('../../backend/features/parameters/store');
     const config = store.readParametersConfig();
     t.mock.method(store, 'readParametersConfig', () => ({ ...config, contentSettings: { ...config.contentSettings, vipTabletIp: '192.168.50.30' } }));
-    assert.equal(await sentFrom('::ffff:192.168.50.30', 60), 60, 'the VIP tablet, its address written the IPv6 way');
-    assert.equal(await sentFrom('192.168.50.31', 60), 50);
+    assert.equal(await all('192.168.50.30', 240), 240);
+    assert.equal(await all('192.168.50.31', 240), HALF);
 });
 
-test('the tablets are only looked up when a share is reached, and when they cannot be looked up the email goes out', async () => {
+test('the tablets are only asked for when an address reached its half, and when that fails the email goes out', async () => {
+    assert.equal(await sentFrom(PHONE, 226), HALF);
+    assert.equal(asked, 0, 'without a name there is nothing to ask');
+    clock += 2 * DAY;
     oneTablet();
-    assert.equal(await sentFrom(PHONE, 50), 50);
-    assert.equal(lookups, 0);
-    const wrong = [(callback) => callback(new Error('connect ECONNREFUSED')), (callback) => callback(Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' })), () => {}];
+    assert.equal(await sentFrom(PHONE, HALF), HALF);
+    assert.equal(asked, 0);
     const started = Date.now();
-    for (const list of wrong) { tabletList = list; assert.equal(await sentFrom(PHONE, 1), 1); }
-    assert.ok(Date.now() - started < 8000, 'a list that never comes holds the email up for a short time only');
-    assert.equal(lookups, 3);
-    // 50 phones reported after the tablet, and the list ends after 50: whether this address is the tablet is not known
-    tabletList = listWorks;
-    devices = Array.from({ length: 50 }, (_, i) => [`dev-phone-${i}`, `10.0.1.${i}`, 20]);
-    assert.equal(await sentFrom(TABLET, 55), 55);
-    const stops = async () => assert.equal(await sentFrom(TABLET, 1), 0);
-    devices[49][2] = 601; // the list goes back far enough, so the tablet did not report
-    await stops();
-    devices = devices.slice(0, 49); // a list that is not full holds every device
-    await stops();
-    devices = [['dev-tablet-1', '192.168.50.21', 10], ...devices]; // full, but the tablet is in it, at another address now
-    await stops();
-    assert.match(fs.readFileSync(path.join(__dirname, '../../backend/features/health/checks.js'), 'utf8'), /FROM device_heartbeats\s+ORDER BY last_seen DESC\s+LIMIT 50`/);
+    for (const wrong of [(ids, minutes, callback) => callback(new Error('connect ECONNREFUSED')), () => {}]) { tablets = wrong; assert.equal(await sentFrom(PHONE, 1), 1); }
+    assert.ok(Date.now() - started < 6000, 'an answer that never comes holds the email up for a short time only');
+    assert.equal(asked, 2);
+    tablets = answers;
+    assert.equal(await sentFrom(PHONE, 1), 0);
 });
 
-test('an email that failed takes nothing of a share, and one with no sign off behind it has no share', async () => {
-    oneTablet();
+test('an email that failed takes nothing of a half, and one with no sign off behind it has none', async () => {
     mailServer = async () => { throw new Error('getaddrinfo ENOTFOUND'); };
-    assert.equal(await sentFrom(PHONE, 60), 0);
+    assert.equal(await sentFrom(PHONE, 230), 0);
     mailServer = goesOut;
-    assert.equal(await sentFrom(PHONE, 60), 50);
-    for (let n = 0; n < 60; n++) assert.equal((await visitor(n)).success, true);
+    assert.equal(await sentFrom(PHONE, 230), HALF);
+    clock += 2 * DAY;
+    for (let n = 0; n < 240; n++) { clock += 5 * SECOND; assert.equal((await quickVisitor()).success, true); }
 });
 
 test('a sign off pays for one email, and its address is forgotten right after the answer', async () => {

@@ -155,8 +155,7 @@ function emailHeldText(held) {
   if (!held.n) return held.atLeast ? 'No visitor email was held back since the kiosk\'s log starts, which is less than 24 hours ago.' : '';
   const why = [];
   if (held.reasons.limit) why.push('The kiosk reached its limit of visitor emails for 24 hours.');
-  if (held.reasons.share) why.push('A device reached its share of the emails. If this is a tablet of the centre, give it a name under System Health, Tablets.');
-  if (held.reasons.reserve) why.push('The devices without a name together reached their share of the emails.');
+  if (held.reasons.share) why.push(`One device may use half of the visitor emails (${held.oneDevice} in 24 hours), and one reached that. A tablet of the centre with more sign offs needs a name under System Health, Tablets. Devices behind one router address count as one.`);
   const one = held.n === 1;
   return `${held.atLeast ? 'At least' : 'In the last 24 hours'} ${held.n} visitor ${one ? 'email was' : 'emails were'} not sent${held.atLeast ? ' in the last 24 hours' : ''}, the last one ${emailAgo(held.lastAt)}. ${why.join(' ')} The sign offs are saved.`;
 }

@@ -45,7 +45,7 @@ test('the 450th visitor gets the email, and after that a sign off is saved as al
 test('an email that the limit stopped is kept as a warning, so a busy day opens no incident about server errors', async () => {
     const { events: [held, stopped, ...more], heldBack } = await signOff(450);
     assert.deepEqual([held.level, held.message], ['info', '[visitor email held back] the daily limit of the kiosk'], 'the line the Email page counts');
-    assert.deepEqual([heldBack.known, heldBack.n, heldBack.lastAt, heldBack.reasons], [true, 1, held.at, { limit: 1, share: 0, reserve: 0 }]);
+    assert.deepEqual([heldBack.known, heldBack.n, heldBack.lastAt, heldBack.reasons], [true, 1, held.at, { limit: 1, share: 0 }]);
     assert.match(stopped.message, /^❌ Thank-you email failed: The kiosk reached its own limit for visitor emails/, 'the line of the sign off route');
     assert.equal(stopped.level, 'warn');
     assert.deepEqual(more, []);
@@ -62,30 +62,35 @@ test('an email that the limit stopped is kept as a warning, so a busy day opens 
     assert.deepEqual(found(failed.at(-1))[0], ['burst', 'critical'], '100 failed emails in 5 minutes');
 });
 
-test('one phone gets 50 emails through the sign off route, and every sign off is saved', async () => {
-    const kiosk = create({ answer: (sql) => (COUNT.test(sql) ? [{ n: 0 }] : /FROM device_heartbeats/.test(sql) ? [{ device_id: 'dev-tablet-1', ip: '192.168.50.20', seconds_ago: 30 }] : undefined) });
+test('one phone gets half of the emails through the sign off route, and every sign off is saved', async () => {
+    const kiosk = create({ answer: (sql) => (COUNT.test(sql) ? [{ n: 0 }] : undefined) });
     test.after(() => kiosk.remove());
-    fs.writeFileSync(path.join(kiosk.folder, 'data', 'tablet-names.json'), JSON.stringify({ names: { 'dev-tablet-1': 'Tablet 1' } }));
     const [preset] = kiosk.config.contentSettings.pledgePresets;
+    const { watch } = require('../../backend/core/requestAddress');
+    const { send } = require('../../backend/features/email/visitorLimit');
+    // the first 200 emails of an address, straight through the limit: the form takes 120 sign offs in 10 minutes
+    const before = (address) => Promise.all(Array.from({ length: 200 }, () => new Promise((resolve) => {
+        watch({ method: 'POST', path: '/submit-feedback', socket: { remoteAddress: address } }, {}, () => resolve(send(async () => ({ success: true }))));
+    })));
     const from = async (ip, count, url = '/api/feedback/submit-feedback') => {
-        const before = kiosk.mails.length;
+        const already = kiosk.mails.length;
         const answers = [];
         for (let n = 0; n < count; n++) {
             const userData = { name: 'Ann', email: `ann${n}@example.com`, pledge: preset.text, pledgeTopic: preset.topic, photoSkipped: true };
             answers.push((await request(kiosk, 'POST', url, { ip, body: { userData } })).status);
             await settle();
         }
-        return [answers.filter((status) => status === 200).length, kiosk.mails.length - before];
+        return [answers.filter((status) => status === 200).length, kiosk.mails.length - already];
     };
-    assert.deepEqual(await from('192.168.50.77', 30), [30, 30]);
+    await before('192.168.50.77');
+    assert.deepEqual(await from('192.168.50.77', 5), [5, 5]);
     assert.deepEqual(await from('192.168.50.77', 15, '/api/feedback/Submit-Feedback/'), [15, 15], 'another way to write the address of the form');
     const capture = require('../../backend/core/log').captureEvents('unit', { dir: kiosk.folder });
     assert.deepEqual(await from('192.168.50.77', 15), [15, 5]);
     capture.stop();
     const levels = fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => JSON.parse(line).level);
     assert.deepEqual([levels.length, levels.filter((level) => level === 'error')], [20, []], 'two lines for each held back email, and no server error');
-    assert.equal(savedFeedback(kiosk).length, 60);
-    assert.deepEqual(await from('192.168.50.20', 60), [60, 60], 'the named tablet');
+    assert.equal(savedFeedback(kiosk).length, 35);
 });
 
 test('both servers keep the address of a sign off after they read its body and before the sign off route', () => {
