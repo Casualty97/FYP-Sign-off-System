@@ -59,6 +59,8 @@ function treeProblem(text, err, now = Date.now()) {
     console.error(`Tree: ${text}${detail}${last}`);
     return true;
 }
+// everybody can ask for the leaves, so the text of a database error (it names an address and a port) stays in the terminal
+const NO_LEAVES = 'The leaves could not be loaded.';
 // <Jun Kai end>
 
 // The tree screens' live connection (GET /api/tree/events, ./liveEvents.js): told at once when the tree's data
@@ -116,7 +118,7 @@ router.get('/', (req, res) => {
     db.all(vipQuery, [], (vipErr, vipRows) => {
         if (vipErr) {
             treeProblem('the VIP names could not be read', vipErr); // <Jun Kai/>
-            return res.status(500).json({ error: 'VIP fetch error: ' + vipErr.message });
+            return res.status(500).json({ error: NO_LEAVES }); // <Jun Kai/>
         }
 
         const vipSet = new Set(
@@ -131,7 +133,7 @@ router.get('/', (req, res) => {
         loadLeafRows(treeYear, (userErr, visibleRows) => {
             if (userErr) {
                 treeProblem('the leaves could not be read', userErr); // <Jun Kai/>
-                return res.status(500).json({ error: 'Leaf query error: ' + userErr.message });
+                return res.status(500).json({ error: NO_LEAVES }); // <Jun Kai/>
             }
 
             // <Jun Kai start>

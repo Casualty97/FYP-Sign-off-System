@@ -4,18 +4,39 @@
 
 **Where the code is**
 
-- routes inside backend/features/admin/routes.js; table audit_logs
+- the list: GET /api/admin/audit-logs in backend/features/admin/routes.js; table audit_logs
+- backend/core/auditActions.js: writes the row of every admin action whose own route writes none (its table ACTIONS); tests in tests/unit/auditActions.test.js
+- tests/unit/auditRoutes.test.js: every route that changes something, with its row or the reason why it has none
 - backend/core/audit.js: the same logAudit for feature routers (the Visitor Data Archive writes VISITOR_ARCHIVE_SETTINGS, _RUN, _AUTO, _UNLOCK, _UNLOCK_FAILED, _DOWNLOAD, _DECRYPT, _DELETE_FILE, _EXPIRE, _DELETE_PHOTOS_STARTED and _DELETE_PHOTOS)
 - backend/core/pendingAudit.js: keeps the entries of backend/core/audit.js in files on the PC until the database has them (see "While the database is down"); table audit_receipts (migration 025); tests in tests/unit/pendingAudit.test.js
 - frontend/admin/js/audit.js
 
 **What it does**
 
-Every admin action is logged and listed with filters and CSV export (since 31 Oct logAudit records every action; text target ids go into target_type). Since 23 Dec 2026 a new mail account and a VIP added or removed are logged too. The line holds no login and no VIP name: an added VIP shows its number, a removed one only that it happened.
+Every admin action that changes something leaves a row, and the page lists the rows with filters and a CSV export. A row says who did it, what was done, when, and from which address and browser. A text id goes into target_type.
+
+Logged:
+
+- Accounts: every sign in, sign out and lock, every wrong password at the sign in and where a page asks for it again, each step of a password reset, and adding, editing, deleting, restoring and permanently deleting a user.
+- Visitor data: editing or deleting feedback, viewing an email or a contact, downloads and exports, the archives, the clean ups, Lost & Found, VIPs, approving or rejecting a pledge, and an email that is sent again or by hand.
+- The kiosk: questions, overlays, themes, pictures, music, texts, pledge topics, the parameters, the countdown, the mail account, the test email, the AI settings, the detection settings and the answers to an incident.
+- The servers: Start kiosk, Close kiosk, hibernate, restart, automatic or manual mode, every change of the operating hours, the hardware settings and alert lines, the health settings, the tablet names, the Bluetooth assets and their settings, and the layout of the Dashboard and System Health (moving several cards gives one row in 10 minutes).
+
+Not logged, because nothing is changed: opening a page, a preview, a check before a save, Check now, Translate, and Close kiosk while it is closed already. A save has its row also when the values were the same as before. What visitors and tablets send is no admin action. A start or stop by the operating hours is in the History list of the Operating Hours page. The retention clean up that runs by itself writes no row, only the one an admin starts does. A visitor archive has its row when the run ends. The full list with the reason for each route is in tests/unit/auditRoutes.test.js, and a new route fails that test until it is on it.
+
+What a row never holds: a password, a login, the name or email of a visitor or a VIP, or the text of a question. An added VIP shows its number, a removed one only that it happened. The username that was typed at a failed sign in is shown.
+
+**How a row is written**
+
+Most routes call logAudit of backend/core/audit.js after their work. For the others backend/core/auditActions.js stands in front of the routes and looks at the answer. It writes the row when the answer says that it worked. It writes none when the answer is an error, says `success: false`, or says that no record was changed. The text of the row comes from the answer, the saved settings or a checked part of the address, never from what the browser sent. The row is on the disk before the answer leaves. So Restart and Hibernate have their row, and an admin who closes the page too early has it too.
+
+The page can send the same request twice, for example after a double click. For the actions of auditActions.js, two equal requests of one admin within 2 seconds, with nothing in between, give one row. The row has the time of the press, also when the answer comes later (Start kiosk). Adding a question, a user or an overlay twice and sending two emails are two actions, so these give two rows.
+
+The three downloads of the feedback, the archive and the photos write their row when the password was right and the download starts, so a wrong password no longer looks like a download. Rows from before 25 Dec 2026 can be such tries.
 
 **While the database is down**
 
-Many settings are kept in files and still save while MySQL is down: the start screen, the kiosk and tree settings, the mail account, the badge email texts, the AI settings, the detection settings, Undo and Keep of an Operating Hours change, the sign out after no activity, the hardware alert lines, the health settings and the visitor archive settings. A sign out goes through then too. Their audit entries used to be lost, because the audit log is in the database. Since 24 Dec 2026 every entry that goes through backend/core/audit.js is kept on the PC until the database has it:
+Many settings are kept in files and still save while MySQL is down: the start screen, the kiosk and tree settings, the mail account, the badge email texts, the AI settings, the detection settings, Undo and Keep of an Operating Hours change, the sign out after no activity, the hardware alert lines, the health settings and the visitor archive settings. A sign out goes through then too. Their audit entries used to be lost, because the audit log is in the database. Now every entry that goes through backend/core/audit.js is kept on the PC until the database has it. Since 25 Dec 2026 that is every entry except the data exports:
 
 1. Before the admin gets the answer, the entry is written as one small file in backend/data/pending-audit. The file name is the time of the action and an id.
 2. Right after that the server sends the entry to the database on a connection of its own. It waits at most 2 seconds for the connection and 5 seconds for each answer, so a database that hangs holds up neither the page nor the other connections.
@@ -28,7 +49,7 @@ An entry that is sent twice is written once. Its id goes into the table audit_re
 Limits, all in LIMITS at the top of backend/core/pendingAudit.js:
 
 - At most 1000 entries wait. After that, or when no file can be written, an entry is sent straight to the database as before, and the server counts it and prints one line.
-- An entry of a request without a sign in (only the password reset has those) is kept while fewer than 100 entries wait, so a stranger cannot take the places of the admins. While the database is down those routes write no entry at all, because each of them reads the database first.
+- An entry of a request without a sign in (a password reset, a wrong password at the sign in page) is kept while fewer than 100 entries wait, so a stranger cannot take the places of the admins. While the database is down a try to sign in leaves no entry: nobody can check the password then, and those tries have no limit.
 - A file that holds no whole entry, or an entry the database refuses because of its values, gets the ending .damaged and is not sent. At most the 100 newest stay, for 30 days, and the server prints one line for each file it deletes.
 - A table that something else has locked is waited for 4 seconds, then the entry waits for the next try. The database ends that wait itself, so it does not keep one more connection for every try.
 - The console never shows more of an entry than its action, for example AI_SETTING_OFF.
@@ -38,9 +59,12 @@ The database panel of the Maintenance page says how many entries wait and how ma
 
 What can still be lost:
 
-- The entry of an action in the database, when the connection breaks between the action and its entry. The two older copies of logAudit, in backend/features/admin/routes.js and backend/features/archive/exportRoutes.js, send these entries straight to the database, and only settings in files and a sign out go through backend/core/audit.js. That is on purpose: several of those routes write their entry before the work, for example DELETE_USER, and while the database is down the work is not done. An entry that was kept would claim it later.
+- The entry of a data export (DATA_EXPORT_...), when the connection breaks at that moment. backend/features/archive/exportRoutes.js still has a logAudit of its own that writes straight to the database.
+- The entry of a kiosk start, when the admin server stops in the up to 30 seconds before the kiosk answers. The History list of the Operating Hours page has that press.
+- The entry of a visitor data archive that a restart cut off and that was finished afterwards. Its own history shows it.
 - An entry whose file was written in the same second as a power cut.
 - The right time, when the clock of the PC is wrong at the moment of the action.
+- The end of a policy name with more than 43 characters. It ends with "..." then.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
@@ -51,7 +75,7 @@ What can still be lost:
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
 - Fixed 19 Nov 2026: the Download button of the Audit Logs page called `/api/admin/logout-audit` "to log the download". That route is the Logout, so every download wrote a LOGOUT line and signed the admin out. The call is gone. The file it builds puts every cell in quotes and a ' in front of text that starts with = + - @, because a username typed at the login and a browser's user agent both land in it.
-- Several routes write the audit row before the role or password check succeeds (old 3545, 3647, 4182, 4368, 4516, 4738, 5090), and EDIT_USER named the target instead of the actor (old 3850; fixed 19 Nov 2026, it names the admin who made the edit). Since 19 Nov 2026 these routes ask for a sign-in first, so the row is only written for a signed-in admin and carries the name of the session, not a name sent by the browser.
+- Fixed 25 Dec 2026: adding, editing, deleting and restoring a user, adding and deleting an overlay, deleting a question and three downloads wrote their row before the checks, so a refused try looked like a done action. Now the row is written when it worked. EDIT_USER named the target instead of the admin until 19 Nov 2026.
 
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.
