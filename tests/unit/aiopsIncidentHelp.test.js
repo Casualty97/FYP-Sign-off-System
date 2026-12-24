@@ -294,7 +294,7 @@ test('a climb keeps its words, and its advice takes the time from the incident',
     // about an hour is not "hours"
     const short = memory([...flat(137, 50), 56, 62, 68, 74, 80, 86, 92]);
     assert.equal(short.advice.summary, 'At 12:00 on 17 Dec, memory use had been rising for about an hour.');
-    assert.doesNotMatch(short.found.title, /for hours|\d+ hours/);
+    assert.doesNotMatch(short.all, /for hours(?! after)|\d+ hours/);
     const full = disk(ramp(168, 60, 75));
     assert.equal(full.found.evidence.shape, 'climb');
     assert.match(full.advice.summary, /^At 12:00 on 17 Dec, disk use had been rising for \d+ hours\.$/);
@@ -462,7 +462,7 @@ test('an incident saved before the shape was kept gets neutral help: no climb, n
             const incident = { detector: 'drift', kind: 'rising', subject, evidence };
             const advice = advisor.ruleAdvice(incident);
             assert.equal(playbooks.helpFor(incident, advice).action, action);
-            assert.doesNotMatch(`${adviceText(advice)}\n${texts(playbooks.helpFor(incident, advice))}`, /for hours of|climb|restart|Archive now|undefined/i);
+            assert.doesNotMatch(`${adviceText(advice)}\n${texts(playbooks.helpFor(incident, advice))}`, /for (?:hours|days)(?! after)|climb|restart|Archive now|undefined/i);
         }
     }
     // a saved or a model answer cannot bring the restart or the archive back for a rise that was no climb
