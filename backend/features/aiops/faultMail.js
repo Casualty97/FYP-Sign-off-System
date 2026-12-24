@@ -246,7 +246,7 @@ function createFaultMail(overrides = {}) {
     // since when that place is free
     const freeSince = (fault, atMs) => { const list = state.sentAt[fault] || []; return Math.min(atMs, (list[list.length - 2] || 0) + HOUR); };
 
-    // The newest check of what the fault is about, as { ok, at }, or null when there is none, when it is too old to speak
+    // The newest check of what the fault is about, as { ok, warn, at }, or null when there is none, when it is too old to speak
     // for now (two rounds and a minute) or when it did not look at this step
     function newestCheck(row) {
         let found = null;
@@ -262,14 +262,14 @@ function createFaultMail(overrides = {}) {
             if (result) { found = result.status; at = ms(result.at); maxAgeMs = d.health().maxAgeMs('kiosk'); }
         }
         const age = d.now().getTime() - at;
-        return ['ok', 'warn', 'down'].includes(found) && age >= 0 && age <= maxAgeMs ? { ok: found === 'ok', at } : null;
+        return ['ok', 'warn', 'down'].includes(found) && age >= 0 && age <= maxAgeMs ? { ok: found === 'ok', warn: found === 'warn', at } : null;
     }
     function checkText(row, check) {
         const path = row.detector === 'path';
         if (!check) return `The app has no recent ${path ? 'visitor path check of this step' : 'check of the kiosk server'}, so it cannot say whether the fault is gone.`;
         const when = `The newest ${path ? 'visitor path check' : 'check of the kiosk server'}, at ${sgtTime(check.at)},`;
         if (check.ok) return `${when} ${path ? 'found this step working' : 'got an answer'}.`;
-        return `${when} ${path ? 'did not find this step working' : 'got no answer'}, so the app cannot say that the fault is gone.`;
+        return `${when} ${!path ? 'got no answer' : check.warn ? 'gave a warning for this step' : 'did not find this step working'}, so the app cannot say that the fault is gone.`;
     }
 
     function load() {

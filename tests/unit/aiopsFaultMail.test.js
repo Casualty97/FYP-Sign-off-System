@@ -22,7 +22,7 @@ const kioskDown = (over = {}) => ({
 
 // world.check: what the newest health round and visitor path check found, null for none at all. They ran just now, or at
 // world.checkedAt. A fault that opens is found by them, and one that closes is gone
-function setup({ on = true, ready = true, emails = ['a@example.com', 'b@example.com'], dir } = {}) {
+function setup({ on = true, ready = true, emails = ['a@example.com', 'b@example.com'], dir, readings = true } = {}) {
     const world = { t: START, on, detection: true, ready, emails, sent: [], dbDown: false, check: 'ok', checkedAt: null };
     const folder = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'faultmail-'));
     const store = incidents.memoryStore();
@@ -31,8 +31,10 @@ function setup({ on = true, ready = true, emails = ['a@example.com', 'b@example.
         store,
         settings: () => ({ faultEmails: world.on, enabled: world.detection }),
         now: () => new Date(world.t),
-        health: () => ({ latest: () => (world.check ? { status: world.check, at: checkedAt() } : null), maxAgeMs: () => 11 * MINUTE }),
-        pathRuns: () => ({ runs: world.check ? [{ at: checkedAt(), steps: [{ key: 'start', state: world.check }] }] : [], intervalSeconds: 300 }),
+        ...(readings ? {
+            health: () => ({ latest: () => (world.check ? { status: world.check, at: checkedAt() } : null), maxAgeMs: () => 11 * MINUTE }),
+            pathRuns: () => ({ runs: world.check ? [{ at: checkedAt(), steps: [{ key: 'start', state: world.check }] }] : [], intervalSeconds: 300 })
+        } : {}),
         stateFile: () => path.join(folder, 'fault-mail.json'),
         recipientsFile: () => path.join(folder, 'fault-mail-recipients.json'),
         recipients: async () => { if (world.dbDown) throw new Error('ECONNREFUSED'); return world.emails; },
@@ -402,7 +404,7 @@ test('"Fixed" goes out only when the newest check finds the fault gone; without 
         ['a visitor path check that is 11 minutes old still counts', START_STEP, 'ok', 11, ['Fixed', `${step} 9 Dec 2026, 10:05 am, found this step working.`]],
         ['a visitor path check that is too old', START_STEP, 'ok', 12, ['Closed', none('visitor path check of this step')]],
         ['the start screen fails again', START_STEP, 'down', 0, ['Closed', `${step} 9 Dec 2026, 11:16 am, did not find this step working, ${CANNOT_SAY}`]],
-        ['a step that shows a warning', START_STEP, 'warn', 0, ['Closed', `${step} 9 Dec 2026, 11:16 am, did not find this step working, ${CANNOT_SAY}`]],
+        ['a step that shows a warning', START_STEP, 'warn', 0, ['Closed', `${step} 9 Dec 2026, 11:16 am, gave a warning for this step, ${CANNOT_SAY}`]],
         ['a step that was not checked, because an earlier one failed', START_STEP, 'skipped', 0, ['Closed', none('visitor path check of this step')]]
     ]) {
         const s = await playing();
@@ -432,6 +434,38 @@ test('"Fixed" goes out only when the newest check finds the fault gone; without 
     s.world.check = 'ok';
     await s.run(1);
     assert.equal(s.last().subject, 'Fixed: Kiosk server down (2 checks in a row) (sent late)');
+});
+
+test('on the server the newest check comes from its own health rounds and its own visitor path check', async (t) => {
+    const rounds = require('../../backend/features/aiops/healthRecorder');
+    const pathCheck = require('../../backend/features/maintenance/runner');
+    for (const [fault, down, wanted] of [[{}, 'kiosk', /The newest check of the kiosk server, at .* am, got an answer\./], [START_STEP, 'start', /The newest visitor path check, at .* am, found this step working\./]]) {
+        const s = await playing({ readings: false });
+        const state = { bad: true };
+        const now = () => s.world.t;
+        const answer = async (key) => ({ state: key === down && state.bad ? 'down' : 'ok', ms: 5, summary: key, detail: null });
+        const recorder = rounds.createRecorder({
+            checks: () => ({ runAll: async () => ({ checks: [{ key: 'kiosk', status: state.bad ? 'down' : 'ok', summary: '', latencyMs: 5 }] }), checkEmail: async () => null }),
+            db: () => ({ run: (sql, params, callback) => callback(null) }), now
+        });
+        const runner = pathCheck.createRunner({ steps: Object.fromEntries(['start', 'db', 'questions', 'save', 'mail'].map((key) => [key, () => answer(key)])), now, firstRunDelayMs: 0 });
+        t.mock.method(rounds, 'latest', recorder.latest);
+        t.mock.method(rounds, 'maxAgeMs', recorder.maxAgeMs);
+        t.mock.method(pathCheck, 'pathInput', runner.pathInput);
+        const measure = async () => { await recorder.runNow(); await runner.runNow({ trigger: 'timer' }); };
+        const id = await s.open(fault);
+        await measure();
+        await s.run(1);
+        await s.resolve(id);
+        await measure(); // still down
+        await s.run(12);
+        assert.deepEqual(s.words(), ['Fault'], down);
+        state.bad = false;
+        await measure();
+        await s.run(1);
+        assert.deepEqual(s.words(), ['Fault', 'Fixed'], down);
+        assert.match(s.last().text, wanted);
+    }
 });
 
 test('the PC slept or the server was off while the last email waited: the next check still gets its hour', async () => {
