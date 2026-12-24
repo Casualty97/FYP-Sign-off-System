@@ -6,7 +6,7 @@
 //  - before anything is saved over it, it is copied next to it as <name>.damaged-<date>-<time>.json
 //  - System Health says so (problems()) until it is saved again, and for 7 days after a copy was made
 // A file that cannot be opened (another program holds it) is not damaged: nothing is saved until it opens again. A page
-// opened in the meantime shows the built in settings and may save them later, so the first save after it copies the good
+// opened in the meantime shows other settings and may save them later, so the first save after it copies the good
 // file too, as <name>.good-<date>-<time>.json. The newest 3 copies of each kind are kept.
 // A file that is not there is a new kiosk, unless this server had read it before. Nothing written or answered here quotes
 // a file, because one of them holds the mail login.

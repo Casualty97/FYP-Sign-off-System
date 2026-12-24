@@ -6397,7 +6397,7 @@ router.get('/parameters', auth.requireAuth, (req, res) => {
     res.json({ 
         success: true, 
         parameters: config,
-        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why the page shows the built in settings, or null
+        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why these may not be the saved settings, or null
     });
   } catch (error) {
     console.error('❌ Error reading parameters:', error);

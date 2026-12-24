@@ -755,7 +755,7 @@ async function treeAdjSaveAll() {
 }
 const treeAdjChangeMap = (folds) => Object.fromEntries(folds.map((fold) => [fold, treeAdjChanges(fold)]));
 
-// The form holds the built in settings while the settings file cannot be read. His saves send a whole group of them, so
+// The form can hold older or built in settings while the settings file cannot be read. His saves send a whole group of them, so
 // this is asked before every save, reset and switch of the wall, as on Kiosk Settings (uiKit.js): the sentence for the
 // admin when nothing may be sent, or null. loadParameters() takes the note away once the file can be read again. Then the
 // whole admin page is loaded again, and not only the form: the wall layout is read once, when the admin page opens
