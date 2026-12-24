@@ -245,6 +245,13 @@ test('with nothing found the records do not explain it, the four checks stand as
         'class="mt-btn" data-act="guide-recheck">Check the database again</button>');
     assert.deepEqual(rules.CODES.blindSpots.filter((code) => text.includes(guide.WORDS.blindSpots[code])), rules.CODES.blindSpots);
     has(text, 'whether an archive preview ran (it reads the same records as an archive and leaves no row)');
+    // an answer of staff is no check of the records: it is not counted as one, and next to a lead from it the records are not the last word
+    const open = say(guideOf([opened(), started(), answered(33, 'backup', 'not-found-out')]));
+    has(open, 'The slow answers began between 06:09 and 06:14. The records do not explain it.', 'Not known Staff could not find out');
+    hasNot(open, 'gave no result');
+    const led = say(guideOf([opened(), started(), answered(33, 'backup', 'yes')]));
+    has(led, '1 lead so far. A lead is not proof.');
+    hasNot(led, 'The records do not explain it');
 });
 
 test('a check that could not be read has its own words and colour, and can be tried again above the next step', () => {
@@ -493,6 +500,8 @@ test('a press that was refused, or that was not saved for sure, says so above th
     };
     for (const code of CONTRACT.refusal) assert.equal(note({ code, reason: 'test', since: at(40), saving: false, retryAt: null }), said[code] || guide.WORDS.refusal[code], code);
     assert.equal(note({ code: 'busy', since: at(40), saving: true }), 'The step sent at 06:40 has not been confirmed as saved yet, because the database has not answered. Nothing more can be saved for this incident until it has.');
+    // only the answer "true" says that a step waits to be confirmed
+    assert.equal(note({ code: 'busy', since: at(40), saving: 'yes' }), said.busy);
     assert.equal(note({ code: 'wait', retryAt: at(62) }), 'The last check of the database failed. The next one can start at 07:02.');
     assert.equal(note({ code: 'no-guide', reason: 'new-code' }), 'This incident has no step by step help.');
     assert.deepEqual([note({ code: 'new-code' }), note(null)], [guide.UNKNOWN, undefined]);
@@ -548,7 +557,7 @@ test('saved steps that cannot be read are counted, and the incident file has its
     // the page script makes its lists in its own context, so they are copied before they are compared
     const earlier = (...given) => [...guide.earlier(...given)];
     assert.deepEqual(earlier(twice, { day: (ms) => new Date(ms).toISOString().slice(0, 10) }), ['An earlier opening on 2026-12-10 also has 2 saved steps.']);
-    assert.deepEqual(earlier({ summary: { others: { [before]: 1, [before - MIN]: 3, [before + 1]: 0, 'new-code': 4 } } }), ['An earlier opening also has 3 saved steps.', 'An earlier opening also has 1 saved step.']);
+    assert.deepEqual(earlier({ summary: { others: { [before]: 1, [before - MIN]: 3, [before + 1]: 0, 'new-code': 4, NaN: 2, Infinity: 5 } } }), ['An earlier opening also has 3 saved steps.', 'An earlier opening also has 1 saved step.']);
     assert.deepEqual([earlier(null), earlier(g), earlier({ summary: { others: null } })], [[], [], []]);
     assert.equal(guide.say('note', 'unused'), 'Nobody worked through this incident with the guide.');
 });
@@ -567,6 +576,13 @@ test('nothing from the server is drawn as HTML, a lead is never drawn as a fault
         }
     }
     has(html(bases[0], { clock: (ms) => '<u>' + ms + '</u>' }), '&lt;u&gt;' + at(31) + '&lt;/u&gt;');
+    // what the page's own clock writes is text too, in each place a time stands: a notice, a step that was not saved, a check, its small line and the next step
+    const u = (ms) => '&lt;u&gt;' + ms + '&lt;/u&gt;';
+    const early = guideOf([opened(), started(1240, { exports: exported([job(at(12), 'DATA_EXPORT_FEEDBACK_FULL')]), servers: servers({}, { now: OPENED + 30000 }) })]);
+    const timed = html(early, { clock: (ms) => '<u>' + ms + '</u>', notice: { code: 'wait', retryAt: at(62) }, unsaved: { saved: 'no', step: rules.stateOf([rechecked(reading(46, 14))], OPENED).steps[0] } });
+    has(timed, `The next one can start at ${u(at(62))}.</p>`, `Checked the database again at ${u(at(46))}.</p>`, `An export was started at ${u(at(12))}.`,
+        `<small>The readings of this time are saved by ${u(early.summary.notKnown[0].retryAt)}. Try again then.</small>`, `was planned around ${u(at(14))}.</p>`);
+    hasNot(timed, '<u>');
     const last = guideOf([opened(), started(), answered(33, 'backup', 'no'), answered(34, 'disk', 'nothing')], {}, { restartStep: HOSTILE + ' **Services**' });
     has(html(last), '<p>&lt;img src=x onerror=alert(1)&gt; <strong>Services</strong></p>');
     assert.ok(shown.length > 150, 'the pages drawn by the tests above are looked through too');
