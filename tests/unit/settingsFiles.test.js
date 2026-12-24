@@ -1383,8 +1383,8 @@ test('while the database is down the entries of settings in files wait on this P
     for (const [method, url, body] of saves) assert.equal((await quiet(() => send(adminRoutes, method, url, body))).status, 200, url);
     assert.deepEqual(waiting(), ['BADGE_EMAIL_TEMPLATES_UPDATED tester', 'EMAIL_CONFIG_UPDATED tester', 'FORM_UI_UPDATED tester', 'LOGOUT tester', 'PARAMETERS_UPDATED tester']);
     assert.equal(sent(), 0, 'none of them is sent only once');
-    // these write their entry before the work, and the work needs the database
+    // the work of these needs the database, and core/auditActions.js writes their entry only after it
     for (const [method, url] of [['DELETE', '/users/7'], ['DELETE', '/questions/7'], ['DELETE', '/overlays/7']]) assert.ok((await quiet(() => send(adminRoutes, method, url))).status >= 500, url);
-    assert.deepEqual([waiting().length, sent()], [saves.length, 3], 'nothing was deleted, so no entry may say so later');
+    assert.deepEqual([waiting().length, sent()], [saves.length, 0], 'nothing was deleted, so no entry may say so later');
 });
 // <Jun Kai end>
