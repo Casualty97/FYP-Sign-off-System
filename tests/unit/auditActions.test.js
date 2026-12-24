@@ -19,6 +19,7 @@ const paths = require('../../backend/core/paths');
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-audit-actions-'));
 paths.UPLOADS = path.join(HOME, 'uploads');
 paths.ASSETS = path.join(HOME, 'assets');
+paths.CACHE = path.join(HOME, 'cache');
 paths.dataFile = (name) => path.join(HOME, name);
 fs.copyFileSync(path.join(paths.DEFAULTS, 'parametersConfig.json'), paths.dataFile('parametersConfig.json'));
 
@@ -155,6 +156,7 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('DELETE /api/admin/questions/8', {}, 'DELETE_QUESTION question 8');
     await leaves('PUT /api/admin/countdown-management', { countdown_seconds: 5 }, 'COUNTDOWN_UPDATED countdown_seconds 5');
     await leaves('PUT /api/admin/feedback-analysis-cache-storage', { storageMode: 'json' }, 'ANALYSIS_STORAGE_UPDATED analysis_storage:json');
+    assert.ok(fs.existsSync(path.join(HOME, 'cache', 'feedback-analysis-cache-settings.json')), 'saved for this test only, not for the kiosk of this PC');
     await leaves('POST /api/admin/email-config/test', { to: 'mei@example.test' }, 'SEND_TEST_EMAIL');
     await leaves('POST /api/feedback/test-email', { email: 'mei@example.test' }, 'SEND_TEST_EMAIL');
     await leaves('POST /api/feedback/send-email', { name: 'Mei Lin', email: 'mei@example.test' }, 'SEND_VISITOR_EMAIL');
