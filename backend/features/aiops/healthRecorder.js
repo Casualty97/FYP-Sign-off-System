@@ -67,13 +67,13 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         };
     }
 
-    // After each new entry. Entries dated after it are from before the PC clock was set back. They go, because the
-    // detector reads the runs by their time: they would stand as the newest ones and hide a service that is down until
-    // the clock has reached their time again.
+    // After each new entry, which stays. Older entries that are dated later than now are from before the PC clock was set
+    // back. They go, because the detector reads the runs by their time: they would stand as the newest ones and hide a
+    // service that is down until the clock has reached their time again.
     function trim() {
-        const cutoff = now() - KEEP_RUNS_MS;
-        const newest = Date.parse(state.runs[state.runs.length - 1].at);
-        state.runs = state.runs.filter((entry) => !(Date.parse(entry.at) < cutoff || Date.parse(entry.at) > newest));
+        const nowMs = now();
+        const added = state.runs[state.runs.length - 1];
+        state.runs = state.runs.filter((entry) => entry === added || (Date.parse(entry.at) >= nowMs - KEEP_RUNS_MS && Date.parse(entry.at) <= nowMs));
     }
 
     async function store(entry) {

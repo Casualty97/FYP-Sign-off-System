@@ -353,6 +353,38 @@ test('the PC clock is set back an hour: a kiosk server that goes down then is fo
     assert.deepEqual(found(), ['Kiosk server down (2 checks in a row)']);
 });
 
+test('a reading taken while a round waits for the mail login stays: only a time later than the PC clock is from before it was set back', async () => {
+    await withTimers(async (timers, fireLast) => {
+        const wait = () => { let answer; const promise = new Promise((resolve) => { answer = resolve; }); return { promise, answer }; };
+        const database = (latencyMs) => ({ key: 'database', status: 'ok', summary: '', latencyMs });
+        const [login, reading] = [wait(), wait()];
+        let clock = START;
+        let logins = 0;
+        const recorder = createRecorder({
+            checks: () => ({
+                runAll: async () => ({ checkedAt: new Date(clock).toISOString(), checks: [database(820)] }),
+                checkEmail: () => (++logins === 1 ? null : login.promise), checkDatabase: () => reading.promise
+            }),
+            db: () => ({ run: (sql, params, callback) => callback(null) }), now: () => clock, getSettings: () => ({ healthEverySeconds: 300 })
+        });
+        recorder.start();
+        await fireLast();
+        clock += FOLLOW_UP_MS;
+        await fireLast(); // the follow-up reading of the slow round begins
+        clock += EMAIL_EVERY_MS;
+        const round = recorder.runNow(); // its checks end now, and it waits for the mail login
+        await new Promise((resolve) => setImmediate(resolve));
+        clock += 2000;
+        reading.answer(database(790));
+        await new Promise((resolve) => setImmediate(resolve));
+        clock += 2000;
+        login.answer(EMAIL_OK);
+        await round;
+        assert.equal(logins, 2);
+        assert.deepEqual(recorder.runs().map((r) => [r.followUp === true, r.results[0].latencyMs, (Date.parse(r.at) - START) / 1000]), [[false, 820, 0], [true, 790, 1862], [false, 820, 1860]]);
+    });
+});
+
 test('the prune runs once an hour', async () => {
     const { recorder, calls, advance } = fakes();
     const prunes = () => calls.sql.filter((c) => c.sql.startsWith('DELETE FROM')).length;
