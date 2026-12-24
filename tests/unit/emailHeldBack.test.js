@@ -82,6 +82,14 @@ test('a server makes its log at the start, and a held back email leaves a line t
         const result = lastDay({ files: [capture.file] });
         assert.deepEqual([result.n, result.atLeast, result.reasons], [2, true, { limit: 0, share: 1, reserve: 1 }]);
         assert.deepEqual(printed, []);
+        // a server whose log folder cannot be made starts and sends as always, says it once, and the page knows no number
+        fs.writeFileSync(path.join(HOME, 'no-folder'), '');
+        const without = log.captureEvents('held', { dir: path.join(HOME, 'no-folder') });
+        note('share');
+        note('share');
+        without.stop();
+        assert.deepEqual([printed.length, /cannot write/.test(printed[0])], [1, true]);
+        assert.deepEqual(lastDay({ files: [without.file] }), { known: false });
     } finally {
         Object.assign(console, real);
     }

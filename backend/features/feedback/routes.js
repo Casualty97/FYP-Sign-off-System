@@ -174,7 +174,7 @@ function buildVisitorPassport(users, feedbackRows) {
         if (Number(row.email_sent || 0) > 0 || row.processed_photo_path) keepsakeCount += 1;
         rowTopics.forEach(topic => topics.add(topic));
 
-        rowBadges.forEach(({ badge }) => {
+        rowBadges.forEach(({ badge }) => { // <Jun Kai/>
             if (!badgeMap.has(badge.badgeKey)) {
                 badgeMap.set(badge.badgeKey, {
                     key: badge.badgeKey,
@@ -198,7 +198,7 @@ function buildVisitorPassport(users, feedbackRows) {
         feedbackCount,
         safeUsers.reduce((sum, user) => sum + (Number(user.visit_count) || 0), 0)
     );
-    const stamps = [];
+    const stamps = []; // <Jun Kai/> only their keys
 
     if (feedbackCount > 0) {
         stamps.push({ key: 'feedback' });
@@ -222,7 +222,7 @@ function buildVisitorPassport(users, feedbackRows) {
         stamps,
         badges: Array.from(badgeMap.values())
             .sort((a, b) => b.count - a.count || new Date(b.latestAt) - new Date(a.latestAt))
-            .map(({ latestAt, ...badge }) => badge),
+            .map(({ latestAt, ...badge }) => badge), // <Jun Kai/>
         recentVisits: safeRows.slice(-5).reverse().map((row) => {
             const metadata = parseFeedbackMetadata(row.metadata);
             const pledgeText = normalizePassportText(row.comment || metadata.pledge);
@@ -1012,6 +1012,7 @@ router.post('/visitor-passport', requestLimit.visitorLookup, (req, res) => {
 
     const lookup = emailLookup.where(email); // <Jun Kai/>
     db.all(
+        // <Jun Kai/> no name and no dates
         `SELECT id, email_encrypted, visit_count
          FROM users
          WHERE email_encrypted IS NOT NULL
