@@ -127,7 +127,7 @@ test('a running server keeps its opening hours, and a new policy never loses the
         assert.deepEqual([openAt(at10am), openAt(at10pm)], [true, false], kind);
         assert.equal(openState.hoursKnown(), true);
         const { problem, held, builtIn } = control.fileNotes().policies;
-        assert.match(problem, /^The policy file \(kiosk-schedules\.json\) could not be read: it is cut off or damaged\. The kiosk goes on with the policies it read last\. After a restart they are not known and the kiosk stays open\. Save the policies again on Operating Hours to make a new file\.$/);
+        assert.match(problem, /^The policy file \(kiosk-schedules\.json\) could not be read: it is cut off or damaged\. The kiosk goes on with the policies it read last\. After a restart they are not known and in automatic mode the kiosk stays open\. Save the policies again on Operating Hours to make a new file\.$/);
         assert.deepEqual([held, builtIn], [false, false]);
         assert.equal((await send('POST', '/server-schedules', NEW)).status, 200);
         assert.deepEqual([names().sort(), copies(POLICIES).length, control.fileNotes().policies.problem], [['Day', 'Lunch', 'New'], 1, null], kind);
@@ -385,6 +385,57 @@ test('a mode that is not known is never saved as manual: the kiosk stays open un
     assert.deepEqual([control.readModeConfig().mode, openState.hoursKnown()], ['manual', true], 'a new kiosk');
 });
 
+test('the notes say what is true: a kiosk closed by hand stays closed without its policies, and opens without its mode', async (t) => {
+    const OPEN_AGAIN = 'If the kiosk was closed by hand, it may be open again now. After the mode is saved as manual, press Close kiosk once more.';
+    const health = (name) => settingsFile.problems().filter((p) => p.name === name).map((p) => p.text).join();
+    for (const [kind, start] of Object.entries(COLD)) {
+        scene();
+        mode('manual', { kioskClosed: { by: 'boss' } });
+        restart();
+        let letGo = start(POLICIES, t);
+        const words = [control.fileNotes().policies.problem, health(POLICIES)];
+        assert.equal(openAt(at10am), false, kind);
+        for (const said of words) assert.match(said, /The policies are not known, so in automatic mode the kiosk stays open/);
+        letGo();
+
+        scene();
+        mode('manual', { kioskClosed: { by: 'boss' } });
+        restart();
+        letGo = start(MODE, t);
+        const said = [control.fileNotes().mode.problem, health(MODE)];
+        assert.equal(openAt(at10am), true);
+        // a held file opens again by itself, with the mark in it
+        assert.deepEqual(said.map((one) => one.endsWith(OPEN_AGAIN)), kind === 'held' ? [false, false] : [true, true], kind);
+        letGo();
+        if (kind === 'held') { assert.equal(openAt(at10am), false); continue; }
+        // what the note says to do works
+        assert.equal((await send('POST', '/server/mode', { mode: 'manual' })).status, 200);
+        assert.equal((await send('POST', '/server/close')).status, 200);
+        assert.equal(openAt(at10am), false);
+    }
+    scene();
+    mode('manual', { kioskClosed: { by: 'boss' } });
+    control.readModeConfig();
+    put(MODE, '{"cut');
+    assert.equal(openAt(at10am), false);
+    assert.ok(![control.fileNotes().mode.problem, health(MODE)].join().includes('open again now'), 'a running server knows the mark');
+});
+
+test('a file that was only held while the server started is saved later without a copy and without a line on System Health', async (t) => {
+    for (const [name, change] of [[POLICIES, ['POST', '/server-schedules', NEW]], [MODE, ['POST', '/server/mode', { mode: 'manual' }]]]) {
+        scene();
+        restart();
+        const letGo = hold(t, name);
+        openState.current();
+        assert.match(control.fileNotes()[name === MODE ? 'mode' : 'policies'].problem, /could not be opened just now/);
+        letGo();
+        openAt(at10am);
+        assert.equal((await send(...change)).status, 200);
+        assert.deepEqual([settingsFile.problems(), fs.readdirSync(DIR).filter((file) => file.includes('.good-'))], [[], []], name);
+    }
+    assert.deepEqual([names().length, data(MODE).mode], [2, 'manual']);
+});
+
 test('the same mode saved again keeps Close kiosk and writes no History line; a switch of the mode takes the mark away', async () => {
     scene();
     mode('manual', { kioskClosed: { by: 'boss' } });
@@ -538,7 +589,7 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     restart();
     await page.loadAutomationStatus(); // what the page asks every minute
     await settle();
-    assert.match(show('policies-problem')[0], /The policies are not known, so the kiosk stays open\. Save the policies again/);
+    assert.match(show('policies-problem')[0], /The policies are not known, so in automatic mode the kiosk stays open\. Save the policies again/);
     assert.deepEqual([show('policies-again'), elements['policy-new'].disabled, elements['policy-mode'].textContent, elements['automation-next-stop-hint'].textContent, elements['policy-now-hint'].textContent, elements['automation-state'].innerHTML],
         [['Put 3 policies back'], true, 'Automatic', 'The policies are not known', 'The policies are not known', '<span class="ui-dot"></span>Not known']);
     assert.match(elements['policy-list'].innerHTML, /The policies are not known/);

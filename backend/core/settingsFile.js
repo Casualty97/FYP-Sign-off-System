@@ -29,8 +29,9 @@ const isNumber = (value) => (typeof value === 'number' || (typeof value === 'str
 // it waits for, when a wrong value somewhere else does not stop it; page: where staff see and save every setting of it, for a
 // file that other pages save as well; lost: what to do besides that when this server never had a good file; things and after: other words than "settings" and "it uses the built in ones" for what
 // is read last and for what comes after a restart; partly: other words for why a change of only a part of the file is refused;
-// elsewhere: another path for the file, when one is set; log: true for a list the server writes itself, which is no settings file: it is
-// not on System Health, and a good one is never copied
+// elsewhere: another path for the file, when one is set; noGood: no copy of a good file is made, because a change
+// is made from the file itself and never from what a page showed before; log: true for a list the server writes itself, which is no settings file: it is
+// not on System Health
 const FILES = {
     'parametersConfig.json': {
         what: 'kiosk settings file', valid: isSettings,
@@ -61,23 +62,24 @@ const FILES = {
     },
     'kiosk-schedules.json': {
         what: 'policy file', valid: (data) => isSettings(data) && Array.isArray(data.schedules) && data.schedules.every(isSettings), elsewhere: () => process.env.SCHEDULE_CONFIG_PATH,
-        now: 'The policies are not known, so the kiosk stays open', things: 'policies', after: 'they are not known and the kiosk stays open',
+        now: 'The policies are not known, so in automatic mode the kiosk stays open', things: 'policies', after: 'they are not known and in automatic mode the kiosk stays open',
         check: 'Check the policies on Operating Hours.', repair: 'Save the policies again on Operating Hours to make a new file.',
         lost: 'If that page has no button for it, ask the person who looks after the kiosk to put the file back.',
         partly: 'A change now would save a list without the policies in it. Save the policies again on Operating Hours first.',
-        keeps: true
+        keeps: true, noGood: true
     },
     'server-control-mode.json': {
         what: 'mode file', valid: (data) => isSettings(data) && ['auto', 'manual'].includes(data.mode) && (!data.kioskClosed || isSettings(data.kioskClosed)),
         now: 'The mode is not known, so the kiosk stays open and no policy runs', things: 'mode', after: 'the mode is not known and the kiosk stays open',
         check: 'Check the mode on Operating Hours.', repair: 'Save the mode again on Operating Hours to make a new file.',
+        lost: 'If the kiosk was closed by hand, it may be open again now. After the mode is saved as manual, press Close kiosk once more.',
         partly: 'The mode is not known. Choose it again on Operating Hours first.',
-        keeps: true
+        keeps: true, noGood: true
     },
     'server-automation.json': {
         what: 'History file', valid: (data) => isSettings(data) && Array.isArray(data.events) && data.events.every(isSettings),
         now: 'A new History starts', things: 'lines', after: 'a new History starts',
-        keeps: true, log: true
+        keeps: true, noGood: true, log: true
     },
     'hardware-settings.json': {
         what: 'hardware settings file', valid: isSettings,
@@ -318,7 +320,7 @@ function save(entry, data) {
     let copy = null;
     // the old file is there as it was, so System Health must not tell of a copy from before a save that never happened
     const dropCopy = () => { if (copy) try { fs.unlinkSync(path.join(path.dirname(entry.file), copy)); } catch { /* the next save tidies up */ } };
-    if (['damaged', 'wrong'].includes(found.state) || (found.state === 'ok' && entry.guessed && !entry.log)) {
+    if (['damaged', 'wrong'].includes(found.state) || (found.state === 'ok' && entry.guessed && !entry.noGood)) {
         try {
             copy = keepCopy(entry, found.bytes, kind);
         } catch (error) { refuse(entry, error, `${file} could not be saved, because the old file could not be copied first: ${reason(error)}.`); }
