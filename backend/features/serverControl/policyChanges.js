@@ -160,7 +160,7 @@ function saveAgain({ file = FILE } = {}) {
     if (problem && !unknown) return { label: 'Save these policies again', ask: null, schedules, key: keyOf(schedules) };
     if (!problem && (schedules.length || saved)) return null;
     let last;
-    try { last = (load(file) || []).pop(); } catch { return null; } // held: it can be read in a moment
+    try { last = (load(file) || []).pop(); } catch { /* held by another program: it can be read in a moment */ }
     if (!last || !areObjects(last.after) || (!problem && !last.after.length)) return null;
     const count = `${last.after.length} polic${last.after.length === 1 ? 'y' : 'ies'}`;
     const when = new Date(last.at).toLocaleString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });

@@ -279,6 +279,10 @@ test('a policy file that was deleted and made new by the other server: the last 
         const { again, policies } = await filesNow();
         assert.deepEqual([again, policies.problem, (await pressAgain()).status], [null, null, 409]);
     }
+    // policies typed into the file by hand have no date either, and they are in force
+    scene();
+    put(CHANGES, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', before: LIST, after: [policy(3, 'Old')] }] });
+    assert.deepEqual([(await filesNow()).again, (await pressAgain()).status, names()], [null, 409, ['Lunch', 'Day']]);
     // an administrator deleted every policy on the page, and the last one of these changes could not be written down
     scene();
     await send('DELETE', '/server-schedules/1');
@@ -378,8 +382,13 @@ test('Undo and Keep say what happened while the list of changes cannot be opened
     await page.miPolicyDo('undo', 1);
     assert.deepEqual(toasts.pop(), ['Operating Hours are back as they were before the change.', 'success']);
     assert.deepEqual([names().sort(), data(CHANGES).changes[1].undoOf, page.mi.policy.undone.at], [['Day', 'Lunch'], 1, data(CHANGES).changes[1].at]);
-    fs.rmSync(at(CHANGES));
-    assert.equal((await post('/policy-change/1/undo')).body.error, 'That Operating Hours change is no longer kept.');
+    for (const lost of ['{"cut', null]) {
+        if (lost) put(CHANGES, lost); else fs.rmSync(at(CHANGES));
+        for (const kind of ['undo', 'keep']) {
+            const { status, body } = await post(`/policy-change/1/${kind}`);
+            assert.deepEqual([status, body.error], [404, 'That Operating Hours change is no longer kept.'], kind);
+        }
+    }
 });
 
 test('a list that the next read could not use is never saved', async () => {
@@ -441,6 +450,27 @@ test('an error in the scheduler never ends the server, and is written down once'
         assert.doesNotThrow(() => answer({ running: false }));
     }
     assert.deepEqual([lines.filter((line) => line.startsWith('⚠️ The kiosk server could not be started by the policies: no line.')).length, lines.filter((line) => line.startsWith('⚠️ The start of the kiosk server could not be written down: no line.')).length], [1, 1]);
+});
+
+test('the policies start the kiosk server only when it does not answer, and never in a dry run', (t) => {
+    scene();
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    put(POLICIES, { schedules: [policy(1, 'All day', { start_time: '00:00', end_time: '00:00' })] });
+    const startsWith = (setting, running) => {
+        process.env.KIOSK_AUTOMATION = setting;
+        const asked = t.mock.method(control, 'resolveKioskStatus', (done) => done({ running, status: 'stand-in' }));
+        started = 0;
+        const had = events().length;
+        try {
+            newScheduler().start();
+            control.noteStartAttempt(0);
+            t.mock.timers.tick(5000);
+        } finally { process.env.KIOSK_AUTOMATION = 'on'; asked.mock.restore(); t.mock.timers.reset(); t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] }); }
+        return [started, control.readAutomation().events.slice(had).map((e) => [e.type, e.dryRun])];
+    };
+    assert.deepEqual(startsWith('on', true), [0, []], 'it answers');
+    assert.deepEqual(startsWith('dry-run', false), [0, [['start', true]]], 'only written down');
+    assert.deepEqual(startsWith('on', false), [1, [['start', false], ['start-ok', false]]]);
 });
 
 test('the kiosk page follows the clock at once when it is put back', () => {
