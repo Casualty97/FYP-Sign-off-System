@@ -6,7 +6,7 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fixRun, closingOf } = require('../../backend/features/aiops/fixRuns');
+const { fixRun, closingOf, quietEnd } = require('../../backend/features/aiops/fixRuns');
 const { howFixed } = require('../../backend/features/aiops/faultMail');
 const { memoryStore, sqlStore } = require('../../backend/features/aiops/incidents');
 const { incidentRoutes } = require('./helpers/incidentPage');
@@ -115,6 +115,21 @@ test('the good result of an older run is never the proof of a newer one that has
     assert.deepEqual(proof({ fix: fix(5, 12), ...plain }), [null, 'unknown', false]);
     assert.deepEqual(proof({ fix: fix(2, 1), ...plain }), [true, 'passed', false]);
     assert.deepEqual(proof(older), [true, 'unknown', false], 'the fix event itself is missing');
+});
+
+test('a fix is only told as what ended the fault when its start is recorded as gone through and nothing was left unwatched', () => {
+    const run = { at: at(1), started: true, nothing: false, check: 'passed' };
+    // the alarm was last on at minute 4 and the incident closed 10 minutes later, at the default settings
+    const byFix = (change = {}, last = 4, closed = 14) => quietEnd({ last_seen_at: at(last) }, at(closed), { ...run, ...change }).byFix;
+    assert.equal(byFix(), true);
+    assert.equal(byFix({ started: null }), false, 'the answer of the start was lost: it could have found the server running');
+    assert.equal(byFix({ started: false }), false, 'the start is recorded as failed');
+    assert.equal(byFix({ nothing: true }), false, 'the server was already running');
+    assert.equal(byFix({ check: 'unknown' }), false, 'no check result');
+    // 10 minutes quiet, two checks and a minute: the longest a watched alarm can take to close its incident
+    assert.deepEqual([byFix({}, 4, 17), byFix({}, 4, 17.1), byFix({}, 4, 3.9)], [true, false, false], 'closed at 13 minutes, later, and before the alarm was last on');
+    assert.deepEqual([byFix({}, 5.9), byFix({}, 6), byFix({}, -1, 9), byFix({}, -1.1, 9)], [true, false, true, false], 'the alarm stopped within one health check of the fix');
+    assert.equal(quietEnd({ last_seen_at: at(4) }, at(14), null).byFix, false, 'no run');
 });
 
 test('a run from before the incident opened again is marked as earlier, also when the PC clock was set back', () => {
