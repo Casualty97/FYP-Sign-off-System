@@ -259,6 +259,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     function allOff() {
         const found = load(true);
         const { target } = found;
+        const { locked } = smallFile(target);
         try {
             if (found.unreadable) throw new Error('it could not be opened');
             if (found.missing) takeOver(target);
@@ -268,7 +269,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
             console.error(`⚠️ Could not save "All AI off" in ${FILE_NAME} (${error.message}), so ${inMemory.length ? 'this server holds every AI feature off in its memory' : 'a small file next to it holds every AI feature off'}`);
             return;
         }
-        letGo(target, false);
+        if (!locked) letGo(target, false); // it can hold off a feature that the settings file still says on
     }
 
     // All or nothing. Two files are written one after the other, in the order that never lets a feature work that the

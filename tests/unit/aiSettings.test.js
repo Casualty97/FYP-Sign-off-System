@@ -1098,6 +1098,33 @@ test('"All AI off" still holds after a small file that another program had locke
     } finally { t.done(); }
 });
 
+test('"All AI off" that is saved while the small file is locked leaves that file, so what it holds off stays off', () => {
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_OFF });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['reportModels'] }));
+        opens(t.holdFile, () => assert.equal(t.store.save({ all: false }).held, null), busy);
+        assert.deepEqual([JSON.parse(t.ownText()).all, fs.existsSync(t.holdFile)], [false, true]);
+        t.store.save({ all: true });
+        assert.deepEqual([working(t.store), working(t.other())], [['pledgeCheck', 'translate'], ['pledgeCheck', 'translate']]);
+    } finally { t.done(); }
+});
+
+test('a small file that is locked for a moment does not turn "one feature is held off" into "all AI is held off"', () => {
+    let broken = true;
+    let writes = 0;
+    const t = failingSetup({ own: ONLY_TRANSLATE, aiopsStart: ADVISOR_OFF, failAiops: () => broken, failOwn: () => broken && ++writes > 1, failHold: () => broken });
+    try {
+        quietErrors(() => assert.throws(() => t.store.save({ reportModels: true, incidentAdvisor: true })));
+        assert.deepEqual([t.store.status().held.by, working(t.store)], ['memory', ['translate']]);
+        broken = false;
+        t.clock.now += 60000;
+        opens(t.holdFile, () => assert.deepEqual(working(t.store), [], 'nobody can know what it holds'), busy);
+        assert.deepEqual(working(t.store), ['translate'], 'only the feature of the failed save stays off');
+        t.clock.now += 60000;
+        assert.deepEqual([working(t.store), JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off], [['translate'], ['reportModels']]);
+    } finally { t.done(); }
+});
+
 test('a save is refused while the small file is locked, before anything is written, and the answer says why', () => {
     const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
     try {
@@ -1157,6 +1184,7 @@ test('"All AI off" without the folder of the settings is held in memory, and sti
         assert.deepEqual(working(store), FEATURES);
         gone = true;
         quietErrors(() => {
+            assert.equal(store.status().held, undefined, 'nothing is held yet, so the page names no small file');
             assert.equal(store.save({ all: false }).held, 'memory');
             assert.equal(store.status().held.by, 'memory', 'there is no small file, so the page does not name one');
         });
@@ -1339,6 +1367,16 @@ test('every press on "All AI off" writes one audit row, also when AI was off alr
             assert.deepEqual(out.rows, [['AI_SETTING_OFF', 'tester', 'ai_settings:all', null]]);
         }
     } finally { t.done(); }
+});
+
+test('Audit Logs has a sentence for the press that could not be saved', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/audit.js'), 'utf8');
+    const lists = source.slice(source.indexOf('const AUDIT_SENTENCES'), source.indexOf('};', source.indexOf('const AUDIT_NAMES')) + 2);
+    const page = vm.createContext({});
+    vm.runInContext(`${lists}\n${/function auditTargetText[\s\S]*?\n\}/.exec(source)[0]}\n${/function auditSentence[\s\S]*?\n\}/.exec(source)[0]}`, page);
+    const say = (action) => ({ ...vm.runInContext(`auditSentence(${JSON.stringify({ action, target_type: 'ai_settings:all', target_id: null })})`, page) });
+    assert.deepEqual(say('AI_SETTING_OFF'), { text: 'switched off all AI features', known: true });
+    assert.deepEqual(say('AI_ALL_OFF_NOT_SAVED'), { text: 'switched off all AI features, but it could not be saved', known: true });
 });
 
 test('the route says that nothing was changed after a save of several switches failed half way, and writes no audit row', () => {
