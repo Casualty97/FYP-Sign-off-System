@@ -27,13 +27,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
 // back holds every answer one read got: exactly one, and it is the error of a database that does not answer
-function assertEnded(back, what = 'the read') {
+function assertEnded(back, what = 'the read', message = 'The database does not answer') {
     assert.equal(back.length, 1, `${what} got ${back.length} answers, it should have ended with one error`);
     const [error, ...rest] = back[0];
     assert.ok(error instanceof Error, `${what} ended without an error`);
     assert.ok(NOT_ANSWERING.includes(error.code), `${what} ended with the code ${error.code}, which is not one of a database that does not answer`);
-    assert.equal(error.message, 'The database does not answer');
+    assert.equal(error.message, message);
     assert.ok(rest.every((value) => value === null || value === undefined), `${what} got rows with its error`);
+    return error;
 }
 
 test('which statements are plain reads', () => {
@@ -430,9 +431,48 @@ test('what the end of a question says about the database', async () => {
             await settle();
             assert.equal(known.sent.length, verdict === 'answers' ? 2 : 1, `${name}, during a silence: the read is ${verdict === 'answers' ? '' : 'not '}sent`);
             assert.equal(known.lines.length, verdict === 'answers' ? 2 : 1, name);
-            if (verdict !== 'answers') assertEnded(refused, name);
+            // the read was not sent: a connection that failed is told with its own words and code
+            if (verdict === 'silent') assert.equal(assertEnded(refused, name, 'stand in').code, error.code, name);
+            if (verdict === 'unknown') assert.equal(assertEnded(refused, name).code, 'ETIMEDOUT', name);
         }
     }
+});
+
+test('after a question whose connection was refused, a page read that is not sent ends with that error and its code', async () => {
+    const b = bench();
+    await b.makeSilent();
+    // MySQL is ended: the question that stayed out loses its connection, and the next one is refused
+    b.questions[0].fail({ code: 'PROTOCOL_CONNECTION_LOST', fatal: true });
+    await b.clock.advance(3000);
+    const first = b.read();
+    await settle();
+    const refusal = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true });
+    b.questions[1].answer(refusal);
+    await settle();
+    const got = assertEnded(first, 'the read that made the question be asked', 'connect ECONNREFUSED 127.0.0.1:3306');
+    assert.deepEqual([got.code, got.stack], ['ECONNREFUSED', 'Error: connect ECONNREFUSED 127.0.0.1:3306'], 'its code, and a stack of one line');
+    assert.notEqual(got, refusal, 'a copy, not the error of the question itself');
+    const second = b.read();
+    await settle();
+    assert.notEqual(assertEnded(second, 'a read in the next 3 seconds', 'connect ECONNREFUSED 127.0.0.1:3306'), got, 'each read has an error of its own');
+    // The next question is not refused: it gets no answer. What the question before it found says nothing about now
+    await b.clock.advance(3000);
+    const third = b.read();
+    await settle();
+    assert.equal(b.questions.length, 3);
+    await b.clock.advance(500);
+    assert.equal(assertEnded(third, 'the read while a newer question is out').code, 'ETIMEDOUT');
+    const fourth = b.read();
+    await settle();
+    assertEnded(fourth, 'a read after it');
+    assert.equal(b.sent.length, 1, 'none of them went to the pool');
+    // a read that was sent and waited its time still ends as before, whatever ended the question
+    const c = bench();
+    const sent = c.read();
+    await c.clock.advance(5000);
+    c.questions[0].answer(Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED' }));
+    await settle();
+    assert.equal(assertEnded(sent, 'a read that was sent').code, 'ETIMEDOUT');
 });
 
 test('a question that cannot be asked cuts nothing off and does not end a known silence', async () => {

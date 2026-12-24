@@ -369,28 +369,32 @@ test('after a question whose connection was refused, a statement of a round ends
     // late(): a statement of the first round is still out, and the check that asks fails with the refusal too
     const late = await b.page.late();
     assert.deepEqual([late.message, late.code], ['connect ECONNREFUSED 127.0.0.1:3306', 'ECONNREFUSED']);
-    // The next question is not refused: it gets no answer in time. The statement that made it be asked still ends with
-    // the last thing that is known, the refusal. Once the 3 seconds are over, that is no refusal any more.
+    // The next question is not refused: it gets no answer. What the question before it found says nothing about now,
+    // so the statement that made it be asked ends as one of a database that does not answer, and so do the next ones
     await b.clock.advance(3000);
     const fourth = b.inRound();
     await settle();
     assert.equal(b.questions.length, 3);
-    await b.clock.advance(3000);
-    ended(fourth, 'connect ECONNREFUSED 127.0.0.1:3306');
+    await b.clock.advance(500);
+    ended(fourth, 'The database does not answer');
+    await b.clock.advance(2500);
     const fifth = b.inRound();
     await settle();
     ended(fifth, 'The database does not answer');
     assert.equal((await b.page.late()).message, 'The database has not yet answered a statement of an earlier check');
     // a refusal to "localhost" has an empty message and the two tries inside: the first inner message is used
-    b.questions[2].answer(Object.assign(new Error(''), { code: 'ECONNREFUSED', errors: [new Error('connect ECONNREFUSED ::1:3306'), new Error('connect ECONNREFUSED 127.0.0.1:3306')] }));
+    b.questions[2].answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true }));
     const sixth = b.inRound();
     await settle();
+    b.questions[3].answer(Object.assign(new Error(''), { code: 'ECONNREFUSED', errors: [new Error('connect ECONNREFUSED ::1:3306'), new Error('connect ECONNREFUSED 127.0.0.1:3306')] }));
     await b.clock.advance(500);
     assert.equal(ended(sixth, 'connect ECONNREFUSED ::1:3306').code, 'ECONNREFUSED');
-    // an answer ends it: statements are sent again
-    b.questions[3].answer(null, [{ 1: 1 }]);
-    await settle();
+    // an answer ends it: the statement that made the question be asked is sent after all
+    await b.clock.advance(3000);
     const after = b.inRound();
+    await settle();
+    b.questions[4].answer(null, [{ 1: 1 }]);
+    await settle();
     assert.equal(b.sent.length, 2);
     b.sent[1].answer(null, [{ name: 'a' }]);
     assert.equal(after.length, 1);

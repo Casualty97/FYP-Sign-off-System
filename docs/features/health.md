@@ -75,6 +75,10 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - From then on the reads of pages are not sent at all and end with the same error at once. The question stays open, and
   its answer, or the first answer to anything on the main pool, ends this state. So the pages work again as soon as
   MySQL goes on.
+- Since 25 Dec 2026: when the connection of the last question failed, for example refused because MySQL is stopped, a read that is not
+  sent ends with that error and its code (ECONNREFUSED) and not with "The database does not answer". So the database
+  card of System Health, which is read in the request of the page, says "Not reachable" after a hang that turned into
+  a MySQL that is stopped. While a newer question is out, the error of the question before it is not used any more.
 - When the connection of the question breaks, for example because MySQL is started again, the next page that reads asks a
   new one, at most once in 3 seconds. The reads of that page wait up to half a second for the answer, so the page works
   at once when MySQL is back. A question that has been open for 10 minutes is replaced in the same way.
@@ -130,8 +134,10 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   on one table and a pool with no free connection, each for 10, 25, 50, 90 and 700 seconds, with a check every 30, 60
   and 300 seconds, gave no email and no incident in all 30 runs (before this change 11 of them gave a "Database not
   answering" email or incident).
-- After a question whose connection MySQL refused, a statement of a round ends with that error and its code (for example
-  ECONNREFUSED), not with "does not answer". So a hang that turns into a MySQL that is stopped is told as that.
+- After a question whose connection MySQL refused, a statement of a round that is not sent ends with that error and its
+  code (for example ECONNREFUSED), not with "does not answer". So a hang that turns into a MySQL that is stopped is
+  told as that. The same holds for a read of a page (see Pages while MySQL hangs above). A newer question that is
+  out with no answer yet ends this: the statement then ends with "The database does not answer".
 - A statement that was given up is not taken back. It stays on its connection of the pool until MySQL answers it or the
   connection breaks. Its late answer is dropped. A write that MySQL finishes later still takes effect. The error of such
   a statement carries `sent: true`. The error of a statement that was never sent does not.

@@ -79,12 +79,17 @@ function createReadGuard({
     let question = null;     // the question that is out
     let askedAt = -Infinity; // when the last question was asked
     // The error that ended the last question when its connection failed, for example refused by a MySQL that is not
-    // running. Null after an answer, and after a question that got no answer in time.
+    // running. Null after an answer, after a question that got no answer in time, and while a newer question is out.
     let refusal = null;
     const held = () => heldBack(Math.round(roundWaits * waitMs / 1000));
-    // A statement of a round that ends because the last question's connection failed gets that error and its code, each
-    // one a copy of its own. So a MySQL that was stopped after a hang is told as "could not connect", not "no answer".
-    const refused = () => (refusal ? Object.assign(new Error(errorText(refusal)), { code: refusal.code }) : null);
+    // A statement that is not sent because the last question's connection failed gets that error and its code, each one
+    // a copy of its own with a stack of one line. So a MySQL that was stopped after a hang is told as "could not
+    // connect", not "no answer", to a round and to a page (the database card of System Health reads it in its request).
+    const refused = () => {
+        if (!refusal) return null;
+        const text = errorText(refusal);
+        return Object.assign(new Error(text), { code: refusal.code, stack: `Error: ${text}` });
+    };
 
     const later = (fn, ms) => {
         const timer = timers.setTimeout(fn, ms);
@@ -107,6 +112,7 @@ function createReadGuard({
     // in a row it blocks the PC they come from (max_connect_errors, for a MySQL on another PC).
     function ask() {
         askedAt = now();
+        refusal = null; // what the question before this one found says nothing about now
         const { promise: firstStep, resolve: stepped } = Promise.withResolvers();
         const { promise: verdict, resolve: tell } = Promise.withResolvers();
         let connection = null;
@@ -186,7 +192,7 @@ function createReadGuard({
         if (!silent) return start();
         // On the next turn of the event loop, not in the promise: an error that the code of the page throws in its callback
         // is not swallowed, and a page that reads again as soon as it gets an error cannot hold up the whole server.
-        stillSilent().then((still) => timers.setImmediate(still ? giveUp : start));
+        stillSilent().then((still) => timers.setImmediate(still ? () => end(refused() || noAnswer()) : start));
         return undefined; // no command to hand back yet, as always with pool.execute()
     }
 

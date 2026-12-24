@@ -103,6 +103,50 @@ test('a statement the read guard did not send after one that waits: a warning wh
     dbQuestion = async () => false;
 });
 
+test('the card read in a page request after a hang that became a refusal says "Not reachable", and "No answer" while a newer question is out', async () => {
+    // the real read guard on a pool that never answers, with short waits; the question is answered by hand
+    const { EventEmitter } = require('events');
+    const { createReadGuard } = require('../../backend/core/readGuard');
+    const pool = new EventEmitter();
+    const sent = [];
+    pool.query = (...args) => { sent.push(args); };
+    pool.execute = pool.query;
+    pool.getConnection = () => {};
+    const questions = [];
+    const connections = [];
+    const connect = () => {
+        const connection = new EventEmitter();
+        connection.stream = { unref() {}, destroy() {} };
+        connection.query = (sql, callback) => questions.push(callback);
+        connections.push(connection);
+        return connection;
+    };
+    const page = createReadGuard({ pool, connect, waitMs: 20, stepMs: 150, steps: 1, everyMs: 60, log: () => {} });
+    const inRequest = (work) => new Promise((resolve) => page({ method: 'GET' }, { headersSent: false }, () => resolve(work())));
+    const until = async (ready) => { for (let i = 0; i < 400 && !ready(); i++) await new Promise((resolve) => setTimeout(resolve, 5)); assert.ok(ready(), 'it took too long'); };
+    dbAnswer = (cb) => pool.query('SELECT VERSION() AS version, DATABASE() AS name', [], cb);
+    try {
+        // a hang: the read of the card is sent, and its question gets no answer
+        const hang = inRequest(() => checks.checkDatabase());
+        await until(() => questions.length === 1);
+        const first = await hang;
+        assert.deepEqual([first.status, first.summary, sent.length], ['down', 'No answer', 1]);
+        // MySQL is stopped: the question that stayed out loses its connection, the next one is refused, and the read
+        // that was not sent carries that
+        connections[0].emit('error', Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true }));
+        await new Promise((resolve) => setTimeout(resolve, 70));
+        const refused = inRequest(() => checks.checkDatabase());
+        await until(() => questions.length === 2);
+        questions[1](Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true }));
+        const second = await refused;
+        assert.deepEqual([second.status, second.summary, second.detail.error, 'noAnswer' in second.detail, sent.length], ['down', 'Not reachable', 'connect ECONNREFUSED 127.0.0.1:3306', false, 1]);
+        // MySQL is started again and hangs: the newer question gets no answer, and the card says that
+        await new Promise((resolve) => setTimeout(resolve, 70));
+        const third = await inRequest(() => checks.checkDatabase());
+        assert.deepEqual([questions.length, third.status, third.summary, third.detail.noAnswer, sent.length], [3, 'down', 'No answer', true, 1]);
+    } finally { dbAnswer = (cb) => cb(new Error('connect ECONNREFUSED')); }
+});
+
 test('two rounds with no answer in time open "Database not answering", with the words of the check itself', async (t) => {
     dbAnswer = () => {};
     t.mock.timers.enable({ apis: ['setTimeout'] });
