@@ -193,8 +193,9 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   check of the database starts the lookup, and only when the database answers: with it down, another MySQL can have taken
   the port. A failed check only makes the next good one look at once. A proven service stays until another one is proven,
   until the services were read and none has its name any more, or until the database answered while one other program
-  listened on that port (then it is not confirmed any more, until a lookup proves a service again). A proven service, or a PC with no MySQL service, is
-  looked up again after an hour, anything else after 4 minutes. An answer is dropped when a check failed or a newer lookup
+  listened on that port in two lookups in a row (then it is not confirmed any more, until a lookup proves a service again).
+  One lookup is not enough, because a restart of the service between its lists looks the same. A proven service, or a PC
+  with no MySQL service, is looked up again after an hour, a service that one lookup ruled out and anything else after 4 minutes. An answer is dropped when a check failed or a newer lookup
   started before it was ready. The steps show the display name, because that is what the Services window lists, with the
   service name behind it. Without proof the step is the same text as the hint on the System Health card: the services
   found are named as not confirmed, and staff check with IT before they start or restart one. MySQL that runs without a
