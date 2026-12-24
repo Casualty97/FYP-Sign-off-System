@@ -359,10 +359,10 @@ function riseOf(points, start) {
     if (big && big.alone && big.part > rise / 4) return unsure;
     // spread out: no part of the time it rose in holds a third more of the rise than its share, or a third less, and no
     // two gaps hold a quarter more, or half of the rise. A slow start may be left out
-    const even = (from) => {
-        const off = seg.slice(from, last + 1).map((p, i) => (low[from + i] - low[from]) / (low[last] - low[from]) - (p.t - seg[from].t) / (seg[last].t - seg[from].t));
+    const even = (at) => {
+        const off = seg.slice(at, last + 1).map((p, i) => (low[at + i] - low[at]) / (low[last] - low[at]) - (p.t - seg[at].t) / (seg[last].t - seg[at].t));
         return off.every((v, i) => v - Math.min(...off.slice(0, i + 1)) <= 1 / 3 && Math.max(...off.slice(0, i + 1)) - v <= 1 / 3 && v - Math.min(...off.slice(Math.max(0, i - 2), i + 1)) <= 1 / 4)
-            && low.every((v, i) => i < from + 2 || v - low[i - 2] <= (low[end] - low[from]) / 2);
+            && low.every((v, i) => i < at + 2 || v - low[i - 2] <= (low[end] - low[at]) / 2);
     };
     const climb = [first, begun].find(even);
     if (seg[end].t - seg[done].t > (seg[end].t - seg[climb === undefined ? first : climb].t) / 3) return { ...level, over: seg[done] };
@@ -380,9 +380,10 @@ function lastHoursText(points, from) {
     const newest = points[points.length - 1];
     const part = points.slice(Math.max(0, points.findLastIndex((p) => p.t <= newest.t - 6 * HOUR)));
     if (part[0].t > newest.t - 6 * HOUR || from.t >= part[0].t || part.some((p, i) => i && p.t - part[i - 1].t > 1.5 * gapOf(points))) return '';
-    const values = part.map((p) => p.v), min = Math.min(...values), max = Math.max(...values), change = newest.v - part[0].v;
-    const [a, b] = Math.abs(change) >= (max - min) / 2 ? levelsText(part[0].v, newest.v) : levelsText(min, max);
-    const did = max - min < 1 ? `stayed at about ${saidPct(newest.v)}` : Math.abs(change) >= (max - min) / 2 ? `went from ${a} to ${b}` : `was between ${a} and ${b}`;
+    const values = part.map((p) => p.v), min = Math.min(...values), max = Math.max(...values);
+    const moved = Math.abs(newest.v - part[0].v) >= (max - min) / 2;
+    const [a, b] = moved ? levelsText(part[0].v, newest.v) : levelsText(min, max);
+    const did = max - min < 1 ? `stayed at about ${saidPct(newest.v)}` : moved ? `went from ${a} to ${b}` : `was between ${a} and ${b}`;
     return ` In the 6 hours before ${sgtStamp(newest.t, 0)} it ${did}.`;
 }
 
