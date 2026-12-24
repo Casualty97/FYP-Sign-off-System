@@ -20,6 +20,7 @@ function above(name, wanted) {
 }
 const { guide, rules, guideOf, words, opened, started, startedWith, answered, rechecked, step, event, closing, reading, archive, run, exported, job, servers, pc, askedOf, CLOSED, RUNNING, POOL, BUSY, INCIDENT, OPENED, EVERY, at, iso, clock, has, hasNot, count } =
     above('maintenanceGuideWords.test.js', 'guide, rules, guideOf, words, opened, started, startedWith, answered, rechecked, step, event, closing, reading, archive, run, exported, job, servers, pc, askedOf, CLOSED, RUNNING, POOL, BUSY, INCIDENT, OPENED, EVERY, at, iso, clock, has, hasNot, count');
+const { closingOf } = require('../../backend/features/aiops/fixRuns');
 const { filePage, read } = above('incidentFileEpisode.test.js', 'filePage, read');
 
 const DAY = (ms) => new Date(ms).toISOString().slice(0, 10) + ' at ' + clock(ms);
@@ -244,6 +245,18 @@ test('part 7 stands last in the incident file, over its full width, and only for
     const person = (await wholeFile({ ...CLOSED, resolved_by: 'Mei Ling' }, { guide: guideOf([opened(), started(), closing({ by: 'Mei Ling' })], { ...CLOSED, resolved_by: 'Mei Ling' }) })).html();
     assert.ok(count(person.split(WRAP[0])[0], 'Mei Ling') > 0);
     hasNot(person.split(WRAP[0])[1], 'Mei Ling');
+});
+
+test('part 7 and part 4 of one file say the same about how the incident closed', async () => {
+    const say = { quiet: ['Closed by itself', 'alarm had been quiet for long enough'], 'detector-off': ['Its check was switched off in Detection settings', 'its check was switched off'], person: ['Closed by Mei Ling', 'A person closed this incident'], 'not-known': ['Why it closed is not recorded.', 'How it closed is not recorded.'] };
+    // the last one: a closing that was saved without its event, so the event of the row is missing
+    for (const [detail, code] of [[{ auto: true }, 'quiet'], [{ auto: true, reason: 'detector-off' }, 'detector-off'], [{ by: 'Mei Ling' }, 'person'], [{ by: 'Mei Ling', reason: 'false-alarm' }, 'person'], [{}, 'not-known'], [null, 'not-known']]) {
+        const row = { ...CLOSED, resolved_by: (detail && detail.by) || 'auto', verdict: null }, events = [opened(), started(), ...(detail ? [closing(detail)] : [])];
+        const g = guideOf(events, row);
+        const file = words((await wholeFile({ ...row, closing: closingOf({ ...INCIDENT, ...row }, { resolved: events[2] || null }, {}) }, { guide: g })).html());
+        const [four, seven] = [file.split('4 How it ended')[1].split(' 5 What visitors')[0], file.split('7 What staff checked with the guide')[1]];
+        for (const [other, texts] of Object.entries(say)) [four, seven].forEach((text, i) => (other === code ? has : hasNot)(text, texts[i]));
+    }
 });
 
 test('the print view holds part 7: it may run over a page, and no step, result or title is torn from what belongs to it', () => {
