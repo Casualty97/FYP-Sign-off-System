@@ -54,7 +54,7 @@ const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d')
 const { safeScreenSize } = require('./screenSize');
 
 // <Jun Kai/> reads backend/data/parametersConfig.json, and keeps a copy of a damaged file before it is saved over
-const settingsFile = require('../../core/settingsFile').open('parametersConfig.json');
+const { open: openSettings, wrongSwitches, isNumber } = require('../../core/settingsFile');
 let refused = null; // <Jun Kai/> why the last save was refused, in words for staff
 
 // Default parameters if file doesn't exist
@@ -222,6 +222,20 @@ const DEFAULT_CONFIG = {
 };
 
 // <Jun Kai start>
+// A switch saved as anything else than true or false, such as the word "false", is told to staff and never guessed. The same
+// for the number of days after which a visitor's photo and email are deleted
+const DAYS = 'contentSettings.temporaryRetentionDays';
+const settingsFile = openSettings('parametersConfig.json', (saved) => {
+  const wrong = [DEFAULT_CONFIG, require('../../config/defaults/parametersConfig.json')].flatMap((builtIn) => wrongSwitches(saved, builtIn));
+  const days = saved.contentSettings?.temporaryRetentionDays;
+  if (days !== undefined && !(isNumber(days) && Number(days) > 0)) wrong.push(DAYS);
+  return [...new Set(wrong)];
+}, DEFAULT_CONFIG);
+
+// the groups that the Kiosk Settings page shows and saves together (collectParameterForm in frontend/admin/js/parameters.js)
+const KIOSK_SETTINGS_PAGE = ['feedbackMessages', 'contentSettings', 'campaignSettings', 'emailContent', 'featureFlags', 'validationRules', 'treeParameters',
+  'feedbackPageStyle', 'badgeLeafStyles', 'photoSettings', 'overlaySettings', 'visualAssets', 'layoutSettings', 'archiveSettings'];
+
 // The centre was renamed from RP ESG Centre to RP Xperience Centre (18 Nov 2026). The texts below are saved on each
 // PC, so an installed PC would keep the old name. A saved text that is still exactly the old default becomes the new
 // default; a text an admin wrote is never changed. [settings group, setting, the old default, the new default]
@@ -293,7 +307,7 @@ function mergeWithDefaults(config) {
  * @returns {Object} Parameters configuration object
  */
 function readParametersConfig() {
-  return mergeWithDefaults(settingsFile.read() || {}); // <Jun Kai/> nothing that can be read: the built in settings
+  return mergeWithDefaults(settingsFile.lastGood() || {}); // <Jun Kai/> a broken file: the settings read last, or the built in ones
 }
 
 /**
@@ -410,9 +424,12 @@ module.exports = {
   readPublicParametersConfig,
   readParametersConfig,
   writeParametersConfig,
-  // <Jun Kai start> in words for staff, or null: why the last save was refused, and why the built in settings are in use (problem)
+  // <Jun Kai start> in words for staff, or null: why the last save was refused, and what is wrong with the file (problem)
   saveProblem: () => refused,
   readNote: () => settingsFile.note(),
+  // why a save that does not send every group of the Kiosk Settings page is refused just now, or null
+  partProblem: (sent) => (KIOSK_SETTINGS_PAGE.every((group) => sent[group]) ? null : settingsFile.partProblem()),
+  KIOSK_SETTINGS_PAGE,
   // <Jun Kai end>
   updateParameter,
   getParameter,

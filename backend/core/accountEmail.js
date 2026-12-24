@@ -27,7 +27,7 @@ function emailProblem(email, { required = false } = {}) {
 function passwordProblem(password, username = '') {
     const text = String(password === undefined || password === null ? '' : password);
     if (text.length < PASSWORD_MIN) return `The password needs at least ${PASSWORD_MIN} characters.`;
-    if (Buffer.byteLength(text, 'utf8') > PASSWORD_MAX_BYTES) return `The password can have at most ${PASSWORD_MAX_BYTES} characters.`;
+    if (Buffer.byteLength(text, 'utf8') > PASSWORD_MAX_BYTES) return `The password can have at most ${PASSWORD_MAX_BYTES} characters. Accented letters, Chinese characters and emoji count as 2 or more.`;
     if (username && text.toLowerCase() === String(username).toLowerCase()) return 'The password cannot be the same as the username.';
     return null;
 }
