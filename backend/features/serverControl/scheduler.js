@@ -25,6 +25,32 @@ function automationSetting() {
     return ['off', 'dry-run'].includes(value) ? value : 'on';
 }
 
+// Nothing further out catches an error of the timer, so it would end the whole server. It is written down once, not every
+// minute, and again when it comes back after a run that went well
+function safely(what, work) {
+    const told = new Set();
+    return (...args) => {
+        try {
+            work(...args);
+            told.clear();
+        } catch (error) {
+            const kind = String((error && error.message) || error);
+            if (!told.has(kind)) console.error(`⚠️ ${what}: ${kind}. The server goes on and checks the policies again in a minute. This line is not repeated while the error stays the same.`);
+            told.add(kind);
+        }
+    };
+}
+
+const noteStart = safely('The start of the kiosk server could not be written down', (result) => {
+    control.recordEvent(result.success ? 'start-ok' : 'start-failed', result.message || result.error);
+});
+const startIfDown = safely('The kiosk server could not be started by the policies', (status, policyName) => {
+    if (status.running) return;
+    control.noteStartAttempt();
+    control.recordEvent('start', `"${policyName}" is in force and the kiosk server is not reachable`, state.dryRun);
+    if (!state.dryRun) control.startKiosk(noteStart);
+});
+
 function tick(now = new Date()) {
     state.lastTick = now.toISOString();
     const { schedules: list, unknown } = control.readSchedulesConfig();
@@ -47,17 +73,10 @@ function tick(now = new Date()) {
 
     // the last start attempt is shared with the incident fix (control.lastStartAttempt), so they never both start it
     if (decision.on && Date.now() - control.lastStartAttempt() > control.START_GAP_MS) {
-        control.resolveKioskStatus((status) => {
-            if (status.running) return;
-            control.noteStartAttempt();
-            control.recordEvent('start', `"${decision.winner.policy.schedule_name}" is in force and the kiosk server is not reachable`, state.dryRun);
-            if (state.dryRun) return;
-            control.startKiosk((result) => {
-                control.recordEvent(result.success ? 'start-ok' : 'start-failed', result.message || result.error);
-            });
-        });
+        control.resolveKioskStatus((status) => startIfDown(status, decision.winner.policy.schedule_name));
     }
 }
+const safeTick = safely('The policies could not be checked', () => tick());
 
 function start() {
     if (state.started) return;
@@ -72,8 +91,8 @@ function start() {
     console.log(`⏰ Kiosk automation ${state.dryRun ? 'in DRY RUN (actions are only logged)' : 'on'}: policies apply in AUTO mode`);
     control.noteStartAttempt(Date.now() - control.START_GAP_MS + STARTUP_GRACE_MS);
     setTimeout(() => {
-        tick();
-        state.timer = setInterval(() => tick(), 60000);
+        safeTick();
+        state.timer = setInterval(safeTick, 60000);
     }, 5000);
 }
 

@@ -76,7 +76,7 @@ function writeModeConfig(config) {
 
 // <Jun Kai start>
 // Close kiosk (Server Schedule, manual mode) is a mark in the mode file: the kiosk page stays closed until Start kiosk
-// clears it (by = null) or the mode is saved again, which drops it, and it lasts through a restart (openState.js)
+// clears it (by = null) or the mode is switched. The same mode saved again keeps it, and so does a restart (openState.js)
 function setKioskClosed(by) {
     modeFile.needAll(); // the mark goes into the file beside the mode, so the mode must be known
     const config = readModeConfig();

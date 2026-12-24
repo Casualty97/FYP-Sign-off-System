@@ -39,7 +39,7 @@ function readAll(file = FILE) {
 }
 
 function writeAll(list, file = FILE) {
-    writeJsonAtomic(file, { changes: list });
+    writeJsonAtomic(file, { changes: list }, { flush: true }); // it is also the spare copy of the policies (saveAgain)
 }
 
 // what the save did, for the page: 'switched off "Weekend closed"', 'added "Holiday"', 'changed the order'

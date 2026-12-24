@@ -313,7 +313,9 @@ function save(entry, data) {
         entry.last = found.state;
         refuse(entry, { message: 'it can be read again only now' }, `${file} can be read again only now, so nothing was saved over it. Load the page again and check the settings, then save.`);
     }
-    const wrong = entry.wrongIn ? entry.wrongIn(data) : []; // the next read would not take them either
+    // the next read would not take these either
+    if (!entry.valid(data)) refuse(entry, { message: 'what was to be saved cannot be used' }, `${file} could not be saved, because the new ${entry.things || 'settings'} cannot be used.`);
+    const wrong = entry.wrongIn ? entry.wrongIn(data) : [];
     if (wrong.length) refuse(entry, { message: 'a value to save cannot be used' }, `${file} could not be saved, because ${listOf(wrong)} would have no usable value.`);
     if (readOnly(entry.file)) refuse(entry, { message: 'it is read only' }, `${file} could not be saved, because it is set to read only.`);
     const kind = found.state === 'ok' ? 'good' : 'damaged';

@@ -382,6 +382,93 @@ test('Undo and Keep say what happened while the list of changes cannot be opened
     assert.equal((await post('/policy-change/1/undo')).body.error, 'That Operating Hours change is no longer kept.');
 });
 
+test('a list that the next read could not use is never saved', async () => {
+    for (const broken of [false, true]) {
+        scene();
+        put(CHANGES, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', before: { a: 1 }, after: LIST }] });
+        if (broken) put(POLICIES, '{"cut');
+        const before = text(POLICIES);
+        const result = changes.undo(1, 'tester');
+        assert.deepEqual([result.status, result.error], [500, 'The policy file could not be saved, because the new policies cannot be used.']);
+        assert.deepEqual([text(POLICIES), copies(POLICIES), openAt(at10am), openAt(at10pm)], [before, [], true, false]);
+        assert.doesNotThrow(() => newScheduler().tick(at10am));
+    }
+    for (const [name, wrong, words] of [[MODE, { mode: 'on' }, 'mode'], [HISTORY, { events: [null] }, 'lines'], ['hardware-settings.json', [], 'settings'], ['health-settings.json', null, 'settings']]) {
+        const file = settingsFile.open(name);
+        assert.throws(() => file.save(wrong), { forStaff: `The ${file.entry.what} could not be saved, because the new ${words} cannot be used.` });
+    }
+});
+
+test('an error in the scheduler never ends the server, and is written down once', (t) => {
+    scene();
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    // a policy typed into the file by hand, with a time that is no text and cannot be made one
+    put(POLICIES, JSON.stringify({ schedules: [policy(1, 'Day', { start_time: { toString: 1, valueOf: 1 } })] }));
+    newScheduler().start();
+    const told = () => lines.filter((line) => line.startsWith('⚠️ The policies could not be checked')).length;
+    const minute = () => t.mock.timers.tick(60000);
+    t.mock.timers.tick(5000);
+    assert.equal(told(), 1);
+    for (let i = 0; i < 5; i++) minute();
+    assert.equal(told(), 1, 'not every minute');
+    assert.match(lines.find((line) => line.startsWith('⚠️ The policies')), /^⚠️ The policies could not be checked: Cannot convert object to primitive value\. The server goes on and checks the policies again in a minute\. This line is not repeated while the error stays the same\.$/);
+    const decide = t.mock.method(require('../../backend/features/serverControl/policies'), 'decide', () => { throw new Error('another one'); });
+    for (let i = 0; i < 3; i++) minute();
+    decide.mock.restore();
+    for (let i = 0; i < 3; i++) minute();
+    assert.equal(told(), 2, 'one line for each kind');
+    put(POLICIES, { schedules: [policy(1, 'All day', { start_time: '00:00', end_time: '00:00' })] });
+    // it goes on: the kiosk server does not answer, so the policies start it
+    control.noteStartAttempt(0);
+    minute();
+    assert.deepEqual([told(), started], [2, 1]);
+    put(POLICIES, JSON.stringify({ schedules: [policy(1, 'Day', { start_time: { toString: 1, valueOf: 1 } })] }));
+    minute();
+    assert.equal(told(), 3, 'it came back after a good minute');
+
+    // the answers of the kiosk server come later, outside of the check itself
+    put(POLICIES, { schedules: [policy(1, 'All day', { start_time: '00:00', end_time: '00:00' })] });
+    let answer;
+    t.mock.method(control, 'resolveKioskStatus', (done) => { answer = done; });
+    let startAnswer;
+    t.mock.method(control, 'startKiosk', (done) => { startAnswer = done; });
+    control.noteStartAttempt(0);
+    minute();
+    answer({ running: false });
+    t.mock.method(control, 'recordEvent', () => { throw new Error('no line'); });
+    for (let i = 0; i < 2; i++) {
+        assert.doesNotThrow(() => startAnswer({ success: true, message: 'started' }));
+        assert.doesNotThrow(() => answer({ running: false }));
+    }
+    assert.deepEqual([lines.filter((line) => line.startsWith('⚠️ The kiosk server could not be started by the policies: no line.')).length, lines.filter((line) => line.startsWith('⚠️ The start of the kiosk server could not be written down: no line.')).length], [1, 1]);
+});
+
+test('the kiosk page follows the clock at once when it is put back', () => {
+    scene();
+    const HALF_PAST_FIVE = new Date(2026, 11, 28, 17, 30).getTime();
+    const SIX = new Date(2026, 11, 28, 18, 0, 30).getTime();
+    assert.deepEqual([openState.current(SIX).open, openState.current(HALF_PAST_FIVE).open], [false, true], 'closing time was an hour off');
+    openState.reset();
+    const EIGHT = new Date(2026, 11, 28, 8, 0, 30).getTime();
+    assert.deepEqual([openState.current(EIGHT).open, openState.current(EIGHT - 3600000).open], [true, false], 'opening time as well');
+    openState.reset();
+    const ask = [SIX, SIX + 4000, SIX - 4000].map((now) => openState.current(now));
+    assert.ok(ask[1] === ask[0] && ask[2] === ask[0], 'within 5 seconds it is still the same answer');
+});
+
+test('the list of changes is on the disk before it gets its name, because it is the spare copy of the policies', async (t) => {
+    scene();
+    const real = fs.writeFileSync;
+    const flushed = [];
+    t.mock.method(fs, 'writeFileSync', (file, content, options) => {
+        if (String(file).startsWith(at(CHANGES))) flushed.push(Boolean(options && options.flush));
+        return real(file, content, options);
+    });
+    await send('POST', '/server-schedules', NEW);
+    changes.keep(1, 'tester');
+    assert.deepEqual([flushed, data(CHANGES).changes.length], [[true, true], 1]);
+});
+
 test('a running server keeps the mode and the Close kiosk mark', async (t) => {
     for (const [kind, broken] of [...Object.entries(BROKEN), ['a mark that is a word', '{"mode": "manual", "kioskClosed": "false"}']]) {
         scene();
@@ -691,7 +778,16 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     assert.match(elements['policy-calendar'].innerHTML, /The mode is not known, so no policy runs now/);
     page.saveModeAgain('manual');
     await settle();
+    assert.equal(seen.toasts.at(-1), 'Manual mode is saved', 'nobody knows which mode it was');
     assert.deepEqual([data(MODE).mode, show('mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden], ['manual', [null], true, false, 'Manual mode', false]);
+    // the server runs and its file breaks: the same mode is no switch, the other one is
+    put(MODE, '{"cut');
+    await open();
+    for (const [choice, words] of [['manual', 'Manual mode is saved'], ['auto', 'Switched to auto mode'], ['auto', 'Automatic mode is saved'], ['manual', 'Switched to manual mode']]) {
+        page.saveModeAgain(choice);
+        await settle();
+        assert.deepEqual([seen.toasts.at(-1), data(MODE).mode], [words, choice]);
+    }
     restart();
     const letGo = hold(t, MODE);
     await open();

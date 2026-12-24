@@ -984,7 +984,9 @@ async function toggleServerMode() {
         const data = await response.json();
         
         if (data.success) {
-            showNotification(`Switched to ${newMode} mode`, 'success');
+            // <Jun Kai start> the same mode saved again is no switch, and while the mode is not known (the switch is greyed) nobody can say
+            showNotification(data.again || toggle.disabled ? `${isAuto ? 'Automatic' : 'Manual'} mode is saved` : `Switched to ${newMode} mode`, 'success');
+            // <Jun Kai end>
             updateModeUI(isAuto);
             
             // Refresh server status

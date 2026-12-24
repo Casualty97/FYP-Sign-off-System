@@ -8136,7 +8136,7 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
     const before = readModeConfig();
     if (before.mode === mode && before.kioskClosed) config.kioskClosed = before.kioskClosed;
     writeModeConfig(config);
-    if (before.mode === mode) return res.json({ success: true, mode, message: `${mode.toUpperCase()} mode was saved again` });
+    if (before.mode === mode) return res.json({ success: true, mode, again: true, message: `${mode.toUpperCase()} mode was saved again` });
     console.log(`✅ Server mode changed to ${mode.toUpperCase()} by ${config.updated_by}`);
     serverControl.recordEvent('mode', mode === 'auto' ? `Automatic mode was switched on by ${config.updated_by}: the policies decide when the kiosk runs` : `Manual mode was switched on by ${config.updated_by}: the policies are paused`);
     // <Jun Kai end>

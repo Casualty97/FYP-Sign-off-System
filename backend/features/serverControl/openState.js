@@ -51,7 +51,7 @@ function work({ now = new Date(), env = process.env, readMode = () => control.re
 
 // the answer for now, worked out again every few seconds
 function current(nowMs = Date.now()) {
-    if (cached && nowMs - cached.at < CACHE_MS) return cached.state;
+    if (cached && Math.abs(nowMs - cached.at) < CACHE_MS) return cached.state; // Math.abs: the clock can be put back
     let state;
     try { state = work({ now: new Date(nowMs) }); } catch { state = { open: true }; }
     cached = { at: nowMs, state };
