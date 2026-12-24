@@ -116,8 +116,10 @@ function createGuide(given) {
     const readingAt = (now) => (waitUntil > now && waitUntil - now <= d.followUpMs ? waitUntil : null);
 
     // One reading, taken before anything else of the press is read, so the guide's own reads cannot slow it down. Only one
-    // is out at a time for all incidents: the check gives up after 5 s, but its question stays on a connection that the
-    // whole admin server shares. Of the check only the status and the time go on: its detail holds the host and an error text
+    // is started at a time for all incidents, and after one that failed the next one waits followUpMs. The check gives up
+    // after 5 s, but its question can stay on a connection that the whole admin server shares. So the next reading can
+    // start after that wait while the question of the one before is still out: one more question every 65 s at most.
+    // Of the check only the status and the time go on: its detail holds the host and an error text
     async function takeReading(facts) {
         const time = { at: d.now(), steady: d.steady() };
         let check = null;
