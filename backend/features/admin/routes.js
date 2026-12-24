@@ -1886,18 +1886,18 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                 if (deletedCount === 0) {
                     return res.status(404).json({ error: 'Feedback not found or already deleted' });
                 }
-                logAudit('DELETE_FEEDBACK', username, 'feedback', id, req);
                 deletedCounts.deleteWhere('users', 'id = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id)',
                     [feedback.user_id], (userErr) => {
                         if (userErr) console.error('⚠️ Could not remove the empty visitor row:', userErr.message);
                     });
 
                 // Step 3: Delete associated photos from filesystem
-                photos.finish(photoQuery).then(({ left, note }) => res.json({
+                // the audit line comes after them, because it says how many could not be deleted
+                photos.finish(photoQuery).finally(() => logAudit('DELETE_FEEDBACK', username, photos.auditType('feedback'), id, req)).then(({ left }) => res.json({
                     success: true,
-                    message: note ? `Feedback deleted. ${note}` : 'Feedback and all associated data deleted successfully',
+                    message: left ? `Feedback deleted. ${photos.answer()}` : 'Feedback and all associated data deleted successfully',
                     photosLeft: left,
-                    photoNote: note,
+                    photoNote: photos.answer(),
                     changes: deletedCount
                 }));
                 // <Jun Kai end>
@@ -2984,9 +2984,9 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 });
                 // <Jun Kai end>
 
-                // Log deletion
-                logAudit('DELETE_ARCHIVE_SELECTED', username, 'archived_feedback', deletedCount, req);
-                const { left: photosLeft, note: photoNote } = await photos.finish(photoQuery); // <Jun Kai/>
+                // Log deletion after the photos, because the line says how many could not be deleted
+                const { left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_SELECTED', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
+                const photoNote = photos.answer(); // <Jun Kai/>
 
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries`);
                 res.json({
@@ -3113,9 +3113,9 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 });
                 // <Jun Kai end>
 
-                // Log deletion
-                logAudit('DELETE_ARCHIVE_BY_DATE', username, 'archived_feedback', deletedCount, req);
-                const { deleted: photosDeleted, left: photosLeft, note: photoNote } = await photos.finish(photoQuery); // <Jun Kai/>
+                // Log deletion after the photos, because the line says how many could not be deleted
+                const { deleted: photosDeleted, left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_BY_DATE', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
+                const photoNote = photos.answer(); // <Jun Kai/>
 
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries before ${forLog(beforeDate)}`); // <Jun Kai/>
                 console.log(`🗑️ Total photos deleted: ${photosDeleted}`);

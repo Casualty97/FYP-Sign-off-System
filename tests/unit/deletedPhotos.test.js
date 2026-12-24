@@ -33,6 +33,15 @@ const noted = () => notes().flatMap((name) => JSON.parse(fs.readFileSync(path.jo
 // a folder with the name of the photo: no program can delete that as a file, on Windows and on Linux
 const makeStuck = (stored) => { fs.rmSync(upload(stored), { force: true }); fs.mkdirSync(upload(stored)); };
 const makeFree = (stored) => { fs.rmdirSync(upload(stored)); put(stored); };
+// that gives another code on Linux than on Windows, and only the one of Windows gets words
+const STUCK = /^1 photo could not be deleted yet(?:, because another program may have it open \(EPERM\)| \(EISDIR\))\. The clean up tries again at every start of a server and every 6 hours\.$/;
+const noNotes = () => { fs.mkdirSync(paths.DATA, { recursive: true }); fs.writeFileSync(notesFolder, 'a file in the place of the folder'); };
+const errorOf = (code) => Object.assign(new Error(`${code}: made up`), { code });
+// photos/Mei_1.png and so on. The delete of the first one fails with the first code
+const many = (count) => Array.from({ length: count }, (none, n) => { put(`photos/Mei_${n + 1}.png`); return { id: n + 1, photo_path: `photos/Mei_${n + 1}.png` }; });
+const refuse = (t, ...codes) => t.mock.method(fs.promises, 'unlink', async (file) => { throw errorOf(codes[path.parse(file).name.split('_').pop() - 1] || codes[0]); });
+const gone = (stored) => photosOfDeleted([{ id: 7, photo_path: stored }]).finish(query);
+const NOTHING = { deleted: 0, left: 0, note: '' };
 const RAW = 'photos/Mei_Lin_kiosk_1.png';
 const DONE = 'processed/Mei_Lin_kiosk_forest_processed_1.png';
 const ROW = { id: 7, photo_path: RAW, processed_photo_path: DONE };
@@ -61,7 +70,7 @@ test('a photo that cannot be deleted is told without its name, and the clean up 
     makeStuck(RAW);
     const answer = await photosOfDeleted([ROW]).finish(query);
     assert.deepEqual([answer.deleted, answer.left, isThere(DONE)], [1, 1, false]);
-    assert.match(answer.note, /^1 photo could not be deleted yet \(E[A-Z]+\)\. The clean up tries again at every start of a server and every 6 hours\.$/);
+    assert.match(answer.note, STUCK);
     assert.deepEqual(noted(), [RAW]);
     assert.equal(printed.length, 1);
     assert.match(printed[0].text, /^⚠️ Photos of deleted records that are still there: 1 \(E[A-Z]+\), not tried again: 0\. The first one belonged to record 7$/);
@@ -123,6 +132,7 @@ test('while the database gives no answer no photo goes, and the clean up decides
     assert.deepEqual([answer.deleted, answer.left], [0, 2]);
     assert.match(answer.note, /2 photos could not be deleted yet \(ECONNREFUSED\)/);
     assert.ok(isThere(RAW) && isThere(DONE));
+    assert.deepEqual(await gone('photos/gone.png'), NOTHING, 'gone already');
     db.before = () => null;
     assert.deepEqual(await tryAgain(query), { deleted: 2, left: 0 });
 });
@@ -159,36 +169,130 @@ test('both servers go through the same notes at once', async () => {
 });
 
 test('a path out of the uploads folder deletes nothing and says that nobody tries again', async () => {
-    const outside = path.join(folder, 'keep.png');
-    fs.writeFileSync(outside, 'not a photo of a visitor');
-    const answer = await photosOfDeleted([{ id: 7, photo_path: '../keep.png' }]).finish(query);
-    assert.match(answer.note, /^1 photo could not be deleted \(outside the uploads folder\) and will not be tried again, so somebody has to delete it by hand/);
-    assert.deepEqual([fs.existsSync(outside), notes().length], [true, 0]);
+    const old = path.join(folder, 'old', 'photos');
+    fs.mkdirSync(old, { recursive: true });
+    for (const name of ['Mei_9.png', '../logo.png', '.env']) fs.writeFileSync(path.join(old, name), 'x');
+    const stored = '../old/photos/Mei_9.png';
+    const photos = photosOfDeleted([{ id: 7, photo_path: stored }]);
+    const told = '1 photo could not be deleted (outside the uploads folder). It will not be tried again, so somebody has to delete it by hand on the server PC';
+    assert.equal((await photos.finish(query)).note, `${told}.`);
+    assert.deepEqual([photos.answer(), photos.auditType('archived_feedback')], [`${told}: ${path.join(old, 'Mei_9.png')}`, 'archived_feedback:1 photo not deleted (outside)']);
+    assert.deepEqual([fs.readdirSync(old).length, notes().length], [2, 0]);
+    // nothing there, or no photo of a kiosk: the path came from a request once, so nobody may be sent to delete such a file
+    for (const other of ['../old/photos/gone.png', '../old/logo.png', '../old/photos/.env']) assert.deepEqual(await gone(other), NOTHING, other);
+    db.add('feedback', { id: 9, photo_path: stored });
+    assert.deepEqual(await gone(stored), NOTHING, 'another record still shows it');
     const only = await photosOfDeleted([{ id: 8, processed_photo_path: path.basename(DONE) }]).finish(query);
     assert.deepEqual([only.deleted, isThere(DONE)], [1, false], 'a path that is only a name is in the folder of its column');
     assert.deepEqual(await photosOfDeleted([{ id: 8, processed_photo_path: DONE }]).finish(query), { deleted: 0, left: 0, note: '' }, 'a photo that is gone already is not told as deleted');
 });
 
-test('the photo of a full path from before the kiosk was moved is found in the folder of today', { skip: process.platform !== 'win32' && 'a full path of Windows' }, async () => {
-    const moved = await photosOfDeleted([{ id: 7, photo_path: `D:\\old kiosk\\uploads\\photos\\${path.basename(RAW)}` }]).finish(query);
-    assert.deepEqual([moved.deleted, isThere(RAW)], [1, false]);
+test('a photo on another PC is told without asking its disk, because that can hang', async (t) => {
+    const asked = [];
+    t.mock.method(fs, 'existsSync', (file) => { asked.push(file); return false; });
+    for (const name of ['access', 'unlink']) t.mock.method(fs.promises, name, async (file) => { asked.push(file); });
+    for (const stored of ['\\\\old-pc\\kiosk\\photos\\Mei_9.png', '//old-pc/kiosk/photos/Mei_9.png']) {
+        const photos = photosOfDeleted([{ id: 7, photo_path: stored }]);
+        await photos.finish(query);
+        assert.ok(photos.answer().endsWith(`by hand on the server PC: ${stored}`), photos.answer());
+    }
+    assert.ok(asked.length && asked.every((file) => !/^[\\/]{2}/.test(file)), asked.join());
 });
 
-test('when the note cannot be saved, the answer does not promise another try', async () => {
-    fs.mkdirSync(paths.DATA, { recursive: true });
-    fs.writeFileSync(notesFolder, 'a file in the place of the folder');
-    makeStuck(RAW);
-    const answer = await photosOfDeleted([ROW]).finish(query);
-    assert.match(answer.note, /^1 photo could not be deleted \(E[A-Z]+\) and will not be tried again/);
-    assert.equal(isThere(DONE), false);
+test('an address or a full path from before: the photo of that name in the folder of its column goes, when no record shows it', async () => {
+    for (const stored of ['D:\\old kiosk\\uploads\\photos\\Mei_1.png', '/home/kiosk/uploads/photos/Mei_1.png', 'http://kiosk.example/uploads/photos/Mei_1.png', '/api/uploads/photos/Mei_1.png']) {
+        db.add('feedback', many(1)[0]);
+        assert.deepEqual([await gone(stored), isThere('photos/Mei_1.png')], [NOTHING, true], stored);
+        db.clear();
+        assert.deepEqual([(await gone(stored)).deleted, isThere('photos/Mei_1.png')], [1, false], stored);
+        assert.deepEqual([await gone(stored), notes()], [NOTHING, []], 'it is in neither place');
+    }
+    fs.renameSync(upload('photos'), upload('away'));
+    assert.equal((await gone('/api/uploads/photos/Mei_1.png')).left, 1, 'the folder is away, so nobody knows');
+});
+
+test('the path is noted and asked for as it is stored, so the photo of a record that stays is found in it', async (t) => {
+    many(1);
+    for (const stored of ['photos/Mei_1.png\n', ' photos/Mei_1.png']) {
+        db.clear();
+        db.add('feedback', { id: 2, photo_path: stored });
+        const photos = photosOfDeleted([{ id: 2, photo_path: stored }, { id: 3, photo_path: 'photos/Mei_1.png' }]);
+        assert.deepEqual(noted(), [stored, 'photos/Mei_1.png']);
+        await tryAgain(query);
+        assert.deepEqual(noted(), [stored, 'photos/Mei_1.png'], 'the delete may still be running');
+        assert.deepEqual([(await photos.finish(query)).deleted, isThere('photos/Mei_1.png')], [0, true]);
+    }
+    db.clear();
+    assert.equal((await gone('photos/Mei_1.png\r\n')).deleted, 1);
+});
+
+test('the codes that say nothing to staff come in words', async (t) => {
+    for (const [codes, words] of [
+        [['EBUSY'], '1 photo could not be deleted yet, because another program may have it open (EBUSY).'],
+        [['EPERM', 'EACCES'], '2 photos could not be deleted yet, because another program may have them open (EPERM, EACCES).'],
+        [['EBUSY', 'EIO'], '1 photo could not be deleted yet, because another program may have it open (EBUSY). 1 photo could not be deleted yet (EIO).']
+    ]) {
+        const { mock } = refuse(t, ...codes);
+        const photos = photosOfDeleted(many(codes.length));
+        const { note } = await photos.finish(query);
+        assert.deepEqual([note, photos.answer()], Array(2).fill(`${words} The clean up tries again at every start of a server and every 6 hours.`));
+        assert.equal(photos.auditType('feedback'), `feedback:${codes.length === 1 ? '1 photo' : '2 photos'} not deleted (${codes.join(', ')})`);
+        assert.equal(photos.auditType('x'.repeat(40)).length, 50, 'its column takes no more');
+        mock.restore();
+    }
+});
+
+test('when the note cannot be saved, only the answer names the photos that somebody has to delete', async (t) => {
+    noNotes();
+    refuse(t, 'EBUSY');
+    const files = many(5).map((row) => path.join(paths.UPLOADS, row.photo_path));
+    const photos = photosOfDeleted(many(5));
+    const { note } = await photos.finish(query);
+    assert.equal(note, '5 photos could not be deleted, because another program may have them open (EBUSY). They will not be tried again, so somebody has to delete them by hand on the server PC.');
+    assert.equal(photos.answer(), `${note.slice(0, -1)}: ${files.slice(0, 3).join(', ')} and 2 more`);
+    await gone('photos/Mei_1.png');
+    fs.rmSync(notesFolder);
+    await gone('photos/Mei_1.png');
+    fs.rmSync(notesFolder, { recursive: true });
+    noNotes();
+    await gone('photos/Mei_1.png');
+    const said = printed.map(({ text }) => text).join('\n');
+    assert.equal(said.match(/^⚠️ The photos of deleted records cannot be noted \(EEXIST\)\./gm).length, 2, 'once while nothing changes, and again when it breaks a second time');
+    assert.doesNotMatch(said, /Mei/);
+});
+
+test('no folder of notes is quiet, and a folder that cannot be read is told', async (t) => {
+    const failed = () => printed.filter(({ text }) => /1 step stopped with an error/.test(text)).length;
+    await cleanupExpiredData();
+    assert.equal(failed(), 0);
+    t.mock.method(fs.promises, 'readdir', async () => { throw errorOf('EACCES'); });
+    await cleanupExpiredData();
+    assert.equal(failed(), 1);
 });
 
 test('a damaged note does not stop the others, and a note can only name photos', async () => {
     photosOfDeleted([ROW]);
-    fs.writeFileSync(path.join(notesFolder, '1.json'), '{ "photos": [{');
-    fs.writeFileSync(path.join(notesFolder, '2.json'), JSON.stringify({ photos: [{ id: 1, column: 'password_hash', path: 'x' }, { id: 1, column: 'photo_path', path: 5 }] }));
-    assert.deepEqual(await tryAgain(query), { deleted: 2, left: 0 });
-    assert.deepEqual(notes(), ['1.json']);
+    const [{ photo_path: last }] = many(1);
+    const good = ['password_hash', 'constructor', '__proto__'].map((column) => ({ id: 1, column, path: 'x' })).concat(null, { id: 1, column: 'photo_path', path: 5 }, { id: 1, column: 'photo_path', path: last });
+    // the .tmp is one that the other server is writing right now, and Notepad puts a mark in front of a good file
+    const texts = { '1.json': '{ "photos": [{', '2.json': '', '3.json': 'null', '4.json': '{}', '5.json.7.tmp': '{ "ph', '6.json': `\uFEFF${JSON.stringify({ photos: good })}` };
+    for (const [name, text] of Object.entries(texts)) fs.writeFileSync(path.join(notesFolder, name), text);
+    assert.deepEqual(await tryAgain(query), { deleted: 3, left: 0 });
+    assert.deepEqual(notes().sort(), Object.keys(texts).slice(0, 5));
+    await tryAgain(query);
+    assert.deepEqual(printed.map(({ text }) => /^⚠️ A note of photos .* cannot be read \(damaged\)/.test(text)), [true, true, true, true], 'each one once');
+});
+
+test('a note that the other server holds for a moment is read a little later, and one that stays locked is told once', async (t) => {
+    const real = fs.promises.readFile;
+    let errors = ['EPERM'];
+    t.mock.method(fs.promises, 'readFile', async (file) => { if (errors.length) throw errorOf(errors.shift()); return real(file); });
+    photosOfDeleted([ROW]);
+    assert.deepEqual([(await tryAgain(query)).deleted, printed.length], [2, 0]);
+    photosOfDeleted([ROW]);
+    errors = ['EPERM', 'EPERM', 'EPERM', 'EPERM', 'ENOENT']; // the last one: the other server was done with it first
+    for (let run = 0; run < 3; run++) await tryAgain(query);
+    assert.deepEqual(printed.map(({ text }) => /cannot be read \(EPERM\)/.test(text)), [true]);
 });
 
 test('more photos than one question or one round takes', async () => {
@@ -203,7 +307,7 @@ test('the visitor archive notes and tells a photo that stays, and its history ne
     const sources = [{ table: 'feedback', id: 7, column: 'photo_path', path: RAW }, { table: 'lost_found_reports', id: 2, column: 'item_photo_path', path: 'lost-found/Mei_Lin_keys.png' }];
     put('lost-found/Mei_Lin_keys.png');
     makeStuck(RAW);
-    assert.match(await runner.cleanUp(sources, []), /^The records were deleted, but 1 photo could not be deleted yet \(E[A-Z]+\)\. The clean up tries again/);
+    assert.match((await runner.cleanUp(sources, [])).replace(/^The records were deleted, but /, ''), STUCK);
     assert.deepEqual([noted(), isThere('lost-found/Mei_Lin_keys.png')], [[RAW], false]);
     makeFree(RAW);
     assert.equal(await runner.cleanUp(sources, []), null);

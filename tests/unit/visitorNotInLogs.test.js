@@ -24,10 +24,12 @@ const down = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), 
 const table = new Map();
 let fails = null; // the statements that get an error
 let listed = []; // what every list of sign offs, visitors and VIPs shows
+const audits = [];
 const has = (value, list) => list.flat().some((other) => String(other).toLowerCase() === String(value).toLowerCase());
 function answer(sql, params) {
     const s = sql.trim();
-    if (fails && fails.test(s)) return fails.rows || fails.error || down();
+    if (/^INSERT INTO audit_logs/.test(s)) audits.push(params.slice(0, 4).join());
+    if (fails && fails.test(s)) return (fails.went && table.clear()) || fails.rows || fails.error || down();
     if (/FROM admin_users/i.test(s)) return [{ id: 1, role: 'system_admin', is_active: 1 }];
     if (/^SELECT\s+f\.id,\s+f\.user_id,\s+f\.photo_path/.test(s)) return [...table.values()].filter((row) => /created_at <|AND f.created_at/.test(s) || has(row.id, params));
     if (/^SELECT id(, created_at, is_active, comment)? FROM feedback WHERE/.test(s)) return [...table.values()].filter((row) => has(row.id, params));
@@ -63,7 +65,7 @@ const ADMIN = { user: { id: 1, username: 'admin7', role: 'system_admin' } };
 // what was printed and kept since the last call; none of it may show the visitor
 function lines() {
     const all = printed.splice(0);
-    for (const line of [...all, ...kept()]) assert.doesNotMatch(line, /quokka/i);
+    for (const line of [...all, ...kept(), ...audits]) assert.doesNotMatch(line, /quokka/i);
     return all.join('\n');
 }
 
@@ -164,18 +166,23 @@ for (const [what, route] of Object.entries(ROUTES)) {
         table.set(7, { id: 7, user_id: 3, photo_path: RAW, processed_photo_path: DONE, name: NAME, is_active: 1, created_at: new Date('2026-11-24') });
         for (const stored of [RAW, DONE]) fs.writeFileSync(upload(stored), 'photo');
     };
-
-    test(`the delete of ${what}: a photo that stays is told to the admin and goes later`, async () => {
+    const sendStuck = async () => {
         signOff();
         fs.rmSync(upload(RAW));
         fs.mkdirSync(upload(RAW)); // a folder: no program can delete it as a file
-        lines();
-        const stuck = await send();
+        const answered = await send();
         await settle();
+        return answered;
+    };
+
+    test(`the delete of ${what}: a photo that stays is told to the admin and goes later`, async () => {
+        lines();
+        const stuck = await sendStuck();
         assert.equal(stuck.status, 200, stuck.text);
         assert.deepEqual([stuck.body.success, stuck.body.photosLeft, table.size], [true, 1, 0]);
         if (what.includes('day')) assert.equal(stuck.body.photosDeleted, 1);
-        assert.match(stuck.body.photoNote, /^1 photo could not be deleted yet \(E[A-Z]+\)\./);
+        assert.match(stuck.body.photoNote, /^1 photo could not be deleted yet.* \(E[A-Z]+\)\. The clean up/);
+        assert.match(audits.pop(), /^DELETE_\w+,admin7,(?:feedback:1 photo not deleted \(E[A-Z]+\),7|archived_feedback:1 photo not deleted \(E[A-Z]+\),1)$/);
         assert.ok(stuck.body.message.endsWith(stuck.body.photoNote), stuck.body.message);
         assert.doesNotMatch(stuck.text, /quokka|uploads/i);
         assert.match(lines(), /⚠️ Photos of deleted records that are still there: 1 .* belonged to record 7/);
@@ -185,6 +192,15 @@ for (const [what, route] of Object.entries(ROUTES)) {
         fs.writeFileSync(upload(RAW), 'photo');
         assert.deepEqual(await tryAgain(query), { deleted: 1, left: 0 });
         assert.deepEqual([fs.existsSync(upload(RAW)), notes()], [false, []]);
+
+        const folder = path.join(paths.DATA, 'photos-to-delete');
+        fs.rmdirSync(folder);
+        fs.writeFileSync(folder, ''); // no note can be saved, so somebody has to delete the photo and has to know where it is
+        const { body } = await sendStuck();
+        fs.rmSync(folder);
+        fs.mkdirSync(folder);
+        for (const text of [body.photoNote, body.message]) assert.ok(text.endsWith(`by hand on the server PC: ${path.join(kiosk.uploads, RAW)}`), text);
+        assert.match(lines(), /not tried again: 1/, 'and no line has the path');
     });
 
     test(`the delete of ${what}: nothing is told when both photos went, and a delete that failed keeps them`, async (t) => {
@@ -199,7 +215,14 @@ for (const [what, route] of Object.entries(ROUTES)) {
             assert.deepEqual(notes(), []);
             assert.ok(fs.existsSync(upload(RAW)) && fs.existsSync(upload(DONE)) && table.size === 1);
         }
+        fails = Object.assign(/^DELETE FROM feedback WHERE id IN/, { went: true }); // the rows went, and then the connection broke
+        assert.equal((await send()).status, 500);
+        fails = null;
+        assert.deepEqual([notes().length, await tryAgain(query)], [1, { deleted: 2, left: 0 }]);
+        signOff();
         const gone = await send();
+        await settle();
+        assert.match(audits.pop(), /^DELETE_\w+,admin7,(?:archived_)?feedback,[17]$/);
         assert.deepEqual([gone.status, gone.body.photosLeft, gone.body.photoNote, notes().length], [200, 0, '', 0]);
         assert.doesNotMatch(gone.body.message, /photo/);
         assert.deepEqual([fs.existsSync(upload(RAW)), fs.existsSync(upload(DONE))], [false, false]);

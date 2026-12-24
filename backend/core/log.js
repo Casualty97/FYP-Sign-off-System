@@ -34,9 +34,8 @@ const PHOTO_ALONE = /[\w%.-]{0,255}\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z(?:_[0-9
 // a path that was cut off somewhere in the name
 const PHOTO_CUT_OFF = /(uploads(?:[\\/]|%2F|%5C)+(?:photos|processed|lost-found)(?:[\\/]|%2F|%5C)+)(?!\d+\.(?:png|jpe?g|gif|webp)\b)[^\s"'<>|:*?\\/]+/gi;
 
-// The form takes any address without a space that has one @ and a dot behind it, so every sign on both sides can belong to
-// it. An address begins behind a quote or a bracket that opens around it and ends in front of the one that closes it. The
-// signs that end a sentence stay too, and so does an address that emailForLog made shorter.
+// The form takes any address without a space that has one @ and a dot behind it, so every sign can belong to it. It begins
+// behind a quote or a bracket that opens around it and ends in front of the one that closes it, or of the end of a sentence.
 const PAIRS = { '"': '"', "'": "'", '`': '`', '<': '>', '(': ')', '[': ']', '{': '}' };
 const LONGEST = 254; // the form takes no longer one
 const isDomain = (text) => /.[.,]./.test(text); // a comma is a dot with a typing mistake

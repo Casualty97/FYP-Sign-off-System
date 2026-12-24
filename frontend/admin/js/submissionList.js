@@ -358,7 +358,7 @@ function makeSubmissionList(cfg) {
         if (panelWasOnIt && !neighbour) view.close(false);
         if (panelWasOnIt && neighbour) view.openId = Number(neighbour.id);
         view.render();
-        view.say(`Deleted the submission of ${gone && gone.name ? gone.name : 'the visitor'}.${photoNote ? ` ${photoNote}` : ''}`);
+        view.say(`Deleted the submission of ${gone && gone.name ? gone.name : 'the visitor'}.${photoNote ? ` ${photoNote}` : ''}`, Boolean(photoNote));
         // the keyboard lands on the panel that moved on, or on the row that took the deleted row's place
         if (view.openId !== null) return el(`${cfg.key}-panel-title`)?.focus({ preventScroll: true });
         const rows = document.querySelectorAll(`#${cfg.key}-table-body tr[data-feedback-id]`);
@@ -366,13 +366,14 @@ function makeSubmissionList(cfg) {
         (rows[Math.max(0, Math.min(rows.length - 1, at))] || el(`${cfg.key}-search-input`))?.focus({ preventScroll: true });
     };
 
-    // a short line beside the pager, read out by a screen reader, gone after a few seconds
-    view.say = (text) => {
+    // a short line beside the pager, read out by a screen reader, gone after a few seconds, or with stays at the next one
+    view.say = (text, stays = false) => {
         const status = el(`${cfg.key}-status`);
         if (!status) return;
         status.textContent = text;
+        status.style.overflowWrap = 'anywhere'; // a path has no spaces to break at
         clearTimeout(view.sayTimer);
-        view.sayTimer = setTimeout(() => { status.textContent = ''; }, Math.max(6000, text.length * 80)); // time to read a longer one
+        if (!stays) view.sayTimer = setTimeout(() => { status.textContent = ''; }, Math.max(6000, text.length * 80)); // time to read a longer one
     };
 
     document.addEventListener('DOMContentLoaded', () => {
