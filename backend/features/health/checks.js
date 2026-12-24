@@ -80,10 +80,18 @@ async function checkDatabase() {
         // <Jun Kai start> the hint uses the last lookup; no new one starts now, but the next good check looks at once
         const mysql = require('./mysqlService');
         mysql.refresh();
+        // The statement of this check waited: its 5 seconds ran out, or the read guard did not send it after another
+        // one that waits (core/readGuard.js, the reason held). The guard then asks a question on a connection of its
+        // own. An answer means the database runs, and only the connections of the app are busy or wait for a lock:
+        // that is a warning, and the incident engine does not read it as a failed check.
+        const waited = error.timedOut === true || error.held === true;
+        if (waited && typeof db.answers === 'function' && await db.answers().catch(() => false)) {
+            return { ...base, status: 'warn', summary: 'Answers, but the connections of the app are busy or wait for a lock', detail: { error: error.message, held: true }, latencyMs: null };
+        }
         // The summary says what was measured. The 5 seconds of this check ran out, or the read guard had already found
-        // that the database does not answer (core/readGuard.js): both are no answer in time, and the database may
-        // still be running. Only a connection that failed is "not reachable".
-        const noAnswer = error.timedOut === true || error.code === 'ETIMEDOUT';
+        // that the database does not answer: both are no answer in time, and the database may still be running. Only
+        // a connection that failed is "not reachable".
+        const noAnswer = waited || error.code === 'ETIMEDOUT';
         const summary = error.timedOut === true ? 'No answer within 5 seconds' : noAnswer ? 'No answer' : 'Not reachable';
         return { ...base, status: 'down', summary, detail: { error: error.message, hint: mysql.hint(), ...(noAnswer ? { noAnswer: true } : {}) }, latencyMs: null };
         // <Jun Kai end>

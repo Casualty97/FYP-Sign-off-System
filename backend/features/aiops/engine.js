@@ -16,7 +16,7 @@ const fixes = require('./fixes');
 const verifyFix = require('./verifyFix');
 const outageTracker = require('./outage');
 const { createFaultMail } = require('./faultMail');
-const { errorText } = require('../../core/dbErrors');
+const { errorText, isHeld } = require('../../core/dbErrors');
 const processes = require('./processes');
 
 const FIRST_TICK_DELAY_MS = 90 * 1000;
@@ -81,8 +81,8 @@ function createRunner(overrides = {}) {
     // A check runs as a round of the read guard (core/readGuard.js): every statement sent while it runs is given up
     // when the database does not answer it in time, so a check always ends and the next one starts on time. What a
     // check leaves running after it ended is not limited, so the fault emails get a round of their own (mailLater).
-    // late(): the error of a statement of an earlier round that still has no answer, or null. A stand in database of
-    // a script has neither, and runs as before.
+    // late(): the error a check fails with while a statement of an earlier round still has no answer, or null. A stand
+    // in database of a script has neither, and runs as before.
     const inRound = (fn) => { const db = d.db(); return typeof db.round === 'function' ? db.round(fn) : fn(); };
     const late = () => { const db = d.db(); return typeof db.late === 'function' ? db.late() : null; };
 
@@ -293,7 +293,7 @@ function createRunner(overrides = {}) {
                 try {
                     await engine.recordOutage({ ...record, pathFailures: pathFailures(record) });
                 } catch (error) {
-                    if (outageTracker.unreachable(error)) throw error;
+                    if (outageTracker.notThrough(error)) throw error;
                     logOnce(`database outage not saved: ${error.message}`);
                 }
             }
@@ -317,7 +317,7 @@ function createRunner(overrides = {}) {
                 try {
                     await engine.recordRestart(record);
                 } catch (error) {
-                    if (outageTracker.unreachable(error)) throw error;
+                    if (outageTracker.notThrough(error)) throw error;
                     logOnce(`restart by startAll.js not saved: ${error.message}`);
                 }
             }
@@ -337,7 +337,7 @@ function createRunner(overrides = {}) {
                 try {
                     await engine.recordPutBack(record);
                 } catch (error) {
-                    if (outageTracker.unreachable(error)) throw error;
+                    if (outageTracker.notThrough(error)) throw error;
                     logOnce(`update put back not saved: ${error.message}`);
                 }
             }
@@ -419,9 +419,9 @@ function createRunner(overrides = {}) {
         if (aliveMs !== null && nowMs - aliveMs > gapMs()) state.awakeSince = nowMs;
         state.lastTickAt = now.toISOString();
         try {
-            // the database has still not answered a statement of an earlier round: this check fails with that, and sends
-            // nothing after the statement that waits
-            const waiting = late();
+            // a statement of an earlier round is still out: this check fails with what late() found by asking the
+            // database (it is silent, or it answers and only that statement waits), and sends nothing after it
+            const waiting = await late();
             if (waiting) throw waiting;
             await writeOutages(nowMs, aliveMs);
             const result = await engine.tick();
@@ -443,17 +443,28 @@ function createRunner(overrides = {}) {
             state.lastError = null;
             return result;
         } catch (error) {
-            // a broken table stops every check, but the email about the end of an outage still goes out
-            if (!tracker().failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs(), aliveMs })) mailLater(() => faultMail.sweep());
-            // the database has stopped answering long enough to count: one email from the saved address list. With the
-            // detection off no new fault email goes out (settingsReview.js tells the admin that)
-            const outage = typeof tracker().read === 'function' ? tracker().read().current : null;
-            if (outageTracker.counts(outage) && (current() || {}).enabled !== false) mailLater(() => faultMail.outageDown(outage));
+            const tracked = tracker();
+            if (isHeld(error)) {
+                // The database answers, and only a statement of the monitoring waits (a locked table, no free
+                // connection). That is no outage: nothing is counted, no email is asked for, and one that was being
+                // counted ends here. The fault emails wait too, so nothing is sent after the statement that waits.
+                if (typeof tracked.answered === 'function') tracked.answered({ nowMs, gapMs: gapMs(), aliveMs });
+            } else {
+                // a broken table stops every check, but the email about the end of an outage still goes out
+                if (!tracked.failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs(), aliveMs })) mailLater(() => faultMail.sweep());
+                // the database has stopped answering long enough to count: one email from the saved address list. With
+                // the detection off no new fault email goes out (settingsReview.js tells the admin that)
+                const outage = typeof tracked.read === 'function' ? tracked.read().current : null;
+                if (outageTracker.counts(outage) && (current() || {}).enabled !== false) mailLater(() => faultMail.outageDown(outage));
+            }
             state.lastError = error && error.missingTable ? MISSING_TABLES : errorText(error) || 'unknown error';
             logOnce(state.lastError);
             throw error;
         } finally {
-            state.aliveMs = d.now().getTime();
+            // a check that lasted longer than the pause of a wake up did not run all that time: the PC slept inside it
+            const ended = d.now().getTime();
+            if (ended - nowMs > gapMs()) state.awakeSince = ended;
+            state.aliveMs = ended;
         }
     }
 

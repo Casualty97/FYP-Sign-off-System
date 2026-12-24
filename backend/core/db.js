@@ -85,14 +85,15 @@ const pools = () => [['main', pool], ...sidePools.entries()];
 const onNewPool = (fn) => { newPoolListeners.push(fn); };
 // The guard that keeps a server from waiting for ever on a MySQL that hangs (readGuard.js), made at its first use. It
 // only acts on what is marked for it: the GET requests that pass the middleware guardReads() hands back, which only
-// the admin server uses, and the rounds of the monitoring, which run inside round(). late() is the error of a round's
-// statement that is still out, or null.
+// the admin server uses, and the rounds of the monitoring, which run inside round(). late() gives the error of a
+// round's statement that is still out, or null. answers() asks whether the database answers a question now.
 let readGuard = null;
 const guardReads = (options) => readGuard || (readGuard = require('./readGuard').createReadGuard({
     pool, connect: () => mysql.createConnection({ ...POOL_OPTIONS, connectTimeout: 0 }), ...options
 }));
 const round = (fn) => guardReads().round(fn);
 const late = () => guardReads().late();
+const answers = () => guardReads().answers();
 // <Jun Kai end>
 
 // =================== 2. DATABASE CONNECTION TEST =================== 
@@ -252,6 +253,7 @@ module.exports = {
     onNewPool,
     guardReads,
     round,
-    late
+    late,
+    answers
     // <Jun Kai end>
 };

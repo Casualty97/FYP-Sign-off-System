@@ -12,14 +12,18 @@
 //  - Nothing within 3 s: the read ends with an error. Until anything comes from the database again, the reads of
 //    pages are not sent at all and end with the same error at once.
 // The rounds of the monitoring (the anomaly check and the health round in features/aiops) run inside round(). Every
-// statement they send to the main pool, a write too, is given up in the same way, so a round always ends and the next
-// one starts on time. A round's statement is also given up after 20 s while the database still answers the question,
-// for example when writes are stuck. While a write that was given up is still out, no other write of a round is sent.
+// statement they send to the main pool, a write too, is given up, so a round always ends and the next one starts on
+// time. There are two reasons, and they are never mixed:
+//  - silent: the question got no answer either. The database does not answer.
+//  - held: the question was answered, but the statement still had no answer after 20 s. The database runs, and only
+//    this statement waits, for a locked table or for a free connection of the pool. That is no outage.
+// While a statement that was given up as held is still out, no other statement of a round is sent, and while a write
+// that was given up is still out, no other write of a round.
 // A round ends when its work ends: what it left running after that is no part of it and is never limited.
 // Everything else goes straight through: other requests, other background jobs, writes, transactions, and the side
 // pools of db.js. db.js makes the guard. server.js switches it on for what the admin page asks.
 const { AsyncLocalStorage } = require('async_hooks');
-const { NOT_ANSWERING } = require('./dbErrors');
+const { NOT_ANSWERING, errorText } = require('./dbErrors');
 
 const WAIT_MS = 5000;  // a read waits this long before the question is asked, and again before the next one
 const STEP_MS = 500;   // the question has 6 steps of half a second to connect and to be answered
@@ -53,14 +57,16 @@ const noAnswer = () => Object.assign(new Error('The database does not answer'), 
 // check, because the anomaly detection logs each different error text once.
 const notInTime = (waitedMs) => Object.assign(new Error(`The database did not answer within ${Math.round(waitedMs / 1000)} seconds`), { code: 'ETIMEDOUT', waitedMs });
 const notYet = (waitedMs) => Object.assign(new Error('The database has not yet answered a statement of an earlier check'), { code: 'ETIMEDOUT', waitedMs });
+// For a round, the reason held (dbErrors.js isHeld). It has no code, because the database is not down.
+const heldBack = (seconds) => Object.assign(new Error(`The database answers, but a statement of the monitoring has waited ${seconds} seconds or longer for a locked table or a free connection, so this check did not finish`), { held: true });
 
 // An error with a state was sent by the server itself, for example "too many connections", so the database answers.
 // Any other error that is not in the list is a fault on this side and says nothing about the database.
 const verdictOf = (error) => (typeof error.sqlState === 'string' ? 'answers' : NOT_ANSWERING.includes(error.code) ? 'silent' : 'unknown');
 
 // pool: the main pool. connect() opens one more connection to the same database; its time limit is the steps below.
-// Returns the middleware that marks the GET requests, with round() and late() on it for the monitoring. The times, the
-// clock and the log are replaced in the tests.
+// Returns the middleware that marks the GET requests, with round(), late() and answers() on it for the monitoring. The
+// times, the clock and the log are replaced in the tests.
 function createReadGuard({
     pool, connect, waitMs = WAIT_MS, stepMs = STEP_MS, steps = STEPS, everyMs = EVERY_MS, renewMs = RENEW_MS,
     roundWaits = ROUND_WAITS,
@@ -68,10 +74,17 @@ function createReadGuard({
 }) {
     // the response of the GET request being handled, or inside a round its mark: { round: true, over }
     const requests = new AsyncLocalStorage();
-    const out = new Set();   // the statements a round gave up that have not come back, oldest first: { since, write }
+    const out = new Set();   // the statements a round gave up that have not come back, oldest first: { since, write, held }
     let silent = false;      // the database is known not to answer
     let question = null;     // the question that is out
     let askedAt = -Infinity; // when the last question was asked
+    // The error that ended the last question when its connection failed, for example refused by a MySQL that is not
+    // running. Null after an answer, and after a question that got no answer in time.
+    let refusal = null;
+    const held = () => heldBack(Math.round(roundWaits * waitMs / 1000));
+    // A statement of a round that ends because the last question's connection failed gets that error and its code, each
+    // one a copy of its own. So a MySQL that was stopped after a hang is told as "could not connect", not "no answer".
+    const refused = () => (refusal ? Object.assign(new Error(errorText(refusal)), { code: refusal.code }) : null);
 
     const later = (fn, ms) => {
         const timer = timers.setTimeout(fn, ms);
@@ -80,6 +93,7 @@ function createReadGuard({
     };
 
     function learn(answers) {
+        if (answers) refusal = null;
         if (silent === !answers) return;
         silent = !answers;
         log(silent
@@ -100,17 +114,18 @@ function createReadGuard({
         let timer = null;
         let left = steps;
         const asked = { firstStep, verdict, end };
-        function say(result) {
+        function say(result, error) {
+            refusal = result === 'silent' && error ? error : null;
             if (result !== 'unknown') learn(result === 'answers');
             stepped();
             tell(result);
         }
-        function end(result) {
+        function end(result, error) {
             if (question !== asked) return;
             question = null;
             timers.clearTimeout(timer);
             connection?.stream.destroy(); // connection.destroy() only says goodbye and waits for the other side
-            say(result);
+            say(result, error);
         }
         // The limit is counted in steps, each started when the one before it has run. So the hours a PC slept, or the
         // seconds this server was busy, use up one step and are not held against the database.
@@ -126,9 +141,9 @@ function createReadGuard({
         step();
         try {
             connection = connect();
-            connection.on('error', (error) => end(verdictOf(error)));
+            connection.on('error', (error) => end(verdictOf(error), error));
             connection.stream.unref();
-            connection.query('SELECT 1', (error) => end(error ? verdictOf(error) : 'answers'));
+            connection.query('SELECT 1', (error) => end(error ? verdictOf(error) : 'answers', error));
         } catch {
             end('unknown');
         }
@@ -176,15 +191,25 @@ function createReadGuard({
         return undefined; // no command to hand back yet, as always with pool.execute()
     }
 
-    // The oldest statement a round gave up that is still out. A read that has been out for 10 minutes is forgotten, like
-    // the question: its connection can be dead without a word, and a read can be sent again. A write is never
-    // forgotten. Only its own answer or error ends it, because a second INSERT of the same row cannot be taken back.
-    function stillOut(writesOnly) {
+    // The oldest statement a round gave up that is still out and that wanted() picks. A read that was given up as
+    // silent is forgotten after 10 minutes, like the question: its connection can be dead without a word, and a read
+    // can be sent again. A read that was given up as held is on a connection that works, so it is never forgotten: the
+    // reads sent after it would wait behind the same lock, each on one more connection, until the pool is used up. A
+    // write is never forgotten either. Only its own answer or error ends it, because a second INSERT of the same row
+    // cannot be taken back.
+    function stillOut(wanted) {
         for (const entry of out) {
-            if (!entry.write && now() - entry.since >= renewMs) out.delete(entry);
-            else if (entry.write || !writesOnly) return entry;
+            if (!entry.held && !entry.write && now() - entry.since >= renewMs) out.delete(entry);
+            else if (wanted(entry)) return entry;
         }
         return null;
+    }
+
+    // The verdict of the question, asked now. While the database is known to be silent the question that is out gets
+    // half a second more, as for a page.
+    async function askNow() {
+        if (silent) return (await stillSilent()) ? 'silent' : 'answers';
+        return (question || ask()).verdict;
     }
 
     // A statement of a round, read or write. Nothing can take a statement back that MySQL has got, so one that is given
@@ -208,28 +233,30 @@ function createReadGuard({
             if (given) out.delete(given);
             end(...answer);
         };
-        // the time is the one on the clock, but never more than the waits that ran, so the hours a PC slept do not count
-        const giveUp = (mostMs) => {
+        // the time is the one on the clock, but never more than the waits that ran, so the hours a PC slept do not count.
+        // answered: the question was answered, so the reason is held
+        const giveUp = (mostMs, answered) => {
             if (over) return;
-            given = { since: sentAt, write };
+            given = { since: sentAt, write, held: answered };
             out.add(given);
-            end(notInTime(Math.min(now() - sentAt, mostMs)));
+            end(answered ? held() : notInTime(Math.min(now() - sentAt, mostMs)));
         };
         const wait = () => {
             timer = later(async () => {
                 waits += 1;
                 const asks = !silent;
                 const verdict = asks ? await (question || ask()).verdict : 'silent';
-                if (verdict === 'silent') timers.setImmediate(giveUp, waits * waitMs + (asks ? steps * stepMs : 0));
+                if (verdict === 'silent') timers.setImmediate(giveUp, waits * waitMs + (asks ? steps * stepMs : 0), false);
                 else if (over) return;
-                else if (waits >= roundWaits) timers.setImmediate(giveUp, waits * waitMs);
+                else if (waits >= roundWaits) timers.setImmediate(giveUp, waits * waitMs, verdict === 'answers');
                 else wait();
             }, waitMs);
         };
         const start = () => {
-            const earlier = write ? stillOut(true) : null;
-            if (earlier) {
-                timers.setImmediate(end, notYet(now() - earlier.since));
+            // This point is only reached while the database answers, so a statement that is still out is held now,
+            // whatever the reason it was given up for
+            if (stillOut((entry) => entry.held || (write && entry.write))) {
+                timers.setImmediate(end, held());
                 return undefined;
             }
             sentAt = now();
@@ -238,7 +265,7 @@ function createReadGuard({
             return command;
         };
         if (!silent) return start();
-        stillSilent().then((still) => timers.setImmediate(still ? () => end(noAnswer()) : start));
+        stillSilent().then((still) => timers.setImmediate(still ? () => end(refused() || noAnswer()) : start));
         return undefined;
     }
 
@@ -287,12 +314,17 @@ function createReadGuard({
         else close();
         return result;
     };
-    // the error of a statement that a round gave up and that is still out, or null: the next check counts as failed
-    // with it, instead of sending its statements after the one that waits
-    page.late = () => {
-        const earlier = stillOut(false);
-        return earlier ? notYet(now() - earlier.since) : null;
+    // For the start of a check: null, or the error the check fails with because a statement that a round gave up is
+    // still out. Nothing is sent after the statement that waits. The question is asked each time, so the error says
+    // which of the two reasons holds now: the database answers and only that statement waits (held, no outage), or
+    // no answer came (counted as an outage). A question that could not be asked proves no answer.
+    page.late = async () => {
+        const earlier = stillOut(() => true);
+        if (!earlier) return null;
+        return (await askNow()) === 'answers' ? held() : refused() || notYet(now() - earlier.since);
     };
+    // true when the database answers the question now, for a caller whose own statement has waited
+    page.answers = async () => (await askNow()) === 'answers';
     return page;
 }
 

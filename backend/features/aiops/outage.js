@@ -2,14 +2,15 @@
 // Database outages for the anomaly detection (engine.js). While MySQL does not answer, no check can end its work and
 // no incident can be saved, so the failed checks are counted here instead: in memory, and in
 // backend/data/aiops-outage.json so a restart during the outage keeps the time it began. A MySQL that refuses the
-// connection fails the check at its first query. A MySQL that hangs, or that does not end a write, fails it when the
-// read guard gives the statement up (core/readGuard.js), and those checks are counted apart as timedOut. At the first
-// check that reaches the database again, the engine writes one incident from it that is already over (opened when the
-// checks began to fail, resolved when the database answered again).
+// connection fails the check at its first query. A MySQL that hangs fails it when the read guard gives the statement up
+// (core/readGuard.js), and those checks are counted apart as timedOut. A check that failed while the database answered
+// (the guard's reason held: a locked table, no free connection) is never counted: it ends an outage that was being
+// counted. At the first check that reaches the database again, the engine writes one incident from it that is
+// already over (opened when the checks began to fail, resolved when the database answered again).
 // <Jun Kai start>
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
-const { NOT_ANSWERING, errorText } = require('../../core/dbErrors');
+const { NOT_ANSWERING, errorText, isHeld } = require('../../core/dbErrors');
 
 const FILE_NAME = 'aiops-outage.json';
 const START_GRACE_MS = 5 * 60 * 1000; // db.js waits up to 5 minutes for MySQL after a start, so a slow MySQL then is normal
@@ -17,6 +18,8 @@ const MIN_FAILURES = 2;
 const KEEP_FINISHED = 5;
 
 const unreachable = (error) => !!error && (NOT_ANSWERING.includes(error.code) || error.fatal === true);
+// the statement did not get through, so what it was to save is kept and tried again at a later check
+const notThrough = (error) => unreachable(error) || isHeld(error);
 const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
 
 // an outage counts when at least 2 checks failed and the database was still not answering after the start grace
@@ -112,6 +115,17 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
         save();
     }
 
+    // A check found that the database answers but could not finish (held): the outage that was being counted ends at
+    // this check, like at one that reached the database, and one with too few failures is dropped
+    function answered({ nowMs, gapMs, aliveMs = null }) {
+        const outage = state.current;
+        if (!outage) return;
+        const endKnown = pauseMs(outage, nowMs, aliveMs) <= gapMs;
+        finish(outage, endKnown ? nowMs : outage.lastFailedAt, endKnown);
+        state.current = null;
+        save();
+    }
+
     function clear() {
         if (!pending()) return;
         state.current = null;
@@ -121,8 +135,8 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
 
     const read = () => ({ current: state.current ? { ...state.current } : null, finished: state.finished.map((item) => ({ ...item })) });
 
-    return { failed, pending, ready, written, clear, read };
+    return { failed, answered, pending, ready, written, clear, read };
 }
 
-module.exports = { createOutage, unreachable, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };
+module.exports = { createOutage, unreachable, notThrough, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };
 // <Jun Kai end>
