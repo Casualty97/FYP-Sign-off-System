@@ -222,8 +222,9 @@ test('back after the fixed email: a new fault, mailed at once, also within an ho
     await s.mail.sweep(); // fixed at minute 12
     s.later(3);
     await s.reopen(id); // minute 15: a new episode
+    s.later(6); // its email was due at once, so after 6 minutes without a check it is late
     await s.mail.sweep();
-    assert.deepEqual(s.subjects().map((x) => x.split(':')[0]), ['Fault', 'Closed', 'Fault']);
+    assert.deepEqual(s.subjects().map((x) => x.replace(/Kiosk .* row\)/, '-')), ['Fault: -', 'Closed: -', 'Fault: - (sent late)']);
     assert.match(s.world.sent[2].text, /The email of 9 Dec 2026, 10:12 am said that the incident of this fault was closed\. The fault is open again\./);
 });
 
@@ -754,8 +755,7 @@ test('a new incident of the same fault that no email named yet takes over the la
     await u.run(1);
     const unseen = await u.open();
     await u.run(20);
-    u.world.on = true;
-    u.world.check = 'ok';
+    Object.assign(u.world, { on: true, check: 'ok' });
     await u.run(1);
     await u.resolve(unseen);
     await u.run(10);
