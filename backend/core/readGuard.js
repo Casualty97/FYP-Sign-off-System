@@ -15,6 +15,7 @@
 // statement they send to the main pool, a write too, is given up in the same way, so a round always ends and the next
 // one starts on time. A round's statement is also given up after 20 s while the database still answers the question,
 // for example when writes are stuck. While a write that was given up is still out, no other write of a round is sent.
+// A round ends when its work ends: what it left running after that is no part of it and is never limited.
 // Everything else goes straight through: other requests, other background jobs, writes, transactions, and the side
 // pools of db.js. db.js makes the guard. server.js switches it on for what the admin page asks.
 const { AsyncLocalStorage } = require('async_hooks');
@@ -64,8 +65,8 @@ function createReadGuard({
     roundWaits = ROUND_WAITS,
     now = () => performance.now(), timers = { setTimeout, clearTimeout, setImmediate }, log = console.log
 }) {
-    const requests = new AsyncLocalStorage(); // the response of the GET request being handled, or ROUND inside a round
-    const ROUND = { round: true };
+    // the response of the GET request being handled, or inside a round its mark: { round: true, over }
+    const requests = new AsyncLocalStorage();
     const out = new Set();   // the statements a round gave up that have not come back, oldest first: { since, write }
     let silent = false;      // the database is known not to answer
     let question = null;     // the question that is out
@@ -189,7 +190,7 @@ function createReadGuard({
     // up stays on its connection of the pool until MySQL answers it or the connection breaks. Its answer is then
     // dropped, but a write still takes effect. So while a write is out, no other write of a round is sent: the same row
     // would be saved a second time when the database goes on.
-    function watch(send, sql, callback) {
+    function watch(send, sql, callback, mark) {
         const write = !isPlainRead(sql);
         let over = false;
         let timer = null;
@@ -200,7 +201,7 @@ function createReadGuard({
             if (over) return;
             over = true;
             timers.clearTimeout(timer);
-            requests.run(ROUND, callback, ...answer);
+            requests.run(mark, callback, ...answer);
         };
         const back = (...answer) => {
             if (given) out.delete(given);
@@ -247,7 +248,8 @@ function createReadGuard({
             const callback = typeof args[1] === 'function' ? args[1] : args[2];
             if (!res || typeof callback !== 'function') return original(...args);
             const send = (done) => original(...args.map((arg) => (arg === callback ? done : arg)));
-            if (res === ROUND) return watch(send, args[0], callback);
+            // a round that has ended limits nothing: a socket or a timer made in it can still call back with its mark
+            if (res.round) return res.over ? original(...args) : watch(send, args[0], callback, res);
             // A read made after the answer has started is not one the page waits for: a live stream, or work that goes on
             // after the answer. The callback is still handed back to its own request, so a read made in it is judged right.
             if (res.headersSent || !isPlainRead(args[0])) return send((...answer) => requests.run(res, callback, ...answer));
@@ -268,9 +270,22 @@ function createReadGuard({
     pool.on('connection', (connection) => connection.stream.on('data', heard));
 
     const page = (req, res, next) => (req.method === 'GET' ? requests.run(res, next) : next());
-    // round(fn) runs fn as a round of the monitoring: every statement it sends to the main pool, and every one sent by
-    // what it starts, is watched as above
-    page.round = (fn) => requests.run(ROUND, fn);
+    // round(fn) runs fn as a round of the monitoring: every statement that it, or what it started, sends to the main
+    // pool is watched as above, until fn has ended (for a promise: until it settled)
+    page.round = (fn) => {
+        const mark = { round: true, over: false };
+        const close = () => { mark.over = true; };
+        let result;
+        try {
+            result = requests.run(mark, fn);
+        } catch (error) {
+            close();
+            throw error;
+        }
+        if (result && typeof result.then === 'function') result.then(close, close);
+        else close();
+        return result;
+    };
     // the error of a statement that a round gave up and that is still out, or null: the next check counts as failed
     // with it, instead of sending its statements after the one that waits
     page.late = () => {

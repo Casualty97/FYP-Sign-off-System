@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('events');
+const { AsyncResource } = require('async_hooks');
 const { NOT_ANSWERING } = require('../../backend/core/dbErrors');
 const { createReadGuard } = require('../../backend/core/readGuard');
 
@@ -72,10 +73,10 @@ function bench({ answers = false, ...options } = {}) {
     };
     const lines = [];
     const page = createReadGuard({ pool, connect, now: clock.now, timers: clock.timers, log: (line) => lines.push(line), ...options });
-    // sends one statement inside a round and returns what comes back
+    // sends one statement inside a round that goes on, and returns what comes back
     const inRound = (sql = 'SELECT name FROM users') => {
         const back = [];
-        page.round(() => pool.query(sql, [], (...answer) => back.push(answer)));
+        page.round(() => { pool.query(sql, [], (...answer) => back.push(answer)); return new Promise(() => {}); });
         return back;
     };
     // sends one read for a GET request of a page
@@ -236,22 +237,77 @@ test('a read that was given up holds back no write, and is forgotten after 10 mi
     assert.equal(b.page.late(), null, 'forgotten, like a question whose connection is dead');
 });
 
-test('the callback of a statement of a round runs inside the round, and work outside is not marked', async () => {
+test('the callback of a statement of a round runs inside the round, while the round goes on', async () => {
     const b = bench();
     const back = [];
-    b.page.round(() => b.pool.query('SELECT 1 AS first', [], () => {
-        b.pool.query(INSERT, [], (...answer) => back.push(answer)); // sent from the callback, on a connection of the pool
+    b.page.round(() => new Promise(() => {
+        b.pool.query('SELECT 1 AS first', [], () => {
+            b.pool.query(INSERT, [], (...answer) => back.push(answer)); // sent from the callback, on a connection of the pool
+        });
     }));
     b.sent[0].answer(null, [{ first: 1 }]);
     assert.equal(b.sent.length, 2);
     await b.clock.advance(8000);
     ended(back, 'The database did not answer within 8 seconds');
-    // what a round starts in the background is part of it too
+    // what a round starts in the background while it runs is part of it too
     const b2 = bench();
     const later = [];
-    b2.page.round(() => { Promise.resolve().then(() => b2.pool.query(INSERT, [], (...answer) => later.push(answer))); });
+    b2.page.round(() => new Promise(() => { Promise.resolve().then(() => b2.pool.query(INSERT, [], (...answer) => later.push(answer))); }));
     await b2.clock.advance(8000);
     ended(later, 'The database did not answer within 8 seconds');
+});
+
+test('a round that has ended limits nothing: what still calls back with its mark goes to the pool as it was given', async () => {
+    for (const how of ['returned', 'resolved', 'rejected', 'threw']) {
+        const b = bench({ answers: true });
+        // a write that a round gave up is still out, so a write of a round would be held back
+        const first = b.inRound(INSERT);
+        await b.clock.advance(20000);
+        ended(first, 'The database did not answer within 20 seconds');
+        // a round makes something that lives on (a socket, a timer) and ends; later that thing calls back with its mark
+        let callsBack = null;
+        const work = () => {
+            callsBack = AsyncResource.bind((sql, done) => b.pool.query(sql, [], done));
+            if (how === 'resolved') return Promise.resolve('done');
+            if (how === 'rejected') return Promise.reject(new Error('the work failed'));
+            if (how === 'threw') throw new Error('the work threw');
+            return undefined;
+        };
+        if (how === 'threw') assert.throws(() => b.page.round(work), /the work threw/);
+        else if (how === 'rejected') await assert.rejects(b.page.round(work), /the work failed/);
+        else await b.page.round(work);
+        await settle();
+        const sentBefore = b.sent.length;
+        const write = [];
+        const done = (...answer) => write.push(answer);
+        assert.equal(callsBack(INSERT, done), b.sent[sentBefore], `${how}: the call hands back the command of the pool`);
+        assert.equal(b.sent[sentBefore].args[2], done, `${how}: with the callback it was given`);
+        const read = [];
+        callsBack('SELECT name FROM users', (...answer) => read.push(answer));
+        assert.equal(b.sent.length, sentBefore + 2, `${how}: the write was sent although a write of a round is out`);
+        await b.clock.advance(10 * MINUTE);
+        assert.equal(write.length + read.length, 0, `${how}: neither is given up, they wait as before`);
+        assert.equal(b.page.late().waitedMs, 20000 + 10 * MINUTE, `${how}: only the write of the round counts as out`);
+    }
+});
+
+test('a statement sent while its round ran is still watched after the round ended, and a callback after the end is not', async () => {
+    const b = bench();
+    const back = [];
+    const nested = [];
+    await b.page.round(async () => {
+        b.pool.query('SELECT 1 AS first', [], (...answer) => {
+            back.push(answer);
+            b.pool.query(INSERT, [], (...inner) => nested.push(inner));
+        });
+    });
+    await b.clock.advance(8000);
+    ended(back, 'The database did not answer within 8 seconds');
+    // its callback ran after the end of the round, so the write in it is no statement of a round: during the silence it
+    // is sent, as every write outside a round is
+    await b.clock.advance(MINUTE);
+    assert.equal(b.sent.length, 2);
+    assert.equal(nested.length, 0);
 });
 
 test('the hours a PC slept are not counted as a wait for the database', async () => {
@@ -279,5 +335,127 @@ test('a statement that is answered in time gets the same rows and leaves no time
     await b.clock.advance(MINUTE);
     assert.equal(b.questions.length, 0);
     assert.equal(b.page.late(), null);
+});
+
+// ------------------------------------------------------------------ the real mysql2 pool
+// A small MySQL on a free port of this PC. It answers a statement with one row that repeats it. While `hangs` is true it
+// answers nothing, also no new connection, and wake() answers what it kept. A statement with STUCK in it is kept until
+// finish(), while the others are answered, as a write that waits for a lock or a full disk.
+const net = require('net');
+const mysql = require('mysql2');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const COLUMN = {
+    catalog: 'def', schema: '', table: '', orgTable: '', name: 'said', orgName: 'said', characterSet: 33, columnLength: 1000, columnType: 253, flags: 0, decimals: 0
+};
+async function smallMySql(t) {
+    const my = { hangs: false, asked: [] };
+    const held = [];
+    const stuck = [];
+    const open = new Set();
+    const server = net.createServer((socket) => {
+        open.add(socket);
+        socket.on('error', () => {});
+        socket.on('close', () => open.delete(socket));
+        const greet = () => {
+            if (socket.destroyed) return;
+            const client = new mysql.Connection({ config: new mysql.ConnectionConfig({ stream: socket, isServer: true }) });
+            client._warnPacketsOutOfOrder = () => {};
+            client.on('error', () => {});
+            client.on('query', (sql) => {
+                my.asked.push(sql);
+                const answer = () => {
+                    if (socket.destroyed) return;
+                    client.sequenceId = 1;
+                    client.writeColumns([COLUMN]);
+                    client.writeTextRow([sql]);
+                    client.writeEof();
+                };
+                if (/STUCK/.test(sql)) stuck.push(answer);
+                else if (my.hangs) held.push(answer);
+                else answer();
+            });
+            client.serverHandshake({ protocolVersion: 10, serverVersion: '8.4.0', connectionId: open.size, statusFlags: 2, characterSet: 33, capabilityFlags: 0xffffff & ~0x800 & ~0x20 });
+        };
+        if (my.hangs) held.push(greet);
+        else greet();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    my.options = { host: '127.0.0.1', port: server.address().port, user: 'round', database: 'x' };
+    my.wake = () => { my.hangs = false; for (const work of held.splice(0)) work(); };
+    my.finish = () => { for (const work of stuck.splice(0)) work(); };
+    t.after(() => { for (const socket of open) socket.destroy(); server.close(); });
+    return my;
+}
+// the real pool with the guard on it, its times cut down: a statement of a round ends after about half a second
+function guarded(t, my, connectionLimit) {
+    const pool = mysql.createPool({ ...my.options, connectionLimit });
+    t.after(() => new Promise((resolve) => { pool.end(() => resolve()); setTimeout(resolve, 200).unref(); }));
+    const page = createReadGuard({ pool, connect: () => mysql.createConnection({ ...my.options, connectTimeout: 0 }), log() {}, waitMs: 150, stepMs: 50, everyMs: 150 });
+    // one statement of a round that goes on
+    const inRound = (sql, then) => outcome((done) => { page.round(() => new Promise(() => { pool.query(sql, then ? () => then(done) : done); })); });
+    return { pool, page, inRound };
+}
+// starts one statement and keeps what comes back; wait() gives up after 5 seconds, so a test never hangs with it
+function outcome(start) {
+    const back = [];
+    let tell;
+    const came = new Promise((resolve) => { tell = resolve; });
+    start((...answer) => { back.push(answer); tell(); });
+    back.wait = async () => {
+        let limit;
+        await Promise.race([came, new Promise((resolve) => { limit = setTimeout(resolve, 5000); })]);
+        clearTimeout(limit);
+        return back;
+    };
+    return back;
+}
+const rowsOf = (back) => { assert.equal(back.length, 1, 'no answer came'); assert.equal(back[0][0], null); return back[0][1].map((row) => row.said); };
+function gaveUp(back, words) {
+    assert.equal(back.length, 1, 'the statement of the round did not end');
+    assert.ok(back[0][0] instanceof Error, 'it ended without an error');
+    assert.equal(back[0][0].code, 'ETIMEDOUT');
+    assert.match(back[0][0].message, words);
+}
+
+test('the real pool: on a connection that a round opened, a write outside a round waits through a hang, also one sent in a callback', async (t) => {
+    const my = await smallMySql(t);
+    const { pool, inRound } = guarded(t, my, 1);
+    // the one connection of the pool is opened by a round that goes on for the whole test
+    assert.deepEqual(rowsOf(await inRound('SELECT 1').wait()), ['SELECT 1']);
+    // a job outside any round writes on it, and writes again in the callback, which the driver calls on that connection
+    const job = outcome((done) => pool.query('UPDATE t SET a = 1', () => { my.hangs = true; pool.query('INSERT INTO t VALUES (2)', done); }));
+    const plain = outcome((done) => pool.query('INSERT INTO t VALUES (3)', done));
+    // a statement of a round in the same hang is given up (the control)
+    gaveUp(await inRound('SELECT 4').wait(), /^The database did not answer within/);
+    await sleep(1000);
+    assert.deepEqual([[...job], [...plain]], [[], []], 'the writes outside a round are not given up');
+    my.wake();
+    assert.deepEqual(rowsOf(await job.wait()), ['INSERT INTO t VALUES (2)']);
+    assert.deepEqual(rowsOf(await plain.wait()), ['INSERT INTO t VALUES (3)']);
+
+    // the other way round: a job outside a round opened the connection, and a round writes in its own callback on it
+    const other = guarded(t, my, 1);
+    await outcome((done) => other.pool.query('SELECT 5', done)).wait();
+    const nested = other.inRound('SELECT 6', (done) => { my.hangs = true; other.pool.query('INSERT INTO t VALUES (7)', done); });
+    gaveUp(await nested.wait(), /^The database did not answer within/);
+    my.wake();
+});
+
+test('the real pool: a write of a round that MySQL does not end is given up, and only the writes of a round are held back by it', async (t) => {
+    const my = await smallMySql(t);
+    const { pool, page, inRound } = guarded(t, my, 3);
+    gaveUp(await inRound('INSERT INTO t VALUES (1) /* STUCK */').wait(), /^The database did not answer within/);
+    assert.equal(page.late().message, 'The database has not yet answered a statement of an earlier check');
+    gaveUp(await inRound('INSERT INTO t VALUES (2)').wait(), /^The database has not yet answered/);
+    assert.equal(my.asked.includes('INSERT INTO t VALUES (2)'), false, 'the second write of a round never reached MySQL');
+    // outside a round the same write is sent and answered, straight and from a callback of the pool
+    const outside = outcome((done) => pool.query('INSERT INTO t VALUES (3)', () => pool.query('INSERT INTO t VALUES (4)', done)));
+    assert.deepEqual(rowsOf(await outside.wait()), ['INSERT INTO t VALUES (4)']);
+    assert.deepEqual(rowsOf(await inRound('SELECT 5').wait()), ['SELECT 5'], 'a read of a round is still sent');
+    // MySQL ends the first write: its late answer is dropped, and writes of a round are sent again
+    my.finish();
+    for (const end = Date.now() + 5000; page.late() !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
+    assert.deepEqual(rowsOf(await inRound('INSERT INTO t VALUES (6)').wait()), ['INSERT INTO t VALUES (6)']);
 });
 // <Jun Kai end>

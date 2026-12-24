@@ -78,10 +78,11 @@ function createRunner(overrides = {}) {
     const tracker = () => outage || (outage = d.outage());
     // a longer pause between two checks means the PC was asleep or the server was off
     const gapMs = () => Math.max(RESUME_GAP_MS, 3 * state.intervalSeconds * 1000);
-    // A check runs as a round of the read guard (core/readGuard.js): every statement it sends, and every one sent by
-    // what it starts, is given up when the database does not answer it in time, so a check always ends and the next
-    // one starts on time. late(): the error of a statement of an earlier round that still has no answer, or null.
-    // A stand in database of a script has neither, and runs as before.
+    // A check runs as a round of the read guard (core/readGuard.js): every statement sent while it runs is given up
+    // when the database does not answer it in time, so a check always ends and the next one starts on time. What a
+    // check leaves running after it ended is not limited, so the fault emails get a round of their own (mailLater).
+    // late(): the error of a statement of an earlier round that still has no answer, or null. A stand in database of
+    // a script has neither, and runs as before.
     const inRound = (fn) => { const db = d.db(); return typeof db.round === 'function' ? db.round(fn) : fn(); };
     const late = () => { const db = d.db(); return typeof db.late === 'function' ? db.late() : null; };
 
@@ -105,7 +106,7 @@ function createRunner(overrides = {}) {
     // fault emails to every admin (faultMail.js); the link in them starts with the address server.js hands to start()
     let linkBase = () => '';
     const faultMail = d.faultMail ? d.faultMail(store, current) : createFaultMail({ store, settings: current, now: d.now, linkBase: () => linkBase() });
-    const mailLater = (job) => Promise.resolve().then(job).catch((error) => logOnce(`fault emails: ${error.message}`));
+    const mailLater = (job) => Promise.resolve().then(() => inRound(job)).catch((error) => logOnce(`fault emails: ${error.message}`));
 
     // true while a policy keeps the kiosk closed, from the answer the kiosk page itself shows (openState.js): no enabled
     // policy, or the automation off or in dry run on this PC, means open. Close kiosk in manual mode is an admin's
