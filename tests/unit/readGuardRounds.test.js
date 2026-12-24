@@ -369,15 +369,18 @@ test('after a question whose connection was refused, a statement of a round ends
     // late(): a statement of the first round is still out, and the check that asks fails with the refusal too
     const late = await b.page.late();
     assert.deepEqual([late.message, late.code], ['connect ECONNREFUSED 127.0.0.1:3306', 'ECONNREFUSED']);
-    // The next question is not refused: it gets no answer. What the question before it found says nothing about now,
-    // so the statement that made it be asked ends as one of a database that does not answer, and so do the next ones
+    // The next question is not refused: it gets no answer. The statement that made it be asked waits for its 3
+    // seconds, because a refusal can take a second or two, and then ends as one of a database that does not answer:
+    // never with what the question before it found
     await b.clock.advance(3000);
     const fourth = b.inRound();
     await settle();
     assert.equal(b.questions.length, 3);
     await b.clock.advance(500);
-    ended(fourth, 'The database does not answer');
+    assert.deepEqual(fourth, []);
     await b.clock.advance(2500);
+    await settle();
+    ended(fourth, 'The database does not answer');
     const fifth = b.inRound();
     await settle();
     ended(fifth, 'The database does not answer');
@@ -398,6 +401,27 @@ test('after a question whose connection was refused, a statement of a round ends
     assert.equal(b.sent.length, 2);
     b.sent[1].answer(null, [{ name: 'a' }]);
     assert.equal(after.length, 1);
+});
+
+test('a PC that takes 1.5 seconds to refuse a connection: checks a minute apart still end with the refusal, not with a time limit', async () => {
+    const b = bench();
+    const first = b.inRound();
+    await b.clock.advance(8000);
+    ended(first, 'The database did not answer within 8 seconds', 8000);
+    // MySQL is ended: the question that stayed out loses its connection
+    b.questions[0].answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true }));
+    for (let check = 1; check <= 3; check++) {
+        await b.clock.advance(60000);
+        const statement = b.inRound();
+        await settle();
+        assert.equal(b.questions.length, check + 1);
+        await b.clock.advance(1500);
+        assert.deepEqual(statement, [], `check ${check} waits for the end of its question`);
+        b.questions[check].answer(REFUSED());
+        await settle();
+        assert.equal(ended(statement, 'connect ECONNREFUSED 127.0.0.1:3306').code, 'ECONNREFUSED', `check ${check}`);
+    }
+    assert.equal(b.sent.length, 1, 'none of them was sent');
 });
 
 test('the error of a statement that was given up says that MySQL has got it, and the error of one that was not sent does not', async () => {

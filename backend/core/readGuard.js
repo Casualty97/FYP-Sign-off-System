@@ -79,7 +79,7 @@ function createReadGuard({
     let question = null;     // the question that is out
     let askedAt = -Infinity; // when the last question was asked
     // The error that ended the last question when its connection failed, for example refused by a MySQL that is not
-    // running. Null after an answer, after a question that got no answer in time, and while a newer question is out.
+    // running. Null after an answer, and after a question that got no answer in time.
     let refusal = null;
     const held = () => heldBack(Math.round(roundWaits * waitMs / 1000));
     // A statement that is not sent because the last question's connection failed gets that error and its code, each one
@@ -112,13 +112,13 @@ function createReadGuard({
     // in a row it blocks the PC they come from (max_connect_errors, for a MySQL on another PC).
     function ask() {
         askedAt = now();
-        refusal = null; // what the question before this one found says nothing about now
         const { promise: firstStep, resolve: stepped } = Promise.withResolvers();
         const { promise: verdict, resolve: tell } = Promise.withResolvers();
         let connection = null;
         let timer = null;
         let left = steps;
-        const asked = { firstStep, verdict, end };
+        // afterFailure: the connection of the question before this one failed
+        const asked = { firstStep, verdict, end, afterFailure: refusal !== null };
         function say(result, error) {
             refusal = result === 'silent' && error ? error : null;
             if (result !== 'unknown') learn(result === 'answers');
@@ -157,12 +157,14 @@ function createReadGuard({
 
     // For a read that comes in while the database is known to be silent. When the connection of the last question broke,
     // for example because MySQL was started again, a new one is asked. The reads give it its first half second, so the
-    // page that finds MySQL back works at once.
+    // page that finds MySQL back works at once. After a question whose connection failed, they wait until the new one
+    // has ended or its 3 seconds are over: a PC can take a second or two to refuse a connection, and a read that is
+    // not sent then ends with what this question found, never with what the one before it found.
     async function stillSilent() {
         const since = now() - askedAt;
         if (question && since >= renewMs) question.end('silent');
         if (!question && since >= everyMs) ask();
-        if (question) await question.firstStep;
+        if (question) await (question.afterFailure ? question.verdict : question.firstStep);
         return silent;
     }
 
