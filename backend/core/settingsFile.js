@@ -89,10 +89,7 @@ function putAt(data, place, value) {
     const last = keys.pop();
     let part = data;
     for (const key of keys) {
-        if (!isSettings(part[key])) {
-            if (value === undefined) return;
-            part[key] = {};
-        }
+        if (!isSettings(part[key])) part[key] = {};
         part = part[key];
     }
     if (value === undefined) delete part[last]; else part[last] = value;
@@ -339,7 +336,6 @@ function open(name, wrongIn = null, builtIn = {}) {
         file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable' }) };
         opened.set(name, file);
-        if (!wrongIn && entry.keeps) look(entry);
     }
     // read at once, so a file that breaks before its first use still has settings to go on with
     if (wrongIn) {

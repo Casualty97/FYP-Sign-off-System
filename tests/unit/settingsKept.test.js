@@ -176,7 +176,8 @@ test('a file that breaks before anything used it still has settings to go on wit
     const code = `const fs = require('fs'); const [, backend, dir] = process.argv;
         Object.assign(require(backend + '/core/paths'), { dataFile: (name) => dir + '/' + name, DATA: dir });
         console.error = console.warn = () => {};
-        const readers = { 'parametersConfig.json': ['/features/parameters/store', (m) => m.readParametersConfig().validationRules.nameMaxLength], 'visitor-archive-settings.json': ['/features/archive/visitorSettings', (m) => m.read().feedback.keep.amount],
+        require(backend + '/core/settingsFile').problems(); // System Health looked first, before the rules of each file are known
+        const readers = { 'parametersConfig.json': ['/features/parameters/store', (m) => { const p = m.readParametersConfig(); return p.featureFlags.photoUploadEnabled === 'false' ? 'a word' : p.validationRules.nameMaxLength; }], 'visitor-archive-settings.json': ['/features/archive/visitorSettings', (m) => { const s = m.read(); return typeof s.includePhotos === 'boolean' ? s.feedback.keep.amount : 'a word'; }],
             'aiops-settings.json': ['/features/aiops/settings', (m) => m.read().retentionDays], 'sign-in-settings.json': ['/core/idleSignOut', (m) => m.read().idleMinutes] };
         const out = {};
         for (const [name, [file, show]] of Object.entries(readers)) {
@@ -245,12 +246,38 @@ test('only the value that cannot be used is replaced: the rest of the file count
     put(PARAMS, { ...PARAMS.ours, featureFlags: { ...PARAMS.ours.featureFlags, photoUploadEnabled: 'false' }, treeParameters: { treeStage: 3 } });
     const read = parameters.readParametersConfig();
     assert.deepEqual([read.featureFlags.thankYouEmailEnabled, read.validationRules.nameMaxLength, read.treeParameters.treeStage, read.featureFlags.photoUploadEnabled], [false, 40, 3, true]);
+    // a switch that only the default file has
+    put(PARAMS, { ...PARAMS.ours, treeParameters: { treeTitleBox: { showTitleBox: 'false' } } });
+    parameters.readParametersConfig();
+    assert.match(parameters.readNote().problem, /has no usable value for treeParameters\.treeTitleBox\.showTitleBox\./);
     // a whole group that is no group
-    put(PARAMS, { ...PARAMS.ours, featureFlags: 'off' });
-    assert.deepEqual(parameters.readParametersConfig().featureFlags.thankYouEmailEnabled, false, 'the group read last');
+    for (const group of [null, [], 7, 'off']) {
+        put(PARAMS, { ...PARAMS.ours, featureFlags: group });
+        assert.equal(parameters.readParametersConfig().featureFlags.thankYouEmailEnabled, false, 'the group read last');
+        assert.match(parameters.readNote().problem, /has no usable value for featureFlags\./);
+    }
+    // the same for a number, a model and the mode of a fix
+    const tuned = { ...DETECTION, intervalSeconds: 120, detectors: { ...DETECTION.detectors, spike: { enabled: false, sensitivity: 5 } }, advisor: { ...DETECTION.advisor, enabled: true, model: 'other:8b' }, fixes: { ...DETECTION.fixes, 'start-kiosk': 'auto' } };
+    for (const broken of [{ detectors: 'off' }, { detectors: { ...tuned.detectors, spike: 'off' } }, { detectors: null }, { detectors: { ...tuned.detectors, spike: { enabled: false, sensitivity: 'high' } } }, { advisor: true }, { advisor: [] },
+        { advisor: { ...tuned.advisor, model: 'no such; model' } }, { intervalSeconds: 'often' }, { fixes: { ...tuned.fixes, 'start-kiosk': 'always' } }, { fixes: 'off' }]) {
+        put(DETECT, tuned);
+        aiops.read();
+        put(DETECT, { ...tuned, ...broken });
+        assert.deepEqual(aiops.read(), tuned, JSON.stringify(broken));
+        assert.match(aiops.note().problem, /has no usable value for /);
+    }
     restart();
     assert.equal(parameters.readParametersConfig().validationRules.nameMaxLength, 40);
     assert.match(parameters.readNote().problem, /has no usable value for featureFlags\. The built in value is used for it\./);
+    // the built in group was never saved by anybody, so none of its values is called the one read last
+    put(PARAMS, { ...PARAMS.ours, featureFlags: { ...PARAMS.ours.featureFlags, photoUploadEnabled: 'false' } });
+    assert.equal(parameters.readParametersConfig().featureFlags.photoUploadEnabled, true);
+    assert.match(parameters.readNote().problem, /has no usable value for featureFlags\.photoUploadEnabled\. The built in value is used for it\./);
+    // a change to what was read never changes the built in settings
+    restart();
+    put(PARAMS, { ...PARAMS.ours, archiveSettings: 'off' });
+    parameters.readParametersConfig().archiveSettings.autoArchiveEnabled = true;
+    assert.equal(parameters.readParametersConfig().archiveSettings.autoArchiveEnabled, false);
 });
 
 test('the log and System Health name the value, never what the file holds, and say it once', () => {
@@ -274,6 +301,13 @@ test('a keep time that cannot be used is never read as a shorter one, and an amo
         put(VISITORS, { ...ARCHIVE, feedback: { enabled: true, keep } });
         assert.deepEqual(archive.read().feedback.keep, { amount: 36, unit: 'months' }, JSON.stringify(keep));
         assert.match(archive.note().problem, /has no usable value for feedback\.keep\./);
+        assert.ok(archive.forRun().problem);
+    }
+    for (const broken of [{ feedback: undefined }, { feedback: 'off', lostFound: null }, { automatic: [] }]) {
+        put(VISITORS);
+        archive.read();
+        put(VISITORS, { ...ARCHIVE, ...broken });
+        assert.deepEqual(archive.read(), ARCHIVE, JSON.stringify(broken));
         assert.ok(archive.forRun().problem);
     }
     // a key that is gone is told too, except leaves, which the first saved files did not have
@@ -445,7 +479,14 @@ test('after a restart with a held file, a save from the page of that moment is r
     assert.equal(aiops.read().retentionDays, 77);
     aiops.write(aiops.read());
     assert.equal(copies().filter((name) => name.includes('.damaged-')).length, 1, 'the file with the wrong value is kept');
-    assert.deepEqual([aiops.read().enabled, settingsFile.open(DETECT.name).state()], [true, 'ok']);
+    // somebody puts the wrong value right by hand while the page shows the built in one
+    put(DETECT, { ...DETECTION, enabled: 'false' });
+    restart();
+    const before = aiops.read();
+    put(DETECT, { ...DETECTION, retentionDays: 200 });
+    assert.throws(() => aiops.write(before), /can be read again only now/);
+    aiops.write(DETECTION);
+    assert.deepEqual([aiops.read(), settingsFile.open(DETECT.name).state()], [DETECTION, 'ok']);
 });
 
 test('a save never makes a file the next read cannot use', async () => {
@@ -468,6 +509,22 @@ test('a save that is taken back also takes back what the server goes on with', (
     undo();
     put(IDLE, '{"cut');
     assert.equal(idle.read().idleMinutes, 5);
+    // the same for the settings a page may still show: a file that was put there meanwhile is copied before they are saved
+    settingsFile.open(IDLE.name).save({ idleMinutes: 60 })();
+    put(IDLE, { idleMinutes: 45 });
+    idle.write({ idleMinutes: 10 });
+    assert.deepEqual(copies().map((name) => fs.readFileSync(at(name), 'utf8')), ['{"idleMinutes":45}']);
+    // a value that was only the built in one is that again after the save is taken back, and a saved one is not
+    clear();
+    const flags = (photoUploadEnabled) => ({ ...PARAMS.ours, featureFlags: { ...PARAMS.ours.featureFlags, photoUploadEnabled } });
+    const now = () => [parameters.readParametersConfig().featureFlags.photoUploadEnabled, /The built in value is used for it/.test(parameters.readNote().problem)];
+    put(PARAMS, flags('false'));
+    assert.deepEqual(now(), [true, true]);
+    settingsFile.open(PARAMS.name).save(flags(false))();
+    assert.deepEqual(now(), [true, true]);
+    settingsFile.open(PARAMS.name).save(flags(false));
+    put(PARAMS, flags('false'));
+    assert.deepEqual(now(), [false, false]);
 });
 
 test('a detection save that cannot also reset what was learned saves nothing', async (t) => {
