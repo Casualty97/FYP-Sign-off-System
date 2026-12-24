@@ -18,6 +18,8 @@ const KEEP_MAX = 100;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const copy = (value) => JSON.parse(JSON.stringify(value === undefined ? null : value));
 
+const areObjects = (list) => Array.isArray(list) && list.every((item) => item && typeof item === 'object');
+
 // null: the list is damaged. Throws while another program holds it
 function load(file) {
     let bytes;
@@ -27,7 +29,7 @@ function load(file) {
     }
     try {
         const { changes } = parseJson(bytes);
-        return Array.isArray(changes) ? changes : null;
+        return areObjects(changes) ? changes : null;
     } catch { return null; }
 }
 
@@ -138,7 +140,7 @@ function saveAgain({ file = FILE } = {}) {
     if (!unknown) return { label: 'Save these policies again', ask: null, schedules };
     let last;
     try { last = (load(file) || []).pop(); } catch { return null; } // held: it can be read in a moment
-    if (!last || !Array.isArray(last.after)) return { label: 'Start with an empty list', ask: 'No earlier policies are kept on this PC, so every policy has to be added again.', schedules: [] };
+    if (!last || !areObjects(last.after)) return { label: 'Start with an empty list', ask: 'No earlier policies are kept on this PC, so every policy has to be added again.', schedules: [] };
     const count = `${last.after.length} polic${last.after.length === 1 ? 'y' : 'ies'}`;
     const when = new Date(last.at).toLocaleString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
     return { label: `Put ${count} back`, ask: `This is the list after the last change kept on this PC, from ${when} by ${last.who}${last.after.length ? `: ${last.after.map((p) => p.schedule_name).join(', ')}` : ''}. In automatic mode the kiosk follows it at once, so it may close now.`, schedules: last.after };

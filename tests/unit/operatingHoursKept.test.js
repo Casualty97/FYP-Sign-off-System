@@ -201,7 +201,7 @@ test('the policies are saved again with one button: the ones read last, or after
     const heldFile = hold(t, POLICIES);
     assert.equal((await file()).again, null, 'a held file is not saved over');
     heldFile();
-    for (const lost of ['{"cut', '{"changes": [{"id": 1}]}', null]) {
+    for (const lost of ['{"cut', '{"changes": [{"id": 1}]}', '{"changes": [null]}', '{"changes": [{"id": 1, "after": [null]}]}', null]) {
         if (lost) put(CHANGES, lost); else fs.rmSync(at(CHANGES));
         assert.equal((await file()).again.label, 'Start with an empty list');
     }
