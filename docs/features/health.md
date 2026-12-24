@@ -101,12 +101,19 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 ## The rounds of the monitoring while MySQL hangs (24 Dec 2026)
 - Two background jobs of the admin server read and write the database again and again: the health round of this page
   (`backend/features/aiops/healthRecorder.js`, every 5 minutes unless changed) and the check of the anomaly detection
-  (`backend/features/aiops/engine.js`, every minute unless changed). Before this change a round that got no answer never ended, and
-  the next round is only planned when the one before it ends. So one hang switched both off until MySQL went on: no
-  health results, no incident and no fault email, and nothing on the page said so.
+  (`backend/features/aiops/engine.js`, every minute unless changed). Before this change a round that got no answer
+  never ended, and the next round is only planned when the one before it ends. So one hang switched both off until MySQL
+  went on: no health results, no incident and no fault email, and nothing on the page said so.
 - Both now run as a round of the same read guard (`round()` in `backend/core/readGuard.js`, reached through `db.round`).
-  Inside a round every statement sent on the main pool is watched, reads and writes, also the ones that the checks,
-  the fixes and the fault emails of that round send.
+  While a round runs, every statement that it sends on the main pool is watched, reads and writes, also the ones that
+  its checks and its fixes send.
+- A round ends when its work ends. What it leaves running after that is no part of it and is never limited, for example
+  the result of a fix that is still starting the kiosk server, or a socket or a timer that was made in the round and
+  calls back later. The fault emails that a check starts go on after the check, so each of them runs as a round of its
+  own (`mailLater` in engine.js). A fault email job that waited for ever would hold back every later fault email.
+- A statement outside a round is never limited by this, also when it is sent in a callback on a connection of the pool
+  that a round used or opened. The pool opens its connections outside any round for that reason.
+- What is watched inside a round:
   - No answer after 5 seconds and no answer to the question `SELECT 1` within 3 more seconds: the statement ends with the
     error "The database did not answer within 8 seconds" (code ETIMEDOUT). From then on the statements of a round are
     not sent and end at once, like the reads of the pages.

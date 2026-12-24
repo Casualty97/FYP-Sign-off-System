@@ -475,6 +475,7 @@ test('the outage counter keeps how many failed checks were time limits, also ove
         const plain = createOutage({ file });
         plain.failed(refused(), options(START));
         assert.deepEqual(Object.keys(plain.read().current), ['since', 'lastFailedAt', 'failures', 'afterGrace', 'code', 'message']);
+        assert.deepEqual(Object.keys(createOutage({ file }).read().current), ['since', 'lastFailedAt', 'failures', 'afterGrace', 'code', 'message'], 'also when it is read from the file again');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
