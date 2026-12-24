@@ -246,6 +246,10 @@ function miQuietWords(inc) {
 // the one ending that names the fix: the server tells it as what ended the fault, by the rule of the fault emails (closing.byFix)
 const miFixEnded = (inc) => miDone(inc) && !!inc.closing && inc.closing.byFix === true && miFound(miRun(inc)) === 'passed';
 
+// A database outage whose end nobody saw: the PC was off or asleep when the database answered again, so the closing time
+// of its incident is the last check that failed. No place gives it a length or calls that time its end
+const miEndUnknown = (inc) => miEv(inc).endKnown === false;
+
 // how an incident ended: [kind, short label, sentence]
 function miEnding(inc) {
     if (!miDone(inc)) return ['open', 'Still open', 'The kiosk keeps checking, and what it finds is added to this file.'];
@@ -271,8 +275,7 @@ function miClosed(inc) {
     }
     // the installer's own account: the step that failed, the database, and whether the nightly update tries it again
     if (miIsPutBack(inc)) return ['itself', 'Previous version back' + after, inc.explanation ? String(inc.explanation) : 'The installer put the previous version back.'];
-    // the PC was off or asleep when the database answered again: the closing time is the last check that failed
-    if (reason === 'database-back') return miEv(inc).endKnown === false ? ['itself', 'Closed', 'The last check that failed was ' + at + '. The database answered again later, and when is not known. No fix was run.']
+    if (reason === 'database-back') return miEndUnknown(inc) ? ['itself', 'Closed, end time not known', 'The last check that failed was ' + at + '. The database answered again later, and when is not known. No fix was run.']
         : ['itself', 'Working again' + after, 'The database answered again, so the incident closed by itself. No fix was run.'];
     if (reason === 'detector-off') return ['person', 'Closed' + after, ran + 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'];
     if (by) {
@@ -595,7 +598,7 @@ function miFaultView(fault) {
     miText(P.title, incidentText(String(inc.title || 'Incident #' + key)));
     const step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     miText(P.sub, (step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path. ' : '') +
-        (done ? 'Closed ' + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
+        (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
     miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + '</section>');
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
@@ -1266,7 +1269,7 @@ function miFileSteps(inc, data) {
             case 'resolved':
                 if (d.reason === 'false-alarm') break;
                 out.push(['', ev.at, d.reason === 'detector-off' ? 'Closed, because its detector was switched off'
-                    : d.reason === 'database-back' ? (miEv(inc).endKnown === false && miMs(ev.at) === miMs(inc.resolved_at) ? 'The last check that failed. When the database answered again is not known' : 'The database answered again, so the incident closed')
+                    : d.reason === 'database-back' ? (miEndUnknown(inc) && miMs(ev.at) === miMs(inc.resolved_at) ? 'The last check that failed. When the database answered again is not known' : 'The database answered again, so the incident closed')
                         : d.reason === 'starter-restart' ? 'startAll.js started the admin server again'
                             : d.reason === 'update-put-back' ? 'The installer put ' + miBuild(miEv(inc).from, 'the previous build') + ' back'
                             : d.by ? 'Closed by ' + d.by : !d.auto ? 'The incident closed' : inc.test ? 'The test incident closed by itself' : 'The alarm was off, so the incident closed']);

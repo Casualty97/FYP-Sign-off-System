@@ -185,9 +185,11 @@ test('a database outage that came back is timed from then, and one whose end nob
     for (const text of [again.title, again.file, again.feed, again.tip, again.band]) assert.ok(text.includes('orking again 4 min after it went down again'), text);
     // down from 9:03, the last check that failed at 10:02, then the PC was off: the database answered again hours later
     const off = db(), dark = await onPage(off.store, await off.outage(3, 62, false), 800);
-    assert.deepEqual([dark.title, dark.sentence], ['Closed', 'The last check that failed was at 10:02 am. The database answered again later, and when is not known. No fix was run.']);
+    assert.deepEqual([dark.title, dark.sentence], ['Closed, end time not known', 'The last check that failed was at 10:02 am. The database answered again later, and when is not known. No fix was run.']);
     assert.ok(dark.file.includes('10:02 am The last check that failed. When the database answered again is not known 4 How it ended'), dark.file);
-    assert.doesNotMatch([dark.file, dark.feed, dark.tip, dark.band, dark.panel].join(' '), /Working again|59 min|so the incident closed/);
+    assert.ok(dark.panel.includes('Last failed check at 10:02 am.'), dark.panel);
+    for (const text of [dark.file, dark.feed, dark.tip, dark.band]) assert.match(text, /losed, end time not known\./);
+    assert.doesNotMatch([dark.file, dark.feed, dark.tip, dark.band, dark.panel].join(' '), /Working again|59 min|so the incident closed|Closed at/);
     // only the outage whose end nobody saw is told that way
     assert.equal(await outage(63, 70, false), id);
     assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last check that failed.'));
