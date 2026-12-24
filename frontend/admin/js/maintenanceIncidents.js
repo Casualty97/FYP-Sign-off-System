@@ -260,7 +260,7 @@ function miClosed(inc) {
     const by = inc.resolved_by && inc.resolved_by !== 'auto' ? inc.resolved_by : '';
     const sec = ((miMs(inc.resolved_at) || 0) - (miMs(from || inc.opened_at) || 0)) / 1000;
     // the time beside these words is the first opening, so the length of an incident that came back says where it starts
-    const back = !from || miMs(from) === miMs(inc.opened_at) ? '' : reason === 'database-back' ? ' after it went down again' : ' after it came back';
+    const back = miMs(from || inc.opened_at) === miMs(inc.opened_at) ? '' : reason === 'database-back' ? ' after it went down again' : ' after it came back';
     const dur = sec >= 1 ? incidentShort(sec) : '', after = !dur ? '' : back ? ' ' + dur + back : ' after ' + dur;
     const ran = found ? miRunWords(inc) + ' ' : '';
     if (miIsRestart(inc)) {
@@ -459,7 +459,7 @@ function miStepsOf(data, afterFail) {
 function miFixHtml(inc, data) {
     const done = miDone(inc), admin = incidentsIsAdmin(), fix = miFix(inc, data);
     const name = fix ? '<b>' + miEsc(fix.label) + '</b>' : '';
-    const badge = () => '<span class="mt-ran">' + uiIcon('check', 12) + miEsc(fix.dryRun ? 'Dry run' : fix.automatic ? (fix.found === 'nothing' ? 'By itself, nothing started' : 'Fix ran by itself') : fix.by ? 'Approved by ' + fix.by : fix.found === 'nothing' ? 'Nothing started' : 'Fix ran') + '</span>';
+    const badge = () => '<span class="mt-ran">' + uiIcon('check', 12) + miEsc(fix.dryRun ? 'Dry run' : fix.automatic ? (fix.found === 'nothing' ? 'By itself, nothing started' : 'Fix ran by itself') : fix.by ? 'Approved by ' + fix.by : 'Fix ran') + '</span>';
     if (inc.verdict === 'false-alarm') {
         return '<div class="mt-do"><p><b>Marked as a false alarm</b> by ' + miEsc(inc.verdict_by || 'a System Admin') + ' ' + miEsc(miAt(inc.verdict_at)) + '.</p></div>';
     }

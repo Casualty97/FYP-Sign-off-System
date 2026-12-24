@@ -118,7 +118,7 @@ const closedAsFalseAlarm = (row, closing) => detailOf(closing).reason === 'false
 //          when it is not recorded for this closing. The event of an earlier closing has another time than the row.
 // from     when the opening that ended there began
 // byFix    its newest fix ran since it last opened and is told as what ended the fault (quietEnd). conf: the incident settings
-function closingOf(row, { fix = null, done = null, verified = null, resolved = null, reopened = null } = {}, conf = {}) {
+function closingOf(row, { fix = null, done = null, verified = null, resolved = null, reopened = null } = {}, conf) {
     if (!row || row.status !== 'resolved') return null;
     const closing = resolved && ms(resolved.at) === ms(row.resolved_at) ? resolved : null;
     const { auto, by, reason } = detailOf(closing);
@@ -128,7 +128,7 @@ function closingOf(row, { fix = null, done = null, verified = null, resolved = n
     const why = closedAsFalseAlarm(row, closing) ? 'false-alarm' : reason || plain;
     const run = newestRun(fix, done, verified);
     const mine = run && !run.test && !run.dryRun && !(reopened && Number(fix.id) < Number(reopened.id)) ? run : null;
-    return { reason: why, from: reopened ? reopened.at : row.opened_at, byFix: why === 'quiet' && quietEnd(row, row.resolved_at, mine, conf || {}).byFix };
+    return { reason: why, from: reopened ? reopened.at : row.opened_at, byFix: why === 'quiet' && quietEnd(row, row.resolved_at, mine, conf).byFix };
 }
 
 module.exports = { fixRuns, fixRun, shownEvents, quietEnd, closedAsFalseAlarm, closingOf, inOrder, detailOf };
