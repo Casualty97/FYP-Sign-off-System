@@ -344,7 +344,7 @@ const maintenanceGuide = (() => {
         // no button while another press is out, no step can be saved or the database does not answer. A wait after a
         // check that failed only holds back the presses that time the database
         const hold = guide.pressing === true ? WORDS.note.pressing : !(guide.stepsLeft > 0) ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
-        const wait = !hold && !closed && num(guide.readingAt) && !(view.now >= guide.readingAt) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
+        const wait = !closed && num(guide.readingAt) && !(view.now >= guide.readingAt) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
         const button = (act, label, main, reads, more) => (hold || (reads && wait) ? '' : '<button type="button" class="mt-btn' + (main ? ' is-main' : '') + '" data-act="' + act + '"' + (more || '') +
             (view.sending ? ' disabled' : '') + '>' + miEsc(view.sending === act ? 'Checking' : label) + '</button>');
         const row = (buttons) => (buttons.join('') ? '<div class="mt-btns">' + buttons.join('') + '</div>' : '');
@@ -407,7 +407,7 @@ const maintenanceGuide = (() => {
             html += soft('Why this step: ' + WORDS.why[n.next]);
             html += row(Object.keys(WORDS.button[n.next]).map((answer) => button('guide-answer-' + n.next + '-' + answer, WORDS.button[n.next][answer], false, false, ' data-key="' + n.next + '" data-answer="' + answer + '"')));
         } else if (n.next !== null) html += '<p><b>Next step:</b> ' + miEsc(say('next', n.next)) + '</p>';
-        else if (used) html += soft(WORDS.note.none);
+        else html += soft(WORDS.note.none);
         if (n.recheck === true) html += row([button('guide-recheck', 'Check the database again', main, true)]);
         // why a button is missing stands where the button would be
         html += soft(hold || wait);
