@@ -84,8 +84,9 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   read again by themselves, also when MySQL is stopped. A press on Refresh shows a sentence instead.
 - The terminal of the admin server gets one line when this starts and one when it ends.
 - `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
-  - POST, PUT and DELETE requests, background jobs, and everything the pages of the visitors ask for, also on a tablet
-    that gets them from the admin server. The visitor form asks for its questions once, so an error would stay on screen.
+  - POST, PUT and DELETE requests, background jobs other than the two rounds of the monitoring (see the next part), and
+    everything the pages of the visitors ask for, also on a tablet that gets them from the admin server. The visitor form
+    asks for its questions once, so an error would stay on screen.
   - Writes and transactions, also the ones inside a GET request. `GET /api/admin/lost-found-reports` creates or changes
     its table before it reads, and `GET /api/admin/feedback-analysis-cache-storage` creates its table at its first use
     after a server start.
@@ -96,3 +97,38 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   counts as not answering until that answer comes.
 - A read that is not sent does not wait in the pool, so the server readings kept for an incident count fewer waits
   while this lasts.
+
+## The rounds of the monitoring while MySQL hangs (24 Dec 2026)
+- Two background jobs of the admin server read and write the database again and again: the health round of this page
+  (`backend/features/aiops/healthRecorder.js`, every 5 minutes unless changed) and the check of the anomaly detection
+  (`backend/features/aiops/engine.js`, every minute unless changed). Before this change a round that got no answer never ended, and
+  the next round is only planned when the one before it ends. So one hang switched both off until MySQL went on: no
+  health results, no incident and no fault email, and nothing on the page said so.
+- Both now run as a round of the same read guard (`round()` in `backend/core/readGuard.js`, reached through `db.round`).
+  Inside a round every statement sent on the main pool is watched, reads and writes, also the ones that the checks,
+  the fixes and the fault emails of that round send.
+  - No answer after 5 seconds and no answer to the question `SELECT 1` within 3 more seconds: the statement ends with the
+    error "The database did not answer within 8 seconds" (code ETIMEDOUT). From then on the statements of a round are
+    not sent and end at once, like the reads of the pages.
+  - MySQL answers the question but not the statement, for example a write that waits for a full disk or a lock: the
+    statement waits on and is given up after 4 waits, with "The database did not answer within 20 seconds". A page read
+    is never cut off this way. A round is, because the shortest check interval is 30 seconds and one stuck round must
+    not hold back the next one.
+- A statement that was given up is not taken back. It stays on its connection of the pool until MySQL answers it or the
+  connection breaks. Its late answer is dropped. A write that MySQL finishes later still takes effect.
+- While a write that was given up is still out, no other write of a round is sent. It ends with "The database has not
+  yet answered a statement of an earlier check". Without this rule every round would send the same INSERT again, and all
+  of them would be saved when MySQL goes on. Reads are still sent, so the database check keeps measuring the database
+  itself. A read that was given up is forgotten after 10 minutes. A write is only forgotten when its own answer or
+  error comes.
+- The check of the anomaly detection first asks the guard whether a statement of an earlier round is still out
+  (`db.late()`). If one is, the check counts as a failed database check. So a database that takes no writes is counted
+  as an outage although its reads still answer (see aiops.md, A database that hangs).
+- The database card says what was measured. "No answer within 5 seconds" means the 5 seconds of the check ran out, "No
+  answer" means the guard had already found that MySQL does not answer, and only a connection that failed reads "Not
+  reachable". The status stays `down` in all three cases, so the stored results and the reliability numbers count them
+  as before.
+- Not covered: the small pools beside the main pool, connections taken with `getConnection` and transactions, and the
+  other background jobs (the hardware readings, the clean up, the archive and the reliability numbers). These still
+  wait for MySQL as before.
+- Tests: tests/unit/readGuardRounds.test.js, tests/unit/aiopsHang.test.js, tests/unit/databaseCheckNoAnswer.test.js.
