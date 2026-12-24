@@ -659,6 +659,8 @@ Limits and known gaps:
 
 The switches of the AI Settings page are in two files in backend/data: ai-settings.json (all AI and three features) and aiops-settings.json (the detection settings, with the switch of the incident advisor). Another program, for example a virus scanner or a backup, can hold such a file for a moment, and a file can be damaged. This section says what the page and the server do then.
 
+The page asks the server for the switches each time it opens: from the sidebar, from a link and after a refresh (loadAiSettingsPage() in frontend/admin/js/aiSettings.js, called by showPage()). Until the answer is there, the main switch is locked and shows neither On nor Off. When the switches could not be read, it stays locked and says "Not known", and a System Admin still has the button "Turn all AI off". Before 25 Dec 2026 only a click in the sidebar loaded them, so a refresh left the list of features empty and the main switch at off, whatever was saved.
+
 ai-settings.json cannot be opened (backend/features/aiSettings/store.js):
 
 - A server that read the file before goes on with those switches, as long as the time and the size of the file are the same. A server that has not read it yet counts every AI feature as off.

@@ -1678,4 +1678,62 @@ test('the place for the note is on the AI Settings page, hidden until it is need
     for (const id of ['held', 'problem']) assert.match(page, new RegExp(`<p id="ai-settings-${id}" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>`));
     assert.match(page, /<div id="ai-settings-off-again" class="ai-off-again" hidden><button type="button" class="[^"]+" id="ai-settings-off-btn" onclick="saveAiSetting\('all', false\)">Turn all AI off<\/button><\/div>/);
 });
+
+test('the AI Settings page shows no switch before the server said how they stand', async () => {
+    let free;
+    const t = pageSetup({ get: { status: 200, body: pageAnswer({ ...ALL_OFF, all: true }) }, hold: new Promise((resolve) => { free = resolve; }), drawn: true });
+    t.page.uiPill = (tone, text) => text;
+    const loading = t.page.load();
+    assert.equal(t.master.disabled, true, 'nobody can press a switch that stands at off without knowing');
+    assert.equal(t.elements['ai-settings-all-state'].innerHTML, '', 'neither On nor Off');
+    assert.match(t.rows.innerHTML, /Loading the AI settings/);
+    assert.equal(t.elements['ai-settings-off-again'].hidden, true);
+    free();
+    await loading;
+    assert.equal(t.master.checked, true);
+    assert.equal(t.master.disabled, false);
+    assert.equal(t.elements['ai-settings-all-state'].innerHTML, 'On');
+    assert.match(t.rows.innerHTML, /Translate to English/);
+});
+
+for (const [name, get, words] of [
+    ['an error', { status: 500, body: { success: false, error: 'The settings are busy.' } }, 'Could not read the AI settings: The settings are busy.<'],
+    ['no answer', new TypeError('Failed to fetch'), 'Could not read the AI settings.']
+]) {
+    test(`AI switches that could not be read are "Not known", never off (${name})`, async () => {
+        for (const role of ['system_admin', 'admin']) {
+            const t = pageSetup({ put: { status: 200, body: pageAnswer(ALL_OFF) }, get, drawn: true, role });
+            t.page.uiPill = (tone, text) => text;
+            t.page.setData(pageAnswer({ ...ALL_OFF, all: true })); // the page was open before and showed On
+            await t.page.load();
+            assert.equal(t.elements['ai-settings-all-state'].innerHTML, 'Not known', role);
+            assert.equal(t.master.disabled, true, role);
+            assert.ok(t.rows.innerHTML.includes(words), t.rows.innerHTML);
+            assert.equal(t.page.state().data, null, 'nothing of the old answer comes back');
+            assert.deepEqual([t.notes['ai-settings-held'], t.notes['ai-settings-problem']], [null, null]);
+            // a System Admin can still ask for off, and the answer shows the switches again
+            assert.equal(t.elements['ai-settings-off-again'].hidden, role !== 'system_admin', role);
+            if (role !== 'system_admin') continue;
+            assert.equal(t.elements['ai-settings-off-btn'].disabled, false);
+            await t.page.saveAiSetting('all', false);
+            assert.equal(t.elements['ai-settings-all-state'].innerHTML, 'Off');
+            assert.equal(t.master.disabled, false);
+        }
+    });
+}
+
+test('a refresh fills the AI Settings page and every other admin page the way its link does', () => {
+    const read = (file) => fs.readFileSync(path.join(__dirname, '../../frontend/admin', file), 'utf8');
+    const navigation = read('js/navigation.js');
+    const show = navigation.slice(navigation.indexOf('function showPage(pageName)'));
+    const links = [...read('admin.html').matchAll(/onclick="([^"]*showPage\('([a-z0-9-]+)'\)[^"]*)"/g)];
+    assert.ok(links.length > 25, `${links.length} links`);
+    assert.ok(links.some((link) => link[2] === 'ai-settings'));
+    for (const [, press, name] of links) {
+        assert.ok(show.includes(`pageName === '${name}'`), `a refresh leaves ${name} empty`);
+        assert.doesNotMatch(press, /load[A-Z]/, `${name} is loaded by its link, so a refresh does not load it`);
+    }
+    assert.match(show, /pageName === 'ai-settings'\) \{\s+loadAiSettingsPage\(\);/);
+    assert.match(read('admin.html'), /id="ai-settings-all" aria-label="All AI features" disabled>/, 'locked until the page knows');
+});
 // <Jun Kai end>

@@ -95,13 +95,31 @@ function renderAiSettings() {
     }
 }
 
-async function loadAiSettingsPage() {
+// Before the first answer, and after an answer without the settings, nobody knows how the switches stand. The main
+// switch would show off then, which may be wrong, so it is locked. After a failed read it says "Not known" beside it,
+// and a System Admin can still ask for off.
+function aiSettingsUnknown(html, failed) {
     const rows = document.getElementById('ai-settings-rows');
-    if (rows && !aiSettingsData) rows.innerHTML = '<p class="ui-empty">Loading the AI settings</p>';
+    const master = document.getElementById('ai-settings-all');
+    if (rows) rows.innerHTML = `<p class="ui-empty">${html}</p>`;
+    if (!master) return;
+    master.checked = false;
+    master.disabled = true;
+    document.getElementById('ai-settings-all-state').innerHTML = failed ? uiPill('muted', 'Not known') : '';
+    document.getElementById('ai-settings-page').classList.toggle('ai-all-off', false);
+    uiFileProblem('ai-settings-held', '');
+    uiFileProblem('ai-settings-problem', '');
+    document.getElementById('ai-settings-off-again').hidden = !failed || !aiSettingsCanChange();
+    document.getElementById('ai-settings-off-btn').disabled = false;
+}
+
+async function loadAiSettingsPage() {
+    if (!aiSettingsData) aiSettingsUnknown('Loading the AI settings', false);
     const data = await refreshAdminAiState();
     if (data && data.old) return; // a switch was saved in the meantime, and the page already shows that answer
     if (!data || !data.success) {
-        if (rows) rows.innerHTML = `<p class="ui-empty">Could not read the AI settings${data && data.error ? `: ${escapeHtmlSafe(data.error)}` : ''}.</p>`;
+        aiSettingsData = null; // what the page showed before may have changed since
+        aiSettingsUnknown(`Could not read the AI settings${data && data.error ? `: ${escapeHtmlSafe(data.error).replace(/[.]$/, '')}` : ''}.`, true);
         return;
     }
     aiSettingsData = data;
