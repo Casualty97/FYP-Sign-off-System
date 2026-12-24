@@ -202,6 +202,12 @@ test('a wait that a clock change made longer than a minute is dropped', async ()
     assert.deepEqual([(await w.load()).guide.readingAt, said(await w.press('recheck'))], [null, [200, 'yes']]);
 });
 
+test('a step is never dated before its own reading', async () => {
+    const w = await world({ given: { check: async () => { w.k.now -= 3000; return checked(1240); } } });
+    const { body } = await w.press('checks');
+    assert.deepEqual([body.step.reading.at, body.step.at, Date.parse((await w.steps())[0].at)], [NOW, NOW, NOW]);
+});
+
 test('a read of the saved steps that hangs is given up after 1.5 s, and no press piles a second question on it', async (t) => {
     const w = await world();
     const pass = clock(t, w);
@@ -261,6 +267,8 @@ test('a save that answers after 6 s is told as not certain after 5 s, and the in
     assert.deepEqual([status, body.saved, body.step.did, body.step.reading.ms, body.guide.pressing, body.guide.summary.used], [200, 'not-sure', 'start', 1240, true, false]);
     const second = await w.press('checks');
     assert.deepEqual([said(second), second.body.since, second.body.saving, (await w.load()).guide.pressing, w.calls.save], [[409, 'busy'], NOW, true, true, 1]);
+    // the page load finds the lock also when the id of the row is a text
+    assert.equal(w.guide.forIncident({ ...await w.store.get(w.id), id: String(w.id) }, await w.store.events(w.id)).guide.pressing, true);
     await pass(1000);
     const shown = (await w.load()).guide;
     assert.deepEqual([shown.pressing, shown.summary.steps.map((s) => [s.at, s.did])], [false, [[body.step.at, 'start']]], 'the page finds the step by its time and what it did');
@@ -332,6 +340,8 @@ test('the fullest press that the records can make is saved whole', async (t) => 
     w.ms = 1500;
     const recheck = await w.press('recheck');
     assert.deepEqual([said(recheck), outcomes(recheck.body.step.checks)], [[200, 'yes'], ['archive lead', 'exports lead', 'servers lead', 'pc lead']]);
+    // requests waited for a connection before, and the readings since the step before count none
+    assert.deepEqual([recheck.body.step.result.result, recheck.body.step.waits], ['same', { code: 'none-since', from: at(22, 10), to: at(24, 40) }]);
     const bytes = (await w.steps()).map((e) => Buffer.byteLength(JSON.stringify(e.detail)));
     assert.ok(bytes[2] > 2000 && bytes[2] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
 });
@@ -387,7 +397,7 @@ test('a request that is not exactly what a button sends is refused before anythi
     const bodies = {
         checks: [undefined, null, [], 'x', 7, {}, { opening: String(OPENED) }, { opening: OPENED + 0.5 }, { opening: 0 }, { opening: -OPENED }, { opening: 2 ** 53 }, { opening, more: 1 }, { opening, ...BACKUP }],
         answer: [{ opening }, { opening, key: 'backup' }, { opening, answer: 'no' }, { opening, key: 'backup', answer: 'maybe' }, { opening, key: 'archive', answer: 'yes' }, { opening, key: 'disk', answer: 'yes' },
-            { opening, key: ['backup'], answer: 'no' }, { opening, key: 'backup', answer: ['no'] }, { opening, key: 'constructor', answer: 'name' }, { ...BACKUP }, { opening, ...BACKUP, note: 'x' }]
+            { opening, key: ['backup'], answer: 'no' }, { opening, key: 'backup', answer: ['no'] }, { opening, key: 'constructor', answer: 'name' }, { ...BACKUP }, { opening, ...BACKUP, note: 'x' }, { opening, 'answer,key': 'no' }]
     };
     for (const [route, list] of [...Object.entries(bodies), ['recheck', bodies.checks], ['other', [{ opening }]]]) {
         for (const body of list) assert.deepEqual((await w.guide.press(route, w.id, body)).body, { success: false, code: 'bad-request', error: REFUSALS['bad-request'][1] }, `${route} ${JSON.stringify(body)}`);
@@ -490,6 +500,10 @@ test('what is said about an archive that ended uses the time asked of this press
     w.ms = 12;
     const { body } = await w.press('recheck');
     assert.deepEqual([body.step.archive, outcomes(body.step.checks)[0], body.step.reading.ms], [{ code: 'fits', at: NOW }, 'archive lead', 12]);
+    // a saved step of this opening that cannot be read may hold a check that says otherwise
+    const torn = await world({ archives, events: [['guide', at(21, 50), saved({ did: 'start', asked })], ['guide', at(21, 55), saved({ v: 2 })]] });
+    torn.ms = 12;
+    assert.deepEqual((await torn.press('recheck')).body.step.archive, { code: 'not-known', at: null });
 });
 
 test('the alarm line of a reading is the one of today, with the learned steps applied', async () => {

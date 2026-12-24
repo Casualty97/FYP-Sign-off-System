@@ -50,7 +50,7 @@ const refuse = (code, more) => ({ status: REFUSALS[code][0], body: { success: fa
 const FIELDS = { checks: ['opening'], answer: ['answer', 'key', 'opening'], recheck: ['opening'] };
 // Exactly the fields of its route, each of its own type. A key that is no text could pass for one by its text form
 function bodyOk(route, body) {
-    if (!FIELDS[route] || !body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join() !== FIELDS[route].join()) return false;
+    if (!FIELDS[route] || !body || Object.keys(body).sort().join() !== FIELDS[route].join()) return false;
     if (!Number.isSafeInteger(body.opening) || body.opening <= 0) return false;
     return route !== 'answer' || (typeof body.key === 'string' && typeof body.answer === 'string' && answerOutcome(body.key, body.answer) !== null);
 }
@@ -100,9 +100,9 @@ function createGuide(given) {
     // is out at a time for all incidents: the check gives up after 5 s, but its question stays on a connection that the
     // whole admin server shares. Of the check only the status and the time go on: its detail holds the host and an error text
     async function takeReading(facts) {
-        readingOut = true;
         const time = { at: d.now(), steady: d.steady() };
         let check = null;
+        readingOut = true;
         try {
             const { status, latencyMs } = await d.check();
             check = { status, latencyMs };
@@ -141,7 +141,7 @@ function createGuide(given) {
         clearTimeout(timer);
         if (out.saved === 'not-sure') {
             own.saving = true;
-            insert.then(() => { if (held.get(id) === own) held.delete(id); });
+            insert.then(() => held.delete(id));
         }
         return out;
     }
@@ -209,12 +209,11 @@ function createGuide(given) {
             const facts = { evidence: incident.evidence, sensitivity: learning.apply(conf, d.learned())?.detectors?.services?.sensitivity, everySeconds, maxAgeMs };
             if (!closed && did !== 'retry') {
                 // a step without its reading would throw away the reading to compare with, so the whole press waits
-                const retryAt = readingOut ? null : readingAt(d.now());
+                const retryAt = readingAt(d.now());
                 if (readingOut || retryAt !== null) return back('wait', { retryAt });
                 reading = await takeReading(facts);
             }
             const got = await d.records(incident, events, RECORDS.filter((key) => mayAsk(state.checks[key])));
-            if (got.refused) throw new Error(`the records refused it: ${got.refused}`);
             ({ asked, checks } = got);
             const { runs, unread, lines } = got.serverOnly;
             if (closed) reading = roundAfter(incident, runs, facts);
@@ -227,7 +226,7 @@ function createGuide(given) {
             result = state.newest && reading && !closed ? compare(state.newest, reading, CLOCK_JUMP_MS) : null;
             // asked is the one of this press, never a saved one
             archive = readings.length ? archiveThen({ asked, archive: merged.checks.archive, runs, unread: unread || state.unread > 0, readings, everySeconds, maxAgeMs, clockJumpMs: CLOCK_JUMP_MS }) : null;
-            waits = before && result ? waitsSince({ servers: merged.checks.servers, lines, since: before.at, clock: result.clock, now }) : null;
+            waits = result ? waitsSince({ servers: merged.checks.servers, lines, since: before.at, clock: result.clock, now }) : null;
         }
 
         // as it is read back from the table
