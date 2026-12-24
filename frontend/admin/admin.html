@@ -2443,6 +2443,7 @@
                         </div>
                         <div class="ui-card-body idle-body">
                             <p id="idle-problem" class="ui-note ui-note-warn idle-problem" role="status" hidden></p>
+                            <div id="idle-again" hidden><button type="button" class="ui-btn ui-btn-secondary" onclick="saveIdleSignOut()">Save the time below again</button></div>
                             <div class="ui-field idle-field">
                                 <label class="ui-label" for="idle-minutes">Sign out after no activity for</label>
                                 <select class="ui-select" id="idle-minutes" onchange="saveIdleSignOut()" aria-describedby="idle-minutes-hint">
@@ -4980,7 +4981,7 @@
                         </fieldset>
                         <div class="va-savebar" id="va-savebar" hidden>
                             <div class="va-savebar-main" id="va-savebar-main">
-                                <span class="va-savebar-text">Unsaved changes</span>
+                                <span class="va-savebar-text" id="va-savebar-text">Unsaved changes</span>
                                 <div class="ui-row">
                                     <button type="button" class="ui-btn ui-btn-secondary" onclick="vaDiscardSettings()">Discard</button>
                                     <button type="submit" class="ui-btn ui-btn-primary" id="va-save-btn">Save changes</button>

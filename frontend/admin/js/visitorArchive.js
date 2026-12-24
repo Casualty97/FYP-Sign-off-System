@@ -350,6 +350,12 @@ function vaFileNote() {
     vaFormSnapshot = '';
 }
 
+// Only a save makes a file good that cannot be used, so Save is there without a change too. Not while the file is held:
+// that save is refused
+function vaFileNeedsSave() {
+    return !!(vaData && vaData.problem && !vaData.held);
+}
+
 function vaRenderSummary() {
     vaFileNote();
     const d = vaData;
@@ -606,6 +612,7 @@ function vaSyncForm() {
     const editing = vaIsDirty() || form.contains(document.activeElement);
     if (!vaFormSnapshot || (JSON.stringify(s) !== vaFilledJson && !editing)) vaFillForm(s);
     document.getElementById('va-settings-fields').disabled = false;
+    vaUpdateDirty(); // the note can come and go without a change in the form
 }
 
 // only the settings fields count: the password and user name boxes in the save bar are not settings
@@ -621,13 +628,15 @@ function vaIsDirty() {
 function vaUpdateDirty() {
     const bar = document.getElementById('va-savebar');
     const dirty = vaIsDirty();
-    if (bar.hidden === dirty) {
+    const open = dirty || vaFileNeedsSave();
+    vaSetText('va-savebar-text', dirty ? 'Unsaved changes' : 'Save these settings to make the settings file good again');
+    if (bar.hidden === open) {
         // the focused Save or Discard button is about to disappear, so the focus moves to a place that stays
-        if (!dirty && bar.contains(document.activeElement)) document.getElementById('va-settings-title').focus({ preventScroll: true });
-        bar.hidden = !dirty;
+        if (!open && bar.contains(document.activeElement)) document.getElementById('va-settings-title').focus({ preventScroll: true });
+        bar.hidden = !open;
         if (dirty) vaAnnounce('Unsaved changes.');
     }
-    if (!dirty && vaSaveConfirm) vaEndConfirm();
+    if (!open && vaSaveConfirm) vaEndConfirm();
     vaRenderNextRun();
     vaRenderExpiring();
 }
@@ -815,7 +824,7 @@ async function vaSaveSettings(event) {
         await vaPutSettings(vaSaveConfirm.settings, input.value);
         return;
     }
-    if (!vaIsDirty()) return;
+    if (!vaIsDirty() && !vaFileNeedsSave()) return;
     vaClearErrors();
     const result = vaReadForm();
     if (result.error) {

@@ -806,7 +806,9 @@ function incidentsSettingsStatus(text, tone) {
 // Save works only while something differs from the saved values
 function incidentsSaveButtonState() {
     const save = document.getElementById('incidents-settings-save');
-    if (save) save.disabled = incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsDrawerDirty;
+    // a broken settings file (not a held one) is made good again by a save, also without a change
+    const needsSave = incidentsSettingsData && incidentsSettingsData.problem && !incidentsSettingsData.held;
+    if (save) save.disabled = incidentsSettingsBusy || !incidentsIsAdmin() || !(incidentsDrawerDirty || needsSave);
 }
 
 // unsaved only while the values differ from the loaded ones, so changing one back clears it

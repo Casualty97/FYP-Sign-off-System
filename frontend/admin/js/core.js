@@ -769,11 +769,17 @@ async function loadIdleSignOutCard() {
         if (![...select.options].some((option) => option.value === minutes)) select.add(new Option(`${minutes} min`, minutes));
         select.value = minutes;
         select.dataset.saved = minutes;
-        uiFileProblem('idle-problem', data.problem);
+        showIdleProblem(data);
         select.disabled = sessionStorage.getItem('userRole') !== 'system_admin';
     } catch (error) {
         showNotification(`Could not load the sign-in setting: ${error.message}`, 'error');
     }
+}
+
+// The note, and a button beside it: choosing the time that is already shown would save nothing
+function showIdleProblem({ problem, held }) {
+    uiFileProblem('idle-problem', problem);
+    document.getElementById('idle-again').hidden = !problem || held || sessionStorage.getItem('userRole') !== 'system_admin';
 }
 
 async function saveIdleSignOut() {
@@ -788,7 +794,7 @@ async function saveIdleSignOut() {
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.error || 'Save failed');
         select.dataset.saved = String(minutes);
-        uiFileProblem('idle-problem', null);
+        showIdleProblem({});
         adminIdleMs = minutes * 60000;
         showNotification(minutes ? `Admins are now signed out after ${adminIdleWords()} without activity` : 'Admins are no longer signed out for no activity', 'success');
     } catch (error) {

@@ -567,7 +567,7 @@ function openPage() {
     const js = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8').replace(/\r\n/g, '\n');
     const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
     const elements = {};
-    const element = () => ({ value: '', textContent: '', hidden: true, checked: false, disabled: false, dataset: {}, options: [], classList: { add() {}, remove() {}, toggle() {} }, add() {}, focus() {}, setAttribute() {}, querySelectorAll: () => [] });
+    const element = () => ({ value: '', textContent: '', hidden: true, checked: false, disabled: false, dataset: {}, options: [], classList: { add() {}, remove() {}, toggle() {} }, add() {}, focus() {}, contains: () => false, setAttribute() {}, querySelectorAll: () => [] });
     const seen = { sent: [], windows: [], toasts: [] };
     const routers = { '/api/admin/sign-in-settings': idle.router, '/api/admin/aiops': aiopsRoutes, '/api/admin/visitor-archive': archiveRoutes };
     const page = vm.createContext({
@@ -587,13 +587,13 @@ function openPage() {
 }
 const noteOf = (elements, id) => (elements[id].hidden ? null : elements[id].textContent);
 
-test('User Management tells that the sign in file is broken, and a time chosen from other settings is not saved over the real one', async () => {
+test('User Management tells that the sign in file is broken, and a time chosen from other settings is not saved over the real one', async (t) => {
     const { elements, seen, parts, run } = openPage();
-    run(`let adminIdleMs = 0; ${parts('core.js', 'adminIdleWords', 'loadIdleSignOutCard', 'saveIdleSignOut')}`);
+    run(`let adminIdleMs = 0; ${parts('core.js', 'adminIdleWords', 'loadIdleSignOutCard', 'showIdleProblem', 'saveIdleSignOut')}`);
     clear();
     put(IDLE);
     await run('loadIdleSignOutCard()');
-    assert.deepEqual([noteOf(elements, 'idle-problem'), elements['idle-minutes'].value], [null, '5']);
+    assert.deepEqual([noteOf(elements, 'idle-problem'), elements['idle-minutes'].value, elements['idle-again'].hidden], [null, '5', true]);
     restart();
     put(IDLE, '{"cut');
     await run('loadIdleSignOutCard()');
@@ -608,21 +608,31 @@ test('User Management tells that the sign in file is broken, and a time chosen f
     elements['idle-minutes'].value = '60';
     await run('saveIdleSignOut()');
     assert.deepEqual([seen.sent.length, noteOf(elements, 'idle-problem'), idle.read().idleMinutes], [1, null, 60], 'a save over a damaged file works and takes the note away');
+    // the time shown is right, so there is nothing to choose: the button saves it again
+    put(IDLE, '{"cut');
+    await run('loadIdleSignOutCard()');
+    assert.deepEqual([elements['idle-minutes'].value, elements['idle-again'].hidden], ['60', false]);
+    await run('saveIdleSignOut()');
+    assert.deepEqual([seen.sent.length, elements['idle-again'].hidden, noteOf(elements, 'idle-problem'), fs.readFileSync(at(IDLE.name), 'utf8')], [2, true, null, JSON.stringify({ idleMinutes: 60 }, null, 2)]);
+    const letGo = hold(t, IDLE);
+    await run('loadIdleSignOutCard()');
+    letGo();
+    assert.deepEqual([elements['idle-problem'].hidden, elements['idle-again'].hidden], [false, true], 'a held file cannot be saved');
 });
 
-test('the detection settings tell that their file is broken, and never save other settings over the real ones', async () => {
+test('the detection settings tell that their file is broken, and never save other settings over the real ones', async (t) => {
     const { elements, seen, parts, run } = openPage();
     run(`let incidentsSettingsBusy = false; let incidentsSettingsData = null; let incidentsDrawerDirty = false; let incidentsDrawerSnapshot = ''; let said = ''; let form = null; const INCIDENT_ADVANCED = [];
         function incidentsIsAdmin() { return true; } async function incidentsLoadAiAll() {} function renderIncidentFixes() {} function renderIncidentDetectors() {} function incidentsSelectValue() {} function incidentDuration() {} function escapeHtmlSafe(x) { return x; }
-        function readIncidentSettings() { return form; } function incidentsApplyFixesState() {} function incidentsAdvancedTexts() {} function incidentsAiState() {} function renderIncidentTestBox() {} function incidentsSaveButtonState() {} async function fillIncidentAdvisorModels() {}
+        function readIncidentSettings() { return form; } function incidentsApplyFixesState() {} function incidentsAdvancedTexts() {} function incidentsAiState() {} function renderIncidentTestBox() {} async function fillIncidentAdvisorModels() {}
         function incidentsSettingsStatus(text) { said = text; } function incidentsSavedText() { return 'Saved'; } async function incidentsConfirmRisk() { return true; } function incidentsFieldControl() { return null; } function loadIncidents() {}
         async function incidentsFetch(url, options) { const response = await fetch(url, options); const data = await response.json(); if (!response.ok) throw new Error(data.error); return data; }
-        ${parts('incidents.js', 'fillIncidentSettings', 'saveIncidentSettings')}`);
+        ${parts('incidents.js', 'incidentsSaveButtonState', 'fillIncidentSettings', 'saveIncidentSettings')}`);
     const open = async () => { await run('fillIncidentSettings()'); run('form = JSON.parse(JSON.stringify(incidentsSettingsData.settings))'); };
     clear();
     put(DETECT);
     await open();
-    assert.equal(noteOf(elements, 'incidents-problem'), null);
+    assert.deepEqual([noteOf(elements, 'incidents-problem'), elements['incidents-settings-save'].disabled], [null, true], 'nothing to save');
     restart();
     put(DETECT, '{"cut');
     await open();
@@ -633,8 +643,9 @@ test('the detection settings tell that their file is broken, and never save othe
     assert.deepEqual(aiops.read(), DETECTION);
     put(DETECT, '{"cut');
     await open();
+    assert.equal(elements['incidents-settings-save'].disabled, false, 'nothing was changed, but only a save makes the file good again');
     await run('saveIncidentSettings()');
-    assert.deepEqual([seen.sent.length, run('said'), noteOf(elements, 'incidents-problem')], [1, 'Saved', null]);
+    assert.deepEqual([seen.sent.length, run('said'), noteOf(elements, 'incidents-problem'), elements['incidents-settings-save'].disabled], [1, 'Saved', null, true]);
     // the file can be read again but for one value: the page still holds the built in settings, so the first save sends nothing
     restart();
     put(DETECT, '{"cut');
@@ -646,23 +657,29 @@ test('the detection settings tell that their file is broken, and never save othe
     run('form = JSON.parse(JSON.stringify(incidentsSettingsData.settings))');
     await run('saveIncidentSettings()');
     assert.deepEqual([seen.sent.length, aiops.read(), noteOf(elements, 'incidents-problem')], [2, { ...DETECTION, enabled: true }, null]);
+    const letGo = hold(t, DETECT);
+    await open();
+    letGo();
+    assert.deepEqual([elements['incidents-problem'].hidden, elements['incidents-settings-save'].disabled], [false, true], 'a held file cannot be saved');
 });
 
-test('the Visitor Data Archive page tells that its file is broken, and never saves other settings over the real ones', async () => {
+test('the Visitor Data Archive page tells that its file is broken, and never saves other settings over the real ones', async (t) => {
     const { elements, seen, parts, run } = openPage();
     run(`let vaData = null; let vaSaveConfirm = null; let vaFilledJson = ''; let vaFormSnapshot = ''; let form = null; let dirty = false;
         function vaIsDirty() { return dirty; } function vaClearErrors() {} function vaPeriodText() { throw new Error('the cards need the whole page'); } function vaReadForm() { return { settings: form }; } async function vaConfirmRisk() { return true; }
         function vaFillForm(s) { form = JSON.parse(JSON.stringify(s)); vaFilledJson = JSON.stringify(s); vaFormSnapshot = 'filled'; dirty = false; }
-        function vaSyncForm() { if (!vaFormSnapshot || (JSON.stringify(vaData.settings) !== vaFilledJson && !dirty)) vaFillForm(vaData.settings); }
+        function vaAnnounce() {} function vaRenderNextRun() {} function vaRenderExpiring() {} function vaEndConfirm() {} function vaSetText(id, text) { document.getElementById(id).textContent = text; }
         async function vaRequest(url, method, body) { const response = await fetch(url, { method, body: body && JSON.stringify(body) }); const data = await response.json(); if (!response.ok) throw new Error(data.error); return data; }
         async function vaLoad() { vaData = await vaRequest('/api/admin/visitor-archive/overview'); try { vaRenderSummary(); } catch { /* only the note is looked at */ } vaSyncForm(); }
         async function vaPutSettings(settings) { const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', settings); vaData.settings = data.settings; vaFillForm(data.settings); await vaLoad(); }
-        ${parts('visitorArchive.js', 'vaFileNote', 'vaRenderSummary', 'vaSaveSettings')}`);
+        ${parts('visitorArchive.js', 'vaFileNote', 'vaFileNeedsSave', 'vaRenderSummary', 'vaSyncForm', 'vaUpdateDirty', 'vaSaveSettings')}`);
     const type = () => run('dirty = true; form.includePhotos = true');
     clear();
     put(VISITORS);
     await run('vaLoad()');
-    assert.equal(noteOf(elements, 'va-problem'), null);
+    assert.deepEqual([noteOf(elements, 'va-problem'), elements['va-savebar'].hidden], [null, true]);
+    await run('vaSaveSettings()');
+    assert.deepEqual(seen.sent, [], 'nothing was changed');
     // the page is opened while nobody knows the settings, something is changed, and the file is good again before the save
     // (or good but for one value)
     for (const [pollFirst, good] of [[false, true], [true, true], [false, false], [true, false]]) {
@@ -710,5 +727,20 @@ test('the Visitor Data Archive page tells that its file is broken, and never sav
     type();
     await run('vaSaveSettings()');
     assert.deepEqual([seen.sent.length, noteOf(elements, 'va-problem'), archive.forRun().problem], [2, null, null], 'a save over a damaged file works, and archives can run again');
+    // the form of a running server is right, so there is nothing to change: Save is there all the same
+    for (const broken of ['{"cut', { ...ARCHIVE, deleteAfterArchive: 'false' }]) {
+        put(VISITORS);
+        await run('vaLoad()');
+        put(VISITORS, broken);
+        await run('vaLoad()');
+        assert.deepEqual([run('dirty'), elements['va-savebar'].hidden, elements['va-savebar-text'].textContent], [false, false, 'Save these settings to make the settings file good again']);
+        seen.sent.length = 0;
+        await run('vaSaveSettings()');
+        assert.deepEqual([seen.sent.length, archive.read(), archive.forRun().problem, elements['va-savebar'].hidden], [1, ARCHIVE, null, true]);
+    }
+    const letGo = hold(t, VISITORS);
+    await run('vaLoad()');
+    letGo();
+    assert.deepEqual([elements['va-problem'].hidden, elements['va-savebar'].hidden], [false, true], 'a held file cannot be saved');
 });
 // <Jun Kai end>
