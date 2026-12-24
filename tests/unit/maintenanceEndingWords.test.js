@@ -101,6 +101,8 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
         const said = await shown(events, more);
         assert.deepEqual([said.title, said.sentence], [title, sentence]);
         assert.deepEqual([said.tag, said.week, said.dot, said.kind, said.box], short);
+        // the mark on the timeline is drawn with that dot
+        assert.equal((said.mark || '').includes('has-fix') && (said.mark.match(/data-fix="(\w+)"/) || [])[1], more.now > 7 * 1440 ? false : { red: 'failed', green: 'started' }[said.dot] || false, said.mark);
         for (const words of inFile) assert.ok(said.file.includes(words), said.file);
         assert.ok(said.file.includes(said.story), 'a story from before the closing changes nothing: ' + said.story);
         // the proof of a fix is only told next to the ending it belongs to, and the badge only for a fix that ran

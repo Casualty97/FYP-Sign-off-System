@@ -71,12 +71,15 @@ function incidentPage(now) {
         const band = open ? [open.sub, open.pill] : words(run("mtBandExtra({ s: 'ok', text: '', sub: '' })").sub);
         page.clock.now = now;
         const fix = run('miFixHtml(row, card)');
+        // the incident's mark as the timeline draws it, or null when the incident is older than its 7 days
+        const mark = (run(`mtl.built = mtl.open = true; mtl.marks = ''; mtl.from = Date.now() - MTL_SPAN; mtl.el = { lanes: { hidden: false }, marks: { clientWidth: 1000, offsetTop: 0, contains: () => false, querySelector: () => null }, inc: { offsetHeight: 20, offsetTop: 0 } };
+            mtlMarks(); mtl.marks`).match(/<button[^>]*>/) || [null])[0];
         return {
             // before the story of the incident is loaded, with a row from before the fix ran, and with a story from before that
             story: run("miFixResult(row, { ...card, fix: { label: 'The fix', status: { state: 'offer' } } })"), early: words(run('miFixHtml(row, null)')), stale: words(run('miFixHtml({ ...row, fixRun: null }, card)')),
             kind, title, sentence, band, tag: words(parts['mt-f-tag'].innerHTML), panel: words(parts['mt-f-sub'].textContent + ' ' + parts['mt-f-body'].innerHTML), fix: words(fix), box: (fix.match(/^<div class="mt-do" data-s="(\w+)"/) || ['', ''])[1],
             file: words(parts['mt-file'].innerHTML), feed: run('miFeedRows()')[0].text, tip: words(run('mtl.tipHtml')), last: run('miEndedHow(row)'),
-            dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent
+            dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent
         };
     }
     function show(row, card) {
