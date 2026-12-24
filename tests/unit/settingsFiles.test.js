@@ -925,7 +925,7 @@ test('the Email page says that the saved account cannot be read before it says t
     assert.deepEqual(await shown({ configured: false, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
     assert.equal((await shown({ configured: false, problem: null }))[1], 'No mail account set up');
     const { status } = (await quiet(() => send(emailRoutes, 'GET', '/status'))).body;
-    assert.equal(typeof status.heldBack.known, 'boolean', 'the server says how many visitor emails were held back, or that it does not know');
+    assert.deepEqual([typeof status.heldBack.known, status.heldBack.oneDevice], ['boolean', 225], 'the server says how many visitor emails were held back, or that it does not know');
     assert.deepEqual((await shown(status), held), status.heldBack, 'and the page is given it');
 });
 

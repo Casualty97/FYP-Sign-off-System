@@ -61,6 +61,8 @@ test('a log that starts less than 24 hours ago gives a number that can be too lo
     assert.equal(day(logFile(line(2, 'x') + line(1, 'y')), young).firstAt, new Date(NOW - 2 * HOUR).toISOString(), 'both logs are known from there on');
     const empty = day(young, logFile('', 2));
     assert.deepEqual([empty.atLeast, empty.firstAt], [true, null], 'an empty log that was made 2 hours ago');
+    fs.writeFileSync(`${young}.1`, line(20, LINES.limit));
+    assert.equal(day(good, young).firstAt, new Date(NOW - 20 * HOUR).toISOString(), 'the first line of the older file');
     fs.writeFileSync(`${young}.1`, line(40, LINES.limit) + line(20, LINES.limit));
     assert.deepEqual([day(good, young).n, day(good, young).atLeast], [2, false], 'the older file goes on where the newer one starts');
     // a newer file that is longer than one look: what lies between the two looks is not known
