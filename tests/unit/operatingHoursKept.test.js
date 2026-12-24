@@ -214,6 +214,14 @@ test('the policies are saved again with one button: the ones read last, or after
         assert.match(policies.problem, /Save the policies again on Operating Hours to make a new file\. If that page has no button for it, ask the person who looks after the kiosk to put the file back\.$/);
         assert.deepEqual([(await pressAgain()).status, text(POLICIES)], [409, '{"cut']);
     }
+    // the way out without a list: the built in file is put in its place while the server runs
+    put(POLICIES, fs.readFileSync(path.join(__dirname, '../../backend/config/defaults', POLICIES), 'utf8'));
+    assert.deepEqual([(await send('POST', '/server-schedules', NEW)).status, names(), openState.hoursKnown()], [200, ['New'], true]);
+    // the last change on record left no policy: then it is known how many there were
+    put(CHANGES, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', before: LIST, after: [] }] });
+    put(POLICIES, '{"cut');
+    restart();
+    assert.equal((await file()).again.label, 'Put 0 policies back');
     put(CHANGES, { changes: [{ id: 1, at: '2026-12-24T10:00:00Z', who: 'boss', after: [policy(9, 'Shut', { action: 'stop', start_time: '00:00', end_time: '00:00' })] }] });
     put(POLICIES, '{"cut');
     restart();

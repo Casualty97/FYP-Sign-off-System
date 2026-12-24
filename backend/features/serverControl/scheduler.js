@@ -44,10 +44,10 @@ function safely(what, work) {
 const noteStart = safely('The start of the kiosk server could not be written down', (result) => {
     control.recordEvent(result.success ? 'start-ok' : 'start-failed', result.message || result.error);
 });
-const startIfDown = safely('The kiosk server could not be started by the policies', (status, policyName) => {
+const startIfDown = safely('The kiosk server could not be started by the policies', (status, decision) => {
     if (status.running) return;
     control.noteStartAttempt();
-    control.recordEvent('start', `"${policyName}" is in force and the kiosk server is not reachable`, state.dryRun);
+    control.recordEvent('start', `"${decision.winner.policy.schedule_name}" is in force and the kiosk server is not reachable`, state.dryRun);
     if (!state.dryRun) control.startKiosk(noteStart);
 });
 
@@ -73,7 +73,7 @@ function tick(now = new Date()) {
 
     // the last start attempt is shared with the incident fix (control.lastStartAttempt), so they never both start it
     if (decision.on && Date.now() - control.lastStartAttempt() > control.START_GAP_MS) {
-        control.resolveKioskStatus((status) => startIfDown(status, decision.winner.policy.schedule_name));
+        control.resolveKioskStatus((status) => startIfDown(status, decision));
     }
 }
 const safeTick = safely('The policies could not be checked', () => tick());
