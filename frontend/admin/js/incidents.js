@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // The incidents the anomaly detection opened: this file loads them, keeps the chosen incident's story fresh and sends
 // what an admin does (ask the AI adviser, approve a fix, false alarm). The Maintenance & Diagnostics page draws them
-// in its fault panel, its "Done by itself" list and the incident file (maintenanceIncidents.js). The settings open in
+// in its fault panel, its "What happened" list and the incident file (maintenanceIncidents.js). The settings open in
 // a drawer; a fix asks once more in a dialog. The list refreshes every 30 seconds while the page is open.
 // Elsewhere: the count in the sidebar (every page), a short summary under System Health's status line, and a notice
 // on Hardware while a CPU, memory, GPU or disk incident is open; each opens the page at that incident.

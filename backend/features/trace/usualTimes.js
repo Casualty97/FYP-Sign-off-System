@@ -41,7 +41,7 @@ const PAST_SQL = `SELECT feedback_id, outcome, line_ms, gate_ms, save_ms, reply_
     WHERE received_at IS NOT NULL AND received_at < ? AND received_at >= ? - INTERVAL ${DAYS} DAY
     ORDER BY received_at DESC, id DESC LIMIT ${MAX_ROWS}`;
 
-const query = async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0];
+const { pageQuery } = require('./twinFeed');
 
 // a time in whole ms, or null when it was not recorded. A wall screen can load the leaf a moment before the save's
 // commit time is written, so a time below 0 counts as 0, as on the journey sheet.
@@ -77,14 +77,14 @@ function beforeTime(asked, now) {
 
 let cached = null;
 // The usual times before the time asked for. run and now are swapped in by the tests.
-async function usualTimes(asked, { run = query, now = Date.now } = {}) {
+async function usualTimes(asked, { run = pageQuery, now = Date.now } = {}) {
     const at = now();
     const before = beforeTime(asked, at);
     const forNow = before.getTime() === at;
-    if (forNow && cached && at - cached.at < CACHE_MS && run === query) return cached.answer;
+    if (forNow && cached && at - cached.at < CACHE_MS && run === pageQuery) return cached.answer;
     const rows = await run(PAST_SQL, [before, before]);
     const answer = { before: before.toISOString(), days: DAYS, min: MIN_TIMES, steps: summarise(rows) };
-    if (forNow && run === query) cached = { at, answer };
+    if (forNow && run === pageQuery) cached = { at, answer };
     return answer;
 }
 

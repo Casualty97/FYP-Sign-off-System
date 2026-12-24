@@ -5,7 +5,7 @@
 **Where the code is**
 
 - routes inside backend/features/admin/routes.js; table audit_logs
-- backend/core/audit.js: the same logAudit for feature routers (the Visitor Data Archive writes VISITOR_ARCHIVE_SETTINGS, _RUN, _AUTO, _UNLOCK, _UNLOCK_FAILED, _DOWNLOAD, _DECRYPT, _DELETE_FILE and _EXPIRE)
+- backend/core/audit.js: the same logAudit for feature routers (the Visitor Data Archive writes VISITOR_ARCHIVE_SETTINGS, _RUN, _AUTO, _UNLOCK, _UNLOCK_FAILED, _DOWNLOAD, _DECRYPT, _DELETE_FILE, _EXPIRE, _DELETE_PHOTOS_STARTED and _DELETE_PHOTOS)
 - backend/core/pendingAudit.js: keeps the entries of backend/core/audit.js in files on the PC until the database has them (see "While the database is down"); table audit_receipts (migration 025); tests in tests/unit/pendingAudit.test.js
 - frontend/admin/js/audit.js
 

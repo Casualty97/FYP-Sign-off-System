@@ -14,7 +14,7 @@ const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
 const fixes = require('./fixes');
-const { fixRun } = require('./fixRuns');
+const { fixRun, closingOf, shownEvents, inOrder } = require('./fixRuns');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
@@ -101,20 +101,23 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
     if (Number.isNaN(since)) return res.status(400).json({ success: false, error: 'since must be a date and time' });
     try {
         const incidents = await engine.store.list({ status, limit: req.query.limit, since });
-        // the newest advice and fix of each incident ride along, so the page sees them arrive (the incident row itself
-        // does not change)
+        // the newest advice, fix and closing of each incident ride along, so the page sees them arrive (the incident row
+        // itself does not change). Only a closed incident is asked how it closed
         const ids = incidents.map((i) => i.id);
-        const [advice, fixEvents, doneEvents, verifiedEvents, reopenedEvents] = await Promise.all(['advice', 'fix', 'fix-done', 'fix-verified', 'reopened'].map((type) => engine.store.latestEvents(ids, type)));
+        const closedIds = incidents.filter((i) => i.status === 'resolved').map((i) => i.id);
+        const [advice, fixEvents, doneEvents, verifiedEvents, reopenedEvents, resolvedEvents] = await Promise.all(['advice', 'fix', 'fix-done', 'fix-verified', 'reopened', 'resolved'].map((type) => engine.store.latestEvents(type === 'resolved' ? closedIds : ids, type, true)));
         const conf = settings.read();
         res.json({
             success: true,
             incidents: incidents.map((i) => {
-                const fix = fixOn(i, conf, { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id] });
+                const newest = { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id], resolved: resolvedEvents[i.id] };
+                const fix = fixOn(i, conf, newest);
                 return {
                     ...i,
                     test: fixes.isTest(i),
                     fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation } : null,
-                    fixRun: fixRun({ fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id] }),
+                    fixRun: fixRun(newest),
+                    closing: closingOf(i, newest, conf),
                     advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail) } : null, // <Jun Kai/> saved rule advice never says "high"
                     adviceBusy: engine.advisor.isBusy(i.id)
                 };
@@ -132,14 +135,15 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         if (!incident) return notFound(res);
         const events = (await engine.store.events(id)).map((e) => (e.type === 'advice' ? { ...e, detail: shownAdvice(e.detail) } : e)); // <Jun Kai/>
         const conf = settings.read();
-        const last = (type) => events.filter((e) => e.type === type).pop() || null;
+        const last = (type) => inOrder(events).filter((e) => e.type === type).pop() || null; // <Jun Kai/> as they were written, like the list
         const lastAdvice = last('advice');
-        const fix = fixOn(incident, conf, { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened') });
-        if (fix) Object.assign(fix, fixRules(incident, fix, events, last('reopened'))); // <Jun Kai/>
+        const newest = { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened'), resolved: last('resolved') };
+        const fix = fixOn(incident, conf, newest);
+        if (fix) Object.assign(fix, fixRules(incident, fix, events, newest.reopened)); // <Jun Kai/>
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
         // started: when its newest opening began. The incident file is read for that opening, so the page can compare the two
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
-        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident) }, started: startedAt(incident, events), events, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
+        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident), fixRun: fixRun(newest), closing: closingOf(incident, newest, conf) }, started: startedAt(incident, events), events: shownEvents(events), help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
     } catch (error) { fail(res, error, 'load the incident'); }
 });
 

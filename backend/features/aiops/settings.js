@@ -38,7 +38,7 @@ const DEFAULTS = {
     // fixes the app can do itself (fixes.js): offered on the incident for a System Admin to approve, or approved below
     // once per fix (ask | delayed | auto)
     offerFixes: true,
-    // fault emails to every admin (faultMail.js): a fault found, a reminder, and fixed. Off until an admin turns it on
+    // fault emails to every admin (faultMail.js): a fault found, a reminder, and how it ended. Off until an admin turns it on
     faultEmails: false,
     // "Ask, then automatic": how long a fix waits for an approval after its incident opens or opens again
     fixDelayMinutes: 5,

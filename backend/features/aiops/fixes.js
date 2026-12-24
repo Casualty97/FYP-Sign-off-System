@@ -275,8 +275,8 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
 // Where the fix of one incident stands, from its newest 'fix' and 'fix-done' events ({ at, detail }):
 // offer   nothing ran yet (or a start long enough ago that did not close the incident: `last` says when)
 // running started, the answer is not in yet (up to 30 s; a start with no answer after 2 minutes counts as failed)
-// started it worked; the incident closes by itself once the next health checks see the kiosk (confirmMs)
-// failed  it did not work, with the reason
+// started the start went through; the incident closes by itself once the next health checks see the kiosk (confirmMs)
+// failed  the start is recorded as failed, with the reason, or no answer to it was recorded
 // After a good start, check says what the rounds against the fixed server found (verifyFix.js): checking while they run,
 // then verified or not-verified with the three outcomes. It is null when no check ran (a fix without one, or the admin
 // server restarted during it), and the page then waits for the health checks as before.
@@ -319,6 +319,7 @@ function fixCheck(lastDone, lastVerified, verifying = false) {
     const run = (lastDone.detail || {}).attempt;
     const v = lastVerified.detail || {};
     if (run && v.attempt && run !== v.attempt) return null;
+    if (typeof v.ok !== 'boolean') return null; // a damaged result is no result
     const path = v.path && typeof v.path === 'object' ? { ok: v.path.ok === true, reason: v.path.reason ? String(v.path.reason) : null } : null;
     return { state: v.ok ? 'verified' : 'not-verified', action: !!v.action, service: !!v.service, wall: !!v.wall, level: fixLevel(v), path, rounds: Array.isArray(v.rounds) ? v.rounds.length : 0, wanted: Number(v.wanted) || 0, at: lastVerified.at };
 }
