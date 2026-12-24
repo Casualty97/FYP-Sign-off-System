@@ -1,8 +1,9 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the rounds of the read guard (backend/core/readGuard.js, round() and late()): a round of the monitoring
-// never waits for ever on a MySQL that hangs or that does not end a write, a write that was given up is not sent a
-// second time, and everything outside a round stays as it was. The rules run on a stand in pool with a clock moved by
-// hand, so no database is asked. Run: npm run test:unit
+// Unit tests for the rounds of the read guard (backend/core/readGuard.js, round(), late() and answers()): a round of
+// the monitoring never waits for ever on a MySQL that hangs or that does not end a statement, the two reasons a
+// statement is given up for (silent and held) are told apart, a write that was given up is not sent a second time, and
+// everything outside a round stays as it was. The rules run on a stand in pool with a clock moved by hand, so no
+// database is asked. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -49,8 +50,9 @@ function handClock() {
 }
 
 // A pool that only writes down what it is sent, and questions (SELECT 1 on a connection of the guard) that are
-// answered by hand, or at once with answers: true
+// answered by hand, or at once with answers: true (state.answers can be changed later)
 function bench({ answers = false, ...options } = {}) {
+    const state = { answers };
     const clock = handClock();
     const pool = new EventEmitter();
     const sent = [];
@@ -67,7 +69,7 @@ function bench({ answers = false, ...options } = {}) {
         const connection = new EventEmitter();
         const question = { answer: null, closed: false };
         connection.stream = { unref() {}, destroy() { question.closed = true; } };
-        connection.query = (sql, callback) => { question.answer = callback; if (answers) setImmediate(callback, null, [{ 1: 1 }]); };
+        connection.query = (sql, callback) => { question.answer = callback; if (state.answers) setImmediate(callback, null, [{ 1: 1 }]); };
         questions.push(question);
         return connection;
     };
@@ -85,7 +87,7 @@ function bench({ answers = false, ...options } = {}) {
         page({ method: 'GET' }, { headersSent: false }, () => pool.query(sql, [], (...answer) => back.push(answer)));
         return back;
     };
-    return { clock, pool, sent, questions, lines, page, inRound, pageRead };
+    return { clock, pool, sent, questions, lines, page, inRound, pageRead, state };
 }
 
 // back holds every answer one statement got: exactly one, an error of a database that does not answer
@@ -100,15 +102,29 @@ function ended(back, message, waitedMs) {
     return error;
 }
 
+// the other reason: exactly one answer, an error that says the database answers and has none of those codes
+const HELD = 'The database answers, but a statement of the monitoring has waited 20 seconds or longer for a locked table or a free connection, so this check did not finish';
+function endedHeld(back) {
+    assert.equal(back.length, 1, `the statement got ${back.length} answers, it should have ended with one error`);
+    const [error, ...rest] = back[0];
+    assert.ok(error instanceof Error, 'it ended without an error');
+    assert.deepEqual([error.message, error.held, error.code], [HELD, true, undefined]);
+    assert.ok(rest.every((value) => value === null || value === undefined), 'it got rows with its error');
+    return error;
+}
+const REFUSED = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true });
+
 const INSERT = 'INSERT INTO health_check_results (checked_at) VALUES ?';
 
-test('round() and late() exist, and a round hands back what its work hands back', async () => {
+test('round(), late() and answers() exist, and a round hands back what its work hands back', async () => {
     const b = bench();
     assert.equal(typeof b.page.round, 'function');
     assert.equal(typeof b.page.late, 'function');
+    assert.equal(typeof b.page.answers, 'function');
     assert.equal(b.page.round(() => 5), 5);
     assert.equal(await b.page.round(async () => 'done'), 'done');
-    assert.equal(b.page.late(), null);
+    assert.equal(await b.page.late(), null);
+    assert.equal(b.questions.length, 0, 'with no statement out, late() asks the database nothing');
 });
 
 test('a read and a write of a round that get no answer end after 8 seconds, and their late answers are dropped', async () => {
@@ -140,7 +156,7 @@ test('the same write outside a round, in a request of a page, goes straight thro
     await b.clock.advance(10 * MINUTE);
     assert.equal(back.length + plain.length, 0, 'neither was given up');
     assert.equal(b.questions.length, 0);
-    assert.equal(b.page.late(), null, 'and neither counts as a statement of a round');
+    assert.equal(await b.page.late(), null, 'and neither counts as a statement of a round');
     assert.equal(b.pool.query(INSERT, [], () => {}), b.sent[2], 'the call hands back the command of the pool');
 });
 
@@ -164,13 +180,13 @@ test('while the database is known not to answer, a statement of a round is not s
     assert.deepEqual(after, [[null, [{ name: 'a' }]]]);
 });
 
-test('a statement of a round ends after 20 seconds while the database still answers the question, and the pages go on', async () => {
+test('a statement of a round ends after 20 seconds as held while the database still answers the question, and the pages go on', async () => {
     const b = bench({ answers: true });
     const write = b.inRound(INSERT);
     await b.clock.advance(19999);
     assert.equal(write.length, 0);
     await b.clock.advance(1);
-    ended(write, 'The database did not answer within 20 seconds', 20000);
+    endedHeld(write);
     assert.equal(b.questions.length, 4, 'one question after each wait of 5 seconds');
     assert.deepEqual(b.lines, [], 'the database answers, so nothing says it does not');
     // a page still reads: the database is not taken for silent because one write did not end
@@ -184,57 +200,200 @@ test('a statement of a round ends after 20 seconds while the database still answ
     assert.equal(slow.length, 0);
 });
 
-test('while a write that was given up is still out, no other write of a round is sent, but a read is', async () => {
-    const b = bench({ answers: true });
-    const first = b.inRound(INSERT);
-    await b.clock.advance(20000);
-    ended(first, 'The database did not answer within 20 seconds');
-    const late = b.page.late();
-    assert.equal(late.message, 'The database has not yet answered a statement of an earlier check');
-    assert.equal(late.code, 'ETIMEDOUT');
-    assert.equal(late.waitedMs, 20000);
+test('while a statement that was given up as held is still out, no other statement of a round is sent', async () => {
+    for (const given of [INSERT, 'SELECT name FROM users']) {
+        const b = bench({ answers: true });
+        const first = b.inRound(given);
+        await b.clock.advance(20000);
+        endedHeld(first);
+        assert.equal(b.questions.length, 4);
+        const late = await b.page.late();
+        assert.deepEqual([late.message, late.held, late.code], [HELD, true, undefined]);
+        assert.equal(b.questions.length, 5, 'late() asked the question again, and it was answered');
 
-    const second = b.inRound("UPDATE incidents SET status = 'open' WHERE id = 1");
-    await settle();
-    ended(second, 'The database has not yet answered a statement of an earlier check', 20000);
-    assert.equal(b.sent.length, 1, 'the second write was not sent');
-    const read = b.inRound('SELECT VERSION() AS version');
-    assert.equal(b.sent.length, 2, 'a read is sent, so the database check still measures the database itself');
-    b.sent[1].answer(null, [{ version: '8.4.0' }]);
-    assert.equal(read.length, 1);
+        const second = b.inRound("UPDATE incidents SET status = 'open' WHERE id = 1");
+        await settle();
+        endedHeld(second);
+        const read = b.inRound('SELECT VERSION() AS version');
+        await settle();
+        endedHeld(read);
+        assert.equal(b.sent.length, 1, `${given}: neither a write nor a read of a round was sent after it`);
+        // a read of a page is no statement of a round, so it is sent as always
+        const page = b.pageRead();
+        assert.equal(b.sent.length, 2);
+        b.sent[1].answer(null, [{ name: 'a' }]);
+        assert.equal(page.length, 1);
 
-    // a write is never forgotten, however long it is out: a second INSERT of the same row could not be taken back
-    await b.clock.advance(3 * 60 * MINUTE);
-    assert.equal(b.page.late().waitedMs, 20000 + 3 * 60 * MINUTE);
-    const third = b.inRound(INSERT);
-    await settle();
-    ended(third, 'The database has not yet answered a statement of an earlier check');
-    assert.equal(b.sent.length, 2);
+        // it is never forgotten, however long it is out: it sits on a connection that works
+        await b.clock.advance(3 * 60 * MINUTE);
+        assert.equal((await b.page.late()).message, HELD);
+        const third = b.inRound('SELECT name FROM users');
+        await settle();
+        endedHeld(third);
+        assert.equal(b.sent.length, 2, `${given}: three hours later still nothing was sent after it`);
 
-    // its own answer ends it, also an error such as a lost connection
-    b.sent[0].answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true }));
-    assert.equal(first.length, 1, 'the late answer is dropped');
-    assert.equal(b.page.late(), null);
-    const fourth = b.inRound(INSERT);
-    assert.equal(b.sent.length, 3, 'writes are sent again');
-    b.sent[2].answer(null, { affectedRows: 1 });
-    assert.equal(fourth.length, 1);
+        // its own answer ends it, also an error such as a lost connection
+        b.sent[0].answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true }));
+        assert.equal(first.length, 1, 'the late answer is dropped');
+        assert.equal(await b.page.late(), null);
+        const fourth = b.inRound(INSERT);
+        assert.equal(b.sent.length, 3, 'statements of a round are sent again');
+        b.sent[2].answer(null, { affectedRows: 1 });
+        assert.equal(fourth.length, 1);
+    }
 });
 
-test('a read that was given up holds back no write, and is forgotten after 10 minutes', async () => {
+test('a read that was given up as silent holds back nothing once the database answers again, and is forgotten after 10 minutes', async () => {
+    const b = bench();
+    const read = b.inRound();
+    await b.clock.advance(8000);
+    ended(read, 'The database did not answer within 8 seconds', 8000);
+    // the database answers again, but the read is still out: its connection can be dead without a word
+    b.questions[0].answer(null, [{ 1: 1 }]);
+    b.state.answers = true;
+    await settle();
+    assert.equal((await b.page.late()).message, HELD, 'the next check waits for it, and the database answers');
+    const write = b.inRound(INSERT);
+    const other = b.inRound('SELECT VERSION() AS version');
+    assert.equal(b.sent.length, 3, 'a write and a read of a round are both sent');
+    b.sent[1].answer(null, { affectedRows: 1 });
+    b.sent[2].answer(null, [{ version: '8.4.0' }]);
+    assert.equal(write.length + other.length, 2);
+    await b.clock.advance(10 * MINUTE - 8000 - 1);
+    assert.ok(await b.page.late(), 'still out one millisecond before the 10 minutes');
+    await b.clock.advance(1);
+    assert.equal(await b.page.late(), null, 'forgotten, like a question whose connection is dead');
+});
+
+test('a write that was given up as silent is never forgotten: once the database answers again it holds back the writes of a round, not the reads', async () => {
+    const b = bench();
+    const first = b.inRound(INSERT);
+    await b.clock.advance(8000);
+    ended(first, 'The database did not answer within 8 seconds', 8000);
+    b.questions[0].answer(null, [{ 1: 1 }]);
+    b.state.answers = true;
+    await settle();
+    await b.clock.advance(3 * 60 * MINUTE);
+    const second = b.inRound(INSERT);
+    await settle();
+    endedHeld(second);
+    assert.equal(b.sent.length, 1, 'the second INSERT was not sent: the first one can still take effect');
+    const read = b.inRound('SELECT VERSION() AS version');
+    assert.equal(b.sent.length, 2, 'a read is sent');
+    b.sent[1].answer(null, [{ version: '8.4.0' }]);
+    assert.equal(read.length, 1);
+    assert.equal((await b.page.late()).message, HELD);
+    b.sent[0].answer(null, { affectedRows: 1 });
+    assert.equal(await b.page.late(), null);
+});
+
+test('late() asks the question each time: no answer is the counted reason, an answer is held', async () => {
     const b = bench({ answers: true });
     const read = b.inRound();
     await b.clock.advance(20000);
-    ended(read, 'The database did not answer within 20 seconds');
-    assert.ok(b.page.late(), 'the next check counts as failed with it');
-    const write = b.inRound(INSERT);
-    assert.equal(b.sent.length, 2, 'the write was sent');
-    b.sent[1].answer(null, { affectedRows: 1 });
-    assert.equal(write.length, 1);
-    await b.clock.advance(10 * MINUTE - 20000 - 1);
-    assert.ok(b.page.late(), 'still out one millisecond before the 10 minutes');
+    endedHeld(read);
+    // the database stops answering while that read is still out
+    b.state.answers = false;
+    const asked = b.page.late();
+    let silent = null;
+    asked.then((error) => { silent = error; });
+    await b.clock.advance(2999);
+    assert.equal(silent, null, 'the question has its 3 seconds');
     await b.clock.advance(1);
-    assert.equal(b.page.late(), null, 'forgotten, like a question whose connection is dead');
+    assert.deepEqual([silent.message, silent.code, silent.held, silent.waitedMs], ['The database has not yet answered a statement of an earlier check', 'ETIMEDOUT', undefined, 23000]);
+    assert.deepEqual(b.lines, ['The database does not answer. Admin pages that read it show an error until it answers again.']);
+    const again = await b.page.late();
+    assert.equal(again.code, 'ETIMEDOUT', 'while it is known to be silent the answer comes at once');
+    assert.notEqual(again, silent, 'and each check gets an error of its own');
+    assert.equal(b.questions.length, 5, 'the question that got no answer stays out, no new one is asked');
+    // that question is answered: the database is back, and the read is held again
+    b.questions[4].answer(null, [{ 1: 1 }]);
+    b.state.answers = true;
+    await settle();
+    assert.equal((await b.page.late()).message, HELD);
+});
+
+test('a question that cannot be asked proves nothing: the statement is given up as not answered, and no check is called held', async () => {
+    const b = bench({ connect: () => { throw new Error('no socket left on this PC'); } });
+    const read = b.inRound();
+    await b.clock.advance(19999);
+    assert.equal(read.length, 0, 'it waits on, as long as nothing says the database is silent');
+    await b.clock.advance(1);
+    ended(read, 'The database did not answer within 20 seconds', 20000);
+    assert.deepEqual(b.lines, [], 'nothing was learnt about the database');
+    const late = await b.page.late();
+    assert.deepEqual([late.message, late.code, late.held], ['The database has not yet answered a statement of an earlier check', 'ETIMEDOUT', undefined]);
+    assert.equal(await b.page.answers(), false);
+    // it was not given up as held, so it is forgotten like a read on a dead connection
+    await b.clock.advance(10 * MINUTE - 20000);
+    assert.equal(await b.page.late(), null);
+});
+
+test('answers() is true only when the question is answered now', async () => {
+    const yes = bench({ answers: true });
+    assert.equal(await yes.page.answers(), true);
+    assert.equal(yes.questions.length, 1);
+    const no = bench();
+    let said = null;
+    no.page.answers().then((value) => { said = value; });
+    await no.clock.advance(2999);
+    assert.equal(said, null);
+    await no.clock.advance(1);
+    assert.equal(said, false);
+    assert.equal(await no.page.answers(), false, 'known to be silent: false at once');
+    no.questions[0].answer(null, [{ 1: 1 }]);
+    no.state.answers = true;
+    await settle();
+    assert.equal(await no.page.answers(), true);
+});
+
+test('after a question whose connection was refused, a statement of a round ends with that error and its code', async () => {
+    const b = bench();
+    const first = b.inRound();
+    await b.clock.advance(8000);
+    ended(first, 'The database did not answer within 8 seconds', 8000);
+    // MySQL is ended: the question that stayed out loses its connection, and the next one is refused
+    const refusal = REFUSED();
+    b.questions[0].answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true }));
+    const second = b.inRound();
+    await settle();
+    b.questions[1].answer(refusal);
+    await b.clock.advance(500);
+    const got = ended(second, 'connect ECONNREFUSED 127.0.0.1:3306');
+    assert.equal(got.code, 'ECONNREFUSED');
+    assert.notEqual(got, refusal, 'a copy, not the error of the question itself');
+    const third = b.inRound(INSERT);
+    await b.clock.advance(500);
+    assert.notEqual(ended(third, 'connect ECONNREFUSED 127.0.0.1:3306'), got, 'each statement gets an error of its own');
+    assert.equal(b.sent.length, 1, 'neither was sent');
+    // late(): a statement of the first round is still out, and the check that asks fails with the refusal too
+    const late = await b.page.late();
+    assert.deepEqual([late.message, late.code], ['connect ECONNREFUSED 127.0.0.1:3306', 'ECONNREFUSED']);
+    // The next question is not refused: it gets no answer in time. The statement that made it be asked still ends with
+    // the last thing that is known, the refusal. Once the 3 seconds are over, that is no refusal any more.
+    await b.clock.advance(3000);
+    const fourth = b.inRound();
+    await settle();
+    assert.equal(b.questions.length, 3);
+    await b.clock.advance(3000);
+    ended(fourth, 'connect ECONNREFUSED 127.0.0.1:3306');
+    const fifth = b.inRound();
+    await settle();
+    ended(fifth, 'The database does not answer');
+    assert.equal((await b.page.late()).message, 'The database has not yet answered a statement of an earlier check');
+    // a refusal to "localhost" has an empty message and the two tries inside: the first inner message is used
+    b.questions[2].answer(Object.assign(new Error(''), { code: 'ECONNREFUSED', errors: [new Error('connect ECONNREFUSED ::1:3306'), new Error('connect ECONNREFUSED 127.0.0.1:3306')] }));
+    const sixth = b.inRound();
+    await settle();
+    await b.clock.advance(500);
+    assert.equal(ended(sixth, 'connect ECONNREFUSED ::1:3306').code, 'ECONNREFUSED');
+    // an answer ends it: statements are sent again
+    b.questions[3].answer(null, [{ 1: 1 }]);
+    await settle();
+    const after = b.inRound();
+    assert.equal(b.sent.length, 2);
+    b.sent[1].answer(null, [{ name: 'a' }]);
+    assert.equal(after.length, 1);
 });
 
 test('the callback of a statement of a round runs inside the round, while the round goes on', async () => {
@@ -263,7 +422,7 @@ test('a round that has ended limits nothing: what still calls back with its mark
         // a write that a round gave up is still out, so a write of a round would be held back
         const first = b.inRound(INSERT);
         await b.clock.advance(20000);
-        ended(first, 'The database did not answer within 20 seconds');
+        endedHeld(first);
         // a round makes something that lives on (a socket, a timer) and ends; later that thing calls back with its mark
         let callsBack = null;
         const work = () => {
@@ -287,7 +446,8 @@ test('a round that has ended limits nothing: what still calls back with its mark
         assert.equal(b.sent.length, sentBefore + 2, `${how}: the write was sent although a write of a round is out`);
         await b.clock.advance(10 * MINUTE);
         assert.equal(write.length + read.length, 0, `${how}: neither is given up, they wait as before`);
-        assert.equal(b.page.late().waitedMs, 20000 + 10 * MINUTE, `${how}: only the write of the round counts as out`);
+        b.sent[0].answer(null, { affectedRows: 1 });
+        assert.equal(await b.page.late(), null, `${how}: only the write of the round counted as out`);
     }
 });
 
@@ -334,7 +494,7 @@ test('a statement that is answered in time gets the same rows and leaves no time
     assert.equal(b.clock.waiting().length, 0);
     await b.clock.advance(MINUTE);
     assert.equal(b.questions.length, 0);
-    assert.equal(b.page.late(), null);
+    assert.equal(await b.page.late(), null);
 });
 
 // ------------------------------------------------------------------ the real mysql2 pool
@@ -422,6 +582,13 @@ function gaveUp(back, words) {
     assert.equal(back[0][0].code, 'ETIMEDOUT');
     assert.match(back[0][0].message, words);
 }
+// the reason held, with the short times of guarded()
+function heldUp(back) {
+    assert.equal(back.length, 1, 'the statement of the round did not end');
+    assert.ok(back[0][0] instanceof Error, 'it ended without an error');
+    assert.deepEqual([back[0][0].held, back[0][0].code], [true, undefined]);
+    assert.match(back[0][0].message, /^The database answers, but a statement of the monitoring has waited/);
+}
 
 test('the real pool: on a connection that a round opened, a write outside a round waits through a hang, also one sent in a callback', async (t) => {
     const my = await smallMySql(t);
@@ -447,21 +614,44 @@ test('the real pool: on a connection that a round opened, a write outside a roun
     my.wake();
 });
 
-test('the real pool: a write of a round that MySQL does not end is given up, and only the writes of a round are held back by it', async (t) => {
+test('the real pool: a write of a round that MySQL does not end is given up as held, and only the statements of a round are held back by it', async (t) => {
     const my = await smallMySql(t);
     const { pool, page, inRound } = guarded(t, my, 3);
-    gaveUp(await inRound('INSERT INTO t VALUES (1) /* STUCK */').wait(), /^The database did not answer within/);
-    assert.equal(page.late().message, 'The database has not yet answered a statement of an earlier check');
-    gaveUp(await inRound('INSERT INTO t VALUES (2)').wait(), /^The database has not yet answered/);
-    assert.equal(my.asked.includes('INSERT INTO t VALUES (2)'), false, 'the second write of a round never reached MySQL');
+    heldUp(await inRound('INSERT INTO t VALUES (1) /* STUCK */').wait());
+    assert.equal((await page.late()).held, true);
+    heldUp(await inRound('INSERT INTO t VALUES (2)').wait());
+    heldUp(await inRound('SELECT 5').wait());
+    assert.deepEqual(my.asked.filter((sql) => sql !== 'SELECT 1'), ['INSERT INTO t VALUES (1) /* STUCK */'], 'no other statement of a round reached MySQL');
     // outside a round the same write is sent and answered, straight and from a callback of the pool
     const outside = outcome((done) => pool.query('INSERT INTO t VALUES (3)', () => pool.query('INSERT INTO t VALUES (4)', done)));
     assert.deepEqual(rowsOf(await outside.wait()), ['INSERT INTO t VALUES (4)']);
-    assert.deepEqual(rowsOf(await inRound('SELECT 5').wait()), ['SELECT 5'], 'a read of a round is still sent');
-    // MySQL ends the first write: its late answer is dropped, and writes of a round are sent again
+    // MySQL ends the first write: its late answer is dropped, and statements of a round are sent again
     my.finish();
-    for (const end = Date.now() + 5000; page.late() !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
+    for (const end = Date.now() + 5000; (await page.late()) !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
     assert.deepEqual(rowsOf(await inRound('INSERT INTO t VALUES (6)').wait()), ['INSERT INTO t VALUES (6)']);
+});
+
+test('the real pool: every connection in use is told as held, and a MySQL that then freezes as no answer', async (t) => {
+    const my = await smallMySql(t);
+    const { pool, page, inRound } = guarded(t, my, 2);
+    // two statements outside a round take both connections of the pool
+    const busy = [1, 2].map((n) => outcome((done) => pool.query(`SELECT ${n} /* STUCK */`, done)));
+    while (my.asked.length < 2) await sleep(10);
+    const waits = inRound('SELECT 3');
+    heldUp(await waits.wait());
+    assert.equal(my.asked.includes('SELECT 3'), false, 'it waited for a connection and never reached MySQL');
+    assert.equal(await page.answers(), true, 'the question on its own connection is answered');
+    assert.equal((await page.late()).held, true);
+    // MySQL freezes: the same check now fails with the counted reason
+    my.hangs = true;
+    const silent = await page.late();
+    assert.deepEqual([silent.code, silent.held], ['ETIMEDOUT', undefined]);
+    assert.equal(await page.answers(), false);
+    my.wake();
+    my.finish();
+    await Promise.all(busy.map((one) => one.wait()));
+    for (const end = Date.now() + 5000; (await page.late()) !== null; await sleep(10)) assert.ok(Date.now() < end, 'the read is still counted as out');
+    assert.deepEqual(rowsOf(await inRound('SELECT 4').wait()), ['SELECT 4']);
 });
 
 test('db.js: round() and late() use the one guard that guardReads() hands out, and a write outside a round is not limited', async (t) => {
@@ -472,17 +662,18 @@ test('db.js: round() and late() use the one guard that guardReads() hands out, a
     const page = db.guardReads({ waitMs: 150, stepMs: 50, everyMs: 150, log() {} });
     assert.equal(db.guardReads(), page, 'the server and the monitoring share one guard');
     const stuck = outcome((done) => { db.round(() => new Promise(() => { db.run('INSERT INTO t VALUES (1) /* STUCK */', [], done); })); });
-    gaveUp(await stuck.wait(), /^The database did not answer within/);
+    heldUp(await stuck.wait());
     assert.deepEqual(my.asked.filter((sql) => sql !== 'SELECT 1'), ['INSERT INTO t VALUES (1) /* STUCK */'], 'the write of the round had reached MySQL');
     assert.equal(my.asked.length, 5, 'and the guard asked its question after each of the 4 waits');
-    assert.equal(db.late().message, 'The database has not yet answered a statement of an earlier check');
-    assert.equal(page.late().message, db.late().message);
+    assert.equal((await db.late()).held, true);
+    assert.equal((await page.late()).message, (await db.late()).message);
+    assert.equal(await db.answers(), true, 'answers() asks through the same guard');
     // db.run outside a round waits for the same kind of write for as long as it takes
     const plain = outcome((done) => db.run('INSERT INTO t VALUES (2) /* STUCK */', [], done));
     await sleep(1200);
     assert.deepEqual([...plain], [], 'it is not given up');
     my.finish();
     assert.equal((await plain.wait())[0][0], null);
-    for (const end = Date.now() + 5000; db.late() !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
+    for (const end = Date.now() + 5000; (await db.late()) !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
 });
 // <Jun Kai end>

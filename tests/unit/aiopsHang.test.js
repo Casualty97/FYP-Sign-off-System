@@ -1,9 +1,10 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the monitoring while the database hangs or does not end a write: the real anomaly engine (engine.js),
-// outage counter (outage.js), health recorder (healthRecorder.js) and read guard (core/readGuard.js) on a stand in pool
-// with a clock moved by hand. A statement that the stand in holds is answered when the test wakes it, and a write takes
-// effect then, as on a real MySQL. Also the words for a check that got no answer in time, and the pause before a
-// check. No database is asked. Run: npm run test:unit
+// Unit tests for the monitoring while the database hangs, or answers while a statement of the monitoring waits (a
+// locked table, no free connection, writes that do not end): the real anomaly engine (engine.js), outage counter
+// (outage.js), health recorder (healthRecorder.js) and read guard (core/readGuard.js) on a stand in pool with a clock
+// moved by hand. A statement that the stand in holds is answered when the test wakes it, and a write takes effect
+// then, as on a real MySQL. Also the words for a check that got no answer in time, and the pause before a check. No
+// database is asked. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,15 +27,20 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true });
 const lost = () => Object.assign(new Error('Connection lost: The server closed the connection.'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true });
 const WRITE = /^\s*(INSERT|UPDATE|DELETE|REPLACE)/i;
+// what a check fails with while the database answers and only a statement of the monitoring waits
+const HELD = 'The database answers, but a statement of the monitoring has waited 20 seconds or longer for a locked table or a free connection, so this check did not finish';
 
-// The world of one test. w.db: 'ok', 'hang' (every statement is held), 'stuck' (writes are held, reads answer) or
-// 'refuse'. advance() runs the timers of the guard at their own times; the engine's own timer is never started here, a
-// test runs each check itself. overrides: other fakes for createRunner.
+// The world of one test. w.db: 'ok', 'hang' (every statement is held, the question of the guard too), 'stuck' (writes
+// are held, reads answer), 'busy' (every statement of the pool is held, as when all its connections are in use, and the
+// question on its own connection is answered) or 'refuse'. w.lock: the statements of the pool that match it are held.
+// w.slowMs: a statement of the pool takes this long, and the question is answered at once. advance() runs the timers of
+// the guard at their own times; the engine's own timer is never started here, a test runs each check itself.
+// overrides: other fakes for createRunner.
 function setup(overrides = {}) {
     let at = START;
     let timers = [];
     const w = {
-        db: 'ok', held: [], sent: 0, downMails: [], backMails: [], sweeps: 0, conf: structuredClone(settings.DEFAULTS), healthRuns: [],
+        db: 'ok', lock: null, slowMs: 0, held: [], sent: 0, downMails: [], backMails: [], sweeps: 0, conf: structuredClone(settings.DEFAULTS), healthRuns: [],
         // slowFixMs: the automatic fixes of a check take this long. mailJob: a fault email job takes 2 seconds to send
         // and then writes to the database; mailEnded counts the jobs that came to an end
         slowFixMs: 0, mailJob: false, mailEnded: 0
@@ -60,11 +66,14 @@ function setup(overrides = {}) {
     }
     // the stand in pool: an answer is the rows of a read, or the effect of a store call
     const answerOf = (params) => (params && typeof params.effect === 'function' ? params.effect() : []);
-    function ask(sql, params, done) {
-        w.sent += 1;
+    // own: the question of the guard, on its own connection. sent counts the statements of the pool
+    function ask(sql, params, done, own = false) {
+        if (!own) w.sent += 1;
         const text = String(sql);
         if (w.db === 'refuse') return void setImmediate(done, refused());
-        if (w.db === 'hang' || (w.db === 'stuck' && WRITE.test(text))) return void w.held.push({ text, params, done });
+        const waits = !own && (w.db === 'busy' || (w.db === 'stuck' && WRITE.test(text)) || (w.lock && w.lock.test(text)));
+        if (w.db === 'hang' || waits) return void w.held.push({ text, params, done });
+        if (!own && w.slowMs) return void clock.setTimeout(() => done(null, answerOf(params)), w.slowMs);
         setImmediate(() => done(null, answerOf(params)));
     }
     const pool = new EventEmitter();
@@ -74,7 +83,7 @@ function setup(overrides = {}) {
     const connect = () => {
         const connection = new EventEmitter();
         connection.stream = { unref() {}, destroy() {} };
-        connection.query = (sql, done) => ask(sql, [], done);
+        connection.query = (sql, done) => ask(sql, [], done, true);
         return connection;
     };
     const guard = createReadGuard({ pool, connect, now: () => at, timers: clock, log: () => {} });
@@ -82,7 +91,7 @@ function setup(overrides = {}) {
         all: (sql, params, done) => pool.query(sql, params, (error, rows) => done(error || null, error ? null : rows)),
         get: (sql, params, done) => pool.query(sql, params, (error, rows) => done(error || null, error ? null : rows[0] || null)),
         run: (sql, params, done) => pool.query(sql, params, (error) => done.call({ lastID: null, changes: error ? 0 : 1 }, error || null)),
-        round: guard.round, late: guard.late
+        round: guard.round, late: guard.late, answers: guard.answers
     };
     // every call of the incident store is one statement, as with the SQL store: its effect lands with the answer
     const memory = incidents.memoryStore();
@@ -131,13 +140,18 @@ function setup(overrides = {}) {
     return {
         w, runner, memory, db, guard, outageFile, advance,
         now: () => at,
+        // the PC sleeps: the clock jumps and no timer runs in between
+        sleep(ms) { at += ms; },
+        // what the next check would fail with because a statement is still out, or null (the question gets 3 seconds)
+        async late() { const asked = guard.late(); await advance(3000); return asked; },
         // one check, as the timer would start it: what it gave, or the error it ended with
         async check(waitMs = 1000) {
             const answer = runner.runNow().then((result) => result, (error) => error);
             await advance(waitMs);
             return Promise.race([answer, new Promise((resolve) => setImmediate(resolve, 'still running'))]);
         },
-        outage: () => JSON.parse(fs.readFileSync(outageFile, 'utf8')),
+        // the file of the outage counter, which is only written once a failed check counted
+        outage: () => (fs.existsSync(outageFile) ? JSON.parse(fs.readFileSync(outageFile, 'utf8')) : { current: null, finished: [] }),
         // the database goes on: every held statement gets its answer, or the error of a connection that was closed
         async wake(how = 'answers') {
             w.db = 'ok';
@@ -200,7 +214,7 @@ test('a database that hangs: each check ends, counts as a failed database check,
         assert.equal(row.evidence.timedOut, 10);
         assert.deepEqual(s.w.backMails, [{ at: backAt, since: firstAt, until: backAt }]);
         assert.equal(s.outage().current, null);
-        assert.equal(s.guard.late(), null, 'no statement is left out');
+        assert.equal(await s.late(), null, 'no statement is left out');
     } finally { s.cleanup(); }
 });
 
@@ -221,7 +235,7 @@ test('a database that refuses the connection keeps its words (the control)', asy
     } finally { s.cleanup(); }
 });
 
-test('writes that never end, with nothing else wrong: the health round ends, the checks count, and nothing is saved twice', async () => {
+test('writes that never end, while the database answers: the health round ends, no check counts as an outage, and nothing is saved twice', async () => {
     const s = setup();
     const results = [{ key: 'kiosk', label: 'Kiosk server', status: 'ok', summary: 'Reachable, 3 ms', detail: {}, latencyMs: 3 }];
     const recorder = createRecorder({
@@ -240,7 +254,7 @@ test('writes that never end, with nothing else wrong: the health round ends, the
         const entry = await round;
         assert.equal(entry.at, new Date(roundAt).toISOString(), 'the round is dated when it measured, not 20 seconds later when its INSERT was given up');
         assert.equal(recorder.runs().length, 1, 'the results stay in memory');
-        assert.equal(recorder.getStatus().lastError, 'The database did not answer within 20 seconds');
+        assert.equal(recorder.getStatus().lastError, HELD);
         assert.equal(s.w.held.length, 1);
 
         // the next round is not blocked: it runs, and its INSERT is not sent after the one that waits
@@ -251,27 +265,26 @@ test('writes that never end, with nothing else wrong: the health round ends, the
         assert.equal(s.w.held.length, 1, 'no second INSERT waits in the pool');
         assert.equal(s.w.sent, sentBefore, 'nothing of the second round reached the pool');
 
-        // the anomaly check counts as a failed database check, although every read would still answer
-        await s.advance(MINUTE - 1000);
-        const first = await s.check();
-        assert.equal(first.message, 'The database has not yet answered a statement of an earlier check');
-        const firstAt = s.now() - 1000;
-        await s.advance(MINUTE - 1000);
-        assert.ok((await s.check()) instanceof Error);
-        assert.equal(s.outage().current.failures, 2);
-        assert.equal(s.w.downMails.length, 1, 'so the fault email is asked for');
-        for (let i = 0; i < 28; i++) { await s.advance(MINUTE - 1000); await s.check(); }
+        // the anomaly check fails and says why, but the database answers: no outage is counted and no email asked for
+        const sweeps = s.w.sweeps;
+        for (let i = 0; i < 30; i++) {
+            await s.advance(MINUTE - 1000);
+            const failed = await s.check();
+            assert.deepEqual([failed.message, failed.held, failed.code], [HELD, true, undefined]);
+        }
+        assert.equal(s.runner.getStatus().lastError, HELD, 'System Health says what holds the checks');
+        assert.deepEqual(s.outage(), { current: null, finished: [] });
+        assert.deepEqual([s.w.downMails.length, s.w.sweeps - sweeps], [0, 0], 'no fault email, and no email job is sent after the statement that waits');
         assert.equal(s.w.held.length, 1, 'half an hour later still one statement waits, not one for each check');
+        assert.equal(s.w.sent, sentBefore, 'and no check sent anything to the pool');
 
-        // writes work again: the held INSERT lands, and the outage is written once
+        // writes work again: the held INSERT lands, the checks go on, and no incident says the database was away
         await s.wake();
         await s.advance(MINUTE - 1000);
         assert.equal((await s.check()).skipped, null);
-        const rows = await s.memory.list({ status: 'all' });
-        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 30 minutes']);
-        assert.equal(Date.parse(rows[0].opened_at), firstAt);
-        assert.deepEqual((await s.memory.events(rows[0].id)).map((event) => event.type), ['opened', 'resolved']);
-        assert.equal(s.w.backMails.length, 1);
+        assert.equal(s.runner.getStatus().lastError, null);
+        assert.deepEqual(await s.memory.list({ status: 'all' }), []);
+        assert.equal(s.w.backMails.length, 0);
     } finally { s.cleanup(); }
 });
 
@@ -286,16 +299,16 @@ test('a write of the check itself that never ends is given up after 20 seconds a
         await s.advance(MINUTE - 1000);
         const first = s.runner.runNow().then((result) => result, (error) => error);
         await s.advance(20000);
-        assert.equal((await first).message, 'The database did not answer within 20 seconds');
+        assert.equal((await first).message, HELD);
         assert.deepEqual(s.w.held.map((job) => job.text), ['UPDATE stand_in /* store.insert */']);
-        for (let i = 0; i < 5; i++) { await s.advance(MINUTE - 1000); assert.ok((await s.check()) instanceof Error); }
+        for (let i = 0; i < 5; i++) { await s.advance(MINUTE - 1000); assert.equal((await s.check()).message, HELD); }
         assert.equal(s.w.held.length, 1, 'the INSERT of the incident was sent once');
         // it lands when the database goes on: the next check finds that incident and opens no second one
         await s.wake();
         await s.advance(MINUTE - 1000);
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' });
-        assert.deepEqual(rows.map((row) => row.fingerprint).sort(), ['services:down:database', 'services:down:kiosk']);
+        assert.deepEqual(rows.map((row) => row.fingerprint), ['services:down:kiosk'], 'one incident, and none about the database, which answered all the time');
         assert.match(rows.find((row) => row.fingerprint === 'services:down:kiosk').explanation, /in the last 2 runs, since 09:04 Singapore time/, 'the time it was measured, not the time the database went on');
     } finally { s.cleanup(); }
 });
@@ -315,7 +328,7 @@ test('a hang that ends with a restart of MySQL (every held statement gets a lost
         const rows = await s.memory.list({ status: 'all' }), { since, until } = rows[0].evidence;
         assert.deepEqual([since.slice(11, 19), until.slice(11, 19)], ['01:10:59', '01:14:06']);
         assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 4 minutes'], 'counted between the two times as the page shows them');
-        assert.equal(s.guard.late(), null);
+        assert.equal(await s.late(), null);
     } finally { s.cleanup(); }
 });
 
@@ -378,10 +391,11 @@ test('a check that took long is not taken for a wake up: the pause counts from i
         s.runner.start();
         await s.advance(20 * MINUTE);
         assert.notEqual((await s.check()).states.spike, 'muted');
-        // the fixes of one check take 6 minutes, longer than the pause allowed between two checks (5 minutes)
-        s.w.slowFixMs = 6 * MINUTE;
+        // the fixes of one check take 4 and a half minutes. The next check starts 5 and a half minutes after the long one
+        // started, which is longer than the pause allowed between two checks (5 minutes), but only one after it ended
+        s.w.slowFixMs = 4.5 * MINUTE;
         const long = s.runner.runNow();
-        await s.advance(6 * MINUTE);
+        await s.advance(4.5 * MINUTE);
         assert.equal((await long).skipped, null);
         s.w.slowFixMs = 0;
         await s.advance(MINUTE - 1000);
@@ -404,7 +418,7 @@ test('a fault email job that goes on after its check is a round of its own, so i
         assert.equal(s.w.mailEnded, 0, 'still waited for one millisecond before the limit');
         await s.advance(1);
         assert.equal(s.w.mailEnded, 1, 'the job ended, so the next fault emails are not held back by it');
-        assert.equal(s.guard.late().message, 'The database has not yet answered a statement of an earlier check');
+        assert.equal((await s.late()).message, HELD, 'the next check waits for that write, and the database answers');
     } finally { s.cleanup(); }
 });
 
