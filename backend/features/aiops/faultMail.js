@@ -8,6 +8,12 @@
 // as a busy CPU never send an email, and neither do test incidents. The switch is "Fault emails" in the incident settings;
 // it starts off.
 //
+// The newest email should fit what the app measures. "Fixed" is only written when the text can say what ended the fault and
+// the newest check found it gone, else the subject says "Closed". A fault that is found again after a last email is mailed
+// at once. One fault gets at most 3 emails an hour: a last email waits until a "Fault" email could still follow it. When a
+// fault comes back within an hour of its last email, the next last email waits until it has stayed closed for an hour.
+// Until then staff get one "Fault" email an hour, if any.
+//
 // An email that cannot go out (the mail account is not set up or the send fails) is tried again at the next check and
 // marked "sent late". A last email that still waits after a day is dropped. A fault that is over before its first email
 // could go out is never mailed; only an outage of the database still gets its last email then. What was sent and what
@@ -21,7 +27,7 @@ const fs = require('fs');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const fixes = require('./fixes');
-const { fixRuns, quietEnd, closedAsFalseAlarm, inOrder, detailOf } = require('./fixRuns');
+const { fixRuns, quietEnd, closingOf, inOrder, detailOf } = require('./fixRuns');
 const { latestStart } = require('./episodes');
 const { unreachable } = require('./outage');
 
@@ -30,7 +36,12 @@ const RECIPIENTS_FILE = 'fault-mail-recipients.json';
 const MINUTE = 60 * 1000;
 const REMIND_AFTER_MS = 30 * MINUTE;
 const FIXED_AFTER_MS = 10 * MINUTE;
-const FOUND_GAP_MS = 60 * MINUTE; // one "found" email per fault per hour: a fault that comes back sooner waits
+const HOUR = 60 * MINUTE;
+const FOUND_GAP_MS = HOUR; // one "found" email per fault per hour, but at once after an email that said it was closed
+const EMAILS_AN_HOUR = 3; // the most about one fault
+const CAME_BACK_QUIET_MS = HOUR; // the quiet time before the last email of a fault that came back soon after one
+const CHECK_WAIT_MS = HOUR; // a last email waits this long for a check that finds the fault gone, then it says "Closed"
+const AWAY_MS = 15 * MINUTE; // no sweep for this long: the PC slept, or the database did not answer (checks run at least every 10 minutes)
 const LATE_MS = 5 * MINUTE; // an email sent this long after it was due says "sent late"
 const DROP_AFTER_MS = 24 * 60 * MINUTE; // a held email older than a day is dropped instead of sent
 const MAX_EPISODES = 200;
@@ -67,8 +78,17 @@ function spanText(from, to) {
 
 // the last emails about the database that wait in the state file: one, or two when an outage ended while one was going out
 function cleanBacks(saved) {
-    return (Array.isArray(saved) ? saved : []).filter((back) => back && ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])));
+    const areTimes = (list) => Array.isArray(list) && list.every((pause) => Array.isArray(pause) && pause.length === 2 && pause.every(Number.isFinite));
+    return (Array.isArray(saved) ? saved : []).map((back) => ({ pauses: [], ...back }))
+        .filter((back) => ['since', 'until', 'dueAt', 'first', 'times'].every((key) => Number.isFinite(back[key])) && areTimes(back.pauses));
 }
+
+// a record in the state file: an object. Anything else there is damaged and left out
+const isRecord = (saved) => !!saved && typeof saved === 'object' && !Array.isArray(saved);
+const cleanEpisodes = (saved) => Object.fromEntries(Object.entries(saved || {}).filter(([, rec]) => isRecord(rec)));
+// the times in the state file, without the ones that are damaged
+const cleanTimes = (saved) => Object.fromEntries(Object.entries(saved || {}).filter(([, at]) => Number.isFinite(at)));
+const cleanSent = (saved) => Object.fromEntries(Object.entries(saved || {}).map(([fault, list]) => [fault, (Array.isArray(list) ? list : []).filter(Number.isFinite)]));
 
 // a real fault: the kiosk server down, or a visitor path step failing at Very high. The database outage has its own
 // emails (outageDown, outageBack), and its incident is written already resolved, so it never comes through here
@@ -97,78 +117,112 @@ function episodeEvents(events, episodeAt) {
     return written.filter((event) => !(ms(event.at) < since));
 }
 
+// A run that started nothing itself: the kiosk server was running, or something else was starting it (joined). A shared
+// start that failed is told as failed
+const idle = (run) => run.nothing || (run.joined && run.started !== false);
+const busy = (run) => `the kiosk server was already ${run.nothing ? 'running, so nothing was started' : 'being started, so this fix started nothing itself'}`;
+
+// No email names a person, because a login name does not belong in a mailbox: it says "an admin", and only when the event
+// names one. A run that started nothing is told as a request and not as a run
 function runLine(run, at) {
-    const ran = run.automatic ? `At ${at} the app ran the fix "${run.label}" by itself` : `At ${at} ${run.by || 'an admin'} approved the fix "${run.label}"`;
+    const fix = run.label ? `the fix "${run.label}"` : 'a fix (its name is not recorded)';
+    const did = run.automatic ? `the app ${idle(run) ? 'was about to run' : 'ran'} ${fix} by itself` : run.by ? `an admin approved ${fix}` : `${fix} ${idle(run) ? 'was asked for' : 'ran'}`;
+    const who = run.automatic || run.by ? '' : ` Who ${idle(run) ? 'asked for' : 'started'} it is not recorded.`;
+    return `At ${at} ${did}${resultOf(run)}${who}`;
+}
+
+function resultOf(run) {
     const why = run.answered === false ? ': the kiosk server did not answer every time' : run.answered === true ? ': the kiosk server answered, but its wall page or the data for it did not load' : '';
-    if (run.nothing) {
+    if (idle(run)) {
         const after = { passed: ' The checks right after that found it working.', failed: ` The checks right after that failed${why}.` };
-        return `${ran}, but the kiosk server was already running, so nothing was started.${after[run.check] || ''}`;
+        return `, but ${busy(run)}.${after[run.check] || ''}`;
     }
-    if (run.check === 'passed') return `${ran}, and the checks right after it found the kiosk server working.`;
-    if (run.check === 'failed') return `${ran}, but the checks right after it failed${why}.`;
-    if (run.started === true) return `${ran}. The start went through, but no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up.`;
-    if (run.started === false) return `${ran}, but the start is recorded as failed${run.message ? `: ${run.message}` : ''}.`;
-    return `${ran}, but no clear result of the start is recorded, so it is not known whether it helped.`;
+    if (run.check === 'passed') return `, and the checks right after it found the kiosk server working.`;
+    if (run.check === 'failed') return `, but the checks right after it failed${why}.`;
+    if (run.started === true) return `. The start went through, but no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up.`;
+    if (run.started === false) return `, but the start is recorded as failed${run.message ? `: ${run.message}` : ''}.`;
+    return `, but no clear result of the start is recorded, so it is not known whether it helped.`;
+}
+
+// more than 2 runs: how many of them started something, before the last 2 are told
+function countLine(runs) {
+    const many = {};
+    for (const run of runs) {
+        const what = idle(run) ? busy(run) : run.started === true ? 'the start went through' : 'the start failed or its result is not recorded';
+        many[what] = (many[what] || 0) + 1;
+    }
+    return `A fix was asked for ${runs.length} times. ${Object.entries(many).map(([what, n]) => `${n === 1 ? 'Once' : `${n} times`} ${what}.`).join(' ')} These are the last 2 times.`;
 }
 
 // the checks after this run found the kiosk server answering, but not its wall page
 const wallFailed = (run) => !!run && run.answered === true;
 
-// The incident closed because its alarm stayed quiet. "The app cannot say that the fix ended the fault" is left out only
-// when quietEnd (fixRuns.js) tells the last run as what ended the fault. That rule is shared with the Maintenance page.
-function quietLines(row, closedAt, run, mine, clock, conf) {
-    const { gone, late, byFix } = quietEnd(row, closedAt, run, conf);
+// The incident closed because its alarm stayed quiet. Only when quietEnd (fixRuns.js) tells the last run as what ended the
+// fault (byFix), the text does not say that the app cannot say it. That rule is shared with the Maintenance page.
+function quietLines(row, closedAt, run, { gone, late, byFix }, mine, clock) {
     const looked = late ? 'After that the app did not look at this alarm for a while (for example closed hours, or the PC was off). When it looked again the alarm was off' : 'It stayed quiet after that';
     const quiet = gone >= 0
         ? `The alarm was last on at ${clock(row.last_seen_at)}. ${looked}, so the incident closed by itself`
         : 'The alarm stayed quiet, so the incident closed by itself';
     const unknown = `The app does not know whether somebody did something on the PC. ${wallFailed(run) ? 'The alarm only asks whether the kiosk server answers, so please look at the wall screen.' : 'Please check that the kiosk works.'}`;
-    if (!mine.length) return `${quiet}. Its timeline is empty, so the app cannot say what was done about it.`;
-    if (!run) return `${quiet}. No fix was run from this incident${mine[0].type === 'reopened' ? ' since it came back' : ''}. ${unknown}`;
+    const cannot = 'The app cannot say what ended the fault.';
+    const back = mine[0].type === 'reopened';
+    // the answer or the check of a fix without its beginning. After a reopening it can belong to a run from before that
+    const result = !back && !mine.some((event) => event.type === 'fix') && mine.find((event) => ['fix-done', 'fix-verified'].includes(event.type) && !detailOf(event).dryRun);
+    if (!run) return `${quiet}. ${result ? `At ${clock(result.at)} the result of a fix was recorded, but its beginning is not, so who started it is not known.` : `No fix was run from this incident${back ? ' since it came back' : ''}.`} ${cannot} ${unknown}`;
     const span = spanText(run.at, closedAt);
-    // a run that found the kiosk server running started nothing, so there is no fix to name
-    const story = `${quiet}${span ? `, ${span} after ${run.nothing ? 'it was found running' : 'the fix ran'}` : ''}.`;
-    return byFix ? story : `${story}${run.nothing ? '' : ' The app cannot say that the fix ended the fault.'} ${unknown}`;
+    // a run that started nothing itself leaves no fix to name
+    const story = `${quiet}${span ? `, ${span} after ${run.nothing ? 'it was found running' : idle(run) ? 'the fix was asked for' : 'the fix ran'}` : ''}.`;
+    return byFix ? story : `${story} ${idle(run) ? cannot : 'The app cannot say that the fix ended the fault.'} ${unknown}`;
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
-// incident, with a false alarm mark before or after that by its time. conf: the incident settings. fixed is false when
-// the closing says nothing about the fault being gone, so the email must not call it fixed.
+// incident, with a false alarm mark before or after that by its time. conf: the incident settings.
+// fixed: the text says what ended the fault (an admin marked it as fixed, or quietEnd names the fix), so the subject may
+// say "Fixed". Without that the page says "Closed" too. measured: the closing says that the fault is gone, so the email
+// waits for a check that shows it.
 function endingOf(row, events, episodeAt, conf = {}) {
     const mine = episodeEvents(events, episodeAt);
     const day = `${sgtTime(episodeAt).split(',')[0]}, `;
     // "9:05 am", with the date when it is another day than the start of the episode
     const clock = (at) => { const text = sgtTime(at); return text.startsWith(day) ? text.slice(day.length) : text; };
-    const runs = fixRuns(mine);
+    const joined = mine.filter((event) => detailOf(event).joined === true).map((event) => event.id);
+    const runs = fixRuns(mine).map((run) => ({ ...run, joined: run.ids.some((id) => joined.includes(id)) }));
     const lines = runs.slice(-2).map((run) => runLine(run, clock(run.at)));
-    if (runs.length > 2) lines.unshift(`A fix ran ${runs.length} times. These are the last 2 runs.`);
+    if (runs.length > 2) lines.unshift(countLine(runs));
 
-    // the event is written after the row, so it can be missing while the row already says who closed the incident
-    const closing = mine.filter((event) => event.type === 'resolved').pop();
-    const closedAt = closing ? closing.at : row.resolved_at;
-    const detail = detailOf(closing);
+    // The event is written after the row, so it can be missing while the row already says that the incident closed. The page
+    // goes by closingOf too: without the event only the row's own mark can say why it closed
+    const closedAt = row.resolved_at;
+    const { reason } = closingOf(row, { resolved: mine.filter((event) => event.type === 'resolved').pop() }, conf);
     const by = row.resolved_by === 'auto' ? null : row.resolved_by;
     const falseAlarm = row.verdict === 'false-alarm';
-    const closedAsFalse = closedAsFalseAlarm(row, closing);
+    const closedAsFalse = reason === 'false-alarm';
     let fixed = !falseAlarm;
+    let measured = fixed;
     if (closedAsFalse) {
-        fixed = false;
-        lines.push(`At ${clock(closedAt)} ${by} marked it as a false alarm, so the incident closed.${falseAlarm ? '' : ' That mark was changed later.'}`);
-    } else if (detail.reason === 'detector-off') {
-        fixed = false;
+        fixed = measured = false;
+        lines.push(`At ${clock(closedAt)} an admin marked it as a false alarm, so the incident closed.${falseAlarm ? '' : ' That mark was changed later.'}`);
+    } else if (reason === 'detector-off') {
+        fixed = measured = false;
         lines.push('Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.');
     } else if (by) {
-        lines.push(`At ${clock(closedAt)} ${by} marked it as fixed.${row.resolve_note ? ` Their note: "${row.resolve_note}"` : ''}`);
+        fixed = fixed && reason === 'person';
+        lines.push(`At ${clock(closedAt)} an admin ${reason === 'person' ? 'marked it as fixed' : 'closed the incident'}.${row.resolve_note ? ` Their note: "${row.resolve_note}"` : ''}`);
     } else {
         const last = runs[runs.length - 1] || null;
-        fixed = !falseAlarm && !wallFailed(last);
-        lines.push(quietLines(row, closedAt, last, mine, clock, conf || {}));
+        const end = quietEnd(row, closedAt, last, conf || {});
+        end.byFix = end.byFix && reason === 'quiet' && !idle(last);
+        fixed = !falseAlarm && end.byFix;
+        measured = !falseAlarm && !wallFailed(last);
+        lines.push(reason === 'quiet' ? quietLines(row, closedAt, last, end, mine, clock)
+            : `The incident closed at ${clock(closedAt)}. Why it closed is not recorded. The app cannot say what ended the fault. Please check that the kiosk works.`);
     }
     if (falseAlarm && !closedAsFalse) {
-        const line = `At ${clock(row.verdict_at)} ${row.verdict_by} marked it as a false alarm.`;
+        const line = `At ${clock(row.verdict_at)} an admin marked it as a false alarm.`;
         lines.splice(ms(row.verdict_at) < ms(closedAt) ? lines.length - 1 : lines.length, 0, line);
     }
-    return { fixed, lines };
+    return { fixed, measured, lines };
 }
 
 // who fixed it and how, as one text
@@ -198,22 +252,73 @@ function createFaultMail(overrides = {}) {
         ready: () => require('../email/service').emailReady(),
         send: (mail) => require('../email/service').sendAdminMail(mail),
         linkBase: () => '',
+        // what the app measured last, only read from memory: the health rounds and the visitor path check of this server
+        health: () => require('./healthRecorder'),
+        pathRuns: () => require('../maintenance/runner').pathInput(),
         ...overrides
     };
     let state = null;
     let running = null;
+    let sweptAt = null;
+    let awakeSince = null;
     const on = () => (d.settings() || {}).faultEmails === true;
-    // the same fault is mailed at most once an hour. An email from "later" than now is from before the PC clock was set
-    // back, so it holds nothing
-    const mailedInTheHour = (fingerprint, atMs) => { const gone = atMs - (Number(state.lastFound[fingerprint]) || 0); return gone >= 0 && gone < FOUND_GAP_MS; };
+    // an email from "later" than now is from before the PC clock was set back, so it holds nothing
+    const inTheHour = (sentMs, atMs) => atMs >= sentMs && atMs - sentMs < HOUR;
+    // The emails about one fault are counted by its fingerprint. lastFound: its last "Fault" email. ended: its last email,
+    // until the next "Fault" one. sentAt: every email of the last hour
+    const inHour = (fault, atMs) => (state.sentAt[fault] || []).filter((sentMs) => inTheHour(sentMs, atMs)).length;
+    function count(fault, at, ends) {
+        state.sentAt[fault] = [...(state.sentAt[fault] || []).filter((sentMs) => inTheHour(sentMs, at)), at];
+        if (ends) state.ended[fault] = at;
+    }
+    function countFound(fault) {
+        const at = d.now().getTime();
+        count(fault, at, false);
+        state.lastFound[fault] = at;
+        delete state.ended[fault];
+    }
+    // a "Fault" email goes out once an hour, and at once when the newest email about the fault said that it was closed
+    const foundMayGo = (fault, atMs) => !!state.ended[fault] || !inTheHour(state.lastFound[fault] || 0, atMs);
+    // the fault began less than an hour after the email that said it was closed
+    const cameBackSoon = (fault, beganMs) => !!state.ended[fault] && beganMs - state.ended[fault] < HOUR;
+    // a last email leaves one place free in the hour, so the "Fault" email that may have to follow it never waits
+    const lastMayGo = (fault, atMs) => inHour(fault, atMs) <= EMAILS_AN_HOUR - 2;
+    // since when that place is free
+    const freeSince = (fault, atMs) => { const list = state.sentAt[fault] || []; return Math.min(atMs, (list[list.length - 2] || 0) + HOUR); };
+
+    // The newest check of what the fault is about, as { ok, warn, at }, or null when there is none, when it is too old to speak
+    // for now (two rounds and a minute) or when it did not look at this step
+    function newestCheck(row) {
+        let found = null;
+        let at = NaN;
+        let maxAgeMs = 0;
+        if (row.detector === 'path') {
+            const { runs = [], intervalSeconds } = d.pathRuns() || {};
+            const run = runs[runs.length - 1];
+            const step = run ? run.steps.find((one) => one.key === row.subject) : null;
+            if (step) { found = step.state; at = ms(run.at); maxAgeMs = 2 * intervalSeconds * 1000 + MINUTE; }
+        } else {
+            const result = d.health().latest('kiosk');
+            if (result) { found = result.status; at = ms(result.at); maxAgeMs = d.health().maxAgeMs('kiosk'); }
+        }
+        const age = d.now().getTime() - at;
+        return ['ok', 'warn', 'down'].includes(found) && age >= 0 && age <= maxAgeMs ? { ok: found === 'ok', warn: found === 'warn', at } : null;
+    }
+    function checkText(row, check) {
+        const path = row.detector === 'path';
+        if (!check) return `The app has no recent ${path ? 'visitor path check of this step' : 'check of the kiosk server'}, so it cannot say whether the fault is gone.`;
+        const when = `The newest ${path ? 'visitor path check' : 'check of the kiosk server'}, at ${sgtTime(check.at)},`;
+        if (check.ok) return `${when} ${path ? 'found this step working' : 'got an answer'}.`;
+        return `${when} ${!path ? 'got no answer' : check.warn ? 'gave a warning for this step' : 'did not find this step working'}, so the app cannot say that the fault is gone.`;
+    }
 
     function load() {
         if (state) return state;
         const saved = readJson(d.stateFile(), null);
         // no file or an unreadable one: the faults open now are only recorded, never mailed (no burst of old faults)
         state = saved && typeof saved === 'object' && saved.version === 1
-            ? { version: 1, primed: saved.primed === true, episodes: saved.episodes || {}, lastFound: saved.lastFound || {}, outage: saved.outage || null, backs: cleanBacks(saved.backs) }
-            : { version: 1, primed: false, episodes: {}, lastFound: {}, outage: null, backs: [] };
+            ? { version: 1, primed: saved.primed === true, episodes: cleanEpisodes(saved.episodes), lastFound: cleanTimes(saved.lastFound), ended: cleanTimes(saved.ended), sentAt: cleanSent(saved.sentAt), outage: isRecord(saved.outage) ? saved.outage : null, backs: cleanBacks(saved.backs) }
+            : { version: 1, primed: false, episodes: {}, lastFound: {}, ended: {}, sentAt: {}, outage: null, backs: [] };
         return state;
     }
 
@@ -285,13 +390,33 @@ function createFaultMail(overrides = {}) {
 
     const lateWord = (dueMs, nowMs) => (nowMs - dueMs >= LATE_MS ? ' (sent late)' : '');
 
+    // the "Fault" email of this incident went out and its last email did not
+    const waits = (rec) => !!rec.found && rec.found !== 'skipped' && !rec.fixed;
+    const comings = (rec, events) => (rec.before || 0) + events.filter((event) => event.type === 'reopened' && ms(event.at) > ms(rec.first || rec.found)).length;
+    // The emails follow the fault, not the incident. A fault that comes back after the cooldown opens a new incident, and
+    // when an earlier one still waits for its last email, the new one takes over, so one last email speaks for both
+    async function earlierOf(id, rec) {
+        const hit = Object.entries(state.episodes).find(([other, old]) => other !== id && old.fingerprint === rec.fingerprint && waits(old));
+        return hit ? { id: hit[0], old: hit[1], before: comings(hit[1], await d.store.events(hit[0])) + 1 } : null;
+    }
+    function takeOver(rec, { id, old, before }) {
+        Object.assign(rec, { found: old.found, first: old.first || old.found, before, again: old.again });
+        delete state.episodes[id];
+    }
+
     async function sweepOnce() {
         load();
         const nowMs = d.now().getTime();
+        // after a start, a sleep or a changed clock the newest check can be from before it, and the next one is minutes away
+        if (sweptAt === null || nowMs < sweptAt || nowMs - sweptAt > AWAY_MS) awakeSince = nowMs;
+        sweptAt = nowMs;
         if (!on()) {
-            // switched off: nothing waits, and switching on again starts by recording what is open
-            if (state.primed || Object.keys(state.episodes).length || state.backs.length) {
-                state = { version: 1, primed: false, episodes: {}, lastFound: {}, outage: null, backs: [] };
+            // Switched off: nothing goes out, and switching on again starts by recording what is open. What staff were told
+            // is kept, so a fault whose "Fault" email went out still gets its last email when the emails are on again
+            const kept = Object.entries(state.episodes).filter(([, rec]) => waits(rec));
+            if (state.primed || kept.length < Object.keys(state.episodes).length) {
+                state.primed = false;
+                state.episodes = Object.fromEntries(kept);
                 save();
             }
             return { sent: 0 };
@@ -300,12 +425,14 @@ function createFaultMail(overrides = {}) {
         await sendBack().catch((error) => console.warn(`[fault emails] ${error.message}`));
         const store = d.store;
         const openRows = await store.listOpen();
+        if (state.outage && !state.outage.answered) { state.outage.answered = true; save(); } // the next outage is another one
         const open = openRows.filter(isFault);
         let list = null;
         const who = async () => { if (!list) list = await addresses(); return list; };
         let sent = 0;
         let changed = false;
         if (!state.primed) await who(); // the address file is written before the first outage can need it
+        const looking = (d.settings() || {}).enabled !== false;
 
         for (const row of open) {
             const id = String(row.id);
@@ -313,86 +440,129 @@ function createFaultMail(overrides = {}) {
             const at = episodeStart(row, events);
             let rec = state.episodes[id];
             if (rec && rec.episodeAt !== at) {
-                // opened again: a new fault once its fixed email went out (or it was never mailed), the same one inside the 10 minutes
-                if (rec.fixed || !rec.found || rec.found === 'skipped') rec = null;
-                else { rec.episodeAt = at; rec.resolvedAt = null; changed = true; }
+                // opened again: a new fault once its last email went out (or it was never mailed), the same one before that
+                if (!waits(rec)) rec = null;
+                else { rec.episodeAt = at; rec.back = true; changed = true; }
             }
             if (!rec) {
-                rec = { episodeAt: at, fingerprint: row.fingerprint, found: state.primed ? null : 'skipped', reminder: null, fixed: null, resolvedAt: null };
+                rec = { episodeAt: at, fingerprint: row.fingerprint, found: state.primed ? null : 'skipped', reminder: null, fixed: null };
                 state.episodes[id] = rec;
                 changed = true;
             }
-            if (!rec.found) {
-                const last = Number(state.lastFound[row.fingerprint]) || 0;
-                if (mailedInTheHour(row.fingerprint, nowMs)) continue; // came back within the hour: it waits, it is not dropped
-                const due = Math.max(ms(at) || nowMs, last + FOUND_GAP_MS);
+            const fault = row.fingerprint;
+            // open when the emails were switched on: only recorded, unless the newest email about it said that it was closed
+            if (rec.found === 'skipped') {
+                if (!state.ended[fault]) continue;
+                rec.found = null;
+            }
+            // with the detection off nobody looks whether it is still there, and a check that found it working means that
+            // its incident is about to close
+            const check = newestCheck(row);
+            if (!looking || (check && check.ok)) continue;
+            // rec.back: it came back, and no email has said so yet. Within the hour that waits, it is not dropped
+            if ((!rec.found || rec.back) && foundMayGo(fault, nowMs)) {
+                const ended = state.ended[fault];
+                const again = cameBackSoon(fault, ms(at));
+                const earlier = rec.found ? null : await earlierOf(id, rec);
+                const times = rec.found ? comings(rec, events) : earlier ? earlier.before : 0;
+                const due = Math.max(ms(at) || nowMs, ended || (state.lastFound[fault] || 0) + FOUND_GAP_MS);
                 const late = lateWord(due, nowMs);
                 const lines = [
                     `${row.title}.`,
                     row.explanation || '',
                     `Found at ${sgtTime(at)} (Singapore time). Severity: ${row.severity === 'critical' ? 'Very high' : 'High'}.`,
+                    again ? `The email of ${sgtTime(ended)} said that the incident of this fault was closed. The fault is open again. You will get the next email about its end once it has stayed closed for an hour.` : '',
+                    times ? `It closed and came back ${times === 1 ? 'once' : `${times} times`} since the first email about it.` : '',
                     'Someone needs to look at it. Open the Maintenance page to see the details and the fix it offers, if any.'
                 ].filter(Boolean);
-                const count = await deliver('found', `Fault: ${row.title}${late}`, lines, await who(), row.id);
-                if (count) {
-                    rec.found = new Date(nowMs).toISOString();
-                    state.lastFound[row.fingerprint] = nowMs;
-                    await note(row.id, 'found', count, late);
+                const admins = await deliver('found', `Fault: ${row.title}${late}`, lines, await who(), row.id);
+                if (admins) {
+                    if (earlier) takeOver(rec, earlier);
+                    const first = rec.first || rec.found || new Date(nowMs).toISOString();
+                    Object.assign(rec, { found: new Date(nowMs).toISOString(), first, reminder: null, back: false, again: again || !!rec.again });
+                    countFound(fault);
+                    save(); // at once, so a stop or an error after this never sends it again
+                    await note(row.id, 'found', admins, late);
                     sent++;
-                    changed = true;
                 }
                 continue;
             }
-            if (rec.found !== 'skipped' && !rec.reminder && !row.acknowledged_at && nowMs - ms(rec.found) >= REMIND_AFTER_MS) {
+            const openSince = Math.max(ms(rec.found), ms(at)); // not a number, so no reminder, before the "Fault" email
+            if (!rec.reminder && !row.acknowledged_at && nowMs - openSince >= REMIND_AFTER_MS && inHour(fault, nowMs) < EMAILS_AN_HOUR) {
                 const lines = [
                     `${row.title}.`,
                     `This fault is still open ${minutesText(nowMs - ms(at))} after it was found.`,
                     row.explanation || '',
                     'Someone needs to look at it. Open the Maintenance page to see the details and the fix it offers, if any.'
                 ].filter(Boolean);
-                const count = await deliver('reminder', `Still open: ${row.title}`, lines, await who(), row.id);
-                if (count) {
+                const admins = await deliver('reminder', `Still open: ${row.title}`, lines, await who(), row.id);
+                if (admins) {
                     rec.reminder = new Date(nowMs).toISOString();
-                    await note(row.id, 'reminder', count, false);
+                    rec.back = false;
+                    count(fault, d.now().getTime(), false);
+                    save();
+                    await note(row.id, 'reminder', admins, false);
                     sent++;
-                    changed = true;
                 }
             }
         }
 
-        // fixed: a mailed fault that has stayed fixed for 10 minutes
         const openIds = new Set(open.map((row) => String(row.id)));
-        for (const [id, rec] of Object.entries(state.episodes)) {
-            if (openIds.has(id) || rec.fixed) continue;
-            if (!rec.found || rec.found === 'skipped') { delete state.episodes[id]; changed = true; continue; }
+        const over = () => Object.entries(state.episodes).filter(([id]) => !openIds.has(id));
+        // closed before its own email went out: nothing to tell, unless an earlier incident of the fault waits for its last one
+        for (const [id, rec] of over().filter(([, one]) => !one.fixed && !waits(one))) {
+            const row = await store.get(id);
+            const earlier = row && row.status === 'resolved' ? await earlierOf(id, rec) : null;
+            if (earlier) takeOver(rec, earlier);
+            else delete state.episodes[id];
+            changed = true;
+        }
+        // the last email: a mailed fault that has stayed closed for 10 minutes, or for an hour when it came back soon
+        for (const [id, rec] of over().filter(([, one]) => waits(one))) {
             const row = await store.get(id);
             if (!row) { delete state.episodes[id]; changed = true; continue; }
-            const resolvedMs = ms(row.resolved_at);
+            const fault = row.fingerprint;
+            const quietUntil = ms(row.resolved_at) + (rec.again ? CAME_BACK_QUIET_MS : FIXED_AFTER_MS);
             // closed a moment ago, or still open but no longer a fault (its severity went down): wait
-            if (!(nowMs - resolvedMs >= FIXED_AFTER_MS)) continue;
-            if (nowMs - resolvedMs - FIXED_AFTER_MS > DROP_AFTER_MS) { rec.fixed = 'dropped'; changed = true; continue; }
+            if (!(nowMs >= quietUntil) || !lastMayGo(fault, nowMs)) continue;
+            const due = Math.max(quietUntil, freeSince(fault, nowMs));
+            if (nowMs - due > DROP_AFTER_MS) { rec.fixed = 'dropped'; changed = true; continue; }
             const events = await store.events(row.id);
-            const late = lateWord(resolvedMs + FIXED_AFTER_MS, nowMs);
+            const late = lateWord(due, nowMs);
             // the last episode: the incident can have come back and closed again since the check that saw it open
             const at = episodeStart(row, events);
             const ending = endingOf(row, events, at, d.settings());
-            const back = events.filter((event) => event.type === 'reopened' && ms(event.at) > ms(rec.found)).length;
+            const back = comings(rec, events);
             const span = spanText(at, row.resolved_at);
             // with a short cooldown the same fault opens as a new incident instead of coming back on this one, and it
             // can be a warning now (questions that load but are empty)
-            const again = openRows.find((other) => other.fingerprint === row.fingerprint);
+            const again = openRows.find((other) => other.fingerprint === fault);
+            const newer = again && state.episodes[again.id];
+            // The new incident is a fault that no email named yet: it takes over, as if the old one had come back. So its
+            // closing sends the one last email, and while it lasts it gets the emails of a fault that came back
+            if (newer && (!newer.found || newer.found === 'skipped')) {
+                takeOver(newer, { id, old: rec, before: back + 1 });
+                newer.back = true;
+                changed = true;
+                continue;
+            }
+            const check = newestCheck(row);
+            const gone = !!check && check.ok;
+            // the newest check still finds the fault, or there is none: it waits, and after an hour of checks it goes out as "Closed"
+            if (ending.measured && !again && !gone && nowMs - Math.max(due, awakeSince) < CHECK_WAIT_MS) continue;
             const lines = [
                 `${row.title}: the incident is closed.`,
                 back ? `It closed and came back ${back === 1 ? 'once' : `${back} times`} after the first email. This email is about the last time.` : '',
-                `It ${back ? 'came back' : 'was found'} at ${sgtTime(at)} and the incident closed at ${sgtTime(row.resolved_at)} (Singapore time)${span ? `, ${span} later` : ''}. ${again ? `The same fault is open again now, as incident ${again.id}.` : 'It has stayed closed since then.'}`,
+                `It ${back ? 'came back' : 'was found'} at ${sgtTime(at)} and the incident closed at ${sgtTime(row.resolved_at)} (Singapore time)${span ? `, ${span} later` : ''}. ${!again ? checkText(row, check) : isFault(again) ? `The same fault is open again now, as incident ${again.id}.` : `The same check found something again: incident ${again.id} is open now, as a warning. There is no email about a warning.`}`,
                 ...ending.lines
             ].filter(Boolean);
-            const count = await deliver('fixed', `${ending.fixed && !again ? 'Fixed' : 'Closed'}: ${row.title}${late}`, lines, await who(), row.id);
-            if (count) {
+            const admins = await deliver('fixed', `${ending.fixed && !again && gone ? 'Fixed' : 'Closed'}: ${row.title}${late}`, lines, await who(), row.id);
+            if (admins) {
                 rec.fixed = new Date(nowMs).toISOString();
-                await note(row.id, 'fixed', count, late);
+                count(fault, d.now().getTime(), true);
+                save();
+                await note(row.id, 'fixed', admins, late);
                 sent++;
-                changed = true;
             }
         }
         if (!state.primed) { state.primed = true; changed = true; }
@@ -415,56 +585,79 @@ function createFaultMail(overrides = {}) {
     }
 
     // The database does not answer for long enough to count (outage.js). engine.js calls this at every failed check, so an
-    // outage that starts within an hour of the last email is mailed when the hour is over, if it still lasts then. The
-    // addresses come from the saved list.
+    // outage that starts within an hour of the last "Fault" email is mailed when the hour is over, if it still lasts then.
+    // After an email that said the database answers again it is mailed at once. The addresses come from the saved list.
+    // When the checks pause during an outage (the PC slept, the admin server was off), outage.js counts the time after the
+    // pause as a new one. While the database has not answered since (answered), it is still the same outage.
     async function outageDown(outage) {
         if (!on() || !outage || !outage.since || busy) return;
         load();
         const nowMs = d.now().getTime();
-        if ((state.outage && state.outage.since === outage.since && state.outage.down) || mailedInTheHour(DATABASE, nowMs)) return;
+        if (!state.outage || state.outage.answered || state.outage.back) {
+            state.outage = { since: outage.since, down: false, back: false, again: false };
+            save();
+        }
+        const { since } = state.outage;
+        // told already, unless a check failed after a newer email (about an earlier outage) said that the database answers
+        const told = state.outage.down && !(outage.lastFailedAt > state.ended[DATABASE]);
+        if (told || !foundMayGo(DATABASE, nowMs)) return;
+        const again = cameBackSoon(DATABASE, since);
         const lines = [
             'The database is not answering.',
-            `The admin server has not reached the MySQL database since ${sgtTime(outage.since)} (Singapore time). While it is down, sign offs, the admin page and the checks cannot save anything.`,
-            'Check that MySQL is running on the kiosk PC. You will get another email once it has answered again for about 10 minutes.'
-        ];
+            `The admin server has not reached the MySQL database since ${sgtTime(since)} (Singapore time). While it is down, sign offs, the admin page and the checks cannot save anything.`,
+            again ? `The email of ${sgtTime(state.ended[DATABASE])} said that the database was answering again. It has stopped again.` : '',
+            `Check that MySQL is running on the kiosk PC. You will get another email once it has answered again for about ${again ? 'an hour' : '10 minutes'}.`
+        ].filter(Boolean);
         const list = (readJson(d.recipientsFile(), null) || {}).emails || [];
         const ok = !!await deliverDatabase(outage, 'database-down', 'Fault: Database not answering', lines, Array.isArray(list) ? list : []);
-        state.outage = { since: outage.since, down: ok, back: false };
-        if (ok) state.lastFound[DATABASE] = nowMs;
+        Object.assign(state.outage, { down: ok, again });
+        if (ok) countFound(DATABASE);
         save();
     }
 
+    const quietOf = (back) => (Number.isFinite(back.quietMs) ? back.quietMs : FIXED_AFTER_MS);
+
     // The database answered again (engine.js asks for this only after a query got an answer). As for the other faults, the
-    // last email waits 10 minutes, so nobody reads "answering again" while it goes down again. While it waits, every
-    // other outage joins it, so there is one last email for all of them. When none waits, an outage that was over before
-    // its own first email was due gets none. An outage whose first email could not go out still gets its last one.
+    // last email waits 10 minutes (an hour when it came back soon), so nobody reads "answering again" while it goes down
+    // again. While it waits, every other outage joins it, so there is one last email for all of them. An outage whose first
+    // email could not go out still gets its last one. With the emails switched off, only one that staff know about does.
     function outageBack(record) {
-        if (!on() || !record || !record.since) return;
+        if (!record || !record.since) return;
         load();
+        if (state.outage) state.outage.answered = true;
         const known = state.outage && state.outage.since === record.since ? state.outage : null;
         if ((known && known.back) || state.backs.some((back) => back.since === record.since)) return;
-        const held = !(known && known.down) && mailedInTheHour(DATABASE, record.lastFailedAt);
-        const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: d.now().getTime() + FIXED_AFTER_MS };
+        const mailed = !!known && known.down;
         const waiting = state.backs[state.backs.length - 1];
-        if (waiting && waiting !== busy) Object.assign(waiting, newest, { times: waiting.times + 1 });
-        else if (!held) state.backs.push({ ...newest, first: record.since, times: 1 });
+        const joins = !!waiting && waiting !== busy;
+        const quietMs = Math.max(known && known.again ? CAME_BACK_QUIET_MS : FIXED_AFTER_MS, joins ? quietOf(waiting) : 0);
+        const heardAt = d.now().getTime();
+        const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: heardAt + quietMs, quietMs, heardAt, pauses: [] };
+        // The parts of an outage with a pause of the checks come together, at the first answer after the last of them. So a
+        // part that began after the end of the one before it, and before that one was handed in (heardAt), goes on with the
+        // same outage: no check found the database answering in between
+        if (joins && record.since > waiting.until && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...waiting.pauses, [waiting.until, record.since]] });
+        else if (joins) Object.assign(waiting, newest, { times: waiting.times + 1 });
+        else if (mailed || on()) state.backs.push({ ...newest, first: record.since, times: 1 });
         save();
     }
 
     // the last email that is due (the sweep calls this), one at each check, so the database was asked right before it
     async function sendBack() {
         const nowMs = d.now().getTime();
-        // the PC clock was set back: the 10 minutes start again
-        for (const back of state.backs) back.dueAt = Math.min(back.dueAt, nowMs + FIXED_AFTER_MS);
-        const due = () => (busy ? null : state.backs.find((back) => back.dueAt <= nowMs));
+        // the PC clock was set back: the quiet time starts again
+        for (const back of state.backs) Object.assign(back, { dueAt: Math.min(back.dueAt, nowMs + quietOf(back)), heardAt: Math.min(back.heardAt, nowMs) });
+        const due = () => (busy || !lastMayGo(DATABASE, nowMs) ? null : state.backs.find((back) => back.dueAt <= nowMs));
         if (!due()) return;
         // the address list is read from the database, so this query shows whether it really answers now
         const list = await addresses(true);
         const back = due(); // read again, because an outage can join it while the database answers
         if (!list || !back) return;
         const down = back.times > 1 ? `it was down ${back.times} times since ${sgtTime(back.first)}` : `it was down from ${sgtTime(back.since)}`;
-        const dropped = nowMs - back.dueAt > DROP_AFTER_MS;
-        if (!dropped && !await deliverDatabase(back, 'database-back', `Fixed: Database answering again (${down})${lateWord(back.dueAt, nowMs)}`, backLines(back), list)) return;
+        const dueMs = Math.max(back.dueAt, freeSince(DATABASE, nowMs));
+        const dropped = nowMs - dueMs > DROP_AFTER_MS;
+        if (!dropped && !await deliverDatabase(back, 'database-back', `Database answering again (${down})${lateWord(dueMs, nowMs)}`, backLines(back), list)) return;
+        if (!dropped) count(DATABASE, d.now().getTime(), true);
         state.backs = state.backs.filter((other) => other !== back);
         if (state.outage && state.outage.since === back.since) state.outage.back = true;
         save();
@@ -472,11 +665,19 @@ function createFaultMail(overrides = {}) {
 
     function backLines(back) {
         const from = sgtTime(back.since);
-        // not known when the PC slept or the server was off (until is then the last check that failed)
+        const { pauses } = back;
+        const [[pausedAt, wentOnAt] = []] = pauses;
+        const paused = pauses.length > 1
+            ? `The checks paused ${pauses.length} times after that (for example the PC slept or the admin server was off), and each time they went on it still did not answer.`
+            : `Between ${sgtTime(pausedAt)} and ${sgtTime(wentOnAt)} the checks paused (for example the PC slept or the admin server was off), and after that it still did not answer.`;
+        // not known when the PC slept or the server was off: until is then the last failed check on record. The failed checks
+        // of the first 5 minutes after a pause are not on record when the database answers or the checks pause again in them
         const when = !(back.until >= back.since)
             ? `The first check that failed was at ${from} (Singapore time). The PC's clock went back after that, so how long it was not answering is not known.`
+            : pauses.length
+                ? `The first check that failed was at ${from} (Singapore time). ${paused} ${back.endKnown ? `It answered again at ${sgtTime(back.until)}.` : `The last failed check on record was at ${sgtTime(back.until)}. When it came back after that is not known.`}`
             : !back.endKnown
-                ? `The first check that failed was at ${from} and the last one at ${sgtTime(back.until)} (Singapore time). When it came back after that is not known.`
+                ? `The first check that failed was at ${from} and the last one on record at ${sgtTime(back.until)} (Singapore time). When it came back after that is not known.`
                 : `It was not answering from ${from} to ${sgtTime(back.until)} (Singapore time), ${spanText(back.since, back.until)}.`;
         return [
             'The database is answering again.',
