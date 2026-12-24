@@ -155,7 +155,7 @@ test('a delete leaves an audit line before the first photo goes and one with the
     db.before = (sql) => { if (/INSERT INTO audit_logs/.test(sql)) order.push('audit line'); return null; };
     t.mock.method(fs.promises, 'unlink', async (file) => {
         order.push('photo');
-        if (path.basename(file) === path.basename(unused[1])) throw Object.assign(new Error(`EBUSY: ${file}`), { code: 'EBUSY' });
+        if (path.basename(file) === `${path.basename(unused[1])}.removing`) throw Object.assign(new Error(`EBUSY: ${file}`), { code: 'EBUSY' });
         return unlink(file);
     });
     assert.deepEqual(await askDelete({ count: 3 }), { status: 200, success: true, total: 3, deleted: 2, failed: 1, code: 'EBUSY', kept: 0, left: 0, stopped: null });
@@ -168,6 +168,29 @@ test('a delete leaves an audit line before the first photo goes and one with the
     const auditSentence = vm.runInThisContext(`${source}\nauditSentence;`, { filename: 'audit.js' });
     assert.deepEqual(lines.map(auditSentence), [{ text: 'started to delete photos that belong to no submission (3 photos)', known: true },
         { text: 'deleted photos that belong to no submission (2 deleted, 1 not deleted)', known: true }]);
+});
+
+test('the last question about a photo sees a save that is still open too, and every connection is given back', async () => {
+    const OPEN = 'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED';
+    [1, 2, 3].forEach(photo);
+    const unused = [photo(), photo()];
+    db.asked.length = 0;
+    assert.equal((await askDelete({ count: 2 })).deleted, 2);
+    // for each photo two questions as they are, then two that each have the setting right before them
+    const asked = db.asked.map(({ sql }) => (sql === OPEN ? 'open' : / LIKE /.test(sql) ? 'question' : '')).filter(Boolean);
+    const one = ['question', 'question', 'open', 'question', 'open', 'question'];
+    assert.deepEqual(asked, [...one, ...one]);
+    assert.equal(db.held, 0);
+    assert.deepEqual(unused.map(isThere), [false, false]);
+
+    // no answer to the last question: the photo stays, and the connection does not go back with its setting
+    const third = photo();
+    let questions = 0;
+    db.before = (sql) => (/ LIKE /.test(sql) && ++questions === 3 ? Object.assign(new Error('closed'), { code: 'ECONNRESET' }) : null);
+    const answer = await askDelete({ count: 1 });
+    db.before = () => null;
+    assert.deepEqual([answer.deleted, answer.left, answer.stopped], [0, 1, 'ECONNRESET']);
+    assert.deepEqual([db.held, db.destroyed, isThere(third)], [0, 1, true]);
 });
 
 test('the audit line keeps both numbers when they are large, although a target is cut after 50 characters', async (t) => {
