@@ -15,7 +15,8 @@ const byRoute = new WeakSet();
 const fromOutside = new WeakMap();
 const MAX_INT = 2147483647;
 
-function logAudit(action, adminUsername, targetType = null, targetId = null, req = null) {
+// at: when it was asked for, when that is earlier than now (Start kiosk answers up to half a minute later)
+function logAudit(action, adminUsername, targetType = null, targetId = null, req = null, at = undefined) {
     if (req && fromOutside.get(req) === action) return; // a route that writes the same row later than its answer
     if (req) byRoute.add(req);
     // target_id is an INT column: text ids go into target_type instead
@@ -33,7 +34,7 @@ function logAudit(action, adminUsername, targetType = null, targetId = null, req
     };
     // a request without a sign in (a forgotten password) can take only a few of the places for waiting entries
     const open = Boolean(req) && !(req.session && req.session.user);
-    if (pendingAudit.keep(entry, { open })) return;
+    if (pendingAudit.keep(entry, { open, at })) return;
 
     // no started server (a test or a script), or the file could not be written: fire and forget, like the original
     db.run('INSERT INTO audit_logs (action, admin_username, target_type, target_id, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
@@ -43,9 +44,9 @@ function logAudit(action, adminUsername, targetType = null, targetId = null, req
 }
 
 // the row that core/auditActions.js makes from the answer of a route, unless the route wrote one itself
-function logForRoute(action, adminUsername, targetType, targetId, req) {
+function logForRoute(action, adminUsername, targetType, targetId, req, at) {
     if (byRoute.has(req)) return;
-    logAudit(action, adminUsername, targetType, targetId, req);
+    logAudit(action, adminUsername, targetType, targetId, req, at);
     fromOutside.set(req, action);
 }
 

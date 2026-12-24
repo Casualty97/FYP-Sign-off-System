@@ -248,6 +248,10 @@
 const express = require('express');
 const { normalizeVipTabletIp } = require('../feedback/vipTablet');
 const router = express.Router();
+// <Jun Kai start> an admin who has to type the password again and typed a wrong one: that try has its row, a database that does
+// not answer has none
+const logWrongPassword = (err, username, req) => { if (err && loginLimit.isWrongPassword(err)) logAudit('PASSWORD_VERIFY_FAILED', username, null, null, req); };
+// <Jun Kai end>
 const auth = require('../../core/auth');
 // <Jun Kai start>
 const rememberMe = require('../../core/rememberMe');
@@ -617,6 +621,7 @@ router.post('/lost-found-reports/:id/contact', auth.requireAuth, auth.requireAdm
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Report id required' });
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
+        logWrongPassword(loginErr, username, req);
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can see a contact.' });
         lostFoundStore.getLostFoundContact(id, (err, contact) => {
@@ -638,6 +643,7 @@ router.post('/lost-found-reports/export.csv', auth.requireAuth, auth.requireAdmi
     const password = req.body && req.body.password;
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
+        logWrongPassword(loginErr, username, req);
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can export the contacts.' });
         exportLostFoundCsv(req, res, username);
@@ -3199,6 +3205,7 @@ router.post('/verify-photo-access', auth.requireAuth, auth.requireAdmin, request
     }
     
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err) {
             return res.status(401).json({ error: 'Invalid password' });
         }
@@ -3232,6 +3239,7 @@ router.post('/decrypt-email', auth.requireAuth, requestLimit.passwordChecks, (re
     
     // Verify the user's password first
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err) {
             console.error('❌ Password verification failed:', err);
             return res.status(401).json({ error: 'Invalid password' });
@@ -4063,6 +4071,7 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
     
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
@@ -4154,6 +4163,7 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
     
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
@@ -4252,6 +4262,7 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
                 // <Jun Kai start> a wrong password gets the 401 below, so requestLimit.passwordChecks counts it. It was
                 // answered as a failed ZIP, which is not counted, so only the limit on downloads held for wrong ones. An
                 // error of the database is not a wrong password
+                logWrongPassword(err, username, req);
                 if (err && (err.code || err.fatal)) reject(err);
                 else resolve(user);
                 // <Jun Kai end>

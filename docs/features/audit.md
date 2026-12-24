@@ -17,12 +17,12 @@ Every admin action that changes something leaves a row, and the page lists the r
 
 Logged:
 
-- Accounts: every sign in, sign out, wrong password and lock, each step of a password reset, and adding, editing, deleting, restoring and permanently deleting a user.
+- Accounts: every sign in, sign out and lock, every wrong password at the sign in and where a page asks for it again, each step of a password reset, and adding, editing, deleting, restoring and permanently deleting a user.
 - Visitor data: editing or deleting feedback, viewing an email or a contact, downloads and exports, the archives, the clean ups, Lost & Found, VIPs, approving or rejecting a pledge, and an email that is sent again or by hand.
 - The kiosk: questions, overlays, themes, pictures, music, texts, pledge topics, the parameters, the countdown, the mail account, the test email, the AI settings, the detection settings and the answers to an incident.
-- The servers: Start kiosk, Close kiosk, hibernate, restart, automatic or manual mode, every change of the operating hours, the hardware settings and alert lines, the health settings, the tablet names, the Bluetooth assets and their settings, and the layout of the Dashboard and System Health.
+- The servers: Start kiosk, Close kiosk, hibernate, restart, automatic or manual mode, every change of the operating hours, the hardware settings and alert lines, the health settings, the tablet names, the Bluetooth assets and their settings, and the layout of the Dashboard and System Health (moving several cards gives one row in 10 minutes).
 
-Not logged, because nothing is changed: opening a page, a preview, a check before a save, Check now, Translate, and a button that found nothing to do (Close kiosk while it is closed already). What visitors and tablets send is no admin action. A start or stop by the operating hours is in the History list of the Operating Hours page. The retention clean up that runs by itself writes no row, only the one an admin starts does. A visitor archive has its row when the run ends. The full list with the reason for each route is in tests/unit/auditRoutes.test.js, and a new route fails that test until it is on it.
+Not logged, because nothing is changed: opening a page, a preview, a check before a save, Check now, Translate, and Close kiosk while it is closed already. A save has its row also when the values were the same as before. What visitors and tablets send is no admin action. A start or stop by the operating hours is in the History list of the Operating Hours page. The retention clean up that runs by itself writes no row, only the one an admin starts does. A visitor archive has its row when the run ends. The full list with the reason for each route is in tests/unit/auditRoutes.test.js, and a new route fails that test until it is on it.
 
 What a row never holds: a password, a login, the name or email of a visitor or a VIP, or the text of a question. An added VIP shows its number, a removed one only that it happened. The username that was typed at a failed sign in is shown.
 
@@ -30,7 +30,7 @@ What a row never holds: a password, a login, the name or email of a visitor or a
 
 Most routes call logAudit of backend/core/audit.js after their work. For the others backend/core/auditActions.js stands in front of the routes and looks at the answer. It writes the row when the answer says that it worked. It writes none when the answer is an error, says `success: false`, or says that no record was changed. The text of the row comes from the answer, the saved settings or a checked part of the address, never from what the browser sent. The row is on the disk before the answer leaves. So Restart and Hibernate have their row, and an admin who closes the page too early has it too.
 
-The page can send the same request twice, for example after a double click. Two equal requests of one admin within 2 seconds, with nothing in between, give one row. Adding a question, a user or an overlay twice and sending two emails are two actions, so these give two rows.
+The page can send the same request twice, for example after a double click. For the actions of auditActions.js, two equal requests of one admin within 2 seconds, with nothing in between, give one row. The row has the time of the press, also when the answer comes later (Start kiosk). Adding a question, a user or an overlay twice and sending two emails are two actions, so these give two rows.
 
 The three downloads of the feedback, the archive and the photos write their row when the password was right and the download starts, so a wrong password no longer looks like a download. Rows from before 25 Dec 2026 can be such tries.
 
@@ -61,8 +61,10 @@ What can still be lost:
 
 - The entry of a data export (DATA_EXPORT_...), when the connection breaks at that moment. backend/features/archive/exportRoutes.js still has a logAudit of its own that writes straight to the database.
 - The entry of a kiosk start, when the admin server stops in the up to 30 seconds before the kiosk answers. The History list of the Operating Hours page has that press.
+- The entry of a visitor data archive that a restart cut off and that was finished afterwards. Its own history shows it.
 - An entry whose file was written in the same second as a power cut.
 - The right time, when the clock of the PC is wrong at the moment of the action.
+- The end of a policy name with more than 43 characters. It ends with "..." then.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
 

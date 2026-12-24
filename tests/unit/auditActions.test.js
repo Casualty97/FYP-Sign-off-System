@@ -72,7 +72,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => { req.session = { user: req.get('x-admin') ? { id: 1, username: req.get('x-admin'), role: req.get('x-role') || 'system_admin' } : undefined }; next(); });
 app.use(watch);
 let started = { status: 200, answer: { success: true, message: 'Server started successfully', opened: false } };
-app.post('/api/admin/server/start', auth.requireAdmin, (req, res) => res.status(started.status).json(started.answer));
+app.post('/api/admin/server/start', auth.requireAdmin, (req, res) => { const { status, answer, wait } = started; setTimeout(() => res.status(status).json(answer), wait || 0); });
 app.post(['/api/admin/server/restart', '/api/admin/server/stop'], auth.requireAdmin, (req, res) => res.json({ success: true, message: 'Soon' }));
 // routes for odd answers. They stand in front of the real one while odd is set
 let odd = null;
@@ -105,8 +105,13 @@ const send = async (route, body = {}, headers = {}) => {
     const text = await res.text();
     return { status: res.status, text, answer: text.startsWith('{') ? JSON.parse(text) : null };
 };
+// ten minutes pass every time the rows are read, so each step of a test may move the cards of a page once
+let later = 0;
+const elapsed = performance.now.bind(performance);
+performance.now = () => elapsed() + later;
 // the rows written since the last call, oldest first: "ACTION type number by whom"
 const entries = () => {
+    later += 10 * 60000;
     const files = fs.existsSync(FOLDER) ? fs.readdirSync(FOLDER).filter((file) => file.endsWith('.json')).sort() : [];
     return files.map((file) => {
         const entry = JSON.parse(fs.readFileSync(path.join(FOLDER, file), 'utf8'));
@@ -295,6 +300,62 @@ test('a double click is one row, and two actions that look the same are two', as
     assert.equal(rows().length, 1, 'the second answer came late');
 });
 
+test('a double click is one row whichever of the two requests worked', async () => {
+    const topics = { topics: [{ value: 'water', label: 'Water' }] };
+    for (const [first, second, expected] of [[500, 200, 1], [200, 500, 1], [500, 500, 0]]) {
+        let n = 0;
+        odd = (req, res) => { const status = [first, second][n++]; res.status(status).json({ success: status === 200, topics: [1] }); };
+        const before = `${first}-${second}`;
+        await send('PUT /api/pledgeboard/admin/topics', topics, { 'x-admin': before });
+        await send('PUT /api/pledgeboard/admin/topics', topics, { 'x-admin': before });
+        assert.equal(rows().length, expected, before);
+    }
+});
+
+test('presses are told in their order and with their time, also when Start kiosk answers last', async (t) => {
+    t.mock.method(require('../../backend/features/serverControl/control'), 'readModeConfig', () => ({ kioskClosed: false }));
+    odd = (req, res) => res.json({ success: true, message: 'Closed' });
+    const close = () => send('POST /api/admin/server/close');
+    const real = started;
+    started = { status: 200, answer: { success: true, message: 'Started', opened: false }, wait: 1200 };
+    const from = Date.now();
+    await close();
+    const start = send('POST /api/admin/server/start');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await close();
+    await start;
+    started = real;
+    const found = entries();
+    assert.deepEqual(found.map((entry) => entry.action), ['CLOSE_KIOSK', 'START_KIOSK', 'CLOSE_KIOSK'], 'a close, a start and a close again are three presses');
+    const pressed = found.find((entry) => entry.action === 'START_KIOSK').at;
+    assert.ok(pressed - from < 1000, `the time of the press, not of the answer (${pressed - from} ms)`);
+});
+
+test('a policy name that does not fit ends with dots, so it never looks like a whole name', async () => {
+    const add = async (name) => { await send('POST /api/admin/server-schedules', { ...DAILY, schedule_name: name }); return entries().at(-1)?.targetType; };
+    assert.equal(await add('Closed for the public holiday of Chinese New Year day 1'), 'policy:Closed for the public holiday of Chinese...');
+    assert.equal(await add('n'.repeat(43)), `policy:${'n'.repeat(43)}`, 'the longest name that fits');
+    assert.equal(await add('n'.repeat(44)), `policy:${'n'.repeat(40)}...`);
+    const emoji = await add(`${'n'.repeat(39)}\u{1F389} party time`);
+    assert.equal(emoji, `policy:${'n'.repeat(39)}...`, 'an emoji is whole or not there');
+});
+
+test('moving the cards of a page gives one row in ten minutes for each admin and page', async () => {
+    const move = (who, n, page = 'dashboard') => send(`PUT /api/admin/${page}/layout`, { layout: [n] }, { 'x-admin': who });
+    odd = (req, res) => res.json({ success: true });
+    const from = later;
+    for (let n = 0; n < 4; n++) await move('mover', n);
+    await move('mover', 5, 'health');
+    await move('second', 6);
+    assert.deepEqual(rows(), ['VIEW_LAYOUT_DASHBOARD dashboard by mover', 'VIEW_LAYOUT_HEALTH health by mover', 'VIEW_LAYOUT_DASHBOARD dashboard by second']);
+    later = from + 9.5 * 60000;
+    await move('mover', 7);
+    assert.deepEqual(rows(), []);
+    later = from + 10.5 * 60000;
+    await move('mover', 8);
+    assert.deepEqual(rows(), ['VIEW_LAYOUT_DASHBOARD dashboard by mover']);
+});
+
 test('a row of the route itself counts, before the answer, after it, and with another name', async () => {
     const route = 'PUT /api/admin/dashboard/layout';
     odd = (req, res) => { logAudit('LAYOUT_OF_ITS_OWN', 'staff', null, null, req); res.json({ success: true }); };
@@ -382,12 +443,12 @@ test('a full or broken folder never holds up the action: its row goes straight t
     require('../../backend/core/db').run = (sql, params, done) => { sent.push(params[0]); setImmediate(done, DOWN()); };
     try {
         pendingAudit.start({ ...START, waiting: 1 });
-        for (const n of [1, 2]) assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n })).status, 200);
+        for (const n of [1, 2]) assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n }, { 'x-admin': `staff ${n}` })).status, 200);
         assert.deepEqual([rows().length, sent], [1, ['VIEW_LAYOUT_HEALTH']]);
         pendingAudit.start({ ...START, waiting: 0 });
         const { run: works } = require('../../backend/core/db');
         require('../../backend/core/db').run = () => { throw new Error('the pool is closed'); };
-        assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n: 5 })).status, 200, 'also when the database throws');
+        assert.equal((await send('PUT /api/admin/health/layout', { hidden: [], n: 5 }, { 'x-admin': 'another' })).status, 200, 'also when the database throws');
         require('../../backend/core/db').run = works;
         const silent = { on() {}, getConnection() {} }; // a database that hangs: it never answers
         pendingAudit.start({ ...START, pool: () => silent });
@@ -416,9 +477,23 @@ test('a wrong password leaves no row that says a download was asked for, and a r
     for (const [url, action] of [['download-excel', 'DOWNLOAD_EXCEL'], ['download-archive-excel', 'DOWNLOAD_ARCHIVE_EXCEL'], ['download-photos', 'DOWNLOAD_PHOTOS']]) {
         assert.equal((await send(`POST /api/admin/${url}`, {})).status, 400);
         assert.equal((await send(`POST /api/admin/${url}`, { password: 'wrong' })).status, 401);
-        assert.deepEqual(rows(), [], url);
+        assert.deepEqual(rows(), ['PASSWORD_VERIFY_FAILED by staff'], url);
         await send(`POST /api/admin/${url}`, right);
         assert.deepEqual(rows(), [`${action} by staff`]);
+    }
+    // the other places that ask for it again
+    for (const url of ['verify-photo-access', 'decrypt-email', 'lost-found-reports/3/contact', 'lost-found-reports/export.csv']) {
+        assert.equal((await send(`POST /api/admin/${url}`, { password: 'wrong', email: 'x', encryptedEmail: 'x', feedbackId: 7 })).status, 401, url);
+        assert.deepEqual(rows(), ['PASSWORD_VERIFY_FAILED by staff'], url);
+    }
+});
+
+test('a database that does not answer is no wrong password, so none of these places says so', async (t) => {
+    t.mock.method(auth, 'loginUser', (name, given, done) => done(DOWN(), null));
+    for (const url of ['download-excel', 'download-archive-excel', 'download-photos', 'verify-photo-access', 'decrypt-email', 'lost-found-reports/3/contact', 'lost-found-reports/export.csv']) {
+        const { status } = await send(`POST /api/admin/${url}`, { password: 'right', email: 'x', encryptedEmail: 'x', feedbackId: 7 });
+        assert.ok(status >= 400, url);
+        assert.deepEqual(rows(), [], url);
     }
 });
 

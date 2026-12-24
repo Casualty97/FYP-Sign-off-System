@@ -10,11 +10,24 @@ const { logForRoute } = require('./audit');
 
 // the page sent the same request twice (a double click) when both came within this time
 const TWICE_MS = 2000;
+// moving the cards of a page saves after every move: one row for each admin in this time
+const LAYOUT_MS = 10 * 60 * 1000;
 
 const control = () => require('../features/serverControl/control');
 const policyOf = (id) => control().readSchedulesConfig().schedules.find((policy) => policy.id === parseInt(id, 10));
 const assetIds = () => require('../features/assets/store').readBluetoothAssets().map((asset) => asset.bluetoothId);
 // a record number from an address, or none when it is not a plain number
+// the column holds 50 characters: a longer name ends with "...", so it never looks like a whole one
+function policyTarget(name) {
+    const text = String(name), room = 50 - 'policy:'.length;
+    if (text.length <= room) return `policy:${text}`;
+    let start = '';
+    for (const sign of text) { // whole signs, an emoji is never cut in half
+        if (start.length + sign.length > room - 3) break;
+        start += sign;
+    }
+    return `policy:${start.trimEnd()}...`;
+}
 const number = (text) => (/^\d{1,9}$/.test(String(text)) ? Number(text) : null);
 const record = (type, param = 'id') => ({ params }) => [type, number(params[param])];
 
@@ -24,6 +37,7 @@ const record = (type, param = 'id') => ({ params }) => [type, number(params[para
 //   before: read when the request comes in, for what is gone afterwards
 //   partly: the answer says that it failed, but a part of it was done (the closed screen went away)
 //   again: two equal requests are two actions (two new questions, two mails)
+//   quietMs: no second row of this action and this admin within this time
 const row = (actions, about = () => [], more = {}) => ({ actions: [actions].flat(), about, ...more });
 
 const ACTIONS = {
@@ -50,14 +64,14 @@ const ACTIONS = {
     'POST /api/feedback/send-email': row('SEND_VISITOR_EMAIL', undefined, { again: true }),
     'POST /api/feedback/feedback/:id/retry-email': row('RESEND_VISITOR_EMAIL', record('feedback'), { again: true }),
 
-    'POST /api/admin/server-schedules': row('ADD_POLICY', ({ answer }) => [`policy:${answer.schedule.schedule_name}`]),
-    'PUT /api/admin/server-schedules/:id': row('EDIT_POLICY', ({ answer }) => [`policy:${answer.schedule.schedule_name}`]),
-    'DELETE /api/admin/server-schedules/:id': row('DELETE_POLICY', ({ before }) => [before ? `policy:${before}` : 'policy'],
+    'POST /api/admin/server-schedules': row('ADD_POLICY', ({ answer }) => [policyTarget(answer.schedule.schedule_name)]),
+    'PUT /api/admin/server-schedules/:id': row('EDIT_POLICY', ({ answer }) => [policyTarget(answer.schedule.schedule_name)]),
+    'DELETE /api/admin/server-schedules/:id': row('DELETE_POLICY', ({ before }) => [before ? policyTarget(before) : 'policy'],
         { before: ({ id }) => policyOf(id)?.schedule_name }),
     'PUT /api/admin/server-schedules/:id/toggle': row(['SWITCH_ON_POLICY', 'SWITCH_OFF_POLICY', 'EDIT_POLICY'], ({ params }) => {
         const policy = attempt(() => policyOf(params.id));
         if (!policy) return ['policy', null, 'EDIT_POLICY'];
-        return [`policy:${policy.schedule_name}`, null, require('../features/serverControl/policies').isEnabled(policy) ? 'SWITCH_ON_POLICY' : 'SWITCH_OFF_POLICY'];
+        return [policyTarget(policy.schedule_name), null, require('../features/serverControl/policies').isEnabled(policy) ? 'SWITCH_ON_POLICY' : 'SWITCH_OFF_POLICY'];
     }),
     'POST /api/admin/server-schedules/reorder': row('REORDER_POLICIES', ({ answer }) => ['policies', answer.schedules.length]),
     'POST /api/admin/server-schedules/enable-all': row('ENABLE_ALL_POLICIES', ({ answer }) => ['policies', number(answer.enabled_count)]),
@@ -71,8 +85,8 @@ const ACTIONS = {
     'PUT /api/admin/hardware/settings': row('HARDWARE_SETTINGS_UPDATE', () => ['hardware']),
 
     // VIEW_: only how one admin sees a page, so an incident file leaves it out of "What changed", as it does with every view
-    'PUT /api/admin/dashboard/layout': row('VIEW_LAYOUT_DASHBOARD', () => ['dashboard']),
-    'PUT /api/admin/health/layout': row('VIEW_LAYOUT_HEALTH', () => ['health']),
+    'PUT /api/admin/dashboard/layout': row('VIEW_LAYOUT_DASHBOARD', () => ['dashboard'], { quietMs: LAYOUT_MS }),
+    'PUT /api/admin/health/layout': row('VIEW_LAYOUT_HEALTH', () => ['health'], { quietMs: LAYOUT_MS }),
     'PUT /api/admin/health/tablets/:deviceId/name': row('RENAME_TABLET', ({ answer }) => [`tablet:${answer.deviceId}`]),
     'DELETE /api/admin/health/tablets/:deviceId': row('DELETE_TABLET', ({ params }) => [`tablet:${params.deviceId}`]),
 
@@ -98,16 +112,27 @@ function attempt(work) {
 }
 
 const SALT = randomBytes(32); // the body of a request can hold a password, so only a salted hash of it is compared
-let last = { key: null, at: 0 }; // the last row, of any admin
-// True for the second of two equal requests. Only next to each other: on, off and on again are three actions
-function isTwice({ again }, req, who, at) {
+let last = { key: null, at: 0, press: null }; // the last request, of any admin
+// Equal requests next to each other are one press and get one row, whichever of them worked. They are compared in the
+// order they came in, not in the order of their answers: close, start and close again are three presses, also when the
+// start is answered last
+function pressOf({ again }, req, who, at) {
     const key = again ? null : createHmac('sha256', SALT).update(JSON.stringify([who, req.method, req.originalUrl, req.body])).digest('hex');
-    const twice = key !== null && key === last.key && Math.abs(at - last.at) < TWICE_MS;
-    last = { key, at };
-    return twice;
+    const press = key !== null && key === last.key && Math.abs(at - last.at) < TWICE_MS ? last.press : { hasRow: false };
+    last = { key, at, press };
+    return press;
 }
 
-function writeRow(entry, req, res, facts, who, at) {
+const layoutRows = new Map(); // when an admin's last layout row was written
+function isQuiet({ quietMs, actions }, who, at) {
+    if (!quietMs) return false;
+    const key = `${actions[0]} ${who}`;
+    if (layoutRows.has(key) && at - layoutRows.get(key) < quietMs) return true;
+    layoutRows.set(key, at);
+    return false;
+}
+
+function writeRow(entry, req, res, facts, who, { at, time, press }) {
     const { answer } = facts;
     if (!answer) return;
     // changes: 0 means that there was no such record
@@ -117,9 +142,10 @@ function writeRow(entry, req, res, facts, who, at) {
     // has to be known
     const target = attempt(() => entry.about(facts));
     if (entry.actions.length > 1 && !(target && entry.actions.includes(target[2]))) return;
-    if (target === null || isTwice(entry, req, who, at)) return;
+    if (target === null || press.hasRow || isQuiet(entry, who, at)) return;
+    press.hasRow = true;
     const [type, id, action] = target || [];
-    logForRoute(action || entry.actions[0], who, type, id, req);
+    logForRoute(action || entry.actions[0], who, type, id, req, time);
 }
 
 const router = express.Router();
@@ -129,11 +155,12 @@ for (const [route, entry] of Object.entries(ACTIONS)) {
         const who = req.session?.user?.username;
         if (who) {
             const at = performance.now(); // not the clock of the PC, which can be set back
+            const asked = { at, time: Date.now(), press: pressOf(entry, req, who, at) };
             const params = { ...req.params };
             const before = entry.before && attempt(() => entry.before(params));
             const { json } = res;
             res.json = function (answer) {
-                attempt(() => writeRow(entry, req, res, { answer, params, body: req.body || {}, before }, who, at));
+                attempt(() => writeRow(entry, req, res, { answer, params, body: req.body || {}, before }, who, asked));
                 return json.call(this, answer);
             };
         }
