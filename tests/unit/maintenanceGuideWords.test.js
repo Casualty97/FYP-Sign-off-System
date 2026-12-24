@@ -273,7 +273,7 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
     const blocked = servers({ admin: lines(4120, (i) => (i === 15 ? { loopMaxMs: 1800 } : {})), kiosk: lines(4200, (i) => (i === 12 ? { lost: true } : {})) });
     assert.deepEqual([blocked.seen, blocked.adminBlocked, blocked.notKnown.length > 0], [['blocked'], true, true]);
     has(line(blocked), 'show that a server was blocked and could not answer. The database is timed inside the admin server, so the slow answers may not come from MySQL.', 'Not known from the readings: whether ');
-    has(say(guideOf([opened(), started(1240, { servers: blocked })])), 'Restart of MySQL: left out, because the readings show that the admin server itself was blocked');
+    has(say(guideOf([opened(), started(1240, { servers: blocked })])), 'Restart of MySQL: left out, because the readings show a blocked server that may be the admin server, and the database is timed inside that server, so MySQL may not be what was slow.');
     has(line(BUSY), 'A lead, not proven The server PC was busy: CPU reached 91% at 06:19 (amber line 70%) and memory reached 85% at 06:19 (amber line 80%).');
     has(say(guideOf([opened(), started(1240, { exports: all, servers: POOL, pc: BUSY })])), '3 leads so far. A lead is not proof.');
 });
@@ -368,7 +368,7 @@ test('what the later checks say about the archive and about waiting requests sta
     has(then({ archive: { code: 'against', at: at(40) } }), 'The database was already under the alarm line at 06:40, while the archive was still running, so this speaks against the lead.');
     has(then({ archive: { code: 'not-known', at: null } }), 'Whether the slow answers stopped before or after the archive ended is not known.');
     has(then({ archive: { code: 'order-not-known', at: null } }), 'So the order of the archive and the checks cannot be told.');
-    has(then({ waits: { code: 'not-yet', from: null, to: null } }), 'Whether requests still wait for a database connection is not known yet.');
+    has(then({ waits: { code: 'not-yet', from: null, to: null } }), 'Whether requests still wait for a database connection is not known yet: no whole reading from after the step before is saved so far.');
     for (const code of ['still', 'stopped']) has(then({ waits: { code, from: at(31), to: at(46) } }), 'Requests, the check itself included,');
     has(then({ waits: { code: 'none-since', from: at(31), to: at(46) } }), 'No request has waited for a database connection in the readings from 06:31 to 06:46. Few requests may have been made in that time.');
     // nothing is said without a code, and what looked settled is left out once the alarm was seen again long after
@@ -455,7 +455,7 @@ test('a press that was refused, or that was not saved for sure, says so above th
     const press = rules.stateOf([rechecked(reading(46, 14), undefined, { checks: [archive([run(at(11), at(20))])], waits: { code: 'not-yet', from: null, to: null } })], OPENED).steps[0];
     for (const [saved, sentence] of [['not-sure', 'It is not certain that this was saved.'], ['no', 'Not saved, so the incident file will not show this. Try again.'], ['too-big', 'Not saved, because the step is too large. Tell the team.']]) {
         has(say({ ...g, pressing: saved === 'not-sure' }, { unsaved: { saved, step: press } }), 'Work through it ' + sentence + ' Checked the database again at 06:46. Better: under the alarm line at this check, slow at the one before. The check at 06:31: 1,240 ms. The check at 06:46: 14 ms.',
-            'Whether requests still wait for a database connection is not known yet.', 'A lead, not proven An archive ran from 06:11 to 06:20.');
+            'Whether requests still wait for a database connection is not known yet: no whole reading from after the step before is saved so far.', 'A lead, not proven An archive ran from 06:11 to 06:20.');
     }
     has(say({ ...g, pressing: true }, { unsaved: { saved: 'not-sure', step: press } }), 'Another step for this incident is still being worked on or saved.');
     // the copy goes once the saved steps hold a step with its time and its kind
@@ -489,6 +489,10 @@ test('saved steps that cannot be read are counted, and the incident file has its
     has(say(g), '2 saved steps could not be read.');
     has(say(guideOf([opened(), started(), damaged()[0]])), '1 saved step could not be read.');
     hasNot(say(guideOf([opened(), started()])), 'could not be read');
+    // with the first press unreadable, nothing says that the records were looked at
+    const lost = say(guideOf([opened(), damaged()[0], answered(33, 'backup', 'no')]));
+    has(lost, 'These can be tried again: Archive, Exports and clean ups, Kiosk servers and Server PC.', '1 saved step could not be read.');
+    hasNot(lost, 'The records do not explain it', 'gave no result', 'lead');
     const before = at(-7 * 24 * 60);
     const twice = guideOf([event(before, 'opened'), step(-600, 'start', { opening: before }), step(-599, 'answer', { opening: before }), event(before + MIN, 'resolved', { auto: true }), event(OPENED, 'reopened'), started()]);
     assert.deepEqual([twice.opening, twice.summary.others], [OPENED, { [before]: 2 }]);

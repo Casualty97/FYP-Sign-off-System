@@ -27,7 +27,7 @@ const maintenanceGuide = (() => {
     // sentence, or a function of the facts beside the code and of t(), which writes a time.
     const WORDS = {
         check: { archive: 'Archive', exports: 'Exports and clean ups', servers: 'Kiosk servers', pc: 'Server PC', backup: 'Backup', disk: 'Task Manager', restart: 'Restart of MySQL' },
-        did: { start: 'Started the checks', retry: 'Tried again the checks that could not be made', answer: 'Answered a question', recheck: 'Checked the database again' },
+        did: { start: 'Started the checks', retry: 'Tried the checks without a result again', answer: 'Answered a question', recheck: 'Checked the database again' },
         // the tag in front of a result. A lead always carries "not proven"
         outcome: { lead: 'A lead, not proven', clear: 'Checked, nothing found', unknown: 'Could not be established', done: 'Done', 'not-done': 'Not done' },
         // why a check has no result. Each sentence holds for every way its check can end with that reason: a read that
@@ -119,7 +119,7 @@ const maintenanceGuide = (() => {
             'archive-running': 'an archive is running, and a restart would break it off',
             'archive-not-known': 'it is not known whether an archive is running, and a restart would break one off',
             'servers-not-checked': "the check of the kiosk's own servers has no result yet",
-            'admin-blocked': 'the readings show that the admin server itself was blocked, and the database is timed inside that server, so MySQL may not be what was slow',
+            'admin-blocked': 'the readings show a blocked server that may be the admin server, and the database is timed inside that server, so MySQL may not be what was slow',
             'not-seen-slow': 'no check that counts shows the database as slow right now'
         },
         // what the checks after the end of an archive say about that lead
@@ -138,8 +138,8 @@ const maintenanceGuide = (() => {
             'none-since': (f, t) => 'No request has waited for a database connection in the readings from ' + t(f.from) + ' to ' + t(f.to) + '. Few requests may have been made in that time.',
             stopped: (f, t) => 'Requests, the check itself included, waited for a database connection up to ' + t(f.to) + '. The readings since then count none. Few requests may have been made in that time.',
             still: (f, t) => 'Requests, the check itself included, still waited for a database connection in the reading that ended at ' + t(f.to) + '.',
-            'not-yet': 'Whether requests still wait for a database connection is not known yet. The next reading is saved within about half a minute.',
-            'not-known': "Whether requests still wait for a database connection is not known: readings are missing or damaged, or the PC's clock was changed."
+            'not-yet': 'Whether requests still wait for a database connection is not known yet: no whole reading from after the step before is saved so far.',
+            'not-known': 'Whether requests still wait for a database connection is not known: readings are missing or damaged, or their times cannot be put in order.'
         },
         closing: {
             open: 'This incident is still open.',
@@ -367,11 +367,11 @@ const maintenanceGuide = (() => {
                 html += soft('The first slow check that is known was at ' + t(a.firstSlow) + '. ' + (num(a.lastNormal) ? 'The last check that was not slow was at ' + t(a.lastNormal) + ', and checks are missing in between'
                     : a.reason === 'unreadable' ? 'Older checks could not be read' : 'The checks that are kept do not show the last check before it that was not slow') + ', so the start is not known more exactly.');
             }
-            // "The records do not explain it" only when every record check was made and found nothing
-            const records = all.filter((c) => RECORDS.includes(c.key)), open4 = records.filter((c) => c.reason !== 'not-asked').length;
+            // "The records do not explain it" only when each of the four record checks was made and found nothing
+            const without = all.filter((c) => RECORDS.includes(c.key) && c.reason !== 'not-asked').length;
             const sum = [leads.length ? count(leads.length, 'lead') + ' so far. A lead is not proof.' : '',
-                open4 ? count(open4, 'check of the records', 'checks of the records') + ' gave no result. This does not mean that nothing ran.' : '',
-                !leads.length && !records.length ? 'The records do not explain it.' : ''].filter(Boolean).join(' ');
+                without ? count(without, 'check of the records', 'checks of the records') + ' gave no result. This does not mean that nothing ran.' : '',
+                !leads.length && RECORDS.every((key) => clear.some((c) => c.key === key)) ? 'The records do not explain it.' : ''].filter(Boolean).join(' ');
             if (sum) html += p(sum);
         }
         html += listHtml(leads, guide, view);
